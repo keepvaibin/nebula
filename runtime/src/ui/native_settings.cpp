@@ -15,6 +15,7 @@
 #include "galaxy/launch_args.h"
 #include "galaxy/virtual_keys.h"
 #include "galaxy/path_text.h"
+#include "galaxy/picked_files.h"
 #include "galaxy/ui/settings_save_model.h"
 #include "galaxy/ui/settings_threads.h"
 #include "galaxy/ui/background_writers.h"
@@ -3713,6 +3714,8 @@ ImportOutcome import_one(const std::filesystem::path& source, const std::filesys
     }
     std::cerr << "[mods] import " << galaxy::path_text(source) << ": " << result.message << " (" << result.files
               << " files, " << (result.bytes >> 20u) << " MB)\n";
+    // A host that kept a copy of the file (iOS Documents/Imported) lets it go once the mod is in.
+    galaxy::imported_file(source, result.ok);
     ImportOutcome one;
     one.ok = result.ok;
     one.added = result.ok && !result.already;

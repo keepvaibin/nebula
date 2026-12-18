@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <atomic>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -33,6 +34,24 @@ inline std::string picked_files_problem(const PickedFiles& picked) {
     char text[48];
     std::snprintf(text, sizeof(text), "%u FILES CHOSEN COULD NOT BE READ", picked.failed);
     return text;
+}
+
+// A host that keeps a copy of each file it hands to the mod import (iOS keeps a mod taken from the Files folder in
+// Documents/Imported, so a failed import loses nothing) is told how each import ended, and lets its copy go once the mod
+// is in the mods folder. `handed` is the path the host gave the import; `imported` is true when the import took it
+// (added, updated or already there). Called on the import's thread; the hook is set once, before the first hand-over.
+using ImportedFileHook = void (*)(const std::filesystem::path& handed, bool imported);
+
+namespace picked_detail {
+inline std::atomic<ImportedFileHook> imported_file_hook{nullptr};
+}  // namespace picked_detail
+
+inline void set_imported_file_hook(ImportedFileHook hook) noexcept {
+    picked_detail::imported_file_hook.store(hook, std::memory_order_release);
+}
+
+inline void imported_file(const std::filesystem::path& handed, bool imported) noexcept {
+    if (const ImportedFileHook hook = picked_detail::imported_file_hook.load(std::memory_order_acquire)) hook(handed, imported);
 }
 
 }  // namespace galaxy
