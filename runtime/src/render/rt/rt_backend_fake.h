@@ -65,8 +65,11 @@ struct Log {
     std::uint64_t async_wait = 0u;
     std::uint32_t async_waits = 0u;
     // A test's: the stand-in's timestamps (time_mark, the async submission's), each the count of passes and async
-    // submissions so far in ticks of `tick_ms` milliseconds (0: the device has no timestamps, as before).
+    // submissions so far in ticks of `tick_ms` milliseconds (0: the device has no timestamps, as before). With
+    // `mark_tick`, each timestamp written also takes a tick of its own, as a GPU's write of one takes time.
     double tick_ms = 0.0;
+    bool mark_tick = false;
+    std::uint32_t marks_written = 0u;
     const void* commands = nullptr;  // the commands the last begin named
     // Programs of their own layout: made, and refused (a layout program_layout_fault refuses, or every one while
     // `refuse_programs`: a build without their shaders); their dispatches in order, and those refused (program_check);

@@ -1625,6 +1625,17 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     return at[1] > at[0] ? at[1] - at[0] : 0u;
 }
 
+std::uint64_t Backend::timed_since(unsigned from, unsigned to, unsigned frame_slot) const {
+    const State& s = *state_;
+    const unsigned slot = frame_slot % kFramesInFlight;
+    if (s.times_mapped == nullptr || from >= kTimedStretches || to >= kTimedStretches || !s.timed[slot][from] || !s.timed[slot][to]) {
+        return ~std::uint64_t{0};
+    }
+    const std::uint64_t first = s.times_mapped[std::size_t{slot * kTimedStretches + from} * 2u];
+    const std::uint64_t last = s.times_mapped[std::size_t{slot * kTimedStretches + to} * 2u + 1u];
+    return last >= first ? last - first : ~std::uint64_t{0};
+}
+
 namespace {
 
 // A queue's timestamp in milliseconds on the CPU's clock (QueryPerformanceCounter), by the queue's calibration: the

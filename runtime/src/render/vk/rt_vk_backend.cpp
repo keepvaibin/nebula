@@ -1563,6 +1563,22 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     return timestamp_ticks(ticks[0], ticks[1], vk::Context::get().timestamp_valid_bits()).value_or(0u);
 }
 
+std::uint64_t Backend::timed_since(unsigned from, unsigned to, unsigned frame_slot) const {
+    const State& s = *state_;
+    const unsigned slot = frame_slot % kFramesInFlight;
+    if (s.times == VK_NULL_HANDLE || from >= kTimedStretches || to >= kTimedStretches || !s.timed[slot][from] || !s.timed[slot][to]) {
+        return ~std::uint64_t{0};
+    }
+    std::uint64_t first = 0u, last = 0u;
+    if (vkGetQueryPoolResults(s.device, s.times, (slot * kTimedStretches + from) * 2u, 1u, sizeof(first), &first, sizeof(first),
+                              VK_QUERY_RESULT_64_BIT) != VK_SUCCESS ||
+        vkGetQueryPoolResults(s.device, s.times, (slot * kTimedStretches + to) * 2u + 1u, 1u, sizeof(last), &last, sizeof(last),
+                              VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) {
+        return ~std::uint64_t{0};
+    }
+    return timestamp_ticks(first, last, vk::Context::get().timestamp_valid_bits()).value_or(~std::uint64_t{0});
+}
+
 bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
     State& s = *state_;
     const unsigned slot = frame_slot % kFramesInFlight;

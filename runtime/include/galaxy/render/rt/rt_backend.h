@@ -504,6 +504,10 @@ public:
     // or the device has no timestamps; reading clears it.
     void time_mark(unsigned stretch, bool end);
     [[nodiscard]] std::uint64_t timed_ticks(unsigned stretch, unsigned frame_slot) const;
+    // The ticks from stretch `from`'s first mark to stretch `to`'s end in the frame slot's last finished frame, read
+    // before timed_ticks clears either: what lets the walk's passes tile its stretch (rt_walk.cpp read_pass_times). ~0
+    // when either was not timed, the end comes first, or the backend times by its own spans (Metal: the encoders').
+    [[nodiscard]] std::uint64_t timed_since(unsigned from, unsigned to, unsigned frame_slot) const;
     // The milliseconds of one of the GPU's ticks as timed_ticks counts them (0: the device has no timestamps).
     [[nodiscard]] double ms_per_tick() const noexcept;
     // The frame slot's last finished frame on both queues (QueueTimes), read before its kTimedTracer stretch is (reading

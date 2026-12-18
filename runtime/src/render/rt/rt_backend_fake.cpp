@@ -57,7 +57,9 @@ struct Backend::State {
     std::uint64_t async_marks[kFramesInFlight][2]{};
     bool async_timed[kFramesInFlight]{};
     unsigned async_slot = 0u;
-    [[nodiscard]] static std::uint64_t now() noexcept { return std::uint64_t{g_log.passes} * 2u + g_log.async_submits; }
+    [[nodiscard]] static std::uint64_t now() noexcept {
+        return std::uint64_t{g_log.passes} * 2u + g_log.async_submits + g_log.marks_written;
+    }
     // A begin without descriptors leaves the passes none: Direct3D 12 records no pass then (rt_backend_d3d12.cpp
     // dispatch). True until the first begin, for a test that dispatches alone.
     bool descriptors = true;
@@ -473,6 +475,7 @@ void Backend::time_mark(unsigned stretch, bool end) {
     }
     state_->marks[state_->frame_slot][stretch][end ? 1 : 0] = State::now();
     state_->timed[state_->frame_slot][stretch] = end;
+    g_log.marks_written += g_log.mark_tick ? 1u : 0u;
 }
 
 std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const {
@@ -483,6 +486,15 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
     state_->timed[slot][stretch] = false;
     const std::uint64_t* const at = state_->marks[slot][stretch];
     return at[1] > at[0] ? at[1] - at[0] : 0u;
+}
+
+std::uint64_t Backend::timed_since(unsigned from, unsigned to, unsigned frame_slot) const {
+    const unsigned slot = frame_slot % kFramesInFlight;
+    if (state_ == nullptr || from >= kTimedStretches || to >= kTimedStretches || !state_->timed[slot][from] || !state_->timed[slot][to]) {
+        return ~std::uint64_t{0};
+    }
+    const std::uint64_t first = state_->marks[slot][from][0], last = state_->marks[slot][to][1];
+    return last >= first ? last - first : ~std::uint64_t{0};
 }
 
 double Backend::ms_per_tick() const noexcept { return state_ != nullptr ? g_log.tick_ms : 0.0; }

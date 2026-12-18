@@ -1313,7 +1313,59 @@ void see_spans(const char* const* names, const double* begin_ms, const double* e
         g_spans_seen.compute = compute[0];
     }
 }
-void see_tracer_frame(const char* const*, const double*, std::size_t, double) {}
+// The tracer's frames the benchmark is told: how many, the worst gap between the passes' sum and the whole, and the
+// fewest milliseconds a told pass had.
+struct TracerFramesSeen {
+    std::uint32_t frames = 0u;
+    double worst_gap = 0.0, least_pass = 1e9;
+};
+TracerFramesSeen g_tracer_frames;
+void see_tracer_frame(const char* const*, const double* ms, std::size_t count, double whole) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        sum += ms[i];
+        g_tracer_frames.least_pass = std::min(g_tracer_frames.least_pass, ms[i]);
+    }
+    ++g_tracer_frames.frames;
+    g_tracer_frames.worst_gap = std::max(g_tracer_frames.worst_gap, std::fabs(whole - sum));
+}
+
+// Timed passes tile the walk (RtWalk::read_pass_times): what lies between two passes is the next one's, so the benchmark's
+// table has no untimed share (gpu_buckets_ms.untimed, the matrix's gate), and the window's means (rt-pass-times) are read
+// as well while the benchmark times the tracer. The stand-in's timestamps each take a tick, as a GPU's do: each pass's
+// own two marks left one tick a pass in none.
+bool the_timed_passes_tile_the_walk() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    g_tracer_frames = {};
+    ::galaxy::bench::g_tracer_frame_hook.store(see_tracer_frame);
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    rt::fake::log().tick_ms = 0.001;
+    rt::fake::log().mark_tick = true;
+    walk.want(1u, triangle_mesh(0x10000u));
+    for (unsigned f = 0; f < 2u * kFramesInFlight + 4u; ++f) {
+        ++world.frame_index;
+        (void)walk.frame(world.input());
+    }
+    ::galaxy::bench::g_tracer_frame_hook.store(nullptr);
+    std::cout << "  tiled: " << g_tracer_frames.frames << " frames told, worst gap " << g_tracer_frames.worst_gap << " ms, least pass "
+              << g_tracer_frames.least_pass << " ms\n";
+    ok &= expect(g_tracer_frames.frames >= 2u, "the benchmark is told the timed frames");
+    ok &= expect(g_tracer_frames.worst_gap < 1e-9, "the told passes add up to the walk: no time in no pass");
+    ok &= expect(g_tracer_frames.least_pass > 0.0, "every told pass has time of its own");
+    const RtPassTimes& times = walk.pass_times();
+    double passes = 0.0;
+    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+        passes += times.ms[n];
+    }
+    ok &= expect(times.walk_frames != 0u && std::fabs(passes - times.walk_ms) < 1e-9,
+                 "the window's passes are read too, and add up to its walks");
+    walk.stop();
+    return ok;
+}
 
 bool the_queues_spans_are_told_while_timed() {
     bool ok = true;
@@ -3525,6 +3577,7 @@ int main() {
     ok &= active_runs_the_graph();
     ok &= the_transient_images_share_memory_by_their_lives();
     ok &= the_queues_spans_are_told_while_timed();
+    ok &= the_timed_passes_tile_the_walk();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
