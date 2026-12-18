@@ -274,6 +274,54 @@ void test_resampled_sine() {
     expect(energy - tone_energy < tone_energy * 1e-3, "no other content", (energy - tone_energy) / tone_energy);
 }
 
+// GH/84, 89, 93: the output device changes rate under a playing voice (a headset plugged in, the default device moved:
+// audio_device_wasapi.cpp reopens and calls set_rate) 48 -> 44.1 -> 32 -> 48 kHz. After each change the 1 kHz tone of a
+// looping 32 kHz voice is again 1 kHz at its level, no sample is past its peak or not finite, and from the second frame
+// on no step between samples is larger than the tone's own (no screech, no stuck or doubled reading of the wave).
+void test_rate_change_mid_voice() {
+    Game game;
+    for (std::uint32_t i = 0; i < 1024u; ++i) {  // 32 whole cycles
+        game.put16(i * 2u, static_cast<std::int16_t>(std::lround(16384.0 * std::sin(2.0 * kPi * 1000.0 * i / 32000.0))));
+    }
+    NebulaVoice& v = game.pcm16(0u, 0u, 1024u, NEBULA_AUDIO_BUS_LEFT, 32767, true);
+    v.loop_start = 0u;
+    AudioMixer mixer(48000u);
+    game.attach(mixer);
+    const double peak = 0.5 * 32767.0 / 65536.0;
+    for (const std::uint32_t rate : {48000u, 44100u, 32000u, 48000u}) {
+        mixer.set_rate(rate);
+        std::vector<float> left;
+        bool finite = true;
+        double most = 0.0;
+        double most_step = 0.0;
+        for (std::uint32_t frame = 0; frame < 20u; ++frame) {
+            const std::vector<float> out = run(mixer, 16u);
+            for (std::size_t i = 0; i < out.size(); i += 2u) {
+                finite = finite && std::isfinite(out[i]) && std::isfinite(out[i + 1u]);
+                most = std::max(most, static_cast<double>(std::abs(out[i])));
+                if (frame >= 1u && !left.empty()) {
+                    most_step = std::max(most_step, static_cast<double>(std::abs(out[i] - left.back())));
+                }
+                left.push_back(out[i]);
+            }
+        }
+        expect(finite, "a rate change: every sample finite", rate);
+        expect(most < peak * 1.02, "a rate change: no sample past the tone's peak", most);
+        const double tone_step = peak * 2.0 * kPi * 1000.0 / rate;
+        expect(most_step < tone_step * 1.05, "a rate change: no step larger than the tone's own", most_step / tone_step);
+        double re = 0.0, im = 0.0;
+        const std::size_t from = rate / 10u;  // past the first frames
+        const std::size_t count = rate / 10u;  // 100 whole cycles
+        for (std::size_t i = from; i < from + count; ++i) {
+            re += left[i] * std::cos(2.0 * kPi * 1000.0 * static_cast<double>(i) / rate);
+            im += left[i] * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / rate);
+        }
+        const double amplitude = 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(count);
+        expect(near(amplitude, peak, peak * 0.01), "a rate change: the tone at 1 kHz and its level", amplitude);
+        expect(v.finished == 0u && v.active == 1u, "a rate change: the looping voice plays on", v.finished);
+    }
+}
+
 void test_pcm_loop() {
     Game game;
     for (std::uint32_t i = 0; i < 100u; ++i) {
@@ -1692,6 +1740,7 @@ int main() {
     test_ramp();
     test_kernel();
     test_resampled_sine();
+    test_rate_change_mid_voice();
     test_pcm_loop();
     test_effect_delay();
     test_panner();
