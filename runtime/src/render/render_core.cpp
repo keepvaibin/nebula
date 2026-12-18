@@ -2359,24 +2359,25 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // ring. Include all eye/world rows, even rows a particular program omits.
     const NebulaFrameList& list = *entry.data.list;
     std::size_t matrix_bytes = std::size_t{list.item_count} * 16u + 32u;
-    // The frame's incoming models (a load's) by id, sorted once: an id's first entry, the one a search from the front finds.
-    const auto& models = entry.registry_ops.models;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>>& incoming = frame_incoming_models_;
-    incoming.clear();
-    for (std::uint32_t i = 0; i < models.size(); ++i) {
-        incoming.emplace_back(models[i].first, i);
+    // The models as they will be when this list walks: its own registrations and those of the lists left undrawn before it,
+    // whose operations the walk applies first (core::IncomingModels), over the registry's.
+    frame_deferred_registries_.clear();
+    for (const DeferredOps& d : deferred_ops_) {
+        frame_deferred_registries_.push_back(&d.registry);
     }
-    std::sort(incoming.begin(), incoming.end());
+    core::IncomingModels& incoming = frame_incoming_models_;
+    incoming.gather(entry.registry_ops, frame_deferred_registries_.data(), frame_deferred_registries_.size());
     std::vector<const core::GpuModel*>& block_models = frame_block_models_;
     block_models.assign(list.block_count, nullptr);
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const auto& block = list.blocks[b];
         std::size_t matrices = block.joint_count;
         if (block.model != 0u) {
-            const auto found = std::lower_bound(incoming.begin(), incoming.end(), std::pair{block.model, 0u});
-            block_models[b] = found != incoming.end() && found->first == block.model ? &models[found->second].second
-                : &registries_.model(block.model);
-            matrices = block_models[b]->draw_matrices.size();
+            const core::GpuModel* model = incoming.incoming(block.model);
+            block_models[b] = model != nullptr ? model : registries_.model_if_held(block.model);
+            if (block_models[b] != nullptr) {
+                matrices = block_models[b]->draw_matrices.size();
+            }
         }
         matrix_bytes += matrices * core::kRowsPerMatrix * 16u * 2u;
     }
@@ -2704,7 +2705,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         // sequence would walk it whether or not a picture of it was shown. Its services' operations come after the playing
         // list's, so that one has walked.
         if (!schedule_.waiting() && interp_entry_ != nullptr && !interp_entry_->ops_waiting && calibration_.stage == 0u &&
-            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && late_for_newer(chunk)) {
+            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && deferred_room(entry) && late_for_newer(chunk)) {
             entry.undrawn = true;
             defer_list_ops(entry);
             note_list_undrawn();
@@ -2745,7 +2746,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // (begin_walk_frame); with no picture made nothing presents (frame_end_present), and an asked present repeats the shown
     // picture, which it skips. The next list pairs with the one drawn before it (list_arrived).
     entry.undrawn = shows && list_may_go_undrawn(chunk, list);
-    if (entry.undrawn && !chunk.present_swap_chain && !chunk.black) {
+    if (entry.undrawn && !chunk.present_swap_chain && !chunk.black && deferred_room(entry)) {
         defer_list_ops(entry);
         // Nothing to present either (a frame's end presents only a picture made in it): the step's work ends here.
         note_list_undrawn();

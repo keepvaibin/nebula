@@ -799,8 +799,10 @@ private:
     unsigned compose_room_missed_ = 0u;  // walks the matrix ring had no room for the compose pass in (logged five times)
     unsigned matrix_rows_missed_ = 0u;   // walks the matrix ring had no room for the rows of (logged five times)
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
-    // begin_walk_frame's, kept from frame to frame: the frame's incoming models (id, place) sorted, and each block's model.
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_incoming_models_;
+    // begin_walk_frame's, kept from frame to frame: the models registered by the frame's list and by the undrawn lists before
+    // it (core::IncomingModels), and each block's model.
+    core::IncomingModels frame_incoming_models_;
+    std::vector<const core::RegistryOps*> frame_deferred_registries_;
     std::vector<const core::GpuModel*> frame_block_models_;
     std::uint64_t stat_rows_qpc_ = 0u, stat_rows_walks_ = 0u;  // the walks' time to the end of their rows, and how many
     // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks
@@ -1102,6 +1104,12 @@ private:
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
     [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
     // A list left undrawn: its services' operations to deferred_ops_, for the next frame that walks (render_core.cpp).
+    // At most kMostDeferredLists lists wait: past them (a run of undrawn lists with no walk) a list is left undrawn the old
+    // way, in a frame of its own that applies all of them (deferred_room), so what waits stays bounded.
+    static constexpr std::size_t kMostDeferredLists = 8u;
+    [[nodiscard]] bool deferred_room(const ListEntry& entry) const noexcept {
+        return !entry.ops_waiting || deferred_ops_.size() < kMostDeferredLists;
+    }
     void defer_list_ops(ListEntry& entry);
     struct DeferredOps {
         core::RegistryOps registry;

@@ -23,6 +23,7 @@
 #include <nebula_game_api.h>
 #include <nebula_model.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -355,6 +356,47 @@ struct RegistryOps {
     std::vector<std::uint32_t> freed_models, freed_meshes;
 };
 
+// The model a list's block names as it will be when that list walks. RenderCore::begin_walk_frame sizes the frame's ring
+// rows from it before the walk applies any operations: those of the lists left undrawn before it (RenderCore::
+// deferred_ops_, applied first, oldest first) and then its own. Registries::apply places each registration over what the id
+// held, so the last one wins: the list's own, else the newest deferred list's, else the registry's. Without the deferred
+// lists a model first registered by an undrawn list was looked up in the registry before it was there (an id past the
+// registry's end). A freed model stays in the registry until its retirement passes (Registries::apply, reclaim), so
+// frees change nothing here; an id the registry has never held is none (nullptr), never an index past its end.
+class IncomingModels {
+public:
+    // `deferred`: the undrawn lists' operations, oldest first.
+    void gather(const RegistryOps& own, const RegistryOps* const* deferred, std::size_t deferred_count) {
+        entries_.clear();
+        const auto add = [this](const RegistryOps& ops, std::uint32_t rank) {
+            for (std::uint32_t i = 0; i < ops.models.size(); ++i) {
+                entries_.push_back({ops.models[i].first, rank, i, &ops.models[i].second});
+            }
+        };
+        add(own, 0u);
+        for (std::size_t d = deferred_count; d != 0u; --d) {
+            add(*deferred[d - 1u], static_cast<std::uint32_t>(deferred_count - d + 1u));  // the newest: rank 1
+        }
+        // By id; of one id the newest list first and, in one list, its last registration first.
+        std::sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) {
+            return a.id != b.id ? a.id < b.id : a.rank != b.rank ? a.rank < b.rank : a.index > b.index;
+        });
+    }
+    // A registration among the gathered lists, else nullptr.
+    [[nodiscard]] const GpuModel* incoming(std::uint32_t id) const noexcept {
+        const auto found = std::lower_bound(entries_.begin(), entries_.end(), id, [](const Entry& e, std::uint32_t v) { return e.id < v; });
+        return found != entries_.end() && found->id == id ? found->model : nullptr;
+    }
+    [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+
+private:
+    struct Entry {
+        std::uint32_t id, rank, index;
+        const GpuModel* model;
+    };
+    std::vector<Entry> entries_;
+};
+
 class Registries {
 public:
     void initialize(gpu::Device* device, DeviceGate& gate);
@@ -449,6 +491,8 @@ public:
         assert(id < models_.size());
         return models_[id];
     }
+    // Its model, or nullptr for an id it has never held (an IncomingModels lookup's last step).
+    [[nodiscard]] const GpuModel* model_if_held(std::uint32_t id) const noexcept { return id < models_.size() ? &models_[id] : nullptr; }
     [[nodiscard]] const StaticSlot& slot(std::uint32_t id) const noexcept {
         assert(id < slots_.size());
         return slots_[id];
