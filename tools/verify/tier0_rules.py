@@ -128,6 +128,50 @@ OWED_FONTS = (("website/public/fonts/Delfino", "the website: no licence for it i
 CALLED = {"microsoft.direct3d.d3d12": "DirectX 12 Agility SDK", "FidelityFX-SDK": "FidelityFX SDK"}
 
 
+# The versions the notices state, and where the vendored files say theirs (D-35): (what, the notices' words with the version,
+# the file, its words with the version, or the names of its major, minor and patch macros). A file the tree does not hold
+# is not checked.
+VERSIONS = (
+    ("dav1d", r"dav1d>, version ([\d.]+)", "cmake/dav1d.cmake", r'DAV1D_VERSION \\"([\d.]+)'),
+    ("stb_image", r"`stb_image\.h` v([\d.]+)", "third_party/stb/stb_image.h", r"stb_image - v([\d.]+)"),
+    ("stb_image_write", r"`stb_image_write\.h` v([\d.]+)", "third_party/stb/stb_image_write.h", r"stb_image_write - v([\d.]+)"),
+    ("libarchive", r"## libarchive ([\d.]+)", "third_party/archive/libarchive/libarchive/archive.h",
+     r'ARCHIVE_VERSION_ONLY_STRING "([\d.]+)"'),
+    ("xz", r"\bxz ([\d.]+)", "third_party/archive/xz/src/liblzma/api/lzma/version.h",
+     ("LZMA_VERSION_MAJOR", "LZMA_VERSION_MINOR", "LZMA_VERSION_PATCH")),
+    ("zlib", r"\bzlib ([\d.]+)", "third_party/archive/zlib/zlib.h", r'define ZLIB_VERSION "([\d.]+)"'),
+    ("Streamline", r"Streamline ([\d.]+) headers", "third_party/streamline/include/sl_version.h",
+     ("SL_VERSION_MAJOR", "SL_VERSION_MINOR", "SL_VERSION_PATCH")),
+    ("libwebp", r"## libwebp ([\d.]+)", "third_party/libwebp/src/dec/vp8i_dec.h", ("DEC_MAJ_VERSION", "DEC_MIN_VERSION", "DEC_REV_VERSION")),
+    ("BoringSSL", r"## BoringSSL ([\d.]+)", "third_party/boringssl/NEBULA-PIN.txt", r"(?m)^release\s+(\S+)"),
+    ("bcdec", r"version macros\s+([\d.]+)", "third_party/bcdec/bcdec.h", ("BCDEC_VERSION_MAJOR", "BCDEC_VERSION_MINOR")),
+)
+
+
+def versions(tree, text):
+    """A line for each version the notices state that the vendored file does not say, or do not state at all."""
+    found = []
+    for what, said, name, words in VERSIONS:
+        path = tree / name
+        if not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8", errors="replace")
+        if isinstance(words, tuple):
+            parts = [re.search(r"#\s*define\s+%s\s+(\d+)" % macro, source) for macro in words]
+            have = ".".join(part.group(1) for part in parts) if all(parts) else None
+        else:
+            match = re.search(words, source)
+            have = match.group(1) if match else None
+        stated = re.search(said, text)
+        if have is None:
+            found.append("notices: %s: no version of %s found in it" % (name, what))
+        elif stated is None:
+            found.append("notices: %s states no version of %s (%s says %s)" % (NOTICES, what, name, have))
+        elif stated.group(1).rstrip(".") != have:
+            found.append("notices: %s says %s %s, %s says %s" % (NOTICES, what, stated.group(1).rstrip("."), name, have))
+    return found
+
+
 def notices(tree, say=print):
     tree = pathlib.Path(tree)
     path = tree / NOTICES
@@ -157,6 +201,7 @@ def notices(tree, say=print):
         for owner, what in re.findall(r'L"/([\w.-]+)/([\w.-]+)/releases/download/', vendor.read_text(encoding="utf-8")):
             if ("github.com/%s/%s" % (owner, what)).lower() not in plain:
                 found.append("notices: runtime/src/vendor_download.cpp: downloads %s/%s, which %s does not name" % (owner, what, NOTICES))
+    found += versions(tree, text)
     owed = set()
     for name in tracked(tree):
         if not (FONT.search(name) or name.endswith("fonts.pak")) or name.startswith(OWN_FONTS):
