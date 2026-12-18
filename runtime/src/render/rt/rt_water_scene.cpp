@@ -7,6 +7,7 @@
 #include <iostream>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <limits>
 
 namespace galaxy::render::rt {
@@ -205,10 +206,21 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
             moved = c.x != b.centres[r].x || c.y != b.centres[r].y;
         }
         if (moved) {
-            b.rings = build_clipmap(b.boundary, plane_eye);
+            std::array<ClipmapRing, kClipmapRings> rings = build_clipmap(b.boundary, plane_eye);
             for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
                 b.centres[r] = ring_centre(r, plane_eye);
-                b.slots[r] = ring_blas_slots(b.rings[r], ring_blas_layout(b.boundary, r));
+                RingBlasSlots slots = ring_blas_slots(rings[r], ring_blas_layout(b.boundary, r));
+                // A ring whose snap did not move comes out as it was (RB-03): its revision stays, so it is not uploaded.
+                const auto same = [](const auto& x, const auto& y) {
+                    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
+                };
+                const ClipmapRing& was = b.rings[r];
+                if (b.ring_revisions[r] == 0u || was.centre.x != rings[r].centre.x || was.centre.y != rings[r].centre.y ||
+                    !same(was.vertices, rings[r].vertices) || !same(was.indices, rings[r].indices) || !same(b.slots[r].corners, slots.corners)) {
+                    b.ring_revisions[r] = ++revision_;
+                }
+                b.rings[r] = std::move(rings[r]);
+                b.slots[r] = std::move(slots);
                 b.compute.ring_vertices[r] = static_cast<std::uint32_t>(b.rings[r].vertices.size());
             }
             b.rings_built = true;
@@ -219,6 +231,7 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
         const std::uint32_t n = cube_sphere_subdivisions(desc.size.x, distance, pixels_per_radian);
         if (n != b.sphere_n) {
             b.surface = build_cube_sphere(desc.origin, desc.size.x, n);
+            b.surface_revision = ++revision_;
             b.sphere_n = n;
             ++rebuilt_;
         }
@@ -226,6 +239,7 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
         // The sweep's spacing follows the eye's distance: rebuilt once the eye has moved by its least step.
         if (!b.channel_built || length(view.eye - b.channel_eye) > kChannelStepMin) {
             b.surface = build_channel(b.channel, view.eye, pixels_per_radian);
+            b.surface_revision = ++revision_;
             b.channel_eye = view.eye;
             b.channel_built = true;
             ++rebuilt_;
@@ -303,8 +317,10 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
                 geometry_[i].rings[r] = &b.rings[r];
                 geometry_[i].slots[r] = &b.slots[r];
             }
+            geometry_[i].ring_revisions = b.ring_revisions;
         } else if (!b.surface.positions.empty()) {
             geometry_[i].surface = &b.surface;
+            geometry_[i].surface_revision = b.surface_revision;
         }
         compute_.push_back(b.compute);
     }

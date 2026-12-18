@@ -474,6 +474,12 @@ struct WaterBodyGeometry {
     std::array<const ClipmapRing*, kClipmapRings> rings{};
     std::array<const RingBlasSlots*, kClipmapRings> slots{};
     const SurfaceMesh* surface = nullptr;
+    // The producer's revision of each ring and of the surface (RB-03), raised only when their vertices, triangles or slots
+    // changed: one equal to the revision last uploaded leaves the streams as they are, neither copied nor hashed (a still
+    // camera copied and hashed 3.5 to 7.7 MB of rings a frame). 0: no revision kept (the tests, the probe): the streams'
+    // bytes are hashed as before.
+    std::array<std::uint64_t, kClipmapRings> ring_revisions{};
+    std::uint64_t surface_revision = 0u;
 };
 
 // The pass's own tuning of the falls (waterfall_ribbon.hlsl): the detail normal map's repeat, the flow's phase, the
@@ -568,6 +574,7 @@ struct WaterGpuStats {
     std::uint32_t refused = 0u;         // a dispatch the device refused (its pipeline not made yet)
     std::uint32_t refits = 0u;          // structure refits handed to the tracer (BlasRefit)
     std::uint32_t barriers = 0u;
+    std::uint64_t stream_bytes = 0u;    // ring and surface vertices copied and hashed by upload_streams (RB-03)
 };
 
 class WaterGpuPass {
@@ -635,6 +642,7 @@ private:
     // corners, and the double-buffered displaced vertices and BLAS vertices.
     struct Stream {
         std::uint64_t key = 0u;
+        std::uint64_t revision = 0u;  // WaterBodyGeometry's, as last uploaded (0: none)
         WaterHandle vertices = kNoWaterHandle;
         std::uint32_t vertex_count = 0u;
         WaterHandle corners = kNoWaterHandle;

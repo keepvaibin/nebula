@@ -812,6 +812,14 @@ pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
     s.film_nm = set.film.unwrap_or(s.film_nm);
     s.depth = set.depth.unwrap_or(s.depth);
     s.through = set.through.unwrap_or(s.through);
+    // A sheet its row says lets nothing through (`through=0,0,0`) is opaque: a lawn over the ground, a hedge's face, a
+    // canopy's or a cactus's skin over its body. No light comes through it from behind, and its blades send light back
+    // from many deep: cooked thin, its front took (1 - through) of its colour and the light behind came back grey (Beach
+    // Bowl's and Honeyhive's lawns grey-olive, owner 12-17). What the row says, not how the game culls the draw: a leaf
+    // card, a petal or a wing drawn one-sided still lets light through, its far side's own (rt_shade.hlsli rt_rear_light).
+    if s.transport == Transport::Thin && set.through == Some([0.0; 3]) {
+        s.transport = Transport::Opaque;
+    }
     s.f0_from_art = set.f0_from_art;
     s.wet_mask = set.wet;
     // With none given, the middle of what the substance gives, by its steps and not its sum.

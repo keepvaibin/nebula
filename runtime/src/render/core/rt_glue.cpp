@@ -1339,7 +1339,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
                                                   list.world_steps, walk_.time.t);
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
+        const auto items_from = std::chrono::steady_clock::now();
         rt_scene_items(pass, in);
+        const auto items_to = std::chrono::steady_clock::now();
         // The clear layer's first interface, now that the frame's clear draws are named (frame_clear_draws).
         rt_water_vis();
         // Matter Splatter's blurred edge picture, as the game drew it this frame, for the glow rt_apply lays.
@@ -1802,7 +1804,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // The raster's visibility buffer and first interface, read by the tracer's passes recorded now (none: no pixel
         // is named, RtWalk::frame tells it once).
         const bool vis_read = renderer_.rt_vis_begin(in.vis, in.water_vis);
+        const auto frame_from = std::chrono::steady_clock::now();
         report = rt_->frame(in);
+        if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes)) {
+            // The render thread's share of the walk beside the GPU's pass times (RB-18): its means every kFrames frames.
+            rt_cpu_times_.add(items_from, items_to, frame_from, std::chrono::steady_clock::now());
+        }
         if (vis_read) {
             renderer_.rt_vis_end();
         }
@@ -2446,6 +2453,19 @@ gpu::Pipeline* RenderCore::rt_zero_pipeline(std::uint32_t id, const core::Pipeli
     return pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux);
 }
 
+void RenderCore::RtCpuTimes::add(std::chrono::steady_clock::time_point items_from, std::chrono::steady_clock::time_point items_to,
+                                 std::chrono::steady_clock::time_point frame_from, std::chrono::steady_clock::time_point frame_to) {
+    const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
+    items_ms += ms(items_from, items_to);
+    setup_ms += ms(items_to, frame_from);
+    frame_ms += ms(frame_from, frame_to);
+    if (++frames == kFrames) {
+        std::fprintf(stderr, "[rt] cpu a frame over %u: scene items %.3f ms, setup %.3f ms, tracer record %.3f ms\n", kFrames,
+                     items_ms / kFrames, setup_ms / kFrames, frame_ms / kFrames);
+        *this = RtCpuTimes{};
+    }
+}
+
 std::uint64_t RenderCore::rt_replay_state() const noexcept {
     if (rt_ == nullptr) {
         return 0u;
@@ -3084,16 +3104,39 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
 // (material_block.h block_value: the draw's own, the instance's, the ambient pair in effect). A block of kRtLiveWords:
 // a mask (bit n: value n given), then the values in the head's encoding (a register's channels signed 16 bits in
 // 1/255, the others a byte a channel). False, and nothing added, where the draw gives none (its cooked values stand).
+// A value nothing in the draw gives is its registered block's (material_form_register: the material's value as the game
+// had set it when the form was first drawn, a row the cook only names), as the raster's block takes it (build_block): a
+// Star Bit whose colour the game wrote before its form was registered (StarPiece initMaterialColor0) drew that colour in
+// the raster and the pak's dark grey in the tracer.
 bool RenderCore::rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
                                  std::vector<std::uint32_t>& out) const {
     if (item.constants >= list.constants_count) {
         return false;
     }
     const NebulaFrameConstants& constants = list.constants[item.constants];
-    if (constants.rows != nullptr || constants.slot == NEBULA_NONE32 ||
-        (constants.instance == NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u)) {
+    if (constants.rows != nullptr || constants.slot == NEBULA_NONE32) {
         return false;
     }
+    const core::StaticSlot& base = registries_.slot(constants.slot);
+    const std::uint32_t base_rows = constants.vertex_rows + constants.pixel_rows;
+    const bool registered = base.cpu != nullptr && base.sources != nullptr && base_rows != 0u;
+    if (!registered && constants.instance == NEBULA_NONE32 && constants.ambient == NEBULA_NONE32 && constants.source_count == 0u) {
+        return false;
+    }
+    // The registered row of a named value the game set (not one the cook fixed at load: that is the cooked value). Not
+    // the ambient pair: its registered rows are zeros (the list's pair goes over them, nebula_model.h CROW).
+    const auto registered_value = [&](std::uint8_t source, std::uint32_t index) -> const float* {
+        if (source == NEBULA_SOURCE_AMBIENT) {
+            return nullptr;
+        }
+        for (std::uint32_t r = 0; registered && r < base_rows; ++r) {
+            const NebulaModelRowSource& s = base.sources[r];
+            if (s.source == source && s.index == index && s.part == 0u && (s.flags & NEBULA_SOURCE_AT_LOAD) == 0u) {
+                return base.cpu + std::size_t{r} * 4u;
+            }
+        }
+        return nullptr;
+    };
     core::BlockValues values;
     values.instance = constants.instance != NEBULA_NONE32 ? material_instances_.at(constants.instance, walk_.now->serial) : nullptr;
     values.ambient = constants.ambient != NEBULA_NONE32 && constants.ambient < list.ambient_count
@@ -3127,6 +3170,9 @@ bool RenderCore::rt_program_live(const NebulaFrameList& list, const NebulaFrameI
         named.rows = 1u;
         named.index = kNamed[n].index;
         const float* v = core::block_value(named, values);
+        if (v == nullptr) {
+            v = registered_value(kNamed[n].source, kNamed[n].index);
+        }
         if (v == nullptr) {
             continue;
         }

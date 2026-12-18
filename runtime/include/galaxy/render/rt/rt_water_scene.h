@@ -185,6 +185,8 @@ private:
         std::array<water::ClipmapRing, water::kClipmapRings> rings{};
         std::array<water::RingBlasSlots, water::kClipmapRings> slots{};
         std::array<water::Vec2, water::kClipmapRings> centres{};
+        std::array<std::uint64_t, water::kClipmapRings> ring_revisions{};  // WaterBodyGeometry's (RB-03)
+        std::uint64_t surface_revision = 0u;
         bool rings_built = false;
         water::SurfaceMesh surface;
         std::uint32_t sphere_n = 0u;
@@ -212,6 +214,7 @@ private:
     bool begun_ = false;
     std::optional<std::uint32_t> zones_stamp_;   // the zones the falls' table was last made for (none: every fall's)
     std::uint32_t rebuilt_ = 0u;
+    std::uint64_t revision_ = 0u;  // the last revision given a ring or a surface: never given twice
     bool told_ = false;  // the stage's first plan logged (its dispatches, and that it has no caustics pass)
 };
 

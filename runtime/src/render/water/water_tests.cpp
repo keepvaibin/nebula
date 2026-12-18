@@ -1129,6 +1129,43 @@ void test_pak_golden() {
                           : "NFLD: the tracer's medium is the larger water body's (the bowl, the ring made smaller)");
     }
 
+    // A fall's foot at the water it falls into (rt_fall_drop, owner 12-18): the ring made a level pool about the fall's
+    // middle, its surface `over` above the authored foot. Within kFallMeetsReach of the drop the drop is shortened to the
+    // surface; a pool beyond that reach, one beside the fall or one below its foot leaves it whole; the table's drop and
+    // the ribbon's are the same.
+    {
+        const float foot = 0.5f * (fall_body.lip0[1] + fall_body.lip1[1]) - fall_body.drop;
+        const auto drop_over = [&](float over, float aside) {
+            Blob b = blob_of(kGolden, n);
+            const std::size_t at = 96 + 256;
+            put_u32(b, at + offsetof(NfldBody, kind), static_cast<std::uint32_t>(FluidBodyKind::Pool));
+            put_u32(b, at + offsetof(NfldBody, flags), 0u);
+            put_u32(b, at + offsetof(NfldBody, rail_first), 0u);  // a pool has no rail
+            put_u32(b, at + offsetof(NfldBody, rail_count), 0u);
+            const float origin[3] = {fall_body.origin[0] + aside, foot + over, fall_body.origin[2]};
+            const float side[3] = {1.0f, 0.0f, 0.0f}, up[3] = {0.0f, 1.0f, 0.0f}, front[3] = {0.0f, 0.0f, 1.0f}, size[3] = {600.0f, 0.0f, 600.0f};
+            for (int k = 0; k < 3; ++k) {
+                put_f32(b, at + offsetof(NfldBody, origin) + 4 * k, origin[k]);
+                put_f32(b, at + offsetof(NfldBody, side) + 4 * k, side[k]);
+                put_f32(b, at + offsetof(NfldBody, up) + 4 * k, up[k]);
+                put_f32(b, at + offsetof(NfldBody, front) + 4 * k, front[k]);
+                put_f32(b, at + offsetof(NfldBody, size) + 4 * k, size[k]);
+            }
+            reseal(b);
+            WaterStageData pooled;
+            if (load_water_pak(b.span(), pooled) != PakError::None) {
+                return -1.0f;
+            }
+            const auto rows = rt_fall_texels(pooled);
+            return rows.size() == kRtFallTexels && pooled.fall_desc(2).drop == rows[0][3] ? rows[0][3] : -2.0f;
+        };
+        check(std::fabs(drop_over(100.0f, 0.0f) - (fall_body.drop - 100.0f)) < 1e-2f,
+              "NFLD: a fall's foot is the surface of the pool it falls into, 100 units over its mesh's bottom");
+        check(drop_over(0.5f * fall_body.drop, 0.0f) == fall_body.drop, "NFLD: a pool half the drop up is not the fall's foot");
+        check(drop_over(100.0f, 2000.0f) == fall_body.drop, "NFLD: a pool beside the fall is not its foot");
+        check(drop_over(-100.0f, 0.0f) == fall_body.drop, "NFLD: a pool under the foot leaves the drop whole");
+    }
+
     // Every truncation and every flipped byte is refused.
     std::uint32_t short_taken = 0;
     for (std::size_t k = 0; k < n; ++k) {
@@ -1511,6 +1548,22 @@ void test_compute_plan() {
         check(refused_for(validate_water_compute(plan_water_compute(s.frame, s.bodies, traced, unread), s.bodies, traced),
                           "caustics_clear runs in a frame that reads no caustics"),
               "planted: caustics planned for a frame that reads none are refused");
+    }
+    {
+        // RB-08: nor the falls' material atlas (224.5 MB at a stage's falls): the clear layer makes the falls from their
+        // table (rt_waves.hlsli), so the tracer's frame plans no ribbon material and ensure_atlas makes nothing; the
+        // raster path's frame still does. rt_water_scene.cpp says so for every traced frame.
+        WaterComputeInput traced = s.input;
+        traced.falls_read = false;
+        const auto ribbons = [](const WaterComputePlan& p) {
+            return std::count_if(p.dispatches.begin(), p.dispatches.end(), [](const ComputeDispatch& d) { return d.pass == WaterPass::RibbonMaterial; });
+        };
+        const WaterComputePlan p = plan_water_compute(s.frame, s.bodies, traced);
+        check(ribbons(plan) == 1 && ribbons(p) == 0 && validate_water_compute(p, s.bodies, traced).empty(),
+              "compute: a frame that reads no fall atlas plans no ribbon material (the raster frame's one)");
+        const std::string scene = squash(strip_comments(shader_source("../src/render/rt/rt_water_scene.cpp")));
+        check(scene.find("input.falls_read=false;") != std::string::npos && scene.find("input.caustics_read=false;") != std::string::npos,
+              "source guard: the tracer's water input reads neither the fall atlas nor the caustics");
     }
     {
         WaterComputePlan p = plan;   // the columns before the rows
@@ -2014,13 +2067,86 @@ void test_shader_guard() {
     // Laid by its smooth shape, never its facets (owner 12-17: slats under Beach Bowl's lip); clear tinted water and white
     // ribbons by fall_water_light, no frosted body (owner 12-17: jelly), lit from both sides (fall_light: the cache's).
     check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){fall_w=fall_water_at(rt_wave_world(s.at),rt_world_dir(shape_eye));}") != std::string::npos &&
-              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,dir,n,sheet,sun_v,light,froth,fall_w.white),fall_w.water);") != std::string::npos &&
+              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,sheet,light,froth,fall_w.white,mirror),fall_w.water);") != std::string::npos &&
               t.find("returnlerp(water_,fall_aerated(m,kFallWhiteGreen)*froth,white);") != std::string::npos && t.find("fall_body_share") == std::string::npos &&
               t.find("rt_sharc_find_smooth(at,-n,") != std::string::npos && foam_branch.find("fall_opacity(") == std::string::npos &&
               foam_branch.find("g_sky_light") == std::string::npos,
           "shader guard: a fall's white water lies within its water, lit from both sides, and its gaps are air");
     check(clear_fall.find("fall_matte=1.0f-fall_mirror_share(fall_w);") != std::string::npos,
           "shader guard: rt_clear's fall mirror lies over its clear water alone");
+    // TO-PEER Batch A: L = (1 - W) L_gap + W Q L_foam + W (1 - Q)[F L_mirror + (1 - F)(T L_behind + L_scatter)]. The
+    // clear water passes (1 - F) into the sheet in rt_transmit, its F the same face's as rt_clear's; rt_clear adds the
+    // mirror and takes nothing more from a fall's T; the sheet's optics are its kind's authored medium over its own way,
+    // the medium's light (water_glow) not added again, no fixed tint or glow by its deep colour.
+    check(foam_branch.find("constfloatmirror=meniscus_fresnel(saturate(-dot(n_eye,look)),ior,1.0e4f);") != std::string::npos &&
+              t.find("constfloat3water_=(1.0f-mirror)*fall_sheet(seen,sheet,light);") != std::string::npos &&
+              c.find("constfloat3keep_rgb=foam?float3(1.0f,1.0f,1.0f):1.0f-mirror_rgb;") != std::string::npos &&
+              c.find("paths.fresnel=water||foam?meniscus_fresnel(c,seen_ior,water?waterline_seen(int2(id.xy),guide.r):1.0e4f):f;") != std::string::npos,
+          "shader guard: a fall's mirror and its sheet share its clear water once (energy kept)");
+    const std::string sheet_fn = squash(function_body(transmit, "float3 fall_sheet("));
+    check(sheet_fn.find("constfloat3pass_=exp(-sigma_t*max(sheet,0.0f));") != std::string::npos &&
+              sheet_fn.find("returnpass_*seen+albedo*(1.0f-pass_)*light;") != std::string::npos &&
+              squash(function_body(transmit, "float3 fall_sigma_a(")).find("g_fall.x*") != std::string::npos &&
+              foam_branch.find("water_glow(") == std::string::npos && t.find("fall_tint") == std::string::npos &&
+              t.find("kFallGlow=") == std::string::npos && t.find("deep.b-deep.g") == std::string::npos,
+          "shader guard: a fall's sheet is its kind's authored medium over its own way, nothing laid by its deep colour");
+    {
+        // The authored media (water_plan.h fall_absorb, fall_scatter) over a strand's way, as fall_sheet reads them.
+        const auto pass_of = [](const WaterOptics& o, float ratio, float way) {
+            return std::exp(-(o.fall_absorb * ratio + o.fall_scatter) / kFallStrandWay * way);
+        };
+        const WaterOptics& lagoon = water_optics(WaterKind::Lagoon);
+        const WaterOptics& fresh = water_optics(WaterKind::Fresh);
+        const float green_depth = lagoon.fall_absorb + lagoon.fall_scatter;
+        const float red_kept = pass_of(lagoon, lagoon.absorb.x, kFallStrandWay);
+        check(green_depth >= 0.085f && green_depth <= 0.133f && red_kept >= 0.45f && red_kept <= 0.60f,
+              "a lagoon's fall (Beach Bowl's) is its sea glass: green 0.085 to 0.133 deep at mid-sheet, red 45 to 60% kept");
+        check(pass_of(fresh, fresh.absorb.x, kFallStrandWay) > 0.9f && pass_of(fresh, 1.0f, kFallStrandWay) > 0.97f,
+              "a fresh fall (Honeyhive's) is clear water");
+        check(pass_of(lagoon, lagoon.absorb.x, 0.0f) == 1.0f && pass_of(lagoon, 1.0f, 2.0f * kFallStrandWay) < pass_of(lagoon, 1.0f, kFallStrandWay),
+              "a sheet's colour grows with its way and none is left as it thins to nothing");
+        const std::string rt_frame = squash(strip_comments(shader_source("rt/rt_frame.hlsli")));
+        check(rt_frame.find("float4g_fall;") != std::string::npos, "shader guard: the frame carries the kind's fall");
+    }
+    // A fall's ribs bend its way out against its smooth shape at full precision (rt_surface.hlsl g_shape), never the
+    // guide's packed normal: its 1.5 degree steps stepped the refracted cliff edge under Beach Bowl's lip.
+    check(t.find("constfloat3shape=rt_unoct(g_shape.Load(here));") != std::string::npos && t.find("rt_unpack_normal(guide.a)") == std::string::npos,
+          "shader guard: a fall's shape is its smooth normal whole, not the guide's packed one");
+    // Where a fall strikes the water below, its plunge's white water lies on that water, lit in T, with no mirror: the
+    // receiving surface no longer meets the sheet at a hard line (Honeyhive's diagonal cut at its foot).
+    {
+        const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        check(t.find("fall_plunge(") == std::string::npos &&
+                  clear_t.find("under=lerp(under,kPlungeAlbedo*(sun*v+sky),plunge);") != std::string::npos &&
+                  clear_t.find("constfloatplunge=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
+                  clear_t.find("constfloatmatte_share=foam?fall_matte:plunge;") != std::string::npos,
+              "shader guard: a fall's plunge is white water on the water it strikes, mirrorless");
+    }
+    {
+        const std::string waves = squash(strip_comments(shader_source("rt/rt_waves.hlsli")));
+        const std::string threads = squash(function_body(waves, "floatfall_filaments("));
+        check(threads.find("threads=max(threads,amp*pow(") != std::string::npos && threads.find("returnthreads;") != std::string::npos,
+              "shader guard: white water is threads, the brightest octave's, never thickened into solid masses");
+        // The impact is the filaments at full churn, never a solid white over its last 600 units (a grey curtain above
+        // Honeyhive's pool, owner 12-18).
+        const std::string of = squash(function_body(waves, "FallWaterfall_water_of("));
+        check(of.find("constfloatband=max(smoothstep(kFallRibbonFrom,kFallRibbonFrom+kFallRibbonRise,churn),impact);") != std::string::npos &&
+                  of.find("w.white=lerp(w.white,1.0f,impact);") == std::string::npos,
+              "shader guard: a fall's impact is white threads at full churn, not a solid white");
+        // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
+        // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
+        check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
+                  std::string::npos,
+              "shader guard: a fall's frame is its own down to its foot, never the next fall's lip above that one's span");
+    }
+    // The sheet thins to nothing over the last kFallFootTaper of its impact, ending at its foot (the water's surface,
+    // rt_fall_drop), wherever it is drawn: whole to its foot, a pool's angled face nearer cut it along a diagonal.
+    check(t.find("fall_foot=1.0f-smoothstep(fp.drop-taper,fp.drop,fp.at.z);") != std::string::npos &&
+              t.find("fall_foot*=lerp(1.0f,smoothstep(") != std::string::npos,
+          "shader guard: a fall's sheet tapers to nothing at its foot, then fades in front of what is drawn there");
+    check(t.find("constfloatfade=max(kFallFootFade*fp.thick,kShoreEdge*slack);") != std::string::npos,
+          "shader guard: a fall fades where it meets what is drawn over its sheet's thickness, not a share of its drop "
+          "(Honeyhive's bank cut its foot along a diagonal)");
 
     // Under water: the exact Fresnel (whole past the critical angle), R1, no Schlick taps.
     const std::string under = between(t, "if(from_under){", "#else");
@@ -2964,6 +3090,29 @@ void test_gpu_recording() {
         (void)pass.record_async(dev, p, s.bodies, s.input, s.geometry, s.state);
     }
     check(dev.freed.size() > freed_before, "gpu pass: and freed after kWaterHoldFrames");
+    {
+        // RB-03: with the producer's revisions (rt_water_scene.cpp) a frame whose rings are as uploaded copies and hashes
+        // none of them; without, or with a revision raised on unchanged rings, every ring's bytes are read again (and,
+        // the same bytes, nothing new is made).
+        const auto frame_bytes = [&](std::uint64_t f, std::uint64_t revision) {
+            dev.ops.clear();
+            gpu_scene(s, f, true, {400.0f, 0.0f});
+            for (WaterBodyGeometry& g : s.geometry) {
+                g.ring_revisions.fill(revision);
+                g.surface_revision = g.surface != nullptr ? revision : 0u;
+            }
+            s.input.last = pass.copies();
+            (void)pass.record_async(dev, plan_water_compute(s.frame, s.bodies, s.input), s.bodies, s.input, s.geometry, s.state);
+            return pass.stats().stream_bytes;
+        };
+        const std::uint64_t made_before = dev.made;
+        const std::uint64_t unknown = frame_bytes(100u, 0u);
+        const std::uint64_t first = frame_bytes(101u, 7u);
+        const std::uint64_t still = frame_bytes(102u, 7u);
+        const std::uint64_t raised = frame_bytes(103u, 8u);
+        check(unknown > 0u && first == unknown && still == 0u, "gpu pass: rings at the revision uploaded are neither copied nor hashed");
+        check(raised == unknown && dev.made == made_before, "planted: a raised revision reads every ring again, and makes nothing for the same bytes");
+    }
 
     // The window: what was drawn on one body's plane is not moved onto another's, and only the body it lies on shows it.
     {

@@ -539,9 +539,11 @@ void set_present_waits_for_refresh(bool waits) noexcept;
 // added. A report older than 100 ms (loading, other scenes, a game that never reports) counts as no.
 void note_frame_generation_allowed(bool allowed) noexcept;
 [[nodiscard]] bool frame_generation_allowed() noexcept;
-// The rate the game presents at: max_fps, or 60 while frame generation runs.
+// The rate the game presents at: 60 while frame generation adds frames (the generated ones reach the player's rate), else
+// max_fps. Generation chosen but not allowed (a menu, a load, another scene: no frames are generated) presents at max_fps:
+// at 60 then, the player saw 60 with no frames between (GH/45).
 [[nodiscard]] inline float presented_max_fps(const RenderConfig& cfg) noexcept {
-    return frame_generation_running() ? static_cast<float>(kGameStepsPerSecond) : cfg.max_fps;
+    return frame_generation_running() && frame_generation_allowed() ? static_cast<float>(kGameStepsPerSecond) : cfg.max_fps;
 }
 
 // The rate the present pacer holds presents to (0: no hold), from the cap (presented_max_fps: 0 matches the refresh,

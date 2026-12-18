@@ -85,6 +85,12 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves
 // (rt_stage.h rt_pipelines_made, for a watchdog; RtHoldWatch).
 inline std::atomic<std::uint32_t> g_rt_pipelines_made{0u};
+// The tracer's images whose size follows the scene's (all but the blue noise and the froxels: rt_walk.cpp ensure_images),
+// in the bytes the device placed them in, and the scene's pixels they were made for: resolution_fit.h
+// tracer_resident_bytes scales them to an asked size, so a larger internal resolution counts the tracer's memory too
+// (RB-32). Both 0 while the tracer holds no images.
+inline std::atomic<std::uint64_t> g_rt_scaled_bytes{0u};
+inline std::atomic<std::uint64_t> g_rt_scaled_pixels{0u};
 // Every pass a start's thread (RtMaking) has been asked for and not yet finished (made or refused), this process: what a
 // scene's load still waits for (RenderCore::pipeline_progress, NEBULA_OPTION_SCENE_PIPELINES), so play begins with no
 // pass in flight. On Direct3D 12 a pass's creation holds the frame's Present (core/present_gate.h): transmit's 16 s

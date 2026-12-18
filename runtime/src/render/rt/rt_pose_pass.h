@@ -55,6 +55,34 @@ bool pose_bind_table(std::span<const NebulaModelDrawMatrix> draws, std::span<con
 // FNV-1a 64 over the palette's bits; never 0.
 [[nodiscard]] std::uint64_t pose_hash(std::span<const float> palette) noexcept;
 
+// How far a palette may move from the one a draw was last given its identity for and keep it (PoseHold): each linear
+// entry by kPoseHoldLinear, each place by kPoseHoldPlace and kPoseHoldPlaceShare of its size. The products' rounding
+// under a moving camera stays well inside (a few ulps of the places); a vertex 100 units from its joint is then held
+// within 0.002 units of exact near the origin and 0.05 at 40000 out (Mario stands 160).
+inline constexpr float kPoseHoldLinear = 1e-5f, kPoseHoldPlace = 2e-3f, kPoseHoldPlaceShare = 1e-6f;
+
+// RB-15: each draw's pose identity for PoseSchedule, held while its palette is within float rounding of the one it was
+// last given for. The palette is to_tracer * eye_from_joint * joint_from_bind: with the camera moving both outer factors
+// change and the product's low bits with them (238 of 239 frames gave a standing actor a new pose_hash, every one posed
+// and refitted), though its joints in the tracer's world never moved. A palette beyond the bounds takes the pose_hash of
+// its bits and becomes the one compared, so a pose is never held further than the bounds from the last posed one.
+class PoseHold {
+public:
+    [[nodiscard]] std::uint64_t identity(std::uint64_t key, std::span<const float> palette, std::uint64_t frame);
+    // Draws not named in the last `frames` frames are forgotten.
+    void forget_unseen(std::uint64_t frame, std::uint64_t frames);
+    void clear() noexcept { held_.clear(); }
+    [[nodiscard]] std::size_t size() const noexcept { return held_.size(); }
+
+private:
+    struct Held {
+        std::vector<float> palette;
+        std::uint64_t hash = 0u;
+        std::uint64_t seen = 0u;
+    };
+    std::unordered_map<std::uint64_t, Held> held_;
+};
+
 // The CPU's form of rt_pose.hlsl for one vertex (the tests', and the reference the shader is held to): its position and
 // its normal through the palette and the draw table as the shader takes them. False where the shader places it at the
 // origin (a joint or draw matrix past its table, a value that is not a number).

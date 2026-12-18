@@ -29,7 +29,9 @@
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
-// specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none).
+// specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none). The radiance
+// cache is read for a thin sheet's far side (rt_shade.hlsli rt_rear_light).
+#define NEBULA_RT_SHARC 1
 #include "rt_common.hlsli"
 #include "rt_shade.hlsli"
 #include "rt_tone.hlsli"
@@ -431,7 +433,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     // specular picture's, or where none was made the light from every side.
     const float3 around = pbr_flesh_light(light * cue + lamps, made.scatter);
     const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
-    float3 shaded = pbr_gather(made, shares, around, around, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), around,
+    // A thin sheet's far side takes its own side's light (rt_rear_light), through it toward the eye by its `behind` and
+    // `straight` shares; its near side's light here passed the face's own light through to itself (W5 thin-sheet
+    // o.behind): leaves, petals and wings washed toward white.
+    float3 rear = around;
+    [branch] if (rt_has_rear(shares)) {
+        uint rear_seed = rt_seed(id.xy, g_more.y, 89u);
+        rear = pbr_flesh_light(rt_rear_light(place_at(pixel.xy), smooth_, light, rear_seed), made.scatter);
+    }
+    float3 shaded = pbr_gather(made, shares, around, rear, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), rear,
                                sun_shown * pbr_flesh_light(square * cue, made.scatter)) + mirrored;
     if (furred) {
         shaded += square * (rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way) * cue);

@@ -24,8 +24,6 @@ static const float kEnhEnvGraze = 0.80;      // gain added at grazing angles, Sc
 
 bool enh_on() { return (view_flags & 2u) != 0u; }
 
-#define AMBIENT_TERM(x) (x)
-
 float3 enh_lin(float3 c) { return pow(max(c, 0.0), 2.2); }
 float3 enh_srgb(float3 c) { return pow(max(c, 0.0), 1.0 / 2.2); }
 

@@ -116,7 +116,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Material", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Base", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Layer Item", ImageFormat::Rg16f, RtSize::Full, false},
-    {"Nebula RT Clear Framed", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Clear Shape", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -718,6 +718,7 @@ void RtWalk::stop() noexcept {
     water_programs_ = false;
     water_changes_ = 0u;
     pose_schedule_.reset(0u);
+    pose_hold_.clear();
     posed_buffer_ = rt::kNoBuffer;
     pose_streams_.clear();
     particle_indices_ = rt::kNoBuffer;
@@ -831,6 +832,8 @@ void RtWalk::retire_heap(std::uint64_t frame_index) noexcept {
 }
 
 void RtWalk::free_images(std::uint64_t frame_index) noexcept {
+    g_rt_scaled_bytes.store(0u, std::memory_order_relaxed);
+    g_rt_scaled_pixels.store(0u, std::memory_order_relaxed);
     retire_heap(frame_index);
     for (auto& set : images_) {
         for (std::uint32_t& image : set) {
@@ -985,6 +988,31 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     if (made) {
         history_ = false;
     }
+    if (made || width != images_width_ || height != images_height_) {
+        // The scene-sized images' bytes for the renderers' memory fit (rt_shaders.h g_rt_scaled_bytes): each made one by
+        // one at its footprint (twice with its history), and the shared heap by the scene-sized share of what it holds.
+        std::uint64_t own = 0u, shared_scaled = 0u, shared_all = 0u;
+        for (std::size_t r = 1; r < kRtResCount; ++r) {
+            const RtResInfo& info = kInfo[r];
+            if (images_[0][r] == rt::kNoImage) {
+                continue;
+            }
+            unsigned w = 0u, h = 0u, d = 1u;
+            extent(info, w, h, d);
+            const std::uint64_t bytes = backend_.image_footprint(info.format, w, h, d).bytes;
+            const bool scaled = info.size != RtSize::Noise && info.size != RtSize::Froxel;
+            if (aliased_[r]) {
+                shared_all += bytes;
+                shared_scaled += scaled ? bytes : 0u;
+            } else if (scaled) {
+                own += bytes * (info.history ? 2u : 1u);
+            }
+        }
+        const double heap = alias_heap_ != rt::kNoHeap ? static_cast<double>(alias_plan_.heap_bytes) : 0.0;
+        const double heap_scaled = shared_all != 0u ? heap * static_cast<double>(shared_scaled) / static_cast<double>(shared_all) : 0.0;
+        g_rt_scaled_bytes.store(own + static_cast<std::uint64_t>(heap_scaled), std::memory_order_relaxed);
+        g_rt_scaled_pixels.store(std::uint64_t{width} * height, std::memory_order_relaxed);
+    }
     images_width_ = width;
     images_height_ = height;
     return true;
@@ -1123,7 +1151,7 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     if (!rt::pose_palette(joints, *streams->streams.tables.inverse_binds, to_tracer, pose_tracer_scratch_)) {
         return false;
     }
-    const std::uint64_t hash = rt::pose_hash(pose_tracer_scratch_);
+    const std::uint64_t hash = pose_hold_.identity(skin.key, pose_tracer_scratch_, in.frame_index);
     rt::PoseStep step;
     if (!pose_schedule_.name(skin.key, skin.vertex_count, hash, in.frame_index, step)) {
         // No room left in a buffer of this size (its slots scattered): a larger one, every draw placed anew in it.
@@ -1278,6 +1306,7 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
         backend_.buffer_for(posed_buffer_, true);
     }
     pose_schedule_.end_frame(in.frame_index);
+    pose_hold_.forget_unseen(in.frame_index, 120u);
     pose_particles(in, report);
     const rt::BufferView rows = in.mesh[rt::kPassMeshArenas];
     std::uint64_t bytes = 0u;
@@ -1602,6 +1631,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // many times a frame); the slot's last finished frame's times into the window first.
     timing_ = (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) || ::galaxy::bench::tracer_timed()) && !in.reference && !in.paths;
     if (timing_) {
+        cpu_parts_.start();
         read_pass_times(slot, in.width, in.height, in.parts, in.graphics_queue);
         // The tracer's whole graphics work from here (its builds) to its last pass: the graphics side of the queues'
         // spans (Backend::queue_times), beside the water's async submission.
@@ -1612,12 +1642,18 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
     // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
+    if (timing_) {
+        cpu_parts_.mark(0u);
+    }
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
     // The cook's micromaps of meshes built by now: copied into the tracer's buffers here, built by the geometry's next
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
     pose_skins(in, report);
+    if (timing_) {
+        cpu_parts_.mark(1u);
+    }
     // The stage's water (rt_water_scene.h): its compute in the async queue's commands beside the visibility (serial in
     // these on a device without the queue, or a frame that filled the stage's resources into them), its falls and
     // medium for the clear layer below.
@@ -1678,6 +1714,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
+    if (timing_) {
+        cpu_parts_.mark(2u);
+    }
     scene_.begin();
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
@@ -1790,6 +1829,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.guides = in.guides;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
+    if (timing_) {
+        cpu_parts_.mark(3u);
+    }
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
@@ -2053,6 +2095,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const float body[4] = {o.deep.x, o.deep.y, o.deep.z, o.particle_ways};
         std::copy(std::begin(absorb), std::end(absorb), fc.water_absorb);
         std::copy(std::begin(body), std::end(body), fc.water_body);
+        // The kind's fall, authored (rt_transmit.hlsl fall_water_light): never read off its deep colour.
+        const float fall[4] = {o.fall_absorb / water::kFallStrandWay, o.fall_scatter / water::kFallStrandWay, 0.0f, 0.0f};
+        std::copy(std::begin(fall), std::end(fall), fc.fall);
     }
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
@@ -2082,6 +2127,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         noise_filled_ = fill_noise(in, common);
     }
 
+    if (timing_) {
+        cpu_parts_.mark(4u);
+    }
     // Every pass in its order. A pass whose inputs an earlier pass of this frame did not write (no shader in this build,
     // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them. `step` is g_pass.y;
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
@@ -2565,7 +2613,28 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     } else {
         told_ = nullptr;
     }
+    if (timing_) {
+        cpu_parts_.mark(5u);
+        cpu_parts_.end();
+    }
     return report;
+}
+
+void RtWalk::CpuParts::mark(std::size_t part) noexcept {
+    const auto now = std::chrono::steady_clock::now();
+    ms[part] += std::chrono::duration<double, std::milli>(now - last).count();
+    last = now;
+}
+
+void RtWalk::CpuParts::end() noexcept {
+    if (++frames == kFrames) {
+        std::fprintf(stderr,
+                     "[rt] walk cpu a frame over %u: structures %.3f ms, skins %.3f ms, water %.3f ms, instances %.3f ms, "
+                     "tables %.3f ms, passes %.3f ms\n",
+                     kFrames, ms[0] / kFrames, ms[1] / kFrames, ms[2] / kFrames, ms[3] / kFrames, ms[4] / kFrames,
+                     ms[5] / kFrames);
+        *this = CpuParts{};
+    }
 }
 
 void rt_smooth_corner_normals(const std::uint32_t* places, std::uint32_t corners, float* normals) {

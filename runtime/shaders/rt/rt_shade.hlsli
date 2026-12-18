@@ -76,6 +76,9 @@ float rt_lum(float3 c) {
 }
 
 #include "rt_sampling.hlsli"
+#if defined(NEBULA_RT_SHARC)
+#include "rt_sharc.hlsli"  // a thin sheet's far side's light (rt_rear_light)
+#endif
 
 // ---- Rays.
 // The nearest thing of `mask` on the ray (cutouts where their maps say they are; the walk the sun pass takes,
@@ -1197,6 +1200,26 @@ float rt_hit_sun_soft(RtHit h, float3 toward) {
     return dot(h.ns, toward) > 0.0f ? chiang_factor(h.ng, h.ns, toward) : 1.0f;
 }
 
+// The sky's and the bounce's light on a thin sheet's far side (a leaf, a petal, a wing: its `behind` and `straight`
+// shares), `n` its normal toward the eye: the radiance cache's cell for the far side's normal (rt_sharc.hlsli keeps the
+// two sides of a thin wall apart), else `front`, the near side's, where the cache holds no cell for it or the pass reads
+// no cache. By the near side's light the sheet passed its own face's light through to itself, the face lit twice:
+// leaves and wings washed toward white (W5 thin-sheet o.behind). A pass that defines RT_REAR_NEAR (rt_transmit.hlsl,
+// held to kRtStartPassBytesMost of DXIL as a pass made at the start) keeps the near side's for its hits.
+float3 rt_rear_light(float3 at, float3 n, float3 front, inout uint seed) {
+    float3 rear = front;
+#if defined(NEBULA_RT_SHARC) && !defined(RT_REAR_NEAR)
+    float3 found;
+    if (rt_sharc_find(at, -n, seed, found)) {
+        rear = found;
+    }
+#endif
+    return rear;
+}
+bool rt_has_rear(PbrLook look) {
+    return any(look.behind + look.straight > 0.0f);
+}
+
 // What a hit sends back toward the ray, radiance: its record through the closure (pbr_look, pbr_light, pbr_gather), with
 //   toward, sun  the sun: the way to it and its light there on a face square to it, its visibility in it;
 //   d            the lamps' light at the hit;
@@ -1215,7 +1238,12 @@ float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, f
                           (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
     const float3 seen = d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = pbr_flesh_light(d + o, s.scatter);
-    return pbr_gather(s, look, light, light, seen, seen, o, lights);
+    float3 rear = o;
+    [branch] if (rt_has_rear(look)) {
+        uint rear_seed = rt_hash(asuint(h.at.x) ^ rt_hash(asuint(h.at.y) ^ rt_hash(asuint(h.at.z))));
+        rear = rt_rear_light(h.at, h.ns, o, rear_seed);
+    }
+    return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);
 }
 
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {

@@ -2077,8 +2077,11 @@ fn review(table: &str, stem: &str, name: &str, r: &mut Reading) {
 }
 
 /// The metals' F0, linear (Lagarde and de Rousiers 2014, Hoffman 2015: the spectral
-/// means in sRGB primaries; brass Real-Time Rendering 4th ed. 9.2). rt_mirror.hlsli mirror_metal_f0 holds the same.
-pub const METAL_KINDS: [(&str, [f32; 3]); 7] = [
+/// means in sRGB primaries; brass Real-Time Rendering 4th ed. 9.2). rt_material.hlsli rt_grey_metal_hue holds the grey
+/// ones' hue. Weathered steel: bare steel's hue (iron's) under an oxide film and grime, a third of its light gone (F0
+/// 0.33 by the owner's 0.28 to 0.38, 12-17): Battlerock's saucer hulls, which at iron's 0.565 and roughness 0.30
+/// mirrored the yellow nebula as cream.
+pub const METAL_KINDS: [(&str, [f32; 3]); 8] = [
     ("gold", [1.000, 0.766, 0.336]),
     ("silver", [0.972, 0.960, 0.915]),
     ("copper", [0.955, 0.638, 0.538]),
@@ -2086,6 +2089,7 @@ pub const METAL_KINDS: [(&str, [f32; 3]); 7] = [
     ("chrome", [0.550, 0.556, 0.554]),
     ("brass", [0.910, 0.778, 0.423]),
     ("platinum", [0.673, 0.637, 0.585]),
+    ("weathered-steel", [0.328, 0.330, 0.338]),
 ];
 /// The share of the sun a crown of leaves' far side takes (light through the
 /// leaves; rt_frame.hlsli kCardThrough, a card's), and a cloud's.

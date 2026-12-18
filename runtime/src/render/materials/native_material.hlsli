@@ -17,8 +17,6 @@
 // trample star).
 #if NATIVE_LIT
 #include "program_lit.hlsli"
-#else
-#define AMBIENT_TERM(x) (x)
 #endif
 
 #ifndef NATIVE_COORDS

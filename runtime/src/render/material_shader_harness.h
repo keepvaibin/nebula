@@ -116,8 +116,6 @@ struct NativeVertex {
 @LIGHTS@
 #if NATIVE_LIT
 #include "program_lit.hlsli"
-#else
-#define AMBIENT_TERM(x) (x)
 #endif
 static uint g_light_base;
 float4 native_normal_row(uint r) { return rows[r + 3u]; }

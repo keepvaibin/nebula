@@ -607,7 +607,8 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string original = code_of(text, "void fur_light(float3 eye");
     const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
-    expect(original.size() == 759u && fnv1a(original) == 0xd2de0fa01d7510a2ull, "the original look's fur channels are the code it shipped with");
+    // 731 and 0x9f164769a8a01f4c since the ambient's AMBIENT_TERM(x), (x) everywhere, left the text (P-368): the same sums.
+    expect(original.size() == 731u && fnv1a(original) == 0x9f164769a8a01f4cull, "the original look's fur channels are the code it shipped with");
     expect(pixel.size() == 506u && fnv1a(pixel) == 0x17effc87b3ad065full && pixel.find("native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color)") != std::string::npos,
            "the fur's pixel stage is the code it shipped with, the radial fog's eye handed in");
     const std::string vertex = code_of(text, "void material_vertex(NativeVertex v, inout NativeVaryings o) {");
@@ -667,6 +668,18 @@ void the_fur(const std::string& folder) {
     expect(text.find("#include \"rt_fur.hlsli\"") != std::string::npos && text.find("& kLookFur) != 0u") != std::string::npos &&
               text.find("furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way)") != std::string::npos,
           "fur: rt_apply.hlsl lights a furred skin as strands");
+    // W5 thin-sheet o.behind: a thin sheet's far side takes its own side's light (rt_rear_light: the radiance cache's cell
+    // for the far side's normal), never its near side's passed through to itself, on the screen and at a ray's hit.
+    {
+        std::ifstream shade_in(folder + "/../../../shaders/rt/rt_shade.hlsli", std::ios::binary);
+        const std::string shade((std::istreambuf_iterator<char>(shade_in)), std::istreambuf_iterator<char>());
+        expect(text.find("pbr_gather(made, shares, around, rear,") != std::string::npos && text.find("pbr_gather(made, shares, around, around,") == std::string::npos &&
+                   text.find("#define NEBULA_RT_SHARC 1") != std::string::npos &&
+                   shade.find("if (rt_sharc_find(at, -n, seed, found))") != std::string::npos &&
+                   shade.find("return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);") != std::string::npos &&
+                   shade.find("return pbr_gather(s, look, light, light, seen, seen, o, lights);") == std::string::npos,
+               "thin sheets: the far side's light (rt_rear_light) behind and straight through, on the screen and at a hit");
+    }
     std::printf("fur: cover %.3f straight above, %.4f at the edge; the sun's share %.3f head on, %.3f grazing, %.3f on the dark side; the lobe %.5f of %.4f; a backlit rim's highlight %.4f\n",
                 straight, edge, head_on, grazing, dark, area, u::kFurLobeArea, rim);
 }
