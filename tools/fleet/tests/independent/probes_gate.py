@@ -285,7 +285,7 @@ def script_dead(t):
 
 @probe("gate.scripts.all-skipped", "broken", "gate.scripts", "a self-test whose every case is skipped")
 def script_skipped(t):
-    return script_case(t, "import unittest\n@unittest.skip('no tool here')\nclass A(unittest.TestCase):\n    def test_a(self): self.fail()\nunittest.main()\n")
+    return script_case(t, "import unittest\n@unittest.skip('no tool here')\nclass A(unittest.TestCase):\n    def test_a(self): self.fail()\nunittest.main()\n")  # release-check: allow
 
 
 @probe("gate.start.no-line", "broken", "gate.start_check", "the program ends with 0 and never says its `start check` line")

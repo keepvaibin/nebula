@@ -4,19 +4,43 @@ A connection that ends says nothing of the job it started. Each remote job carri
 `state` can ask the machine itself: `running`, `gone`, or `unknown` when it does not answer. Only `gone` lets a lock go.
 """
 import base64
+import json
+import os
 import shlex
 import socket
 import subprocess
 
 SSH = "C:/Windows/System32/OpenSSH/ssh.exe"
 OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3")
+# The machines by name and how each is driven. Who logs in where is this PC's own, never the repository's: each
+# address is the name itself (an ssh alias of ~/.ssh/config) unless the local file (NEBULA_FLEET_HOSTS, or
+# ~/.nebula-fleet/hosts.json: {"macos": {"address": "user@name", "also": ["fixed address", ...]}, ...}) gives one.
+# The Mac's name is found by multicast, which fails now and then: its fixed addresses ("also") come after it, held to
+# the same host key.
 HOSTS = {
-    "linux": {"address": "keepvaibin@100.104.34.46", "shell": "sh"},
-    # Its name is found by multicast, which fails now and then: its two fixed addresses come after it, held to the same host key.
-    "macos": {"address": "keepvaibin@Vaibhavs-Mac-Mini.local", "also": ("192.168.137.71", "10.0.0.210"), "shell": "sh",
-              "before": 'export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"; '},
-    "icarus": {"address": "vaibh@192.168.137.232", "shell": "powershell", "options": ("-o", "ProxyJump=none")},
+    "linux": {"address": "linux", "shell": "sh"},
+    "macos": {"address": "macos", "shell": "sh", "before": 'export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"; '},
+    "icarus": {"address": "icarus", "shell": "powershell", "options": ("-o", "ProxyJump=none")},
 }
+
+
+def _local(path=None):
+    """The local file's addresses over HOSTS' names; a missing file leaves the names, a broken one is an error."""
+    path = path or os.environ.get("NEBULA_FLEET_HOSTS") or os.path.join(os.path.expanduser("~"), ".nebula-fleet", "hosts.json")
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        mine = json.load(f)
+    for host, spec in mine.items():
+        if host not in HOSTS or not isinstance(spec, dict) or not isinstance(spec.get("address", ""), str):
+            raise ValueError("%s: %r is no host of hosts.py, or its address is no text" % (path, host))
+        if "address" in spec:
+            HOSTS[host]["address"] = spec["address"]
+        if "also" in spec:
+            HOSTS[host]["also"] = tuple(spec["also"])
+
+
+_local()
 HOSTS["ipad"] = HOSTS["macos"]
 
 
@@ -29,13 +53,13 @@ def address(host, connect=socket.create_connection):
     if not spec.get("also"):
         return spec["address"], ()
     if host not in _found:
-        user, name = spec["address"].split("@")
+        user, _, name = spec["address"].rpartition("@")
         for at in (name, *spec["also"]):
             try:
                 connect((at, 22), timeout=2.0).close()
             except OSError:
                 continue
-            _found[host] = (user + "@" + at, () if at == name else ("-o", "HostKeyAlias=" + name.lower()))
+            _found[host] = ((user + "@" if user else "") + at, () if at == name else ("-o", "HostKeyAlias=" + name.lower()))
             break
         else:
             return spec["address"], ()

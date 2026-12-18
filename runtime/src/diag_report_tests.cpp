@@ -314,7 +314,7 @@ void stripping() {
               "from <address> and <address> and <address>",
           "an IPv4-mapped IPv6 address, a zone and loopback");
     check(diag::strip_log_line("url [2001:db8::1]:8443", {}) == "url [<address>]:8443", "an IPv6 address in brackets");
-    check(diag::strip_log_line("nic 3C:52:82:4A:1B:EF and a4-5e-60-e1-2b-3c", {}) == "nic <address> and <address>",
+    check(diag::strip_log_line("nic 3C:52:82:4A:1B:EF and a4-5e-60-e1-2b-3c", {}) == "nic <address> and <address>",  // release-check: allow
           "MAC addresses with colons and with hyphens");
     check(diag::strip_log_line("at 21:17:03 step 12:34:56.789 ns galaxy::render a::b::c 1:2:3:4:5:6:7", {}) ==
               "at 21:17:03 step 12:34:56.789 ns galaxy::render a::b::c 1:2:3:4:5:6:7",

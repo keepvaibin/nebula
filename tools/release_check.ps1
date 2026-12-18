@@ -5,11 +5,12 @@
 #      defines either name; -Path holds no test extension (nebula_test_extension.*).
 #   2. Every file of -Path and every -Installer file, as bytes (ASCII and UTF-8 text) and as UTF-16 text, holds none of
 #      the following. A zip-format file (.zip, .apk, .jar, .nupkg, .aar, .luma) is read as its entries' names and
-#      unpacked contents, and a .png as its text chunks (tEXt, zTXt, iTXt), since compressed bytes are arbitrary. The
+#      unpacked contents, and a PNG (by its signature) as its text chunks (tEXt, zTXt, iTXt), since compressed bytes are arbitrary. The
 #      checks: a test's environment name (the
 #      prefixes below: GALAXY_TEST_, NEBULA_OPTION_TEST_, NEBULA_TEST_, NEBULA_DEV and others), a Windows or Unix user-profile path (drive:\Users\<name>\, /Users/<name>/, /home/<name>/), an
 #      e-mail address other than a GitHub noreply one (a one-letter name right after a control byte is binary data, such
-#      as a float constant's last byte "@" before a string; a license text's own authors are theirs to name: a file in a
+#      as a float constant's last byte "@" before a string, and a name right after another "@" is part of a decorated C++
+#      name; a license text's own authors are theirs to name: a file in a
 #      licenses folder, or named LICENSE, NOTICE, COPYING or THIRD-PARTY-NOTICES), a MAC address (six hex pairs joined by colons or
 #      hyphens, three hex quads joined by dots, or 12 hex digits after "mac"/"bdaddr"/"bluetooth"), or a personal term from the release key's
 #      private-terms.txt (one per line; kept out of the repository, so no name is ever written here). A finding prints
@@ -171,7 +172,7 @@ public static class NebulaReleaseScan
         // A zip-format file is read as its entries, a PNG as its text chunks; their bytes as they are only when they do
         // not open as one.
         if (depth < 2 && stream.CanSeek && IsZip(label) && ScanArchive(stream, label, o, results, depth)) return;
-        if (label.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        if (label.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || StartsAsPng(stream))
         {
             MemoryStream copy = new MemoryStream();
             stream.CopyTo(copy);
@@ -275,6 +276,20 @@ public static class NebulaReleaseScan
     }
 
     // A PNG's text chunks (tEXt, and zTXt and iTXt unpacked), where a name or path would be; false when it is no PNG.
+    // A PNG by its signature, whatever its name (a test's picture kept without an extension): its compressed bytes are
+    // arbitrary, so it is read as its text chunks like a .png.
+    private static bool StartsAsPng(Stream stream)
+    {
+        if (!stream.CanSeek) return false;
+        long at = stream.Position;
+        byte[] head = new byte[8];
+        int got = 0, n;
+        while (got < 8 && (n = stream.Read(head, got, 8 - got)) > 0) got += n;
+        stream.Position = at;
+        return got == 8 && head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47 && head[4] == 0x0D && head[5] == 0x0A
+            && head[6] == 0x1A && head[7] == 0x0A;
+    }
+
     private static bool ScanPngText(byte[] b, string label, NebulaScanOptions o, List<string> results)
     {
         if (b.Length < 8 || b[0] != 0x89 || b[1] != 0x50 || b[2] != 0x4E || b[3] != 0x47) return false;
@@ -378,9 +393,12 @@ public static class NebulaReleaseScan
         return text.IndexOf(Marker, above, end - above, StringComparison.Ordinal) >= 0;
     }
 
-    // A one-letter name glued to a control byte is binary data (a constant whose last byte is "@" before a string).
+    // A one-letter name glued to a control byte is binary data (a constant whose last byte is "@" before a string). A
+    // name right after another "@" is part of a decorated C++ name (MSVC's ?Place@Class@@QEAAXPEA_K@Z, as a profile's
+    // name table holds them): no address follows an "@".
     private static bool BinaryEmail(Match m, string text)
     {
+        if (m.Index > 0 && text[m.Index - 1] == '@') return true;
         if (m.Groups[1].Length != 1 || m.Index == 0) return false;
         char before = text[m.Index - 1];
         return before < ' ' && before != '\t' && before != '\n' && before != '\r';

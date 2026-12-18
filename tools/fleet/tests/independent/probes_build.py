@@ -274,7 +274,7 @@ class Work:
         self.source, self.object = self.tree / "a.cpp", self.root / "msvc" / "Nebula.exe"
         self.at = time.time_ns() - 10 ** 12
         self.write("text A\n", 0)
-        for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one"]):
+        for words in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one"]):  # release-check: allow
             subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-C", str(self.tree), *words], check=True, capture_output=True,
                            env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
 
@@ -376,7 +376,7 @@ def killed_while_edited(t):
 @probe("build.fast.branch-and-back", "broken", "fast_build.run", "another branch is built and the first one is checked out again, its file with the time of before (a copy of the folder, a restored backup)")
 def branch_and_back(t):
     w = Work(t)
-    git = lambda *a: subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(w.tree), *a],
+    git = lambda *a: subprocess.run(["git", "-c", "core.hooksPath=none", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(w.tree), *a],  # release-check: allow
                                     check=True, capture_output=True, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
     w.build(10)
     git("checkout", "-qb", "other")
