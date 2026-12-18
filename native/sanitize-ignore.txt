@@ -1,0 +1,9 @@
+# Left out of the sanitizer build's checks (native/CMakeLists.txt, NEBULA_SANITIZE, -fsanitize-ignorelist), each for the
+# one check and the one place named.
+#
+# The Windows SDK's C runtime headers compare wide strings four characters at a time with one 8-byte load wherever the
+# string starts (ucrt/wchar.h, wmemcmp on x64): the processor allows the unaligned load, UBSan's alignment check calls it
+# undefined, and a std::wstring comparison of a substring stops the run there (native_rich_page_tests, 12-18). Only that
+# check, only in the SDK's headers: the game's own code keeps it.
+[alignment]
+src:*Windows Kits*
