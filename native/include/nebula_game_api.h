@@ -530,6 +530,7 @@ enum {
     NEBULA_AID_EARLY_SPIN = 1u << 4,    /* a spin asked for a moment too early is kept until it can start */
     NEBULA_AID_COMET_BADGES = 1u << 5,  /* each Prankster Comet's own shape beside its colour */
     NEBULA_AID_CLEAR_POINTER = 1u << 6, /* the star pointer in two plain colours with a thick edge */
+    NEBULA_AID_REDUCE_MOTION = 1u << 7, /* Nebula's menus fade in and out and turn pages at once: nothing slides or drops */
 };
 
 /* post_register's result (draw.post, docs/modding/reference/services/draw.md). */

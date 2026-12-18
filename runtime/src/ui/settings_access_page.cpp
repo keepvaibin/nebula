@@ -66,6 +66,9 @@ std::vector<SettingsRow> access_page(const RuntimeSettings& runtime, RuntimeSett
     rows.push_back(slider_row("SCREEN SHAKE", access.screen_shake == 0u ? std::string("OFF") : percent(access.screen_shake), runtime, draft,
                               [](auto& s) -> auto& { return s.access.screen_shake; }, 0u, 100u, 10u,
                               "HOW MUCH THE CAMERA SHAKES. OFF KEEPS IT STILL"));
+    rows.push_back(switch_row("REDUCE MOTION", "OFF", "ON", runtime, draft,
+                              [](auto& s) -> auto& { return s.access.reduce_motion; },
+                              "MENUS FADE IN AND OUT AND CHANGE PAGES AT ONCE, WITHOUT SLIDING"));
     rows.push_back({"DIALOGUE", {}, nullptr, {}, true});
     rows.push_back(slider_row("DIALOGUE SIZE", percent(access.subtitle_scale), runtime, draft,
                               [](auto& s) -> auto& { return s.access.subtitle_scale; }, 80u, 180u, 10u,

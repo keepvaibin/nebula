@@ -12,6 +12,7 @@
     "device-lost-slow-driver",
     "device-lost-menu",
     "settings-pointer-release",
+    "settings-reduce-motion",
     "camera-step",
     "low-vram-budget",
     "window-small",

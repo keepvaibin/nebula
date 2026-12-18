@@ -23,6 +23,7 @@
 #include "Game/Screen/NebulaUi.hpp"
 #include "Game/System/NebulaCutsceneSkip.hpp"
 #include "Game/System/NebulaText.hpp"
+#include "Game/System/PlayOptions.hpp"
 #include "Game/Util/PlayerInputUtil.hpp"
 #include "Game/Util/Color.hpp"
 #include "Game/Util/DrawUtil.hpp"
@@ -124,6 +125,7 @@ namespace {
     const f32 cHomeButtonWidth = 250.0f;
     const f32 cHomeGap = 12.0f;
     const s32 cDropFrames = 16;  // the window's drop from above, and its rise away
+    const s32 cFadeFrames = 8;   // with REDUCE MOTION: the window fading in and out where it stands instead
     // A question's window fades in over the page; another screen of the same window (the send after the results, the
     // results again after it) turns in: the window goes to its new size while the new content fades in, dropping into
     // place when the screen leads on.
@@ -5663,8 +5665,11 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
     }
     mMaxScroll = maxScroll;
     mScrollTarget = clamp(mScrollTarget, 0.0f, maxScroll);
-    // Under the pointer or gliding, the list is where it is taken to; moved by the keys or the wheel, it eases there.
-    mScroll = mFrame <= 1 || mScrollDrag || mBar.mDrag || mGlide != 0.0f ? mScrollTarget : mScroll + (mScrollTarget - mScroll) * 0.35f;
+    // Under the pointer or gliding, the list is where it is taken to; moved by the keys or the wheel, it eases there
+    // (with REDUCE MOTION it is there at once).
+    mScroll = mFrame <= 1 || mScrollDrag || mBar.mDrag || mGlide != 0.0f || PlayOptionsOf::now().mReduceMotion
+                  ? mScrollTarget
+                  : mScroll + (mScrollTarget - mScroll) * 0.35f;
     // A list the pointer or the finger drags follows it at the picture's moment (P-163): the pointer at `base` puts the
     // list at its top, and the list is held to its ends.
     mList->mpMove = nullptr;
@@ -5770,9 +5775,10 @@ void NebulaSettingsScreen::placeRows(const NebulaSettingsView& rView) {
 void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
     mDim->SetAlpha(clamp(mOpen * 1.5f, 0.0f, 1.0f));
     const f32 dropHeight = mHome ? mQuestionPanel->mSize.height : mPanelHeight;
-    const f32 rise = mFading ? 0.0f : (1.0f - easeOut(mOpen)) * (mHeight * 0.5f + dropHeight * 0.5f + 16.0f);
+    const bool inPlace = mFading || PlayOptionsOf::now().mReduceMotion;  // faded where it stands, not risen or dropped
+    const f32 rise = inPlace ? 0.0f : (1.0f - easeOut(mOpen)) * (mHeight * 0.5f + dropHeight * 0.5f + 16.0f);
     mMenu->mTranslate = Vec3f(0.0f, rise, 0.0f);
-    mMenu->SetAlpha(mFading ? mOpen : 1.0f);
+    mMenu->SetAlpha(inPlace ? mOpen : 1.0f);
     if (mHome) {
         placeHome();
         return;
@@ -6127,7 +6133,7 @@ void NebulaSettingsScreen::placeJoyCon(f32 top) {
         const s32 look = !connected ? NebulaIcons::JoyConAway : held ? NebulaIcons::JoyConHeld : NebulaIcons::JoyConShown;
         // A press on the half: a pop (none for the presses counted before the screen saw them).
         const s32 presses = bits >> (left ? NEBULA_JOYCON_LEFT_PRESSES_SHIFT : NEBULA_JOYCON_RIGHT_PRESSES_SHIFT) & 15;
-        if (rHalf.mPresses >= 0 && presses != rHalf.mPresses && connected) {
+        if (rHalf.mPresses >= 0 && presses != rHalf.mPresses && connected && !PlayOptionsOf::now().mReduceMotion) {
             rHalf.mPop = 1.0f;
         }
         rHalf.mPresses = presses;
@@ -6285,15 +6291,19 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
             MR::startSystemSE("SE_SY_PAUSE_OFF");
         }
     }
+    // REDUCE MOTION (ACCESSIBILITY): nothing slides, drops or pops; the window fades where it stands, a question and a
+    // page are there at once and the list stands at its place.
+    const bool still = PlayOptionsOf::now().mReduceMotion;
+    const f32 openStep = 1.0f / (still ? cFadeFrames : cDropFrames);
     if (mClosing) {
-        mOpen = clamp(mOpen - 1.0f / cDropFrames, 0.0f, 1.0f);
+        mOpen = clamp(mOpen - openStep, 0.0f, 1.0f);
         if (mOpen <= 0.0f) {
             mClosing = false;
             kill();
             return;
         }
     } else if (wanted) {
-        mOpen = clamp(mOpen + 1.0f / cDropFrames, 0.0f, 1.0f);
+        mOpen = clamp(mOpen + openStep, 0.0f, 1.0f);
     }
     if (mOpen <= 0.0f) {
         return;
@@ -6422,8 +6432,8 @@ void NebulaSettingsScreen::step(const NebulaSettingsView& rView, s32 homeView) {
         mHoverButton = nullptr;
         mHoverTab = -1;
     }
-    mQuestionIn = clamp(mQuestionIn + 1.0f / cQuestionInFrames, 0.0f, 1.0f);
-    mTurnIn = clamp(mTurnIn + 1.0f / cTurnFrames, 0.0f, 1.0f);
+    mQuestionIn = still ? 1.0f : clamp(mQuestionIn + 1.0f / cQuestionInFrames, 0.0f, 1.0f);
+    mTurnIn = still ? 1.0f : clamp(mTurnIn + 1.0f / cTurnFrames, 0.0f, 1.0f);
     place(mShown);
 }
 

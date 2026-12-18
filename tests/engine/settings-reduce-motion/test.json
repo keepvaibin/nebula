@@ -1,0 +1,23 @@
+{
+  "harness": 1,
+  "name": "settings-reduce-motion",
+  "about": "REDUCE MOTION (Accessibility, C-35): the settings menu fades in where it stands instead of dropping from above. Asked for the Display page with the switch on, the window is wholly in place a few frames later (picture 'early', like the Display page's reference 'display.png'); the drop, without the switch, still has it high and moving at that frame. Then the page turns to Graphics with the keys and is there at once (picture 'turned'). The left half of each picture is compared: the right names this computer's display.",
+  "bare": true,
+  "settings": ["GALAXY_REDUCE_MOTION=1"],
+  "limit_seconds": 180,
+  "steps": [
+    {"at": 400, "settings": "display"},
+    {"at": 404, "picture": "f404"},
+    {"at": 408, "picture": "f408"},
+    {"at": 412, "picture": "early"},
+    {"at": 416, "picture": "f416"},
+    {"at": 480, "key": "tab"},
+    {"at": 482, "picture": "turned"},
+    {"at": 520, "end": true}
+  ],
+  "expect": [
+    {"log": "\\[settings\\] overlay open"},
+    {"picture": "early", "like": "refs/{renderer}/display.png", "box": [0, 0, 640, 720], "within": {"rmse": 3.0}},
+    {"picture": "turned", "like": "refs/{renderer}/graphics.png", "box": [0, 0, 640, 720], "within": {"rmse": 3.0}}
+  ]
+}
