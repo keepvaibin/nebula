@@ -1086,10 +1086,18 @@ public:
     // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
     // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
     // traced as a player's, the clear layer the raster's until they are made.
-    void wait_ready() noexcept {
+    // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up.
+    [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
+        RtHoldWatch watch;
+        watch.since = std::chrono::steady_clock::now();
+        watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
         while (!backend_.poll() && !backend_.failed()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            if (watch.still_too_long(g_rt_pipelines_made.load(std::memory_order_acquire), std::chrono::steady_clock::now(), still_most)) {
+                return false;
+            }
         }
+        return true;
     }
 
     // A mesh of the renderer's wants a structure of its vertices as they lie, and goes (RenderCore's registry). Cheap and

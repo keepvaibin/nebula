@@ -2,6 +2,7 @@
 #include "render/core/rt_stages.h"
 
 #include "galaxy/render/rt/rt_stage.h"
+#include "galaxy/render/rt/rt_shaders.h"
 
 #include <algorithm>
 #include <atomic>
@@ -298,6 +299,10 @@ bool rt_start_hold_active() noexcept {
 
 void note_rt_start_hold(bool holding) noexcept {
     g_start_hold.store(holding, std::memory_order_release);
+}
+
+std::uint32_t rt_pipelines_made() noexcept {
+    return ::galaxy::render::g_rt_pipelines_made.load(std::memory_order_acquire);
 }
 
 }  // namespace galaxy::render::rt

@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string_view>
 #include <thread>
@@ -72,6 +73,37 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
            shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
 }
+
+// Whether a pass is made with the start's: every one but the reference's, and those too when a diagnostic draws them
+// (rt-reference, rt-paths: `reference_drawn`). Made at their first dispatch they held the frame for their compile, past
+// any start's hold: gold-ref3's frame 163 14.4 s and gold-ref-q1's 20.6 s for the reference pass, then 13.5 s for its
+// transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest.
+[[nodiscard]] constexpr bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
+    return reference_drawn || !rt_shader_made_on_first_use(shader);
+}
+
+// Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves
+// (rt_stage.h rt_pipelines_made, for a watchdog; RtHoldWatch).
+inline std::atomic<std::uint32_t> g_rt_pipelines_made{0u};
+
+// A start's hold for its passes (RenderCore::rt_hold_for_start) ends when no pass has been made for kRtStartStillMost:
+// a compile that froze, never a slow one (the slowest seen, a cold reference pass, 20.6 s). The game then goes on and
+// the tracer starts once its passes are made.
+inline constexpr std::chrono::milliseconds kRtStartStillMost{60000};
+struct RtHoldWatch {
+    std::uint32_t seen = 0u;
+    std::chrono::steady_clock::time_point since{};
+    // True once `made` has stayed as it was for longer than `still_most`; any change starts the count again.
+    [[nodiscard]] bool still_too_long(std::uint32_t made, std::chrono::steady_clock::time_point now,
+                                      std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
+        if (made != seen) {
+            seen = made;
+            since = now;
+            return false;
+        }
+        return now - since > still_most;
+    }
+};
 
 // The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water and falls, through glass, crystals and
 // bubbles, its under-water part, the layer's colour and its filter over time). Transmit is three builds of one file
@@ -146,6 +178,7 @@ public:
                 const bool made = make(p);
                 if (made && p < kPasses) {
                     made_[p].store(true, std::memory_order_release);
+                    g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
                 }
                 return made;
             });

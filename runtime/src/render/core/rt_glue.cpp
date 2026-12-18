@@ -1117,12 +1117,22 @@ void RenderCore::rt_hold_for_start() {
     }
     // Published while it lasts (rt_stage.h rt_start_hold_active), so the host's watchdog takes the gap for this wait, and
     // its length logged: a cold Vulkan cache held vk-warm-q1's start 12.5 s, past the watchdog's 10, and read as a hang.
+    // Bounded: it moves while passes are made (rt_pipelines_made, the watchdog's evidence) and ends once none has been
+    // for kRtStartStillMost, a compile that froze; the game then goes on and the tracer starts when its passes are.
     const auto held_from = std::chrono::steady_clock::now();
     rt::note_rt_start_hold(true);
-    rt_->wait_ready();
+    const bool made = rt_->wait_ready();
     rt::note_rt_start_hold(false);
-    std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines\n",
-                 std::chrono::duration<double>(std::chrono::steady_clock::now() - held_from).count());
+    const double held = std::chrono::duration<double>(std::chrono::steady_clock::now() - held_from).count();
+    if (made) {
+        std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines (%u made)\n", held,
+                     static_cast<unsigned>(rt::rt_pipelines_made()));
+    } else {
+        std::fprintf(stderr, "[rt] the hidden start gave up its wait after %.1f s: no pipeline made for %lld s (%u made); the game goes "
+                     "on, the tracer once its passes are\n",
+                     held, static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(kRtStartStillMost).count()),
+                     static_cast<unsigned>(rt::rt_pipelines_made()));
+    }
     rt_ready_told();
     galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
     galaxy::rt_game_set_picture_takes(rt_ready_ && rt::rt_active() ? NEBULA_PICTURE_TAKES_DECALS : 0u);

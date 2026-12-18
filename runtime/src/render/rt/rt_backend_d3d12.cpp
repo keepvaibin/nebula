@@ -550,13 +550,15 @@ bool Backend::start(gpu::Device* device, void*) {
                      static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u, why_off);
     }
     // Every pass's pipeline now, the micromaps' opt-in settled (a pass's first use in a frame never waits on
-    // the driver's compile), but the reference's (rt_shader_made_on_first_use): those at their first dispatch. A pass
+    // the driver's compile), but the reference's (rt_shader_made_on_first_use) unless a diagnostic draws them
+    // (rt_shader_made_at_start): those at their first dispatch. A pass
     // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace.
     // Made side by side on threads of their own (RtMaking) while the frames go on; no pass runs until poll finds them
     // all made.
     const auto making = std::chrono::steady_clock::now();
     unsigned later = 0u;
     std::vector<unsigned> passes;
+    const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
         if (index == static_cast<unsigned>(RtShader::Omm) && !state->micromaps) {
             continue;
@@ -564,7 +566,7 @@ bool Backend::start(gpu::Device* device, void*) {
         if (index == static_cast<unsigned>(RtShader::Probe)) {
             continue;  // shaders_load's own root signature (its u0 a buffer): never a pass, as on Vulkan (C10)
         }
-        if (rt_shader_made_on_first_use(static_cast<RtShader>(index))) {
+        if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
             ++later;
             continue;
         }
