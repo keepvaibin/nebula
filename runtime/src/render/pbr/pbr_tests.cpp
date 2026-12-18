@@ -382,6 +382,82 @@ void the_displays_agree() {
     expect(near(out[0], display_signal(colour, tv), 0.0f) && near(tv.headroom(), 4.0f, 0.0f), "a picture is its colours one by one");
 }
 
+// A value as a half float target keeps it (eleven bits), in the range the tests use.
+float3 in_half(float3 c) {
+    const auto one = [](float v) {
+        int e = 0;
+        const float m = std::frexp(v, &e);
+        return std::ldexp(std::nearbyint(m * 2048.0f), e - 11);
+    };
+    return {one(c.x), one(c.y), one(c.z)};
+}
+
+// The picture through a denoiser that takes light (rt_light_boundary.hlsl): what the raster drew comes back as it was,
+// what the tracer lit shows as it does without the denoiser, and a noisy light averages to its own colour.
+void a_picture_goes_through_light_unchanged() {
+    // The sky and the effects: every code in steps of 5, in both half float images on the way.
+    const auto shown = [](float3 light) { return pbr_encode_sdr(pbr_display_2020(light, 1.0f)); };
+    float worst = 0.0f, seen = 0.0f, missed = 0.0f;
+    double sum = 0.0;
+    int count = 0, over_two = 0;
+    // How far apart two codes look (ITU-R BT.2124): 1 is the least difference an eye can tell.
+    const auto apart = [](float3 a, float3 b) {
+        const float3 d = pbr_to_ictcp(pbr_srgb_decode(a)) - pbr_to_ictcp(pbr_srgb_decode(b));
+        return 720.0f * std::sqrt(d.x * d.x + 0.25f * d.y * d.y + d.z * d.z);
+    };
+    for (int r = 0; r <= 255; r += 5) {
+        for (int g = 0; g <= 255; g += 5) {
+            for (int b = 0; b <= 255; b += 5, ++count) {
+                const float3 code = float3(static_cast<float>(r), static_cast<float>(g), static_cast<float>(b)) * (1.0f / 255.0f);
+                const float3 back = shown(in_half(pbr_scene_2020(in_half(code), 1.0f)));
+                const float off = std::max({std::fabs(back.x - code.x), std::fabs(back.y - code.y), std::fabs(back.z - code.z)}) * 255.0f;
+                worst = std::max(worst, off);
+                sum += off;
+                over_two += off > 2.0f ? 1 : 0;
+                seen = std::max(seen, apart(back, code));
+                // Planted: the target's values taken for light, as a frame for Ray Reconstruction once was with its sky.
+                const float3 raw = shown(pbr_rec709_to_rec2020(code));
+                missed = std::max(missed, std::max({std::fabs(raw.x - code.x), std::fabs(raw.y - code.y), std::fabs(raw.z - code.z)}) * 255.0f);
+            }
+        }
+    }
+    std::printf("light boundary: the raster's %d codes back within %.2f of 255 (a full yellow's blue), %.3f on average, %d past 2, at most %.2f of what an eye can tell; planted %.0f\n",
+                count, worst, sum / count, over_two, seen, missed);
+    expect(seen < 1.0f && sum / count < 0.2 && over_two * 500 < count, "a code the raster drew comes back as it was");
+    expect(missed > 40.0f, "planted: the display's values taken for light are refused");
+    // The tracer's light: in the box the target holds the display's own code; past it, the light comes back.
+    worst = 0.0f;
+    for (float r = 0.004f; r < 40.0f; r *= 1.9f) {
+        for (float g = 0.004f; g < 40.0f; g *= 1.9f) {
+            for (float b = 0.004f; b < 40.0f; b *= 1.9f) {
+                const float3 light(r, g, b), open = pbr_encode_open(light, 1.0f), plain = pbr_encode_sdr(pbr_display(light, 1.0f));
+                if (least_of(open) >= 0.0f && most_of(open) <= 1.0f) {
+                    expect(near(open, plain, 2e-5f), "in the display's box the two encodings are one");
+                }
+                const float3 back = shown(in_half(pbr_scene_2020(in_half(open), 1.0f)));
+                worst = std::max({worst, std::fabs(back.x - plain.x) * 255.0f, std::fabs(back.y - plain.y) * 255.0f, std::fabs(back.z - plain.z) * 255.0f});
+            }
+        }
+    }
+    std::printf("light boundary: traced light shows within %.2f codes of 255 of its own\n", worst);
+    expect(worst < 5.0f, "a traced light shows through the denoiser as without it");
+    // One sample in four and one in twenty lit: the mean of the light is the light's, and brought into the box first it is not.
+    float boxed_worst = 0.0f;
+    worst = 0.0f;
+    for (const float3 light : {float3(1.0f, 1.0f, 1.0f), float3(0.2f, 0.6f, 0.1f), float3(1.5f, 0.1f, 0.08f), float3(0.1f, 0.3f, 2.5f)}) {
+        for (const float part : {0.25f, 0.05f}) {
+            const float3 lit = light * (1.0f / part), truth = pbr_encode_sdr(pbr_display(light, 1.0f));
+            const auto mean = [&](float3 target) { return shown(pbr_scene_2020(target, 1.0f) * part); };
+            const float3 open = mean(in_half(pbr_encode_open(lit, 1.0f))), boxed = mean(pbr_encode_sdr(pbr_display(lit, 1.0f)));
+            worst = std::max({worst, std::fabs(open.x - truth.x) * 255.0f, std::fabs(open.y - truth.y) * 255.0f, std::fabs(open.z - truth.z) * 255.0f});
+            boxed_worst = std::max({boxed_worst, std::fabs(boxed.x - truth.x) * 255.0f, std::fabs(boxed.y - truth.y) * 255.0f, std::fabs(boxed.z - truth.z) * 255.0f});
+        }
+    }
+    std::printf("light boundary: noisy light's mean within %.2f codes of 255 of the light; in the box first %.0f\n", worst, boxed_worst);
+    expect(worst < 1.5f, "noisy light averages to its own colour");
+    expect(boxed_worst > 40.0f, "planted: light brought into the display's box before the denoiser is refused");
+}
+
 // V-10.
 void the_bloom_keeps_the_light() {
     constexpr int kWide = 320, kHigh = 180;
@@ -531,7 +607,8 @@ void the_fur_is_lit_as_strands(const std::string& folder) {
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const std::string original = code_of(text, "void fur_light(float3 eye");
     const std::string pixel = code_of(text, "float4 material_color(NativeVaryings i) {");
-    expect(original.size() == 759u && fnv1a(original) == 0xd2de0fa01d7510a2ull, "the original look's fur channels are the code it shipped with");
+    // 731 and 0x9f164769a8a01f4c since the ambient's AMBIENT_TERM(x), (x) everywhere, left the text (P-368): the same sums.
+    expect(original.size() == 731u && fnv1a(original) == 0x9f164769a8a01f4cull, "the original look's fur channels are the code it shipped with");
     expect(pixel.size() == 506u && fnv1a(pixel) == 0x17effc87b3ad065full && pixel.find("native_fog(c,i.pos,i.fog_eye,material.fog,material.fog_color)") != std::string::npos,
            "the fur's pixel stage is the code it shipped with, the radial fog's eye handed in");
     const std::string vertex = code_of(text, "void material_vertex(NativeVertex v, inout NativeVaryings o) {");
@@ -589,8 +666,20 @@ void the_fur(const std::string& folder) {
     std::ifstream in(folder + "/../../../shaders/rt/rt_apply.hlsl", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     expect(text.find("#include \"rt_fur.hlsli\"") != std::string::npos && text.find("& kLookFur) != 0u") != std::string::npos &&
-              text.find("furred ? rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way)") != std::string::npos,
+              text.find("furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way)") != std::string::npos,
           "fur: rt_apply.hlsl lights a furred skin as strands");
+    // W5 thin-sheet o.behind: a thin sheet's far side takes its own side's light (rt_rear_light: the radiance cache's cell
+    // for the far side's normal), never its near side's passed through to itself, on the screen and at a ray's hit.
+    {
+        std::ifstream shade_in(folder + "/../../../shaders/rt/rt_shade.hlsli", std::ios::binary);
+        const std::string shade((std::istreambuf_iterator<char>(shade_in)), std::istreambuf_iterator<char>());
+        expect(text.find("pbr_gather(made, shares, around, rear,") != std::string::npos && text.find("pbr_gather(made, shares, around, around,") == std::string::npos &&
+                   text.find("#define NEBULA_RT_SHARC 1") != std::string::npos &&
+                   shade.find("if (rt_sharc_find(at, -n, seed, found))") != std::string::npos &&
+                   shade.find("return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);") != std::string::npos &&
+                   shade.find("return pbr_gather(s, look, light, light, seen, seen, o, lights);") == std::string::npos,
+               "thin sheets: the far side's light (rt_rear_light) behind and straight through, on the screen and at a hit");
+    }
     std::printf("fur: cover %.3f straight above, %.4f at the edge; the sun's share %.3f head on, %.3f grazing, %.3f on the dark side; the lobe %.5f of %.4f; a backlit rim's highlight %.4f\n",
                 straight, edge, head_on, grazing, dark, area, u::kFurLobeArea, rim);
 }
@@ -713,6 +802,7 @@ int main(int argc, char** argv) {
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
     the_displays_agree();
+    a_picture_goes_through_light_unchanged();
     the_bloom_keeps_the_light();
     the_cooked_section(folder);
     the_last_steps();

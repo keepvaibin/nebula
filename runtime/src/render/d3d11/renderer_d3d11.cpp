@@ -577,6 +577,8 @@ void RendererD3D11::shutdown() {
         context.immediate()->Flush();
     }
     surface_lock_ = {};
+    occluded_ = false;    // the next device's window is judged by its own presents
+    loss_asked_ = false;  // an asked loss belongs to the device it was asked of
     context.shutdown();
     present_pacer_.reset();
     if (!keep_window_ && window_owner_ != nullptr) {
@@ -789,6 +791,14 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
         ctx->End(frame.frame_time[1].Get());
         ctx->End(frame.disjoint.Get());
     }
+    // An asked loss (lose_device) is raised at this frame's end whether or not it presents, as a removed device fails its
+    // next call: a hidden window is occluded and presents nothing, and inside the present alone the loss never came, so no
+    // device-lost test reached Direct3D 11's recovery (Agent 1's item 14).
+    if (loss_asked_) {
+        loss_asked_ = false;
+        surface_lock_ = {};
+        throw std::runtime_error("the Direct3D 11 device was lost at present");
+    }
     const bool presenting = present_swap_chain && presented_ && swap_chain_ && !occluded_;
     double pace_wait_ms = 0.0;
     double present_ms = 0.0;
@@ -836,12 +846,7 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
         HRESULT hr = S_OK;
         {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
-            if (loss_asked_) {
-                loss_asked_ = false;  // lose_device: as the driver reports a removed device
-                hr = DXGI_ERROR_DEVICE_REMOVED;
-            } else {
-                hr = swap_chain_->Present(vsync, flags);
-            }
+            hr = swap_chain_->Present(vsync, flags);
         }
         if (timeline_present) {
             galaxy::timeline::record(galaxy::timeline::Event::PresentEnd, timeline_present_ordinal);

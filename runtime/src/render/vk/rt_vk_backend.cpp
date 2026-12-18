@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer on Vulkan (rt_backend.h): VK_KHR_acceleration_structure in pages, VK_KHR_ray_query in compute shaders.
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/rt/rt_backend.h"
 
 #include "galaxy/benchmark.h"
@@ -135,7 +136,7 @@ struct Backend::State {
             wait.semaphoreCount = 1u;
             wait.pSemaphores = &async_timeline;
             wait.pValues = &async_value;
-            vkWaitSemaphores(device, &wait, UINT64_MAX);
+            vkWaitSemaphores(device, &wait, kGpuLostAfterNs);
         }
         for (VkCommandPool& pool : async_pools) {
             if (pool != VK_NULL_HANDLE) {
@@ -253,6 +254,7 @@ struct Backend::State {
     // transitions and UAV barriers order the same pairs). An image's marks: kWritten, kRead, kCopied (image_to_copy).
     std::vector<std::uint8_t> marks;
     std::vector<std::uint32_t> buffers_written;  // u9, u10, u11
+    std::vector<std::uint32_t> buffers_apart;    // u9 written by passes that each take a range of their own (PassBinds::write_apart)
     std::vector<void*> textures_written;         // u7, the renderer's image
     bool counters_copied = false;  // end_counters' copy read them: the next pass that adds waits for it
     [[nodiscard]] VkPipelineStageFlags2 waits_for(const PassBinds& binds) const;  // the stages to wait for; 0: none
@@ -323,7 +325,8 @@ VkPipelineStageFlags2 Backend::State::waits_for(const PassBinds& binds) const {
         copied = copied || (mark(write) & kCopied) != 0u;  // a copy read it: the write waits for the copy
     }
     if (binds.write_buffer != kNoBuffer) {
-        shared = shared || std::find(buffers_written.begin(), buffers_written.end(), binds.write_buffer) != buffers_written.end();
+        shared = shared || std::find(buffers_written.begin(), buffers_written.end(), binds.write_buffer) != buffers_written.end() ||
+                 (!binds.write_apart && std::find(buffers_apart.begin(), buffers_apart.end(), binds.write_buffer) != buffers_apart.end());
     }
     // The SHaRC cache: a pass that reads or writes a cell buffer an earlier pass wrote waits for it.
     for (const std::uint32_t cache : {binds.sharc_hash_read, binds.sharc_data_read, binds.sharc_hash_write, binds.sharc_data_write}) {
@@ -353,7 +356,10 @@ void Backend::State::touched(const PassBinds& binds) {
         mark(write, kWritten);
     }
     if (binds.write_buffer != kNoBuffer) {
-        buffers_written.push_back(binds.write_buffer);
+        std::vector<std::uint32_t>& list = binds.write_apart ? buffers_apart : buffers_written;
+        if (std::find(list.begin(), list.end(), binds.write_buffer) == list.end()) {
+            list.push_back(binds.write_buffer);
+        }
     }
     for (const std::uint32_t cache : {binds.sharc_hash_write, binds.sharc_data_write}) {
         if (cache != kNoBuffer) {
@@ -370,6 +376,7 @@ void Backend::State::forget(bool copies) noexcept {
         mark = copies ? std::uint8_t{0u} : static_cast<std::uint8_t>(mark & kCopied);
     }
     buffers_written.clear();
+    buffers_apart.clear();
     textures_written.clear();
     counters_copied = counters_copied && !copies;
 }
@@ -672,11 +679,13 @@ bool Backend::State::make_pipeline(unsigned index) {
 
 // Every pass's pipeline, made with the passes' layout (a pass's first use in a frame never waits on the driver's
 // compile): at the start, and again only should the renderer's image set layout change (begin). The reference's
-// (rt_shader_made_on_first_use) are made at their first dispatch instead. False at the first pass refused.
+// (rt_shader_made_on_first_use) are made at their first dispatch instead, unless a diagnostic draws them
+// (rt_shader_made_at_start). False at the first pass refused.
 bool Backend::State::make_pipelines(bool behind) {
     const auto making = std::chrono::steady_clock::now();
     unsigned later = 0u;
     std::vector<unsigned> passes;
+    const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
         if (index == static_cast<unsigned>(RtShader::Omm) && !micromaps) {
             continue;
@@ -684,7 +693,7 @@ bool Backend::State::make_pipelines(bool behind) {
         if (index == static_cast<unsigned>(RtShader::Probe)) {
             continue;  // shaders_load's own layout (its u0 a buffer, not the passes' image): never a pass
         }
-        if (rt_shader_made_on_first_use(static_cast<RtShader>(index))) {
+        if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
             ++later;
             continue;
         }
@@ -1352,6 +1361,15 @@ void* Backend::image_to_sample(std::uint32_t image) {
     return &texture;
 }
 
+void* Backend::image_to_write(std::uint32_t image) {
+    if (image >= state_->images.size() || state_->images[image] == nullptr) {
+        return nullptr;
+    }
+    vk::Texture& texture = *state_->images[image];
+    image_to(state_->commands, texture, VK_IMAGE_LAYOUT_GENERAL);
+    return &texture;
+}
+
 // A renderer's texture slot takes a view and the layout it is in (dispatch's set 0 image views).
 TextureView Backend::image_to_read(std::uint32_t image) {
     auto* const texture = static_cast<vk::Texture*>(image_to_sample(image));
@@ -1985,14 +2003,14 @@ std::uint32_t Backend::make_placed_image(std::uint32_t heap, std::uint64_t offse
     return index;
 }
 
-void Backend::alias(std::uint32_t, std::uint32_t after) {
+void Backend::alias(std::uint32_t image) {
     State& s = *state_;
-    if (s.commands == VK_NULL_HANDLE || after >= s.images.size() || s.images[after] == nullptr) {
+    if (s.commands == VK_NULL_HANDLE || image >= s.images.size() || s.images[image] == nullptr) {
         return;
     }
-    // Every earlier access to the memory (the image that held it, whatever it was) before the new image's first write;
+    // Every earlier access to the memory (the images that held it, whatever they were) before the new image's first write;
     // the new image from no layout, its contents undefined.
-    vk::Texture& next = *s.images[after];
+    vk::Texture& next = *s.images[image];
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     barrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -2058,8 +2076,8 @@ void* Backend::begin_async(unsigned frame_slot) {
         wait.semaphoreCount = 1u;
         wait.pSemaphores = &s.async_timeline;
         wait.pValues = &s.async_slot_value[slot];
-        if (vkWaitSemaphores(s.device, &wait, UINT64_MAX) != VK_SUCCESS) {
-            return nullptr;
+        if (vkWaitSemaphores(s.device, &wait, kGpuLostAfterNs) != VK_SUCCESS) {
+            throw std::runtime_error("device lost: the async compute queue never finished its work");
         }
     }
     VkCommandBufferBeginInfo begin_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};

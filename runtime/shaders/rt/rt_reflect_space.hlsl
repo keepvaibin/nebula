@@ -22,6 +22,7 @@
 // without it the guide's packed normal for both); bit 2: n bound at t14.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_lobe.hlsli"
 
 Texture2D<float4> g_in : register(t9);
 Texture2D<float4> g_guide : register(t11);
@@ -43,7 +44,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const int2 pixel = int2(id.xy);
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    const float roughness = g_material.Load(int3(pixel, 0)).r;
+    const float roughness = rt_lobe_rough(pixel, g_material.Load(int3(pixel, 0)).r);
     if (centre.a == 0.0f || guide.a == 0.0f || roughness < 0.05f || (g_more.z & 2048u) != 0u) {  // raw signals: the centre alone
         g_out[id.xy] = rt_finite(centre);
         return;

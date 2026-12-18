@@ -50,8 +50,8 @@ void fur_light(float3 eye, float3 nrm, float4 color0, out float3 c0, out float3 
     const float3 amb1 = (src & 4u) != 0u ? color0.rgb : material.amb1.rgb;
     const float3 mat1 = (src & 8u) != 0u ? color0.rgb : material.mat1.rgb;
     // The lights' sum is in 0-255 units (light_term); each channel's clamp stays, several lights add past 1.
-    c0 = mat0 * saturate(AMBIENT_TERM(amb0) + lit0 / 255.0);
-    c1 = mat1 * saturate(AMBIENT_TERM(amb1) + lit1 / 255.0);
+    c0 = mat0 * saturate(amb0 + lit0 / 255.0);
+    c1 = mat1 * saturate(amb1 + lit1 / 255.0);
 }
 
 // Enhanced (view_flags bit 1): the strands lit as strands (Kajiya and Kay 1989), along the shell's direction, its
@@ -112,8 +112,8 @@ void fur_light_strands(float3 eye, float3 nrm, float4 color0, out float3 c0, out
     const float3 mat0 = (src & 2u) != 0u ? color0.rgb : material.mat0.rgb;
     const float3 amb1 = (src & 4u) != 0u ? color0.rgb : material.amb1.rgb;
     const float3 mat1 = (src & 8u) != 0u ? color0.rgb : material.mat1.rgb;
-    c0 = mat0 * saturate(AMBIENT_TERM(amb0) + lit0 / 255.0);
-    c1 = mat1 * saturate(AMBIENT_TERM(amb1) + lit1 / 255.0);
+    c0 = mat0 * saturate(amb0 + lit0 / 255.0);
+    c1 = mat1 * saturate(amb1 + lit1 / 255.0);
 }
 
 void material_vertex(NativeVertex v, inout NativeVaryings o) {

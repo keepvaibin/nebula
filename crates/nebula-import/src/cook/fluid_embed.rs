@@ -1,5 +1,5 @@
 //! Each stage's fluid paks in the game's store (audit 03 §5.1; W3 pillar 4): the desktop pack `Fluid.nfld` and the mobile
-//! pack `FluidMobile.nfld` (fluid_pack.rs, NFLD v1) of every stage the fluid cook knows (fluid_bodies.rs stage_names),
+//! pack `FluidMobile.nfld` (fluid_pack.rs, NFLD v2) of every stage the fluid cook knows (fluid_bodies.rs stage_names),
 //! under `NebulaData/Fluid/<stage>/`, and a manifest `NebulaData/Fluid/Fluid.sha256` naming each file with its length
 //! and its SHA-256 (FIPS 180-4), in the stages' order and the tiers' (desktop, mobile).
 //!
@@ -236,6 +236,19 @@ pub fn place_fluid_paks(
     read: &mut dyn FnMut(&crate::cook::PakFile) -> Result<Vec<u8>>,
     stats: &mut crate::cook::Stats,
 ) -> Result<Vec<store::Placed>> {
+    place_fluid_paks_told(pak, at, files, read, stats, &mut |_| true)
+}
+
+/// `place_fluid_paks`, telling `tell(share)` the share of the stages cooked (0 to 1) before each stage and after the
+/// last (fluid_bodies::cook_all_told); false from it stops the cook.
+pub fn place_fluid_paks_told(
+    pak: &mut File,
+    at: &mut u64,
+    files: &[crate::cook::PakFile],
+    read: &mut dyn FnMut(&crate::cook::PakFile) -> Result<Vec<u8>>,
+    stats: &mut crate::cook::Stats,
+    tell: &mut dyn FnMut(f64) -> bool,
+) -> Result<Vec<store::Placed>> {
     let registry = fluid_bodies::Registry::shipped()?;
     let stages = stages_to_cook(files, &fluid_bodies::stage_names())?;
     if stages.is_empty() {
@@ -244,7 +257,8 @@ pub fn place_fluid_paks(
     }
     let census = {
         let mut source = fluid_bodies::DiscSource::new(files, read);
-        fluid_bodies::cook_all(&mut source, &registry, &stages).context("the stages' fluids")?
+        let mut told = |done: usize, total: usize| tell(done as f64 / total.max(1) as f64);
+        fluid_bodies::cook_all_told(&mut source, &registry, &stages, &mut told).context("the stages' fluids")?
     };
     place_stage_paks(pak, at, &census.stages, stats)
 }

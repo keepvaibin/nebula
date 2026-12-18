@@ -11,7 +11,7 @@
 //!                          bytes, the four section offsets (bodies, rails, fields, data), a CRC-32 (IEEE 802.3) of the
 //!                          whole file with these four bytes taken as zero, 0, then the stage's name (31 ASCII bytes at
 //!                          most, the rest zero)
-//!   bodies      240 bytes each (BODY_BYTES; the layout at `put_body`)
+//!   bodies      256 bytes each (BODY_BYTES; the layout at `put_body`)
 //!   rail points 80 bytes each: three points (the point and its two controls) and the eight point_arg values
 //!   fields      96 bytes each: body, width, height, coarse width and height, coarse factor, texel, depth quantum,
 //!                          origin, u, v, up, the fine and coarse texels' offsets
@@ -33,10 +33,35 @@ use std::fmt;
 pub mod embed;
 
 pub const MAGIC: [u8; 4] = *b"NFLD";
-pub const VERSION: u32 = 1;
+/// The last layer a body may name (LayerAE: StageDataHolder.cpp cLayerDirName).
+pub const LAYER_MOST: u8 = 31;
+
+/// A zone's hash in the scenario key: FNV-1a 32 (offset 2166136261, prime 16777619) of its name as the stage's
+/// StageObjInfo row gives it (the stage's own name for itself), ASCII letters lower-cased.
+pub fn zone_hash(name: &str) -> u32 {
+    name.bytes().fold(2_166_136_261u32, |h, c| (h ^ u32::from(c.to_ascii_lowercase())).wrapping_mul(16_777_619))
+}
+
+/// A layer folder's index in the scenario key: common 0, layera 1 ... layerz 26, layeraa 27 ... layerae 31; None for
+/// any other name.
+pub fn layer_index(layer: &str) -> Option<u8> {
+    let l = layer.to_ascii_lowercase();
+    if l == "common" {
+        return Some(0);
+    }
+    let letters = l.strip_prefix("layer")?.as_bytes();
+    let index = match letters {
+        [a] if a.is_ascii_lowercase() => 1 + (a - b'a'),
+        [b'a', b] if (b'a'..=b'e').contains(b) => 27 + (b - b'a'),
+        _ => return None,
+    };
+    Some(index)
+}
+/// 2: each body names its zone and layer (the scenario key, agreed with Agent 1 12-17), 240 -> 256 bytes.
+pub const VERSION: u32 = 2;
 pub const ALIGN: usize = 16;
 pub const HEADER_BYTES: usize = 96;
-pub const BODY_BYTES: usize = 240;
+pub const BODY_BYTES: usize = 256;
 pub const RAIL_POINT_BYTES: usize = 80;
 pub const FIELD_BYTES: usize = 96;
 /// The stage name's room in the header (the last byte always zero).
@@ -68,6 +93,19 @@ pub const WAVE_FETCH: f32 = 300_000.0;
 pub const WAVE_PEAK_ENHANCEMENT: f32 = 3.3;
 pub const WAVE_SPREAD: f32 = 8.0;
 pub const WAVE_CHOPPINESS: f32 = 0.8;
+/// A lagoon's (rt_stages.tsv water lagoon: Beach Bowl, Sea Slide, the surfing slides): a light breeze over a short reach of
+/// sheltered water, so its wind sea stands a little over a tenth of Mario from trough to crest (6 m/s over 1.5 km) where the
+/// open sea's is a sixth, and the swell a body draws (runtime water_waves.h kSwell) carries the rest of its motion.
+pub const LAGOON_WIND_SPEED: f32 = 600.0;
+pub const LAGOON_FETCH: f32 = 150_000.0;
+/// The wind and reach over a stage's water, by its kind.
+pub fn sea_state(stage: &str) -> (f32, f32) {
+    if super::rt_data::shipped_water(stage) == "lagoon" {
+        (LAGOON_WIND_SPEED, LAGOON_FETCH)
+    } else {
+        (WAVE_WIND_SPEED, WAVE_FETCH)
+    }
+}
 /// The cascades' tiles, incommensurate so no repeat lines up (water_types.h WaveSpectrum::kTiles).
 pub const WAVE_TILES: [f32; 3] = [1931.0, 397.0, 83.0];
 /// An IceStep tile's radius (IceStep.cpp: 90 x its scale, 1 for Ice Mario's steps).
@@ -147,6 +185,9 @@ pub struct PackBody {
     pub icestep_radius: f32,
     pub physics_count: u32,
     pub l_id: i32,
+    /// The scenario key: its zone's hash (zone_hash) and its layer (layer_index).
+    pub zone_hash: u32,
+    pub layer: u8,
     /// Its rail's points: `FluidPack::rails[rail_first..rail_first + rail_count]`.
     pub rail_first: u32,
     pub rail_count: u32,
@@ -213,6 +254,7 @@ pub enum PackError {
     BadField { index: usize, what: &'static str },
     OverBudget { bytes: usize, budget: usize },
     TooLarge(&'static str),
+    BadLayer(String),
 }
 
 impl fmt::Display for PackError {
@@ -234,6 +276,7 @@ impl fmt::Display for PackError {
             PackError::BadField { index, what } => write!(f, "NFLD: depth field {index}: {what}"),
             PackError::OverBudget { bytes, budget } => write!(f, "NFLD: depth fields {bytes} bytes, past the tier's {budget}"),
             PackError::TooLarge(w) => write!(f, "NFLD: {w} past the format's u32 range"),
+            PackError::BadLayer(l) => write!(f, "NFLD: a body from layer folder {l:?}, no layer of the scenario key"),
         }
     }
 }
@@ -354,6 +397,7 @@ pub fn from_stage(f: &StageFluids, tier: Tier) -> Result<FluidPack, PackError> {
             fall = PackFall { lip: d.lip, drop: d.drop, width: d.width, v0: d.v0, scroll: d.scroll, aeration_length: FALL_AERATION_LENGTH, down: d.down };
         }
         let share = b.waves.clamp(0.0, 1.0);
+        let (wind_speed, fetch) = sea_state(&f.stage);
         bodies.push(PackBody {
             kind: b.kind,
             class: b.class,
@@ -370,8 +414,8 @@ pub fn from_stage(f: &StageFluids, tier: Tier) -> Result<FluidPack, PackError> {
             sigma_s,
             g: b.medium.g,
             spectrum: PackWaves {
-                wind_speed: WAVE_WIND_SPEED,
-                fetch: WAVE_FETCH,
+                wind_speed,
+                fetch,
                 direction: 0.0,
                 peak_enhancement: WAVE_PEAK_ENHANCEMENT,
                 spread: WAVE_SPREAD,
@@ -381,6 +425,8 @@ pub fn from_stage(f: &StageFluids, tier: Tier) -> Result<FluidPack, PackError> {
             icestep_radius: if b.icestep { ICESTEP_RADIUS } else { 0.0 },
             physics_count: u32::try_from(b.physics.len()).map_err(|_| PackError::TooLarge("physics links"))?,
             l_id: b.l_id,
+            zone_hash: f.zones.get(b.zone).map_or(0, |z| zone_hash(&z.name)),
+            layer: layer_index(&b.layer).ok_or_else(|| PackError::BadLayer(b.layer.clone()))?,
             rail_first: if rail_count == 0 { 0 } else { rail_first },
             rail_count,
             fall,
@@ -590,7 +636,12 @@ impl Out {
 ///   176 lip[0][3]                        188 drop
 ///   192 lip[1][3]                        204 width
 ///   208 v0  212 scroll[2]                220 aeration length
-///   224 down[3]                          236 zero
+///   224 down[3]                          236 zone hash
+///   240 layer (byte)  241..256 zero
+///
+/// Its scenario key: the zone's hash (zone_hash: FNV-1a 32 of its lower-cased StageObjInfo name, the stage's own for
+/// itself) and the layer folder it came from (layer_index: 0 Common, 1 LayerA ... 26 LayerZ, 27 LayerAA ... 31 LayerAE).
+/// A body is live when the game's chosen scenario places that zone's layer (the frame list's zones, API 185).
 /// ```
 fn put_body(o: &mut Out, b: &PackBody) {
     let start = o.0.len();
@@ -628,7 +679,9 @@ fn put_body(o: &mut Out, b: &PackBody) {
     o.f32(b.fall.scroll[1]);
     o.f32(b.fall.aeration_length);
     o.v3(b.fall.down);
-    o.u32(0);
+    o.u32(b.zone_hash);
+    o.u32(u32::from(b.layer));
+    o.pad_to(start + BODY_BYTES);
     debug_assert_eq!(o.0.len() - start, BODY_BYTES);
 }
 
@@ -768,7 +821,11 @@ impl In<'_> {
 
 fn read_body(r: &In, at: usize, index: usize) -> Result<PackBody, PackError> {
     let bad = |what| PackError::BadBody { index, what };
-    r.zeros(at + 236, at + BODY_BYTES)?;
+    r.zeros(at + 241, at + BODY_BYTES)?;
+    let layer = r.b[at + 240];
+    if layer > LAYER_MOST {
+        return Err(bad("a layer past LayerAE"));
+    }
     let kind = *KIND_CODES.get(r.u32(at) as usize).ok_or_else(|| bad("an unknown kind"))?;
     let class = *CLASS_CODES.get(r.u32(at + 4) as usize).ok_or_else(|| bad("an unknown class"))?;
     Ok(PackBody {
@@ -800,6 +857,8 @@ fn read_body(r: &In, at: usize, index: usize) -> Result<PackBody, PackError> {
         icestep_radius: r.f32(at + 152),
         physics_count: r.u32(at + 156),
         l_id: r.i32(at + 172),
+        zone_hash: r.u32(at + 236),
+        layer,
         fall: PackFall {
             lip: [r.v3(at + 176), r.v3(at + 192)],
             drop: r.f32(at + 188),

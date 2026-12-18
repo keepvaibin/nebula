@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 
 namespace galaxy::render::rt {
 
@@ -133,9 +134,27 @@ struct DenoiseGuides {
     void* hit_distance = nullptr;      // R16F: the reflection ray's length (0: none)
     void* diffuse_hit_distance = nullptr;  // R16F: the bounce ray's length (FP16_MAX: none, and at the sky)
     void* specular_motion = nullptr;   // RG16F: the reflection's own motion, render pixels, current to previous
+    // The whole picture as light (rt_light_boundary.hlsl, RGBA16F, linear Rec.2020): `light` at the render size, what the
+    // denoiser takes for its colour, and `light_out` at the output size, in storage use, where its answer goes; the
+    // renderer then shows that in its own target (LightBack). Both null: no such picture this frame, and the denoiser must
+    // not run on the scene's target, which holds the display's values.
+    void* light = nullptr;
+    void* light_out = nullptr;
     float world_to_view[12] = {};      // the scene camera, rows of a 3x4 matrix (the eye looks down -z)
     bool valid = false;
 };
+
+// A scene target of the renderer's as a pass of the tracer takes it, around an outside denoiser.
+struct ScenePicture {
+    TextureView picture{};
+    unsigned width = 0u, height = 0u;              // the part drawn, from the corner
+    unsigned image_width = 0u, image_height = 0u;  // the target's own size
+    unsigned output_width = 0u, output_height = 0u;  // the upscaler's
+    bool wide = false;  // it holds the wide encoding (HDR output: rt_tone.hlsli kRtSceneWide), else the display's
+};
+// Records the denoised light into the scene's output target (the frame's commands and descriptors, the target in storage
+// use): given once a frame with the guides, called right after the upscaler. False: not recorded.
+using LightBack = std::function<bool(void* commands, void* descriptors, const ScenePicture& output)>;
 
 // What the renderer's denoiser asks of the tracer.
 class Denoiser {

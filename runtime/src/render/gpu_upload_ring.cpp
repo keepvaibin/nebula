@@ -132,9 +132,15 @@ void UploadRing::make_in_background(gpu::Device* device, std::size_t capacity, g
     if (making_.valid() || device == nullptr || capacity == 0u) {
         return;
     }
+    // Under a span limit the buffer, segments, spill and kept region together, stays within it (as grown_capacity
+    // places the frame): the kept region gives way first.
+    std::size_t kept = kept_bytes_;
+    if (span_limit_ != 0u && capacity + kept > span_limit_) {
+        kept = span_limit_ > capacity ? (span_limit_ - capacity) & ~std::size_t{4095u} : 0u;
+    }
     making_capacity_ = capacity;
-    making_kept_ = kept_bytes_;
-    making_ = std::async(std::launch::async, [device, bytes = capacity + kept_bytes_, name = name_, place = place_, use] {
+    making_kept_ = kept;
+    making_ = std::async(std::launch::async, [device, bytes = capacity + kept, name = name_, place = place_, use] {
         return gpu::create_upload_memory(device, bytes, name, place, use);
     });
 }
@@ -152,6 +158,13 @@ bool UploadRing::take_made(unsigned segments, bool chunks, bool wait, std::vecto
             failed = true;  // out of upload memory: the size it has, and no further growth
             std::cerr << "[gpu-rings] grow " << name_ << " failed\n";
         }
+        return false;
+    }
+    if (place_ == gpu::UploadPlace::GpuWritable && writable_ && !memory.writable) {
+        // A ring the GPU writes (the matrix ring: the compose pass makes its rows) never takes a buffer it cannot: taken,
+        // compose_ready() would turn the pass off and no model would have its matrices. The old one stays, no growth.
+        failed = true;
+        std::cerr << "[gpu-rings] grow " << name_ << " failed: the new buffer takes no GPU writes\n";
         return false;
     }
     gpu::Device* const device = device_;
@@ -276,8 +289,8 @@ UploadRing::Allocation UploadRing::allocate(std::size_t size, std::size_t alignm
         std::string("UploadRing '") + name_ + "' exhausted: request " +
         std::to_string(size) + " B at frame-used " +
         std::to_string(cursor_ - segment_base_ + frame_spill_) + "/" +
-        std::to_string(bytes_per_frame_) + " B and spill " +
-        std::to_string(capacity_ - spill_base()) + " B");
+        std::to_string(bytes_per_frame_) + " B and spill left " +
+        std::to_string(spill_left()) + " of " + std::to_string(capacity_ - spill_base()) + " B");
 }
 
 UploadRing::Allocation UploadRing::try_allocate(std::size_t size, std::size_t alignment) noexcept {
@@ -411,8 +424,11 @@ RingRemake upload_rings_due(std::span<const UploadRingSlot> rings, std::uint64_t
     if (::galaxy::diagnosing(::galaxy::kDiagnoseRingStress) && frame_index % ::galaxy::kRingStressFrames == 0u) {
         return RingRemake::All;
     }
-    const bool wanted = !failed && std::any_of(rings.begin(), rings.end(),
-                                               [](const UploadRingSlot& slot) { return slot.ring->wants_new_size(); });
+    // A ring whose buffer is on its worker is still taken after another ring's growth failed (by `failed` alone, the
+    // worker's buffer was stranded and that ring never grew).
+    const bool wanted = std::any_of(rings.begin(), rings.end(), [failed](const UploadRingSlot& slot) {
+        return slot.ring->making() || (!failed && slot.ring->wants_new_size());
+    });
     return wanted ? RingRemake::Wanted : RingRemake::None;
 }
 
@@ -424,12 +440,25 @@ bool remake_upload_rings(gpu::Device* device, std::span<const UploadRingSlot> ri
         if (!all && ring.making()) {
             // The worker's buffer once made; waited for only by a frame that would not fit, and dropped when it is no larger
             // (a shrink that more bytes overtook): the ring then grows at once below.
+            // A buffer whose budget would not hold the frame is dropped as well (a frame that asked more since it was
+            // begun): taken, the frame would not fit it either.
             const bool now = ring.must_grow_now();
-            if (now && ring.making_capacity() <= ring.capacity()) {
+            if (now && (ring.making_capacity() <= ring.capacity() ||
+                        UploadRing::budget(ring.making_capacity(), slot.segments) < ring.needed_bytes())) {
                 ring.drop_made();
             } else {
-                made |= ring.take_made(slot.segments, slot.chunks, now, old, failed);
-                continue;
+                const std::size_t asked = ring.requested();
+                const bool taken = ring.take_made(slot.segments, slot.chunks, now, old, failed);
+                made |= taken;
+                if (taken) {
+                    ring.require_frame_bytes(asked);  // the new buffer keeps this frame's ask (initialize clears it)
+                }
+                if (taken || !now) {
+                    continue;
+                }
+                // Waited for, and none could be made: the frame still has to fit, so the ring is made again at once
+                // below (at the size it has, once a growth failed: the walk then misses its rows and draws no picture,
+                // draw_walker.cpp, rather than the frame throwing).
             }
         }
         if (!all && !ring.wants_new_size()) {
@@ -456,9 +485,11 @@ bool remake_upload_rings(gpu::Device* device, std::span<const UploadRingSlot> ri
             ring.make_in_background(device, capacity, slot.use);
             continue;
         }
+        const std::size_t asked = ring.requested();
         ring.release_into(old);
         made = true;
         if (ring.initialize(device, slot.name, UploadRing::budget(capacity, slot.segments), slot.segments, capacity, slot.chunks)) {
+            ring.require_frame_bytes(asked);
             continue;
         }
         // Out of upload memory: the size it had, no kept region (its users fall back to their own uploads), and no

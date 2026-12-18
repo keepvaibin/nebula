@@ -61,6 +61,11 @@ float WaterView::pixels_per_radian() const noexcept {
     return viewport_height / (2.0f * std::tan(0.5f * fov_y));
 }
 
+Vec3 body_surface(const FluidBodyDesc& b) noexcept {
+    const bool raised = b.kind == FluidBodyKind::AreaBox || b.kind == FluidBodyKind::AreaCylinder || b.kind == FluidBodyKind::Pool;
+    return raised ? b.origin + b.up * b.size.y : b.origin;
+}
+
 BodyBounds body_bounds(const FluidBodyDesc& b) noexcept {
     const float margin = b.base_amplitude;
     switch (b.kind) {
@@ -125,9 +130,7 @@ float nearest_distance(const FluidBodyDesc& b, const WaterView& view) noexcept {
     if (sphere_kind(b.kind)) {
         d = std::fabs(length(view.eye - b.origin) - b.size.x);
     } else {
-        const bool based = b.kind == FluidBodyKind::AreaBox || b.kind == FluidBodyKind::AreaCylinder;
-        const Vec3 surface = based ? b.origin + b.up * b.size.y : b.origin;
-        const Vec3 p = view.eye - surface;
+        const Vec3 p = view.eye - body_surface(b);
         const float h = dot(p, b.up);
         const float u = dot(p, b.side);
         const float w = dot(p, b.front);
@@ -298,26 +301,27 @@ Vec3 fall_refract(Vec3 look, Vec3 n, Vec3 sheet, float ior) noexcept {
     return normalize(out);
 }
 
-ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given) noexcept {
+ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given, const WaterOptics& optics) noexcept {
     ClearMedium m;
     const float clear = std::max(clear_way, 1e-3f);
-    const float green_t = 1.0f + 1.0f / kClearParticleWays;
+    const float ways = std::max(optics.particle_ways, 1e-3f);
+    const float green_t = 1.0f + 1.0f / ways;
     const bool usable = given && pak_a.y > 0.0f && pak_a.x >= 0.0f && pak_a.z >= 0.0f && pak_s.x >= 0.0f &&
                         pak_s.y >= 0.0f && pak_s.z >= 0.0f;
     if (usable) {
         const float scale = green_t / (1.0f + pak_s.y / pak_a.y);
         Vec3 a = pak_a * (scale / pak_a.y);
         Vec3 s = pak_s * (scale / pak_a.y);
-        const float red_most = kClearAbsorbRatio.x + 1.0f / kClearParticleWays;
-        const float blue_least = kClearAbsorbRatio.z + 1.0f / kClearParticleWays;
+        const float red_most = optics.absorb.x + 1.0f / ways;
+        const float blue_least = optics.absorb.z + 1.0f / ways;
         s.x = std::min(s.x, red_most);
         a.x = std::min(a.x, red_most - s.x);
         a.z = std::max(a.z, blue_least - s.z);
         m.sigma_a = a * (1.0f / clear);
         m.sigma_s = s * (1.0f / clear);
     } else {
-        m.sigma_a = kClearAbsorbRatio * (1.0f / clear);
-        const float s = 1.0f / kClearParticleWays / clear;
+        m.sigma_a = optics.absorb * (1.0f / clear);
+        const float s = 1.0f / ways / clear;
         m.sigma_s = {s, s, s};
     }
     return m;
@@ -330,7 +334,8 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
                                   const WaterView& view, const std::vector<bool>& occluded_last_frame) {
     WaterFramePlan out;
     out.bodies.resize(bodies.size());
-    bool any_waves = false;
+    moving_.resize(bodies.size(), false);
+    bool any_waves = input.waves_wanted;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
         const FluidBodyDesc& b = bodies[i];
         WaterBodyPlan& p = out.bodies[i];
@@ -341,15 +346,16 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
             continue;
         }
         p.amplitude_px = visible_amplitude_pixels(body_amplitude(b, cascades_), nearest_distance(b, view), view);
-        p.displaced = p.amplitude_px >= kRefitPixels;
+        p.displaced = p.amplitude_px >= (moving_[i] ? kRestPixels : kRefitPixels);
+        moving_[i] = p.displaced;
         p.refit = p.displaced;
         any_waves = any_waves || b.waves > 0.0f;
     }
-    // O3 (and O10: no FFT while no body with waves is seen; the stagger then recomputes when one is).
-    if (any_waves) {
-        out.fft_cascades = stagger_.plan(input.time, input.frame_dt);
+    // Every wave set at the frame's own time, while a body with waves is seen (or the tracer has water to light) and the time goes on.
+    if (any_waves && (!input.waves_held || input.time != waves_at_)) {
+        out.waves = true;
+        waves_at_ = input.time;
     }
-    out.fft_dispatches = (out.fft_cascades[0] || out.fft_cascades[1] || out.fft_cascades[2]) ? 3u : 0u;
     // O4: once per game step; decays to rest over 3 s once the player is 3000 units from every body.
     if (input.game_step) {
         if (input.player_distance_to_water <= kRippleStopDistance) {
@@ -372,8 +378,7 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
     // O5.
     if (input.sun_lit && input.bed_seen_last_frame) {
         out.caustics_fine = true;
-        out.caustics_coarse = (caustic_frames_ % 2u) == 0u;
-        ++caustic_frames_;
+        out.caustics_coarse = true;  // both in the frame's own copy: a coarse one every second frame left the other copy without
     }
     return out;
 }

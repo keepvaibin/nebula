@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // TextureStore's D3D12 side (gpu_texture_backend.h): the view heap, upload staging, placed textures and upload copies.
 
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_texture_backend.h"
 #include "galaxy/render/gpu_memory_error.h"
 #include "barriers_d3d12.h"
@@ -329,7 +330,7 @@ TextureBackend::MadeTexture TextureBackend::make_texture(std::uint32_t width, st
         // Born in the shader-resource state, where every uploaded texture rests (a texture is promoted from the common state
         // only with simultaneous access); the levels are written from the CPU by record_upload. A heap that refuses it falls
         // back to the copy path below.
-        if (SUCCEEDED(direct_heap_.create(rd, gpu::Use::PixelRead, nullptr, made.texture, made.allocation_bytes))) {
+        if (SUCCEEDED(direct_heap_.create(rd, gpu::Use::ShaderRead, nullptr, made.texture, made.allocation_bytes))) {
             if (fill != nullptr && fill->staging != nullptr) {
                 write_levels_direct(made.texture.Get(), *fill->staging, fill->offset, height, levels, fill->offsets,
                                     fill->pitches);
@@ -388,7 +389,7 @@ void TextureBackend::record_upload(ID3D12Resource* texture, bool reused, const U
     if (reused) {
         // A retired texture rests in the shader-resource state; the copies need copy-destination.
         BarriersD3D12 uses{upload_list_};
-        uses.texture(texture, gpu::Use::PixelRead, gpu::Use::CopyDest);
+        uses.texture(texture, gpu::Use::ShaderRead, gpu::Use::CopyDest);
         uses.issue();
     }
     for (unsigned l = 0; l < levels; ++l) {
@@ -415,7 +416,7 @@ void TextureBackend::record_upload(ID3D12Resource* texture, bool reused, const U
         upload_list_->CopyTextureRegion(&copy_dst, 0, 0, 0, &copy_src, nullptr);
     }
     BarriersD3D12 uses{upload_list_};
-    uses.texture(texture, gpu::Use::CopyDest, gpu::Use::PixelRead);
+    uses.texture(texture, gpu::Use::CopyDest, gpu::Use::ShaderRead);  // the draws sample it, and the tracer's passes
     uses.issue();
 }
 
@@ -498,8 +499,7 @@ void TextureBackend::wait_copy(std::uint64_t value) {
         return;
     }
     d3d_check(copy_fence_->SetEventOnCompletion(value, copy_event_), "copy fence event");
-    // 10 s: past that the device is lost, as the frame fence's wait decides.
-    if (WaitForSingleObject(copy_event_, 10000u) != WAIT_OBJECT_0 && copy_fence_->GetCompletedValue() < value) {
+    if (WaitForSingleObject(copy_event_, kGpuLostAfterMs) != WAIT_OBJECT_0 && copy_fence_->GetCompletedValue() < value) {
         throw std::runtime_error("device lost: the copy queue never finished an upload");
     }
 }
@@ -607,7 +607,7 @@ ID3D12CommandList* TextureBackend::submit_uploads(ID3D12CommandQueue* graphics) 
             continue;
         }
         wait = std::max(wait, found->second.value);
-        acquire.texture(texture, gpu::Use::Common, gpu::Use::PixelRead);
+        acquire.texture(texture, gpu::Use::Common, gpu::Use::ShaderRead);
         async_.erase(found);
     }
     named_.clear();

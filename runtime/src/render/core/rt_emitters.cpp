@@ -32,6 +32,13 @@ void linear_colour(const float in[3], float out[3]) {
     }
 }
 
+// Every bit of `v` into every bit of the result (splitmix64's finish): names that differ in a bit or two stay apart when folded.
+std::uint64_t mixed(std::uint64_t v) noexcept {
+    v = (v ^ (v >> 30u)) * 0xBF58476D1CE4E5B9ull;
+    v = (v ^ (v >> 27u)) * 0x94D049BB133111EBull;
+    return v ^ (v >> 31u);
+}
+
 std::uint32_t emitter_id(std::uint64_t id) noexcept {
     const std::uint32_t folded = static_cast<std::uint32_t>(id ^ (id >> 32u));
     return folded != 0u ? folded : 1u;
@@ -71,6 +78,10 @@ void to_unit_luma(float c[3]) noexcept {
 }
 }  // namespace
 
+std::uint64_t rt_lamp_id(std::uint32_t slot, std::uint32_t generation, std::uint32_t mesh, std::uint32_t part) noexcept {
+    return mixed(mixed(std::uint64_t{generation} << 32u | slot) ^ (std::uint64_t{part + 1u} << 32u | mesh));
+}
+
 void rt_sun_through_air(float rise, float out[3]) noexcept {
     // Rayleigh's optical depth of the whole air at sea level at the primaries' wavelengths (610, 550, 465 nm:
     // 0.008735 x lambda^-4.08, lambda in micrometres), by the air mass past the zenith's (Kasten and Young 1989).
@@ -97,19 +108,17 @@ bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[
     return along >= kSeenCos;
 }
 
-void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_floor) noexcept {
+void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept {
     // A sun no one sees under 18 degrees lifted to 22 (a key light's way laid flat over the ground the game lights
     // square); a sun the player sees stays at its own height, no lower than 4 degrees (its shadows long, never endless).
     // Lifted to the key light's height, Buoy Base's low sun cast short stubs from 35 degrees, off the sun on its
     // horizon (the owner, 12-09).
     constexpr float kLowest = 0.309f, kLifted = 0.375f, kVisibleLowest = 0.0698f;  // sin 18, 22, 4 degrees
-    constexpr float kFloorMost = 0.866f;  // sin 60 degrees: a key overhead lifts no sun past it
-    const float key_rise = std::isfinite(unseen_floor) ? std::clamp(unseen_floor, 0.0f, kFloorMost) : 0.0f;
     const float rise = sun[0] * up[0] + sun[1] * up[1] + sun[2] * up[2];
     if (!std::isfinite(rise)) {
         return;
     }
-    const float lifted = visible ? std::max(rise, kVisibleLowest) : std::max(rise < kLowest ? kLifted : rise, key_rise);
+    const float lifted = visible ? std::max(rise, kVisibleLowest) : (rise < kLowest ? kLifted : rise);
     if (!(lifted > rise)) {
         return;
     }
@@ -122,14 +131,6 @@ void rt_sun_lift(float sun[3], const float up[3], bool visible, float unseen_flo
     for (unsigned c = 0; c < 3u; ++c) {
         sun[c] = flat[c] / flat_size * across + up[c] * lifted;
     }
-}
-
-float rt_seen_sun_level(float rise, float key_rise) noexcept {
-    constexpr float kLowest = 0.1f, kMost = 3.0f;
-    if (!std::isfinite(rise) || !std::isfinite(key_rise) || !(key_rise > 0.0f)) {
-        return 1.0f;
-    }
-    return std::clamp(std::min(key_rise, 1.0f) / std::max(rise, kLowest), 1.0f, kMost);
 }
 
 void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noexcept {
@@ -154,7 +155,7 @@ void rt_sky_hue(const float dome[3], float most, float ratio, float out[3]) noex
 }
 
 void rt_body_tint(float red, float green, float blue, float out[3]) noexcept {
-    constexpr float kRatio = 4.0f;
+    constexpr float kRatio = 2.0f;
     float hue[3] = {red, green, blue};
     float luminance = 0.0f;
     for (unsigned c = 0; c < 3u; ++c) {

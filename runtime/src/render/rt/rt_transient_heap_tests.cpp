@@ -150,7 +150,7 @@ std::uint32_t run_frames(const TransientHeapFaults& faults, std::uint32_t frames
         for (std::uint32_t step = 0; step < kSteps; ++step) {
             for (const AliasBarrier& b : plan.barriers) {
                 if (b.step == step) {
-                    backend.alias(images[b.before], images[b.after]);
+                    backend.alias(images[b.image]);
                 }
             }
             PassBinds binds;
@@ -184,6 +184,18 @@ bool the_heap_runs_on_the_stand_in() {
     f.drop_alias_barrier = true;
     const std::uint32_t planted = run_frames(f, 3u, made);
     ok &= expect(made && planted > 0u, "a dropped aliasing barrier: the stand-in refuses the pass over taken memory");
+    {
+        // One image over the memory of two: both end, a third beside them keeps its own (what Direct3D 12 closes: alias).
+        HeapHolders holders;
+        ok &= expect(holders.take(1u, 0u, 0u, 64u).empty() && holders.take(2u, 0u, 64u, 64u).empty() && holders.take(3u, 0u, 256u, 64u).empty() &&
+                         holders.take(4u, 1u, 0u, 256u).empty(),
+                     "images over memory nobody holds end none, and another heap's end none of these");
+        const std::vector<std::uint32_t> both = holders.take(5u, 0u, 32u, 64u);
+        ok &= expect(both == std::vector<std::uint32_t>{1u, 2u}, "an image over two holders' memory ends both");
+        ok &= expect(holders.take(1u, 0u, 0u, 64u) == std::vector<std::uint32_t>{5u}, "the next frame's first takes it back from the last holder");
+        holders.forget(1u);
+        ok &= expect(holders.take(2u, 0u, 0u, 128u).empty(), "a freed image holds nothing");
+    }
     {
         const fake::ScopedRtOn on;
         Backend backend;

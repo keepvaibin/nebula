@@ -134,6 +134,9 @@ struct ImageFootprint {
     std::uint64_t alignment = 0u;
 };
 inline constexpr unsigned kPassBuffers = 4u, kPassTextures = 4u, kPassReads = 12u, kPassWrites = 8u;
+// The sea's images a pass that meets water reads (t32 up, rt_sea.hlsli; water_gpu_pass.h SeaImages): the wave sets' shift, their
+// slopes and the ripples, arrays with every mip, then the stage's beds.
+inline constexpr unsigned kPassSea = 4u, kPassSeaRegister = 32u, kPassSeaArrays = 3u;
 // Mesh memory a pass reads to know a surface where a ray or a pixel meets it (t21 up): the arenas the scene's meshes
 // lie in, then the frame's rows (their matrices).
 inline constexpr unsigned kPassMeshArenas = 8u, kPassMeshBuffers = kPassMeshArenas + 1u;
@@ -176,10 +179,12 @@ struct PassBinds {
                                        kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // t9-t20: images of the tracer's
     BufferView mesh[kPassMeshBuffers]{};       // t21-t29: mesh arenas, then the rows
     std::uint32_t writes[kPassWrites] = {kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage, kNoImage};  // u0-u7
+    TextureView sea[kPassSea]{};               // t32-t35: the sea's images (kPassSea)
     BufferView constants{};                    // b0: 256-byte aligned, in an upload ring
     BufferView pass_constants{};               // b1: the same
     bool counters = false;                     // u8
     std::uint32_t write_buffer = kNoBuffer;    // u9: a buffer of the tracer's, whole (make_buffer)
+    bool write_apart = false;                  // u9's dispatches so marked each write a range of their own: they run side by side
     std::uint32_t sharc_hash_read = kNoBuffer;   // t30: a buffer of the tracer's, whole (make_buffer), in read use (buffer_for)
     std::uint32_t sharc_data_read = kNoBuffer;   // t31: the same
     std::uint32_t sharc_hash_write = kNoBuffer;  // u10: a buffer of the tracer's, whole, in write use
@@ -380,10 +385,11 @@ public:
     void free_heap(std::uint32_t heap) noexcept;
     [[nodiscard]] std::uint32_t make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
                                                   std::uint32_t height, const char* name, std::uint32_t depth = 1u);
-    // `after` takes the memory `before` held (both placed in one heap): `before`'s work is finished and its contents end;
-    // `after` begins with undefined contents, in write use (Direct3D 12: an aliasing barrier; Vulkan: a memory dependency
-    // and a layout change from undefined). Recorded into the frame's commands; nothing outside a begin.
-    void alias(std::uint32_t before, std::uint32_t after);
+    // The placed image takes its part of the heap: the work of every image that held any of it is finished and their
+    // contents end; it begins with undefined contents, in write use (Direct3D 12: aliasing barriers; Vulkan: a memory
+    // dependency on all earlier work and a layout change from undefined). Recorded into the frame's commands; nothing
+    // outside a begin.
+    void alias(std::uint32_t image);
     // The async compute queue (the water's simulation: core/rt_walk.cpp): whether this device runs one beside the graphics queue; the commands
     // of this frame's async steps (begun on first call in a frame, in frame slot `frame_slot`; null without the queue);
     // their submission, which signals the queue's timeline fence and returns the value; and the graphics queue's wait
@@ -452,6 +458,8 @@ public:
     [[nodiscard]] void* image_to_copy(std::uint32_t image);
     // The image as a texture of the renderer's that the draws' programs sample (the traced light), put in that use.
     [[nodiscard]] void* image_to_sample(std::uint32_t image);
+    // The image as a texture of the renderer's that work outside the tracer writes as a storage image (an upscaler).
+    [[nodiscard]] void* image_to_write(std::uint32_t image);
     // The image as a later pass reads it in a renderer's texture slot (PassBinds::textures: the visibility buffer a pass
     // made, at t6), put in that use. A null texture when there is no such image.
     [[nodiscard]] TextureView image_to_read(std::uint32_t image);

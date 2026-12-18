@@ -8,7 +8,10 @@
 // (rt_hit_radiance: its sun traced, the grid's lights, the screen's own I where the screen shows that very surface),
 // a glowing thing as it shines, a clear thing seen through (rt_look); where it meets nothing, the sky's dome along it
 // as the eye sees it (the miss rule). The sun's mirror image is its highlight (rt_reflect_out.hlsl), never a ray's.
-// Writes R raw: rgb the radiance seen, demodulated (the specular albedo lobes.mirror is the composite's,
+// A surface under a clear coat mirrors twice, its coat's lobe and its own: a ray takes either by the light it carries
+// (rt_mirror.hlsli mirror_choose). A glowing body of the lamps' list shows here by the share its lamp's highlight leaves
+// (shade_core.hlsli shade_lamp_share).
+// Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's,
 // rt_reflect_out.hlsl), a the ray's length (0: the pixel does not reflect), which the filter over time reprojects the
 // mirror image by (the in-lobe hit distance a reflection denoiser reprojects by). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
 // over the specular albedo, so the filter takes their noise out with the rest.
@@ -37,12 +40,6 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);
 static const float kReflectReach = 4000000.0f;
 static const uint kLobeDraws = 4u;  // draws of the lobe before the mirror's own direction
 
-// The pixel's item word 15 (bits 12-19 its index or a metal's kind); 0 where no item is known.
-uint mirror_word(int3 here) {
-    const uint item = g_item_map.Load(here).x;
-    return item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 60u) : 0u;
-}
-
 // The roughness up to which the presets below High trace a lobe (the task w7-rt-unified-passes): Medium 0.55, Low 0.35
 // (past it the sky and bounce light I stands for what the lobe mirrors, as past High's kTracedRoughHigh).
 static const float kTracedRoughMediumPreset = 0.55f, kTracedRoughLow = 0.35f;
@@ -54,13 +51,13 @@ float traced_rough() {
 }
 
 // Whether the reflections pass writes a surface's reflection under the preset: glass and water always, any lit
-// class up to the preset's roughness (traced_rough).
-bool reflects(uint bits, float roughness) {
+// class up to the preset's roughness (traced_rough) or under a clear coat.
+bool reflects(uint bits, float roughness, uint item) {
     const uint klass = bits & 15u;
     if (klass == kRtGlass || klass == kRtWater) {
         return true;
     }
-    return mirror_lit(bits) && roughness <= traced_rough();
+    return mirror_lit(bits) && (roughness <= traced_rough() || mirror_coated(item));
 }
 
 #include "rt_mirror_sprites.hlsli"  // mirror_sprites: the particles on a mirror ray's way
@@ -77,8 +74,8 @@ static const float kReflectLift = 0.02f;
 static const float kMetalInMetalRough = 0.3f;
 static const float kMetalInMetalMetal = 0.5f;  // a hit this metallic or more
 
-bool rt_metal_in_metal(ShadeMaterial hm) {
-    return hm.metal >= kMetalInMetalMetal && hm.rough < kMetalInMetalRough;
+bool rt_metal_in_metal(RtHit h) {
+    return !(h.glows && !h.glow_body) && h.metal >= kMetalInMetalMetal && h.roughness < kMetalInMetalRough;
 }
 
 // The surface a smooth metal hit `h` reflects along its own mirror direction: true with that surface (`next`) and its
@@ -148,7 +145,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 guide = g_guide.Load(here);
         const float4 material = g_material.Load(here);
         const uint bits = uint(material.b * 255.0f + 0.5f);
-        if (guide.a == 0.0f || !reflects(bits, material.r)) {
+        if (guide.a == 0.0f || !reflects(bits, material.r, g_item_map.Load(here).x)) {
             g_raw[px] = float4(0.0f, 0.0f, 0.0f, 0.0f);
             continue;
         }
@@ -162,15 +159,18 @@ void main(uint3 id : SV_DispatchThreadID) {
         const RtSurface s = rt_surface(int2(px), guide, g_normals.Load(here), g_motion.Load(here).w);
         const float3 look = normalize(s.at);
         const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
-        const float roughness = material.r;  // water's: its waves' (rt_surface.hlsl; was 0)
         uint seed = rt_seed(px, g_more.y, 41u);
         // One ray (two at Ultra for a rough face); where it meets nothing, the sky along it.
-        const ShadeMaterial m = mirror_material(bits, material.r, material.g, g_base.Load(here).rgb, mirror_word(here));
-        const ShadeLobes lobes = shade_lobes(m, max(-dot(n, look), kShadeNvLeast));
+        const PbrSurface made = mirror_surface(g_item_map.Load(here).x, material, g_base.Load(here).rgb);
+        const PbrLook shares = pbr_look(made, -dot(n, look), 0.0f, kRtFlat);
+        const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u;  // their highlights are there (rt_lights.hlsl)
         float far_ = kReflectReach;
-        const uint rays = g_pass.y >= 3u && roughness >= 0.03f ? 2u : 1u;
+        const uint rays = g_pass.y >= 3u && (made.roughness >= 0.03f || shares.coat > 0.0f) ? 2u : 1u;
         float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
         for (uint ray_ = 0u; ray_ < rays; ++ray_) {
+            float roughness;
+            float3 lobe_weight;
+            mirror_choose(made, shares, shares.coat > 0.0f ? rt_random(seed) : 0.0f, roughness, lobe_weight);
             // A direction of the lobe the surface can send light along: over both the smooth and the geometric surface. One
             // under either carries no light of this lobe (its G1 is 0); with one ray a pixel the estimate is the lobe's mean,
             // so such a draw is drawn again (white noise from the seed), not turned up: a direction mirrored about the
@@ -199,8 +199,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
             // way to the first thing met (kReflectReach where none).
             g_look_shells = true;  // the bubbles and barriers on its way (rt_look_shells)
-            const RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
+            RtLook look_ = rt_look(from, dir, kReflectReach, cone, kClearFaces, true);
             g_look_shells = false;
+            if (look_.hit && look_.h.listed && lamps_shine) {
+                look_.h.emission *= 1.0f - shade_lamp_share(true, roughness);  // the rest is its lamp's highlight
+            }
             if (ray_ == 0u) {
                 far_ = look_.far_;
             }
@@ -227,7 +230,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 RtHit bounce = look_.h;
                 float3 bounce_o = o;
                 uint first = 1u;
-                if (look_.faces == 0u && rt_metal_in_metal(rt_hit_material(look_.h, false))) {
+                if (look_.faces == 0u && rt_metal_in_metal(look_.h)) {
                     float3 sky;
                     if (rt_metal_next(look_.h, seed, bounce, bounce_o, sky)) {
                         first = 0u;
@@ -251,11 +254,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             // The sprites before the first thing the ray met (look_.far_, from `from`): they lie over all of it, untinted.
             // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.
-            seen_sum += mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);
+            seen_sum += lobe_weight * mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);
         }
         float3 seen = seen_sum / float(rays);
         if ((g_pass.z & 4u) != 0u) {
-            seen += g_lights_spec.Load(here).rgb / max(lobes.mirror, 0.02f);
+            seen += g_lights_spec.Load(here).rgb / max(pbr_mirrors(shares), 0.02f);
         }
         // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
         // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.

@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The near field's filter over time: V_near averaged with what the same surface point had in the frames
 // before, found by where it was (S.motion) and taken only where the pixel there was the same object at the same depth,
-// at most 16 frames (a contact follows its caster as a shadow does), the history held inside what this frame's rays
-// saw over five by five pixels of the same object (their mean give or take 1.25 of their spread: rt_sun_time.hlsl's
-// rule, so a caster that moves leaves no trail). The near light (the light the blocked rays met, rgb) the same way,
-// by the same taps and frames, each channel held by its own spread. rt_indirect_up.hlsl averages both over three by
+// at most 16 frames (a contact follows its caster as a shadow does), the history held near a short average over five by
+// five pixels of the same object (rt_history.hlsli), so a caster that moves leaves no trail and the light of a small thing
+// few rays meet stays whole. The near light (the light the blocked rays met, rgb) the same way, by the same taps and frames. rt_indirect_up.hlsl averages both over three by
 // three pixels. A pixel Medium's and Low's checkerboard left out (rt_near.hlsl: a -1) takes the mean of the traced
 // pixels of its surface over those five by five as its own this frame (none: open, and its history as it was).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);            // raw (rt_near.hlsl): rgb the near light, a V_near
-Texture2D<float2> g_history : register(t10);       // the frame before's: x V_near, y frames / most
+Texture2D<float4> g_history : register(t10);       // the frame before's g_out
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);        // xy the move in pixels, z the distance before (0: not known)
-Texture2D<float4> g_light_before : register(t14);  // the frame before's near light (rgb)
-RT_FORMAT(rg16f) RWTexture2D<float2> g_out : register(u0);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u1);  // the near light over time (rgb)
+Texture2D<float4> g_light_before : register(t14);  // the frame before's g_light
+// x V_near, y frames / most; z, w the near light's short average (RtShort)
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_light : register(u1);  // the near light over time (rgb), a V_near's short average
 // Pass constants: g_pass.w 1: the near field ran the frame before (its history images hold it).
 
 float most_frames() {
@@ -27,6 +28,17 @@ float most_frames() {
 
 bool same_surface(float4 guide, float4 before, float away) {
     return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
+}
+
+float rt_luminance(float3 c) {
+    return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+}
+// V_near's short average: its rays are open or blocked, so its spread follows from its mean.
+RtShort short_open(float mean) {
+    RtShort s;
+    s.mean = saturate(mean);
+    s.spread = sqrt(s.mean * (1.0f - s.mean));
+    return s;
 }
 
 [numthreads(8, 8, 1)]
@@ -46,12 +58,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         raw = 1.0f;  // no surface: open, as rt_near.hlsl writes it
     }
     if (guide.a == 0.0f || ((g_more.z & 2048u) != 0u && !left_out)) {  // raw signals: copied through
-        g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
-        g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
+        g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), rt_luminance(raw_light), 0.0f));
+        g_light[id.xy] = rt_finite(float4(raw_light, raw));
         return;
     }
     float first = 0.0f, square = 0.0f, taps = 0.0f;
-    float3 light_first = float3(0.0f, 0.0f, 0.0f), light_square = float3(0.0f, 0.0f, 0.0f);
+    float3 light_first = float3(0.0f, 0.0f, 0.0f);
+    float lum_first = 0.0f, lum_square = 0.0f;
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
             const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
@@ -62,30 +75,28 @@ void main(uint3 id : SV_DispatchThreadID) {
                 first += value;
                 square += value * value;
                 light_first += both.rgb;
-                light_square += both.rgb * both.rgb;
+                const float lum = rt_luminance(both.rgb);
+                lum_first += lum;
+                lum_square += lum * lum;
                 taps += 1.0f;
             }
         }
     }
     const float mean = first / max(taps, 1.0f);
-    const float spread = sqrt(max(square / max(taps, 1.0f) - mean * mean, 0.0f));
     const float3 light_mean = light_first / max(taps, 1.0f);
     const bool lone = left_out && taps == 0.0f;  // no traced pixel of its surface about it: its history alone, unheld
     if (left_out) {
         raw = taps > 0.0f ? mean : 1.0f;
         raw_light = light_mean;
         if ((g_more.z & 2048u) != 0u) {  // raw signals: the fill alone, copied through
-            g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
-            g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
+            g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), rt_luminance(raw_light), 0.0f));
+            g_light[id.xy] = rt_finite(float4(raw_light, raw));
             return;
         }
     }
-    const float low = lone ? 0.0f : min(raw, mean - 1.25f * spread - 0.02f), high = lone ? 1.0f : max(raw, mean + 1.25f * spread + 0.02f);
-    const float3 light_spread = sqrt(max(light_square / max(taps, 1.0f) - light_mean * light_mean, 0.0f));
-    const float3 light_low = lone ? float3(0.0f, 0.0f, 0.0f) : min(raw_light, max(light_mean - 1.25f * light_spread, 0.0f));
-    const float3 light_high = lone ? float3(65504.0f, 65504.0f, 65504.0f) : max(raw_light, light_mean + 1.25f * light_spread);
     float sum = 0.0f, frames = 0.0f, weight = 0.0f;
-    float3 light_sum = float3(0.0f, 0.0f, 0.0f);
+    float4 light_sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float2 light_was = float2(0.0f, 0.0f);
     if (rt_history() && g_pass.w != 0u) {
         const float4 motion = g_motion.Load(int3(pixel, 0));
         if (motion.z > 0.0f) {
@@ -102,25 +113,42 @@ void main(uint3 id : SV_DispatchThreadID) {
                     continue;
                 }
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
-                const float2 history = g_history.Load(int3(from, 0));
+                const float4 history = g_history.Load(int3(from, 0));
                 sum += history.x * w;
                 frames += history.y * w;
-                light_sum += g_light_before.Load(int3(from, 0)).rgb * w;
+                light_was += history.zw * w;
+                light_sum += g_light_before.Load(int3(from, 0)) * w;
                 weight += w;
             }
         }
     }
-    if (weight < 0.01f) {
-        g_out[id.xy] = rt_finite(float2(raw, 1.0f / most_frames()));
-        g_light[id.xy] = rt_finite(float4(raw_light, 1.0f));
+    const bool known = weight >= 0.01f;
+    const float behind = known ? frames / weight * most_frames() : 0.0f, short_most = min(behind, kRtShortFrames * rt_history_scale());
+    RtShort was;
+    was.mean = known ? light_was.x / weight : 0.0f;
+    was.spread = known ? light_was.y / weight : 0.0f;
+    bool light_changed, open_changed;
+    const RtShort light_about = rt_short(lum_first, lum_square, taps, was, short_most, light_changed);
+    const RtShort open_about = rt_short(first, square, taps, short_open(known ? light_sum.a / weight : 0.0f), short_most, open_changed);
+    if (!known) {
+        g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), light_about.mean, light_about.spread));
+        g_light[id.xy] = rt_finite(float4(raw_light, taps > 0.0f ? open_about.mean : raw));
         return;
     }
     // The history's age scaled by how much of the reprojected footprint is the same surface (the matched taps' weight,
     // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
     // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
-    // trails. Half the footprint or more keeps the whole age.
-    const float count = min(frames / weight * most_frames() * saturate(weight * 2.0f) + 1.0f, most_frames());
-    const float share = max(1.0f / count, 1.0f / most_frames());
-    g_out[id.xy] = rt_finite(float2(lerp(clamp(sum / weight, low, high), raw, share), count / most_frames()));
-    g_light[id.xy] = rt_finite(float4(lerp(clamp(light_sum / weight, light_low, light_high), raw_light, share), 1.0f));
+    // trails. Half the footprint or more keeps the whole age. A light that changed is as young as the short average.
+    float count = min(behind * saturate(weight * 2.0f) + 1.0f, most_frames());
+    if (light_changed || open_changed) {
+        count = min(count, kRtShortFrames * rt_history_scale());
+    }
+    const float share = 1.0f / count;
+    const float open_was = sum / weight;
+    const float3 light = light_sum.rgb / weight;
+    const float open_hold = kRtHoldSpread * short_open(open_about.mean).spread + 0.01f;
+    const float open_held = lone ? open_was : clamp(open_was, min(raw, open_about.mean - open_hold), max(raw, open_about.mean + open_hold));
+    const float3 light_held = lone ? light : rt_hold(light, raw_light, light_mean, light_about);
+    g_out[id.xy] = rt_finite(float4(lerp(open_held, raw, share), count / most_frames(), light_about.mean, light_about.spread));
+    g_light[id.xy] = rt_finite(float4(lerp(light_held, raw_light, share), open_about.mean));
 }

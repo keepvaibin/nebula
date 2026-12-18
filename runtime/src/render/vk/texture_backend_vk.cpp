@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // TextureStore's Vulkan side (gpu_texture_backend.h).
 
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_texture_backend.h"
 #include "galaxy/render/gpu_memory_error.h"
 
@@ -53,6 +54,22 @@ VkFormat vulkan_format_of(TexelFormat format) noexcept {
                                         : VK_FORMAT_R8G8B8A8_UNORM;
 }
 
+// A row of `pitch` bytes in texels, as the copies count it (a block format's row of blocks holds 4 texel rows).
+constexpr std::uint32_t row_texels(VkFormat format, std::uint32_t pitch) noexcept {
+    switch (format) {
+    case VK_FORMAT_R8_UNORM: return pitch;
+    case VK_FORMAT_R8G8_UNORM:
+    case VK_FORMAT_R16_UNORM:
+    case VK_FORMAT_R5G6B5_UNORM_PACK16: return pitch / 2u;
+    case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: return pitch / 2u;  // 8 bytes for 4 texels across
+    default: return pitch / 4u;                              // 4 bytes a texel; BC7, ASTC 4x4: 16 bytes for 4 across
+    }
+}
+static_assert(row_texels(VK_FORMAT_R16_UNORM, 512u) == 256u && row_texels(VK_FORMAT_R8G8_UNORM, 512u) == 256u &&
+              row_texels(VK_FORMAT_R8_UNORM, 256u) == 256u && row_texels(VK_FORMAT_R8G8B8A8_UNORM, 1024u) == 256u &&
+              row_texels(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 512u) == 256u && row_texels(VK_FORMAT_BC7_UNORM_BLOCK, 1024u) == 256u &&
+              row_texels(VK_FORMAT_ASTC_4x4_UNORM_BLOCK, 1024u) == 256u && row_texels(VK_FORMAT_R5G6B5_UNORM_PACK16, 512u) == 256u);
+
 // Whether images of `format` can be made for host copies, and the device reads them as fast as its own layout (the extension's
 // device performance query): both asked of the device, not assumed.
 bool host_copy_format(VkFormat format) {
@@ -68,7 +85,7 @@ bool host_copy_format(VkFormat format) {
            performance.optimalDeviceAccess == VK_TRUE;
 }
 
-// The copy regions of a texture's levels from a staging buffer (rows in texels: a block format's hold 4 texels per 8 bytes).
+// The copy regions of a texture's levels from a staging buffer (rows in texels).
 std::vector<VkBufferImageCopy> copy_regions(const vk::Texture& texture, std::uint64_t offset, std::uint32_t width,
                                             std::uint32_t height, unsigned levels, const std::uint64_t* offsets,
                                             const std::uint32_t* pitches) {
@@ -77,11 +94,7 @@ std::vector<VkBufferImageCopy> copy_regions(const vk::Texture& texture, std::uin
         VkBufferImageCopy& region = regions[l];
         region = {};
         region.bufferOffset = offset + offsets[l];
-        region.bufferRowLength = texture.format == VK_FORMAT_R8_UNORM          ? pitches[l]
-                                 : texture.format == VK_FORMAT_R8G8_UNORM || texture.format == VK_FORMAT_R5G6B5_UNORM_PACK16
-                                     ? pitches[l] / 2u
-                                 : texture.format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? pitches[l] / 2u
-                                                                                : pitches[l] / 4u;
+        region.bufferRowLength = row_texels(texture.format, pitches[l]);
         region.bufferImageHeight = 0;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
         region.imageExtent = {std::max<std::uint32_t>(1u, width >> l), std::max<std::uint32_t>(1u, height >> l), 1};
@@ -89,8 +102,10 @@ std::vector<VkBufferImageCopy> copy_regions(const vk::Texture& texture, std::uin
     return regions;
 }
 
-// What a draw does with a texture the transfer queue wrote (fragment shading, or a copy into it again).
-constexpr VkPipelineStageFlags2 kAcquireStages = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+// Who samples an uploaded texture: the draws, and the tracer's passes.
+constexpr VkPipelineStageFlags2 kReadStages = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+// What follows a transfer-queue write of one: those, or a copy into it again.
+constexpr VkPipelineStageFlags2 kAcquireStages = kReadStages | VK_PIPELINE_STAGE_2_COPY_BIT;
 constexpr VkAccessFlags2 kAcquireAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
 
 }  // namespace
@@ -152,7 +167,7 @@ void TextureBackend::prepare_null_view(VkCommandBuffer commands) {
     const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(commands, null_texture_->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     transition(commands, *null_texture_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT,
-               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+               VK_ACCESS_2_TRANSFER_WRITE_BIT, kReadStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
 void TextureBackend::write_view(std::uint32_t index, vk::Texture* texture, unsigned) {
@@ -290,12 +305,7 @@ void copy_levels_from_host(vk::Texture& texture, const TextureBackend::UploadChu
         VkMemoryToImageCopyEXT& region = regions[l];
         region = {VK_STRUCTURE_TYPE_MEMORY_TO_IMAGE_COPY_EXT};
         region.pHostPointer = staging.cpu_base + offset + offsets[l];
-        // In texels, as the copy path's bufferRowLength.
-        region.memoryRowLength = texture.format == VK_FORMAT_R8_UNORM ? pitches[l]
-                                 : texture.format == VK_FORMAT_R8G8_UNORM || texture.format == VK_FORMAT_R5G6B5_UNORM_PACK16
-                                     ? pitches[l] / 2u
-                                 : texture.format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK ? pitches[l] / 2u
-                                                                                   : pitches[l] / 4u;
+        region.memoryRowLength = row_texels(texture.format, pitches[l]);
         region.memoryImageHeight = 0;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
         region.imageExtent = {std::max<std::uint32_t>(1u, width >> l), std::max<std::uint32_t>(1u, height >> l), 1};
@@ -410,14 +420,14 @@ void TextureBackend::record_upload(vk::Texture* texture, bool reused, const Uplo
         }
     }
     transition(upload_list_, *texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-               reused ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
+               reused ? kReadStages : VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     const std::vector<VkBufferImageCopy> regions = copy_regions(*texture, offset, width, height, levels, offsets, pitches);
     const unsigned count = levels;
     vkCmdCopyBufferToImage(upload_list_, staging.resource->buffer, texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            count, regions.data());
     transition(upload_list_, *texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
-               VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+               VK_ACCESS_2_TRANSFER_WRITE_BIT, kReadStages, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
 bool TextureBackend::enable_async_uploads(unsigned frames_in_flight, unsigned frame_slot) {
@@ -473,7 +483,7 @@ void TextureBackend::drain() noexcept {
     }
     vk::Context& context = vk::Context::get();
     if (context.device() != VK_NULL_HANDLE) {
-        static_cast<void>(context.wait_transfer(context.transfer_submitted(), 10'000'000'000ull));
+        static_cast<void>(context.wait_transfer(context.transfer_submitted(), kGpuLostAfterNs));
     }
 }
 
@@ -485,7 +495,7 @@ void TextureBackend::begin_frame(unsigned frame_slot) {
     AsyncSlot& slot = async_slots_[frame_slot];
     vk::Context& context = vk::Context::get();
     // What this slot's last frame sent the transfer queue is done before its staging is written again.
-    if (!context.wait_transfer(slot.value, 10'000'000'000ull)) {
+    if (!context.wait_transfer(slot.value, kGpuLostAfterNs)) {
         throw std::runtime_error("[TextureStore] the transfer queue never finished an upload: the device was lost or it timed out");
     }
     vk::check(vkResetCommandPool(context.device(), slot.pool, 0), "vkResetCommandPool (transfer)");

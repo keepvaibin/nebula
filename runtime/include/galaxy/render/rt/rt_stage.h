@@ -7,6 +7,7 @@
 
 #include "galaxy/render/rt/rt_active.h"
 
+#include <cstdint>
 #include <string_view>
 
 namespace galaxy::render::rt {
@@ -23,6 +24,9 @@ inline void set_rt_stage_table(std::string_view) noexcept {}
 inline void set_rt_effect_table(std::string_view) noexcept {}
 inline void set_rt_surfaces(std::string_view) noexcept {}
 inline void note_rt_stage(const char*) noexcept {}
+inline bool rt_start_hold_active() noexcept { return false; }
+inline void note_rt_start_hold(bool) noexcept {}
+inline std::uint32_t rt_pipelines_made() noexcept { return 0u; }
 #else
 // The pak's table's text (empty: a pak without one; every stage keeps the defaults). Before the renderer starts.
 void set_rt_stage_table(std::string_view text);
@@ -33,6 +37,16 @@ void set_rt_effect_table(std::string_view text);
 void set_rt_surfaces(std::string_view bytes);
 // The stage the game plays now, by its name (null or empty: none). Any thread.
 void note_rt_stage(const char* name) noexcept;
+// Whether the renderer is holding a hidden test's start for the tracer's pipelines (RenderCore::rt_hold_for_start: the
+// game thread waits on purpose, a cold shader cache some seconds): a watchdog's frame gap meanwhile is that wait, not a
+// hang. Any thread.
+[[nodiscard]] bool rt_start_hold_active() noexcept;
+// Set and cleared by the renderer around that wait.
+void note_rt_start_hold(bool holding) noexcept;
+// The tracer's pipelines its start's threads have made so far (rt_shaders.h g_rt_pipelines_made): while the hold lasts,
+// a watchdog's evidence that the wait moves. A hold whose count has stood still for a watchdog's own limit is a hang;
+// the renderer ends one itself after kRtStartStillMost (60 s). Any thread.
+[[nodiscard]] std::uint32_t rt_pipelines_made() noexcept;
 #endif
 
 }  // namespace galaxy::render::rt

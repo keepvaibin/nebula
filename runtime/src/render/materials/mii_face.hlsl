@@ -91,7 +91,7 @@ float3 mii_lights(float3 eye, float3 nrm, float3 reach) {
             }
         }
     }
-    return AMBIENT_TERM(material.amb_color.rgb) + sum / 255.0;
+    return material.amb_color.rgb + sum / 255.0;
 }
 
 // The holder's rim: how much of the light chain 2 adds over the part's colour, from the alpha channel lit by light 2.

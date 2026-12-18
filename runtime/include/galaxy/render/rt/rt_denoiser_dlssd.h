@@ -7,8 +7,8 @@
 //
 // Streamline's header sets every preset to eDefault, which the plug-in may change with an update. Nebula pins the latest
 // transformer model, ePresetF, on every mode of the struct (a mode the player picks later has the same model), and says the
-// colour buffers are linear HDR: a frame that hands its signals over raw writes the light untouched (rt_tone.hlsli
-// kRtToneRaw: no display curve, no shoulder before the denoiser; audit 05 5.4 R1), no exposure is claimed (pre-exposure 1
+// colour buffers are linear HDR: the whole picture, the raster's sky and effects with the traced light, is turned into light
+// right before the denoiser (rt_light_boundary.hlsl; audit 05 5.4 R1), no exposure is claimed (pre-exposure 1
 // and no exposure buffer tagged: the light is the scene's own, R7), and the normals come packed with the roughness in w
 // (rt_rr_guides.hlsl).
 //

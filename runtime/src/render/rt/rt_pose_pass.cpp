@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 namespace galaxy::render::rt {
 
@@ -83,6 +84,28 @@ std::uint64_t pose_hash(std::span<const float> palette) noexcept {
         }
     }
     return h != 0u ? h : 1u;
+}
+
+std::uint64_t PoseHold::identity(std::uint64_t key, std::span<const float> palette, std::uint64_t frame) {
+    Held& held = held_[key];
+    held.seen = frame;
+    bool within = held.hash != 0u && held.palette.size() == palette.size();
+    for (std::size_t i = 0; within && i < palette.size(); ++i) {
+        const bool place = i % 4u == 3u;  // row-major 3x4: the fourth of each row
+        const float bound = place ? kPoseHoldPlace + kPoseHoldPlaceShare * std::abs(held.palette[i]) : kPoseHoldLinear;
+        within = std::abs(palette[i] - held.palette[i]) <= bound;  // false for a value that is not a number
+    }
+    if (!within) {
+        held.palette.assign(palette.begin(), palette.end());
+        held.hash = pose_hash(palette);
+    }
+    return held.hash;
+}
+
+void PoseHold::forget_unseen(std::uint64_t frame, std::uint64_t frames) {
+    for (auto it = held_.begin(); it != held_.end();) {
+        it = frame - it->second.seen > frames ? held_.erase(it) : std::next(it);
+    }
 }
 
 bool pose_vertex(const float position[3], const float normal[3], std::uint32_t draw, const std::uint8_t weights[kPoseWeightBytes],
@@ -206,6 +229,9 @@ bool PoseSchedule::name(std::uint64_t key, std::uint32_t vertices, std::uint64_t
         ++skipped_;
         return true;
     }
+    draw.hash_before = draw.hash;
+    draw.current_before = draw.current;
+    draw.posed_before = draw.posed;
     out.pose = true;
     out.first = !draw.posed;
     const std::uint32_t previous = draw.current;
@@ -216,6 +242,18 @@ bool PoseSchedule::name(std::uint64_t key, std::uint32_t vertices, std::uint64_t
     draw.posed = true;
     ++posed_;
     return true;
+}
+
+void PoseSchedule::not_posed(std::uint64_t key) noexcept {
+    const auto found = draws_.find(key);
+    if (found == draws_.end()) {
+        return;
+    }
+    Draw& draw = found->second;
+    draw.hash = draw.hash_before;
+    draw.current = draw.current_before;
+    draw.posed = draw.posed_before;
+    --posed_;
 }
 
 void PoseSchedule::end_frame(std::uint64_t frame) {

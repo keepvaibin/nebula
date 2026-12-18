@@ -5,12 +5,10 @@
 // the bevel (RTAAA-050). A tap is the pixel's surface where it is the same item and faces within kRtSameFacing of the
 // pixel's normal, and, over time, stood at the distance the pixel stood then; the frame before's normal is compared in
 // the frame before's eye space (g_before's turn). Needs rt_bindings.hlsli and rt_frame.hlsli before it.
-// kRtSameFacing is the packed normal's own limit, not a taste: the guide's normal is 5:5 bits on the octahedral map
-// (rt_pack_normal), whose largest step between neighbouring cells (a diagonal at the map's folds) is 15.55 degrees, so
-// two pixels of one flat face can read normals one such step apart and a cut tighter than cos 15.55 = 0.9634 would split
-// them. 0.96 (16.3 degrees) is the tightest that never does; the 0.90 (26 degrees) it replaces took taps from a visibly
-// different part of a curve (audit 05 S7). compile_rt_shaders.py gate recomputes the step and refuses any other value.
-// A tighter cut needs a finer normal in the guide (outside this file: rt_pack_normal and the guide's format).
+// kRtSameFacing: 16 degrees, what one lit patch of a curve may turn and still share its light. Never tighter than the guide's
+// normal can say (rt_pack_normal: its steps are under 1.5 degrees; compile_rt_shaders.py gate recomputes them), or two pixels of
+// one flat face would not be each other's; never looser than 0.95, or a bevel takes its neighbour's light. The steps over space
+// weigh what passes by how far it turns.
 #ifndef NEBULA_RT_SAME_SURFACE_HLSLI
 #define NEBULA_RT_SAME_SURFACE_HLSLI
 

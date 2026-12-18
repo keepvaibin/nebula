@@ -29,8 +29,6 @@
 RT_FORMAT(rg32ui) RWTexture2D<uint2> g_vis : register(u0);
 // What the raster drew (vis_buffer.h kVisFormat; the clear layer: kWaterVisFormat, the same word).
 Texture2D<uint2> g_raster_vis : register(t8);
-// No triangle named (rt_surface.hlsl kItemNoTriangle).
-static const uint kItemNoTriangle = 0xFFFFFFFFu;
 uint table_items() { return g_drops.Load(g_pass.w); }
 uint water_slots() { return g_drops.Load(g_pass.w + 4u); }
 uint list_at() { return g_pass.w + 8u + water_slots() * 4u; }

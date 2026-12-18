@@ -194,6 +194,12 @@ target_compile_definitions(galaxy_rt_bindings_tests PRIVATE
 # The tracer's shader rules read from the shader sources (the tree's root its argument): the world cache's jitter, metal
 # in metal, Ray Reconstruction's linear light, one facing limit, the console's mirror copy left out.
 galaxy_test(galaxy_rt_shader_rules_tests SOURCES "${galaxy_rt_dir}/rt_shader_rules_tests.cpp" ARGS "${galaxy_root}")
+# The path-traced reference's own paths, on the processor, in scenes whose light has a closed form (a furnace, a lamp and a
+# wall, mirrors, a pane), each refused again with a fault planted.
+galaxy_test(galaxy_rt_reference_tests SOURCES "${galaxy_rt_dir}/rt_reference_tests.cpp" LIBS galaxy_pbr)
+# How reservoirs are shared, the shaders' own text: bounce light round a wall and lamps past a plate, frame after frame, against
+# their light worked out whole; refused when what a neighbour sees is left out.
+galaxy_test(galaxy_rt_reuse_tests SOURCES "${galaxy_rt_dir}/rt_reuse_tests.cpp" LIBS galaxy_pbr)
 # The denoiser's tiers, the built-in denoiser's passes and shot rule, the retired tier gone from the sources (the tree's
 # root its argument).
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"
@@ -203,6 +209,7 @@ target_include_directories(galaxy_rt_denoiser_tests SYSTEM PRIVATE "${CMAKE_CURR
 # The Vulkan device's tracer features and the back end's start on a real device (a machine with no Vulkan prints SKIPPED).
 if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
+    set_tests_properties(galaxy_rt_vk_context_tests PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 galaxy_test(galaxy_rt_particles_tests SOURCES "${galaxy_rt_render_dir}/core/rt_particles_tests.cpp")
 target_include_directories(galaxy_rt_particles_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
@@ -216,7 +223,7 @@ galaxy_test(galaxy_rt_walk_tests SOURCES "${galaxy_rt_render_dir}/core/rt_walk_t
     LIBS galaxy_water)
 # The pak's surfaces and suns on the importer's golden section.
 galaxy_test(galaxy_rt_records_tests SOURCES "${galaxy_rt_render_dir}/core/rt_records_tests.cpp" "${galaxy_rt_render_dir}/core/rt_records.cpp"
-    "${galaxy_rt_render_dir}/core/rt_stages.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")
+    "${galaxy_rt_render_dir}/core/rt_stages.cpp" "${galaxy_rt_render_dir}/core/rt_emitters.cpp" LIBS galaxy_pbr ARGS "${galaxy_rt_render_dir}/pbr/pbr_pak_golden.txt")
 galaxy_test(galaxy_world_lights_tests SOURCES "${galaxy_rt_render_dir}/core/world_lights_tests.cpp" "${galaxy_rt_render_dir}/core/world_lights.cpp")
 foreach(name rt_caps rt_geometry rt_backend_fake rt_transient_heap rt_shader_rules rt_active rt_active_d3d11 rt_active_android rt_bindings rt_denoiser rt_walk rt_particles rt_records world_lights)
     target_include_directories(galaxy_${name}_tests PRIVATE ${galaxy_rt_test_includes})

@@ -10,6 +10,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/whole_lines.h"
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
@@ -2220,7 +2221,7 @@ void RendererVk::wait_for_fence_value(std::uint64_t fence_value) {
     if (fence_value == 0u) {
         throw std::runtime_error("invalid frame-specific GPU fence wait");
     }
-    if (!vk::Context::get().wait(fence_value, 10'000'000'000ull)) {
+    if (!vk::Context::get().wait(fence_value, kGpuLostAfterNs)) {
         throw std::runtime_error("frame-specific GPU completion wait timed out or the device was lost");
     }
 }

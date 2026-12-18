@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference path tracer: the truth every preset is compared with. Per pixel of
 // the scene's opaque surfaces it estimates the same signals the real-time passes make, by the same model
-// (rt_reference_paths.hlsli on shade_core.hlsli), with every bounce traced instead of cached, and accumulates them while
+// (rt_reference_paths.hlsli on the surface closure), with every bounce traced instead of cached, and accumulates them while
 // nothing moves:
 //   V  the sun's share: a ray to a uniform point of the sun's disc (from a place within the pixel, as the sun pass);
 //      a side turned from the sun 1 without a ray, as the sun pass (the Facing picture puts the facing in);
@@ -9,8 +9,8 @@
 //      of it, weighed by the count;
 //   I  the sky and bounce light, light units: the radiance arriving along a cosine ray, the whole series by path
 //      tracing (rt_reference_paths.hlsli ref_irradiance), each gathered ray as the real-time gather's;
-//   R  what every lit pixel's specular lobe sees: the radiance along the GGX-sampled direction (a mirror's own under
-//      roughness 0.03; water's 0), the same path tracing where it lands, demodulated as the reflections pass's R raw;
+//   R  what every lit pixel's faces see, its own lobe's and its coat's: the radiance along the GGX-sampled direction (a
+//      mirror's own under roughness 0.03), the same path tracing where it lands, demodulated as the reflections pass's R raw;
 //      a 1 where the pixel has a lobe, 0 elsewhere. rt_reflect_out.hlsl composites the mean as it does a preset's R,
 //      at every roughness.
 // The walk (--diagnostics rt-paths, core/rt_walk.h kRtPathsEach) runs it once a frame: this frame's paths go into the
@@ -108,31 +108,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 look_along = normalize(s.at);
     const float3 mirror_n = dot(s.smooth_, look_along) < 0.0f ? s.smooth_ : s.normal;
 
-    // The pixel's material as a ray from the eye meets it, for the lamps' highlights on its lobe
-    //  (rt_lights.hlsl writes the real time's; rt_reflect_out.hlsl adds them to R over the mirror's albedo).
-    // Without them a lamp the scene holds no body of (a particle effect's, a game lamp) put no highlight on a polished
-    // floor at all, and the real time's floor under the spiked Topman read 1.33x the reference by just those (RTQA-031).
-    bool glinting = false;
-    ShadeMaterial pm = (ShadeMaterial)0;
-    ShadeLobes glint_lobes = (ShadeLobes)0;
-    float3 mirror_albedo = float3(1.0f, 1.0f, 1.0f);
-    if (mirrors) {
-        const float3 eye_dir = normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f));
-        const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), eye_dir, kRefReach, abs(g_ray.x), kClearFaces, false);
-        if (eye.hit && eye.h.item + 1u == item) {
-            pm = rt_hit_material(eye.h, false);
-            // Over the albedo rt_reflect_out.hlsl multiplies R back by: the pixel's material as the surface images give it
-            // (mirror_material: its class, roughness, metal and art, item word 15), not the hit's.
-            const ShadeMaterial out_m = mirror_material(class_ & 15u, rough, pm.metal, eye.h.base, g_items.Load(at + 60u));
-            const ShadeLobes pl = shade_lobes(out_m, max(-dot(mirror_n, look_along), kShadeNvLeast));
-            mirror_albedo = pl.mirror;
-            glint_lobes = shade_lobes(pm, max(-dot(s.smooth_, look_along), kShadeNvLeast));
-            glinting = true;
-        }
+    // What the pixel is made of, as a ray from the eye meets it: the composite multiplies R back by what its faces mirror of
+    // even light (rt_reflect_out.hlsl) and I by what its body and its far side send back of it (rt_apply.hlsl).
+    PbrSurface made = shade_surface_of(shade_material(float3(0.5f, 0.5f, 0.5f), rough, 0.0f, kShadeIorDefault, float3(0.0f, 0.0f, 0.0f), kShadeBehindOpaque));
+    const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f)), kRefReach, abs(g_ray.x), kClearFaces, false);
+    if (eye.hit && eye.h.item + 1u == item) {
+        made = rt_hit_surface(eye.h, false);
     }
+    const PbrLook on_mirror = pbr_look(made, -dot(mirror_n, look_along), 0.0f, kRtFlat);
+    const PbrLook on_body = pbr_look(made, -dot(s.smooth_, look_along), 0.0f, kRtFlat);
+    const float3 mirror_albedo = max(pbr_mirrors(on_mirror), float3(1e-4f, 1e-4f, 1e-4f));
+    const float behind = rt_lum(on_body.behind), front = rt_lum(on_body.diffuse + on_body.sheen);
+    const float through = behind > 0.0f ? behind / (behind + front) : 0.0f;  // the share of I's paths that leave the far side
     const uint paths = max(uint(g_pass_value[0].x), 1u);
     float3 v_sum = float3(0.0f, 0.0f, 0.0f), d_sum = v_sum, i_sum = v_sum, r_sum = v_sum;
-    RefEyeSum r_eyes = (RefEyeSum)0;  // the surfaces the mirror's paths show, for their floors
     for (uint p = 0u; p < paths; ++p) {
         // V: from a place within the pixel, toward a uniform point of the sun's disc.
         float3 v = float3(1.0f, 1.0f, 1.0f);
@@ -167,22 +156,29 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
         v_sum += v;
-        // D: every local light, by one chosen uniformly; its highlight to R, over the mirror's albedo as the real time's.
-        float3 glint;
-        d_sum += ref_light_glint(s.at, s.origin, s.smooth_, ref_self(pixel, s.slot), glinting, pm, glint_lobes, -look_along, glint, seed);
-        r_sum += glint / max(mirror_albedo, float3(0.02f, 0.02f, 0.02f));
-        // I: the sky and what bounces.
-        i_sum += ref_irradiance(s, s.smooth_, seed);
-        // R.
+        // D: every local light, by one chosen uniformly, on a plain white body; its highlight to R.
+        RefLit lamp = ref_lamp(made, on_body, s.at, s.origin, s.smooth_, -look_along, ref_self(pixel, s.slot), seed);
+        d_sum += lamp.light;
+        // I: the sky and what bounces; of a thin sheet, its far side's too, as much of each as it sends to the eye.
+        if (through > 0.0f) {
+            const bool far_side = rt_random(seed) < through;
+            const float3 all = max(on_body.diffuse + on_body.sheen + on_body.behind, float3(1e-4f, 1e-4f, 1e-4f));
+            const float3 share = far_side ? on_body.behind / through : (on_body.diffuse + on_body.sheen) / (1.0f - through);
+            i_sum += ref_irradiance(s, far_side ? -s.smooth_ : s.smooth_, seed) * share / all;
+        } else {
+            i_sum += ref_irradiance(s, s.smooth_, seed);
+        }
+        // R, over what the faces mirror: a way of the mirror's lobe or the coat's, and the lamps' highlights.
         if (mirrors) {
-            const float3 dir0 = rough < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, rough * rough, rt_random2(seed));
+            float lobe;
+            float3 share;
+            mirror_choose(made, on_mirror, rt_random(seed), lobe, share);
+            const float3 dir0 = lobe < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, lobe * lobe, rt_random2(seed));
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
-            RefEye eye;
-            r_sum += ref_mirror_eye(s.at + mirror_n * s.skin, dir, rough, seed, eye);
-            ref_eye_add(r_eyes, eye);
+            r_sum += share * ref_path(s.at + mirror_n * s.skin, dir, lobe, false, 1.0f - shade_lamp_share(true, lobe), seed) +
+                     lamp.mirrors / mirror_albedo;
         }
     }
-    r_sum += ref_eye_floor(r_eyes);
     const float total = count + float(paths);
     const float before = count / total, now = 1.0f / total;
     count_paths(total);

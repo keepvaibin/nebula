@@ -36,8 +36,9 @@ the compiler cannot see: rt_primary_vis traces nothing and reads no depth (no ra
 visibility buffer is looked up, audit 02 2.5), but for the clear layer's water where the stage's traced rings take a
 body (rt_water_vis.hlsli: the whole sea's displaced surface in place of the game's grid about the player): that one ray
 meets the blended mask alone, names only items marked kItemRinged, reads no depth, and is asked only under the clear
-layer's pass (g_pass.x 1) with rings placed (g_pass.y 1); rt_same_surface's facing cut is the guide normal's own packing limit (the
-largest step between neighbouring cells of rt_pack_normal's octahedral grid, recomputed here); and the shaders'
+layer's pass (g_pass.x 1) with rings placed (g_pass.y 1); rt_same_surface's facing cut never splits one flat face by the guide
+normal's own packing (the largest step between neighbouring cells of rt_pack_normal's octahedral grid, recomputed here) and is never
+under 0.95; and the shaders'
 constants are the CPU's that the tests hold them to (rt_offset.h, height_displace.h, vis_buffer.h)."""
 import os
 import subprocess
@@ -234,15 +235,14 @@ def constants_of(path):
 
 def packing_step_degrees():
     """The largest angle between neighbouring cells (edge or diagonal) of rt_pack_normal's octahedral grid, its cells
-    per axis read from the packing itself (`* N.0f + 0.5f`)."""
+    by axis read from the packing itself (kRtPackAcross, kRtPackDown)."""
     import math
     import re
     text = source_text(os.path.join(SOURCES, "rt_bindings.hlsli"))
-    body = text[text.find("float rt_pack_normal"):]
-    m = re.search(r"\*\s*(\d+)\.0f\s*\+\s*0\.5f", body)
-    if not m:
+    across, down = (re.search(r"\bkRtPack%s\s*=\s*(\d+)\.0f" % name, text) for name in ("Across", "Down"))
+    if not across or not down:
         return None
-    most = int(m.group(1))
+    most, tall = int(across.group(1)), int(down.group(1))
 
     def unoct(x, y):
         z = 1.0 - abs(x) - abs(y)
@@ -251,12 +251,12 @@ def packing_step_degrees():
         length = math.sqrt(x * x + y * y + z * z)
         return (x / length, y / length, z / length)
 
-    cells = [[unoct(i / most * 2.0 - 1.0, j / most * 2.0 - 1.0) for j in range(most + 1)] for i in range(most + 1)]
+    cells = [[unoct(i / most * 2.0 - 1.0, j / tall * 2.0 - 1.0) for j in range(tall + 1)] for i in range(most + 1)]
     worst = 0.0
     for i in range(most + 1):
-        for j in range(most + 1):
+        for j in range(tall + 1):
             for di, dj in ((1, 0), (0, 1), (1, 1), (1, -1)):
-                if 0 <= i + di <= most and 0 <= j + dj <= most:
+                if 0 <= i + di <= most and 0 <= j + dj <= tall:
                     d = sum(a * b for a, b in zip(cells[i][j], cells[i + di][j + dj]))
                     worst = max(worst, math.degrees(math.acos(max(-1.0, min(1.0, d)))))
     return worst
@@ -286,7 +286,7 @@ def check_gate_rules():
     if step is None or facing is None:
         failures.append("rt_same_surface: the facing cut or the normal's packing could not be read")
     else:
-        loosest, tightest = math.cos(math.radians(step + 1.0)), math.cos(math.radians(step))
+        loosest, tightest = 0.95, math.cos(math.radians(step))
         if not loosest <= facing <= tightest:
             failures.append("rt_same_surface.hlsli kRtSameFacing %.4f: the packed normal's largest step is %.2f degrees, so the cut is %.4f to %.4f"
                             % (facing, step, loosest, tightest))

@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace galaxy::render::water {
@@ -44,6 +45,10 @@ struct BodyBounds {
     Vec3 centre{};
     float radius = 0.0f;
 };
+// The middle of a body's still surface: a water area's and a pool's stand over their origin by their height (an area's origin is
+// its base's, a pool mesh's its middle: fluid_bodies.rs frame_of), any other's at it. What lies on the surface (its mesh, its
+// ripples, its light) is placed from here; what asks whether a point is inside the body (eye_inside, body_bounds) is not.
+[[nodiscard]] Vec3 body_surface(const FluidBodyDesc& body) noexcept;
 [[nodiscard]] BodyBounds body_bounds(const FluidBodyDesc& body) noexcept;
 // True when the eye is inside the body's volume (the medium test of §5.6 by the body's own shape).
 [[nodiscard]] bool eye_inside(const FluidBodyDesc& body, Vec3 eye) noexcept;
@@ -54,7 +59,10 @@ struct BodyBounds {
 // ---------------------------------------------------------------------------------------------------------------
 // O9: the visible-amplitude gate.
 
-inline constexpr float kRefitPixels = 0.5f;
+// A body takes its waves' shape once they stand this high on the screen, and keeps it until they are half that: the change is under
+// a pixel's quarter, and an eye that stays about the limit does not turn it on and off.
+inline constexpr float kRefitPixels = 0.25f;
+inline constexpr float kRestPixels = 0.125f;
 
 // The body's largest wave amplitude projected at its nearest visible point (pixels).
 [[nodiscard]] float visible_amplitude_pixels(float amplitude, float distance, const WaterView& view) noexcept;
@@ -108,11 +116,67 @@ inline constexpr float kFallOpacityAerated = 0.9f;
 inline constexpr float kFallAerationLength = 400.0f;   // fluid_pack.rs FALL_AERATION_LENGTH
 inline constexpr float kFallFlowPeriod = 1.0f;         // seconds a flow phase
 inline constexpr float kFallFlowSpeed = 1800.0f;       // units/s down a fall's sheet
-// The calibrated water (rt_common.hlsli kWaterAbsorb, kWaterScatterWay, kWaterBody): its absorption's colour ratios to
-// green, its particles' way in clear ways, and what it sends back where deep.
-inline constexpr Vec3 kClearAbsorbRatio{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f};
-inline constexpr float kClearParticleWays = 8.0f;
-inline constexpr Vec3 kWaterDeepBody{0.0300f, 0.2960f, 0.3560f};
+// What kind of water a stage has (rt_stages.tsv water: the owner's classes, 12-17), and its optics: the absorption's colour
+// ratios to green (in units of the stage's clear way, green's 1/e way), the share of that colour the loss keeps (0 a grey
+// loss), what the water sends back where it is deep (its scattering colour under the stage's light) and its particles' way
+// in clear ways. One table for the tracer (rt_frame.hlsli g_water_absorb, g_water_body) and the raster's twin, so no class
+// is a filter laid over a picture: the colour grows with the way through the water, shallows nearly colourless.
+//   sea     an open sea: pure water's red and green (Pope and Fry 1997) and a coastal sea's blue as much as its green
+//           (Jerlov's coastal types take blue first), deep water turquoise as the game's (OceanRing cWaterColor 0x76D7FF)
+//   lagoon  a tropical lagoon or reef (Beach Bowl, Sea Slide, the surfing slides, Bigmouth's reef) and its falls:
+//           the clearest water, its little dissolved matter taking blue at 0.024 a metre against green's 0.0565, so a
+//           white bed under metres of it reads luminous cyan-blue and the deep water a light, slightly bluer turquoise
+//   fresh   water that is incidental to its place (Honeyhive's streams and falls, a garden's pond, a fountain): pure
+//           water's red, its blue taken a little more than green as a clear lake's humic matter takes it, and deep
+//           water dark and near grey, so it reads as clear water over its bed with no sea's colour laid on it
+//   cave    a sea in a cave: the sea's
+//   still   a ball of water the game draws with no absorption at all (Bonefin's arena): the sea's, with a grey loss
+// A fall of each kind (rt_transmit.hlsl fall_water_light): its sheet a thin slab of that water, aerated, its optical depth
+// at a strand's way (kFallStrand, 18 units, rt_waves.hlsli: a sheet's middle) authored, green's absorption
+// `fall_absorb` (the other colours by `absorb`'s ratios, at `hue`) and its bubbles' scattering `fall_scatter`, every colour
+// alike. Over `d` units of the sheet: sigma_t = sigma_a + sigma_s, T = exp(-sigma_t d), and the light it scatters toward
+// the eye (sigma_s / sigma_t)(1 - T) of the light about it: none as d goes to 0 (TO-PEER Batch A). A stage's own clear
+// way (thousands of units) gives a sheet no colour: a grey veil. A lagoon's: green 0.09 + 0.02 = 0.11 (0.085 to 0.133),
+// red 6.0 x 0.09 + 0.02, 57% kept (45 to 60%): the lagoon's sea glass. Fresh: 0.012 + 0.012, clear and bright.
+enum class WaterKind : std::uint8_t { Sea = 0, Lagoon = 1, Fresh = 2, Cave = 3, Still = 4 };
+struct WaterOptics {
+    Vec3 absorb{};          // to green
+    float hue = 1.0f;       // the share of its colour in its loss
+    Vec3 deep{};            // what it sends back where deep, linear
+    float particle_ways = 8.0f;
+    float fall_absorb = 0.07f;   // a fall's green optical depth by absorption over kFallStrandWay
+    float fall_scatter = 0.02f;  // and by its bubbles' scattering, every colour alike
+};
+inline constexpr float kFallStrandWay = 18.0f;  // rt_waves.hlsli kFallStrand
+inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
+    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.070f, 0.020f},
+    {{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f}, 1.0f, {0.0260f, 0.2900f, 0.4200f}, 8.0f, 0.090f, 0.020f},
+    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0400f, 0.0600f, 0.0550f}, 8.0f, 0.012f, 0.012f},
+    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 1.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.070f, 0.020f},
+    {{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f}, 0.0f, {0.0300f, 0.2960f, 0.3560f}, 8.0f, 0.050f, 0.020f},
+}};
+[[nodiscard]] constexpr const WaterOptics& water_optics(WaterKind kind) noexcept {
+    return kWaterOptics[static_cast<std::size_t>(kind) < kWaterOptics.size() ? static_cast<std::size_t>(kind) : 0u];
+}
+// The water rt_stages.tsv's word names (any case); false for none of them. Inline: the stage table's reader links no water.
+[[nodiscard]] inline bool water_kind_named(std::string_view word, WaterKind& kind) noexcept {
+    constexpr std::array<std::string_view, 5> kWords{"sea", "lagoon", "fresh", "cave", "still"};
+    for (std::size_t i = 0; i < kWords.size(); ++i) {
+        bool same = word.size() == kWords[i].size();
+        for (std::size_t j = 0; same && j < word.size(); ++j) {
+            same = static_cast<char>(word[j] | 0x20) == kWords[i][j];
+        }
+        if (same) {
+            kind = static_cast<WaterKind>(i);
+            return true;
+        }
+    }
+    return false;
+}
+// The sea's, which the raster's water (water_enhanced.hlsl, water_froxels.hlsl) and a pak with no stage row take.
+inline constexpr Vec3 kClearAbsorbRatio = kWaterOptics[0].absorb;
+inline constexpr float kClearParticleWays = kWaterOptics[0].particle_ways;
+inline constexpr Vec3 kWaterDeepBody = kWaterOptics[0].deep;
 
 [[nodiscard]] float luminance(Vec3 c) noexcept;
 // Snell's window from below: the cosine to the vertical at its edge (asin(1 / n) from it: 48.6 degrees at 1.333).
@@ -145,12 +209,13 @@ struct FlowPhases {
 [[nodiscard]] Vec3 fall_refract(Vec3 look, Vec3 n, Vec3 sheet, float ior) noexcept;
 
 // The water's medium as the passes show it: the pak's held to the stage's clear way and the calibrated water's hue
-// bounds (clearer, never bluer), or the calibrated water's (water_optics.hlsli clear_medium). The froxels' constants.
+// bounds (clearer, never bluer) of the stage's water `optics`, or that water's own (water_optics.hlsli clear_medium).
 struct ClearMedium {
     Vec3 sigma_a{};
     Vec3 sigma_s{};
 };
-[[nodiscard]] ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given) noexcept;
+[[nodiscard]] ClearMedium clear_medium(Vec3 pak_a, Vec3 pak_s, float clear_way, bool given,
+                                       const WaterOptics& optics = kWaterOptics[0]) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The frame plan (O1, O3, O4, O5, O9, O10).
@@ -163,6 +228,8 @@ struct WaterFrameInput {
     bool bed_seen_last_frame = false;    // O5: last frame's clear tiles saw a bed under water
     bool sun_lit = true;                 // O5: a celestial body lights the scene
     float player_distance_to_water = 0.0f;  // O4: the ripple simulation stops past 3000 units
+    bool waves_wanted = false;           // water no body of the stage's takes is drawn: it needs the sea's waves too
+    bool waves_held = true;              // the pass still holds the waves of the last plan that computed them
 };
 
 class WaterPlanner {
@@ -173,9 +240,9 @@ public:
 
 private:
     std::array<CascadeConstants, 3> cascades_;
-    CascadeStagger stagger_{};
-    std::uint64_t caustic_frames_ = 0;
+    double waves_at_ = -1.0;   // the time the waves were last computed for
     double ripple_rest_since_ = -1.0;
+    std::vector<bool> moving_;  // by body: displaced when last seen
 };
 
 inline constexpr float kRippleStopDistance = 3000.0f;

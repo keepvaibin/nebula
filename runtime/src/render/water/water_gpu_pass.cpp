@@ -2,6 +2,7 @@
 // The water's GPU pass (water_gpu_pass.h): the stage's pak, the program table, the constant blocks and the recording.
 
 #include "galaxy/render/water/water_gpu_pass.h"
+#include "galaxy/render/water/water_plan.h"
 
 #include "galaxy/render/water/water_waves.h"
 
@@ -34,6 +35,7 @@ PakError WaterGpuStage::load(std::span<const std::byte> nfld) {
         return error;
     }
     medium_ = rt_water_medium(data_);
+    waves_ = stage_waves(data_);
     const std::vector<std::array<float, 4>> texels = rt_fall_texels(data_);
     falls_ = static_cast<std::uint32_t>(texels.size() / kRtFallTexels);
     falls_bytes_.resize(texels.size() * kFallTexelBytes);
@@ -47,6 +49,7 @@ PakError WaterGpuStage::load(std::span<const std::byte> nfld) {
 void WaterGpuStage::clear() noexcept {
     data_ = WaterStageData{};
     medium_ = RtWaterMedium{};
+    waves_ = WaterWaves{};
     falls_ = 0u;
     falls_bytes_.clear();
     blob_.clear();
@@ -60,6 +63,43 @@ namespace {
 constexpr std::uint32_t kFftSize = WaveSpectrum::kSize;   // 256
 constexpr std::uint32_t kCascades = static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
 constexpr float kChoppiness = 0.8f;                       // water_common.hlsli kChoppiness
+
+}  // namespace
+
+WaterWaves stage_waves(const WaterStageData& data, std::uint32_t seed) {
+    // The stage's first body with waves: the cascades are the stage's, each body takes its share.
+    std::uint32_t spectral = 0u;
+    for (std::uint32_t i = 0; i < data.bodies().size(); ++i) {
+        if (data.body_desc(i).waves > 0.0f) {
+            spectral = i;
+            break;
+        }
+    }
+    const WaveSpectrum spectrum = data.bodies().empty() ? WaveSpectrum{} : data.spectrum(spectral);
+    WaterWaves out;
+    out.choppiness = spectrum.choppiness > 0.0f ? spectrum.choppiness : kChoppiness;
+    out.texels.resize(static_cast<std::size_t>(kFftSize) * kFftSize * kCascades * 4u);
+    for (std::uint32_t c = 0; c < kCascades; ++c) {
+        const std::vector<std::complex<float>> h0 = initial_spectrum(spectrum, c, seed);
+        out.cascades[c] = cascade_constants(h0, c);
+        for (std::uint32_t m = 0; m < kFftSize; ++m) {
+            for (std::uint32_t n = 0; n < kFftSize; ++n) {
+                // (h0(k), conj(h0(-k))): water_fft_batched.hlsl's h0.xy and h0.zw.
+                const std::uint32_t mm = (kFftSize - m) % kFftSize, nn = (kFftSize - n) % kFftSize;
+                const std::complex<float> a = h0[static_cast<std::size_t>(m) * kFftSize + n];
+                const std::complex<float> b = std::conj(h0[static_cast<std::size_t>(mm) * kFftSize + nn]);
+                float* t = &out.texels[((static_cast<std::size_t>(c) * kFftSize + m) * kFftSize + n) * 4u];
+                t[0] = a.real();
+                t[1] = a.imag();
+                t[2] = b.real();
+                t[3] = b.imag();
+            }
+        }
+    }
+    return out;
+}
+
+namespace {
 
 using B = WaterBinding;
 using K = WaterBind;
@@ -82,7 +122,6 @@ constexpr WaterBinding kRippleBindings[] = {
     {K::Constants, 0, 0, 1, "g_ripple"},
     {K::Texture, 0, 0, 1, "g_state_read", D::Tex2DArray},
     {K::Buffer, 1, 0, 1, "g_splashes", D::None, S::None, 32u},
-    {K::Buffer, 2, 0, 1, "g_ice_tiles", D::None, S::None, 16u},
     {K::RwTexture, 0, 0, 1, "g_state_write", D::Tex2DArray},
     {K::RwTexture, 1, 0, 1, "g_shade", D::Tex2DArray},
 };
@@ -118,7 +157,6 @@ constexpr WaterBinding kRibbonBindings[] = {
     {K::RwTexture, 0, 0, 1, "g_normal_roughness", D::Tex2D},
     {K::RwTexture, 1, 0, 1, "g_albedo_opacity", D::Tex2D},
     {K::RwBuffer, 2, 0, 1, "g_splashes", D::None, S::None, 32u},
-    {K::RwBuffer, 3, 0, 1, "g_splash_count"},
 };
 constexpr WaterBinding kFroxelBindings[] = {
     {K::Constants, 0, 0, 1, "g_froxels"},
@@ -165,7 +203,7 @@ static_assert(std::size(kEnhancedBindings) <= kWaterBindingsMost && std::size(kD
 constexpr const char* kUsesFftRows[] = {"g_fft", "g_h0", "g_rows"};
 constexpr const char* kUsesFftColumns[] = {"g_fft", "g_rows", "g_displacement", "g_slopes"};
 constexpr const char* kUsesFftMips[] = {"g_fft", "g_displacement_read", "g_slopes_read", "g_displacement_mips", "g_slopes_mips", "g_spd"};
-constexpr const char* kUsesRipple[] = {"g_ripple", "g_state_read", "g_splashes", "g_ice_tiles", "g_state_write", "g_shade"};
+constexpr const char* kUsesRipple[] = {"g_ripple", "g_state_read", "g_splashes", "g_state_write", "g_shade"};
 constexpr const char* kUsesDisplaceClipmap[] = {"g_displace",     "g_clip",  "g_cascade_displacement", "g_cascade_slopes",
                                                 "g_depth",        "g_ripple_shade", "g_wrap",          "g_out"};
 constexpr const char* kUsesDisplaceSurface[] = {"g_displace",       "g_surface", "g_cascade_displacement", "g_cascade_slopes",
@@ -176,7 +214,7 @@ constexpr const char* kUsesCausticsSplat[] = {"g_caustics", "g_cascade_displacem
                                               "g_ripple_shade", "g_wrap", "g_accumulate"};
 constexpr const char* kUsesCausticsResolve[] = {"g_caustics", "g_accumulate", "g_caustics_out"};
 constexpr const char* kUsesRibbonMaterial[] = {"g_ribbon", "g_detail_normals", "g_wrap", "g_normal_roughness", "g_albedo_opacity"};
-constexpr const char* kUsesRibbonPlunge[] = {"g_ribbon", "g_splashes", "g_splash_count"};
+constexpr const char* kUsesRibbonPlunge[] = {"g_ribbon", "g_splashes"};
 constexpr const char* kUsesFroxelInject[] = {"g_froxels", "g_last", "g_caustics_in", "g_depth", "g_sun_depth", "g_clamp", "g_inject"};
 constexpr const char* kUsesFroxelIntegrate[] = {"g_froxels", "g_inject", "g_integrated"};
 constexpr const char* kUsesEnhanced[] = {"g_enhanced",  "g_scene",       "g_scene_depth",  "g_water_depth", "g_water_normal",
@@ -290,6 +328,7 @@ std::uint32_t water_constants_size(std::string_view s) noexcept {
         {"GatherConstants", sizeof(GatherConstantsC)}, {"CausticsConstants", sizeof(CausticsConstantsC)},
         {"RibbonConstants", sizeof(RibbonConstantsC)}, {"FroxelConstants", sizeof(FroxelConstantsC)},
         {"EnhancedConstants", sizeof(EnhancedConstantsC)}, {"EnhancedBody", sizeof(EnhancedBodyC)},
+        {"SeaField", sizeof(SeaFieldC)},               {"SeaBody", sizeof(SeaBodyC)},
     };
     for (const Row& r : kRows) {
         if (r.name == s) {
@@ -318,7 +357,7 @@ WaterHandle WaterGpuPass::resource(WaterResource r, std::uint32_t buffer) const 
     return i < resources_.size() && buffer < 2u ? resources_[i][buffer] : kNoWaterHandle;
 }
 
-bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stage, std::uint32_t seed) {
+bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stage) {
     end_stage(device);
     if (!stage.loaded()) {
         return false;
@@ -365,6 +404,7 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
     // The bodies: their frames, media, depth fields and falls.
     bodies_.assign(data.bodies().size(), Body{});
     std::uint32_t falls = 0u;
+    std::vector<std::uint16_t> beds;
     std::vector<EnhancedBodyC> enhanced(bodies_.size());
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
         Body& b = bodies_[i];
@@ -390,13 +430,15 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
             b.depth_image = device.make_filled_image(
                 d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(field.fine.data()), field.fine.size_bytes()));
             ok = ok && b.depth_image != kNoWaterHandle;
+            b.bed_first = static_cast<std::uint32_t>(beds.size());
+            beds.insert(beds.end(), field.fine.begin(), field.fine.end());
         }
         EnhancedBodyC& e = enhanced[i];
         put3(e.sigma_a, b.desc.medium.sigma_a);
         e.g = b.desc.medium.g;
         put3(e.sigma_s, b.desc.medium.sigma_s);
         e.ior = b.desc.medium.ior;
-        put3(e.origin, b.desc.origin);
+        put3(e.origin, body_surface(b.desc));
         e.waves = b.desc.waves;
         put3(e.up, b.desc.up);
         e.roughness = 0.0f;
@@ -408,6 +450,16 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
         e.depth = b.depth;
     }
     falls_count_ = falls;
+    {
+        WaterImageDesc d;
+        d.format = WaterFormat::R16ui;
+        d.width = kSeaBedsAcross;
+        d.height = std::max<std::uint32_t>(static_cast<std::uint32_t>((beds.size() + kSeaBedsAcross - 1u) / kSeaBedsAcross), 1u);
+        d.name = "Nebula Water Beds";
+        beds.resize(std::size_t{d.height} * kSeaBedsAcross, std::uint16_t{0xFFFFu});  // water_common.hlsli kDepthDeep
+        beds_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(beds.data()), beds.size() * 2u));
+        ok = ok && beds_ != kNoWaterHandle;
+    }
     if (!enhanced.empty()) {
         enhanced_bodies_ = device.make_filled_buffer(
             std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(enhanced.data()), enhanced.size() * sizeof(EnhancedBodyC)),
@@ -415,35 +467,12 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
         ok = ok && enhanced_bodies_ != kNoWaterHandle;
     }
 
-    // The spectrum: the stage's first body with waves (the cascades are the stage's, each body takes its share).
-    std::uint32_t spectral = 0u;
-    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        if (bodies_[i].desc.waves > 0.0f) {
-            spectral = i;
-            break;
-        }
-    }
-    const WaveSpectrum spectrum = bodies_.empty() ? WaveSpectrum{} : data.spectrum(spectral);
-    choppiness_ = spectrum.choppiness > 0.0f ? spectrum.choppiness : kChoppiness;
-    std::vector<float> h0_texels(static_cast<std::size_t>(kFftSize) * kFftSize * kCascades * 4u, 0.0f);
+    const WaterWaves& waves = stage.waves();
+    choppiness_ = waves.choppiness;
     for (std::uint32_t c = 0; c < kCascades; ++c) {
-        const std::vector<std::complex<float>> h0 = initial_spectrum(spectrum, c, seed);
-        const CascadeConstants cc = cascade_constants(h0, c);
-        tiles_[c] = cc.tile;
-        k_mean_[c] = cc.k_mean;
-        for (std::uint32_t m = 0; m < kFftSize; ++m) {
-            for (std::uint32_t n = 0; n < kFftSize; ++n) {
-                // (h0(k), conj(h0(-k))): water_fft_batched.hlsl's h0.xy and h0.zw.
-                const std::uint32_t mm = (kFftSize - m) % kFftSize, nn = (kFftSize - n) % kFftSize;
-                const std::complex<float> a = h0[static_cast<std::size_t>(m) * kFftSize + n];
-                const std::complex<float> b = std::conj(h0[static_cast<std::size_t>(mm) * kFftSize + nn]);
-                float* t = &h0_texels[((static_cast<std::size_t>(c) * kFftSize + m) * kFftSize + n) * 4u];
-                t[0] = a.real();
-                t[1] = a.imag();
-                t[2] = b.real();
-                t[3] = b.imag();
-            }
-        }
+        tiles_[c] = waves.cascades[c].tile;
+        k_mean_[c] = waves.cascades[c].k_mean;
+        lost_[c] = waves.cascades[c].filtered_slope_variance;
     }
     {
         WaterImageDesc d;
@@ -452,8 +481,8 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
         d.width = d.height = kFftSize;
         d.layers = kCascades;
         d.name = "Nebula Water Spectrum";
-        h0_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(h0_texels.data()),
-                                                                         h0_texels.size() * sizeof(float)));
+        h0_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(waves.texels.data()),
+                                                                         waves.texels.size() * sizeof(float)));
         ok = ok && h0_ != kNoWaterHandle;
     }
     rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, 1u, "Nebula Water FFT Rows"});
@@ -469,18 +498,10 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
             image({WaterFormat::Rg32f, WaterDim::Tex2DArray, kRippleSize, kRippleSize, 2u, 1u, 1u, "Nebula Water Ripple State"});
         r[static_cast<std::size_t>(WaterResource::RippleShade)][p] =
             image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kRippleSize, kRippleSize, 2u, 1u, 1u, "Nebula Water Ripple Shade"});
-        r[static_cast<std::size_t>(WaterResource::CausticsAccum)][p] = image(
-            {WaterFormat::R32ui, WaterDim::Tex2DArray, kCausticsSize, kCausticsSize, kCausticsAccumulators, 1u, 1u, "Nebula Water Caustics Sums"});
-        r[static_cast<std::size_t>(WaterResource::Caustics)][p] =
-            image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kCausticsSize, kCausticsSize, 2u, 1u, 1u, "Nebula Water Caustics"});
         const WaterHandle splashes = device.make_buffer(std::uint64_t{kSplashCapacity} * 32u, "Nebula Water Splashes");
         ok = ok && splashes != kNoWaterHandle;
         r[static_cast<std::size_t>(WaterResource::Splashes)][p] = splashes;
     }
-    splash_count_ = device.make_buffer(16u, "Nebula Water Splash Count");
-    ice_tiles_ = device.make_buffer(16u * 20u, "Nebula Water Ice Tiles");
-    ok = ok && splash_count_ != kNoWaterHandle && ice_tiles_ != kNoWaterHandle;
-
     // The falls' detail normals: a tiling field of crossing sine ridges (its slopes, RG32F), wrapped by the sampler.
     if (falls > 0u) {
         std::vector<float> n(static_cast<std::size_t>(kRibbonDetailSize) * kRibbonDetailSize * 2u);
@@ -502,6 +523,8 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
         ok = ok && detail_normals_ != kNoWaterHandle;
     }
     ripple_valid_ = false;
+    ripple_body_ = ComputeDispatch::kNoBody;
+    copies_ = {};
     if (!ok) {
         end_stage(device);
     }
@@ -550,8 +573,8 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
         drop(pair[0]);
         drop(pair[1]);
     }
-    for (WaterHandle* h : {&falls_, &h0_, &cascade_slopes_[0], &cascade_slopes_[1], &rows_, &spd_, &splash_count_, &ice_tiles_,
-                           &detail_normals_, &no_depth_, &no_sun_depth_, &ribbon_albedo_[0], &ribbon_albedo_[1], &froxels_inject_, &froxels_[0], &froxels_[1],
+    for (WaterHandle* h : {&falls_, &h0_, &cascade_slopes_[0], &cascade_slopes_[1], &rows_, &spd_,
+                           &detail_normals_, &no_depth_, &no_sun_depth_, &beds_, &ribbon_albedo_[0], &ribbon_albedo_[1], &froxels_inject_, &froxels_[0], &froxels_[1],
                            &enhanced_bodies_}) {
         drop(*h);
     }
@@ -563,17 +586,110 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
     froxel_w_ = froxel_h_ = froxel_d_ = 0u;
 }
 
+bool WaterGpuPass::set_falls(WaterGpuDevice& device, std::span<const std::array<float, 4>> texels) {
+    device.free(falls_);
+    falls_ = kNoWaterHandle;
+    const std::uint32_t rows = static_cast<std::uint32_t>(texels.size() / kRtFallTexels);
+    if (rows == 0u) {
+        return true;
+    }
+    WaterImageDesc d;
+    d.format = WaterFormat::Rgba32f;
+    d.width = static_cast<std::uint32_t>(kRtFallTexels);
+    d.height = rows;
+    d.name = "Nebula Water Falls";
+    falls_ = device.make_filled_image(
+        d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(texels.data()), std::size_t{rows} * kRtFallTexels * sizeof(texels[0])));
+    return falls_ != kNoWaterHandle;
+}
+
 const void* WaterGpuPass::falls_view(WaterGpuDevice& device, std::uint32_t& format) const {
     format = 0u;
     return falls_ != kNoWaterHandle ? device.view_of(falls_, format) : nullptr;
 }
 
-RippleViewC WaterGpuPass::ripple_view(std::uint32_t grid) const noexcept {
+std::array<WaterHandle, 4> WaterGpuPass::sea_images() const noexcept {
+    return {resource(WaterResource::Cascades, copies_.waves), cascade_slopes_[copies_.waves & 1u], resource(WaterResource::RippleShade, copies_.ripples), beds_};
+}
+
+SeaFieldC WaterGpuPass::sea_field() const noexcept {
+    SeaFieldC f;
+    for (std::uint32_t c = 0; c < 3u; ++c) {
+        f.tile[c] = tiles_[c];
+        f.k_mean[c] = k_mean_[c];
+        for (std::uint32_t l = 0; l < 9u; ++l) {
+            f.lost[l][c] = lost_[c][l];
+        }
+    }
+    f.ripple[0] = ripple_view(0u, ripple_body_);
+    f.ripple[1] = ripple_view(1u, ripple_body_);
+    f.anchors = static_cast<std::uint32_t>(std::min<std::size_t>(anchors_.size(), 8u));
+    for (std::uint32_t a = 0; a < f.anchors; ++a) {
+        const float row[4] = {anchors_[a].x, anchors_[a].y, anchors_[a].z, 1.0f};
+        std::copy(std::begin(row), std::end(row), f.anchor[a]);
+    }
+    f.open_cap = open_cap_;
+    return f;
+}
+
+SeaBodyC WaterGpuPass::sea_body(std::uint32_t body) const noexcept {
+    SeaBodyC s;
+    if (body >= bodies_.size()) {
+        return s;
+    }
+    const Body& b = bodies_[body];
+    put3(s.origin, body_surface(b.desc));
+    s.kind = static_cast<std::uint32_t>(b.desc.kind);
+    put3(s.side, b.desc.side);
+    s.waves = b.desc.waves;
+    put3(s.up, b.desc.up);
+    s.rippled = ripple_view(0u, body).valid;
+    put3(s.front, b.desc.front);
+    if (body < states_.size()) {
+        const WaterBodyState& st = states_[body];
+        s.rate = st.ring_rate;
+        if (b.desc.kind == FluidBodyKind::Bowl) {
+            s.swell[0] = st.bowl_clock;
+            s.swell[1] = st.bowl_share;
+        } else {
+            std::copy(st.ring_wave.begin(), st.ring_wave.end(), s.swell);
+        }
+    }
+    s.bed_origin[0] = b.depth.origin[0];
+    s.bed_origin[1] = b.depth.origin[1];
+    s.bed_texel = b.depth.texel;
+    s.bed_size = b.depth.size;
+    s.bed_first = b.bed_first;
+    s.radius = b.desc.size.x;
+    return s;
+}
+
+// The caustics' sums and picture, made by the first plan that draws them (the raster path's: no traced shader reads them).
+bool WaterGpuPass::ensure_caustics(WaterGpuDevice& device) {
+    auto& sums = resources_[static_cast<std::size_t>(WaterResource::CausticsAccum)];
+    auto& picture = resources_[static_cast<std::size_t>(WaterResource::Caustics)];
+    bool ok = true;
+    for (std::uint32_t p = 0; p < 2u; ++p) {
+        if (sums[p] == kNoWaterHandle) {
+            sums[p] = device.make_image(
+                {WaterFormat::R32ui, WaterDim::Tex2DArray, kCausticsSize, kCausticsSize, kCausticsAccumulators, 1u, 1u, "Nebula Water Caustics Sums"});
+        }
+        if (picture[p] == kNoWaterHandle) {
+            picture[p] = device.make_image(
+                {WaterFormat::Rgba16f, WaterDim::Tex2DArray, kCausticsSize, kCausticsSize, 2u, 1u, 1u, "Nebula Water Caustics"});
+        }
+        ok = ok && sums[p] != kNoWaterHandle && picture[p] != kNoWaterHandle;
+    }
+    return ok;
+}
+
+// `body`: whose surface it is laid on; the grids lie on one body's plane.
+RippleViewC WaterGpuPass::ripple_view(std::uint32_t grid, std::uint32_t body) const noexcept {
     RippleViewC v;
     v.origin[0] = ripple_origin_[grid][0];
     v.origin[1] = ripple_origin_[grid][1];
     v.texel = grid == 0u ? kRippleTexel : kWakeTexel;
-    v.valid = ripple_valid_ ? 1.0f : 0.0f;
+    v.valid = ripple_valid_ && body == ripple_body_ ? 1.0f : 0.0f;
     v.slice = grid;
     return v;
 }
@@ -596,6 +712,18 @@ std::uint32_t WaterGpuPass::caustics_body() const noexcept {
     return best;
 }
 
+// The plunge records a plan's falls write, each fall's after the last's: how many come before `d`'s (null: all of them).
+static std::uint32_t plunge_records(const WaterComputePlan& plan, const ComputeDispatch* d) noexcept {
+    std::uint32_t n = 0u;
+    for (const ComputeDispatch& p : plan.dispatches) {
+        if (&p == d || (d != nullptr && p.pass == d->pass && p.body == d->body)) {
+            break;
+        }
+        n += p.pass == WaterPass::RibbonPlunge ? p.groups[0] * 64u : 0u;
+    }
+    return std::min(n, kSplashCapacity);
+}
+
 std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const ComputeDispatch& d, const WaterComputePlan& plan,
                                                                      const WaterComputeInput& input, const WaterFrameState& frame) const {
     std::array<std::vector<std::uint8_t>, 2> out;
@@ -615,7 +743,7 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
             c.time[i] = frame.time;
             c.tile[i] = tiles_[i];
         }
-        // The running cascades, compacted (group y indexes the list): the dispatch's groups.y of them, in order.
+        // Every set (group y indexes the list).
         const std::uint32_t running = std::min(d.groups[1], 3u);
         c.running = running;
         for (std::uint32_t i = 0; i < running; ++i) {
@@ -639,11 +767,21 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
             const float dt = g == 0u ? frame.step_seconds / static_cast<float>(kRippleSubsteps) : 2.0f * frame.step_seconds;
             const float courant = ripple_courant(texel, dt);
             grid.courant2 = courant * courant;
-            grid.damping = kRippleDamping;
-            grid.substeps = g == 0u ? kRippleSubsteps : (d.groups[2] > 1u ? 1u : 0u);
+            grid.damping = ripple_damping(dt, plan.ripple_decay);
+            grid.substeps = g == 0u ? kRippleSubsteps : (plan.wake_substep ? 1u : 0u);
         }
-        c.splashes = std::min(frame.splashes, kSplashCapacity);
-        c.ice_tiles = std::min(frame.ice_tiles, 20u);
+        c.splashes = plunge_records(plan, nullptr);
+        c.contacts = static_cast<std::uint32_t>(std::min<std::size_t>(frame.contacts.size(), kContactsMost));
+        for (std::uint32_t i = 0; i < c.contacts; ++i) {
+            const RippleInjector& j = frame.contacts[i];
+            const float row[4] = {j.position.x, j.position.z, j.radius, j.strength};
+            std::copy(std::begin(row), std::end(row), c.contact[i]);
+        }
+        c.ice_tiles = static_cast<std::uint32_t>(std::min<std::size_t>(frame.ice.size(), kIceTilesMost));
+        for (std::uint32_t i = 0; i < c.ice_tiles; ++i) {
+            const float row[4] = {frame.ice[i].position.x, frame.ice[i].position.z, frame.ice[i].radius, 0.0f};
+            std::copy(std::begin(row), std::end(row), c.ice[i]);
+        }
         c.time = frame.time;
         out[0] = bytes_of(c);
         break;
@@ -654,7 +792,7 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
             break;
         }
         DisplaceConstantsC c;
-        put3(c.origin, body->desc.origin);
+        put3(c.origin, body_surface(body->desc));
         c.kind = static_cast<std::uint32_t>(body->desc.kind);
         put3(c.side, body->desc.side);
         c.waves = body->desc.waves;
@@ -663,17 +801,18 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         put3(c.front, body->desc.front);
         c.ring = d.ring;
         const Stream& s = body->rings[d.pass == WaterPass::DisplaceClipmap ? d.ring : 0u];
+        c.bowl_radius = body->desc.size.x;
         c.ring_centre[0] = s.centre.x;
         c.ring_centre[1] = s.centre.y;
-        c.quad = d.pass == WaterPass::DisplaceClipmap ? ring_quad(d.ring) : 0.0f;
+        c.quad = d.pass == WaterPass::DisplaceClipmap ? ring_quad(d.ring) : s.spacing;
         c.vertex_count = s.vertex_count;
         const Vec2 eye = d.body < input.body_eyes.size() ? input.body_eyes[d.body] : Vec2{};
         c.eye[0] = eye.x;
         c.eye[1] = eye.y;
         if (d.body < frame.bodies.size()) {
             const WaterBodyState& st = frame.bodies[d.body];
-            c.bowl_phase_x = st.bowl_phase_x;
-            c.bowl_phase_z = st.bowl_phase_z;
+            c.bowl_clock = st.bowl_clock;
+            c.bowl_share = st.bowl_share;
             std::copy(st.ring_wave.begin(), st.ring_wave.end(), c.ring_wave);
             c.ring_rate = st.ring_rate;
         }
@@ -686,8 +825,8 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         }
         tile4(c.tile, c.k_mean);
         c.depth = body->depth;
-        c.ripple[0] = ripple_view(0u);
-        c.ripple[1] = ripple_view(1u);
+        c.ripple[0] = ripple_view(0u, d.body);
+        c.ripple[1] = ripple_view(1u, d.body);
         out[0] = bytes_of(c);
         break;
     }
@@ -721,7 +860,7 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         // The cascade's light-space origin carried along the light onto the body's mean surface.
         const Vec3 q = light.right * cascade.origin.x + light.up * cascade.origin.y;
         const float facing = dot(light.sun_dir, b.desc.up);
-        const float t = std::fabs(facing) > 1e-4f ? dot(b.desc.origin - q, b.desc.up) / facing : 0.0f;
+        const float t = std::fabs(facing) > 1e-4f ? dot(body_surface(b.desc) - q, b.desc.up) / facing : 0.0f;
         put3(c.light_origin, q + light.sun_dir * t);
         c.texel = cascade.texel;
         put3(c.light_right, light.right);
@@ -732,7 +871,7 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         c.ior = b.desc.medium.ior;
         put3(c.sigma_t, b.desc.medium.sigma_a + b.desc.medium.sigma_s);
         c.focus_limit = kCausticsFocusLimit;
-        put3(c.plane_origin, b.desc.origin);
+        put3(c.plane_origin, body_surface(b.desc));
         c.size = cascade.size;
         put3(c.plane_up, b.desc.up);
         c.photons_per_texel = kCausticsPhotonsPerTexel;
@@ -740,8 +879,8 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         put3(c.plane_front, b.desc.front);
         tile4(c.tile, c.k_mean);
         c.depth = b.depth;
-        c.ripple[0] = ripple_view(0u);
-        c.ripple[1] = ripple_view(1u);
+        c.ripple[0] = ripple_view(0u, ComputeDispatch::kNoBody);
+        c.ripple[1] = ripple_view(1u, ComputeDispatch::kNoBody);
         out[0] = bytes_of(c);
         break;
     }
@@ -752,6 +891,7 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         }
         const WaterfallRibbonDesc& r = body->ribbon;
         RibbonConstantsC c;
+        bool meets = false;
         put3(c.lip_start, r.lip.front());
         c.drop = r.drop;
         put3(c.lip_end, r.lip.back());
@@ -769,10 +909,24 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         put3(c.water_albedo, albedo_of(body->desc.medium));
         c.plunge_samples = d.pass == WaterPass::RibbonPlunge ? d.groups[0] * 64u : 0u;
         put3(c.foam_albedo, {kRibbonFoamAlbedo, kRibbonFoamAlbedo, kRibbonFoamAlbedo});
-        c.splash_capacity = kSplashCapacity;
+        if (d.pass == WaterPass::RibbonPlunge) {
+            c.splash_first = plunge_records(plan, &d);
+            c.plunge_samples = std::min(c.plunge_samples, kSplashCapacity - c.splash_first);
+            // Where its foot meets the ripple window's plane; a fall that ends well off that plane falls into another water.
+            if (ripple_body_ < bodies_.size()) {
+                const FluidBodyDesc& on = bodies_[ripple_body_].desc;
+                const Vec3 from = r.lip.front() + r.down * r.drop - on.origin, to = r.lip.back() + r.down * r.drop - on.origin;
+                const Vec2 a{dot(from, on.side), dot(from, on.front)}, b{dot(to, on.side), dot(to, on.front)};
+                c.plunge_from[0] = a.x;
+                c.plunge_from[1] = a.y;
+                c.plunge_to[0] = b.x;
+                c.plunge_to[1] = b.y;
+                meets = std::fabs(dot((from + to) * 0.5f, on.up)) < kPlungeReach;
+            }
+        }
         c.plunge_radius = 0.5f * WaterfallRibbonDesc::kThicknessBase;
         c.plunge_frequency = kPlungeFrequency;
-        c.plunge_strength = kPlungeStrength;
+        c.plunge_strength = meets ? plunge_strength(r.v0, r.drop, c.width, c.plunge_samples, c.plunge_radius, kPlungeFrequency, frame.step_seconds) : 0.0f;
         out[0] = bytes_of(c);
         break;
     }
@@ -781,12 +935,13 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
     return out;
 }
 
-bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, std::uint32_t buffer, WaterBinds& binds) const {
+bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, const WaterComputePlan& plan, WaterBinds& binds) const {
     const std::optional<WaterProgram> program = water_program_of(d.pass);
     if (!program.has_value()) {
         return false;
     }
-    const std::uint32_t other = buffer ^ 1u;
+    // What every frame writes by the frame; what lasts where it was written last (WaterCopies).
+    const std::uint32_t buffer = plan.buffer, waves = plan.now.waves, ripples = plan.now.ripples;
     const auto set = [&](const char* name, WaterRef ref) {
         if (const auto at = water_binding(*program, name); at.has_value()) {
             binds.refs[*at] = ref;
@@ -794,7 +949,7 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, std::uint32_t buffer,
     };
     const auto res = [&](WaterResource r, std::uint32_t b) { return resources_[static_cast<std::size_t>(r)][b]; };
     const Body* body = d.body < bodies_.size() ? &bodies_[d.body] : nullptr;
-    const WaterHandle cascades = res(WaterResource::Cascades, buffer);
+    const WaterHandle cascades = res(WaterResource::Cascades, waves);
     switch (*program) {
     case WaterProgram::FftRows:
         set("g_h0", WaterRef::image(h0_));
@@ -803,22 +958,21 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, std::uint32_t buffer,
     case WaterProgram::FftColumns:
         set("g_rows", WaterRef::image(rows_));
         set("g_displacement", WaterRef::image(cascades));
-        set("g_slopes", WaterRef::image(cascade_slopes_[buffer]));
+        set("g_slopes", WaterRef::image(cascade_slopes_[waves]));
         break;
     case WaterProgram::FftMips:
         set("g_displacement_read", WaterRef::image(cascades));
-        set("g_slopes_read", WaterRef::image(cascade_slopes_[buffer]));
+        set("g_slopes_read", WaterRef::image(cascade_slopes_[waves]));
         set("g_displacement_mips", WaterRef::image(cascades, 1u));
-        set("g_slopes_mips", WaterRef::image(cascade_slopes_[buffer], 1u));
+        set("g_slopes_mips", WaterRef::image(cascade_slopes_[waves], 1u));
         set("g_spd", WaterRef::buffer(spd_));
         break;
     case WaterProgram::RippleFused:
-        // Ping-pong across frames: last frame's state read, this frame's written.
-        set("g_state_read", WaterRef::image(res(WaterResource::RippleState, other)));
+        // The last step's state read, this step's written.
+        set("g_state_read", WaterRef::image(res(WaterResource::RippleState, ripples ^ 1u)));
         set("g_splashes", WaterRef::buffer(res(WaterResource::Splashes, buffer)));
-        set("g_ice_tiles", WaterRef::buffer(ice_tiles_));
-        set("g_state_write", WaterRef::image(res(WaterResource::RippleState, buffer)));
-        set("g_shade", WaterRef::image(res(WaterResource::RippleShade, buffer)));
+        set("g_state_write", WaterRef::image(res(WaterResource::RippleState, ripples)));
+        set("g_shade", WaterRef::image(res(WaterResource::RippleShade, ripples)));
         break;
     case WaterProgram::DisplaceClipmap:
     case WaterProgram::DisplaceSurface: {
@@ -831,11 +985,11 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, std::uint32_t buffer,
         }
         set(*program == WaterProgram::DisplaceClipmap ? "g_clip" : "g_surface", WaterRef::buffer(s.vertices));
         set("g_cascade_displacement", WaterRef::image(cascades));
-        set("g_cascade_slopes", WaterRef::image(cascade_slopes_[buffer]));
+        set("g_cascade_slopes", WaterRef::image(cascade_slopes_[waves]));
         if (*program == WaterProgram::DisplaceClipmap) {
             set("g_depth", WaterRef::image(body->depth_image != kNoWaterHandle ? body->depth_image : no_depth_));
         }
-        set("g_ripple_shade", WaterRef::image(res(WaterResource::RippleShade, buffer)));
+        set("g_ripple_shade", WaterRef::image(res(WaterResource::RippleShade, ripples)));
         set("g_out", WaterRef::buffer(s.displaced[buffer]));
         break;
     }
@@ -858,9 +1012,9 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, std::uint32_t buffer,
     case WaterProgram::CausticsSplat: {
         const Body& b = bodies_[caustics_body()];
         set("g_cascade_displacement", WaterRef::image(cascades));
-        set("g_cascade_slopes", WaterRef::image(cascade_slopes_[buffer]));
+        set("g_cascade_slopes", WaterRef::image(cascade_slopes_[waves]));
         set("g_depth", WaterRef::image(b.depth_image != kNoWaterHandle ? b.depth_image : no_depth_));
-        set("g_ripple_shade", WaterRef::image(res(WaterResource::RippleShade, buffer)));
+        set("g_ripple_shade", WaterRef::image(res(WaterResource::RippleShade, ripples)));
         set("g_accumulate", WaterRef::image(res(WaterResource::CausticsAccum, buffer)));
         break;
     }
@@ -878,7 +1032,6 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, std::uint32_t buffer,
         break;
     case WaterProgram::RibbonPlunge:
         set("g_splashes", WaterRef::buffer(res(WaterResource::Splashes, buffer)));
-        set("g_splash_count", WaterRef::buffer(splash_count_));
         break;
     case WaterProgram::FroxelInject:
     case WaterProgram::FroxelIntegrate:
@@ -905,6 +1058,10 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
         }
         const WaterBodyGeometry& g = geometry[d.body];
         Stream& s = bodies_[d.body].rings[clip ? d.ring : 0u];
+        const std::uint64_t revision = clip ? g.ring_revisions[d.ring] : g.surface_revision;
+        if (revision != 0u && revision == s.revision && s.vertices != kNoWaterHandle) {
+            continue;  // the producer's revision as uploaded: nothing copied or hashed
+        }
         std::vector<std::uint8_t> vertices;
         std::uint32_t count = 0u;
         Vec2 centre{};
@@ -933,6 +1090,7 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
                 std::memcpy(vertices.data() + static_cast<std::size_t>(i) * 32u, row, 32u);
             }
         }
+        stats_.stream_bytes += vertices.size();
         const RingBlasSlots* slots = clip ? g.slots[d.ring] : nullptr;
         const std::vector<std::uint32_t>* surface_indices = clip || g.surface == nullptr ? nullptr : &g.surface->indices;
         std::uint64_t key = mix(14695981039346656037ull, vertices.data(), vertices.size());
@@ -943,6 +1101,7 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
             key = mix(key, surface_indices->data(), surface_indices->size() * sizeof(std::uint32_t));
         }
         if (key == s.key && s.vertices != kNoWaterHandle) {
+            s.revision = revision;
             continue;   // unchanged since its last upload
         }
         // Replaced: the old streams freed once no frame in flight reads them.
@@ -962,6 +1121,14 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
         s.vertices = device.make_filled_buffer(vertices, clip ? "Nebula Water Ring Vertices" : "Nebula Water Surface Vertices");
         s.vertex_count = count;
         s.centre = centre;
+        if (surface_indices != nullptr && surface_indices->size() >= 3u) {
+            double edges = 0.0;
+            for (std::size_t k = 0; k + 2u < surface_indices->size(); k += 3u) {
+                const auto at = [&](std::size_t n) { return g.surface->positions[(*surface_indices)[k + n]]; };
+                edges += double{length(at(1u) - at(0u))} + double{length(at(2u) - at(1u))} + double{length(at(0u) - at(2u))};
+            }
+            s.spacing = static_cast<float>(edges / static_cast<double>(surface_indices->size()));
+        }
         s.corners = kNoWaterHandle;
         s.slots = 0u;
         if (slots != nullptr && !slots->corners.empty()) {
@@ -984,7 +1151,9 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
             }
         }
         s.key = key;
-        ok = ok && s.vertices != kNoWaterHandle && s.displaced[0] != kNoWaterHandle && s.displaced[1] != kNoWaterHandle;
+        const bool made = s.vertices != kNoWaterHandle && s.displaced[0] != kNoWaterHandle && s.displaced[1] != kNoWaterHandle;
+        s.revision = made ? revision : 0u;
+        ok = ok && made;
     }
     return ok;
 }
@@ -1036,24 +1205,38 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         return why;
     }
     frame_ = input.frame;
+    states_ = frame.bodies;
+    anchors_ = frame.anchors;
+    open_cap_ = frame.open_cap;
     if (!plan.dispatches.empty()) {
         // Everything below (the streams' uploads too) is the plan's queue's: an upload the async work reads goes in its
         // commands, not in the graphics queue's that run after it.
         device.begin_record(plan.serial ? WaterQueue::Graphics : WaterQueue::AsyncCompute);
     }
     free_retired(device, false);
-    if (!upload_streams(device, plan, geometry) || !ensure_atlas(device, bodies)) {
+    const auto runs = [&](WaterPass pass) {
+        return std::any_of(plan.dispatches.begin(), plan.dispatches.end(), [&](const ComputeDispatch& d) { return d.pass == pass; });
+    };
+    if (!upload_streams(device, plan, geometry) || (runs(WaterPass::RibbonMaterial) && !ensure_atlas(device, bodies)) ||
+        (runs(WaterPass::CausticsSplat) && !ensure_caustics(device))) {
         return {"the water's streams could not be made (no memory or no geometry for a displaced body)"};
     }
-    // The ripple windows follow Mario: this step's window snapped to each grid's texel, the last one kept.
+    // The ripple windows follow Mario over the plane of the body nearest him: this step's window snapped to each grid's
+    // texel, the last one kept. Laid on another body, or after a rest, they start still: no texel was in the last window.
     const bool stepping = std::any_of(plan.dispatches.begin(), plan.dispatches.end(), [](const ComputeDispatch& d) { return d.pass == WaterPass::RippleFused; });
+    if (frame.ripple_body != ripple_body_ || !plan.now.ripples_made) {
+        ripple_body_ = frame.ripple_body;
+        ripple_valid_ = false;
+    }
     if (stepping) {
         for (std::uint32_t g = 0; g < 2u; ++g) {
             const float texel = g == 0u ? kRippleTexel : kWakeTexel;
-            ripple_last_origin_[g] = ripple_valid_ ? ripple_origin_[g] : std::array<std::int32_t, 2>{snap_origin(frame.ripple_centre.x, texel),
-                                                                                                    snap_origin(frame.ripple_centre.y, texel)};
-            ripple_origin_[g] = {snap_origin(frame.ripple_centre.x, texel), snap_origin(frame.ripple_centre.y, texel)};
+            const std::array<std::int32_t, 2> now{snap_origin(frame.ripple_centre.x, texel), snap_origin(frame.ripple_centre.y, texel)};
+            constexpr std::int32_t kAway = 4 * static_cast<std::int32_t>(kRippleSize);
+            ripple_last_origin_[g] = ripple_valid_ ? ripple_origin_[g] : std::array<std::int32_t, 2>{now[0] + kAway, now[1] + kAway};
+            ripple_origin_[g] = now;
         }
+        ripple_valid_ = true;
     }
     for (const ComputeDispatch& d : plan.dispatches) {
         if (d.pass == WaterPass::BlasRefit) {
@@ -1061,7 +1244,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
             continue;   // the tracer refits the ring's BLAS from its gathered vertices (plan.blas)
         }
         WaterBinds binds;
-        if (!bind_dispatch(d, plan.buffer, binds)) {
+        if (!bind_dispatch(d, plan, binds)) {
             ++stats_.refused;
             continue;
         }
@@ -1072,9 +1255,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
             ++stats_.refused;
         }
     }
-    if (stepping) {
-        ripple_valid_ = true;
-    }
+    copies_ = plan.now;
     refits_ = plan.blas;
     // What the tracer refits from (TracedRing): each refit's stream in this frame's buffer, and its instance's place.
     for (const BlasUpdate& u : plan.blas) {
@@ -1109,7 +1290,9 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
     const auto handles = [&](const std::vector<WaterResource>& list) {
         std::vector<WaterHandle> out;
         for (const WaterResource r : list) {
-            const std::uint32_t p = plan.buffer;
+            const std::uint32_t p = r == WaterResource::Cascades                                           ? plan.now.waves
+                                    : r == WaterResource::RippleState || r == WaterResource::RippleShade ? plan.now.ripples
+                                                                                                         : plan.buffer;
             switch (r) {
             case WaterResource::Cascades:
                 out.push_back(resources_[static_cast<std::size_t>(r)][p]);
@@ -1196,7 +1379,7 @@ bool WaterGpuPass::record_rt_off(WaterGpuDevice& device, const RasterViews& view
     fc.g = b.desc.medium.g;
     put3(fc.sigma_s, b.desc.medium.sigma_s);
     fc.ior = b.desc.medium.ior;
-    put3(fc.plane_origin, b.desc.origin);
+    put3(fc.plane_origin, body_surface(b.desc));
     fc.jitter = frame.froxel_jitter;
     put3(fc.plane_up, b.desc.up);
     fc.history = frame.froxel_history;
@@ -1272,8 +1455,8 @@ bool WaterGpuPass::record_rt_off(WaterGpuDevice& device, const RasterViews& view
         ec.froxel_slices = frame.froxel_slices;
         ec.ssr_thickness = frame.ssr_thickness;
         ec.clear_way = frame.clear_way;
-        ec.ripple[0] = ripple_view(0u);
-        ec.ripple[1] = ripple_view(1u);
+        ec.ripple[0] = ripple_view(0u, ComputeDispatch::kNoBody);
+        ec.ripple[1] = ripple_view(1u, ComputeDispatch::kNoBody);
         const WaterHandle atlas = resources_[static_cast<std::size_t>(WaterResource::RibbonAtlas)][buffer];
         const WaterRef fall_normal = atlas != kNoWaterHandle ? WaterRef::image(atlas) : WaterRef::image(h0_);
         const WaterRef fall_albedo = ribbon_albedo_[buffer] != kNoWaterHandle ? WaterRef::image(ribbon_albedo_[buffer]) : WaterRef::image(h0_);
@@ -1287,8 +1470,8 @@ bool WaterGpuPass::record_rt_off(WaterGpuDevice& device, const RasterViews& view
               {"g_planar", views.planar.bound() ? views.planar : views.scene},
               {"g_sky", views.sky},
               {"g_caustics", caustics_ref},
-              {"g_ripple_shade", WaterRef::image(resources_[static_cast<std::size_t>(WaterResource::RippleShade)][buffer])},
-              {"g_cascade_slopes", WaterRef::image(cascade_slopes_[buffer])},
+              {"g_ripple_shade", WaterRef::image(resources_[static_cast<std::size_t>(WaterResource::RippleShade)][copies_.ripples])},
+              {"g_cascade_slopes", WaterRef::image(cascade_slopes_[copies_.waves])},
               {"g_fall_normal", fall_normal},
               {"g_fall_albedo", fall_albedo},
               {"g_bodies", WaterRef::buffer(enhanced_bodies_)},

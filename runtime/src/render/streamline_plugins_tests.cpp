@@ -27,7 +27,7 @@ void frame_generation_off_loads_no_dlss_g() {
         for (const unsigned off : kOff) {
             const Load load = plugins_to_load(api, off, kAll);
             check(!load.dlss_g, "frame generation off (or FSR 3's): sl.dlss_g.dll and nvngx_dlssg.dll are not loaded");
-            check(!interposes_swap_chain(load), "frame generation off: nothing stands in for the swap chain or the queue");
+            check(interposes_swap_chain(load), "frame generation off: the proxies still stand in (presentCommon each frame)");
             check(load.dlss && load.dlss_rr, "frame generation off: DLSS and Ray Reconstruction still load");
         }
     }
@@ -35,7 +35,7 @@ void frame_generation_off_loads_no_dlss_g() {
     check(d3d12.reflex && d3d12.pcl, "Direct3D 12, frame generation off: Reflex low latency and PCL markers still load");
     const Load vulkan = plugins_to_load(Api::Vulkan, 0u, kAll);
     check(vulkan.reflex && vulkan.pcl, "Vulkan, frame generation off: Reflex low latency and PCL markers still load (A2.1)");
-    check(!interposes_swap_chain(vulkan), "Vulkan, Reflex alone: no Frame Generation proxy stands in for the swap chain");
+    check(interposes_swap_chain(vulkan), "Vulkan, Reflex alone: Streamline's present still runs each frame");
     check(!wants_dlss_g(0u) && wants_dlss_g(kFrameGenerationDlss) && !wants_dlss_g(2u), "only setting 1 is DLSS Frame Generation");
 }
 
@@ -53,7 +53,9 @@ void frame_generation_on_loads_it_with_its_requirements() {
         Installed no_dlssg = kAll;
         no_dlssg.dlss_g = false;
         const Load without = plugins_to_load(api, kFrameGenerationDlss, no_dlssg);
-        check(!without.dlss_g && !interposes_swap_chain(without), "Frame Generation not installed: not loaded, no proxy");
+        // Its proxy still stands in for DLSS's own: Streamline needs every present through it (A-003).
+        check(!without.dlss_g && without.dlss && interposes_swap_chain(without),
+              "Frame Generation not installed: not loaded, the proxy still stands in for DLSS");
     }
     Installed bare{};
     const Load load = plugins_to_load(Api::D3D12, 0u, bare);

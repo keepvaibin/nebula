@@ -104,11 +104,18 @@ public:
         const std::size_t needed = std::max(high_water_, requested_);
         return mapped_ != nullptr && needed > bytes_per_frame_ / 2u;
     }
-    // The next frame's bytes may not fit its segment and the spill left: the ring is made again before it.
+    // The next frame's bytes may fit neither its segment nor the spill left: the ring is made again before it. Each is
+    // one block (take() places a request whole in one or the other), so they are never added: by their sum, a frame
+    // that had spilled 198 KB left 64 KB of spill, the next asked 198 KB again while the larger buffer was still on its
+    // worker, and 192 KB of segment and 64 KB of spill "held" it (TO-PEER 27/32: the 'matrix' ring exhausted).
     [[nodiscard]] bool must_grow_now() const {
-        const std::size_t needed = std::max(high_water_, requested_);
-        return mapped_ != nullptr && needed > bytes_per_frame_ + (capacity_ - std::min(capacity_, spill_cursor_));
+        const std::size_t needed = needed_bytes();
+        return mapped_ != nullptr && needed > bytes_per_frame_ && needed > capacity_ - std::min(capacity_, spill_cursor_);
     }
+    // The bytes the ring must hold for one frame: the most taken (high_water) or asked before a frame (requested).
+    [[nodiscard]] std::size_t needed_bytes() const noexcept { return std::max(high_water_, requested_); }
+    // The spill left: the bytes from the spill's cursor to the capacity (one block).
+    [[nodiscard]] std::size_t spill_left() const noexcept { return capacity_ - std::min(capacity_, spill_cursor_); }
     // A buffer of `capacity` bytes for this ring made on a worker thread (gpu::create_upload_memory, `use`); take_made
     // takes it. The ring is not made again while one is made.
     void make_in_background(gpu::Device* device, std::size_t capacity, gpu::UploadUse use);

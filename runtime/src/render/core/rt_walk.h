@@ -43,6 +43,7 @@
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_backend.h"
+#include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_fluid_stage.h"
 #include "galaxy/render/rt/rt_transient_heap.h"
 #include "galaxy/render/rt/rt_omm_upload.h"
@@ -85,7 +86,7 @@ enum class RtRes : std::uint8_t {
     ItemMap,                                           // the visibility buffer: item from 1, triangle (rg32ui)
     Guide, GuideBefore, Normals, Motion, Material, Base,  // the surfaces (rt_surface.hlsl u0-u4)
     SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
-    // The near field: raw (rgb the light its blocked rays met, a V_near), V_near over time (rg16f), that light over time.
+    // The near field: raw (rgb the light its blocked rays met, a V_near), V_near over time, that light over time.
     NearRaw, NearAverage, NearAverageBefore, NearLight, NearLightBefore,
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight; over time with the noise's
     // moments; the noise's deviation smoothed once (rt_lights_variance.hlsl); over space by turns; D, the light they add
@@ -121,8 +122,10 @@ enum class RtRes : std::uint8_t {
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
     // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over); that colour
     // over time (rt_clear_time.hlsl: rgb, a this frame's cover), which the renderer draws in its place where it ran. The
-    // guide keeps the frame before's for its test of the same surface.
-    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Framed2, SunRaw2, Transmit, Clear,
+    // guide keeps the frame before's for its test of the same surface. Shape2 is the surface's smooth normal whole
+    // (octahedral, two halves): the guide's packed one is 1.5 degree steps, and a fall's sheet bent by its ribs against
+    // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
+    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, Transmit, Clear,
     ClearAverage, ClearAverageBefore,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
@@ -200,7 +203,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::Reservoirs},
      {RtRes::LightsAverage, RtRes::Moments}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The built-in denoiser's variance pass (rt::BuiltInDenoiser): the noise's deviation, once for the three steps.
-    {RtShader::LightsVariance, "lights-variance", {RtRes::None, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
+    {RtShader::LightsVariance, "lights-variance", {RtRes::LightsAverage, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
      RtGrid::Pixels, 0u, 0u},
     {RtShader::LightsSpace, "lights-space-1", {RtRes::LightsAverage, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsBlurA}, RtCache::None,
      RtGrid::Pixels, 1u, 0u},
@@ -222,7 +225,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::IndirectRaw, RtRes::IndirectAverageBefore, RtRes::IndirectGuide, RtRes::IndirectGuideBefore, RtRes::IndirectMotion,
       RtRes::IndirectMomentsBefore},
      {RtRes::IndirectAverage, RtRes::IndirectMoments}, RtCache::None, RtGrid::Half, 0u, 0u, false, true},
-    {RtShader::LightsVariance, "indirect-variance", {RtRes::None, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectDeviation},
+    {RtShader::LightsVariance, "indirect-variance", {RtRes::IndirectAverage, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectDeviation},
      RtCache::None, RtGrid::Half, 0u, 0u, false, true},
     {RtShader::LightsSpace, "indirect-space-1", {RtRes::IndirectAverage, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectBlurA},
      RtCache::None, RtGrid::Half, 1u, 0u, false, true},
@@ -280,7 +283,7 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, true},
     {RtShader::PrimaryVis, "primary-vis-clear", {}, {RtRes::ItemMap2}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     {RtShader::Surface, "surface-clear", {},
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem, RtRes::Framed2}, RtCache::None,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2, RtRes::Base2, RtRes::LayerItem, RtRes::Shape2}, RtCache::None,
      RtGrid::Pixels,
      0u, 0u, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
@@ -288,14 +291,15 @@ inline constexpr RtNode kRtNodes[] = {
     // T's last hit through glass takes the opaque layer's I where the screen shows it (t15 the guide, t16 I where it ran
     // this frame: rt_optional_read), as a mirror's hit does.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::None, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
      {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
-    {RtShader::TransmitReference, "transmit-paths", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2},
+    {RtShader::TransmitReference, "transmit-paths",
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::Framed2,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::None,
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
@@ -317,11 +321,11 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Apply, "apply",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::None, RtRes::Base, RtRes::Indirect,
       RtRes::Mirror, RtRes::Scatter},
-     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::Apply, "apply-lit",
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::LightsOut, RtRes::Base, RtRes::Indirect,
       RtRes::Mirror, RtRes::Scatter},
-     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     // The reference picture's (RtPlan::reference): after the sun pass of each sample, its mean; the first starts it in A,
     // then B and A by turns, so the last of an even count of samples is in B.
     {RtShader::Accumulate, "accumulate-first", {RtRes::SunRaw}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
@@ -329,7 +333,7 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::Accumulate, "accumulate-back", {RtRes::SunRaw, RtRes::MeanB}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
     {RtShader::Apply, "apply-reference",
      {RtRes::Guide, RtRes::Normals, RtRes::MeanB, RtRes::Material, RtRes::None, RtRes::None, RtRes::Base}, {RtRes::Factor, RtRes::Added},
-     RtCache::None, RtGrid::Pixels, 0u, 0u, true},
+     RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
@@ -412,12 +416,12 @@ inline constexpr unsigned kRtBlueNoiseSize = 128u;
 // One instance of the frame's scene as the caller (RenderCore) knows it, all of it the frame's bookkeeping, none of it a
 // pose: `rows_at` its draw matrix's first byte in the frame's rows (RtFrameInput::mesh[8]), `key` the mesh's key in the
 // geometry (rt::Geometry::want), `id` its item (its row of the item table, below rt::kItemsMost).
-// Which of the stage's water bodies a draw is the water of (RtInstanceIn, RtSkinIn water_body): none; 1 + the body's
-// kind (water::FluidBodyKind) for a code-drawn sea of that kind (OceanBowl a bowl, OceanRing a ring, OceanSphere a
-// sphere, WaterRoad a road); kRtWaterBodyModel for a model's water material (a pool, an area's water). Where the stage's
-// water traces its displaced surface for a body (water_gpu_pass.h TracedRing) the ring instances take the item of the
-// first draw of that body's kind (a site kind's code-drawn sea; any other kind a model's water), and those draws' own
-// flat copies are met by no ray that frame (mask 0, every index kept).
+// What water a draw is (RtInstanceIn, RtSkinIn water_body): none; 1 + the body's kind (water::FluidBodyKind) for a code-drawn sea
+// of that kind (OceanBowl a bowl, OceanRing a ring, OceanSphere a sphere, WaterRoad a road); kRtWaterBodyModel for a model's
+// water material (a pool, an area's water, a sea's own flat sheet). Which of the stage's bodies it is the surface of the walk
+// finds from that and the draw's place (rt_water_scene.h rt_water_owner). Where the stage's water traces a body's displaced
+// surface (water_gpu_pass.h TracedRing) its rings take the item of that body's first draw, a code-drawn one before a sheet, and
+// that body's own flat copies are met by no ray that frame (mask 0, every index kept); another body's stay.
 inline constexpr std::uint8_t kRtWaterBodyNone = 0u, kRtWaterBodyModel = 0xFFu;
 // A traced water ring's structure key (rt::Geometry::move_refitted): never a mesh's, a skin's or a code-drawn part's.
 inline constexpr std::uint64_t kRtWaterRingKey = std::uint64_t{1} << 62u | std::uint64_t{0x57A7Eu} << 32u;
@@ -431,6 +435,7 @@ struct RtInstanceIn {
     rt::Faces faces = rt::Faces::Both;
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
     std::uint8_t water_body = kRtWaterBodyNone;
+    std::array<float, 4> water_at{0.0f, 0.0f, 0.0f, -1.0f};  // a water's bound in the world: its middle, its radius (under 0: not known)
 };
 
 // A draw whose vertices carry their own matrices (a skinned model: Mario, an enemy): posed on the GPU each frame by the
@@ -459,6 +464,7 @@ struct RtSkinIn {
     std::uint32_t joints_at = 0u, joint_count = 0u;
     bool mirror_view = false;  // the game's mirror-view copy (rt::kPlacedMirrorView): placed, met by no ray
     std::uint8_t water_body = kRtWaterBodyNone;  // as RtInstanceIn's
+    std::array<float, 4> water_at{0.0f, 0.0f, 0.0f, -1.0f};
 };
 
 struct ListData;
@@ -480,7 +486,7 @@ bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index,
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29-31 spare: a
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29 its ring of water, 30-31 spare: a
 // row of whole 16-byte steps).
 inline constexpr std::size_t kRtItemWords = 32u;
 
@@ -496,6 +502,8 @@ inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
+// Item word 29 of such a draw: the first ring standing under it, from 1 (rt_common.hlsli rt_item_ring). Set by the walk too.
+inline constexpr std::size_t kRtItemRingWord = 29u;
 // The clear layer's visibility word for a pixel on the rings (rt_frame.hlsli kVisRingHit): y bit 31, the ray's distance
 // in the rest.
 inline constexpr std::uint32_t kRtVisRingHit = 1u << 31u;
@@ -539,9 +547,9 @@ struct RtFrameConstants {
     std::uint32_t sharc[4];
     float water[4];
     float lens[4][4];  // g_lens: black holes' cores, centre in the eye's space and radius (0: none), the nearest first
-    // g_sun_curve: the raster's ambient and key the sun's light follows (rt_frame.hlsli rt_sun_facing); [0][3] 1 where
-    // they are known, [1][3] the art's fill (luminance, before the sky's floor: rt_common.hlsli rt_item_sky).
-    float sun_curve[2][4];
+    float water_absorb[4];  // g_water_absorb: the stage's water kind's absorption to green's, the share of its colour kept
+    float water_body[4];    // g_water_body: what it sends back where deep, its particles' way
+    float fall[4];          // g_fall: the kind's fall, sigma_a green and sigma_s a unit of its sheet (water_plan.h fall_absorb)
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -557,7 +565,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 36u * 16u);
+static_assert(sizeof(RtFrameConstants) == 37u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -575,6 +583,10 @@ static_assert(sizeof(RtPassConstants) == 64u);
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u,
                                  kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u,
                                  kRtSunBothWays = 1u << 23u;  // 22: rt_tone.hlsli kRtSceneLinear
+inline constexpr std::uint32_t kRtNoGlowLight = 1u << 24u;
+// kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
+// glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
+// see every glow as before, and the exposure is the stage's, so the pictures differ by the light the glows give alone.
 // How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
@@ -667,6 +679,17 @@ enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
         return RtLaterGlass::NotGlass;
     }
     return metal_byte != 0u || framed ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
+}
+
+// A draw of the second layer the clear layer traces in its place (frame_clear_draws: its raster draw left out, its pixels
+// the clear layer's first interface, rt_water_vis): water, falling water or glass of the clear classes that is blended,
+// water drawn opaque, glass drawn opaque after the point that is the layer's (rt_later_glass Clear), or glass the game
+// draws opaque over a copy of the frame. Without that last, a crystal cage's IndTex (the coin cages and Star Bit boxes)
+// stayed the game's draw, the frame copy under its teal constant, before the tracer's point: no shader of the clear
+// layer reached a pixel of it, and every cage read green (owner 12-17).
+[[nodiscard]] constexpr bool rt_clear_layer_draw(bool second, bool blended, bool later_clear, bool water_body, bool framed,
+                                                 bool clear_class) noexcept {
+    return second && clear_class && (blended || later_clear || water_body || framed);
 }
 
 // A raster draw while the tracer draws (RenderCore::rt_review_hidden), by what the game draws it for:
@@ -774,6 +797,24 @@ struct RtReactiveInput {
     RtAllocate allocate;
 };
 
+// The light boundary's calls (RtWalk::light_to_denoiser and light_to_scene), around an outside denoiser that takes light.
+struct RtLightInput {
+    void* commands = nullptr;
+    void* descriptors = nullptr;
+    unsigned frame_slot = 0u;
+    std::uint64_t frame_index = 0u;
+    rt::ScenePicture scene{};
+    RtAllocate allocate;
+};
+
+// Whether the stage's water moves on in a frame. Played, it follows the display's clock. In a run of fixed steps, and in
+// the references, it follows the stage's: a reference adds up frames for as long as the stage's time stands
+// (RtWalk's path means), so water moving under it would be averaged over its waves, and water left out of it, as it once
+// was, made the reference a picture of another scene.
+[[nodiscard]] constexpr bool rt_water_moves(bool fixed_steps, bool reference, float stage_seconds, float stage_seconds_before) noexcept {
+    return (!fixed_steps && !reference) || stage_seconds != stage_seconds_before;
+}
+
 // The primary visibility's table (t3 of rt_primary_vis.hlsl from g_pass.w): the items the frame's table holds, the water
 // slots given, each slot's item, the frame list's items mapped, then by list item the tracer's item from 1 (0: none). A
 // list longer than the raster's words can name (kVisListMost) is mapped to that many: a word past them names nothing.
@@ -861,7 +902,8 @@ struct RtFrameInput {
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
-    float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water.y)
+    float water_hue = 1.0f;                // the share of the water's own hue in its loss (the stage's row, g_water_absorb.w)
+    water::WaterKind water_kind = water::WaterKind::Sea;  // the stage's water (its row; g_water_absorb, g_water_body)
     // The stage's water medium from its fluid pak (water_pak.h rt_water_medium: sigma_a and g, sigma_s and the index,
     // per unit), the clear layer's passes' g_pass_value[1] and [2] (rt_transmit.hlsl water_medium; zero: the calibrated
     // water).
@@ -869,9 +911,6 @@ struct RtFrameInput {
     float wave_origin[3]{};
     // Black holes' cores the rays bend about (rt_apply.hlsl rt_lens): centre in the eye's space, radius; radius 0 none.
     float lens[4][4]{};                // the anchor world_from_eye is taken from (g_look.xyz: the waves' world)
-    // The raster's light for the sun's curve (rt_frame.hlsli rt_sun_facing): [0] rgb the ambient A and [1] rgb the key K
-    // in the display's encoding, [0] w 1 when known (0: the sun's light by n.l alone).
-    float sun_curve[2][4]{};
     float air = 0.0f;                      // the stage's air: its extinction per unit (the stage's row; 0 none: no light in the air)
     float air_colour[3] = {1.0f, 1.0f, 1.0f};  // the share of each colour its particles scatter (the stage's row)
     bool clear = false;                    // the scene holds water or glass of the second layer (the clear layer's nodes)
@@ -898,6 +937,8 @@ struct RtFrameInput {
     // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
     // counters' bins.
     bool count_items = false;
+    // rt-no-glow (kRtNoGlowLight): the glows light nothing.
+    bool no_glow = false;
     // A glowing surface too wide to be an emitter (an area light: a lava sea, a lava sun) reaches past
     // kRtIndirectReach from the eye: a gathered ray that meets nothing nearer looks on for it (rt_indirect.hlsl).
     bool far_glow = false;
@@ -1049,10 +1090,18 @@ public:
     // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
     // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
     // traced as a player's, the clear layer the raster's until they are made.
-    void wait_ready() noexcept {
+    // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up.
+    [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
+        RtHoldWatch watch;
+        watch.since = std::chrono::steady_clock::now();
+        watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
         while (!backend_.poll() && !backend_.failed()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            if (watch.still_too_long(g_rt_pipelines_made.load(std::memory_order_acquire), std::chrono::steady_clock::now(), still_most)) {
+                return false;
+            }
         }
+        return true;
     }
 
     // A mesh of the renderer's wants a structure of its vertices as they lie, and goes (RenderCore's registry). Cheap and
@@ -1080,6 +1129,11 @@ public:
     // their history, and on falling water's foam (rt_reactive.hlsl). False where this frame's walk left none of that
     // (frame_index another frame's, or none of the three ran) or the pass was not recorded.
     bool reactive(const RtReactiveInput& in);
+    // The scene's target (read in shaders) as light, whole, in an image of the tracer's: `guides` takes it and the image the
+    // denoiser's answer goes to (rt_light_boundary.hlsl). False where it was not recorded: the guides name neither.
+    bool light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides);
+    // The denoiser's answer shown in the scene's output target (`in.scene`, in storage use), right after it ran.
+    bool light_to_scene(const RtLightInput& in);
 
     [[nodiscard]] rt::Backend& backend() noexcept { return backend_; }
     [[nodiscard]] const rt::RtWaterScene& water() const noexcept { return water_scene_; }
@@ -1138,23 +1192,6 @@ public:
     std::unordered_map<std::uint32_t, std::uint32_t> frame_skin_draws;  // mesh: its skinned draws so far this frame
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
-    std::vector<std::uint32_t> frame_set_uses;     // instances a light set lights
-    std::vector<float> frame_set_screen;           // the share of the view its draws' world bounds cover, summed
-    std::uint32_t frame_key_set = 0xFFFFFFFFu;     // the key set taken (rt_glue.cpp), for the light's census
-    std::uint32_t frame_key_seen = 0xFFFFFFFFu;    // the set whose draws cover the most of the view
-    bool frame_key_follows = false;                // the key set's key follows the camera
-    std::vector<std::uint32_t> frame_set_ambient;  // the ambient pair (NebulaFrameList.ambients) its draws name most
-    struct SetAmbient {
-        std::uint32_t set, colour, pair;  // a draw's light set, the ambient it names (RGB8) and its pair
-        bool shows;                       // its colour channel is lit by the lights: the ambient shows on it
-        float screen;                     // its world bound's share of the view: r^2 / d^2 from the eye, at most 1
-    };
-    std::vector<SetAmbient> frame_set_ambients;  // each draw naming an ambient (rt_scene_items: the key set's by most draws)
-    // The key set's draws naming one (those it shows on where any do), the colours named, draws of the one taken, and
-    // whether the count was of draws it shows on.
-    std::uint32_t frame_key_ambients[4]{};
-    float frame_key_screen = 0.0f;  // the one taken's share of the counted draws' screen
-    std::uint32_t frame_whole = 0x20808080u;      // word 22 of a draw the game shows whole (rt_glue.cpp rt_whole_light)
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
     // The Observatory's star core's own glow draw this walk (rt_glue.cpp rt_scene_items): its live colour (0-1, the
@@ -1175,6 +1212,7 @@ public:
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
+    bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1236,7 +1274,6 @@ public:
     float sun_traced_world[3]{};                   // the last frame's traced sun, toward it in the stage's world
     std::uint32_t frame_drops_taken = 0u;          // drop shadows the tracer draws in place of the game's
     RtEmitterList frame_lamps;                     // and as the lights pass reads them
-    bool stage_light_told = false;                 // the log has said the shares come from the key light
     std::uint32_t stage_told = 0xFFFFFFFFu;        // the stage whose row the log last named
     // The player's scene draws this frame (its categories, NEBULA_CATEGORY_PLAYER and its parts): all, and those placed.
     std::uint32_t frame_player_draws = 0u, frame_player_placed = 0u;
@@ -1308,10 +1345,7 @@ public:
         bool sure = false;
     };
     std::vector<ModelResource> model_resource;
-    std::uint32_t frame_own_light[3]{};  // lit draws with their own light (item word 22), of those a brighter ambient; lit with one
-    float frame_own_sun = 0.0f;          // the frame's key share the draws' own light is measured against
-    std::uint32_t frame_own_named = 0u;
-    std::uint32_t frame_cutout_states = 0u;  // cutout items that carry the cook's states (item word 28)  // draws whose ambient the game names (the list's pair), not their material's
+    std::uint32_t frame_cutout_states = 0u;  // cutout items that carry the cook's states (item word 28)
     bool frame_far_glow = false;         // an area light past the gathered rays' reach (RtFrameInput::far_glow)
     // This frame's clip areas (Matter Splatter's paint, FallOutFieldDraw): the game fills over the clipped map parts
     // where its volumes say; 16 words a volume (rows from the eye's space to the unit shape's, then the shape).
@@ -1322,6 +1356,7 @@ public:
     std::uint64_t frame_clip_edge_key = 0u;
     float frame_clip_edge[4]{};
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
+    float hot_exposure = 150.0f;           // the exposure a hot body's luminance is shown at, lux (the frame before's)
     float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u, frame_glow_skinned = 0u;
     std::uint32_t frame_glow_chains = 0u;  // glowing draws made chains of lamps (rt_glue.cpp rt_glow_chain)
@@ -1353,8 +1388,6 @@ public:
     std::uint32_t sky_sun_stage = 0xFFFFFFFFu;     // the stage it is of
     std::uint32_t sky_sun_wait = 0u;               // frames on the stage before its counts are its own (rt_glue.cpp)
     float sun_told_world[3]{};                     // the traced sun's way last logged, in the world
-    float key_world[3]{};                          // the last key that stayed in the world, in the world (rt_sun)
-    std::uint32_t key_world_stage = 0xFFFFFFFFu;   // the stage it is of
     double sharc_anchor[3]{};
     bool sharc_anchored = false;
     std::uint64_t next_summary = 0u;               // the frame of the next summary line (rt_glue.cpp)
@@ -1412,24 +1445,29 @@ private:
     struct WaterRing {
         std::uint64_t key = 0u;
         std::uint32_t body = 0u;  // the stage's
-        std::uint8_t water_body = kRtWaterBodyNone;
+        std::uint8_t owner = 0u;  // 1 + body, as WaterItems names the draws'
         float translation[3]{};
     };
     std::vector<WaterRing> water_rings_;
-    // The water draws' items by water-body value (find_water_items): which values have rings this frame, the first
-    // draw's item of each, and which values' draws no ray meets (their rings stand in for them).
+    // The frame's water draws by the body each is the surface of (find_water_items): 1 + the body, 0 no body of the stage's (its own
+    // water, or past kRtWaterOwners). By owner: whether it has rings this frame, its first draw's item (the rings'), and whether
+    // its draws are met by no ray (the rings stand in for them).
+    static constexpr std::size_t kRtWaterOwners = 256u;
     struct WaterItems {
-        std::array<bool, 256> wanted{}, found{}, hidden{};
-        std::array<std::uint32_t, 256> id{};
+        std::array<bool, kRtWaterOwners> wanted{}, found{}, hidden{};
+        std::array<std::uint32_t, kRtWaterOwners> id{};
+        std::vector<std::uint8_t> instances, skins;  // each draw's owner, in the frame's order
     };
     void refit_water(RtFrameReport& report);
     [[nodiscard]] WaterItems find_water_items(const RtFrameInput& in) const;
-    // This frame's: the water draws the rings take (their item and water-body value), the values with a ring in the
+    // This frame's: the water draws the rings take (their item and owner), the owners with a ring in the
     // scene, and whether any ring stands there (the clear layer's visibility then meets them: g_pass.y of
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
     // whose rings wait for their first build keeps its drawn water.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
-    std::array<bool, 256> ring_bodies_placed_{};
+    std::array<bool, kRtWaterOwners> ring_bodies_placed_{};
+    std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
+    std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
     bool rings_placed_ = false;
     void place_water(const WaterItems& items, const RtFrameInput& in, RtFrameReport& report);
     // This frame's table of the placed rings, sent after the items (rt_common.hlsli rt_hit_triangle): the scene's instance
@@ -1452,7 +1490,7 @@ private:
     std::array<bool, kRtResCount> aliased_{};
     struct AliasAt {
         std::uint32_t level = 0u;
-        RtRes before = RtRes::None, after = RtRes::None;
+        RtRes image = RtRes::None;
     };
     std::vector<AliasAt> alias_at_;
     std::vector<RtImageLife> alias_lives_;
@@ -1479,6 +1517,16 @@ private:
     std::uint32_t reactive_bits_ = 0u;
     unsigned reactive_size_[2]{};
     bool reactive_told_ = false;  // the log has said once what the reactive pass takes
+    // The light boundary's images (rt_light_boundary.hlsl), kept while an outside denoiser takes light: 0 what it takes, 1 what
+    // it gives.
+    struct LightImage {
+        std::uint32_t image = rt::kNoImage;
+        unsigned width = 0u, height = 0u;
+    };
+    LightImage light_images_[2]{};
+    [[nodiscard]] bool light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index);
+    void free_light_images(std::uint64_t frame_index) noexcept;
+    [[nodiscard]] bool light_pass(const RtLightInput& in, bool back, const rt::PassBinds& images, unsigned width, unsigned height);
     bool sharc_clear_ = true;       // the radiance cache is cleared before its next update (new, or a new stage or anchor)
     std::uint32_t sharc_key_ = 0u;
     bool noise_filled_ = false;
@@ -1490,6 +1538,7 @@ private:
     bool vis_missing_told_ = false;    // said once: the renderer gave no visibility buffer
     // The pose pass: the posed buffer (each draw's two slots: rt::PoseSchedule) and the meshes' stream buffers.
     rt::PoseSchedule pose_schedule_;
+    rt::PoseHold pose_hold_;  // each draw's pose identity, through the camera's rounding (RB-15)
     std::uint32_t posed_buffer_ = rt::kNoBuffer;
     std::unordered_map<std::uint32_t, PoseStreamBuffer> pose_streams_;
     std::vector<float> pose_palette_scratch_, pose_tracer_scratch_;
@@ -1503,6 +1552,17 @@ private:
     // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame
     // slot's last finished frame's into the window and logs a full window.
     bool timing_ = false;
+    // The walk's frame on the CPU by its parts (rt-pass-times, RB-18): the structures' builds, the skins, the water, the
+    // scene's instances, the tables, the passes recorded; their means every kFrames frames.
+    struct CpuParts {
+        static constexpr std::uint32_t kFrames = 600u;
+        std::array<double, 6> ms{};
+        std::uint32_t frames = 0u;
+        std::chrono::steady_clock::time_point last{};
+        void start() noexcept { last = std::chrono::steady_clock::now(); }
+        void mark(std::size_t part) noexcept;
+        void end() noexcept;
+    } cpu_parts_;
     RtPassTimes pass_times_{};
     void read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts, void* graphics_queue);
     std::uint64_t queue_spans_told_ = 0u;  // frames whose queues' spans went to the benchmark

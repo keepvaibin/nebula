@@ -121,11 +121,13 @@ inline float3 pbr_scattered_shadow(float3 seen, float3 scatter) {
 // comes out has passed through blood and fat, which give a strong hue of the light's own back as their own warmth. The
 // light's luminance stays, that share of its hue goes: a blue nebula's light leaves a face warm and dim, never grey. A
 // white light is untouched, and none is none.
-inline float3 pbr_flesh_light(float3 light, float3 scatter) {
+inline float pbr_flesh_share(float3 scatter) {
     const float strongest = max(scatter.x, max(scatter.y, scatter.z));
-    const float flesh = strongest > 0.0f ? saturate((scatter.x - scatter.z) / strongest) : 0.0f;
+    return strongest > 0.0f ? saturate((scatter.x - scatter.z) / strongest) : 0.0f;
+}
+inline float3 pbr_flesh_light(float3 light, float3 scatter) {
     const float even = pbr_luminance(light);
-    return lerp(light, float3(even, even, even), flesh);
+    return lerp(light, float3(even, even, even), pbr_flesh_share(scatter));
 }
 
 inline float pbr_pow5(float x) {
@@ -157,8 +159,10 @@ inline float2 pbr_dfg(float nv, float rough) {
 // Matter this rough has no face to mirror with: felt, wool and earth send light back off fibres and grains that it meets
 // more than once, so what they mirror has their own colour, as what their body sends back has. With a mirror of no colour
 // a violet sky lay over Mario's red cap and made it pink.
-static const float kPbrMattFrom = 0.75f;
-static const float kPbrMattWhole = 0.95f;
+// From 0.55, whole by 0.85 (owner 12-17): from 0.75 a lawn (0.75) and dry wood (0.70) mirrored the sky colourless over
+// their art, a grey-blue veil that took their green and brown down toward grey.
+static const float kPbrMattFrom = 0.55f;
+static const float kPbrMattWhole = 0.85f;
 // A colour's hue: its strongest channel 1. White, grey and black have none.
 inline float3 pbr_hue(float3 colour) {
     const float strongest = max(colour.x, max(colour.y, colour.z));
@@ -326,36 +330,111 @@ inline float3 pbr_brushed(PbrSurface s, PbrLook o, float3 v, float2 a) {
 
 // What the surface sends to the eye of a light of unit irradiance on a face square to it: reflectance times n.l, with
 // the straight and refracted ways left out (they are rays, not lobes). `v` toward the eye and `l` toward the light in
-// the surface's own frame: z the normal, x the tangent. A light behind the surface (l.z < 0) comes through it.
-inline float3 pbr_light(PbrSurface s, PbrLook o, float3 v, float3 l) {
-    float3 sum = float3(0.0f, 0.0f, 0.0f);
-    // The body, its edge wrapped by what wanders inside.
-    const float3 one = float3(1.0f, 1.0f, 1.0f);
-    sum = sum + o.diffuse * pbr_wrapped(l.z, o.wrap) / kPbrPi;
+// the surface's own frame: z the normal, x the tangent. Two parts: what its body sends back (its edge wrapped by what
+// wanders inside, its fuzz's grazing light, what comes through a sheet from behind it) and what its faces mirror.
+inline float3 pbr_light_body(PbrSurface s, PbrLook o, float3 l) {
+    const float3 sum = o.diffuse * pbr_wrapped(l.z, o.wrap) / kPbrPi;
     if (l.z < 0.0f) {
         return sum + o.behind * (-l.z) / kPbrPi;
     }
     // The sheen leans to grazing lights too: (1 - n.l)^m over the half-sphere sums to 2 / ((m + 1)(m + 2)).
     const float m = lerp(3.0f, 1.0f, saturate(s.sheen_roughness));
-    sum = sum + o.sheen * (pow(1.0f - l.z, m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
+    return sum + o.sheen * (pow(1.0f - l.z, m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
+}
+inline float3 pbr_light_coat(PbrSurface s, PbrLook o, float3 v, float3 l) {
+    if (!(s.coat > 0.0f) || l.z < 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
     const float3 h = normalize(v + l);
-    const float vh = saturate(dot(v, h));
-    const float rise = pbr_pow5(1.0f - vh);
-    const float nv = max(v.z, kPbrNvLeast);
-    if (s.coat > 0.0f) {
-        const float ac = max(s.coat_roughness * s.coat_roughness, kPbrAlphaLeast);
-        const float fc0 = pbr_f0_of(s.coat_ior);
-        const float fc = fc0 + (1.0f - fc0) * rise;
-        const float lobe = pbr_ggx(h.z, h.x, h.y, ac, ac) * pbr_smith(nv, v.x, v.y, l.z, l.x, l.y, ac, ac) * l.z;
-        sum = sum + one * (fc * o.coat_boost * lobe);
+    const float ac = max(s.coat_roughness * s.coat_roughness, kPbrAlphaLeast);
+    const float fc0 = pbr_f0_of(s.coat_ior);
+    const float fc = fc0 + (1.0f - fc0) * pbr_pow5(1.0f - saturate(dot(v, h)));
+    const float lobe = pbr_ggx(h.z, h.x, h.y, ac, ac) * pbr_smith(max(v.z, kPbrNvLeast), v.x, v.y, l.z, l.x, l.y, ac, ac) * l.z;
+    return float3(1.0f, 1.0f, 1.0f) * (fc * o.coat_boost * lobe);
+}
+inline float3 pbr_light_mirror(PbrSurface s, PbrLook o, float3 v, float3 l) {
+    if (l.z < 0.0f) {
+        return float3(0.0f, 0.0f, 0.0f);
     }
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    const float3 h = normalize(v + l);
     const float2 a = pbr_alphas(s.roughness, s.anisotropy);
-    const float3 f = o.mirror_f0 + (one - o.mirror_f0) * rise;
-    const float lobe = pbr_ggx(h.z, h.x, h.y, a.x, a.y) * pbr_smith(nv, v.x, v.y, l.z, l.x, l.y, a.x, a.y) * l.z;
+    const float3 f = o.mirror_f0 + (one - o.mirror_f0) * pbr_pow5(1.0f - saturate(dot(v, h)));
+    const float lobe = pbr_ggx(h.z, h.x, h.y, a.x, a.y) * pbr_smith(max(v.z, kPbrNvLeast), v.x, v.y, l.z, l.x, l.y, a.x, a.y) * l.z;
     if (s.anisotropy != 0.0f) {
-        return sum + f * o.mirror_boost * pbr_brushed(s, o, v, a) * lobe;
+        return f * o.mirror_boost * pbr_brushed(s, o, v, a) * lobe;
     }
-    return sum + f * o.mirror_boost * lobe;
+    return f * o.mirror_boost * lobe;
+}
+inline float3 pbr_light(PbrSurface s, PbrLook o, float3 v, float3 l) {
+    return pbr_light_body(s, o, l) + pbr_light_coat(s, o, v, l) + pbr_light_mirror(s, o, v, l);
+}
+
+// The surface as a light `spread` wide (its radius over its distance) finds it: each lobe and the light's face folded
+// together. The lobes stay whole ones, so the light's highlight keeps its energy at every size.
+inline float pbr_widened(float rough, float spread) {
+    return sqrt(saturate(max(rough * rough, kPbrAlphaLeast) + 0.5f * max(spread, 0.0f)));
+}
+inline PbrSurface pbr_lit_by(PbrSurface s, float spread) {
+    PbrSurface lit = s;
+    lit.roughness = pbr_widened(s.roughness, spread);
+    lit.coat_roughness = pbr_widened(s.coat_roughness, spread);
+    return lit;
+}
+// The same where the surface itself turns within the pixel (a thin rim, a small ball): the square of its normal's turn a pixel
+// along the frame's x and along its y. Each way is widened by its own turn alone: the lobe's mean over the rim is then the rim's
+// own, where one widened every way round lost six sevenths of a thin rim's light.
+static const float kPbrTurnShare = 0.5f, kPbrTurnMost = 0.18f;  // of the turn squared; what a lobe's width squared gains at most
+struct PbrTurn {
+    float2 way;  // the cosine and sine of the angle from the frame's x to the way it turns most
+    float2 by;   // the squares of the turn along that way and across it
+};
+// From how the normal moves in the surface's frame a pixel across the screen (`a`) and a pixel down it (`b`).
+inline PbrTurn pbr_turn(float2 a, float2 b) {
+    const float xx = a.x * a.x + b.x * b.x, yy = a.y * a.y + b.y * b.y, xy = a.x * a.y + b.x * b.y;
+    const float apart = sqrt((xx - yy) * (xx - yy) + 4.0f * xy * xy);
+    PbrTurn t;
+    t.by = float2(0.5f * (xx + yy + apart), max(0.5f * (xx + yy - apart), 0.0f));
+    const float c = apart > 1e-12f ? sqrt(saturate(0.5f + 0.5f * (xx - yy) / apart)) : 1.0f;
+    t.way = float2(c, sqrt(1.0f - c * c) * (xy < 0.0f ? -1.0f : 1.0f));
+    return t;
+}
+// A direction of the surface's frame in the frame that turns most along x.
+inline float3 pbr_turned(float3 d, PbrTurn t) {
+    return float3(d.x * t.way.x + d.y * t.way.y, d.y * t.way.x - d.x * t.way.y, d.z);
+}
+inline PbrSurface pbr_lit_on(PbrSurface s, float spread, float2 turn) {
+    PbrSurface lit = pbr_lit_by(s, spread);
+    if (s.anisotropy == 0.0f && turn.x + turn.y > 1e-8f) {
+        const float even = lit.roughness * lit.roughness;
+        const float x = min(sqrt(even * even + min(kPbrTurnShare * turn.x, kPbrTurnMost)), 1.0f);
+        const float y = min(sqrt(even * even + min(kPbrTurnShare * turn.y, kPbrTurnMost)), 1.0f);
+        lit.roughness = sqrt(sqrt(x * y));
+        lit.anisotropy = x >= y ? (1.0f - y / x) / 0.9f : -(1.0f - x / y) / 0.9f;  // pbr_alphas gives x and y back
+    }
+    return lit;
+}
+// And its shares as those lobes have them: a wider lobe loses more to its own bumps, and its boost makes that good, so what
+// the lights of a whole sky add is what the faces mirror of it.
+inline PbrLook pbr_look_lit(PbrSurface lit, PbrLook look) {
+    PbrLook o = look;
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    const float2 d = pbr_dfg(look.nv, lit.roughness);
+    o.mirror_boost = look.mirror / max(look.mirror_f0 * d.x + one * d.y, one * 1e-4f);
+    if (look.coat > 0.0f) {
+        const float2 c = pbr_dfg(look.nv, lit.coat_roughness);
+        o.coat_boost = look.coat / max(pbr_f0_of(lit.coat_ior) * c.x + c.y, 1e-4f);
+    }
+    return o;
+}
+
+// What both its faces mirror of even light, and the roughness one lobe in their place has: each by the light it carries.
+inline float3 pbr_mirrors(PbrLook o) {
+    return o.mirror + float3(1.0f, 1.0f, 1.0f) * o.coat;
+}
+inline float pbr_mirrors_rough(PbrSurface s, PbrLook o) {
+    const float own = pbr_luminance(o.mirror);
+    return o.coat > 0.0f ? lerp(s.roughness, s.coat_roughness, o.coat / max(o.coat + own, 1e-6f)) : s.roughness;
 }
 
 // What the surface sends to the eye in all: the light that reaches it from every side but its mirrors (irradiance / pi

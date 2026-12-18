@@ -279,6 +279,50 @@ fn a_gltf_camera_is_a_camera_animation() {
     assert_eq!(why(&other), "Cook.Anim.TooLong");
 }
 
+/// C-44: solid ground faces as its drawn model does and is whole, whatever way its file lists it.
+#[test]
+fn solid_ground_faces_up_and_is_whole() {
+    let floor = |mode: u32, indices: &[u16], node: Value| {
+        let mut data: Vec<u8> = [0.0f32, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        data.extend(indices.iter().flat_map(|v| v.to_le_bytes()));
+        let mut nodes = vec![serde_json::json!({ "mesh": 0 })];
+        nodes[0].as_object_mut().unwrap().extend(node.as_object().unwrap().clone());
+        serde_json::json!({
+            "asset": { "version": "2.0" }, "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": nodes,
+            "buffers": [{ "byteLength": data.len(), "uri": format!("data:application/octet-stream;base64,{}", encode(&data)) }],
+            "bufferViews": [{ "buffer": 0, "byteLength": 48 }, { "buffer": 0, "byteOffset": 48, "byteLength": indices.len() * 2 }],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [1, 0, 1] },
+                { "bufferView": 1, "componentType": 5123, "count": indices.len(), "type": "SCALAR" }
+            ],
+            "meshes": [{ "primitives": [{ "mode": mode, "indices": 1, "attributes": { "POSITION": 0 } }] }]
+        })
+    };
+    let plain = serde_json::json!({});
+    let (list, strip, fan): (&[u16], &[u16], &[u16]) = (&[0, 1, 2, 2, 1, 3], &[0, 1, 2, 3], &[0, 1, 3, 2]);
+    for (what, document) in [
+        ("a list", floor(4, list, plain.clone())),
+        ("a strip", floor(5, strip, plain.clone())),
+        ("a fan", floor(6, fan, plain.clone())),
+        ("a mirrored list", floor(4, list, serde_json::json!({ "scale": [-1, 1, 1] }))),
+        ("a mirrored strip", floor(5, strip, serde_json::json!({ "scale": [1, 1, -1] }))),
+        ("turned in, not mirrored", floor(4, list, serde_json::json!({ "scale": [-1, 1, -1] }))),
+    ] {
+        let (ground, _) = to_collision(&serde_json::to_vec(&document).unwrap(), None).unwrap();
+        let ncol = super::super::kcl::Ncol::from_ncol(&ground).unwrap();
+        assert_eq!(ncol.prisms.len(), 2, "{what}");
+        for prism in &ncol.prisms {
+            assert!(ncol.normals[prism.normal as usize][1] > 0.999, "{what}: {:?}", ncol.normals[prism.normal as usize]);
+        }
+    }
+    // What the drawn model is refused for, its ground is too.
+    let lines = serde_json::to_vec(&floor(1, &[0, 1], plain.clone())).unwrap();
+    assert_eq!(refused(&to_collision(&lines, None).unwrap_err()).0, "Cook.Model.NotTriangles");
+    let mut needs = floor(4, list, plain);
+    needs["extensionsRequired"] = serde_json::json!(["KHR_draco_mesh_compression"]);
+    assert_eq!(refused(&to_collision(&serde_json::to_vec(&needs).unwrap(), None).unwrap_err()).0, "Cook.Model.Extension");
+}
+
 #[test]
 fn a_damaged_model_is_refused_by_name_never_a_panic() {
     let collision = |doc: &[u8]| refused(&to_collision(doc, None).unwrap_err()).0;
@@ -1104,7 +1148,7 @@ fn a_lit_material_is_drawn_by_the_pbr_template() {
         let t = generate(m, *form, false, &Registers::of(m)).unwrap();
         let px = &t.pixel;
         for wanted in ["#include \"program_pbr.hlsli\"", "pbr_begin(", "pbr_add_light(i.lit_light, 0u",
-                       "ENV_FETCH(pbr_reflection(", "pbr_finish(prev.rgb", "pbr_metal *= pbr_mr.b", "pbr_ao = 1.0 + 0.7"] {
+                       "pbr_env = pbr_reflection(prev.rgb,", "pbr_finish(prev.rgb", "pbr_metal *= pbr_mr.b", "pbr_ao = 1.0 + 0.7"] {
             assert!(px.contains(wanted), "{form:?} lacks {wanted}:\n{px}");
         }
         // Not the game's enhanced finish: the template's own; and the light before the glow (stage 1).

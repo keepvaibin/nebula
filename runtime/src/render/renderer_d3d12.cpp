@@ -1,4 +1,5 @@
 // RendererD3D12: device and swap chain, scene targets and copies, presentation.
+#include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
@@ -112,7 +113,6 @@ bool detail::ConversionRtvSlot::bind(
 namespace {
 
 // How long a GPU fence wait may take before the device is treated as lost.
-constexpr std::uint32_t kFenceWaitTimeoutMs = 30'000u;
 
 // Present-blit root signature; lives as long as the RendererD3D12.
 static ComPtr<ID3D12RootSignature> s_blit_root_sig;
@@ -174,17 +174,17 @@ static void d3d_check(HRESULT hr, const char* label) {
     }
 }
 
-// Once-per-process device-removal triage: removal reason, DRED auto
+// Once-a-device removal triage: removal reason, DRED auto
 // breadcrumbs (last executed op per command list), page-fault VA, and any
 // stored debug-layer messages.
+bool g_removal_told = false;  // cleared with each new device (initialize)
 static void dump_device_removal(ID3D12Device* dev) {
     if (dev == nullptr) return;
     const HRESULT reason = dev->GetDeviceRemovedReason();
     if (reason == S_OK) return;
 
-    static bool s_dumped = false;
-    if (s_dumped) return;
-    s_dumped = true;
+    if (g_removal_told) return;
+    g_removal_told = true;
 
     std::cerr << "[Renderer] DEVICE REMOVED reason=0x" << std::hex
               << std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(reason))
@@ -489,6 +489,7 @@ void DescriptorRing::begin_frame(unsigned frame_slot) {
     frame_slot_ = frame_slot;
     frame_base_ = persistent_descriptors_ + frame_slot * descriptors_per_frame_;
     cursor_     = frame_base_;
+    flushed_    = frame_base_;
     frame_ready_ = true;
     bound_list_ = nullptr;
 }
@@ -565,6 +566,7 @@ void DescriptorRing::grow_persistent(unsigned persistent) {
         cursor_ = frame_base_ + used;
     }
     copy_in(0u, persistent_cursor_);
+    flushed_ = frame_base_;  // the new heap has none of the frame's tables yet
     flush();
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
@@ -630,6 +632,7 @@ void DescriptorRing::grow_frames(unsigned per_frame) {
         cursor_ = frame_base_ + used;
     }
     copy_in(0u, persistent_cursor_);
+    flushed_ = frame_base_;  // the new heap has none of the frame's tables yet
     flush();
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
@@ -664,9 +667,12 @@ DescriptorRing::Table DescriptorRing::allocate(unsigned count) {
     return table;
 }
 
+// Only what no flush of the frame has copied: commands already sent may be reading the tables before it, which may not
+// change while they do.
 void DescriptorRing::flush() {
-    if (frame_ready_) {
-        copy_in(frame_base_, cursor_ - frame_base_);
+    if (frame_ready_ && cursor_ > flushed_) {
+        copy_in(flushed_, cursor_ - flushed_);
+        flushed_ = cursor_;
     }
 }
 
@@ -697,6 +703,7 @@ Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> DescriptorRing::resize_textures(uns
     heap_ = std::move(next);
     texture_descriptors_ = texture_descriptors;
     copy_in(0u, persistent_cursor_);
+    flushed_ = frame_base_;  // the new heap has none of the frame's tables yet
     flush();
     bound_list_ = nullptr;
     bound_heap_ = nullptr;
@@ -824,7 +831,7 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
         rd.Height             = scene_h;
         rd.DepthOrArraySize   = 1;
         rd.MipLevels          = 1;
-        rd.Format             = scene_color_format();
+        rd.Format             = light_scene_ ? kSceneHdrColorFormat : scene_color_format();
         rd.SampleDesc.Count   = 1;
         rd.Flags              = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         D3D12_CLEAR_VALUE cv{};
@@ -875,7 +882,7 @@ bool RendererD3D12::create_scene_targets(const FrameMap& map) {
     // be rewritten (OMSetRenderTargets copied the old views when recorded).
     live_->color = std::move(color);
     live_->depth = std::move(depth);
-    live_->hdr = float_scene_;
+    live_->hdr = float_scene_ || light_scene_;
 
     D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
     dsv.Format = kSceneDepthFormat;
@@ -1781,6 +1788,10 @@ void RendererD3D12::apply_window_size() {
     // chain's pictures with them.
     const bool float_wanted = hdr_active_ && post_process_.ready();
     const bool format_changes = float_wanted != float_scene_;
+    // The 3D scene's target alone in that format for a denoiser that takes light; not where the scene is drawn in a wide
+    // target of its own, whose camera writes ten bits (begin_wide_scene).
+    const bool light_wanted = !float_wanted && denoiser_takes_light() && !scene_wide(get_render_config());
+    const bool light_changes = light_wanted != light_scene_;
     // An edge drag resizes every frame: settle first, then re-create once.
     if (host_window::move_size_active.load(std::memory_order_acquire)) {
         return;
@@ -1801,7 +1812,7 @@ void RendererD3D12::apply_window_size() {
         D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
     wanted = FrameMap(render_width, render_height);
     const unsigned samples = wanted_msaa_samples();
-    if (wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes) {
+    if (wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes && !light_changes) {
         return;
     }
     if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
@@ -1835,10 +1846,12 @@ void RendererD3D12::apply_window_size() {
         }
         std::cerr << "[hdr] scene " << (float_scene_ ? "float: light past white kept" : "10-bit") << '\n';
     }
+    const bool light_before = std::exchange(light_scene_, light_wanted);
     if (!create_scene_targets(wanted)) {
+        // The old targets stay; so does their format.
+        light_scene_ = light_before;
         if (format_changes) {
-            // The old targets stay; so does their format.
-            float_scene_ = live_->hdr;
+            float_scene_ = !float_wanted;
             static_cast<void>(post_process_.set_wide(float_scene_));
         }
         return;
@@ -1867,7 +1880,13 @@ bool RendererD3D12::scene_fits_memory(const FrameMap& map) const {
     const auto bytes = [samples](const FrameMap& m) {
         return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, kSceneDepthBytes);
     };
-    const double needed = bytes(map) - bytes(scene_extent_);
+    // The tracer's scene-sized images, as they are now and at the asked size (tracer_resident_bytes; 0 with none).
+    const double held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
+    const double held_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
+    const auto tracer = [held, held_pixels](const FrameMap& m) {
+        return tracer_resident_bytes(held, held_pixels, static_cast<double>(m.width) * m.height);
+    };
+    const double needed = bytes(map) - bytes(scene_extent_) + tracer(map) - tracer(scene_extent_);
     return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
 }
 
@@ -2095,6 +2114,7 @@ bool RendererD3D12::initialize(int window_width, int window_height, const FrameM
             adapter = candidate;
             adapter_desc = description;
             device_ = std::move(candidate_device);
+            g_removal_told = false;
             return true;
         };
         // The GPU chosen in the settings (config.ini gpu) comes first, whatever Windows' GPU preference
@@ -3672,7 +3692,23 @@ void RendererD3D12::begin_frame() {
         if (const RingRemake due = upload_rings_due(rings, frame_index_, ring_growth_failed_); due != RingRemake::None) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::RingResize);
             std::vector<gpu::BufferRef> old;
-            if (remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old)) {
+            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
+            const auto retire_old = [&] {
+                for (gpu::BufferRef& buffer : old) {
+                    retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
+                }
+                old.clear();
+            };
+            bool remade = false;
+            try {
+                remade = remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old);
+            } catch (...) {
+                // A ring that could not be made again even at its old size: the buffers it let go may still be read by
+                // the frames in flight, so they go to the retire ring as on success, never freed by the unwinding.
+                retire_old();
+                throw;
+            }
+            if (remade) {
                 // The vertex and matrix rings share one segment counter and one fence for each segment (history_segment_,
                 // history_segment_fence_). A ring made again is a new buffer, every segment of which is free; a ring that was not made
                 // again (the vertex ring, when only the matrix ring grew) keeps the segments the frames in flight write and read, so
@@ -3680,10 +3716,7 @@ void RendererD3D12::begin_frame() {
                 // segment a frame in flight was still drawing from (P-339).
                 history_used_ = true;
             }
-            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
-            for (gpu::BufferRef& buffer : old) {
-                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
-            }
+            retire_old();
         }
     }
     frame_slot_ = static_cast<unsigned>(frame_index_ % kFramesInFlight);
@@ -4278,7 +4311,7 @@ void RendererD3D12::present_to_swap_chain() {
     // that frame generation replaced. With one present in flight it holds a picture drawn early for its refresh
     // (RenderCore's display lead) until the one before it is shown.
     DxgiPresent model_present{std::exchange(present_moment_, 0), galaxy::qpc_now(), 0};
-    if (latency_wait_ != nullptr && vsync != 0u && !generating && !fsr_swap_chain_) {
+    if (latency_wait_ != nullptr && vsync != 0u && !generating && !fsr_swap_chain_ && !present_skipped_) {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
         if (timeline_present) {
             galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
@@ -4292,11 +4325,19 @@ void RendererD3D12::present_to_swap_chain() {
     }
     model_present.call = galaxy::qpc_now();
     // No pipeline creation spans the Present (core/present_gate.h).
+    // Out of play a Present waits for them a bounded time and is not made past it (core::PresentGate::
+    // begin_present_within): the frame goes on, the picture before stays. Not with frame generation, whose chain counts
+    // every Present. A Present not made signals no frame latency object: the next frame does not wait for it.
     HRESULT present_hr = S_OK;
-    {
-        const core::PresentScope gate;
+    const bool may_skip = !generating && !fsr_swap_chain_ && !core::gPresentGate.in_play();
+    present_skipped_ = may_skip && !core::gPresentGate.begin_present_within(kOutOfPlayPresentWait);
+    if (!present_skipped_) {
+        if (!may_skip) {
+            core::gPresentGate.begin_present();
+        }
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
         present_hr = swap_chain_->Present(vsync, present_flags);
+        core::gPresentGate.end_present();
     }
     if (generating && collect_present_telemetry) {
         // What frame generation sends to the display per frame here, every ten seconds.
@@ -4316,7 +4357,9 @@ void RendererD3D12::present_to_swap_chain() {
     }
     streamline::marker(streamline::Marker::kPresentEnd);
     streamline_frame_open_ = false;
-    occluded_.store(present_hr == DXGI_STATUS_OCCLUDED, std::memory_order_relaxed);
+    if (!present_skipped_) {
+        occluded_.store(present_hr == DXGI_STATUS_OCCLUDED, std::memory_order_relaxed);
+    }
     if (timeline_present) {
         galaxy::timeline::record(galaxy::timeline::Event::PresentEnd,
                              timeline_present_ordinal);
@@ -4358,7 +4401,7 @@ void RendererD3D12::present_to_swap_chain() {
     }
     {
         std::int64_t vblank = 0, period = 0;
-        report_dxgi_present(swap_chain_.Get(), !generating && !fsr_swap_chain_ && present_hr == S_OK,
+        report_dxgi_present(swap_chain_.Get(), !generating && !fsr_swap_chain_ && !present_skipped_ && present_hr == S_OK,
                             vblank_grid(vblank, period) ? period : 0, display_model_, model_present, refresh_answer_, held);
     }
     {
@@ -4668,7 +4711,7 @@ void RendererD3D12::wait_for_fence_value(std::uint64_t fence_value) {
         return;
     }
     const auto deadline = std::chrono::steady_clock::now() +
-        std::chrono::milliseconds(kFenceWaitTimeoutMs);
+        std::chrono::milliseconds(kGpuLostAfterMs);
     const HRESULT event_hr =
         fence_->SetEventOnCompletion(fence_value, fence_event_);
     if (FAILED(event_hr)) {
@@ -5118,11 +5161,7 @@ void RendererD3D12::prepare_temporal_upscaler() {
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
-#if defined(NEBULA_RT_HOST)
-    const bool rr = kind == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
-#else
-    const bool rr = false;
-#endif
+    const bool rr = denoiser_takes_light();
     // A failed creation is not retried until its sizes or mode change.
     const bool wide = float_scene_;
     if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ &&
@@ -5266,8 +5305,18 @@ bool RendererD3D12::temporal_inputs_match(const TemporalUpscaleInputs& in) const
 }
 
 
+bool RendererD3D12::denoiser_takes_light() const {
+#if defined(NEBULA_RT_HOST)
+    const RenderConfig cfg = get_render_config();
+    return temporal_upscaler_here(cfg.upscaler) == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+#else
+    return false;
+#endif
+}
+
 bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     const GpuPassScope pass{*this, GpuPass::Upscale};
+    const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     if (!scene_temporal_ || !temporal_ || !ensure_motion_target()) {
         return false;
     }
@@ -5313,11 +5362,15 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
                                     guides.diffuse_hit_distance, guides.specular_motion}) {
                     handed.texture(static_cast<ID3D12Resource*>(guide), gpu::Use::ShaderRead, gpu::Use::Common);
                 }
+                if (guides.light != nullptr) {
+                    handed.texture(static_cast<ID3D12Resource*>(guides.light), gpu::Use::ShaderRead, gpu::Use::Common);
+                    handed.texture(static_cast<ID3D12Resource*>(guides.light_out), gpu::Use::ComputeWrite, gpu::Use::Common);
+                }
             }
         }
         handed.issue();
     }
-    const bool recorded = temporal_inputs_match(in) && temporal_->evaluate(in);
+    bool recorded = temporal_inputs_match(in) && temporal_->evaluate(in);
     if (in.common) {
         handed.undo();
     }
@@ -5371,6 +5424,19 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     // The upscaler binds its own heaps, root signature and pipelines.
     srv_ring_.forget_bound();
     srv_ring_.bind(command_list_.Get());
+    if (recorded && light_back) {
+        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
+        BarriersD3D12 shown{command_list_.Get()};
+        shown.texture(alt_scene_.color.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+        shown.issue();
+        rt::ScenePicture scene{};
+        scene.picture = {alt_scene_.color.Get(), static_cast<std::uint32_t>(alt_scene_.color->GetDesc().Format)};
+        scene.width = scene.image_width = scene.output_width = output.width;
+        scene.height = scene.image_height = scene.output_height = output.height;
+        scene.wide = float_scene_;
+        recorded = light_back(command_list_.Get(), &srv_ring_, scene);
+        shown.undo();
+    }
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
     temporal_history_valid_ = recorded;
@@ -6342,6 +6408,31 @@ bool RendererD3D12::rt_reactive_begin(rt::TextureView& reactive) {
 void RendererD3D12::rt_reactive_end() {
     BarriersD3D12 uses{command_list_.Get()};
     uses.texture(reactive_target_.Get(), gpu::Use::ComputeWrite, gpu::Use::ColorWrite);
+    uses.issue();
+}
+
+bool RendererD3D12::rt_scene_color_begin(rt::ScenePicture& scene) {
+    if (!scene_temporal_ || !live_->color || live_->msaa.samples > 1u || output_scene_active_ || wide_live_ || temporal_output_w_ == 0u) {
+        return false;
+    }
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->color.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeRead);
+    uses.issue();
+    const D3D12_RESOURCE_DESC desc = live_->color->GetDesc();
+    scene.picture = {live_->color.Get(), static_cast<std::uint32_t>(desc.Format)};
+    scene.width = live_->map.width;
+    scene.height = live_->map.height;
+    scene.image_width = static_cast<unsigned>(desc.Width);
+    scene.image_height = desc.Height;
+    scene.output_width = temporal_output_w_;
+    scene.output_height = temporal_output_h_;
+    scene.wide = float_scene_;
+    return true;
+}
+
+void RendererD3D12::rt_scene_color_end() {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(live_->color.Get(), gpu::Use::ComputeRead, gpu::Use::ColorWrite);
     uses.issue();
 }
 

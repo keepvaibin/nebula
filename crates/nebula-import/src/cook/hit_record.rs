@@ -116,9 +116,25 @@ pub struct Signals {
     pub environment_by_vertex: bool,
 }
 
+/// What a person decided of a material, by a review row of its own (rt_materials.tsv, a pack's RtMaterials.tsv) or by the
+/// painted-metal law, as against what the cook's rules guess from its stages. The surface record takes these over its
+/// substance's numbers (pbr_pack.rs `by_review`) and leaves the guesses: one record a material, and nothing decided lost.
+/// The numbers themselves are the reading's, as its last rule leaves them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Decided {
+    pub roughness: bool,
+    pub metal: bool,
+    pub index: bool,
+    /// The metal its row names (METAL_KINDS' place + 1), 255 its art's own colour; 0 none named.
+    pub kind: u8,
+    /// The colour its row gives, encoded.
+    pub colour: Option<[f32; 3]>,
+}
+
 /// The class, its numbers and the rules that chose it.
 #[derive(Clone, Debug)]
 pub struct Reading {
+    pub decided: Decided,
     pub class: Class,
     pub signals: Signals,
     pub base: [f32; 3],
@@ -349,6 +365,8 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
     r.shine = near.shine;
     r.twin_backface = near.twin_backface;
     r.wave_scale = near.wave_scale;
+    // What was decided of the near model is decided of its twin; its colour stays its own.
+    r.decided = Decided { colour: r.decided.colour, ..near.decided };
     r.rule = "its near twin's";
 }
 
@@ -1233,6 +1251,7 @@ pub fn pbr_reading(p: &PbrMaterial, means: &PbrMeans) -> Reading {
         ..Signals::default()
     };
     Reading {
+        decided: Decided::default(),
         class,
         signals,
         base,
@@ -1352,6 +1371,7 @@ pub fn read(m: &MaterialIr) -> Reading {
     let dark_base = luminance(full) < 0.2;
     let env_map = environment_maps(m).first().copied().unwrap_or(0xFF);
     let mut r = Reading {
+        decided: Decided::default(),
         class: Class::Dielectric,
         signals: s,
         base,
@@ -1647,7 +1667,7 @@ impl WaterTable {
 /// The review's overrides (data/rt_materials.tsv).
 const MATERIALS_TABLE: &str = include_str!("../../data/rt_materials.tsv");
 
-fn name_matches(pattern: &str, name: &str) -> bool {
+pub(crate) fn name_matches(pattern: &str, name: &str) -> bool {
     let (pattern, name) = (pattern.trim().to_ascii_lowercase(), name.to_ascii_lowercase());
     match pattern.strip_suffix('*') {
         // C-13: a table's row for the names that begin so.
@@ -1985,15 +2005,24 @@ impl ReviewTable {
             if let Some(class) = row.class {
                 r.class = class;
                 r.rule = REVIEW_RULE;
+                // Water, and falling water, are water's index unless the row says otherwise: a row naming a fall's sheet
+                // water_foam left the painted surface's 1.5 (glass: F0 0.04, total reflection past 41.8 degrees), and
+                // Beach Bowl's lower fall refracted as glass (owner 12-17).
+                if matches!(class, Class::Water | Class::WaterFoam) && row.ior.is_none() {
+                    r.ior = 1.33;
+                }
             }
             if let Some(v) = row.roughness {
                 r.roughness = v.clamp(0.0, 1.0);
+                r.decided.roughness = true;
             }
             if let Some(v) = row.metal {
                 r.metal = v.clamp(0.0, 1.0);
+                r.decided.metal = true;
             }
             if let Some(v) = row.ior {
                 r.ior = v.clamp(1.0, 3.0);
+                r.decided.index = true;
             }
             if let Some(v) = row.thickness {
                 r.thickness = v.max(0.0);
@@ -2024,6 +2053,7 @@ impl ReviewTable {
             }
             if let Some(v) = row.metal_kind {
                 r.metal_kind = v;
+                r.decided.kind = v;
             }
             if row.keep_program {
                 r.keep_program = true;
@@ -2034,6 +2064,7 @@ impl ReviewTable {
             if let Some(v) = row.colour {
                 r.base = v;
                 r.review_colour = Some(v);
+                r.decided.colour = Some(v);
             }
         }
     }
@@ -2046,8 +2077,11 @@ fn review(table: &str, stem: &str, name: &str, r: &mut Reading) {
 }
 
 /// The metals' F0, linear (Lagarde and de Rousiers 2014, Hoffman 2015: the spectral
-/// means in sRGB primaries; brass Real-Time Rendering 4th ed. 9.2). rt_mirror.hlsli mirror_metal_f0 holds the same.
-pub const METAL_KINDS: [(&str, [f32; 3]); 7] = [
+/// means in sRGB primaries; brass Real-Time Rendering 4th ed. 9.2). rt_material.hlsli rt_grey_metal_hue holds the grey
+/// ones' hue. Weathered steel: bare steel's hue (iron's) under an oxide film and grime, a third of its light gone (F0
+/// 0.33 by the owner's 0.28 to 0.38, 12-17): Battlerock's saucer hulls, which at iron's 0.565 and roughness 0.30
+/// mirrored the yellow nebula as cream.
+pub const METAL_KINDS: [(&str, [f32; 3]); 8] = [
     ("gold", [1.000, 0.766, 0.336]),
     ("silver", [0.972, 0.960, 0.915]),
     ("copper", [0.955, 0.638, 0.538]),
@@ -2055,6 +2089,7 @@ pub const METAL_KINDS: [(&str, [f32; 3]); 7] = [
     ("chrome", [0.550, 0.556, 0.554]),
     ("brass", [0.910, 0.778, 0.423]),
     ("platinum", [0.673, 0.637, 0.585]),
+    ("weathered-steel", [0.328, 0.330, 0.338]),
 ];
 /// The share of the sun a crown of leaves' far side takes (light through the
 /// leaves; rt_frame.hlsli kCardThrough, a card's), and a cloud's.
@@ -2143,6 +2178,27 @@ pub fn metal_finish(stem: &str, material: &str, r: &mut Reading) {
     }
     r.metal_kind = kind;
     r.ior = 1.0 + f32::from(kind) / 100.0;
+}
+
+/// A metal kind its review names, over art painted in another hue (Battlerock's iron disks over a yellow map, owner
+/// 12-17). A grey kind's hue is the renderer's (rt_material.hlsli rt_grey_metal_hue: the kind's F0 over its luminance,
+/// times the art's luminance), so the record's colour, a gain on the art (a byte a channel, 0 to 1), sets only how bright:
+/// a grey, the kind's F0 luminance over the map's mean (`paint`, sRGB, the colour map the gain multiplies; not what the
+/// game shows, whose registers are no part of the gain), at most 1. The map's light and dark are kept. A gain that took
+/// the hue as well left the yellow map's iron at F0 about 0.02 (its blue raised only by the rest brought down), and with
+/// metal_finish's gain the disks were the map times iron's grey: cream. Only a grey metal's (iron, silver, chrome: its
+/// F0 within 10% across): a gold's, a brass's or a copper's art carries its own hue, which the renderer keeps.
+pub fn metal_kind_over_paint(named: bool, paint: [f32; 3], r: &mut Reading) {
+    if !named || r.class != Class::Metal {
+        return;
+    }
+    let Some(&(_, f0)) = METAL_KINDS.get(usize::from(r.metal_kind).wrapping_sub(1)) else { return };
+    if f0[0].min(f0[1]).min(f0[2]) < 0.9 * f0[0].max(f0[1]).max(f0[2]) {
+        return;
+    }
+    let paint = luminance(paint.map(srgb_to_linear)).max(1e-3);
+    let grey = linear_to_srgb((luminance(f0) / paint).clamp(0.0, 1.0));
+    r.base = [grey; 3];
 }
 
 /// Roughness from the art (14.2 change 4): a painted environment map's sharpness, the mean size of its luminance's
@@ -2647,6 +2703,32 @@ lake	Body	painted				0.24 0.51 0.68
         finish("hoppermario.arc", "Snake_v", 10.0, &mut coil);
         assert_eq!(coil.class, Class::Metal);
         assert_eq!(METAL_KINDS[coil.metal_kind as usize - 1].0, "iron");
+        // A named iron over a yellow map: a grey gain (the hue is the renderer's), the art times it at iron's
+        // luminance; a map darker than iron keeps the whole of its light (gain 1).
+        let mut disk = coil.clone();
+        disk.class = Class::Metal;
+        let cream = [0.89, 0.77, 0.55];
+        for (map, gain_most) in [([0.95, 0.90, 0.20], false), (cream, false), ([0.30, 0.30, 0.30], true)] {
+            metal_kind_over_paint(true, map, &mut disk);
+            assert!(disk.base[0] == disk.base[1] && disk.base[1] == disk.base[2], "{:?}", disk.base);
+            let lit = luminance(map.map(srgb_to_linear)) * srgb_to_linear(disk.base[0]);
+            if gain_most {
+                assert!(disk.base[0] > 0.9999, "{:?}", disk.base);
+            } else {
+                assert!((lit - luminance([0.562, 0.565, 0.578])).abs() < 0.005, "{map:?} {lit}");
+            }
+        }
+        // A gold over its own paint keeps the gain metal_finish gave it.
+        let mut door = coil.clone();
+        door.class = Class::Metal;
+        door.metal_kind = METAL_KINDS.iter().position(|(n, _)| *n == "gold").unwrap() as u8 + 1;
+        metal_kind_over_paint(true, [0.9, 0.75, 0.3], &mut door);
+        assert_eq!(door.base, coil.base);
+        // Not named, no change.
+        let mut kept = coil.clone();
+        kept.class = Class::Metal;
+        metal_kind_over_paint(false, cream, &mut kept);
+        assert_eq!(kept.base, coil.base);
         let r = read(&painted());
         // The core's luminance as the energy audit sets it (a reviewed luminance, below zero).
         assert!(glow_of("astrocore", "CoreMat", &r)[3] < 0.0);
@@ -2854,9 +2936,9 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(glow_with_rule("vrsky", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("testmodelbloom", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -500.0], GLOW_NAME));
-        // A row of lava (the energy audit's) sets its strength and keeps the name rule.
+        // A row of lava sets its colour (a saturated orange-red) at the lava class's luminance and keeps the name rule.
         let row = glow_with_rule("lavahomeplanet", "lavamat_v", &r);
-        assert!(row.1 == GLOW_NAME && row.0[3] < 0.0 && row.0[3] > -500.0, "{row:?}");
+        assert_eq!(row, ([1.0, 0.4, 0.1, -500.0], GLOW_NAME));
         // The colour it shows with its own map (a red-orange map under a yellow-green register), not the register's.
         let mut lava = r.clone();
         lava.base = [0.55, 1.0, 0.02];
@@ -3040,6 +3122,7 @@ lake	Body	painted				0.24 0.51 0.68
             finish(stem, name, 0.0, &mut r);
             assert_eq!(r.class, Class::WaterFoam, "{stem} {name}");
             assert!((0.35..=0.45).contains(&r.roughness) && r.tint_keep == 0.0, "{stem} {name}");
+            assert!((r.ior - 1.33).abs() < 1e-6, "{stem} {name}: water's index, not the painted surface's 1.5");
         }
     }
 

@@ -29,12 +29,16 @@
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
-// specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none).
+// specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none). The radiance
+// cache is read for a thin sheet's far side (rt_shade.hlsli rt_rear_light).
+#define NEBULA_RT_SHARC 1
 #include "rt_common.hlsli"
 #include "rt_shade.hlsli"
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
 #include "rt_fur.hlsli"
+#include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
+#include "../pbr/exact_hit.hlsli"
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -61,9 +65,6 @@ static const float kLandingCueAirborne = 0.30f, kLandingCueClassic = 0.65f;
 // Airborne: his clearance over the ground below him (along his gravity) at which the cue starts and is whole. Under
 // kCueGrounded he stands on it (a step, a slope, a jump's first frames) and his boots' traced shadow is his only one.
 static const float kCueGrounded = 25.0f, kCueWhole = 80.0f;
-// The sun a leaf's far side takes: a crown of leaves this share of its own (the cook's 0.6: some 0.36), a card or a
-// petal drawn from both sides this much (a green leaf passes a fifth to two fifths of the light).
-static const float kCrownBack = 0.6f, kLeafBack = 0.3f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
@@ -236,6 +237,30 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     return lerp(1.0f, 1.0f - under * fade, strength);
 }
 
+// The light a surface gives by itself at a pixel, over what it sends back: its record's emission in its art there, by the very
+// reading a ray's hit has (rt_shade.hlsli rt_hit_read), so a thing glows the same seen and mirrored. Few items have any.
+float3 own_light(int2 pixel, uint item, uint triangle_) {
+    float3 sent = float3(0.0f, 0.0f, 0.0f);
+    if (item == 0u || triangle_ == 0xFFFFFFFFu) {  // no mesh the tracer reads
+        return sent;
+    }
+    const uint at = g_at.x + (item - 1u) * kItemBytes;
+    const uint4 w0 = g_items.Load4(at);
+    const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
+    const bool gives = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+                                                     : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
+    [branch] if (gives && w0.z < kMeshNone) {
+        const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
+        const RtCorners c = rt_corners(w0, g_items.Load4(at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), triangle_);
+        const float2 none = float2(0.0f, 0.0f);
+        const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
+        RtHit h;
+        rt_hit_read(item - 1u, triangle_, hit.weight.yz, hit.t * length(ray), float3(0.0f, 0.0f, 0.0f), normalize(ray), abs(g_ray.x), h);
+        sent = h.emission;
+    }
+    return sent;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -331,31 +356,29 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const float turned = dot(smooth_, rt_sun_about(smooth_));
-    // A face turned from the sun takes none of it, but for a leaf: a sheet drawn from both sides (a leaf card, a petal)
-    // or a crown of leaves (its item's far-side share, word 14 bits 26-31) passes part of the sun through to the side
-    // the eye sees (rt_sun.hlsl traces V from that side), tinted by the leaf it passes: a backlit bush is a darker,
-    // deeper green than its sunlit face, never brighter.
     const uint own_item = g_item_map.Load(pixel).x;
-    const float crown = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;
-    const float back_share = crown > 0.0f ? crown * kCrownBack : ((flags & kSurfaceTwoSided) != 0u ? kLeafBack : 0.0f);
     // A furred skin (item word 15 bit 31, kLookFur: FurCtrl's shapes, rt_glue.cpp): the sun as its strands and the skin
     // between them take it, by the strands' cover of the eye's view (rt_fur.hlsli), and the strands' highlight below.
     const bool furred = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 60u) & kLookFur) != 0u;
     const float3 eye_place = place_at(pixel.xy);
     const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
-    const float facing = furred ? rt_fur_facing(turned, dot(smooth_, eye_way))
-                                : turned >= 0.0f ? saturate(turned) : saturate(-turned) * back_share;
     const bool sun_traced = (g_more.z & 1u) != 0u;
     // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
     const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
     // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed but for the near field's contact shade.
     const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : open_.xxx;
-    // Its relief's own shadow (rt_surface.hlsl): a height map is in no ray's way.
-    // Where light wanders inside (skin, fruit, cream, snow: its record's scatter), the shadow's edge and the shade's are
-    // soft and warm (surface_closure.hlsli pbr_scattered_shadow, pbr_wrapped), by the bend of the triangle shown.
-    const float3 scatter = own_item != 0u && !furred && back_share <= 0.0f ? rt_item_scatter(g_at.x + (own_item - 1u) * kItemBytes) : float3(0.0f, 0.0f, 0.0f);
-    const bool scatters = any(scatter > 0.0f);
-    const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), scatter);
+    // What it is made of (rt_mirror.hlsli), as a ray finds it. A face turned from the sun takes none of it, but for a thin
+    // sheet (a leaf, a petal, a crown of leaves: PbrLook::behind), whose far side the sun lights (rt_sun.hlsl traces V from
+    // that side), and for one where light wanders inside (skin, fruit, snow), whose shade's edge is soft and warm (PbrLook::wrap,
+    // pbr_scattered_shadow), by the bend of the triangle shown. Its relief's own shadow (rt_surface.hlsl) is in no ray's way.
+    const float4 base = g_base.Load(pixel);
+    const uint own_at = g_at.x + (max(own_item, 1u) - 1u) * kItemBytes;
+    PbrSurface made = mirror_surface(own_item, g_material.Load(pixel), base.rgb);
+    made.scatter = furred ? float3(0.0f, 0.0f, 0.0f) : made.scatter;  // the strands are over the skin
+    const bool scatters = any(made.scatter > 0.0f);
+    const PbrLook shares = pbr_look(made, dot(smooth_, eye_way), own_item != 0u ? asfloat(g_items.Load(own_at + 68u)) : 0.0f,
+                                    scatters ? rt_item_bend(own_at, g_item_map.Load(pixel).y) : kRtFlat);
+    const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), made.scatter);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
     // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.
@@ -363,16 +386,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((g_pass.w & 4u) != 0u) {
         sky_seen = rt_indirect_held(g_indirect.Load(pixel).rgb);
     }
-    // Its own light against the frame's (rt_item_light): the raster's ambient and key for its draw; a character's the
-    // frame's, so it takes the light the ground under it takes.
-    RtItemLight own = rt_item_light_frame();
-    if (own_item != 0u) {
-        own = rt_item_light(g_at.x + (own_item - 1u) * kItemBytes);
-    }
-    // Its floors: the art's fill and the sun's shade share (rt_common.hlsli rt_ambient_floor, every surface the eye sees).
-    sky_seen = rt_ambient_floor(own, rt_item_sky(own, sky_seen, sky, open_), sky, open_, turned, sun_traced);
     // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
-    const float4 base = g_base.Load(pixel);
     const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float cue = 1.0f;
     if ((g_more.z & 8192u) != 0u) {
@@ -380,20 +394,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
     }
     const float3 colour = rt_lin(base.rgb);
-    // The sun through a leaf takes the leaf's hue on the way (half of it), no channel past the light that met it: by
-    // its colour over its luminance (up to 3x) a red or a deep green leaf shone brighter backlit than sunlit.
-    float3 sun_tint = float3(1.0f, 1.0f, 1.0f);
-    if (turned < 0.0f && back_share > 0.0f) {
-        const float most = max(colour.r, max(colour.g, colour.b));
-        sun_tint = most > 1e-4f ? lerp(sun_tint, colour / most, 0.5f) : sun_tint;
-    }
-    float3 fallen = rt_sun_facing(facing);  // by n.l, the raster's curve
-    [branch] if (scatters && turned > -kPbrWrapMost) {
-        const float3 round = pbr_wrapped(turned, pbr_wrap_of(scatter, rt_item_bend(g_at.x + (own_item - 1u) * kItemBytes, g_item_map.Load(pixel).y)));
-        fallen = float3(rt_sun_facing(round.r).r, rt_sun_facing(round.g).g, rt_sun_facing(round.b).b);
-    }
-    const float3 sun = rt_own_sun(own, (sun_traced ? fallen : float3(0.0f, 0.0f, 0.0f)) * own.sun);
-    float3 light = sun * sun_tint * v + sky_seen;
+    // The sun on a face square to it, and what the body shows of it (its fur's strands between the sun and the skin).
+    const float3 square = sun_traced ? rt_sun_light() * v : float3(0.0f, 0.0f, 0.0f);
+    float3 to_eye, to_sun;
+    rt_in_frame(smooth_, eye_way, rt_sun_about(smooth_), to_eye, to_sun);
+    const float3 sun_shown = furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way)) : pbr_light_body(made, shares, to_sun) * kPbrPi;
+    float3 light = sky_seen;  // from every side
     // The light as it falls, past white too (no console clamp at white): the display curve (rt_tone.hlsli rt_shoulder)
     // rolls a blazing sunlit face toward white keeping its hue, so the sun's highlights and the shade beside them keep
     // their whole range.
@@ -404,12 +410,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     g_lamps_seen[id.xy] = rt_finite(float4(lamps, 0.0f));
     const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (view != 0u) {
-        const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * facing)
-                           : view == 2u ? colour
-                           : view == 3u ? (light + lamps) * 0.5f  // the sun's, the sky's and the lamps'
+        const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * saturate(turned))
+                           : view == 2u ? rt_lin(base.rgb)
+                           : view == 3u ? (square * saturate(turned) + light + lamps) * 0.5f  // the sun's, the sky's and the lamps'
                            : view == 5u ? max(mirror.rgb, 0.0f)
                            : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * 0.5f
-                           : sun * v * 0.5f;
+                           : square * saturate(turned) * 0.5f;
         if (view == 1u) {
             apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(rt_display(shown), 0.0f));  // the clear layer's walk shown
         } else {
@@ -422,42 +428,33 @@ void main(uint3 id : SV_DispatchThreadID) {
     // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
     // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
-    // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light.
-    const float3 lit = colour * pbr_flesh_light(light * cue + lamps, scatter);
-    float3 shaded = lit * saturate(mirror.a) + max(mirror.rgb, 0.0f) * cue;
-    if (furred && sun_traced) {
-        shaded += rt_own_sun(own, rt_sun_facing(1.0f) * own.sun) * v * (rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way) * cue);
+    // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light. All of it by
+    // the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
+    // specular picture's, or where none was made the light from every side.
+    const float3 around = pbr_flesh_light(light * cue + lamps, made.scatter);
+    const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
+    // A thin sheet's far side takes its own side's light (rt_rear_light), through it toward the eye by its `behind` and
+    // `straight` shares; its near side's light here passed the face's own light through to itself (W5 thin-sheet
+    // o.behind): leaves, petals and wings washed toward white.
+    float3 rear = around;
+    [branch] if (rt_has_rear(shares)) {
+        uint rear_seed = rt_seed(id.xy, g_more.y, 89u);
+        rear = pbr_flesh_light(rt_rear_light(place_at(pixel.xy), smooth_, light, rear_seed), made.scatter);
     }
-    // A glowing body's own light (item word 14: bits 0-23 the cooked emission, bit 25 a glowing body; word 1 bit 5 an
-    // area glow), decoded as a ray's hit decodes it (rt_shade.hlsli rt_hit_material): the cooked colour by the art's map
-    // and vertex (the pixel's base over the record's colour, word 12), its strength over 1 multiplying the decoded light,
-    // a being's at its art's colour at most. Rays and the reference added it; the screen did not, so a coin, a Power
-    // Star, a Launch Star or an item block glowed in mirrors and the path tracer and showed none of it here (RTAAA-035,
-    // RTAAA-040).
-    if (own_item != 0u) {
-        const uint glow_at = g_at.x + (own_item - 1u) * kItemBytes;
-        const uint glow_word = g_items.Load(glow_at + 56u), item_word = g_items.Load(glow_at + 4u);
-        if ((glow_word >> 25u & 1u) != 0u || (item_word & kRtItemArea) != 0u) {
-            const float3 root = rt_bytes3(glow_word);
-            const float3 glow_own = root * root * kRtEmissionMost;
-            const float glow_most = max(glow_own.r, max(glow_own.g, glow_own.b));
-            if (glow_most > 0.002f) {
-                const float3 record = rt_bytes3(g_items.Load(glow_at + 48u));
-                const float3 art = float3(record.r > 0.02f ? base.r / record.r : base.r, record.g > 0.02f ? base.g / record.g : base.g,
-                                          record.b > 0.02f ? base.b / record.b : base.b);
-                const float glow_strength = max(glow_most, 1.0f);
-                const bool being = (item_word & kRtItemBeing) != 0u;
-                shaded += rt_lin(saturate(glow_own / glow_strength * art)) * (being ? 1.0f : glow_strength);
-            }
-        }
+    float3 shaded = pbr_gather(made, shares, around, rear, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), rear,
+                               sun_shown * pbr_flesh_light(square * cue, made.scatter)) + mirrored;
+    if (furred) {
+        shaded += square * (rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way) * cue);
     }
+    // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
+    shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);
     {
         const bool air_traced = (g_pass.w & 16u) != 0u;
         const float3 seen_at = place_at(pixel.xy);
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -seen_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         shaded = rt_eye_medium(shaded, air, air_traced, length(seen_at));
     }
-    rt_count_sum(32u, dot(light, kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
+    rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
     // The game's fog over the draw's colour, as its program lays it (rt_fogged): the traced colour in its place. Not
     // under water: there the traced medium (rt_eye_medium) is the fog, and the game's teal fog over it fogged every

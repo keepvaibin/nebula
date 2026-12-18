@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string_view>
 #include <thread>
@@ -24,6 +25,7 @@ namespace galaxy::render {
 // visibility buffer (a camera ray a pixel), Apply the factor the renderer multiplies the scene's colour by, Accumulate the
 // reference picture's running mean of the sun pass (--diagnostics rt-reference), Clear the colour of water and glass
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
+// LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
 // render/rt/rt_pose_pass.h).
 enum class RtShader : unsigned {
@@ -31,7 +33,7 @@ enum class RtShader : unsigned {
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -42,7 +44,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
     "near_time",
     "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
-    "clear_time", "pose", "lights_variance"};
+    "clear_time", "pose", "lights_variance", "light_boundary"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -71,6 +73,48 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
            shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
 }
+
+// Whether a pass is made with the start's: every one but the reference's, and those too when a diagnostic draws them
+// (rt-reference, rt-paths: `reference_drawn`). Made at their first dispatch they held the frame for their compile, past
+// any start's hold: gold-ref3's frame 163 14.4 s and gold-ref-q1's 20.6 s for the reference pass, then 13.5 s for its
+// transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest.
+[[nodiscard]] constexpr bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
+    return reference_drawn || !rt_shader_made_on_first_use(shader);
+}
+
+// Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves
+// (rt_stage.h rt_pipelines_made, for a watchdog; RtHoldWatch).
+inline std::atomic<std::uint32_t> g_rt_pipelines_made{0u};
+// The tracer's images whose size follows the scene's (all but the blue noise and the froxels: rt_walk.cpp ensure_images),
+// in the bytes the device placed them in, and the scene's pixels they were made for: resolution_fit.h
+// tracer_resident_bytes scales them to an asked size, so a larger internal resolution counts the tracer's memory too
+// (RB-32). Both 0 while the tracer holds no images.
+inline std::atomic<std::uint64_t> g_rt_scaled_bytes{0u};
+inline std::atomic<std::uint64_t> g_rt_scaled_pixels{0u};
+// Every pass a start's thread (RtMaking) has been asked for and not yet finished (made or refused), this process: what a
+// scene's load still waits for (RenderCore::pipeline_progress, NEBULA_OPTION_SCENE_PIPELINES), so play begins with no
+// pass in flight. On Direct3D 12 a pass's creation holds the frame's Present (core/present_gate.h): transmit's 16 s
+// compile on a cold driver cache held rt-arrival's at frame 9 in play's first seconds, read as NEB-N05 (TO-PEER 33).
+inline std::atomic<std::uint32_t> g_rt_pipelines_making{0u};
+
+// A start's hold for its passes (RenderCore::rt_hold_for_start) ends when no pass has been made for kRtStartStillMost:
+// a compile that froze, never a slow one (the slowest seen, a cold reference pass, 20.6 s). The game then goes on and
+// the tracer starts once its passes are made.
+inline constexpr std::chrono::milliseconds kRtStartStillMost{60000};
+struct RtHoldWatch {
+    std::uint32_t seen = 0u;
+    std::chrono::steady_clock::time_point since{};
+    // True once `made` has stayed as it was for longer than `still_most`; any change starts the count again.
+    [[nodiscard]] bool still_too_long(std::uint32_t made, std::chrono::steady_clock::time_point now,
+                                      std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
+        if (made != seen) {
+            seen = made;
+            since = now;
+            return false;
+        }
+        return now - since > still_most;
+    }
+};
 
 // The clear layer's passes (WATER, GLASS AND CRYSTALS: the light through water and falls, through glass, crystals and
 // bubbles, its under-water part, the layer's colour and its filter over time). Transmit is three builds of one file
@@ -140,14 +184,22 @@ public:
         // The clear layer's first: the slowest begin at once, beside the rest.
         std::stable_partition(passes.begin(), passes.end(),
                               [](unsigned p) { return p < kPasses && rt_shader_clear_layer(static_cast<RtShader>(p)); });
-        thread_ = std::thread([this, passes = std::move(passes), make]() mutable {
-            const bool all = rt_make_each(passes, [this, &make](unsigned p) {
+        const auto asked = static_cast<std::uint32_t>(passes.size());
+        g_rt_pipelines_making.fetch_add(asked, std::memory_order_release);
+        thread_ = std::thread([this, passes = std::move(passes), make, asked]() mutable {
+            std::atomic<std::uint32_t> finished{0u};
+            const bool all = rt_make_each(passes, [this, &make, &finished](unsigned p) {
                 const bool made = make(p);
                 if (made && p < kPasses) {
                     made_[p].store(true, std::memory_order_release);
+                    g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
                 }
+                finished.fetch_add(1u, std::memory_order_relaxed);
+                g_rt_pipelines_making.fetch_sub(1u, std::memory_order_release);
                 return made;
             });
+            // Each pass is asked of make once (rt_make_each); any it never reached is no longer waited for either.
+            g_rt_pipelines_making.fetch_sub(asked - std::min(asked, finished.load()), std::memory_order_release);
             result_.store(all ? 1 : -1, std::memory_order_release);
         });
     }

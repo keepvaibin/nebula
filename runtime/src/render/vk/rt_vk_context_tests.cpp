@@ -5,7 +5,7 @@
 // address flag; the tracer's start() makes nothing while the setting is off; and with the setting on the build holds
 // every shader of the table and the driver makes every pass, the reference's and the water programs too, none refused
 // (a refusal, or a build without the tracer's SPIR-V, fails the test). This needs a Vulkan device (a machine without
-// one prints SKIPPED and passes). Before the device: the passes' set (rt_vk_backend.h) puts each slot at the binding its
+// one prints SKIPPED and exits 77, which ctest counts as skipped). Before the device: the passes' set (rt_vk_backend.h) puts each slot at the binding its
 // register shifts to, its update template reads each slot where a dispatch writes it, an empty one null, and a pass's
 // binds land each at its own slot.
 #include "galaxy/render/gpu_types.h"
@@ -226,6 +226,9 @@ bool the_pass_set_follows_the_registers() {
     for (std::uint32_t i = 0; i < 4u; ++i) {
         ok &= expect(at(pass::kSlotSharc + i, sharc[i], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER), "the SHaRC cache is t30, t31, u10, u11");
     }
+    for (std::uint32_t i = 0; i < kPassSea; ++i) {
+        ok &= expect(at(pass::kSlotSea + i, 32u + i, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE), "the sea's images are t32 up");
+    }
     std::uint32_t repeated = 0u;
     for (std::uint32_t i = 0; i < pass::kSlotCount; ++i) {
         for (std::uint32_t j = i + 1u; j < pass::kSlotCount; ++j) {
@@ -236,7 +239,7 @@ bool the_pass_set_follows_the_registers() {
     ok &= expect(repeated == 0u, "each binding once, none the fixed sampler's s0");
     ok &= expect(pass::count_of(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR) == 1u &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) == kPassBuffers + 2u + kPassMeshBuffers + 4u &&
-                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads &&
+                     pass::count_of(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE) == kPassTextures + kPassReads + kPassSea &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) == kPassWrites &&
                      pass::count_of(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) == 2u,
                  "the pools count each type as the set holds it");
@@ -401,7 +404,7 @@ int main() {
     vk::Context& context = vk::Context::get();
     if (!context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME})) {
         std::cout << "SKIPPED: no Vulkan device here (" << context.failure() << ")\n";
-        return 0;
+        return 77;  // nothing was judged: skipped, never passed
     }
     const RtCaps& caps = context.rt_caps();
     std::cout << "device \"" << context.device_name() << "\": ray-queries=" << caps.ray_queries

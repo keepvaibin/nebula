@@ -352,6 +352,37 @@ int main() {
         gate.begin_present();
         gate.end_present();
         passed &= expect(gate.play_waits() == 1u, "a Present with no creation in flight does not wait");
+        {
+            // TO-PEER 33: out of play a Present waits for a long creation only so long, then is not made, and a creation
+            // asked meanwhile is not held by it; one made within the bound presents; none in flight presents at once.
+            core::PresentGate bounded;
+            bounded.set_in_play(false);
+            passed &= expect(bounded.begin_present_within(std::chrono::milliseconds(20)), "a Present with no creation in flight runs");
+            bounded.end_present();
+            bounded.begin_creation();  // the long one: a tracer's pass on a cold driver cache
+            const auto began = std::chrono::steady_clock::now();
+            const bool made = bounded.begin_present_within(std::chrono::milliseconds(20));
+            const auto waited = std::chrono::steady_clock::now() - began;
+            passed &= expect(!made && waited >= std::chrono::milliseconds(15) && waited < std::chrono::seconds(2) &&
+                                 bounded.presents_skipped() == 1u,
+                             "out of play, a Present held past its bound by a creation is not made");
+            std::atomic<bool> second{false};
+            std::thread other([&] {
+                bounded.begin_creation();  // a Present not made leaves no Present due: this starts at once
+                second.store(true);
+                bounded.end_creation();
+            });
+            other.join();
+            passed &= expect(second.load() && !bounded.present_held(), "a creation asked after a Present not made is not held");
+            std::thread ending([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                bounded.end_creation();
+            });
+            const bool within = bounded.begin_present_within(std::chrono::seconds(5));
+            ending.join();
+            passed &= expect(within && bounded.presents_skipped() == 1u, "a creation that ends within the bound lets the Present run");
+            bounded.end_present();
+        }
 #if defined(_WIN32)
         // P-333: a Present held by a creation on a lowered worker raises it to the normal priority for the wait, and the
         // worker is told when its creation ends; a worker already at the normal priority is left as it is and not told.
@@ -501,6 +532,58 @@ int main() {
                                  !room.making() && old.size() == 2u,
                              "a frame that would fit neither its segment nor the spill: the ring grows at once");
             room.reset();
+        }
+        {
+            // TO-PEER 27/32 (the 'matrix' ring, no chunks): a frame's one request past its segment goes to the spill; the
+            // spill rewinds only with a new buffer, so the next frame's same request fits neither the segment nor the
+            // spill left, and the ring must grow before that frame. By the segment and the spill left added it did not.
+            UploadRing line;
+            constexpr std::size_t line_cap = 1u << 20u;  // four segments of 192 KB, 256 KB of spill: the crash's ring
+            passed &= expect(line.initialize(device.Get(), "contiguous", UploadRing::budget(line_cap, 4u), 4u, line_cap),
+                             "upload ring setup for contiguous fit");
+            const std::size_t seg = line.bytes_per_frame();
+            const std::size_t big = seg + 1680u;  // 198288 B, the crash's request
+            line.require_frame_bytes(big);
+            passed &= expect(!line.must_grow_now(), "a request past the segment that the whole spill holds: no growth at once");
+            line.begin_frame(0u);
+            passed &= expect(line.try_allocate(big, 16u).cpu != nullptr && line.spilled(), "the request past the segment is spilled");
+            line.begin_frame(1u);
+            passed &= expect(line.spill_left() < big && line.must_grow_now(),
+                             "the next frame's same request fits neither block: the ring grows before the frame");
+            passed &= expect(line.try_allocate(big, 16u).cpu == nullptr, "ungrown, the request would miss (refused, nothing taken)");
+            // Exact fit, and one byte of alignment over.
+            line.begin_frame(2u);
+            passed &= expect(line.try_allocate(seg, 16u).cpu != nullptr && line.cursor() == 3u * seg, "a request of the whole segment fits it");
+            line.begin_frame(3u);
+            passed &= expect(line.try_allocate(1u, 16u).cpu != nullptr && line.try_allocate(seg - 256u, 256u).cpu != nullptr &&
+                                 line.cursor() == 4u * seg,
+                             "a request whose alignment pads it to the segment's last byte fits it");
+            line.begin_frame(3u);
+            passed &= expect(line.try_allocate(1u, 16u).cpu != nullptr && line.try_allocate(seg - 255u, 256u).cpu == nullptr,
+                             "one byte more, padded past the segment, goes to the spill, whose rest is too short: refused");
+            // Fragmented: many small requests that each fit, then one that fits no block.
+            line.begin_frame(0u);
+            bool each_fit = true;
+            for (int i = 0; i < 12; ++i) {
+                each_fit &= line.try_allocate(16000u, 256u).cpu != nullptr;
+            }
+            passed &= expect(each_fit && line.try_allocate(seg / 2u, 256u).cpu == nullptr,
+                             "small requests fill the segment; a larger one fits neither the rest nor the spill left");
+            // An undersized worker: a buffer begun for a smaller frame is dropped when the frame asks past its budget, and the
+            // ring is made at once at a size that holds it (taken, the frame would not fit it either).
+            const UploadRingSlot line_slot[] = {{&line, "contiguous", 4u, false}};
+            std::vector<gpu::BufferRef> line_old;
+            bool line_failed = false;
+            line.make_in_background(device.Get(), line_cap * 2u, gpu::UploadUse::Any);
+            line.require_frame_bytes(4u * seg);
+            passed &= expect(line.making() && line.must_grow_now() &&
+                                 UploadRing::budget(line.making_capacity(), 4u) < line.needed_bytes(),
+                             "a frame asks past the budget of the buffer on its worker");
+            passed &= expect(remake_upload_rings(device.Get(), line_slot, false, line_failed, line_old) && !line.making() &&
+                                 line.bytes_per_frame() >= 4u * seg && !line_failed && line.requested() >= 4u * seg,
+                             "the worker's buffer dropped, the ring made at once at a size that holds the frame, its ask kept");
+            line_old.clear();
+            line.reset();
         }
         {
             // A span limit (Vulkan's largest storage binding, which phones' GPUs hold to 128 MB): growth and the kept region

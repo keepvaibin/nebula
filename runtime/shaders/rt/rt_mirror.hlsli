@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The specular side of a pixel's material, from the surface images (S.material, S.base) and its item's word 15, on the
-// shared model (shade_core.hlsli): what the reflections pass weighs its R by (lobes.mirror, so the local lights'
-// highlights ride through the filter demodulated: highlight / lobes.mirror), the compose steps' sun highlight, and the
-// denoiser's specular albedo. The programs take the same lobes from their own colour (program.hlsli).
-//   metal (class 2)  its colour is its F0: its kind's (item word 15 bits 12-19, 1 to 7) tinted by the art's hue, else the
-//                    art's hue at no less than half (shade_metal_colour); no diffuse body;
-//   glass, water     dielectrics of the item's index (word 15 bits 12-19 as (n - 1) x 100), else the class's: 1.5, 1.33;
-//   falling water    (a fall's sheet, foam) water's index, a sheet behind;
-//   any other class  a dielectric of index 1.5 (F0 0.04): every surface has its GGX lobe at its roughness.
+// What a pixel of the screen is made of: the surface the surface pass left there (S.material, S.base) with its item's own
+// record (rt_material.hlsli), the very surface a ray finds at that point. Every pass that shades a pixel takes it from here:
+// the lamps' highlights, the reflections, the sun's highlight, the light on its body and the denoiser's guides.
+// Included after g_items is declared.
 #ifndef NEBULA_RT_MIRROR_HLSLI
 #define NEBULA_RT_MIRROR_HLSLI
 
-#include "rt_frame.hlsli"
-#include "shade_core.hlsli"
+#include "rt_material.hlsli"
+#include "rt_sampling.hlsli"
 
 static const uint kMirrorGloss = 1u, kMirrorMetal = 2u, kMirrorGlass = 3u, kMirrorEmissive = 6u, kMirrorPainted = 7u,
                   kMirrorWater = 9u, kMirrorFoam = 10u;
@@ -23,24 +18,53 @@ float3 mirror_lin(float3 c) {
     return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
 }
 
-// The material at a pixel: `bits` S.material.b as a byte (class in the low four bits), `rough` S.material.r, `metal`
-// S.material.g, `colour` S.base (sRGB), `word` the item's word 15 (0 where none).
-ShadeMaterial mirror_material(uint bits, float rough, float metal, float3 colour, uint word) {
-    const uint klass = bits & 15u;
-    const uint ior_bits = word >> 12u & 255u;
-    const float3 art = mirror_lin(colour);
-    if (klass == kMirrorMetal) {
-        return shade_material(shade_metal_colour(ior_bits, art), rough, 1.0f, kShadeIorDefault, float3(0.0f, 0.0f, 0.0f),
-                              kShadeBehindOpaque);
+// The surface at a pixel: `item` its item from 1 (0: not known, plain matter of index 1.5), `material` S.material (r
+// roughness, g metalness), `colour` S.base (sRGB).
+PbrSurface mirror_surface(uint item, float4 material, float3 colour) {
+    const float3 none = float3(0.0f, 0.0f, 0.0f);
+    if (item == 0u) {
+        return shade_surface_of(shade_material(mirror_lin(colour), material.r, material.g, kShadeIorDefault, none, kShadeBehindOpaque));
     }
-    const bool clear = klass == kMirrorGlass || klass == kMirrorWater || klass == kMirrorFoam;
-    const float ior = clear && ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f
-                      : klass == kMirrorWater || klass == kMirrorFoam ? kShadeIorWater
-                                                                      : kShadeIorDefault;
-    const uint behind = klass == kMirrorWater                         ? kShadeBehindWater
-                        : klass == kMirrorGlass || klass == kMirrorFoam ? kShadeBehindSheet
-                                                                      : kShadeBehindOpaque;
-    return shade_material(art, rough, saturate(metal), ior, float3(0.0f, 0.0f, 0.0f), behind);
+    const uint at = g_at.x + (item - 1u) * kItemBytes;
+    const RtMaterial m = rt_material(at, g_items.Load4(at), g_items.Load4(at + 32u), g_items.Load4(at + 48u));
+    return rt_surface_at(m, mirror_lin(colour), material.r, material.g, none);
+}
+
+// How the surface turns within the pixel (pbr_lit_on): its normal against its neighbours' on the screen, the nearer of the two
+// each way, so a crease beside the pixel is none of its own. `n` the normal it is shaded by; `guides`, `normals` S.guide and
+// S.normal. Smooth normals against smooth normals: a pixel shaded by its flat face (its smooth normal turned from the eye)
+// does not turn. Its face against its neighbours' smooth normals read as a sharp bend, the sun's highlight a pale patch.
+float3 mirror_turn_step(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, int2 by, float4 guide, float3 n) {
+    float3 least = float3(0.0f, 0.0f, 0.0f);
+    float far2 = 1.0f;  // past a radian: another face
+    [unroll] for (int side = -1; side <= 1; side += 2) {
+        const int2 at = pixel + by * side;
+        const float4 near = guides.Load(int3(at, 0));
+        if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
+            const float3 turn = rt_unoct(normals.Load(int3(at, 0)).rg) - n;
+            if (dot(turn, turn) < far2) {
+                far2 = dot(turn, turn);
+                least = turn;
+            }
+        }
+    }
+    return least;
+}
+PbrTurn mirror_turn(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, float3 n) {
+    if (dot(rt_unoct(normals.Load(int3(pixel, 0)).rg), n) < 0.9999f) {
+        return pbr_turn(float2(0.0f, 0.0f), float2(0.0f, 0.0f));
+    }
+    float3 t, b;
+    rt_basis(n, t, b);
+    const float3 across = mirror_turn_step(guides, normals, pixel, int2(1, 0), guide, n);
+    const float3 down = mirror_turn_step(guides, normals, pixel, int2(0, 1), guide, n);
+    return pbr_turn(float2(dot(across, t), dot(across, b)), float2(dot(down, t), dot(down, b)));
+}
+
+// Whether a surface has a clear coat on it, by its item alone.
+bool mirror_coated(uint item) {
+    const uint named = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 72u) : 0u;
+    return (named & kRtRecordFlag) != 0u && pbr_u8(g_items.Load((named & ~kRtRecordFlag) * 64u + 16u), 16u) > 0.0f;
 }
 
 // The roughness up to which the reflections pass traces a lobe (rt_reflect.hlsl): past it the lobe is so wide that
@@ -58,6 +82,21 @@ bool mirror_lit(uint bits) {
 // `spread` the sun disc's radius over its distance (g_sun.w).
 float3 mirror_sun_spec(ShadeMaterial m, ShadeLobes lobes, float3 n, float3 v, float3 sun, float spread) {
     return shade_highlight(m, lobes, n, v, sun, spread) / max(lobes.mirror, float3(1e-3f, 1e-3f, 1e-3f));
+}
+
+// The ways a surface mirrors, as one signal: a ray leaves by its own face's lobe or its coat's, each as often as the light it
+// carries, and what it finds is weighed so that the sum over both, times pbr_mirrors, is what the two faces show.
+// `u` uniform. `rough` the lobe's that was chosen; `weight` what the ray's light is times.
+void mirror_choose(PbrSurface s, PbrLook o, float u, RT_OUT(float) rough, RT_OUT(float3) weight) {
+    rough = s.roughness;
+    weight = float3(1.0f, 1.0f, 1.0f);
+    if (o.coat > 0.0f) {
+        const float3 all = max(pbr_mirrors(o), float3(1e-4f, 1e-4f, 1e-4f));
+        const float coat = o.coat / max(o.coat + pbr_luminance(o.mirror), 1e-6f);
+        const bool top = u < coat;
+        rough = top ? s.coat_roughness : s.roughness;
+        weight = top ? float3(1.0f, 1.0f, 1.0f) * (o.coat / coat) / all : o.mirror / (1.0f - coat) / all;
+    }
 }
 
 #endif

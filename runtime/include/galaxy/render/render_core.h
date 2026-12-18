@@ -23,6 +23,7 @@
 #include "galaxy/render/interval_bins.h"
 #include "galaxy/render/render_queue.h"
 #include "galaxy/render/renderer_common.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/frame_interpolation.h"
@@ -194,8 +195,10 @@ public:
         // Registered counts from the moment the game names a pipeline: the cook's list, registered at the start, is
         // still to make before the render thread has been handed it (the title's wait asks in those first frames).
         const std::uint32_t count = registries_.registered_pipeline_count();
+        // The tracer's passes still being made count with the forms left for a load (rt_shaders.h g_rt_pipelines_making):
+        // the scene's load waits for them too, and play begins with none in flight (TO-PEER 33).
         return {static_cast<std::uint32_t>(pipelines_.created()), pipelines_.pending() + (count > queued ? count - queued : 0u),
-                pipelines_.later(), pipelines_.warm()};
+                pipelines_.later() + g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
     // Taken by the render thread's next queueing of the registered pipelines (render_api.h).
@@ -383,7 +386,7 @@ private:
     void rt_water_vis();
     void walk_water_vis();  // draw_walker.cpp: the walk of rt_water_vis_items_
     void rt_want(std::uint32_t id, const core::GpuMesh& mesh);
-    std::uint32_t rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
+    void rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in);
     bool rt_program_live(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t light_masks,
                          std::vector<std::uint32_t>& out) const;
     bool rt_coordinates(const NebulaFrameList& list, const NebulaFrameItem& item, std::uint32_t colour, std::uint32_t map, std::uint32_t wrap,
@@ -391,8 +394,7 @@ private:
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
-    void rt_sun(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t key_set, const Affine34& view_now,
-                core::RtFrameInput& in);
+    void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
@@ -426,6 +428,8 @@ private:
     // The upscaler's reactive mask raised where the traced light changed (RtWalk::reactive), at the scene's end where a
     // temporal upscaler reads it (draw_walker.cpp walk_scene_end).
     void rt_reactive();
+    // The scene's target as light for the outside denoiser (RtWalk::light_to_denoiser), right before the upscaler.
+    void rt_light_to_denoiser();
     // At a left-out draw's turn: the clear layer's colour over the scene where the draw is one of the clear layer's (a
     // draw the review hides is not).
     void rt_clear_over_at(std::uint32_t draw);
@@ -445,6 +449,17 @@ private:
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
+    // The render thread's time in the tracer's frame build (RB-18): naming the scene's items (rt_scene_items), the rest
+    // of the frame's setup up to the tracer, and the tracer's recording (RtWalk::frame), told every kFrames frames as a
+    // mean per frame, so a log measures where the traced frame's CPU goes.
+    struct RtCpuTimes {
+        static constexpr std::uint32_t kFrames = 600u;
+        double items_ms = 0.0, setup_ms = 0.0, frame_ms = 0.0;
+        std::uint32_t frames = 0u;
+        void add(std::chrono::steady_clock::time_point items_from, std::chrono::steady_clock::time_point items_to,
+                 std::chrono::steady_clock::time_point frame_from, std::chrono::steady_clock::time_point frame_to);
+    };
+    RtCpuTimes rt_cpu_times_;
     void rt_draw_held_overlays();
     // The game's fill (its SilhouetteAndFillShadow phase), held: at its place the form that parks the stencil's bit, held
     // its colour where that bit stands (core::kStateFillPark, kStateFillHeld); the game's own at its place, and none
@@ -472,6 +487,7 @@ private:
     }
     void rt_clear_over() noexcept {}
     void rt_reactive() noexcept {}
+    void rt_light_to_denoiser() noexcept {}
     void rt_clear_over_at(std::uint32_t) noexcept {}
     [[nodiscard]] bool rt_lays_clear(std::uint32_t) const noexcept { return false; }
     void rt_count_overlay(std::uint32_t) noexcept {}
@@ -554,7 +570,9 @@ private:
     void note_load_end_shown(const NebulaFrameList& list) noexcept;
     unsigned load_end_shown_ = 0u;
     void scan_list(core::ListData& now);
-    void prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
+    // False: the matrix ring had no room for the walk's rows or instance table (its frame asked too few, or the ring could
+    // not grow): nothing of the list is drawn this frame, the picture shown stays, and the ring grows before the next.
+    [[nodiscard]] bool prepare_walk(core::ListData& now, core::ListData* before, const core::WalkTime& time);
     // `placed`: which pointer sources placed views this picture (bit 0 the pointer, bit 1 the finger); their blocks
     // (walk_block_placed_) are packed without motions.
     void plan_compose(core::ListData& now, const core::ListData* before, bool moving, std::uint8_t placed);
@@ -779,6 +797,7 @@ private:
     // The compose pass's jobs dispatched, and the walks whose compose blocks the CPU made (the renderer could not run it).
     std::uint64_t stat_compose_jobs_ = 0u, stat_compose_missed_walks_ = 0u;
     unsigned compose_room_missed_ = 0u;  // walks the matrix ring had no room for the compose pass in (logged five times)
+    unsigned matrix_rows_missed_ = 0u;   // walks the matrix ring had no room for the rows of (logged five times)
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
     // begin_walk_frame's, kept from frame to frame: the frame's incoming models (id, place) sorted, and each block's model.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_incoming_models_;
@@ -1081,7 +1100,11 @@ private:
     // 2D: whether a list that shows need not be drawn: its picture would go unshown at the present rate, and nothing the
     // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
+    [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
+    void note_list_undrawn();
     std::uint64_t undrawn_lists_ = 0u;  // since the start
+    std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
+    LateLists late_lists_;              // the render thread's
 
     // A temporal scene's texture level shift in 32nds, from its render scale to the output's (0 outside one).
     float scene_mip_bias_ = 0.0f;

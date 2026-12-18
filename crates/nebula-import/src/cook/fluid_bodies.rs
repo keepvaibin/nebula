@@ -2073,9 +2073,24 @@ impl Census {
 /// placed, a depth budget broken, and a registry row whose model no placed object reaches (a role other than
 /// unplaced, actor and notfluid).
 pub fn cook_all(source: &mut dyn FluidSource, registry: &Registry, stages: &[&str]) -> Result<Census> {
+    cook_all_told(source, registry, stages, &mut |_, _| true)
+}
+
+/// `cook_all`, telling `tell(done, total)` the stages cooked before each stage and after the last; false from it stops
+/// the cook ("the import was cancelled"). The whole disc's fluids take some 100 s on one thread (C-03): without it the
+/// import's bar stood still that long and could not be stopped.
+pub fn cook_all_told(
+    source: &mut dyn FluidSource,
+    registry: &Registry,
+    stages: &[&str],
+    tell: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<Census> {
     let mut census = Census::default();
     let mut reached: BTreeSet<String> = BTreeSet::new();
-    for stage in stages {
+    for (done, stage) in stages.iter().enumerate() {
+        if !tell(done, stages.len()) {
+            bail!("the import was cancelled");
+        }
         let f = cook_stage(source, registry, stage).with_context(|| format!("stage {stage}"))?;
         verify_zones(source, &f)?;
         for (fields, cap) in [(&f.depth_desktop, DESKTOP_DEPTH_BYTES), (&f.depth_mobile, MOBILE_DEPTH_BYTES)] {
@@ -2086,6 +2101,9 @@ pub fn cook_all(source: &mut dyn FluidSource, registry: &Registry, stages: &[&st
         }
         reached.extend(f.reached.iter().cloned());
         census.stages.push(f);
+    }
+    if !tell(stages.len(), stages.len()) {
+        bail!("the import was cancelled");
     }
     for r in &registry.rows {
         if matches!(r.role, Role::Unplaced | Role::Actor | Role::NotFluid) {
@@ -2135,6 +2153,39 @@ mod tests {
     #[test]
     fn the_shipped_registry_verifies() {
         Registry::shipped().unwrap();
+    }
+
+    /// A source no stage may be read from: the cook stopped before it.
+    struct Unread;
+    impl FluidSource for Unread {
+        fn stage(&mut self, name: &str) -> Result<Option<Rc<StageTables>>> {
+            panic!("{name} was read after the cook was stopped")
+        }
+        fn object(&mut self, name: &str, _: &Registry) -> Result<Option<Rc<ObjectData>>> {
+            panic!("{name} was read after the cook was stopped")
+        }
+    }
+
+    #[test]
+    fn a_stopped_fluid_cook_reads_no_stage_and_says_so() {
+        let registry = Registry::shipped().unwrap();
+        let mut asked = Vec::new();
+        let e = cook_all_told(&mut Unread, &registry, &["HoneyBeeKingdomGalaxy", "HeavenlyBeachGalaxy"], &mut |done, total| {
+            asked.push((done, total));
+            false
+        })
+        .unwrap_err();
+        assert_eq!(format!("{e:#}"), "the import was cancelled");
+        assert_eq!(asked, vec![(0, 2)]);
+        // No stage: told its end once, and the census is empty.
+        let mut asked = Vec::new();
+        let census = cook_all_told(&mut Unread, &registry, &[], &mut |done, total| {
+            asked.push((done, total));
+            true
+        })
+        .unwrap();
+        assert!(census.stages.is_empty());
+        assert_eq!(asked, vec![(0, 0)]);
     }
 
     #[test]

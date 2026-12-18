@@ -6,7 +6,7 @@
 //     coarser-level fallback (never the sky's mean);
 //   metal in metal (rt_reflect.hlsl): a mirror ray that meets a smooth metal traces one more mirror ray from it, up to a
 //     roughness above zero;
-//   the colour Ray Reconstruction takes is linear HDR (rt_tone.hlsli: a raw-signal frame skips the display curve) and
+//   the colour Ray Reconstruction takes is linear HDR, the raster's sky with the traced light (rt_light_boundary.hlsl), and
 //     its albedo guides are half floats (rt_rr_guides.hlsl);
 //   the facing a surface keeps to be the pixel's own (rt_same_surface.hlsli kRtSameFacing) is the host's
 //     (rt_denoiser.h);
@@ -161,22 +161,35 @@ bool metal_reflects_metal() {
     return ok;
 }
 
-// The colour Ray Reconstruction takes is linear HDR: a frame that hands its signals over raw (bit 11, rt_walk.h
-// kRtRawSignals) skips the display curve; the albedo guides are half floats.
+// The colour Ray Reconstruction takes is linear HDR, all of it: the tracer writes its picture in the encoding the raster's
+// sky and effects are drawn in, with its box open (bit 11, rt_walk.h kRtRawSignals), and one pass turns the whole target into
+// light right before the denoiser, one shows it right after. A frame whose tracer wrote plain light beside an encoded sky
+// gave the denoiser two encodings in one picture and no display curve after it. The albedo guides are half floats.
 bool ray_reconstruction_takes_linear_light() {
     const std::string tone = shader("rt_tone.hlsli");
     bool ok = expect(!tone.empty(), "rt_tone.hlsli is read");
-    ok &= expect(constant(tone, "kRtToneRaw") == 2048.0, "kRtToneRaw is the raw-signal bit (2048)");
+    ok &= expect(constant(tone, "kRtToneOpen") == 2048.0, "kRtToneOpen is the raw-signal bit (2048)");
     const std::string curve = body(tone, "float3 rt_tone(float3 c)");
-    const std::size_t test = curve.find("if ((g_more.z & (kRtSceneLinear | kRtToneRaw)) == 0u)");
-    ok &= expect(test != std::string::npos, "the display curve runs only where neither linear target nor raw signals");
-    // A twin of rt_tone's branch: what a raw-signal frame writes for a light 8 times white.
-    const auto toned = [&](std::uint32_t more_z) {
-        const bool curve_runs = test != std::string::npos ? (more_z & ((1u << 22u) | 2048u)) == 0u : true;
-        return curve_runs ? 8.0 / (1.0 + 8.0) : 8.0;  // any display curve brings it under 1
+    const std::size_t linear = curve.find("if ((g_more.z & kRtSceneLinear) != 0u) {\n        return light;");
+    ok &= expect(linear != std::string::npos && curve.find("return light;", linear + 60u) == std::string::npos,
+                 "plain light goes only into a target that holds light");
+    ok &= expect(holds(curve, "(g_more.z & kRtToneOpen) != 0u ? pbr_encode_open(light, 1.0f) : pbr_encode_sdr(pbr_display(light, 1.0f))"),
+                 "for an outside denoiser the display's encoding, its box open");
+    const std::string boundary = body(shader("rt_light_boundary.hlsl"), "void main(uint3 id");
+    ok &= expect(holds(boundary, "wide ? pbr_rec709_to_rec2020(pow(max(c, 0.0f), 2.2f)) : pbr_scene_2020(c, 1.0f)"), "the whole target to light");
+    ok &= expect(holds(boundary, "wide ? pow(max(pbr_rec2020_to_rec709(light), 0.0f), 1.0f / 2.2f) : pbr_encode_sdr(pbr_display_2020(light, 1.0f))"),
+                 "the denoiser's answer shown once");
+    const auto source = [](const char* file) {
+        std::ifstream in(g_root + file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
     };
-    ok &= expect(toned(2048u) == 8.0, "a raw-signal frame writes 8x white as 8");
-    ok &= expect(toned(0u) < 1.0, "a plain frame shows it under white");
+    for (const char* file : {"/runtime/src/render/streamline_bridge.cpp", "/runtime/src/render/vk/streamline_vk.cpp"}) {
+        const std::string rr = body(source(file), "bool evaluate_rr(");
+        ok &= expect(holds(rr, "guides.light") && holds(rr, "guides.light_out") && !holds(rr, "in.color") && !holds(rr, "in.output,"),
+                     (std::string(file) + ": the denoiser takes and gives light, never the scene's own targets").c_str());
+    }
     const std::string guides = shader("rt_rr_guides.hlsl");
     ok &= expect(holds(guides, "RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u0);") &&
                      holds(guides, "RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);"),
@@ -585,7 +598,7 @@ bool every_surface_takes_the_sun_it_faces() {
     // The frame word's (g_more.z) named bits are each their own, over the files that name them: on bit 22 the flag was
     // rt_tone.hlsli's kRtSceneLinear too, and Melty Molten's picture went to the target without its display curve.
     const std::string named = frame + shader("rt_tone.hlsli") + shader("rt_common.hlsli") + walk;
-    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneRaw", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue"};
+    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight"};
     std::set<unsigned long> bits;
     for (const std::string_view name : names) {
         const std::string head = std::string(name) + " = 1u << ";

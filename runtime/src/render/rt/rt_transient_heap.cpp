@@ -18,25 +18,6 @@ bool bytes_meet(const HeapPlacement& a, const HeapPlacement& b) noexcept {
     return a.offset < b.offset + b.bytes && b.offset < a.offset + a.bytes;
 }
 
-// The image that held `p`'s memory last before it: the latest-ending overlapping image that ends before p begins; when
-// p is the first this frame, the latest-ending overlapping image of all (the previous frame's last).
-std::uint32_t memory_before(const std::vector<HeapPlacement>& placed, const HeapPlacement& p) noexcept {
-    std::uint32_t best = ~0u, best_any = ~0u;
-    std::uint32_t best_last = 0u, best_any_last = 0u;
-    for (const HeapPlacement& q : placed) {
-        if (q.image == p.image || !bytes_meet(p, q)) {
-            continue;
-        }
-        if (q.last < p.first && (best == ~0u || q.last >= best_last)) {
-            best = q.image, best_last = q.last;
-        }
-        if (best_any == ~0u || q.last >= best_any_last) {
-            best_any = q.image, best_any_last = q.last;
-        }
-    }
-    return best != ~0u ? best : best_any;
-}
-
 }  // namespace
 
 std::uint32_t texel_bytes(ImageFormat format) noexcept {
@@ -104,12 +85,11 @@ TransientHeapPlan pack_transient_heap(std::vector<HeapPlacement> transients, std
             }
         }
     }
-    // An aliasing barrier before each image's first step wherever its memory was another's (this frame's, or at the
-    // frame's start the previous frame's last holder: memory_before).
+    // An aliasing barrier before the first step of each image that shares its memory (another held it this frame, or at
+    // the frame's start the previous frame's last holders do).
     for (const HeapPlacement& p : plan.placed) {
-        const std::uint32_t before = memory_before(plan.placed, p);
-        if (before != ~0u) {
-            plan.barriers.push_back({p.first, before, p.image});
+        if (std::any_of(plan.placed.begin(), plan.placed.end(), [&](const HeapPlacement& q) { return q.image != p.image && bytes_meet(p, q); })) {
+            plan.barriers.push_back({p.first, p.image});
         }
     }
     std::stable_sort(plan.barriers.begin(), plan.barriers.end(), [](const AliasBarrier& a, const AliasBarrier& b) { return a.step < b.step; });
@@ -138,13 +118,33 @@ std::vector<std::string> validate_packing(const TransientHeapPlan& plan) {
             }
         }
         for (const AliasBarrier& x : plan.barriers) {
-            barrier = barrier || (x.after == p.image && x.step == p.first);
+            barrier = barrier || (x.image == p.image && x.step == p.first);
         }
         if (shared && !barrier) {
             say("image " + std::to_string(p.image) + " takes memory another image held with no aliasing barrier before its first step");
         }
     }
     return why;
+}
+
+const std::vector<std::uint32_t>& HeapHolders::take(std::uint32_t image, std::uint32_t heap, std::uint64_t offset, std::uint64_t bytes) {
+    ended_.clear();
+    std::erase_if(held_, [&](const Held& held) {
+        if (held.image == image) {
+            return true;
+        }
+        if (held.heap != heap || held.offset >= offset + bytes || offset >= held.offset + held.bytes) {
+            return false;
+        }
+        ended_.push_back(held.image);
+        return true;
+    });
+    held_.push_back({image, heap, offset, bytes});
+    return ended_;
+}
+
+void HeapHolders::forget(std::uint32_t image) noexcept {
+    std::erase_if(held_, [image](const Held& held) { return held.image == image; });
 }
 
 }  // namespace galaxy::render::rt

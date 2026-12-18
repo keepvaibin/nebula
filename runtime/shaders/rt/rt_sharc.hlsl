@@ -55,28 +55,32 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     g_sharc_data_rw.Store4(id.x * 16u, uint4(cell.xyz, samples | (age << 16u)));
 }
 
-// What a surface of the path gives back along it (its diffuse light: no highlight, which the cell's mean of many
-// directions cannot hold) with `o` its indirect light, and what of `o` it gives back (its albedo by its diffuse lobe).
-float3 sharc_vertex(RtHit h, float3 o, inout uint seed, out float3 albedo) {
-    albedo = float3(0.0f, 0.0f, 0.0f);
+// What a surface of the path gives back along it of its direct light and its own, and `albedo`, what it gives back of the
+// light from every side: the closure's sum over all its shares (pbr_gather), its mirrors' by the light that reaches it, for
+// the cell's mean of many directions holds no highlight's place. A metal that gave back its diffuse light alone, none, stood
+// black in every bounce.
+float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
+    const float3 none = float3(0.0f, 0.0f, 0.0f);
+    albedo = none;
     if ((h.item_flags & kItemSky) != 0u) {
         return rt_sky_lighting(rt_dome_light(h));
     }
-    const ShadeMaterial m = rt_hit_material(h, true);  // its albedo at most kShadeBaseMost (0.85): the bounces converge
     // A surface that only shows itself: its emission. A glowing solid body (a coin, a star, a Star Bit) is shaded whole,
     // its glow added, as rt_hit_radiance_with takes it (C8: by its emission alone the cache took no sun or sky off it).
     if (h.glows && !h.glow_body) {
-        return m.emit;
+        return rt_hit_emission(h, true);
     }
-    const float facing = rt_hit_facing(h);
-    const float3 v = facing > 0.0f ? rt_hit_sun(h, false, float2(0.0f, 0.0f)) : float3(0.0f, 0.0f, 0.0f);
+    const PbrSurface s = rt_hit_surface(h, true);
+    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const float3 sun_way = rt_sun_about(h.ns);
+    const float turned = dot(h.ns, sun_way);
+    const float3 v = rt_hit_facing(h) > 0.0f ? rt_hit_sun(h, false, float2(0.0f, 0.0f)) : none;
+    const float3 sun = rt_sun_light() * v * rt_hit_sun_soft(h, sun_way);
     const float3 d = rt_grid_light(h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, true, seed);  // shadowed: no lamp through the ground
-    const ShadeLobes lobes = shade_lobes(m, max(dot(h.ns, h.view), kShadeNvLeast));
-    albedo = lobes.diffuse;
-    const RtItemLight own = rt_item_light(g_at.x + h.item * kItemBytes);
-    // `o` by the draw's own ambient (rt_item_sky), as every other hit takes it (rt_hit_radiance_with); a lighting hit,
-    // no floor (rt_ambient_floor).
-    return lobes.diffuse * (rt_own_sun(own, rt_sun_facing(facing) * own.sun) * v + d + rt_item_sky(own, o, rt_sky_mean(), rt_hit_open(o))) + m.emit;
+    const float3 front = sun * max(turned, 0.0f) + d, behind = sun * max(-turned, 0.0f);
+    const float3 white = float3(1.0f, 1.0f, 1.0f);
+    albedo = pbr_gather(s, look, white, white, white, white, white, none) - s.emission;
+    return pbr_gather(s, look, pbr_flesh_light(front, s.scatter), pbr_flesh_light(behind, s.scatter), front, front, none, none);
 }
 
 [numthreads(8, 8, 1)]
@@ -119,7 +123,7 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
             break;
         }
         float3 a;
-        own[k] = sharc_vertex(h, float3(0.0f, 0.0f, 0.0f), seed, a);
+        own[k] = sharc_vertex(h, seed, a);
         albedo[k] = a;
         at[k] = h.at;
         normal[k] = h.ns;

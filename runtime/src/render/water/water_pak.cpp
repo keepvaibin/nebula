@@ -76,8 +76,9 @@ bool all_zero(const float* v, std::size_t n) noexcept {
 
 // fluid_pack.rs validate's body rules (the cross references to rails and fields checked by the caller).
 PakError check_body(const NfldBody& b, std::uint32_t index, std::size_t rail_count, std::size_t field_count) noexcept {
-    if (b.kind >= kKinds || b.fluid_class >= kClasses || (b.flags & ~kBodyFlags) != 0u || b.zero != 0u) {
-        return b.zero != 0u ? PakError::BadPadding : PakError::BadBody;
+    const bool padded = std::all_of(std::begin(b.zero), std::end(b.zero), [](std::uint8_t z) { return z == 0u; });
+    if (b.kind >= kKinds || b.fluid_class >= kClasses || (b.flags & ~kBodyFlags) != 0u || b.layer > kNfldLayerMost || !padded) {
+        return !padded ? PakError::BadPadding : PakError::BadBody;
     }
     const float* vectors[] = {b.origin, b.side, b.up, b.front, b.size, b.sigma_a, b.sigma_s, b.tiles, b.lip0, b.lip1, b.down};
     for (const float* v : vectors) {
@@ -259,7 +260,7 @@ WaterfallRibbonDesc WaterStageData::fall_desc(std::uint32_t index) const {
     const NfldBody& b = bodies_[index];
     f.lip = {Vec3{b.lip0[0], b.lip0[1], b.lip0[2]}, Vec3{b.lip1[0], b.lip1[1], b.lip1[2]}};
     f.down = {b.down[0], b.down[1], b.down[2]};
-    f.drop = b.drop;
+    f.drop = rt_fall_drop(*this, b);
     f.v0 = b.v0;
     f.scroll_dir = Vec2{b.scroll[0], b.scroll[1]};
     const float l = std::sqrt(b.scroll[0] * b.scroll[0] + b.scroll[1] * b.scroll[1]);
@@ -455,13 +456,93 @@ RtWaterMedium rt_water_medium(const WaterStageData& stage) noexcept {
     return m;
 }
 
-std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage) {
-    std::vector<std::array<float, 4>> texels;
-    for (const NfldBody& b : stage.bodies()) {
-        if ((b.flags & kNfldBodyFall) == 0u || texels.size() >= kRtFallsMost * kRtFallTexels) {
+bool nfld_body_placed(const NfldBody& body, std::span<const NfldZonePlaced> zones) noexcept {
+    if (zones.empty()) {
+        return true;
+    }
+    for (const NfldZonePlaced& z : zones) {
+        if (z.zone_hash == body.zone_hash && body.layer <= kNfldLayerMost && (z.layers >> body.layer & 1u) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+float rt_fall_drop(const WaterStageData& stage, const NfldBody& fall, std::span<const NfldZonePlaced> zones) noexcept {
+    const Vec3 down{fall.down[0], fall.down[1], fall.down[2]};
+    if (!(fall.drop > 0.0f) || dot(down, down) < 0.25f) {
+        return fall.drop;
+    }
+    const Vec3 up = down * (-1.0f / std::sqrt(dot(down, down)));
+    const Vec3 lip0{fall.lip0[0], fall.lip0[1], fall.lip0[2]}, lip1{fall.lip1[0], fall.lip1[1], fall.lip1[2]};
+    const float foot = dot((lip0 + lip1) * 0.5f, up) - fall.drop;
+    const Vec3 middle{fall.origin[0], fall.origin[1], fall.origin[2]};
+    // What is level: off `up` by under 8 degrees. A point's way from `at` across the level plane.
+    const auto level = [&](const float* axis) { return dot(Vec3{axis[0], axis[1], axis[2]}, up) > 0.99f; };
+    const auto flat = [&](const Vec3& v) { return v - up * dot(v, up); };
+    float rise = 0.0f;
+    const auto meets = [&](float surface) {
+        const float r = surface - foot;
+        if (r > rise && r <= kFallMeetsReach * fall.drop) {
+            rise = r;
+        }
+    };
+    for (const NfldBody& w : stage.bodies()) {
+        if (&w == &fall || !nfld_body_placed(w, zones)) {
             continue;
         }
-        texels.push_back({b.lip0[0], b.lip0[1], b.lip0[2], b.drop});
+        const Vec3 origin{w.origin[0], w.origin[1], w.origin[2]};
+        const Vec3 off = flat(middle - origin);
+        if ((w.flags & kNfldBodyFall) != 0u) {
+            // Another fall's lip: the pool it leaves, standing at the lip's level.
+            const Vec3 a{w.lip0[0], w.lip0[1], w.lip0[2]}, b{w.lip1[0], w.lip1[1], w.lip1[2]};
+            const Vec3 ab = flat(b - a), am = flat(middle - a);
+            const float t = dot(ab, ab) > 0.0f ? std::clamp(dot(am, ab) / dot(ab, ab), 0.0f, 1.0f) : 0.0f;
+            const Vec3 gap = am - ab * t;
+            if (dot(gap, gap) <= fall.width * fall.width) {
+                meets(dot((a + b) * 0.5f, up));
+            }
+            continue;
+        }
+        if (!level(w.up)) {
+            continue;
+        }
+        const Vec3 side{w.side[0], w.side[1], w.side[2]}, front{w.front[0], w.front[1], w.front[2]};
+        switch (static_cast<FluidBodyKind>(w.kind)) {
+        case FluidBodyKind::Pool:
+            if (std::fabs(dot(off, side)) <= w.size[0] && std::fabs(dot(off, front)) <= w.size[2]) {
+                meets(dot(origin, up));
+            }
+            break;
+        case FluidBodyKind::AreaBox:
+            if (std::fabs(dot(off, side)) <= w.size[0] && std::fabs(dot(off, front)) <= w.size[2]) {
+                meets(dot(origin, up) + w.size[1]);
+            }
+            break;
+        case FluidBodyKind::Bowl:
+            if (dot(off, off) <= w.size[0] * w.size[0]) {
+                meets(dot(origin, up));
+            }
+            break;
+        case FluidBodyKind::AreaCylinder:
+            if (dot(off, off) <= w.size[0] * w.size[0]) {
+                meets(dot(origin, up) + w.size[1]);
+            }
+            break;
+        default:
+            break;  // a river's box spans its whole course; a sphere, a road or a tunnel has no one level
+        }
+    }
+    return fall.drop - rise;
+}
+
+std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage, std::span<const NfldZonePlaced> zones) {
+    std::vector<std::array<float, 4>> texels;
+    for (const NfldBody& b : stage.bodies()) {
+        if ((b.flags & kNfldBodyFall) == 0u || !nfld_body_placed(b, zones) || texels.size() >= kRtFallsMost * kRtFallTexels) {
+            continue;
+        }
+        texels.push_back({b.lip0[0], b.lip0[1], b.lip0[2], rt_fall_drop(stage, b, zones)});
         texels.push_back({b.lip1[0], b.lip1[1], b.lip1[2], b.aeration_length});
         // The lip's plane: across its ends and down. The body's box in that plane's normal: its middle's way off the lip,
         // and its half depth.
@@ -475,6 +556,8 @@ std::vector<std::array<float, 4>> rt_fall_texels(const WaterStageData& stage) {
                   along(Vec3{b.up[0], b.up[1], b.up[2]}) * b.size[1] + along(Vec3{b.front[0], b.front[1], b.front[2]}) * b.size[2];
         }
         texels.push_back({b.down[0], b.down[1], b.down[2], bow});
+        const float thickness = rt_fall_thickness(b.v0, b.width);
+        texels.push_back({b.v0, rt_fall_breakup(b.v0, thickness), thickness, 0.0f});
     }
     return texels;
 }

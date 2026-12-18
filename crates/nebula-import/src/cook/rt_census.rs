@@ -404,6 +404,18 @@ pub const SPHERE_SHELLS: [(&str, &str); 3] =
 pub const TIER_A_POLISHED: f32 = 0.14;
 pub const TIER_A_WEATHERED: f32 = 0.22;
 pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
+/// Bare metals the owner gave a finish of their own (model, material, roughness): Battlerock's disks an industrial iron
+/// deck (12-17: darker metallic grey, its roughness and highlights), which polished mirrored its bright sky as cream.
+pub const OWNER_FINISHES: [(&str, &str, f32); 6] = [
+    ("hugebattleshipplanet", "partsY_v", 0.30),
+    // Battlerock's saucers: mirror-polished chrome (the owner's Wii reference, 12-18: the starfield, the nebula's streaks
+    // and Mario sharp in them; at 0.40 the nebula smeared into cream over their tops).
+    ("ufonormalb", "MetalMat", 0.08),
+    ("ufonormalb", "MetalMat(2)", 0.08),
+    ("ufonormalb", "MetalMat(3)", 0.08),
+    ("ufonormald", "MetalMat", 0.08),
+    ("ufostronga", "MetalMat", 0.08),
+];
 pub const TIER_A_WEATHERED_RANGE: (f32, f32) = (0.20, 0.24);
 /// A metal the game paints as a mirror (a painted reflection of this share or more of its look, census column 10) is
 /// polished whatever its name.
@@ -741,12 +753,15 @@ pub fn painted_not_bare(paint: [f32; 3]) -> bool {
 }
 
 /// Whether a metal stands whatever its paint: of a kind its review row names (METAL_KINDS: 1 to 7; the caller passes
-/// the review's kind, never the cook's guess), one of the owner's Tier A, or the purple coin (PURPLE_COINS: the owner's
+/// the review's kind, never the cook's guess), one of the owner's Tier A, a live program's (LIVE_PROGRAMS: what it wears is
+/// one moment of a colour the game sets live, so the star plates read as metal in two domes and as paint in four, by the hue
+/// of each dome's star), or the purple coin (PURPLE_COINS: the owner's
 /// anodized violet, PURPLE_METAL, RTAAA-040; m17 found the law, run before metal_finish, had made it a gloss of metal 0).
 pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool {
     (1..=7).contains(&metal_kind)
         || TIER_A.iter().any(|(m, n, ..)| m.eq_ignore_ascii_case(model) && *n == material)
         || PURPLE_COINS.iter().any(|(m, n)| m.eq_ignore_ascii_case(model) && *n == material)
+        || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
 pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [

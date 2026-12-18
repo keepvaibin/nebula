@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// How sharp the image in a pixel's faces is, for the reflections' filters: the sharper of its own lobe and its coat's. A coat's
+// sharp image stands over a rough body's blurred one in the same signal, and filtered as the body's it was smeared.
+// Included after rt_bindings.hlsli and rt_frame.hlsli, by passes that do not take rt_common.hlsli.
+#ifndef NEBULA_RT_LOBE_HLSLI
+#define NEBULA_RT_LOBE_HLSLI
+
+ByteAddressBuffer g_items : register(t1);    // the item table and the surface records after it (rt_common.hlsli's)
+Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1, and its triangle
+
+// `own` S.material's roughness there.
+float rt_lobe_rough(int2 pixel, float own) {
+    const uint item = g_item_map.Load(int3(pixel, 0)).x;
+    const uint named = item != 0u ? g_items.Load(g_at.x + (item - 1u) * kItemBytes + 72u) : 0u;
+    if ((named & 0x80000000u) == 0u) {
+        return own;  // no record: no coat
+    }
+    const uint coat = g_items.Load((named & 0x7FFFFFFFu) * 64u + 16u);  // surface_record.hlsli: b.x
+    return (coat >> 16u & 255u) != 0u ? min(own, float(coat >> 24u) / 255.0f) : own;
+}
+
+#endif  // NEBULA_RT_LOBE_HLSLI

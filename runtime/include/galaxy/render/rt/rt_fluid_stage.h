@@ -10,9 +10,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "galaxy/render/water/water_gpu_pass.h"
 
 namespace galaxy::render::rt {
 
@@ -35,12 +38,17 @@ void note_rt_fluid_stage(const char* name) noexcept;
 // thread: the preload worker's own read (below), and tests.
 [[nodiscard]] std::vector<std::byte> rt_fluid_pak(std::string_view stage);
 
+// A stage's water, ready for the GPU: its pak read, checked and its waves made (WaterGpuStage::load), all on the worker.
+struct RtFluidStage {
+    std::shared_ptr<const water::WaterGpuStage> water;  // null: the stage has none, or its pak was refused
+    water::PakError error = water::PakError::None;      // why it was
+};
 // The preload (W4): each stage change told (note_rt_fluid_stage) wakes one worker thread of the tracer's, which reads the
-// new stage's pak through the host's reader while the render thread draws on; the render thread never reads a pak.
-// rt_fluid_pak_ready never waits: true, with the pak's bytes copied into `out` (empty: no water; a tracer made again in
-// mid-stage asks again), once the worker has read the stage of change number `change` (rt_fluid_stage's count); false while
-// that read is still under way, or when a later change has superseded it (the render thread then asks for the later one).
-[[nodiscard]] bool rt_fluid_pak_ready(std::uint64_t change, std::vector<std::byte>& out);
+// new stage's pak through the host's reader and makes it ready while the render thread draws on; the render thread never reads
+// a pak nor makes a spectrum. rt_fluid_ready never waits: true, with the stage's water in `out` (a tracer made again in
+// mid-stage asks again and shares it), once the worker has the stage of change number `change` (rt_fluid_stage's count); false
+// while it is still under way, or when a later change has superseded it (the render thread then asks for the later one).
+[[nodiscard]] bool rt_fluid_ready(std::uint64_t change, RtFluidStage& out);
 // Waits until the worker has read the latest change (tests: a frame then finds the pak ready).
 void rt_fluid_preload_settle();
 // Paks the worker has read so far (tests).

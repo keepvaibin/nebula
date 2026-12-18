@@ -29,6 +29,8 @@ namespace {
 
 using namespace galaxy::render::rt;
 using galaxy::render::Affine34;
+using galaxy::render::affine_inverse;
+using galaxy::render::affine_multiply;
 using galaxy::render::detail_fade;
 using galaxy::render::detail_share;
 using galaxy::render::eased_detail_share;
@@ -670,6 +672,51 @@ bool the_pose_palette_places_vertices_as_the_joints_do() {
     return ok;
 }
 
+// RB-15: a standing actor seen by a moving camera keeps its pose identity. The game gives its joints in eye space; the
+// tracer's palette is world_from_eye * eye_from_joint * joint_from_bind, rounded otherwise each frame: 240 frames of a
+// camera circling at 900 units a second about an actor 40000 units out hold the first identity (no pose after frame 1),
+// where the palette's bits changed. A joint moved by 0.1 unit, or turned by a thousandth of a radian, is posed again.
+bool a_standing_actor_holds_its_pose_while_the_camera_moves() {
+    const Affine34 world_from_joint = {0.8f, -0.6f, 0.0f, 40000.25f, 0.6f, 0.8f, 0.0f, 900.5f, 0.0f, 0.0f, 1.0f, -39999.75f};
+    const Affine34 joint_from_bind = {1.0f, 0.0f, 0.0f, -3.0f, 0.0f, 1.0f, 0.0f, -80.0f, 0.0f, 0.0f, 1.0f, 2.0f};
+    const std::vector<float> inverse(joint_from_bind.begin(), joint_from_bind.end());
+    const auto palette_for = [&](float frame, const Affine34& joint_world) {
+        // The camera 600 units off, circling: its world_from_eye, and the game's eye_from_joint through its inverse.
+        const float a = frame * 1.5f / 600.0f, c = std::cos(a), s = std::sin(a);
+        const Affine34 world_from_eye = {c, 0.0f, s, 40000.0f + 600.0f * s, 0.0f, 1.0f, 0.0f, 1000.0f, -s, 0.0f, c, -40000.0f + 600.0f * c};
+        Affine34 eye_from_world{};
+        (void)affine_inverse(world_from_eye, eye_from_world);
+        const Affine34 eye_from_joint = affine_multiply(eye_from_world, joint_world);
+        std::vector<float> out;
+        (void)pose_palette(std::span<const float>(eye_from_joint.data(), 12u), inverse, world_from_eye, out);
+        return out;
+    };
+    PoseHold hold;
+    const std::vector<float> first = palette_for(0.0f, world_from_joint);
+    const std::uint64_t id = hold.identity(9u, first, 1u);
+    bool held = true, bits_changed = false;
+    for (std::uint64_t f = 1u; f < 240u; ++f) {
+        const std::vector<float> p = palette_for(static_cast<float>(f), world_from_joint);
+        bits_changed |= pose_hash(p) != pose_hash(first);
+        held &= hold.identity(9u, p, f + 1u) == id;
+    }
+    bool ok = expect(bits_changed, "a moving camera changes the palette's bits (the rounding the hold is for)");
+    ok &= expect(held, "a standing actor keeps its pose identity through 240 frames of a moving camera");
+    Affine34 moved = world_from_joint;
+    moved[3] += 0.1f;
+    ok &= expect(hold.identity(9u, palette_for(240.0f, moved), 241u) != id, "planted: a joint moved by 0.1 unit is posed again");
+    Affine34 turned = world_from_joint;
+    turned[1] -= 0.001f;
+    turned[4] += 0.001f;
+    PoseHold fresh;
+    const std::uint64_t before = fresh.identity(3u, first, 1u);
+    ok &= expect(fresh.identity(3u, palette_for(0.0f, turned), 2u) != before,
+                 "planted: a joint turned by a thousandth of a radian is posed again");
+    hold.forget_unseen(500u, 120u);
+    ok &= expect(hold.size() == 0u, "draws unseen for 120 frames are forgotten");
+    return ok;
+}
+
 // 11.7: a draw whose palette (and the transform into the tracer's world, inside it) hashes as last posed is held: no
 // dispatch, no refit, its vertices where they were, no motion; a changed one is posed into its other slot, the last
 // slot its previous position. Its slots go once no frame names it.
@@ -697,6 +744,22 @@ bool the_pose_schedule_skips_unchanged_palettes() {
     ok &= expect(schedule.name(6u, 100u, still, 4u, step) && step.pose && step.write_at >= first + PoseSchedule::slot_bytes(100u),
                  "another draw takes slots of its own");
     ok &= expect(schedule.name(6u, 50u, still, 5u, step) && step.pose && step.first, "a draw of another vertex count is placed anew");
+    // A pose named and then not recorded (the upload memory full, the dispatch refused): the draw is as before it, so the
+    // next frame's same palette is posed, over the last vertices that were written.
+    {
+        PoseSchedule refused(1u << 20u);
+        ok &= expect(refused.name(7u, 100u, still, 1u, step) && step.pose, "a draw is posed");
+        refused.not_posed(7u);
+        ok &= expect(refused.posed() == 0u && refused.name(7u, 100u, still, 2u, step) && step.pose && step.first,
+                     "its first pose not recorded: the same palette is posed the next frame, with no earlier pose");
+        const std::uint64_t good = step.write_at;
+        ok &= expect(refused.name(7u, 100u, moved, 3u, step) && step.pose && step.prev_at == good, "a later pose");
+        refused.not_posed(7u);
+        ok &= expect(refused.name(7u, 100u, moved, 4u, step) && step.pose && !step.first && step.prev_at == good && step.write_at != good,
+                     "not recorded: posed the next frame, its previous position the last pose written");
+        refused.not_posed(7u);
+        ok &= expect(refused.name(7u, 100u, still, 5u, step) && !step.pose && step.write_at == good, "back to the last pose written: held there");
+    }
     for (std::uint64_t frame = 5u; frame < 5u + Geometry::kFramesToForget + kFramesToRelease + 2u; ++frame) {
         schedule.name(6u, 50u, still, frame, step);
         schedule.end_frame(frame);
@@ -1445,6 +1508,7 @@ int main() {
     ok &= no_detail_level_drops_curved_geometry();
     ok &= the_pose_palette_places_vertices_as_the_joints_do();
     ok &= the_pose_schedule_skips_unchanged_palettes();
+    ok &= a_standing_actor_holds_its_pose_while_the_camera_moves();
     ok &= particle_quads_hold_every_particle();
     ok &= moving_rebuilds_are_staggered_and_capped();
     ok &= a_held_moving_mesh_stays_without_refits();

@@ -15,8 +15,32 @@
 
 #include "galaxy/render/pbr/pbr_pak.h"
 #include "render/core/rt_record.h"
+#include "render/core/rt_stages.h"
 
 namespace galaxy::render::core {
+
+// What a stage's record says of its light, the same for as long as the stage is played.
+struct RtStageRecord {
+    // Its key light in the stage's world (StageLight::key): its sun, else its brightest wide body (Battlerock's planet,
+    // Melty Molten's sun of lava); one with no body (pbr::kNoSun) is a room, lit through its portals alone.
+    pbr::StageLight::Sun key;
+    pbr::float3 sky;                                // its sky's mean light with its bodies left out, 1 = 100 cd/m2
+    float white_low = 0.0f, white_high = 0.0f;      // the least and the most luminance the eye settles to as white, cd/m2
+};
+
+// A stage's light as every pass takes it: the sun's on a white face square to it, the lighting sky's mean.
+struct RtStageLight {
+    float sun[3], sky[3];
+};
+// The stage's light, the eye settled to it: a white face square to the sun under the open sky shows white, the sun giving
+// the light's hue and the sky kRtSkyShare of it (as the game's own ambient stands to its key on most stages, and as a clear
+// day's sky does to its sun), each by the stage's gains (rt_stages.tsv); darker than white only where the stage is darker than
+// the eye settles to. The sky's hue is its record's, held by rt_sky_hue, less of it the less light the sky gives: a starfield
+// colours no shade. No `record` (a mod's stage): an even white sun and the hue of its dome as measured (`dome`; null: none yet).
+[[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept;
+inline constexpr float kRtSkyShare = 0.127f;
+// A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).
+inline constexpr float kRtRoomShare = 0.214f;
 
 class RtSurfaces {
 public:
@@ -28,15 +52,13 @@ public:
     // A material's record and its maps by the material's own map numbers; `images`: what each of those shows
     // (NebulaTexture.image_id, 0 none). No record: the pak has none for it, or its colour's map is not one of them.
     [[nodiscard]] RtRecordUse use_of(std::uint64_t model, std::uint32_t material, std::span<const std::uint64_t> images) const noexcept;
-    // The stage's key light by rt_stage_hash, in the stage's world (StageLight::key): its sun, else its brightest wide
-    // body (Battlerock's planet, Melty Molten's sun of lava); one with no body (pbr::kNoSun) is a room, lit through its
-    // portals alone. Nothing: the pak does not know the stage.
-    [[nodiscard]] std::optional<pbr::StageLight::Sun> key(std::uint32_t stage) const noexcept;
+    // The stage's record by rt_stage_hash. Nothing: the pak does not know the stage.
+    [[nodiscard]] std::optional<RtStageRecord> stage(std::uint32_t stage) const noexcept;
 
 private:
     std::vector<pbr::SurfaceRecord> bytes_;  // the section, on sixteen bytes
     std::optional<pbr::PbrPak> pak_;
-    std::unordered_map<std::uint32_t, pbr::StageLight::Sun> keys_;
+    std::unordered_map<std::uint32_t, RtStageRecord> stages_;
 };
 
 // The pak's (rt/rt_stage.h set_rt_surfaces): written once before the renderer starts, read only after.
@@ -46,6 +68,13 @@ private:
 // values and for the draw's, in the art's encoding. A channel is times what it became, and where the file's is too dark
 // to say how many times, it is what was added. The same colours: the same record, bit for bit.
 [[nodiscard]] pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const float cooked[3], const float live[3]) noexcept;
+
+// Item word 11 (RtLook::look) of a draw that has a record: its class and flags the look's own, its roughness and metal the
+// record's. The primary surface and every whole hit shade from the record; the reference's mirror lobe, the walks that read
+// a hit by its words alone and the raster's passes read this word. Left to the look's own numbers the picture and the path
+// traced truth it is judged by were two materials (the Observatory's silver ring: a mirror and matt paint). A clear class
+// keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
+std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
 
 // The records of a frame, each once.
 class RtRecordList {

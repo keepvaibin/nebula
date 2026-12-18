@@ -379,10 +379,6 @@ float4 sea_colour(float3 pattern, float3 ring, float3 screen, float3 tint, float
     return float4(pattern + ring + screen * tint + painted, alpha);
 }
 
-#ifndef ENV_FETCH
-#define ENV_FETCH(t) (t)
-#endif
-
 #if NATIVE_MOTION
 // The move since the previous frame in pixels (mv_cur.z and mv_prev.z: the half viewport).
 #if NATIVE_VIS

@@ -546,11 +546,10 @@ bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std
     if (frame_generation) {
         g_generation.attach(adapter);
     }
-    // A device made for Frame Generation or Reflex: every present passes through Streamline from here on (manual
-    // hooking), as its surface does (vk_context.cpp). Without either the swap chain is the game's own: DLSS and Ray
-    // Reconstruction read only the frame's tags.
-    const auto proxy = latency ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"))
-                               : nullptr;
+    // Every present passes through Streamline from here on (manual hooking), as its surface does (vk_context.cpp):
+    // the common plugin's presentCommon runs in its vkQueuePresentKHR each frame, which DLSS and Ray Reconstruction
+    // alone need as well (A-003: without it Streamline's per-frame bookkeeping and collection never ran).
+    const auto proxy = reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"));
     g_presents_hooked = proxy != nullptr;
     if (proxy != nullptr) {
         const auto hook = [&](auto& function, const char* name) {
@@ -620,10 +619,10 @@ sl::Resource resource(const TemporalImage& image, VkImageLayout layout) {
 }
 
 // One of the tracer's images (Backend::image_to_sample: a vk::Texture in the shader-read layout) as Streamline takes it.
-sl::Resource traced(void* texture) {
+sl::Resource traced(void* texture, VkImageLayout layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
     const auto& t = *static_cast<const vk::Texture*>(texture);
     return resource(TemporalImage{t.image, t.view, VK_IMAGE_ASPECT_COLOR_BIT, t.format, t.width, t.height, t.usage},
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    layout);
 }
 
 class DlssUpscaler final : public TemporalUpscaler, public rt::Denoiser {
@@ -667,7 +666,7 @@ public:
         streamline_common::fill_constants(constants, in);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
-        if (rr_ && guides_.valid) {
+        if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
             return evaluate_rr(in, *token, constants);
         }
         if (g_api.set_constants(constants, *token, viewport_) != sl::Result::eOk) {
@@ -738,13 +737,17 @@ private:
     // (rt_rr_guides.hlsl), denoised and upscaled in one.
     bool evaluate_rr(const TemporalUpscaleInputs& in, sl::FrameToken& token, sl::Constants& constants) {
         const rt::DenoiseGuides guides = guides_;
-        guides_.valid = false;  // each frame's own
         if (!streamline::dlss_rr_supported()) {
             return failed("ray reconstruction not supported");
         }
         streamline_common::rr_projection(constants, in);
         if (g_api.set_constants(constants, token, viewport_) != sl::Result::eOk) {
             return failed("ray reconstruction constants");
+        }
+        // Frame generation reads the camera from its own viewport (0), with Ray Reconstruction as with DLSS alone: the
+        // same constants under the same token (A-019: by the early return to this path it never had them).
+        if (streamline::frame_generation_supported()) {
+            (void)g_api.set_constants(constants, token, sl::ViewportHandle{0u});
         }
         if (rr_options_.outputWidth != in.output_width || rr_options_.outputHeight != in.output_height ||
             std::memcmp(rr_view_, guides.world_to_view, sizeof(rr_view_)) != 0) {
@@ -765,10 +768,11 @@ private:
             }
         }
         temporal_barriers(in, false);
-        sl::Resource color = resource(in.color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // The scene as light and the image its answer goes to (rt_light_boundary.hlsl), not the scene's own targets.
+        sl::Resource color = traced(guides.light);
         sl::Resource depth = resource(in.depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         sl::Resource motion = resource(in.motion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        sl::Resource output = resource(in.output, VK_IMAGE_LAYOUT_GENERAL);
+        sl::Resource output = traced(guides.light_out, VK_IMAGE_LAYOUT_GENERAL);
         sl::Resource diffuse = traced(guides.diffuse_albedo);
         sl::Resource specular = traced(guides.specular_albedo);
         sl::Resource normal = traced(guides.normal_roughness);
@@ -797,7 +801,18 @@ private:
             sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate,
                             &render),
             sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
-        bool recorded = g_api.set_tag_for_frame(token, viewport_, tags, biased ? 11u : 10u, in.commands) == sl::Result::eOk;
+        const std::uint32_t tag_count = biased ? 11u : 10u;
+        if (!formats_told_) {
+            // Streamline refuses an image with no format (isFormatSupported, each evaluation): named once, by buffer type.
+            formats_told_ = true;
+            for (std::uint32_t i = 0u; i < tag_count; ++i) {
+                if (tags[i].resource != nullptr && tags[i].resource->nativeFormat == static_cast<std::uint32_t>(VK_FORMAT_UNDEFINED)) {
+                    std::cerr << "[dlss] ray reconstruction (Vulkan): buffer type " << static_cast<unsigned>(tags[i].type)
+                              << " has no format\n";
+                }
+            }
+        }
+        bool recorded = g_api.set_tag_for_frame(token, viewport_, tags, tag_count, in.commands) == sl::Result::eOk;
         if (!recorded) {
             failed("ray reconstruction tags");
         } else {
@@ -837,6 +852,7 @@ private:
     sl::DLSSDOptions rr_options_{};
     float rr_view_[12] = {};
     bool rr_reported_ = false;
+    bool formats_told_ = false;
     bool evaluated_ = false;
     std::uint32_t evaluated_index_ = 0u;
 };

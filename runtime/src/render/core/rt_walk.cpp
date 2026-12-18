@@ -42,8 +42,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Sun Blur", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Sun", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Near Raw", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Near Average", ImageFormat::Rg16f, RtSize::Full, true},
-    {"near-average-before", ImageFormat::Rg16f, RtSize::Full, false},
+    {"Nebula RT Near Average", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"near-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Near Light", ImageFormat::Rgba16f, RtSize::Full, true},
     {"near-light-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Raw", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -80,8 +80,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Reflect Average", ImageFormat::Rgba16f, RtSize::Full, true},
     {"reflect-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Moved", ImageFormat::R8, RtSize::Full, false},
-    {"Nebula RT Reflect Frames", ImageFormat::R16f, RtSize::Full, true},
-    {"reflect-frames-before", ImageFormat::R16f, RtSize::Full, false},
+    {"Nebula RT Reflect Frames", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"reflect-frames-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Blur", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Mirror", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -116,7 +116,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Material", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Base", ImageFormat::Rgba8, RtSize::Full, false},
     {"Nebula RT Clear Layer Item", ImageFormat::Rg16f, RtSize::Full, false},
-    {"Nebula RT Clear Framed", ImageFormat::Rgba8, RtSize::Full, false},
+    {"Nebula RT Clear Shape", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -322,6 +322,86 @@ bool RtWalk::reactive(const RtReactiveInput& in) {
                      static_cast<unsigned long long>(in.frame_index), (reactive_bits_ & 4u) != 0u ? 1u : 0u, reactive_bits_ & 1u,
                      (reactive_bits_ & 2u) != 0u ? 1u : 0u);
     }
+    return done;
+}
+
+bool RtWalk::light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index) {
+    if (image.image != rt::kNoImage && image.width == width && image.height == height) {
+        return true;
+    }
+    if (image.image != rt::kNoImage) {
+        retired_.emplace_back(frame_index, image.image);
+    }
+    image = {backend_.make_image(rt::ImageFormat::Rgba16f, width, height, name), width, height};
+    return image.image != rt::kNoImage;
+}
+
+void RtWalk::free_light_images(std::uint64_t frame_index) noexcept {
+    for (LightImage& image : light_images_) {
+        if (image.image != rt::kNoImage) {
+            retired_.emplace_back(frame_index, image.image);
+        }
+        image = {};
+    }
+}
+
+bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& images, unsigned width, unsigned height) {
+    const RtUpload pass = in.allocate(256u, 256u);
+    if (pass.cpu == nullptr) {
+        return false;
+    }
+    RtPassConstants pc{};
+    pc.pass[0] = back ? 1u : 0u;
+    pc.pass[1] = in.scene.wide ? 1u : 0u;
+    pc.pass[2] = width;
+    pc.pass[3] = height;
+    std::memcpy(pass.cpu, &pc, sizeof(pc));
+    rt::PassBinds binds = images;
+    binds.pass_constants = {pass.gpu, 256u};
+    return backend_.dispatch(RtShader::LightBoundary, binds, ceil_div(width, 8u), ceil_div(height, 8u));
+}
+
+bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides) {
+    guides.light = guides.light_out = nullptr;
+    const rt::ScenePicture& scene = in.scene;
+    if (!rt::rt_active() || !backend_.started() || in.commands == nullptr || scene.picture.texture == nullptr || !in.allocate ||
+        scene.width == 0u || scene.height == 0u || scene.width > scene.image_width || scene.height > scene.image_height ||
+        scene.output_width == 0u || scene.output_height == 0u) {
+        return false;
+    }
+    if (!light_image(light_images_[0], scene.image_width, scene.image_height, "rt light to denoise", in.frame_index) ||
+        !light_image(light_images_[1], scene.output_width, scene.output_height, "rt light denoised", in.frame_index)) {
+        return false;
+    }
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    rt::PassBinds binds{};
+    binds.textures[0] = scene.picture;
+    binds.writes[0] = light_images_[0].image;
+    const bool done = light_pass(in, false, binds, scene.width, scene.height);
+    if (done) {
+        guides.light = backend_.image_to_sample(light_images_[0].image);
+        guides.light_out = backend_.image_to_write(light_images_[1].image);
+    }
+    backend_.end();
+    if (guides.light == nullptr || guides.light_out == nullptr) {
+        guides.light = guides.light_out = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool RtWalk::light_to_scene(const RtLightInput& in) {
+    const rt::ScenePicture& scene = in.scene;
+    if (!backend_.started() || in.commands == nullptr || scene.picture.texture == nullptr || !in.allocate ||
+        light_images_[1].image == rt::kNoImage || scene.width > light_images_[1].width || scene.height > light_images_[1].height) {
+        return false;
+    }
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    rt::PassBinds binds{};
+    binds.textures[0] = backend_.image_to_read(light_images_[1].image);
+    binds.write_texture = scene.picture;
+    const bool done = binds.textures[0].texture != nullptr && light_pass(in, true, binds, scene.width, scene.height);
+    backend_.end();
     return done;
 }
 
@@ -638,6 +718,7 @@ void RtWalk::stop() noexcept {
     water_programs_ = false;
     water_changes_ = 0u;
     pose_schedule_.reset(0u);
+    pose_hold_.clear();
     posed_buffer_ = rt::kNoBuffer;
     pose_streams_.clear();
     particle_indices_ = rt::kNoBuffer;
@@ -658,6 +739,7 @@ void RtWalk::stop() noexcept {
     alias_lives_.clear();
     alias_plan_ = {};
     images_width_ = images_height_ = 0u;
+    light_images_[0] = light_images_[1] = {};
     sharc_hash_ = sharc_data_ = rt::kNoBuffer;
     instance_buffer_ = rt::kNoBuffer;
     instance_capacity_ = 0u;
@@ -750,6 +832,8 @@ void RtWalk::retire_heap(std::uint64_t frame_index) noexcept {
 }
 
 void RtWalk::free_images(std::uint64_t frame_index) noexcept {
+    g_rt_scaled_bytes.store(0u, std::memory_order_relaxed);
+    g_rt_scaled_pixels.store(0u, std::memory_order_relaxed);
     retire_heap(frame_index);
     for (auto& set : images_) {
         for (std::uint32_t& image : set) {
@@ -844,7 +928,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                     aliased_[placed.image] = true;
                 }
                 for (const rt::AliasBarrier& barrier : alias_plan_.barriers) {
-                    alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.before), static_cast<RtRes>(barrier.after)});
+                    alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.image)});
                 }
                 // What the frame's transient images take shared, and what they took committed one by one.
                 ::galaxy::bench::note_transient_heap(alias_plan_.heap_bytes, alias_plan_.committed_bytes);
@@ -903,6 +987,31 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     }
     if (made) {
         history_ = false;
+    }
+    if (made || width != images_width_ || height != images_height_) {
+        // The scene-sized images' bytes for the renderers' memory fit (rt_shaders.h g_rt_scaled_bytes): each made one by
+        // one at its footprint (twice with its history), and the shared heap by the scene-sized share of what it holds.
+        std::uint64_t own = 0u, shared_scaled = 0u, shared_all = 0u;
+        for (std::size_t r = 1; r < kRtResCount; ++r) {
+            const RtResInfo& info = kInfo[r];
+            if (images_[0][r] == rt::kNoImage) {
+                continue;
+            }
+            unsigned w = 0u, h = 0u, d = 1u;
+            extent(info, w, h, d);
+            const std::uint64_t bytes = backend_.image_footprint(info.format, w, h, d).bytes;
+            const bool scaled = info.size != RtSize::Noise && info.size != RtSize::Froxel;
+            if (aliased_[r]) {
+                shared_all += bytes;
+                shared_scaled += scaled ? bytes : 0u;
+            } else if (scaled) {
+                own += bytes * (info.history ? 2u : 1u);
+            }
+        }
+        const double heap = alias_heap_ != rt::kNoHeap ? static_cast<double>(alias_plan_.heap_bytes) : 0.0;
+        const double heap_scaled = shared_all != 0u ? heap * static_cast<double>(shared_scaled) / static_cast<double>(shared_all) : 0.0;
+        g_rt_scaled_bytes.store(own + static_cast<std::uint64_t>(heap_scaled), std::memory_order_relaxed);
+        g_rt_scaled_pixels.store(std::uint64_t{width} * height, std::memory_order_relaxed);
     }
     images_width_ = width;
     images_height_ = height;
@@ -1042,7 +1151,7 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     if (!rt::pose_palette(joints, *streams->streams.tables.inverse_binds, to_tracer, pose_tracer_scratch_)) {
         return false;
     }
-    const std::uint64_t hash = rt::pose_hash(pose_tracer_scratch_);
+    const std::uint64_t hash = pose_hold_.identity(skin.key, pose_tracer_scratch_, in.frame_index);
     rt::PoseStep step;
     if (!pose_schedule_.name(skin.key, skin.vertex_count, hash, in.frame_index, step)) {
         // No room left in a buffer of this size (its slots scattered): a larger one, every draw placed anew in it.
@@ -1072,12 +1181,16 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
         ++report.pose_skipped;
         return true;
     }
+    const auto lost = [&]() {
+        pose_schedule_.not_posed(skin.key);
+        return false;
+    };
     const std::size_t palette_bytes = pose_tracer_scratch_.size() * sizeof(float);
     const std::size_t binds_bytes = streams->binds.size() * sizeof(float);
     const RtUpload tables = in.allocate(palette_bytes + binds_bytes, 256u);
     const RtUpload constants = in.allocate(256u, 256u);
     if (tables.cpu == nullptr || constants.cpu == nullptr) {
-        return false;  // the upload memory is full: by its draw matrices this frame
+        return lost();  // the upload memory is full: by its draw matrices this frame
     }
     std::memcpy(tables.cpu, pose_tracer_scratch_.data(), palette_bytes);
     std::memcpy(static_cast<std::uint8_t*>(tables.cpu) + palette_bytes, streams->binds.data(), binds_bytes);
@@ -1093,6 +1206,7 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     binds.buffers[3] = backend_.view_of(tables.gpu, palette_bytes + binds_bytes, tables_at);
     binds.sharc_hash_read = streams->buffer;  // t30: the pass's tracer buffer read whole (rt_pose.hlsl g_streams)
     binds.write_buffer = posed_buffer_;
+    binds.write_apart = true;
     rt::PoseConstants pc{};
     pc.at[0] = positions_at;
     pc.at[1] = matrices_at;
@@ -1108,12 +1222,12 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     pc.tables_at[2] = streams->tangents_at;
     pc.tables_at[3] = streams->normals_at;
     if (skin.attributes == 0u && !bent) {
-        return false;  // no normal to pose: by its draw matrices
+        return lost();  // no normal to pose: by its draw matrices
     }
     std::memcpy(constants.cpu, &pc, sizeof(pc));
     binds.constants = {constants.gpu, 256u};
     if (!backend_.dispatch(RtShader::Pose, binds, ceil_div(skin.vertex_count, 64u), 1u)) {
-        return false;
+        return lost();
     }
     geometry_.move(skin.key, input);
     posed_[index] = 1u;
@@ -1192,6 +1306,7 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
         backend_.buffer_for(posed_buffer_, true);
     }
     pose_schedule_.end_frame(in.frame_index);
+    pose_hold_.forget_unseen(in.frame_index, 120u);
     pose_particles(in, report);
     const rt::BufferView rows = in.mesh[rt::kPassMeshArenas];
     std::uint64_t bytes = 0u;
@@ -1223,6 +1338,7 @@ bool RtWalk::pose_skins(const RtFrameInput& in, RtFrameReport& report) {
                                                    : backend_.view_of(skin.positions, std::uint64_t{skin.vertex_count} * 4u, matrices_at);
             binds.buffers[2] = rows;
             binds.write_buffer = skin_buffer_;
+            binds.write_apart = true;
             SkinConstants sc{};
             sc.at[0] = positions_at;
             sc.at[1] = matrices_at;
@@ -1288,11 +1404,10 @@ void RtWalk::refit_water(RtFrameReport& report) {
         WaterRing ring;
         ring.key = kRtWaterRingKey | std::uint64_t{t.body} << 8u | t.ring;
         ring.body = t.body;
-        // A code-drawn sea's kind is its own draw's (OceanBowl, OceanRing, OceanSphere, WaterRoad); any other body's water
-        // is a model's water material.
-        const bool site_kind = *kind == water::FluidBodyKind::Bowl || *kind == water::FluidBodyKind::Ring ||
-                               *kind == water::FluidBodyKind::Sphere || *kind == water::FluidBodyKind::Road;
-        ring.water_body = site_kind ? static_cast<std::uint8_t>(1u + static_cast<unsigned>(*kind)) : kRtWaterBodyModel;
+        if (t.body + 1u >= kRtWaterOwners) {
+            continue;
+        }
+        ring.owner = static_cast<std::uint8_t>(t.body + 1u);
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
@@ -1311,23 +1426,35 @@ void RtWalk::refit_water(RtFrameReport& report) {
 
 RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     WaterItems items;
+    items.instances.assign(in.instances.size(), 0u);
+    items.skins.assign(in.skins.size(), 0u);
     for (const WaterRing& ring : water_rings_) {
-        items.wanted[ring.water_body] = true;
+        items.wanted[ring.owner] = true;
     }
     if (water_rings_.empty()) {
         return items;
     }
-    const auto see = [&](std::uint8_t water_body, std::uint32_t id) {
-        if (water_body != kRtWaterBodyNone && items.wanted[water_body] && !items.found[water_body]) {
-            items.found[water_body] = true;
-            items.id[water_body] = id;
+    const auto owner_of = [&](std::uint8_t water_body, const std::array<float, 4>& at) -> std::uint8_t {
+        if (water_body == kRtWaterBodyNone) {
+            return 0u;
         }
+        const auto kind = water_body == kRtWaterBodyModel ? std::nullopt : std::optional(static_cast<water::FluidBodyKind>(water_body - 1u));
+        const std::uint32_t body = water_scene_.owner(kind, {at[0], at[1], at[2]}, at[3]);
+        return body + 1u < kRtWaterOwners && body != water::ComputeDispatch::kNoBody ? static_cast<std::uint8_t>(body + 1u) : std::uint8_t{0u};
     };
-    for (const RtInstanceIn& instance : in.instances) {
-        see(instance.water_body, instance.id);
+    const auto see = [&](std::uint8_t owner, std::uint32_t id) {
+        if (owner != 0u && items.wanted[owner] && !items.found[owner]) {
+            items.found[owner] = true;
+            items.id[owner] = id;
+        }
+        return owner;
+    };
+    // The code-drawn seas first: their draw's record is the body's, a flat sheet's only where no other is drawn.
+    for (std::size_t i = 0; i < in.skins.size(); ++i) {
+        items.skins[i] = see(owner_of(in.skins[i].water_body, in.skins[i].water_at), in.skins[i].id);
     }
-    for (const RtSkinIn& skin : in.skins) {
-        see(skin.water_body, skin.id);
+    for (std::size_t i = 0; i < in.instances.size(); ++i) {
+        items.instances[i] = see(owner_of(in.instances[i].water_body, in.instances[i].water_at), in.instances[i].id);
     }
     // A body's draws are left to no ray only where its rings take their place.
     for (std::size_t v = 1; v < items.hidden.size(); ++v) {
@@ -1344,9 +1471,10 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
     water_table_.clear();
     const auto first = static_cast<std::uint32_t>(scene_.placed().size());  // the rings follow one another from here
     std::vector<std::uint32_t> bodies;                                      // each placed ring's body
+    item_rings_.fill(0u);
     for (const WaterRing& ring : water_rings_) {
         const std::uint64_t name = geometry_.name(ring.key);
-        if (!items.found[ring.water_body]) {
+        if (!items.found[ring.owner]) {
             continue;  // no draw of its body this frame: nothing to shade it as (and nothing drawn of it to trace)
         }
         if (name == 0u) {
@@ -1354,40 +1482,63 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
             continue;
         }
         const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};
-        scene_.place_in_view_at(place, items.id[ring.water_body], rt::kMaskBlended, name, rt::Faces::Both);
+        scene_.place_in_view_at(place, items.id[ring.owner], rt::kMaskBlended, name, rt::Faces::Both);
         bodies.push_back(ring.body);
+        if (item_rings_[ring.owner] == 0u) {
+            item_rings_[ring.owner] = static_cast<std::uint32_t>(bodies.size());
+        }
         ++report.water_placed;
         rings_placed_ = true;
-        ring_bodies_placed_[ring.water_body] = true;
+        ring_bodies_placed_[ring.owner] = true;
     }
-    if (bodies.empty()) {
+    const bool waves = sea_now_[0].texture != nullptr;
+    if (bodies.empty() && !waves) {
         return;
     }
-    // What a hit on one reads (rt_common.hlsli rt_hit_triangle, rt_ring_normal): its triangles are its own, never the
-    // item's mesh's.
+    // What a hit on one reads (rt_common.hlsli rt_hit_triangle, rt_ring_stretch; rt_sea.hlsli): its triangles are its own, never
+    // the item's mesh's. The head, four words a ring, the sea's words, then each body's own and its rows.
     const auto count = static_cast<std::uint32_t>(bodies.size());
-    water_table_.assign(2u + 2u * std::size_t{count}, 0u);
+    constexpr std::size_t kHead = 4u, kRing = 4u;
+    water_table_.assign(kHead + kRing * std::size_t{count}, 0u);
     water_table_[0] = first;
     water_table_[1] = count;
+    const auto put = [this](const auto& words) {
+        const std::size_t at = water_table_.size();
+        water_table_.resize(at + sizeof(words) / 4u);
+        std::memcpy(&water_table_[at], &words, sizeof(words));
+        return static_cast<std::uint32_t>(at * 4u);
+    };
+    if (waves) {
+        water_table_[2] = put(water_scene_.pass().sea_field());
+    }
     for (std::uint32_t n = 0; n < count; ++n) {
+        const std::size_t ring = kHead + kRing * std::size_t{n};
         const auto same = static_cast<std::uint32_t>(std::find(bodies.begin(), bodies.begin() + n, bodies[n]) - bodies.begin());
         if (same != n) {  // a clipmap's rings are one body's
-            water_table_[2u + 2u * n] = water_table_[2u + 2u * same];
-            water_table_[3u + 2u * n] = water_table_[3u + 2u * same];
+            std::copy_n(water_table_.begin() + static_cast<std::ptrdiff_t>(kHead + kRing * std::size_t{same}), kRing,
+                        water_table_.begin() + static_cast<std::ptrdiff_t>(ring));
             continue;
         }
+        if (waves) {
+            const std::uint32_t words = put(water_scene_.pass().sea_body(bodies[n]));
+            water_table_[ring + 2u] = words;
+        }
         const std::span<const rt::RtWaterRow> rows = water_scene_.body_rows(bodies[n]);
-        water_table_[2u + 2u * n] = static_cast<std::uint32_t>(water_table_.size() * 4u);
-        water_table_[3u + 2u * n] = static_cast<std::uint32_t>(rows.size());
-        for (const rt::RtWaterRow& row : rows) {
+        water_table_[ring] = static_cast<std::uint32_t>(water_table_.size() * 4u);
+        water_table_[ring + 1u] = static_cast<std::uint32_t>(rows.size());
+        float along = 0.0f;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            const rt::RtWaterRow& row = rows[r];
+            along += r != 0u ? water::length(row.place - rows[r - 1u].place) : 0.0f;
             const float place[3] = {row.place.x - in.wave_origin[0], row.place.y - in.wave_origin[1], row.place.z - in.wave_origin[2]};
             const float normal[3] = {row.normal.x, row.normal.y, row.normal.z};
             float words[8]{};
-            for (unsigned r = 0; r < 3u; ++r) {
-                const float* const m = in.eye_from_world[r];
-                words[r] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
-                words[4u + r] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
+            for (unsigned axis = 0; axis < 3u; ++axis) {
+                const float* const m = in.eye_from_world[axis];
+                words[axis] = m[0] * place[0] + m[1] * place[1] + m[2] * place[2] + m[3];
+                words[4u + axis] = m[0] * normal[0] + m[1] * normal[1] + m[2] * normal[2];
             }
+            words[3] = along;  // how far along its rail
             for (const float w : words) {
                 water_table_.push_back(std::bit_cast<std::uint32_t>(w));
             }
@@ -1456,7 +1607,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     release_retired(in.frame_index);
+    if (!in.guides) {
+        free_light_images(in.frame_index);
+    }
     rings_placed_ = false;  // place_water's, this frame's alone
+    sea_now_ = {};
     ring_bodies_placed_.fill(false);
     ringed_items_.clear();
     const auto tell = [&](const char* why) {
@@ -1476,6 +1631,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // many times a frame); the slot's last finished frame's times into the window first.
     timing_ = (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) || ::galaxy::bench::tracer_timed()) && !in.reference && !in.paths;
     if (timing_) {
+        cpu_parts_.start();
         read_pass_times(slot, in.width, in.height, in.parts, in.graphics_queue);
         // The tracer's whole graphics work from here (its builds) to its last pass: the graphics side of the queues'
         // spans (Backend::queue_times), beside the water's async submission.
@@ -1486,12 +1642,18 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
     // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
+    if (timing_) {
+        cpu_parts_.mark(0u);
+    }
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
     // The cook's micromaps of meshes built by now: copied into the tracer's buffers here, built by the geometry's next
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
     pose_skins(in, report);
+    if (timing_) {
+        cpu_parts_.mark(1u);
+    }
     // The stage's water (rt_water_scene.h): its compute in the async queue's commands beside the visibility (serial in
     // these on a device without the queue, or a frame that filled the stage's resources into them), its falls and
     // medium for the clear layer below.
@@ -1499,20 +1661,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(water_medium_now_, in.water_medium, sizeof(water_medium_now_));
     if (std::string stage; in.water && rt::rt_fluid_stage(stage) != water_changes_) {
         // Another stage: the stage before's water goes at once (its resources freed once no frame in flight reads them),
-        // and its pak is taken once the preload worker has read it (rt_fluid_stage.h): the render thread never reads a pak,
+        // and its water is taken once the preload worker has it ready (rt_fluid_stage.h): the render thread never reads a pak,
         // and a frame before it is read draws the stage with no traced water.
         const std::uint64_t change = rt::rt_fluid_stage(stage);
         if (water_scene_.loaded()) {
             water_scene_.clear(water_device_);
         }
-        if (std::vector<std::byte> pak; rt::rt_fluid_pak_ready(change, pak)) {
+        if (rt::RtFluidStage ready; rt::rt_fluid_ready(change, ready)) {
             water_changes_ = change;
-            if (!pak.empty()) {
-                if (const water::PakError e = water_scene_.load(water_device_, pak); e != water::PakError::None) {
-                    std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n",
-                                 stage.c_str(), water::pak_error_name(e));
-                }
+            if (ready.error != water::PakError::None) {
+                std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
+                             water::pak_error_name(ready.error));
             }
+            water_scene_.load(water_device_, std::move(ready.water));
         }
     }
     if (in.water && water_scene_.loaded()) {
@@ -1538,6 +1699,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (const void* falls = water_scene_.falls_view(water_device_, falls_format); falls != nullptr) {
             falls_now_ = rt::TextureView{const_cast<void*>(falls), falls_format};
         }
+        // The sea for the passes (place_water names it in the table): asked for within the water's frame, as the falls are.
+        if (std::array<rt::RtWaterScene::View, rt::kPassSea> sea{}; water_scene_.sea_views(water_device_, sea)) {
+            for (std::size_t i = 0; i < sea.size(); ++i) {
+                sea_now_[i] = rt::TextureView{const_cast<void*>(sea[i].texture), sea[i].format};
+            }
+        }
         std::memcpy(water_medium_now_, water_scene_.medium().values, sizeof(water_medium_now_));
         water_device_.end_frame();
         refit_water(report);
@@ -1547,13 +1714,18 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
+    if (timing_) {
+        cpu_parts_.mark(2u);
+    }
     scene_.begin();
     // The water draws whose item the traced rings take, and whose flat copies no ray meets this frame (find_water_items).
     const WaterItems water_items = find_water_items(in);
     ringed_items_.clear();
-    for (const RtInstanceIn& instance : in.instances) {
-        if (water_items.hidden[instance.water_body]) {
-            ringed_items_.emplace_back(instance.id, instance.water_body);
+    for (std::size_t n = 0; n < in.instances.size(); ++n) {
+        const RtInstanceIn& instance = in.instances[n];
+        const std::uint8_t owner = water_items.instances[n];
+        if (water_items.hidden[owner]) {
+            ringed_items_.emplace_back(instance.id, owner);
         }
         const std::uint64_t name = geometry_.name(instance.key);
         if (name == 0u) {
@@ -1561,24 +1733,25 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             ++report.waiting;
             continue;
         }
-        report.water_hidden += water_items.hidden[instance.water_body] ? 1u : 0u;
-        scene_.place(instance.rows_at, instance.id, water_items.hidden[instance.water_body] ? 0u : instance.mask, name, instance.faces,
+        report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
+        scene_.place(instance.rows_at, instance.id, water_items.hidden[owner] ? 0u : instance.mask, name, instance.faces,
                      instance.kind);
         if (instance.mirror_view) {
             scene_.mark_mirror_view();
         }
     }
     for (std::size_t i = 0; i < in.skins.size() && i < posed_.size(); ++i) {
-        if (water_items.hidden[in.skins[i].water_body]) {
-            ringed_items_.emplace_back(in.skins[i].id, in.skins[i].water_body);
+        const std::uint8_t owner = water_items.skins[i];
+        if (water_items.hidden[owner]) {
+            ringed_items_.emplace_back(in.skins[i].id, owner);
         }
         const std::uint64_t name = posed_[i] != 0u ? geometry_.name(in.skins[i].key) : 0u;
         if (name == 0u) {
             report.waiting += posed_[i];  // posed, its first build still to come
             continue;
         }
-        report.water_hidden += water_items.hidden[in.skins[i].water_body] ? 1u : 0u;
-        scene_.place_in_view(in.skins[i].id, water_items.hidden[in.skins[i].water_body] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
+        report.water_hidden += water_items.hidden[owner] ? 1u : 0u;
+        scene_.place_in_view(in.skins[i].id, water_items.hidden[owner] ? 0u : in.skins[i].mask, name, in.skins[i].faces,
                              in.skins[i].kind);
         if (in.skins[i].mirror_view) {
             scene_.mark_mirror_view();
@@ -1656,6 +1829,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.guides = in.guides;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
+    if (timing_) {
+        cpu_parts_.mark(3u);
+    }
     plan_in.indirect = indirect_level(in.parts) != 0u;
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
@@ -1697,19 +1873,16 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         // The water draws the rings take: named by no pixel of the clear layer (rt_water_vis.hlsli).
         auto* const words = static_cast<std::uint32_t*>(items.cpu);
         const std::size_t count = in.items.size() / kRtItemWords;
-        for (const auto& [id, water_body] : ringed_items_) {
-            if (ring_bodies_placed_[water_body] && id < count) {
+        for (const auto& [id, owner] : ringed_items_) {
+            if (ring_bodies_placed_[owner] && id < count) {
                 words[std::size_t{id} * kRtItemWords + 1u] |= kRtItemRinged;
+                words[std::size_t{id} * kRtItemWords + kRtItemRingWord] = item_rings_[owner];
             }
         }
     }
     if (!water_table_.empty()) {
         auto* const table = static_cast<std::byte*>(items.cpu) + water_table_at;
         std::memcpy(table, water_table_.data(), water_table_.size() * 4u);
-        for (std::uint32_t n = 0; n < water_table_[1]; ++n) {
-            const auto rows_at = static_cast<std::uint32_t>(water_table_at) + water_table_[2u + 2u * n];
-            std::memcpy(table + (2u + 2u * std::size_t{n}) * 4u, &rows_at, 4u);
-        }
     }
     std::memset(sets.cpu, 0, set_bytes);
     if (!in.sets.empty()) {
@@ -1837,6 +2010,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const bool lit_by_lamps = lamps != nullptr && common.buffers[2].bytes != 0u;
     const bool shading_frame = shades && common.buffers[3].bytes != 0u;
     common.textures[0] = in.depth;
+    for (unsigned i = 0; i < rt::kPassSea; ++i) {
+        common.sea[i] = sea_now_[i];  // t32 up (rt_sea.hlsli); none made: null views, never read (the table names no sea)
+    }
     common.textures[2] = in.sky;  // t7 g_sky_picture (rt_sky.hlsli); none: a null view, never read (g_sky_faces.x 0)
     common.textures[3] = in.edge;  // t8 g_edge_picture (rt_apply.hlsl); none: a null view, never read (g_clip.z kClipEdge 0)
     for (unsigned i = 0; i < rt::kPassMeshBuffers; ++i) {
@@ -1886,7 +2062,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.more[2] = (sun ? kRtSunTraced : 0u) | (plan.guides ? kRtRawSignals : 0u) | (in.under_water ? kRtUnderWater : 0u) |
                   (in.landing_cue ? kRtLandingCue : 0u) |
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
-                  (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u);
+                  (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];
@@ -1911,10 +2087,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
-    fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm_from
-    fc.water[1] = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : 1.0f;  // rt_common.hlsli rt_water_hue
+    fc.water[0] = std::clamp(in.wave_scale, 0.01f, 1.0f);  // rt_waves.hlsli sea_calm
+    {
+        const water::WaterOptics& o = water::water_optics(in.water_kind);  // rt_common.hlsli rt_water_ratio, rt_water_body
+        const float hue = std::isfinite(in.water_hue) ? std::clamp(in.water_hue, 0.0f, 1.0f) : o.hue;
+        const float absorb[4] = {o.absorb.x, o.absorb.y, o.absorb.z, hue};
+        const float body[4] = {o.deep.x, o.deep.y, o.deep.z, o.particle_ways};
+        std::copy(std::begin(absorb), std::end(absorb), fc.water_absorb);
+        std::copy(std::begin(body), std::end(body), fc.water_body);
+        // The kind's fall, authored (rt_transmit.hlsl fall_water_light): never read off its deep colour.
+        const float fall[4] = {o.fall_absorb / water::kFallStrandWay, o.fall_scatter / water::kFallStrandWay, 0.0f, 0.0f};
+        std::copy(std::begin(fall), std::end(fall), fc.fall);
+    }
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens
-    std::memcpy(fc.sun_curve, in.sun_curve, sizeof(fc.sun_curve));  // rt_frame.hlsli rt_sun_facing
     // The radiance cache: there (bit 0) and its static points written this frame (bit 1), the update rays' stride, a
     // cell's most samples; cleared first where its key (the stage, the anchor) is new.
     if (plan.cache) {
@@ -1942,6 +2127,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         noise_filled_ = fill_noise(in, common);
     }
 
+    if (timing_) {
+        cpu_parts_.mark(4u);
+    }
     // Every pass in its order. A pass whose inputs an earlier pass of this frame did not write (no shader in this build,
     // the driver refused it) is not recorded: its outputs stay unwritten, so nothing reads them. `step` is g_pass.y;
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
@@ -2294,7 +2482,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // the level's own barriers put them in the use its passes have.
             for (const AliasAt& at_level : alias_at_) {
                 if (at_level.level == this_level) {
-                    backend_.alias(images_[0][static_cast<std::size_t>(at_level.before)], images_[0][static_cast<std::size_t>(at_level.after)]);
+                    backend_.alias(images_[0][static_cast<std::size_t>(at_level.image)]);
                 }
             }
             backend_.prepare(level_binds.data(), count);
@@ -2425,7 +2613,28 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     } else {
         told_ = nullptr;
     }
+    if (timing_) {
+        cpu_parts_.mark(5u);
+        cpu_parts_.end();
+    }
     return report;
+}
+
+void RtWalk::CpuParts::mark(std::size_t part) noexcept {
+    const auto now = std::chrono::steady_clock::now();
+    ms[part] += std::chrono::duration<double, std::milli>(now - last).count();
+    last = now;
+}
+
+void RtWalk::CpuParts::end() noexcept {
+    if (++frames == kFrames) {
+        std::fprintf(stderr,
+                     "[rt] walk cpu a frame over %u: structures %.3f ms, skins %.3f ms, water %.3f ms, instances %.3f ms, "
+                     "tables %.3f ms, passes %.3f ms\n",
+                     kFrames, ms[0] / kFrames, ms[1] / kFrames, ms[2] / kFrames, ms[3] / kFrames, ms[4] / kFrames,
+                     ms[5] / kFrames);
+        *this = CpuParts{};
+    }
 }
 
 void rt_smooth_corner_normals(const std::uint32_t* places, std::uint32_t corners, float* normals) {

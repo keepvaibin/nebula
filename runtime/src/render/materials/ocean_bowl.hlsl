@@ -10,8 +10,8 @@ struct MaterialConstants {
     float4 scroll2m;       // the warp's scroll (xy) and the mask's offset (zw)
     float4 screen_row[3];  // world position -> the screen texture's s, t, q
     float4 warp;           // xy: the warp per indirect step, in screen texture coordinates; z: 1 above water
-    // The bowl's own waves (mWaveX, mWaveZ in xy, running unwrapped as the game keeps them): not read here; the traced
-    // water's clipmap heights follow them (rt_water_scene.h kRtBowlWavesRow, rt_take_sea_waves).
+    // The bowl's own waves (mWaveX, mWaveZ in xy, running unwrapped as the game keeps them): not read here, and no longer by the
+    // traced water, whose swell is its own (water_waves.h kSwell).
     float4 waves;
 };
 
