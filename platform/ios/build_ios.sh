@@ -168,11 +168,11 @@ done
 if [ -n "$nomods" ]; then
     sed -e "s/@NEBULA_VERSION@/$version/g" -e "s/@NEBULA_IOS_PLATFORM@/$plist_platform/g" "$here/Info.ios.plist.in" |
         sed '/<!-- mods:begin/,/<!-- mods:end -->/d' > "$app/Info.plist"
-    python3 "$root/tools/package_text.py" apple "$app" --no-mods
+    python3 "$root/tools/package_text.py" apple "$app" --no-mods --touch
 else
     sed -e "s/@NEBULA_VERSION@/$version/g" -e "s/@NEBULA_IOS_PLATFORM@/$plist_platform/g" "$here/Info.ios.plist.in" \
         > "$app/Info.plist"
-    python3 "$root/tools/package_text.py" apple "$app"
+    python3 "$root/tools/package_text.py" apple "$app" --touch
 fi
 plutil -lint "$app/Info.plist"
 printf 'APPL????' > "$app/PkgInfo"
