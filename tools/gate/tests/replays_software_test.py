@@ -389,7 +389,8 @@ def the_history_after_a_remake(check):
     for path, what in (("runtime/src/render/renderer_d3d12.cpp", "Direct3D 12"), ("runtime/src/render/vk/renderer_vk.cpp", "Vulkan"),
                        ("runtime/src/render/mtl/renderer_mtl.mm", "Metal")):
         text = source(path)
-        a = text.index("if (remake_upload_rings(")
+        # The remake at the frame boundary: the call after upload_rings_due (Direct3D 12 keeps its answer in `remade`).
+        a = text.index("remake_upload_rings(", text.index("upload_rings_due("))
         block = text[a:text.index("}", text.index("history_used_ = true;", a))]
         check("history_used_ = true;" in block, "%s: a remake makes the next frame take its own segment" % what)
         check("history_segment_ = 0u" not in block and "history_segment_fence_.fill(0u)" not in block,
