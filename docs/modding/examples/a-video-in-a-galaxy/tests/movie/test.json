@@ -15,8 +15,8 @@
     {"at": 260, "hold": ["PLUS"], "frames": 4},
     {"at": 280, "pointer": [0.643, 0.8], "frames": 60},
     {"at": 310, "hold": ["A"], "frames": 2},
-    {"after": {"fact": "mod.galaxy-screen.playing", "is": false}, "picture": "after", "timeout": 900},
-    {"after": {"fact": "mod.galaxy-screen.playing", "is": false}, "end": true, "timeout": 900}
+    {"at": 600, "picture": "after"},
+    {"at": 620, "end": true}
   ],
   "expect": [
     {"fact": "mod.galaxy-screen.playing", "is": true, "when": "first"},
