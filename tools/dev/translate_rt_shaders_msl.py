@@ -130,6 +130,8 @@ def table_places(path=INDICES):
         places[("t", r, 0)] = ("t", consts["TextureRead"] + r - 9)
     for r in range(0, 8):
         places[("u", r, 0)] = ("t", consts["TextureWritten"] + r)
+    for r in range(32, 36):  # the sea's wave sets (rt_sea.hlsli)
+        places[("t", r, 0)] = ("t", consts["TextureSea"] + r - 32)
     places[("s", 0, 0)] = ("s", 0)
     return places, consts["BufferProbeOut"]
 
