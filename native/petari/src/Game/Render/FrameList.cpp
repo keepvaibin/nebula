@@ -184,6 +184,11 @@ namespace {
     // The world step's bodies in the water until the next list takes them (Frame::setWaterContacts).
     NebulaWaterContact sWaterContacts[NEBULA_WATER_CONTACTS_MOST];
     u32 sWaterContactCount;
+    // The stage's zones in its scenario (Frame::setZones), kept until the next call; the stamp moves at each.
+    NebulaZoneLayers sZones[NEBULA_ZONES_MOST];
+    u32 sZoneCount;
+    u32 sScenario;
+    u32 sZonesStamp;
 
     const NebulaHostServices* host() {
         return nebula_host();
@@ -522,6 +527,7 @@ namespace {
         Grown< u32 > mPassKeys;  // every pass's keys (passKeys)
         Grown< NebulaSurfaceDecal > mSurfaceDecals;  // the step's prints on the surfaces (addSurfaceDecal)
         NebulaWaterContact mWaterContacts[NEBULA_WATER_CONTACTS_MOST];  // the bodies in the water (WaterContacts::take)
+        NebulaZoneLayers mZones[NEBULA_ZONES_MOST];  // the stage's zones (setZones), copied as the contacts are
         Grown< NebulaFrameSortEntry > mSortEntries;
         Grown< NebulaFrameSortRun > mSortRuns;
         // Step 3's new path (FRAME-MODEL 2.11): the instances' sources written, the values' rows, the ambient pairs.
@@ -1826,6 +1832,14 @@ namespace Frame {
         sWaterContactCount = 0;
         rList.water_contacts = pStore->mWaterContacts;
         rList.reserved_contacts = 0;
+        for (u32 i = 0; i < sZoneCount; i++) {
+            pStore->mZones[i] = sZones[i];
+        }
+        rList.zones = pStore->mZones;
+        rList.zone_count = sZoneCount;
+        rList.scenario = sScenario;
+        rList.zones_stamp = sZonesStamp;
+        rList.reserved_zones = 0;
         rList.released = 0;
         host()->submit_frame(host()->user, &rList);
         R.mCurrent = nullptr;
@@ -2108,6 +2122,15 @@ namespace Frame {
         for (u32 i = 0; i < sWaterContactCount; i++) {
             sWaterContacts[i] = pContacts[i];
         }
+    }
+
+    void setZones(const NebulaZoneLayers* pZones, u32 count, u32 scenario) {
+        sZoneCount = count < NEBULA_ZONES_MOST ? count : NEBULA_ZONES_MOST;
+        for (u32 i = 0; i < sZoneCount; i++) {
+            sZones[i] = pZones[i];
+        }
+        sScenario = scenario;
+        sZonesStamp++;
     }
 
     void addSurfaceDecal(const NebulaSurfaceDecal& rDecal) {
