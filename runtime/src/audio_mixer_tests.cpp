@@ -274,6 +274,54 @@ void test_resampled_sine() {
     expect(energy - tone_energy < tone_energy * 1e-3, "no other content", (energy - tone_energy) / tone_energy);
 }
 
+// GH/84, 89, 93: the output device changes rate under a playing voice (a headset plugged in, the default device moved:
+// audio_device_wasapi.cpp reopens and calls set_rate) 48 -> 44.1 -> 32 -> 48 kHz. After each change the 1 kHz tone of a
+// looping 32 kHz voice is again 1 kHz at its level, no sample is past its peak or not finite, and from the second frame
+// on no step between samples is larger than the tone's own (no screech, no stuck or doubled reading of the wave).
+void test_rate_change_mid_voice() {
+    Game game;
+    for (std::uint32_t i = 0; i < 1024u; ++i) {  // 32 whole cycles
+        game.put16(i * 2u, static_cast<std::int16_t>(std::lround(16384.0 * std::sin(2.0 * kPi * 1000.0 * i / 32000.0))));
+    }
+    NebulaVoice& v = game.pcm16(0u, 0u, 1024u, NEBULA_AUDIO_BUS_LEFT, 32767, true);
+    v.loop_start = 0u;
+    AudioMixer mixer(48000u);
+    game.attach(mixer);
+    const double peak = 0.5 * 32767.0 / 65536.0;
+    for (const std::uint32_t rate : {48000u, 44100u, 32000u, 48000u}) {
+        mixer.set_rate(rate);
+        std::vector<float> left;
+        bool finite = true;
+        double most = 0.0;
+        double most_step = 0.0;
+        for (std::uint32_t frame = 0; frame < 20u; ++frame) {
+            const std::vector<float> out = run(mixer, 16u);
+            for (std::size_t i = 0; i < out.size(); i += 2u) {
+                finite = finite && std::isfinite(out[i]) && std::isfinite(out[i + 1u]);
+                most = std::max(most, static_cast<double>(std::abs(out[i])));
+                if (frame >= 1u && !left.empty()) {
+                    most_step = std::max(most_step, static_cast<double>(std::abs(out[i] - left.back())));
+                }
+                left.push_back(out[i]);
+            }
+        }
+        expect(finite, "a rate change: every sample finite", rate);
+        expect(most < peak * 1.02, "a rate change: no sample past the tone's peak", most);
+        const double tone_step = peak * 2.0 * kPi * 1000.0 / rate;
+        expect(most_step < tone_step * 1.05, "a rate change: no step larger than the tone's own", most_step / tone_step);
+        double re = 0.0, im = 0.0;
+        const std::size_t from = rate / 10u;  // past the first frames
+        const std::size_t count = rate / 10u;  // 100 whole cycles
+        for (std::size_t i = from; i < from + count; ++i) {
+            re += left[i] * std::cos(2.0 * kPi * 1000.0 * static_cast<double>(i) / rate);
+            im += left[i] * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / rate);
+        }
+        const double amplitude = 2.0 * std::sqrt(re * re + im * im) / static_cast<double>(count);
+        expect(near(amplitude, peak, peak * 0.01), "a rate change: the tone at 1 kHz and its level", amplitude);
+        expect(v.finished == 0u && v.active == 1u, "a rate change: the looping voice plays on", v.finished);
+    }
+}
+
 void test_pcm_loop() {
     Game game;
     for (std::uint32_t i = 0; i < 100u; ++i) {
@@ -1563,6 +1611,69 @@ void test_fill_low_latency_buffer() {
     (void)kMs;
 }
 
+// GH/84, 89, 93: a low-latency stream of 128-frame periods (2.7 ms at 48 kHz) under a game whose sound frame comes 15 ms
+// late ten times a second (a slow machine's stage entry, the game thread behind other windows). Four periods, the most
+// there was, are 10.7 ms: every late frame emptied the device and the sound faded in again from silence (GainRamp), a
+// buzz for as long as it lasted, and the buffer was never made larger. The fill is a time as well as periods: it grows
+// past the 128-frame stream's buffer, the stream is opened again with the 40 ms buffer as the device does, and no late
+// frame empties it after. A 10 ms stream keeps two periods to start, four at most, one a step.
+void test_fill_covers_slow_frames() {
+    using galaxy::host::FillPolicy;
+    constexpr std::uint32_t kRate = 48000u;
+    constexpr std::int64_t kMs = 1'000'000;
+    FillPolicy fill;
+    std::uint32_t period = 128u, buffer = 512u;
+    fill.open(period, buffer, kRate);
+    expect(fill.start_periods() == 4u && fill.fill() == 512u, "2.7 ms periods: 10.7 ms to start, not 5.3", fill.fill());
+    expect(fill.most_periods() == 15u && fill.step() == 2u, "2.7 ms periods: 40 ms at most, 5 ms a step", fill.most_periods());
+    std::int64_t now = 0;
+    fill.started(now);
+    std::uint32_t padding = fill.fill();
+    bool reopened = false;
+    std::uint64_t empty_first = 0u, empty_last = 0u;
+    std::int64_t next_stall = 100 * kMs;
+    const auto frames_in = [](std::int64_t ns) { return static_cast<std::uint32_t>(ns * kRate / 1'000'000'000); };
+    while (now < 60'000 * kMs) {
+        const std::int64_t period_ns = static_cast<std::int64_t>(period) * 1'000'000'000 / kRate;
+        std::int64_t step = period_ns;
+        if (now >= next_stall) {
+            step = 15 * kMs;  // the thread wakes 15 ms on
+            next_stall += 100 * kMs;
+        }
+        now += step;
+        const std::uint32_t drained = frames_in(step);
+        padding = padding > drained ? padding - drained : 0u;
+        if (padding == 0u) {
+            (now < 30'000 * kMs ? empty_first : empty_last) += 1u;
+        }
+        (void)fill.wake(now, padding);
+        if (!reopened && fill.wants_bigger_buffer()) {
+            // audio_device_wasapi.cpp needs_larger_buffer(): the plain stream, 10 ms periods in a 40 ms buffer.
+            reopened = true;
+            period = 480u;
+            buffer = 1920u;
+            fill.open(period, buffer, kRate);
+            fill.started(now);
+            padding = 0u;
+        }
+        padding = std::max(padding, fill.fill());
+        expect(fill.fill() % period == 0u && fill.fill() <= buffer, "whole periods inside the buffer", fill.fill());
+    }
+    expect(reopened, "the 2.7 ms stream asks for the larger buffer", fill.periods());
+    expect(empty_first <= 2u, "at most the first late frames empty the device", static_cast<double>(empty_first));
+    expect(empty_last == 0u, "then no late frame empties it", static_cast<double>(empty_last));
+    expect(fill.fill() >= frames_in(15 * kMs), "the fill covers the late frame", fill.fill());
+    // The 10 ms stream as it was.
+    FillPolicy ten;
+    ten.open(480u, 1920u, kRate);
+    expect(ten.start_periods() == 2u && ten.most_periods() == 4u && ten.step() == 1u && ten.fill() == 960u,
+           "10 ms periods: two to start, four at most, one a step", ten.fill());
+    FillPolicy cd;
+    cd.open(448u, 1792u, 44100u);
+    expect(cd.start_periods() == 2u && cd.most_periods() == 4u && cd.step() == 1u, "44.1 kHz 10.2 ms periods: the same",
+           cd.most_periods());
+}
+
 // The gain ramp: from silence to full in 5 ms with no step, full untouched, down to nothing and silent after.
 void test_gain_ramp() {
     galaxy::host::GainRamp ramp;
@@ -1629,6 +1740,7 @@ int main() {
     test_ramp();
     test_kernel();
     test_resampled_sine();
+    test_rate_change_mid_voice();
     test_pcm_loop();
     test_effect_delay();
     test_panner();
@@ -1654,6 +1766,7 @@ int main() {
     test_pull_clock();
     test_fill_policy();
     test_fill_low_latency_buffer();
+    test_fill_covers_slow_frames();
     test_gain_ramp();
     test_pull_in_pieces();
     test_dsp_authored_null();

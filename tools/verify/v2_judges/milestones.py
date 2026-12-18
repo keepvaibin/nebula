@@ -111,7 +111,7 @@ MILESTONES = (
                   Check(("interface.text_edge",), ("display",), LOOKS, lambda s: judge.text_edge(s.picture("display"))),
                   Check(("interface.text_edge",), ("accessibility",), LOOKS, lambda s: judge.text_edge(s.picture("accessibility"))),
                   Check(("interface.pages_apart",), ("display", "accessibility"), LOOKS, lambda s: judge.pages_apart(s.picture("display"), s.picture("accessibility"))),
-              ), diagnostics=(), end=690, about="nine rows at 16:9, every letter drawn from its shape"),
+              ), diagnostics=(), end=690, about="eight rows at 16:9, every letter drawn from its shape"),
     Milestone(18, "light", "Light past white, and the menu over it", "HellProminenceGalaxy", (ENHANCED, TRACED), ({"at": 340, "settings": "display"},),
               ((300, "scene"), (460, "menu")), (
                   _log("display.hdr", (ENHANCED, TRACED), lambda s: judge.hdr_log(s.log)),

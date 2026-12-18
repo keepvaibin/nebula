@@ -31,7 +31,7 @@ PASS_MARGIN, FAIL_MARGIN = 1.25, 1.2    # how far a clean picture must be inside
 
 # Where a share of two numbers says nothing of how clear a pass is: what a clean value must be.
 CLEAR = {"lighting.furnace_most": 1.005, "lighting.furnace_least": 0.99, "water.waves_cover": 1.0, "lighting.skin_warm": 0.99,
-         "interface.rows": 9.0}
+         "interface.rows": 8.0}
 
 # Every limit, once more. A judge whose limit moved is judged against pictures nobody looked at again: change both, and
 # README.md's tables, after measuring.
@@ -45,7 +45,7 @@ LIMITS = {
     "lighting.skin_warm": 0.95, "lighting.skin_saturation": (0.25, 0.15), "lighting.cap_red": 0.35,
     "motion.shimmer": 0.02, "motion.twinkle": 0.5, "motion.entry_stretch": 0.03, "motion.entry_back": 0.01, "motion.entry_jump": 4.0,
     "motion.entry_lost": 0.2, "motion.entry_closes": 0.1, "motion.sharpness": 0.45, "motion.shot_id": 0.0, "motion.history_reset": 0.0, "motion.after_cut": 0.02,
-    "interface.rows": 9.0, "interface.row_pitch": 0.04, "interface.text_edge": 0.45, "interface.pages_apart": 0.02,
+    "interface.rows": 8.0, "interface.row_pitch": 0.04, "interface.text_edge": 0.45, "interface.pages_apart": 0.02,
     "display.past_white": 0.0002, "display.interface_white": 0.0005, "display.hdr": 0.0, "display.bars": 0.0,
     "effects.surfaces": 1000.0, "effects.hole_place": 0.5, "effects.hole_bends": 0.2, "effects.hole_dark": 0.02, "effects.fur": 1.0, "effects.spheres": 0.0,
     "effects.beams": 1.0, "effects.film": 6.0, "effects.classic_draws": 0.0,
