@@ -100,22 +100,22 @@ bool shipped_mods_in_a_unicode_folder() {
 bool file_addresses() {
     using galaxy::file_address_path;
     bool ok = true;
-    ok &= expect(file_address_path("file:///home/a/my%20mod.luma") == "/home/a/my mod.luma", "a space");
-    ok &= expect(file_address_path("file:///home/a/100%25%20kit.luma") == "/home/a/100% kit.luma", "a percent sign");
-    ok &= expect(file_address_path("file:///home/a/%E3%82%AD%E3%83%83%E3%83%88.luma") == std::string("/home/a/") + reinterpret_cast<const char*>(u8"キット") + ".luma",
+    ok &= expect(file_address_path("file:///media/a/my%20mod.luma") == "/media/a/my mod.luma", "a space");
+    ok &= expect(file_address_path("file:///media/a/100%25%20kit.luma") == "/media/a/100% kit.luma", "a percent sign");
+    ok &= expect(file_address_path("file:///media/a/%E3%82%AD%E3%83%83%E3%83%88.luma") == std::string("/media/a/") + reinterpret_cast<const char*>(u8"キット") + ".luma",
                  "Japanese letters");
-    ok &= expect(file_address_path("FILE://localhost/home/a.luma") == "/home/a.luma" && file_address_path("file:/home/a.luma") == "/home/a.luma",
+    ok &= expect(file_address_path("FILE://localhost/media/a.luma") == "/media/a.luma" && file_address_path("file:/media/a.luma") == "/media/a.luma",
                  "this computer by name, and the short form");
     ok &= expect(file_address_path("file:///C:/mods/a%20b.luma") == "C:/mods/a b.luma", "a drive has no '/' before it");
-    for (const char* other : {"", "file:", "file://", "file://other/home/a.luma", "file:///a%2", "file:///a%zz", "file:///a%00b", "nebula://mod/kit",
-                              "/home/a/my%20mod.luma", "C:\\mods\\file.luma"}) {
+    for (const char* other : {"", "file:", "file://", "file://other/media/a.luma", "file:///a%2", "file:///a%zz", "file:///a%00b", "nebula://mod/kit",
+                              "/media/a/my%20mod.luma", "C:\\mods\\file.luma"}) {
         ok &= expect(file_address_path(other).empty(), "a text that is no file address here is none");
     }
     // The other way (C-32: a folder with a space, a '#', a '?' or a '%' opened another or none): each comes back whole.
     using galaxy::file_address;
-    ok &= expect(file_address("/home/a/100% #1?/mods") == "file:///home/a/100%25%20%231%3F/mods", "marks an address reads are escaped");
-    ok &= expect(file_address("C:\\Users\\a b\\Nebula") == "file:///C:/Users/a%20b/Nebula", "a Windows path");
-    for (const std::string path : {std::string("/home/a/100% #1?/mods"), std::string("/home/a/") + reinterpret_cast<const char*>(u8"キット") + "/x;y=z&w",
+    ok &= expect(file_address("/media/a/100% #1?/mods") == "file:///media/a/100%25%20%231%3F/mods", "marks an address reads are escaped");
+    ok &= expect(file_address("D:\\Games\\a b\\Nebula") == "file:///D:/Games/a%20b/Nebula", "a Windows path");
+    for (const std::string path : {std::string("/media/a/100% #1?/mods"), std::string("/media/a/") + reinterpret_cast<const char*>(u8"キット") + "/x;y=z&w",
                                    std::string("C:/a b/c")}) {
         ok &= expect(file_address_path(file_address(path)) == path, "an address read back is the path");
     }

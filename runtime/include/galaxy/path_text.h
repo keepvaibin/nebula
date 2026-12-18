@@ -18,7 +18,7 @@ namespace galaxy {
     return std::string(reinterpret_cast<const char*>(text.data()), text.size());
 }
 
-// The path in a file address (RFC 8089: file:///home/a/my%20mod.luma), as a file manager may hand a file over: a Linux menu
+// The path in a file address (RFC 8089: file:///media/a/my%20mod.luma), as a file manager may hand a file over: a Linux menu
 // entry that also opens links gets every file so (%u). Empty for any other text: a link, another computer's file, an address
 // with a broken escape or one that hides an end of text. Windows' form has a '/' before the drive, which is no part of it.
 [[nodiscard]] inline std::string file_address_path(std::string_view text) {
