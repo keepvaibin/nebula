@@ -170,8 +170,8 @@ void stall_and_start_codes() {
     window.text = "the renderer did not start: the window did not open in 10000 ms: the system's window creation did not return";
     const Report reports[] = {report, classify(window), classify(data)};
     const std::string_view dialog[] = {
-        "NEB-N05: The game has shown no new picture for 10 seconds.\n\nStart it again? Your progress up to the last save is kept. "
-        "The report is in the crash folder.",
+        "NEB-N05: No new frame has been rendered for 10 seconds.\n\nRestart Nebula? Your progress up to the last save is safe. "
+        "A crash report has been saved.",
         "Nebula stopped responding"};
     for (const char* language : {"UsFrench", "EuFrench", "UsSpanish", "EuSpanish", "EuGerman", "EuItalian", "EuDutch",
                                  "UsPortuguese", "JpJapanese", "KrKorean", "CnSimpChinese", "TwTradChinese"}) {

@@ -2459,7 +2459,7 @@ void hang_offer() {
     std::thread([] {
         const std::string language = crash_dialog_language();
         const std::wstring text = wide_of(galaxy::crash::translated(
-            "NEB-N05: The game has shown no new picture for 10 seconds.\n\nStart it again? Your progress up to the last save is kept. The report is in the crash folder.",
+            "NEB-N05: No new frame has been rendered for 10 seconds.\n\nRestart Nebula? Your progress up to the last save is safe. A crash report has been saved.",
             language));
         const std::wstring caption = wide_of(galaxy::crash::translated("Nebula stopped responding", language));
         if (pad_message_box(text.c_str(), caption.c_str(), MB_ICONWARNING | MB_YESNO | MB_SETFOREGROUND | MB_TOPMOST) == IDYES) {
@@ -8964,9 +8964,9 @@ int main(int argc, char** argv) {
 #if defined(NEBULA_HOST_NATIVE_APPLE)
                 const std::string language = galaxy::host_text_language();
                 const std::string body =
-                    std::string(galaxy::crash::translated("The start is taking longer than it should, or has stopped. You can wait, or close the window and start Nebula again. The log says where it stopped.", language)) +
+                    std::string(galaxy::crash::translated("Startup is taking longer than expected or has stalled. You can wait, or close the window and restart Nebula. See the log for details.", language)) +
                     "\n\n" + text;
-                galaxy::apple::show_stalled_start(std::string(galaxy::crash::translated("Nebula has not shown a picture yet", language)).c_str(),
+                galaxy::apple::show_stalled_start(std::string(galaxy::crash::translated("Nebula has not rendered a frame yet", language)).c_str(),
                                                   body.c_str());
 #endif
             }

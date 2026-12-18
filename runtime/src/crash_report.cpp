@@ -199,7 +199,7 @@ Report classify(const Facts& facts) noexcept {
     if (out_of_memory(text)) {
         set(r, "NEB-R01", "Nebula ran out of memory",
             "Close other programs, set texture packs to ON instead of PRELOAD, or lower the internal resolution.");
-        put(r.detail, sizeof(r.detail), "Nebula asked for memory the computer could not give.");
+        put(r.detail, sizeof(r.detail), "Nebula ran out of available system memory.");
         return r;
     }
     if (running && (facts.kind == Facts::Kind::Exception || facts.kind == Facts::Kind::Startup) && renderer_error(text)) {
@@ -213,7 +213,7 @@ Report classify(const Facts& facts) noexcept {
     // A mod's code: the fault in its plugin, or in the game's code a call of its plugin reached.
     if (facts.kind == Facts::Kind::Fault && !facts.plugin_mod.empty()) {
         set(r, "NEB-M03", "A mod's code crashed the game",
-            "Turn this mod off in Settings > MODS, and send its author the report file.");
+            "Turn this mod off in Settings > Mods, and send its author the report file.");
         put(r.detail, sizeof(r.detail),
             facts.in_plugin ? "The game crashed in the code of the mod %.*s." : "The game crashed in a call the code of the mod %.*s made.",
             static_cast<int>(facts.plugin_mod.size()), facts.plugin_mod.data());
@@ -230,7 +230,7 @@ Report classify(const Facts& facts) noexcept {
         if (fatal && !text.empty()) put(said, sizeof(said), " The game reported: %.*s", text_len, text.data());
         if (!facts.last_mod_read.empty() && facts.last_mod_seconds >= 0.0 && facts.last_mod_seconds <= kRecentModRead) {
             set(r, "NEB-M02", "A mod's file crashed the game",
-                "Turn this mod off in Settings > MODS, or check that it is made for this game's "
+                "Turn this mod off in Settings > Mods, or check that it is made for this game's "
                 "region and version.");
             put(r.detail, sizeof(r.detail), "The game %s %.0f s after it read a file from a mod (%.*s).%s", what,
                 facts.last_mod_seconds, static_cast<int>(facts.last_mod_read.size()), facts.last_mod_read.data(), said);
@@ -238,7 +238,7 @@ Report classify(const Facts& facts) noexcept {
         }
         if (facts.mods_change_game) {
             set(r, "NEB-M01", "The game crashed with mods that change it",
-                "Turn off the mods in Settings > MODS. If that fixes it, turn them back on one at a "
+                "Turn off the mods in Settings > Mods. If that fixes it, turn them back on one at a "
                 "time to find which one.");
             put(r.detail, sizeof(r.detail), "The game %s while mods changed its files or code.%s", what, said);
             return r;
@@ -298,7 +298,7 @@ Report classify(const Facts& facts) noexcept {
         } else if (text.starts_with("the renderer did not start")) {
             set(r, "NEB-S04", "The graphics card could not start the game",
                 "Update the graphics driver. On a computer with two graphics cards, choose the other one in "
-                "Settings > SYSTEM > GRAPHICS CARD.");
+                "Settings > System > Graphics card.");
         } else if (text.starts_with("the settings did not load")) {
             set(r, "NEB-S05", "Nebula's settings could not be read",
                 "Rename config.ini in Nebula's settings folder to start with the default settings.");
