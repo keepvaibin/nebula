@@ -368,7 +368,7 @@ std::string NativeGameAudio::stats_line() const {
          << " oscillators=" << s.oscillator_renders << " noise=" << s.noise_renders << " fir=" << s.fir_renders
          << " iir=" << s.iir_renders << " panner=" << s.panner_renders << " effect-subframes=" << s.effect_subframes
          << " stream-frames=" << s.stream_frames << " unresolved=" << s.unresolved_reads
-         << " mix-ms=" << s.mix_ns / 1000000u;
+         << " mix-ms=" << s.mix_ns / 1000000u << " mix-most-us=" << s.mix_most_ns / 1000u << " late-mixes=" << s.late_mixes;
     if (state_->device != nullptr) {
         const OutputReport output = state_->device->report();
         line << " fill=" << output.fill_frames << " underruns=" << output.underruns;

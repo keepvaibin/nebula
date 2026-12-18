@@ -1563,6 +1563,69 @@ void test_fill_low_latency_buffer() {
     (void)kMs;
 }
 
+// GH/84, 89, 93: a low-latency stream of 128-frame periods (2.7 ms at 48 kHz) under a game whose sound frame comes 15 ms
+// late ten times a second (a slow machine's stage entry, the game thread behind other windows). Four periods, the most
+// there was, are 10.7 ms: every late frame emptied the device and the sound faded in again from silence (GainRamp), a
+// buzz for as long as it lasted, and the buffer was never made larger. The fill is a time as well as periods: it grows
+// past the 128-frame stream's buffer, the stream is opened again with the 40 ms buffer as the device does, and no late
+// frame empties it after. A 10 ms stream keeps two periods to start, four at most, one a step.
+void test_fill_covers_slow_frames() {
+    using galaxy::host::FillPolicy;
+    constexpr std::uint32_t kRate = 48000u;
+    constexpr std::int64_t kMs = 1'000'000;
+    FillPolicy fill;
+    std::uint32_t period = 128u, buffer = 512u;
+    fill.open(period, buffer, kRate);
+    expect(fill.start_periods() == 4u && fill.fill() == 512u, "2.7 ms periods: 10.7 ms to start, not 5.3", fill.fill());
+    expect(fill.most_periods() == 15u && fill.step() == 2u, "2.7 ms periods: 40 ms at most, 5 ms a step", fill.most_periods());
+    std::int64_t now = 0;
+    fill.started(now);
+    std::uint32_t padding = fill.fill();
+    bool reopened = false;
+    std::uint64_t empty_first = 0u, empty_last = 0u;
+    std::int64_t next_stall = 100 * kMs;
+    const auto frames_in = [](std::int64_t ns) { return static_cast<std::uint32_t>(ns * kRate / 1'000'000'000); };
+    while (now < 60'000 * kMs) {
+        const std::int64_t period_ns = static_cast<std::int64_t>(period) * 1'000'000'000 / kRate;
+        std::int64_t step = period_ns;
+        if (now >= next_stall) {
+            step = 15 * kMs;  // the thread wakes 15 ms on
+            next_stall += 100 * kMs;
+        }
+        now += step;
+        const std::uint32_t drained = frames_in(step);
+        padding = padding > drained ? padding - drained : 0u;
+        if (padding == 0u) {
+            (now < 30'000 * kMs ? empty_first : empty_last) += 1u;
+        }
+        (void)fill.wake(now, padding);
+        if (!reopened && fill.wants_bigger_buffer()) {
+            // audio_device_wasapi.cpp needs_larger_buffer(): the plain stream, 10 ms periods in a 40 ms buffer.
+            reopened = true;
+            period = 480u;
+            buffer = 1920u;
+            fill.open(period, buffer, kRate);
+            fill.started(now);
+            padding = 0u;
+        }
+        padding = std::max(padding, fill.fill());
+        expect(fill.fill() % period == 0u && fill.fill() <= buffer, "whole periods inside the buffer", fill.fill());
+    }
+    expect(reopened, "the 2.7 ms stream asks for the larger buffer", fill.periods());
+    expect(empty_first <= 2u, "at most the first late frames empty the device", static_cast<double>(empty_first));
+    expect(empty_last == 0u, "then no late frame empties it", static_cast<double>(empty_last));
+    expect(fill.fill() >= frames_in(15 * kMs), "the fill covers the late frame", fill.fill());
+    // The 10 ms stream as it was.
+    FillPolicy ten;
+    ten.open(480u, 1920u, kRate);
+    expect(ten.start_periods() == 2u && ten.most_periods() == 4u && ten.step() == 1u && ten.fill() == 960u,
+           "10 ms periods: two to start, four at most, one a step", ten.fill());
+    FillPolicy cd;
+    cd.open(448u, 1792u, 44100u);
+    expect(cd.start_periods() == 2u && cd.most_periods() == 4u && cd.step() == 1u, "44.1 kHz 10.2 ms periods: the same",
+           cd.most_periods());
+}
+
 // The gain ramp: from silence to full in 5 ms with no step, full untouched, down to nothing and silent after.
 void test_gain_ramp() {
     galaxy::host::GainRamp ramp;
@@ -1654,6 +1717,7 @@ int main() {
     test_pull_clock();
     test_fill_policy();
     test_fill_low_latency_buffer();
+    test_fill_covers_slow_frames();
     test_gain_ramp();
     test_pull_in_pieces();
     test_dsp_authored_null();

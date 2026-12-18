@@ -320,8 +320,7 @@ void AudioMixer::mix(float gain, std::uint32_t used) {
     }
     if (native()) {
         render_native(gain);
-        stats_.mix_ns += static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
+        note_mix_time(begin);
         return;
     }
 
@@ -342,8 +341,7 @@ void AudioMixer::mix(float gain, std::uint32_t used) {
             frame_surround_.push_back(rear_right[i] * gain);
         }
         effects_end();
-        stats_.mix_ns += static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
+        note_mix_time(begin);
         return;
     }
     // Two channels, as made: the surround buses one subframe late, matrix-encoded into left and right.
@@ -359,8 +357,17 @@ void AudioMixer::mix(float gain, std::uint32_t used) {
         frame_.push_back(right[i] * gain);
     }
     effects_end();
-    stats_.mix_ns += static_cast<std::uint64_t>(
+    note_mix_time(begin);
+}
+
+void AudioMixer::note_mix_time(std::chrono::steady_clock::time_point begin) noexcept {
+    const auto took = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin).count());
+    stats_.mix_ns += took;
+    stats_.mix_most_ns = std::max(stats_.mix_most_ns, took);
+    if (took > std::uint64_t{1'000'000'000u} / kSubframesPerSecond) {
+        ++stats_.late_mixes;
+    }
 }
 
 // Room for a frame of 16 subframes in each buffer end_frame swaps, so no game frame allocates.

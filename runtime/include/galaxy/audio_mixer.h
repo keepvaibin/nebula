@@ -24,6 +24,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -54,6 +55,10 @@ struct AudioMixerStats {
     std::uint64_t stream_frames{};
     std::uint64_t unresolved_reads{};
     std::uint64_t mix_ns{};
+    // GH/84, 89, 93: the longest one subframe's mix took, and the subframes whose mix took longer than the 2.5 ms of sound
+    // it made (a device fed by them starves unless its fill covers the gap: a slow machine's stage entry).
+    std::uint64_t mix_most_ns{};
+    std::uint64_t late_mixes{};
     // AU5: the movie's kernels made, at the output's open and at each change of its rate (never at a movie's start).
     std::uint64_t stream_kernels_made{};
 };
@@ -254,6 +259,8 @@ private:
                                               std::uint32_t size) const;
     [[nodiscard]] std::uint32_t authored_to_output_delay(double authored_samples) const noexcept;
     void size_fir_scratch();
+    // A subframe's mix that began at `begin` has ended: its time into the stats.
+    void note_mix_time(std::chrono::steady_clock::time_point begin) noexcept;
     void reserve_frames(std::size_t subframe);
 
     std::uint32_t rate_;
