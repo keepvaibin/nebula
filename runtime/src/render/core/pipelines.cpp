@@ -442,6 +442,7 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                         bool one_pass) {
     const bool vis = vis_forms();
+    const bool spare = !vis && vis_spare();
     motion = motion || vis;
     // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its
     // jobs are queued, so the worker that takes one sees it.
@@ -468,6 +469,21 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         for (const unsigned variant : variants) {
             add(variant, 0u);
             const bool scene = (variant & kSceneVariantTarget) == 0u && (variant & kSceneVariantSamplesMask) == 0u;
+            if (spare && scene) {
+                // The forms the visibility forms' queueing would ask for (vis on: motion on, scene_form below), left for a
+                // load's wait: a cell already made is passed over there, as here.
+                const auto vis_form = [&](bool layer_window) -> unsigned {
+                    const unsigned aux = scene_aux(entry.desc.state, layer_window);
+                    return aux_with_vis(one_pass && aux != 1u ? 4u : aux);
+                };
+                const unsigned out_of_window = vis_form(false);
+                const unsigned in_window = layer ? vis_form(true) : out_of_window;
+                for (const unsigned aux : {out_of_window, in_window}) {
+                    if (aux != 0u && (aux == out_of_window || in_window != out_of_window)) {
+                        later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+                    }
+                }
+            }
             if (!motion || !scene) {
                 continue;
             }

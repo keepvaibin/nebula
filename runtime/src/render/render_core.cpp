@@ -1652,6 +1652,7 @@ bool RenderCore::restart_device() {
         };
         lap(steps.waited);
         rt_stop();  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
+        rt_forget_prepared();  // made for this device: the new one makes its own, out of play
         rt_gave_up_ = false;
         pipelines_.shutdown();
         lap(steps.pipelines);

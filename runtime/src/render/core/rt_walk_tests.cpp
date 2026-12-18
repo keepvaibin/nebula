@@ -8,6 +8,7 @@
 #include "galaxy/render/gpu_pass_times.h"
 #include "galaxy/render/program_table.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/render/rt/vis_buffer.h"
 #include "render/core/fade_stencil.h"
 #include "render/core/gpu_encoder.h"
@@ -2998,7 +2999,8 @@ bool the_quality_presets_set_each_part() {
     }
     ok &= expect(all_medium && all_high, "Medium every part at medium; High and Ultra every part at high");
     ok &= expect((ultra & kRtPartsTwoRays) != 0u && (high & kRtPartsTwoRays) == 0u, "Ultra alone traces two reflection rays");
-    ok &= expect(rt_parts_of_quality(9u) == ultra && RtFrameInput{}.parts == high, "past Ultra is Ultra; a frame's own is High");
+    ok &= expect(rt_parts_of_quality(4u) == 0u && rt_parts_of_quality(9u) == 0u && RtFrameInput{}.parts == high,
+                 "past Ultra is no preset: no part traced (never Ultra in silence); a frame's own is High");
     // The menu's levels: each preset's levels give the preset's own parts; Ultra every part's Ultra bit.
     for (unsigned quality = 0u; quality < 4u; ++quality) {
         unsigned levels[6]{};
@@ -3040,6 +3042,117 @@ bool the_quality_presets_set_each_part() {
     ok &= expect(read_back && rt_part_level(ultra, 3u) == 4u && rt_part_level(high, 3u) == 3u && rt_part_level(low, 5u) == 0u,
                  "every part's level reads back from the parts word, ultra apart from high");
     return ok;
+}
+
+// Every one of the 5^6 = 15,625 vectors of the six parts' levels (0 off .. 4 ultra), as Custom asks for them
+// (rt_parts_of_request): each part's level reads back from the word; a part's Ultra bit is set exactly at level 4; the
+// second reflection ray exactly with the reflections at 4; no bit outside the parts' fields; each preset is its own
+// vector's word, and a request no menu makes (a level past 4, a preset past Ultra) traces nothing and says so.
+bool every_custom_vector_is_its_own_word() {
+    bool ok = true;
+    constexpr std::uint32_t kFields = 0xFFFu | kRtPartsTwoRays | kRtPartsAllUltra;
+    unsigned bad_level = 0u, bad_ultra = 0u, bad_rays = 0u, bad_field = 0u, bad_valid = 0u, vectors = 0u;
+    std::vector<std::uint32_t> words;
+    words.reserve(15625u);
+    unsigned levels[kRtPartCount]{};
+    for (unsigned v = 0; v < 15625u; ++v) {
+        for (unsigned p = 0, rest = v; p < kRtPartCount; ++p, rest /= 5u) {
+            levels[p] = rest % 5u;
+        }
+        const RtPartsRequest request = rt_parts_of_request(true, 9u, levels);  // Custom: the preset is not read
+        bad_valid += request.valid ? 0u : 1u;
+        for (unsigned p = 0; p < kRtPartCount; ++p) {
+            bad_level += rt_part_level(request.parts, p) == levels[p] ? 0u : 1u;
+            bad_ultra += ((request.parts >> (kRtPartUltraShift + p) & 1u) != 0u) == (levels[p] == 4u) ? 0u : 1u;
+        }
+        bad_rays += ((request.parts & kRtPartsTwoRays) != 0u) == (levels[3] == 4u) ? 0u : 1u;
+        bad_field += (request.parts & ~kFields) == 0u ? 0u : 1u;
+        words.push_back(request.parts);
+        ++vectors;
+    }
+    std::sort(words.begin(), words.end());
+    const bool distinct = std::adjacent_find(words.begin(), words.end()) == words.end();
+    ok &= expect(vectors == 15625u && bad_valid == 0u && bad_level == 0u && bad_ultra == 0u && bad_rays == 0u && bad_field == 0u && distinct,
+                 "every one of the 15,625 custom vectors: its levels read back, Ultra bits and the second ray exactly at 4, "
+                 "nothing outside the parts' fields, no two vectors one word");
+    if (!ok) {
+        std::fprintf(stderr, "  vectors %u: valid %u, level %u, ultra %u, rays %u, field %u, distinct %d\n", vectors, bad_valid,
+                     bad_level, bad_ultra, bad_rays, bad_field, distinct ? 1 : 0);
+    }
+    for (unsigned quality = 0u; quality < kRtPresetCount; ++quality) {
+        galaxy::render::RenderConfig::ray_tracing_preset_levels(quality, levels);
+        const RtPartsRequest preset = rt_parts_of_request(false, quality, levels);
+        ok &= expect(preset.valid && preset.parts == rt_parts_of_quality(quality) &&
+                         rt_parts_of_request(true, 9u, levels).parts == preset.parts,
+                     "a preset's request is its parts, and Custom set to its levels is the same word");
+    }
+    const unsigned past[kRtPartCount] = {3u, 3u, 5u, 3u, 3u, 3u};
+    const RtPartsRequest refused_level = rt_parts_of_request(true, 2u, past);
+    const RtPartsRequest refused_preset = rt_parts_of_request(false, 4u, levels);
+    ok &= expect(!refused_level.valid && refused_level.parts == 0u && !refused_preset.valid && refused_preset.parts == 0u,
+                 "a level past ultra, or preset 4 (no path-traced preset in v2): refused, no part traced");
+    return ok;
+}
+
+// The readiness the settings show while ray tracing gets ready (rt_stages.h rt_readiness, one word): every field reads
+// back, the passes left held at 65,535, and an empty readiness is ray tracing not asked for.
+bool the_readiness_reads_back() {
+    bool ok = true;
+    rt::note_rt_readiness({true, false, rt::kRtWaitPassesLater | rt::kRtWaitForms, 36u});
+    const rt::RtReadiness waiting = rt::rt_readiness();
+    ok &= expect(waiting.requested && !waiting.active && waiting.waiting_for == (rt::kRtWaitPassesLater | rt::kRtWaitForms) &&
+                     waiting.passes_left == 36u,
+                 "a start waiting for passes left for a load and for the forms: each field as noted");
+    rt::note_rt_readiness({true, false, rt::kRtWaitPasses, 100000u});
+    ok &= expect(rt::rt_readiness().passes_left == 0xFFFFu, "the passes left held at 65,535");
+    rt::note_rt_readiness({true, true, 0u, 0u});
+    const rt::RtReadiness on = rt::rt_readiness();
+    ok &= expect(on.requested && on.active && on.waiting_for == 0u, "started: active, waiting for nothing");
+    rt::note_rt_readiness({});
+    const rt::RtReadiness off = rt::rt_readiness();
+    ok &= expect(!off.requested && !off.active && off.waiting_for == 0u && off.passes_left == 0u, "off: nothing asked for");
+    return ok;
+}
+
+// The presets and levels as a table for the settings (Agent 1's menu): rt_walk_tests --preset-map PATH writes it.
+bool write_preset_map(const char* path) {
+    std::string text;
+    char line[1024];
+    const auto put = [&](const char* format, auto... values) {
+        std::snprintf(line, sizeof line, format, values...);
+        text += line;
+    };
+    static constexpr const char* kPresetNames[] = {"low", "medium", "high", "ultra"};
+    static constexpr const char* kPartNames[] = {"sun", "lights", "gi", "reflections", "clear", "volume"};
+    static constexpr const char* kLevelNames[] = {"off", "low", "medium", "high", "ultra"};
+    put("# rt-preset-map/1: made by galaxy_rt_walk_tests --preset-map (rt_walk.h rt_parts_of_request).\n"
+                    "# A request is a preset (0..3) or Custom's six levels (0 off, 1 low, 2 medium, 3 high, 4 ultra) in this\n"
+                    "# part order; the renderer traces the word. Every one of the 5^6 level vectors is valid and distinct; a\n"
+                    "# preset past 3 or a level past 4 is refused (no part traced, one log line). v2 has no fifth preset.\n");
+    put("kind\tname\tsun\tlights\tgi\treflections\tclear\tvolume\tword\n");
+    unsigned levels[kRtPartCount]{};
+    for (unsigned quality = 0u; quality < kRtPresetCount; ++quality) {
+        galaxy::render::RenderConfig::ray_tracing_preset_levels(quality, levels);
+        put("preset\t%s", kPresetNames[quality]);
+        for (unsigned p = 0; p < kRtPartCount; ++p) {
+            put("\t%u", levels[p]);
+        }
+        put("\t0x%05x\n", static_cast<unsigned>(rt_parts_of_quality(quality)));
+    }
+    for (unsigned p = 0; p < kRtPartCount; ++p) {
+        for (unsigned level = 0u; level <= 4u; ++level) {
+            unsigned one[kRtPartCount]{};
+            one[p] = level;
+            put("level\t%s=%s", kPartNames[p], kLevelNames[level]);
+            for (unsigned q = 0; q < kRtPartCount; ++q) {
+                put("\t%u", one[q]);
+            }
+            put("\t0x%05x\n", static_cast<unsigned>(rt_parts_of_levels(one)));
+        }
+    }
+    std::ofstream out(path, std::ios::binary);
+    out << text;
+    return static_cast<bool>(out.flush());
 }
 
 // Every mix of the parts plans a graph whose passes each find their inputs written earlier in the frame (or a pair's
@@ -3560,7 +3673,10 @@ bool every_timed_pass_has_a_bucket() {
     return ok;
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--preset-map") {
+        return write_preset_map(argv[2]) ? 0 : 1;
+    }
     bool ok = true;
     ok &= every_timed_pass_has_a_bucket();
     ok &= the_raster_names_list_items();
@@ -3571,6 +3687,8 @@ int main() {
     ok &= a_normal_less_clear_mesh_is_smooth_across_strips();
     ok &= a_glowing_room_takes_a_spine();
     ok &= the_quality_presets_set_each_part();
+    ok &= every_custom_vector_is_its_own_word();
+    ok &= the_readiness_reads_back();
     ok &= every_mix_of_parts_plans_a_whole_graph();
     ok &= the_graph_is_in_order();
     ok &= inactive_schedules_nothing_and_allocates_nothing();

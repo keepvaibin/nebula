@@ -594,7 +594,7 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Low     the sun traced at medium; the lamps, reflections and clear things at low; the sky's light alone for the
 //           bounce (no traced bounce); no volume;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
-//           roughness 0.5 (rt_mirror.hlsli kTracedRoughMedium);
+//           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
 //   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): two
 //           reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal), two rays to the sun's disc,
@@ -605,8 +605,11 @@ inline constexpr std::uint32_t kRtPartUltraShift = 16u;
 inline constexpr std::uint32_t kRtPartsAllUltra = 0x3Fu << kRtPartUltraShift;
 inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsAllUltra;
 inline constexpr unsigned kRtPartCount = 6u;
+// The four presets are the only qualities (v2: no fifth, path-traced one). A quality past Ultra is no preset: it traces
+// no part (none is chosen for it in silence, Ultra or another), and the walk's request says it was refused.
+inline constexpr unsigned kRtPresetCount = 4u;
 [[nodiscard]] constexpr std::uint32_t rt_parts_of_quality(unsigned quality) noexcept {
-    return quality == 0u ? kRtPartsLow : quality == 1u ? kRtPartsMedium : quality >= 3u ? kRtPartsUltra : kRtPartsHigh;
+    return quality == 0u ? kRtPartsLow : quality == 1u ? kRtPartsMedium : quality == 2u ? kRtPartsHigh : quality == 3u ? kRtPartsUltra : 0u;
 }
 // The parts by each one's level as the menu sets it (RenderConfig::ray_tracing_levels, the order of rt_frame.hlsli's
 // kPartSun .. kPartVolume): 0 off, 1 low, 2 medium, 3 high, 4 ultra (high with the part's Ultra bit; the reflections'
@@ -622,6 +625,24 @@ inline constexpr unsigned kRtPartCount = 6u;
         }
     }
     return parts;
+}
+// The parts a request names: Custom's six levels, else its preset's parts. Both of the walk's entry points take this
+// one word (rt_glue.cpp: the frame's input and the raster's stand-ins), so the two never read the settings apart.
+// `valid` false: a preset past Ultra, or a level past 4 (ultra): no part is traced, rather than one chosen in silence.
+struct RtPartsRequest {
+    std::uint32_t parts = kRtPartsHigh;
+    bool valid = true;
+};
+[[nodiscard]] constexpr RtPartsRequest rt_parts_of_request(bool custom, unsigned quality, const unsigned (&levels)[kRtPartCount]) noexcept {
+    if (custom) {
+        for (unsigned p = 0; p < kRtPartCount; ++p) {
+            if (levels[p] > 4u) {
+                return {0u, false};
+            }
+        }
+        return {rt_parts_of_levels(levels), true};
+    }
+    return {rt_parts_of_quality(quality), quality < kRtPresetCount};
 }
 // A part's level in a parts word, as rt_parts_of_levels took it: 0 off to 3 high, 4 ultra (its Ultra bit).
 [[nodiscard]] constexpr unsigned rt_part_level(std::uint32_t parts, unsigned part) noexcept {
@@ -1090,12 +1111,16 @@ public:
     // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
     // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
     // traced as a player's, the clear layer the raster's until they are made.
-    // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up.
+    // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up. False at once when a
+    // pass is left for a time out of play (Direct3D 12 in play makes only what the cache holds): nothing would end it.
     [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
         RtHoldWatch watch;
         watch.since = std::chrono::steady_clock::now();
         watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
         while (!backend_.poll() && !backend_.failed()) {
+            if (backend_.passes_left_for_later() != 0u) {
+                return false;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             if (watch.still_too_long(g_rt_pipelines_made.load(std::memory_order_acquire), std::chrono::steady_clock::now(), still_most)) {
                 return false;

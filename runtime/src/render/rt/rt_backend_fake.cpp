@@ -104,6 +104,11 @@ bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return started(); }  // (its start makes everything at once)
 bool Backend::clear_ready() noexcept { return started(); }
+// Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
+bool rt_prepares_ahead() noexcept { return false; }
+bool rt_prepare(gpu::Device*) { return false; }
+void rt_release_prepared() noexcept {}
+unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {}
 std::uint32_t Backend::make_every_pass() {
     // Its start makes every pass at once: none is missing once started; without a start every pass of the table is

@@ -616,6 +616,11 @@ bool Backend::clear_ready() noexcept {
     return true;
 }
 
+// Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
+bool rt_prepares_ahead() noexcept { return false; }
+bool rt_prepare(gpu::Device*) { return false; }
+void rt_release_prepared() noexcept {}
+unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {
     if (state_ != nullptr) {
         state_->maker.wait();

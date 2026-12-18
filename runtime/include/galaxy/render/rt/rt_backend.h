@@ -280,6 +280,17 @@ using ProgramBufferIs = bool (*)(const void* context, std::uint32_t handle);
 [[nodiscard]] ProgramCheck program_check(std::span<const ProgramBinding> layout, const ProgramBinds& binds, const void* context,
                                          ProgramImageOf image_of, ProgramBufferIs buffer_is) noexcept;
 
+// Ray tracing's passes made ahead, out of play, while the setting is off on a device that traces (RenderCore::
+// rt_follow_setting), so a start in play makes none: Backend::start takes them. Direct3D 12 alone (rt_prepares_ahead): its
+// pipeline creations hold every Present (core/present_gate.h), and a start in play compiles nothing there (the passes the
+// cache does not hold are left for the next time out of play: Backend::passes_left_for_later). The other back ends make
+// their passes beside the frames (no gate) and make none ahead. rt_prepare: false where none are made (in play, a diagnostic
+// of cold passes, a device that cannot trace); true once begun or made for this device. rt_release_prepared: before the
+// device goes.
+[[nodiscard]] bool rt_prepares_ahead() noexcept;
+bool rt_prepare(gpu::Device* device);
+void rt_release_prepared() noexcept;
+
 class Backend {
 public:
     Backend();
@@ -306,6 +317,9 @@ public:
     // with poll on a start whose pipelines were all made at once (a warm driver cache, the fake).
     [[nodiscard]] bool clear_ready() noexcept;
     void wait() noexcept;
+    // Passes a start in play left for the next time out of play (Direct3D 12: not in the cache, and nothing is compiled in
+    // play); poll is false until they are made. 0 on the other back ends.
+    [[nodiscard]] unsigned passes_left_for_later() const noexcept;
     // Every pass of the table made now (after the start's, which it waits for), the reference's too that are otherwise
     // made at their first dispatch: a device test's proof that the driver takes the whole table. The passes still
     // without a pipeline afterwards (refused by the driver, or no shader bytes); every pass of the table when the

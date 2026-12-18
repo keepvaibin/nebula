@@ -779,6 +779,11 @@ bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return started(); }  // (its start makes every pass at once)
 bool Backend::clear_ready() noexcept { return started(); }  // (the clear layer's passes with the rest)
+// Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
+bool rt_prepares_ahead() noexcept { return false; }
+bool rt_prepare(gpu::Device*) { return false; }
+void rt_release_prepared() noexcept {}
+unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {}
 // Its start makes every pass at once and refuses to start without all of them: none is missing once started; without
 // a start every pass of the table is (the probe is shaders_load's; Metal builds no opacity micromaps: Metal has none.
@@ -2034,6 +2039,11 @@ bool Backend::started() const noexcept { return false; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return false; }
 bool Backend::clear_ready() noexcept { return false; }
+// (a build without Metal ray tracing) Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
+bool rt_prepares_ahead() noexcept { return false; }
+bool rt_prepare(gpu::Device*) { return false; }
+void rt_release_prepared() noexcept {}
+unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {}
 // Not started: every pass of the table is missing (the probe is shaders_load's; no opacity micromaps here).
 std::uint32_t Backend::make_every_pass() {

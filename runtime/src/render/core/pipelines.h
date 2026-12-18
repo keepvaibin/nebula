@@ -85,6 +85,11 @@ public:
     // (the motion pass then drawn for the tracer). Set before the frame's pipelines are queued (RenderCore::follow_vis_forms).
     void set_vis_forms(bool on) noexcept { vis_forms_.store(on, std::memory_order_relaxed); }
     [[nodiscard]] bool vis_forms() const noexcept { return vis_forms_.load(std::memory_order_relaxed); }
+    // The visibility forms kept ready while they are off (RenderCore::follow_vis_forms: Direct3D 12, a device that traces,
+    // ray tracing off): left for a load's wait (left_jobs_), so ray tracing turned on in play finds them made and no
+    // worker compiles one while a Present waits (present_gate.h; RC8b's live switch queued every form again in play).
+    void set_vis_spare(bool on) noexcept { vis_spare_.store(on, std::memory_order_relaxed); }
+    [[nodiscard]] bool vis_spare() const noexcept { return vis_spare_.load(std::memory_order_relaxed); }
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                  bool one_pass);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
@@ -238,6 +243,7 @@ private:
     bool start_drained_ = false;  // this run's start's set drained (drained): the cache written from then holds it
     std::atomic<std::uint64_t> start_settings_{0u};
     std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
+    std::atomic<bool> vis_spare_{false};
     std::atomic<bool> warm_{false}, warm_decided_{false};
     std::filesystem::path targets_file_;
     std::unordered_set<std::uint64_t> target_cached_;  // in the cache the driver took at the start
