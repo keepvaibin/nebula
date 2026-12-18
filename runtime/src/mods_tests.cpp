@@ -2640,9 +2640,11 @@ bool no_program_is_started(const char* self) {
         archive_write_free(w);
         ok &= expect(can, (std::string(name) + ": written").c_str());
     };
-    for (const auto& [name, filter] : {std::pair{"plain.tar", archive_write_add_filter_none},
-                                       std::pair{"packed.tar.gz", archive_write_add_filter_gzip},
-                                       std::pair{"packed.tar.xz", archive_write_add_filter_xz}}) {
+    // The pointer type said: clang with libstdc++ deduces std::pair{name, function} as holding a function type.
+    using Filter = std::pair<const char*, int (*)(archive*)>;
+    for (const auto& [name, filter] : {Filter{"plain.tar", archive_write_add_filter_none},
+                                       Filter{"packed.tar.gz", archive_write_add_filter_gzip},
+                                       Filter{"packed.tar.xz", archive_write_add_filter_xz}}) {
         pack(name, archive_write_set_format_pax_restricted, filter);
         ok &= expect(!galaxy::mods::is_mod_archive(root / name), (std::string(name) + ": not an archive Nebula reads").c_str());
         const galaxy::mods::ImportResult refused = galaxy::mods::import_mod(root / name, root / "mods");
