@@ -1147,6 +1147,7 @@ void RendererVk::prepare_temporal_upscaler() {
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
+        note_temporal_upscaler_running(0u);  // the settings say what runs (render_config.h), as Direct3D 12's (D-29)
         return;
     }
     const unsigned rw = render_map.width;
@@ -1189,6 +1190,7 @@ void RendererVk::prepare_temporal_upscaler() {
     temporal_quality_ = quality;
     temporal_rr_ = rr;
     temporal_wide_ = wide;
+    note_temporal_upscaler_running(kind);
 #if defined(_WIN32)
     if (kind == 3u) {
         temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);

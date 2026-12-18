@@ -745,6 +745,11 @@ private:
         if (g_api.set_constants(constants, token, viewport_) != sl::Result::eOk) {
             return failed("ray reconstruction constants");
         }
+        // Frame generation reads the camera from its own viewport (0), with Ray Reconstruction as with DLSS alone: the
+        // same constants under the same token (A-019: by the early return to this path it never had them).
+        if (streamline::frame_generation_supported()) {
+            (void)g_api.set_constants(constants, token, sl::ViewportHandle{0u});
+        }
         if (rr_options_.outputWidth != in.output_width || rr_options_.outputHeight != in.output_height ||
             std::memcmp(rr_view_, guides.world_to_view, sizeof(rr_view_)) != 0) {
             // One place fills them for both renderers: ePresetF on every mode, linear HDR colour, packed normals (spec 4.1).
