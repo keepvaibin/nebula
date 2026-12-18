@@ -37,7 +37,7 @@
   ],
   "expect": [
     {
-      "log": "\\[rt\\] ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] Direct3D 11: not started \\(this renderer does not trace\\)"
     },
     {
       "fact": "camera.pos",
