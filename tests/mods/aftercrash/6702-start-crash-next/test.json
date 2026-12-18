@@ -58,7 +58,7 @@
       "has": {
         "twice": false,
         "enabled": true,
-        "text": "crash-start closed Nebula unexpectedly. It is off for this start.",
+        "text": "crash-start closed Nebula unexpectedly and is disabled for this session.",
         "focus": "KEEP IT OFF"
       }
     },

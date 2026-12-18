@@ -48,7 +48,7 @@
       "has": {
         "twice": false,
         "enabled": true,
-        "text": "guard-deep closed Nebula unexpectedly. It is off for this start."
+        "text": "guard-deep closed Nebula unexpectedly and is disabled for this session."
       }
     },
     {
