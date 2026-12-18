@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Imports a mod into the mods folder (mods.h) from a folder or an archive (zip, 7z, RAR 4 and 5, tar and its
-// compressions, read with libarchive).
+// Imports a mod into the mods folder (mods.h) from a folder or an archive (zip, 7z, RAR 4 and 5, read with libarchive;
+// mod_archive_formats.h).
 // - Files are written to a hidden staging folder first and renamed into place only when complete, so a failed or
 //   cancelled import leaves nothing behind.
 // - An archive's single top folder (with only notes beside it) becomes the mod's folder.

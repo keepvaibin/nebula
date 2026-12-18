@@ -111,15 +111,19 @@ The FSR 3 upscaler and its DX12 and Vulkan backends, built from <https://github.
 (tag `v1.1.4`, downloaded and checked by SHA-256 at configure time) and linked into the game. Copyright (c)
 2023-2024 Advanced Micro Devices, Inc. License: MIT, the SDK's `LICENSE.txt`.
 
-## libarchive 3.8.1, xz 5.8.1, zlib 1.3.1
+## libarchive 3.8.11, xz 5.8.5, zlib 1.4
 
-`third_party/archive/` holds the libraries the mod importer reads zip, 7z and rar archives with: libarchive (BSD-2-Clause,
+`third_party/archive/` holds the libraries the mod importer reads zip, 7z and rar archives with (versions, sources and
+SHA-256 of the release files in `third_party/vendor.tsv`): libarchive (BSD-2-Clause,
 `third_party/archive/libarchive/COPYING`), xz's liblzma (0BSD, `third_party/archive/xz/COPYING.0BSD`) and zlib (Zlib,
 `third_party/archive/zlib/LICENSE`). xz's shell scripts (`src/scripts`) are not included, so its `CMakeLists.txt`
 configures them only when they are built. `third_party/archive/xz/COPYING.GPLv2`, `third_party/archive/xz/COPYING.GPLv3` and
 `third_party/archive/xz/COPYING.LGPLv2.1` are the terms of xz's scripts, build files and command line tools' `getopt`, as
 `third_party/archive/xz/COPYING` says; Nebula builds liblzma alone and none of them. libarchive's `contrib/` is not included either: on Android its headers
 include `android_lf.h`, which `cmake/android/android_lf.h` stands in for (64-bit ABIs only, where there is nothing to map).
+zlib's `contrib/` holds only its `CMakeLists.txt` (every contribution there is off unless asked for) and its README.
+`tests/fuzz/mod_import_fuzz/seed-*` are archives from libarchive's own test suite (`libarchive/test/*.uu`, same
+license), the fuzz target's starting inputs.
 
 ## SMAA (MIT)
 
@@ -172,10 +176,10 @@ Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious 
 `third_party/bcdec/bcdec.h` (v0.98) from <https://github.com/iOrange/bcdec> decodes texture packs' BC1-BC5 and BC7
 DDS files. Copyright (c) 2022 Sergii Kudlai, used under the MIT alternative: `third_party/bcdec/LICENSE`.
 
-## libwebp 1.5.0 decoder (BSD-3-Clause)
+## libwebp 1.6.0 decoder (BSD-3-Clause)
 
-`third_party/libwebp/` holds unmodified files of libwebp 1.5.0 from <https://chromium.googlesource.com/webm/libwebp>
-(tag v1.5.0): the decoder's sources as upstream's libwebpdecoder builds them (`src/dec`, the decoding parts of
+`third_party/libwebp/` holds unmodified files of libwebp 1.6.0 from <https://chromium.googlesource.com/webm/libwebp>
+(tag v1.6.0; release file and SHA-256 in `third_party/vendor.tsv`): the decoder's sources as upstream's libwebpdecoder builds them (`src/dec`, the decoding parts of
 `src/dsp` and `src/utils`) and the headers they include, built by `third_party/libwebp.cmake`. It reads mods' WebP
 icons, banners and pictures. Copyright (c) 2010, Google Inc. License: `third_party/libwebp/COPYING`; Google's patent
 grant: `third_party/libwebp/PATENTS`; authors: `third_party/libwebp/AUTHORS`.
