@@ -746,9 +746,11 @@ def test_game_data_is_looked_through(monkeypatch, tmp_path):
         return module
     monkeypatch.setattr(run, "load_module", stands)
     args = run.arguments(["--dry-run", "--pak", str(pak)])
-    assert "23 skies" in run.check_data(args, None)
+    assert "48 stages' fluids" in run.check_data(args, None) and "skies" not in run.check_data(args, None)
     faults = [(dict(files={k: v for k, v in names.items() if not k.startswith(begins) or not k.endswith(ends)}), name) for begins, ends, _, _, name in run.IN_PAK]
-    faults += [(dict(files={k: v for k, v in names.items() if k != "NebulaData/Sky/Stage7"}), "skies: 22 of 23"), (dict(files=dict(names, **{"NebulaData/Surfaces.npbr": (16, 40)})), "the surfaces: 0 of 1"),
+    faults += [(dict(files={k: v for k, v in names.items() if k != "NebulaData/Fluid/Stage7/Fluid.nfld"}), "stages' fluids: 47 of 48"),
+               (dict(files=dict(names, **{"NebulaData/Sky/Stage7": (16, 40)})), "no skies' texels, retired, where it holds 1"),
+               (dict(files=dict(names, **{f"NebulaData/Probes/Stage{i}": (4, 40) for i in range(46)})), "baked light, retired, where it holds 46"), (dict(files=dict(names, **{"NebulaData/Surfaces.npbr": (16, 40)})), "the surfaces: 0 of 1"),
                (dict(files=dict(names, **{"NebulaData/Surfaces.npbr": (0, 4)})), "the surfaces: 0 of 1"), (dict(header=(wanted - 1, "RMGE01")), f"store {wanted - 1}"), (dict(header=(wanted, "RMGP01")), "RMGP01")]
     good = dict(said)
     for change, word in faults:

@@ -534,58 +534,30 @@ fn place_rt_tables(pak: &mut File, at: &mut u64, stats: &mut Stats) -> Result<Ve
     Ok(placed)
 }
 
-/// The most a stage's baked light takes in the store (probe_bake.rs).
-const PROBE_BYTES: usize =
-    if cfg!(any(target_os = "android", target_os = "ios")) { pbr_pack::probe_bake::MOBILE } else { pbr_pack::probe_bake::DESKTOP };
-/// The skies' part of the time the section takes; the stages' light is the rest.
-const SKIES_SHARE: f64 = 0.5;
+/// The largest side of a sky's face the cook draws: a quarter of the art's (sky_hdr.rs SIDE_MOST) on a computer, an eighth
+/// on any phone or tablet (an iPhone or an iPad as an Android one, C-04). The stages' records take their suns and each
+/// sky's mean light from it (pbr_pack.rs). Its texels are not stored: no renderer reads a sky's cube (A-002, C-02).
+const SKY_SIDE: usize = if cfg!(any(target_os = "android", target_os = "ios")) { sky_hdr::SIDE_MOST / 8 } else { sky_hdr::SIDE_MOST / 4 };
 
-/// The largest side of a sky's face in the store, 34 MB a sky with its levels, and a quarter of that on a phone or a
-/// tablet. The art asks for up to four times it (sky_hdr.rs SIDE_MOST, 537 MB a sky): the number goes up with the pass
-/// that draws the cubes, which nothing reads until then but the fill and the stars of their section.
-const SKY_SIDE: usize = if cfg!(target_os = "android") { sky_hdr::SIDE_MOST / 8 } else { sky_hdr::SIDE_MOST / 4 };
-
-/// The surfaces', the stages' and the skies' section (pbr_pack.rs) and each sky's texels beside it, a file a sky. Two
-/// skies of the same texels are one place with two names. A disc whose surfaces the tables do not all name (another
-/// region's) has none, and why is told: the renderer then goes by each draw's own words.
+/// The surfaces', the stages' and the skies' section (pbr_pack.rs). Each sky's texels and each stage's baked light are
+/// cooked by no step here and stored nowhere: no renderer reads them (A-002, C-02; 991 MB of 5,220 and their bake's
+/// time; the traced picture takes a sky's mean light from the section). A disc whose surfaces the tables do not all name
+/// (another region's) has none, and why is told: the renderer then goes by each draw's own words.
 ///
-/// `tell` takes the share of the skies and the stages' light done by now, and says whether the player lets it go on.
+/// `tell` takes the share done by now, and says whether the player lets it go on.
 fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> bool, stats: &mut Stats) -> Result<Vec<store::Placed>> {
     let tables = census_invariants::shipped()?;
     let gathered = std::mem::take(&mut stats.gathered);
-    let skies = pbr_pack::sky_count(&tables);
-    let tell = std::cell::RefCell::new(tell);
-    let told = |share: f64| if (*tell.borrow_mut())(share.min(1.0)) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) };
     let item = |bytes: Vec<u8>| vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }];
     let start = *at;
-    let mut placed: Vec<store::Placed> = Vec::new();
-    let mut seen: BTreeMap<(u64, usize), usize> = BTreeMap::new();
-    let mut take = |sky: pbr_pack::SkyStream| -> Result<()> {
-        let path = format!("{}/{}", pbr_pack::SKIES, sky.name);
-        match seen.insert((sky.sum, sky.bytes.len()), placed.len()) {
-            Some(n) => {
-                let same = store::Placed { path, position: placed[n].position, size: placed[n].size, folder: false };
-                placed.push(same);
-            }
-            None => placed.extend(place(pak, at, &path, item(sky.bytes), stats)?),
-        }
-        told(SKIES_SHARE * placed.len() as f64 / skies.max(1) as f64)
+    let mut skies = 0usize;
+    let count = pbr_pack::sky_count(&tables).max(1);
+    let mut drop_sky = |_: pbr_pack::SkyStream| -> Result<()> {
+        skies += 1;
+        if tell(skies as f64 / count as f64) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
     };
-    // The stages' baked light goes after the skies, whose places `take` writes down.
-    let mut probes: Vec<pbr_pack::probe_bake::Probes> = Vec::new();
-    let mut keep = |baked: pbr_pack::probe_bake::Probes| {
-        probes.push(baked);
-        told(SKIES_SHARE + (1.0 - SKIES_SHARE) * probes.len() as f64 / tables.celestial.len().max(1) as f64)
-    };
-    match gathered.cook_lit(&tables, SKY_SIDE, &mut take, Some((PROBE_BYTES, &mut keep))) {
-        Ok((pack, _)) => {
-            for baked in probes {
-                let path = format!("{}/{}", pbr_pack::probe_bake::PROBES, baked.stage);
-                placed.extend(place(pak, at, &path, item(baked.to_bytes()), stats)?);
-            }
-            placed.extend(place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats)?);
-            Ok(placed)
-        }
+    match gathered.cook_lit(&tables, SKY_SIDE, &mut drop_sky, None) {
+        Ok((pack, _)) => place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats),
         // A stop, or a disk that does not take it, ends the import.
         Err(why) if why.is::<Cancelled>() || why.chain().any(|e| e.is::<std::io::Error>()) => Err(why),
         Err(why) => {
@@ -772,7 +744,10 @@ pub fn write_cooked_pak(
     let item = StoreItem { path: String::new(), order: 0, bytes: Some(texture::names_table(&mut rows)) };
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
-    placed.extend(fluid_pack::embed::place_fluid_paks(&mut pak, &mut at, &files, read, stats)?);
+    // The stages' fluids, some 100 s on one thread: stopped between stages when the player stops the import (C-03).
+    placed.extend(fluid_pack::embed::place_fluid_paks_told(&mut pak, &mut at, &files, read, stats, &mut |_| {
+        progress(first + of_files, total)
+    })?);
     let mut tell = |share: f64| progress(first + of_files + (share.clamp(0.0, 1.0) * (total - first - of_files) as f64) as u64, total);
     placed.extend(place_surfaces(&mut pak, &mut at, &mut tell, stats)?);
     if !progress(total, total) {

@@ -17,7 +17,7 @@ fn pak() -> PathBuf {
 
 #[test]
 #[ignore = "needs an imported game: LUMA_GAME_PAK"]
-fn the_store_has_its_surfaces_skies_and_baked_light() {
+fn the_store_has_its_surfaces_and_no_unread_light() {
     let pak = pak();
     let view = PakStore::open(&pak).unwrap();
     let files: Vec<&str> = view.files().collect();
@@ -25,26 +25,12 @@ fn the_store_has_its_surfaces_skies_and_baked_light() {
     let pack = pbr_pack::Pack::read(&store::read_file(&pak, pbr_pack::PATH).expect("the store has no surfaces' section")).unwrap();
     assert!(pack.records.len() > 4000 && pack.uses.len() > 7000, "{} records, {} uses", pack.records.len(), pack.uses.len());
     assert_eq!(pack.stages.len(), STAGES);
-    assert_eq!(under(pbr_pack::SKIES), pack.skies.len(), "a file a sky");
-    for sky in &pack.skies {
-        let bytes = store::read_file(&pak, &format!("{}/{}", pbr_pack::SKIES, sky.name)).unwrap();
-        assert_eq!((bytes.len() as u64, pbr_pack::sum(&bytes)), (sky.bytes, sky.sum), "{}", sky.name);
-    }
-    let mut lit = 0;
-    for stage in &pack.stages {
-        let path = format!("{}/{}", pbr_pack::probe_bake::PROBES, stage.name);
-        if store::has_file(&pak, &path).unwrap() {
-            let probes = pbr_pack::probe_bake::Probes::read(&store::read_file(&pak, &path).unwrap()).unwrap();
-            assert_eq!(probes.stage, stage.name);
-            assert!(!probes.records.is_empty(), "{path}");
-            lit += 1;
-        } else {
-            println!("{}: no baked light (a stage with no ground)", stage.name);
-        }
-    }
-    println!("{} records, {} uses, {} skies, {lit} stages with baked light", pack.records.len(), pack.uses.len(), pack.skies.len());
-    assert_eq!(under(pbr_pack::probe_bake::PROBES), lit, "a file a stage, no other");
-    assert!(lit + 4 >= STAGES, "only {lit} of {STAGES} stages have baked light");
+    // No sky's texels and no stage's baked light: no renderer reads them (A-002, C-02). The section keeps each sky's row,
+    // its mean light the traced picture's sky.
+    assert_eq!(under(pbr_pack::SKIES), 0, "a sky's texels in the store");
+    assert_eq!(under(pbr_pack::probe_bake::PROBES), 0, "a stage's baked light in the store");
+    assert!(pack.skies.len() >= 20 && pack.skies.iter().all(|s| s.fill.iter().all(|v| v.is_finite() && *v >= 0.0)), "{} skies", pack.skies.len());
+    println!("{} records, {} uses, {} skies", pack.records.len(), pack.uses.len(), pack.skies.len());
 }
 
 #[test]

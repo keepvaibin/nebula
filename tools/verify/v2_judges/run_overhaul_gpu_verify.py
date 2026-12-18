@@ -81,9 +81,11 @@ COOK = "cook"
 
 # What game data made by this tree holds besides the disc's own files: a name's beginning and end, how its files begin, and how
 # many there are for the American disc. A cook that lost one of them plays on without it and says nothing.
-IN_PAK = (("NebulaData/Surfaces.npbr", "", b"NPBR", 1, "the surfaces"), ("NebulaData/Sky/", "", b"", 23, "skies"),
-          ("NebulaData/Probes/", "", b"NPRO", 46, "stages' baked light"), ("NebulaData/Fluid/", "/Fluid.nfld", b"NFLD", 48, "stages' fluids"),
+IN_PAK = (("NebulaData/Surfaces.npbr", "", b"NPBR", 1, "the surfaces"), ("NebulaData/Fluid/", "/Fluid.nfld", b"NFLD", 48, "stages' fluids"),
           ("NebulaData/Fluid/", "/FluidMobile.nfld", b"NFLD", 48, "stages' fluids for a phone"), ("NebulaData/Pipelines.bin", "", b"NBPI", 1, "the pipelines"))
+# What it no longer holds: the skies' texels and the stages' baked light, which no renderer read (the traced picture takes a sky's
+# fill from Surfaces.npbr), retired at store 65 (some 991 MB). A pak that still has them is an older importer's.
+RETIRED = (("NebulaData/Sky/", "skies' texels"), ("NebulaData/Probes/", "stages' baked light"))
 
 _STILL = ("GALAXY_DYNAMIC_RESOLUTION=0", "GALAXY_FRAME_GENERATION=0", "GALAXY_MAX_FPS=60")
 _RAYS = ("GALAXY_RAY_TRACING=1", "GALAXY_RAY_TRACING_QUALITY=high")
@@ -249,7 +251,7 @@ def assemble(folders, target: pathlib.Path) -> pathlib.Path:
 
 
 def pak_lacks(pak) -> list:
-    """What game data lacks of IN_PAK, each in a few words."""
+    """What game data lacks of IN_PAK, and what it keeps of RETIRED, each in a few words."""
     files = load_module(TREE / "tools" / "verify" / "pakfiles.py", "pakfiles")
     lacks = []
     with open(pak, "rb") as f:
@@ -262,6 +264,10 @@ def pak_lacks(pak) -> list:
                     whole += size > len(magic) and f.read(len(magic)) == magic
             if whole < count:
                 lacks.append(f"{what}: {whole} of {count}")
+        for begins, what in RETIRED:
+            kept = sum(path.startswith(begins) for path in there)
+            if kept:
+                lacks.append(f"no {what}, retired, where it holds {kept}")
     return lacks
 
 
