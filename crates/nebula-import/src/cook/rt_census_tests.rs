@@ -1807,3 +1807,35 @@ mod dump {
         std::fs::write(out, text).unwrap();
     }
 }
+
+/// A review row's colour is the art's, encoded (hit_record::Decided::colour, pbr_pack::by_review): where it stands for a
+/// material whose signature row (materials.tsv) gives a linear albedo, it is that albedo encoded once. The Star Chips'
+/// rows held the albedo itself, which the shader then decoded a second time: the blue chip traced navy, the yellow one
+/// brown-orange.
+#[test]
+fn a_review_colour_over_a_signature_albedo_is_it_encoded_once() {
+    const SIGNATURES: &str = include_str!("../../data/materials.tsv");
+    let mut albedo: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+    for line in SIGNATURES.lines().filter(|l| !l.starts_with('#')) {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let Some(given) = cells.iter().find_map(|c| c.trim().strip_prefix("albedo=")) else { continue };
+        let v: Vec<f64> = given.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let (Some(name), [r, g, b]) = (cells.get(1), v.as_slice()) {
+            albedo.insert(name.trim().to_ascii_lowercase(), [*r, *g, *b]);
+        }
+    }
+    let mut met = 0usize;
+    let mut wrong = Vec::new();
+    for (line, row) in material_rows() {
+        let colour: Vec<f64> = row["colour"].split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        let name = format!("{}/{}", row["model"], row["material"]).to_ascii_lowercase();
+        let (Some(linear), [r, g, b]) = (albedo.get(&name), colour.as_slice()) else { continue };
+        met += 1;
+        let want = linear.map(super::super::materials_table::encoded);
+        if [*r, *g, *b].iter().zip(want).any(|(c, w)| (c - w).abs() > 0.002) {
+            wrong.push(format!("line {line} {name}: colour {r} {g} {b}, its albedo {linear:?} encoded is {:.3} {:.3} {:.3}", want[0], want[1], want[2]));
+        }
+    }
+    assert!(met >= 2, "the Star Chips' rows are met ({met})");
+    assert!(wrong.is_empty(), "a review colour over a signature albedo is it encoded once:\n{}", wrong.join("\n"));
+}

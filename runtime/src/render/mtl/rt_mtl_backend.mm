@@ -779,6 +779,11 @@ bool Backend::started() const noexcept { return state_ != nullptr; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return started(); }  // (its start makes every pass at once)
 bool Backend::clear_ready() noexcept { return started(); }  // (the clear layer's passes with the rest)
+// Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
+bool rt_prepares_ahead() noexcept { return false; }
+bool rt_prepare(gpu::Device*) { return false; }
+void rt_release_prepared() noexcept {}
+unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {}
 // Its start makes every pass at once and refuses to start without all of them: none is missing once started; without
 // a start every pass of the table is (the probe is shaders_load's; Metal builds no opacity micromaps: Metal has none.
@@ -1544,6 +1549,10 @@ std::uint64_t Backend::timed_ticks(unsigned stretch, unsigned frame_slot) const 
 
 double Backend::ms_per_tick() const noexcept { return state_ != nullptr && state_->samples != nil ? state_->ms_tick : 0.0; }
 
+// Metal times by its encoders' samples, not by marks in one stream: no stretch's mark is another's (read_pass_times then
+// takes each pass's own time).
+std::uint64_t Backend::timed_since(unsigned, unsigned, unsigned) const { return ~std::uint64_t{0}; }
+
 // The tracer's graphics work as its encoders sampled the GPU's clock (kTimedTracer). Metal runs no async queue here
 // (begin_async): `async` stays false and the water's programs run in the graphics span.
 bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
@@ -2030,6 +2039,11 @@ bool Backend::started() const noexcept { return false; }
 bool Backend::failed() const noexcept { return false; }
 bool Backend::poll() noexcept { return false; }
 bool Backend::clear_ready() noexcept { return false; }
+// (a build without Metal ray tracing) Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
+bool rt_prepares_ahead() noexcept { return false; }
+bool rt_prepare(gpu::Device*) { return false; }
+void rt_release_prepared() noexcept {}
+unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {}
 // Not started: every pass of the table is missing (the probe is shaders_load's; no opacity micromaps here).
 std::uint32_t Backend::make_every_pass() {
@@ -2084,6 +2098,7 @@ void Backend::read_occluders(unsigned, std::uint32_t out[2u * kOccluderBins]) co
 }
 void Backend::time_mark(unsigned, bool) {}
 std::uint64_t Backend::timed_ticks(unsigned, unsigned) const { return 0u; }
+std::uint64_t Backend::timed_since(unsigned, unsigned, unsigned) const { return ~std::uint64_t{0}; }
 double Backend::ms_per_tick() const noexcept { return 0.0; }
 // Metal times no stretch and runs no async queue (begin_async): no queues' spans.
 bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {

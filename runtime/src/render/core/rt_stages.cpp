@@ -305,5 +305,21 @@ std::uint32_t rt_pipelines_made() noexcept {
     return ::galaxy::render::g_rt_pipelines_made.load(std::memory_order_acquire);
 }
 
+namespace {
+// One word: requested (bit 0), active (bit 1), the RtWait bits (8-15), the passes left (16-31).
+std::atomic<std::uint32_t> g_readiness{0u};
+}  // namespace
+
+RtReadiness rt_readiness() noexcept {
+    const std::uint32_t word = g_readiness.load(std::memory_order_acquire);
+    return {(word & 1u) != 0u, (word & 2u) != 0u, (word >> 8u) & 0xFFu, word >> 16u};
+}
+
+void note_rt_readiness(const RtReadiness& r) noexcept {
+    const std::uint32_t left = r.passes_left > 0xFFFFu ? 0xFFFFu : r.passes_left;
+    g_readiness.store((r.requested ? 1u : 0u) | (r.active ? 2u : 0u) | ((r.waiting_for & 0xFFu) << 8u) | (left << 16u),
+                      std::memory_order_release);
+}
+
 }  // namespace galaxy::render::rt
 #endif

@@ -149,9 +149,18 @@ void Pipelines::shutdown() noexcept {
     // Raised before the queue's lock is taken (P-333): a worker at the lowest preempted inside the lock by busy threads of
     // the normal priority holds it, and this thread with it, until Windows lifts it against starvation about 4 s later (a
     // second device loss while 6,544 jobs failed one after another: "pipeline workers stopped 4914").
+    // Above the normal priority for the stop (DUO1/F-003): a worker in a build in the driver cannot be cut short (the call
+    // holds the device the restore is about to release), and raised only to the normal priority it shared a CPU busy with
+    // normal threads: one restore waited 8.2 s for its build. Above them it finishes at the driver's own pace.
+    const auto stop_began = std::chrono::steady_clock::now();
     stopping_.store(true, std::memory_order_seq_cst);
+    last_stop_ = StopTimes{};
+    last_stop_.in_jobs = in_jobs_.load(std::memory_order_seq_cst);
     for (std::thread& thread : threads_) {
         galaxy::host::raise_waited_thread(thread);
+#if defined(_WIN32)
+        (void)SetThreadPriority(static_cast<HANDLE>(thread.native_handle()), THREAD_PRIORITY_ABOVE_NORMAL);
+#endif
     }
     {
         std::lock_guard guard(lock_);
@@ -168,6 +177,8 @@ void Pipelines::shutdown() noexcept {
     }
     threads_.clear();
     stopping_.store(false, std::memory_order_relaxed);
+    const auto joined = std::chrono::steady_clock::now();
+    last_stop_.joins_ms = std::chrono::duration_cast<std::chrono::milliseconds>(joined - stop_began).count();
     // The forms stored before the cache's last write are the ones it holds.
     std::vector<std::uint64_t> stored;
     try {
@@ -187,6 +198,7 @@ void Pipelines::shutdown() noexcept {
             delete directory;
         }
     }
+    last_stop_.cache_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - joined).count();
 }
 
 std::atomic<gpu::Pipeline*>* Pipelines::cell(std::uint64_t id, unsigned variant, unsigned aux) {
@@ -430,6 +442,7 @@ std::uint8_t scene_aux(std::uint32_t state, bool layer_window) noexcept {
 void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                         bool one_pass) {
     const bool vis = vis_forms();
+    const bool spare = !vis && vis_spare();
     motion = motion || vis;
     // The start's settings, which the targets file keeps (decide_warm): the first list's targets and passes. Set before its
     // jobs are queued, so the worker that takes one sees it.
@@ -456,6 +469,21 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
         for (const unsigned variant : variants) {
             add(variant, 0u);
             const bool scene = (variant & kSceneVariantTarget) == 0u && (variant & kSceneVariantSamplesMask) == 0u;
+            if (spare && scene) {
+                // The forms the visibility forms' queueing would ask for (vis on: motion on, scene_form below), left for a
+                // load's wait: a cell already made is passed over there, as here.
+                const auto vis_form = [&](bool layer_window) -> unsigned {
+                    const unsigned aux = scene_aux(entry.desc.state, layer_window);
+                    return aux_with_vis(one_pass && aux != 1u ? 4u : aux);
+                };
+                const unsigned out_of_window = vis_form(false);
+                const unsigned in_window = layer ? vis_form(true) : out_of_window;
+                for (const unsigned aux : {out_of_window, in_window}) {
+                    if (aux != 0u && (aux == out_of_window || in_window != out_of_window)) {
+                        later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+                    }
+                }
+            }
             if (!motion || !scene) {
                 continue;
             }
@@ -535,7 +563,12 @@ void Pipelines::worker() {
             std::deque<Job>& from = !jobs_.empty() ? jobs_ : left_jobs_;
             job = std::move(from.front());
             from.pop_front();
+            in_jobs_.fetch_add(1u, std::memory_order_seq_cst);
         }
+        struct JobEnd {
+            std::atomic<std::uint32_t>& count;
+            ~JobEnd() { count.fetch_sub(1u, std::memory_order_seq_cst); }
+        } job_end{in_jobs_};
         // A job someone waits for (a draw's, or any while the load waits) at the normal priority; else the lowest again. A
         // Present that waited for this thread's last creation raised it (present_gate.h). A stop raises every worker: one
         // that lowered itself before reading stopping_ is raised again here, else the stop's raise came after (P-333).

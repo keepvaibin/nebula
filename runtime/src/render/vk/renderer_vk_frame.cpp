@@ -1349,10 +1349,10 @@ bool RendererVk::ensure_motion_targets() {
     gpu::TextureRef motion = context.create_texture(width, height, 1u, VK_FORMAT_R16G16_SFLOAT, usage, true, "motion vectors");
     // A device that traces writes the mask from the tracer's reactive pass too (rt_reactive_begin): a storage image where
     // the format allows it.
-    VkFormatProperties r8{};
-    vkGetPhysicalDeviceFormatProperties(context.physical_device(), VK_FORMAT_R8_UNORM, &r8);
-    reactive_storable_ = context.rt_caps().enabled && (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0u;
-    gpu::TextureRef reactive = context.create_texture(width, height, 1u, VK_FORMAT_R8_UNORM,
+    VkFormatProperties mask{};
+    vkGetPhysicalDeviceFormatProperties(context.physical_device(), vk::kReactiveFormat, &mask);
+    reactive_storable_ = context.rt_caps().enabled && (mask.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0u;
+    gpu::TextureRef reactive = context.create_texture(width, height, 1u, vk::kReactiveFormat,
                                                       usage | (reactive_storable_ ? VK_IMAGE_USAGE_STORAGE_BIT : 0u), true, "reactive mask");
     if (!motion || !reactive) {
         std::cerr << "[Renderer] motion targets " << width << 'x' << height << " allocation failed\n";
@@ -1730,7 +1730,7 @@ vk::TemporalUpscaleInputs RendererVk::temporal_inputs(const vk::Texture& color, 
     in.depth = image(depth, depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     in.depth.barrier_aspects = depth_aspects(depth_format_);
     in.motion = image(motion, VK_FORMAT_R16G16_SFLOAT, kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    in.reactive = image(reactive, VK_FORMAT_R8_UNORM, kColor);
+    in.reactive = image(reactive, vk::kReactiveFormat, kColor);
     in.output = image(output, output.format, kColor | VK_IMAGE_USAGE_STORAGE_BIT);
     in.output.view = output.target_view;
     in.camera_near = scene_lens_[0];

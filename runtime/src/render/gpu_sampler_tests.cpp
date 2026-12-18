@@ -528,9 +528,15 @@ int main() {
                              "the worker's buffer is taken at a later boundary, the old one retired");
             const std::size_t grown_budget = room.bytes_per_frame();
             room.require_frame_bytes(room.capacity() - grown_budget * 2u + grown_budget + 1u);
-            passed &= expect(room.must_grow_now() && remake_upload_rings(device.Get(), slots, false, failed, old) &&
-                                 !room.making() && old.size() == 2u,
-                             "a frame that would fit neither its segment nor the spill: the ring grows at once");
+            const std::size_t big = room.requested();
+            passed &= expect(room.must_grow_now() && !remake_upload_rings(device.Get(), slots, false, failed, old) &&
+                                 room.making() && old.size() == 1u,
+                             "a frame that would fit neither its segment nor the spill, in a ring with chunks: the larger buffer "
+                             "made by a worker, none on this thread (RC8b: 4 to 32 MB made at once in play)");
+            room.begin_frame(0u);
+            const UploadRing::Allocation spilled = room.allocate(big, 256u);
+            passed &= expect(spilled.cpu != nullptr && spilled.resource != nullptr, "meanwhile the frame's bytes go to a chunk");
+            room.drop_made();
             room.reset();
         }
         {

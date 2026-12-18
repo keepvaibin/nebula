@@ -442,7 +442,10 @@ bool remake_upload_rings(gpu::Device* device, std::span<const UploadRingSlot> ri
             // (a shrink that more bytes overtook): the ring then grows at once below.
             // A buffer whose budget would not hold the frame is dropped as well (a frame that asked more since it was
             // begun): taken, the frame would not fit it either.
-            const bool now = ring.must_grow_now();
+            // A ring with chunks takes what fits neither its segment nor its spill in a chunk: it never waits for the
+            // worker's buffer, nor makes one on this thread (in RC8b the constant ring's 4 to 32 MB was made at once in
+            // play, after the tracer's first frame).
+            const bool now = ring.must_grow_now() && !slot.chunks;
             if (now && (ring.making_capacity() <= ring.capacity() ||
                         UploadRing::budget(ring.making_capacity(), slot.segments) < ring.needed_bytes())) {
                 ring.drop_made();
@@ -474,7 +477,7 @@ bool remake_upload_rings(gpu::Device* device, std::span<const UploadRingSlot> ri
         if (!all && capacity == had && !ring.kept_short()) {
             continue;
         }
-        const bool background = !all && !ring.must_grow_now();
+        const bool background = !all && !(ring.must_grow_now() && !slot.chunks);
         if (capacity != had) {
             std::cerr << "[gpu-rings] " << (capacity > had ? "grow " : "shrink ") << slot.name
                       << " frame-high-water-kb=" << (ring.high_water() >> 10u) << " asked-kb=" << (ring.requested() >> 10u)

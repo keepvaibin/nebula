@@ -9,6 +9,121 @@ using namespace galaxy::render;
 using namespace galaxy::render::core;
 using namespace galaxy::render::core::reference;
 
+// RenderCore::begin_walk_frame sizes a frame's ring rows from each block's model before the walk applies the operations of
+// the lists left undrawn before it and then its own (core::IncomingModels). The model it sizes from must be the one the walk
+// meets: lists registering, replacing, freeing and registering ids again, skipped in runs. The registry here keeps
+// Registries::apply's rule (registries.cpp): each list's registrations in order, each placed over what its id held; a free
+// leaves the model in place until its retirement. (Registries itself needs a device to link.)
+struct TestRegistry {
+    std::vector<GpuModel> models{GpuModel{}};
+    void apply(const RegistryOps& ops) {
+        for (const auto& [id, model] : ops.models) {
+            if (models.size() <= id) models.resize(id + 1u);
+            models[id] = model;
+        }
+    }
+    [[nodiscard]] const GpuModel* model_if_held(std::uint32_t id) const { return id < models.size() ? &models[id] : nullptr; }
+};
+
+GpuModel model_of(std::uint32_t matrices) {
+    GpuModel model;
+    model.draw_matrices.resize(matrices);
+    return model;
+}
+
+std::size_t matrices_of(const GpuModel* model) { return model != nullptr ? model->draw_matrices.size() : 0u; }
+
+const GpuModel* preflight(const IncomingModels& incoming, const TestRegistry& registry, std::uint32_t id) {
+    const GpuModel* model = incoming.incoming(id);
+    return model != nullptr ? model : registry.model_if_held(id);
+}
+
+int incoming_models_test() {
+    // A model first registered by an undrawn list, named by the next list with no registration of its own: before the fix
+    // the lookup went to the registry, where id 5 was past the end (frame_core.h's assert; an index past models_ without it).
+    {
+        TestRegistry registry;
+        RegistryOps skipped, own;
+        skipped.models.emplace_back(5u, model_of(7u));
+        const RegistryOps* deferred[] = {&skipped};
+        IncomingModels incoming;
+        incoming.gather(own, deferred, 1u);
+        if (matrices_of(preflight(incoming, registry, 5u)) != 7u) return 41;
+        IncomingModels own_only;
+        own_only.gather(own, nullptr, 0u);
+        if (preflight(own_only, registry, 5u) != nullptr) return 42;  // what the old lookup had: nothing to size from
+    }
+    // Replacement, several skipped lists, the list's own over them, one list registering an id twice, a larger count.
+    {
+        TestRegistry registry;
+        RegistryOps first;
+        first.models.emplace_back(3u, model_of(3u));
+        registry.apply(first);
+        RegistryOps a, b, own;
+        a.models.emplace_back(3u, model_of(7u));
+        b.models.emplace_back(3u, model_of(11u));
+        b.models.emplace_back(4u, model_of(300u));
+        const RegistryOps* deferred[] = {&a, &b};
+        IncomingModels incoming;
+        incoming.gather(own, deferred, 2u);
+        if (matrices_of(preflight(incoming, registry, 3u)) != 11u) return 43;  // the newest undrawn list's
+        if (matrices_of(preflight(incoming, registry, 4u)) != 300u) return 44;
+        own.models.emplace_back(3u, model_of(9u));
+        own.models.emplace_back(3u, model_of(13u));  // apply keeps a list's last
+        incoming.gather(own, deferred, 2u);
+        if (matrices_of(preflight(incoming, registry, 3u)) != 13u) return 45;
+        if (preflight(incoming, registry, 99u) != nullptr) return 46;  // never held: none, never past the end
+    }
+    // Lists of random registrations and frees, each left undrawn or walked at random (at most eight waiting, as RenderCore's
+    // kMostDeferredLists): at every walk the preflight's model for every id is the one the registry holds once the waiting
+    // lists' operations and the list's own are applied in order.
+    {
+        TestRegistry registry;
+        std::vector<RegistryOps> waiting;
+        std::uint32_t seed = 0x9e3779b9u;
+        const auto next = [&seed](std::uint32_t below) {
+            seed = seed * 1664525u + 1013904223u;
+            return (seed >> 8u) % below;
+        };
+        std::uint32_t walks = 0u, deferred_seen = 0u;
+        for (std::uint32_t list = 0; list < 4000u; ++list) {
+            RegistryOps own;
+            for (std::uint32_t r = next(4u); r != 0u; --r) {
+                own.models.emplace_back(1u + next(14u), model_of(1u + next(400u)));
+            }
+            for (std::uint32_t f = next(3u); f != 0u; --f) {
+                own.freed_models.push_back(1u + next(14u));
+            }
+            if (waiting.size() < 8u && next(3u) != 0u) {
+                waiting.push_back(std::move(own));  // left undrawn: its operations wait
+                continue;
+            }
+            std::vector<const RegistryOps*> deferred;
+            for (const RegistryOps& w : waiting) deferred.push_back(&w);
+            deferred_seen += static_cast<std::uint32_t>(deferred.size());
+            IncomingModels incoming;
+            incoming.gather(own, deferred.data(), deferred.size());
+            std::size_t expected[16];
+            for (std::uint32_t id = 0; id < 16u; ++id) expected[id] = matrices_of(preflight(incoming, registry, id));
+            for (const RegistryOps& w : waiting) registry.apply(w);
+            registry.apply(own);
+            waiting.clear();
+            for (std::uint32_t id = 0; id < 16u; ++id) {
+                if (matrices_of(registry.model_if_held(id)) != expected[id]) {
+                    std::printf("incoming models: list %u id %u: preflight %zu, walk %zu\n", list, id, expected[id],
+                                matrices_of(registry.model_if_held(id)));
+                    return 47;
+                }
+            }
+            ++walks;
+        }
+        if (walks < 500u || deferred_seen < 1000u) return 48;
+        std::printf("incoming models: %u walks, %u undrawn lists' operations before them, preflight = walk for every id\n", walks,
+                    deferred_seen);
+    }
+    return 0;
+}
+
 Affine34 view(float yaw) {
     float c = std::cos(yaw), s = std::sin(yaw);
     return {c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0};
@@ -419,6 +534,10 @@ int main() {
             }
         }
     }
+    if (const int failed = incoming_models_test(); failed != 0) {
+        return failed;
+    }
+    std::puts("PASS: a block's model before the walk is the one the walk meets, with undrawn lists' operations waiting.");
     std::puts(
         "PASS: one verdict per skeleton: a teleport of one joint shows the whole skeleton at b, a flip turns every "
         "joint to b.");
