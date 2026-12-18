@@ -36,6 +36,11 @@ inline constexpr VkFormat kSceneColorFormat = VK_FORMAT_A2B10G10R10_UNORM_PACK32
 inline constexpr VkFormat kTargetColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 // The effects layer's colour and transmittance (RendererD3D12's kLayerFormat): in the scene target's own encoding.
 inline constexpr VkFormat kLayerFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+// The upscalers' reactive mask (one channel, 0 to 1): a 16-bit float, not R8_UNORM, because Streamline's Vulkan table of
+// formats (sl.chi vulkan.cpp getFormat) has no R8_UNORM. DLSS Ray Reconstruction's bias tagged in R8_UNORM went to it as
+// an undefined format, four refusals a frame ("Cannot have undefined format"). FSR and XeSS read it as they read R8.
+// rt_reactive.hlsl writes it as r16f.
+inline constexpr VkFormat kReactiveFormat = VK_FORMAT_R16_SFLOAT;
 // The visibility buffer's word, the frame list item from 1 and the triangle (galaxy/render/rt/vis_buffer.h kVisFormat,
 // kWaterVisFormat), and the clear layer's first interface's own depth (32-bit, reversed, no stencil).
 inline constexpr VkFormat kVisFormatVk = VK_FORMAT_R32G32_UINT;

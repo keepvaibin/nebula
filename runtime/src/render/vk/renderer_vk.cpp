@@ -898,7 +898,7 @@ bool RendererVk::create_layouts() {
         attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[2] = attachments[0];
-        attachments[2].format = aux == 0u ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R8_UNORM;
+        attachments[2].format = aux == 0u ? VK_FORMAT_R16G16_SFLOAT : vk::kReactiveFormat;
         attachments[3] = attachments[0];
         attachments[3].format = vk::kLayerFormat;
         attachments[4] = attachments[3];
