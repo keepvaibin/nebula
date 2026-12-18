@@ -23,6 +23,7 @@ struct OutputReport {
     std::uint32_t fill_frames = 0u;
     std::uint64_t underruns = 0u;  // wakes that found the device holding nothing
     std::uint64_t changes = 0u;
+    std::uint64_t opens = 0u;      // endpoints opened: a change of the default output opens it again (0: no endpoint)
 };
 
 // Destroying a device stops it: no render call runs or starts after its destructor returns, and every thread it made
@@ -65,6 +66,9 @@ void set_audio_thread_name();
 namespace detail {
 // Tests: the next `opens` opens of an endpoint each take `milliseconds` longer, as a stuck driver's do.
 void set_audio_open_delay_for_tests(std::uint32_t milliseconds, std::uint32_t opens);
+// Tests: every open device sees the default output change, as when Windows makes a newly plugged controller's speaker the
+// default (GH/89): each opens the default endpoint again.
+void raise_audio_device_change_for_tests();
 }  // namespace detail
 #endif
 

@@ -3,6 +3,9 @@
 // 2 s bound, the clock pulls the sound meanwhile at the device's rate, the device thread takes over once the open ends,
 // and no two threads ever render at once. A device destroyed during an open that does not end returns within the bound
 // and renders nothing after. On a machine without an endpoint the device pulls on its own clock: the same holds.
+// GH/89: the default output changing under play (a DualShock 4's speaker that Windows makes the default when the pad is
+// plugged in; raise_audio_device_change_for_tests raises what the system raises): the device opens the default again each
+// time and the sound goes on, one render at a time, with neither a burst nor a long gap. Every render is silence.
 #include "galaxy/audio_device.h"
 
 #include <atomic>
@@ -30,6 +33,8 @@ struct Renders {
     std::atomic<std::uint64_t> calls{0};
     std::atomic<bool> after_stop{false};
     std::atomic<bool> stopped{false};
+    std::atomic<std::int64_t> last_ns{0};
+    std::atomic<std::int64_t> longest_gap_ns{0};
 };
 
 galaxy::host::AudioDevice::Render render_into(Renders* renders) {
@@ -47,6 +52,14 @@ galaxy::host::AudioDevice::Render render_into(Renders* renders) {
         }
         renders->frames += frames;
         renders->calls += 1u;
+        const std::int64_t now_ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const std::int64_t last = renders->last_ns.exchange(now_ns);
+        if (last != 0) {
+            std::int64_t longest = renders->longest_gap_ns.load();
+            while (now_ns - last > longest && !renders->longest_gap_ns.compare_exchange_weak(longest, now_ns - last)) {
+            }
+        }
         renders->inside.fetch_sub(1);
     };
 }
@@ -117,12 +130,57 @@ void quick_open_is_not_held() {
     device.reset();
 }
 
+void default_change_mid_play() {
+    galaxy::host::detail::set_audio_open_delay_for_tests(0u, 0u);
+    Renders renders;
+    auto device = galaxy::host::open_audio_device();
+    device->start(render_into(&renders));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    expect(renders.calls.load() > 0u, "GH/89: the sound runs before the change");
+    renders.longest_gap_ns = 0;
+    const std::uint64_t frames_before = renders.frames.load();
+    const std::uint64_t opens_before = device->report().opens;
+    const Clock::time_point began = Clock::now();
+    bool went_on = true;
+    for (int change = 0; change < 5; ++change) {
+        galaxy::host::detail::raise_audio_device_change_for_tests();
+        const std::uint64_t at_change = renders.calls.load();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        went_on = went_on && renders.calls.load() > at_change;
+    }
+    const double took = seconds_since(began);
+    const std::uint32_t rate = device->rate();
+    const std::uint64_t pulled = renders.frames.load() - frames_before;
+    const double longest_ms = static_cast<double>(renders.longest_gap_ns.load()) / 1e6;
+    expect(went_on, "GH/89: the sound goes on after each change of the default output");
+    // Each change opens the default endpoint again (a machine without one pulls on its clock and opens none).
+    const std::uint64_t reopened = device->report().opens - opens_before;
+    expect(opens_before == 0u || reopened >= 5u, "GH/89: each change of the default output opens it again");
+    expect(renders.most_inside.load() == 1, "GH/89: never two renders at once across the reopens");
+    // The frames the device took over the changes: about the rate's for the time, neither a burst nor a long silence
+    // (half to one and a half times, for the reopens' own time and a loaded machine).
+    const double expected = static_cast<double>(rate) * took;
+    expect(static_cast<double>(pulled) >= expected * 0.5 && static_cast<double>(pulled) <= expected * 1.5,
+           "GH/89: the reopens neither stall the sound nor make it catch up in a burst");
+    expect(longest_ms < 250.0, "GH/89: no render waits a quarter second through a reopen");
+    std::printf("default change: 5 changes, %llu opens (%llu before) in %.2f s, %llu frames at %u Hz (%.0f expected), longest gap %.1f ms\n",
+                static_cast<unsigned long long>(reopened), static_cast<unsigned long long>(opens_before), took,
+                static_cast<unsigned long long>(pulled), rate, expected, longest_ms);
+    const Clock::time_point stopping = Clock::now();
+    device.reset();
+    renders.stopped = true;
+    expect(seconds_since(stopping) < 1.5, "GH/89: a device that reopened stops at once");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(!renders.after_stop.load(), "GH/89: nothing renders after the device is destroyed");
+}
+
 }  // namespace
 
 int main() {
     quick_open_is_not_held();
     stuck_open_is_bounded();
     destroyed_during_stuck_open();
+    default_change_mid_play();
     if (s_failures == 0) {
         std::printf("audio device: all passed\n");
     }
