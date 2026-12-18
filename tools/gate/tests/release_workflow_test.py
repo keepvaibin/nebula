@@ -195,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix="release-manifest-") as folder:
     check(done.returncode == 0 and "version=2.0.0\nasset=Nebula-Setup.exe\nsize=8\n" in text,
           "the Windows job writes Nebula-Setup.exe.manifest: %d %r %s" % (done.returncode, text, done.stderr[-300:]))
 windows = job_text("windows-setup")
-check(re.search(r"gh release upload [^\n]*dist/\*Setup\.exe\.manifest", windows) is not None, "the Windows job uploads the Setup's manifest")
+check(re.search(r"release_upload\.sh [^\n]*dist/\*Setup\.exe\.manifest", windows) is not None, "the Windows job uploads the Setup's manifest")
 check("dist/*Setup.exe.manifest" in windows.split("Keep its manifest (dry run)")[-1].split("- name:")[0],
       "a dry run keeps the Setup's manifest")
 for job, pattern in (("linux", "*.tar.gz"), ("macos", "macOS.zip")):
@@ -203,7 +203,7 @@ for job, pattern in (("linux", "*.tar.gz"), ("macos", "macOS.zip")):
 linux_job = job_text("linux")
 check(re.search(r'"\$RUNNER_TEMP"/dist-appimage/\*\.AppImage; do\n +python3 tools/release_manifest\.py', linux_job) is not None,
       "the Linux job writes the AppImage's manifest")
-check(re.search(r'gh release upload "\$TAG" [^\n]*"\$RUNNER_TEMP"/dist-appimage/\*', linux_job) is not None,
+check(re.search(r'release_upload\.sh "\$TAG" [^\n]*"\$RUNNER_TEMP"/dist-appimage/\*', linux_job) is not None,
       "the Linux job uploads the AppImage and its manifest")
 signing = (TREE / "installer" / "sign-release.ps1").read_text(encoding="utf-8")
 listed = re.search(r"\$manifests = @\(([^)]*)\)", signing)
@@ -217,6 +217,47 @@ check('"Nebula-Linux-"' in linux_asset and '".AppImage"' in linux_asset, "the Li
 windows_asset = (TREE / "runtime" / "src" / "update" / "update_install_windows.cpp").read_text(encoding="utf-8")
 check('"Nebula-Setup.exe"' in windows_asset and '"Nebula-Beta-Setup.exe"' in windows_asset,
       "the Windows update check asks for Nebula-Setup.exe (and the beta's)")
+
+# D-09: files reach a release only through tools/release_upload.sh, which adds them to a draft and refuses a published
+# release; the draft step uses a draft again and refuses a published one. Both run by bash with a stand-in gh that
+# answers isDraft as planted and logs what it was asked.
+check("gh release upload" not in WORKFLOW.replace(step_script("The draft release"), ""), "no job uploads but through release_upload.sh")
+for job in ("windows-setup", "linux", "macos", "android"):
+    check("bash tools/release_upload.sh \"$TAG\"" in job_text(job), "the %s job uploads through release_upload.sh" % job)
+
+
+def with_gh(script, state, args=()):
+    """Runs a script with a stand-in gh on PATH: state is 'draft', 'published' or 'none'. (exit code, gh's log)."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        log = folder / "gh.log"
+        (folder / "gh").write_text(
+            "#!/bin/sh\necho \"$*\" >> '%s'\n" % log.as_posix() +
+            "case \"$1 $2\" in\n'release view')\n  case '%s' in draft) echo true ;; published) echo false ;; *) exit 1 ;; esac ;;\n"
+            "esac\nexit 0\n" % state, encoding="utf-8", newline="\n")
+        (folder / "gh").chmod(0o755)
+        env = dict(os.environ, GITHUB_REPOSITORY="owner/repo", GH_TOKEN="x", TAG="v2.0.0", VERSION="2.0.0",
+                   PATH=pathlib.Path(folder).as_posix() + os.pathsep + os.environ.get("PATH", ""))
+        done = subprocess.run([bash(), "-c", 'export PATH="%s:$PATH"; %s' % (pathlib.Path(folder).as_posix(), script), "x", *args],
+                              cwd=TREE, env=env, capture_output=True, text=True)
+        return done.returncode, log.read_text(encoding="utf-8") if log.is_file() else ""
+
+
+upload = 'sh tools/release_upload.sh "$TAG" dist/Nebula-Setup.exe'
+code, asked = with_gh(upload, "draft")
+check(code == 0 and "release upload v2.0.0 dist/Nebula-Setup.exe --repo owner/repo --clobber" in asked,
+      "release_upload.sh adds files to a draft: %d %r" % (code, asked))
+code, asked = with_gh(upload, "published")
+check(code == 1 and "release upload" not in asked, "planted: release_upload.sh refuses a published release: %d %r" % (code, asked))
+code, asked = with_gh(upload, "none")
+check(code == 1 and "release upload" not in asked, "planted: release_upload.sh refuses a release that is not there: %d %r" % (code, asked))
+draft_step = step_script("The draft release")
+code, asked = with_gh(draft_step, "none")
+check(code == 0 and "release create v2.0.0" in asked, "the draft step creates a missing release as a draft: %d %r" % (code, asked))
+code, asked = with_gh(draft_step, "draft")
+check(code == 0 and "release create" not in asked, "the draft step uses a draft that is there: %d %r" % (code, asked))
+code, asked = with_gh(draft_step, "published")
+check(code == 1 and "release create" not in asked, "planted: the draft step refuses a published release: %d %r" % (code, asked))
 
 if failures:
     print("release_workflow_test.py: FAILED:\n  " + "\n  ".join(failures))
