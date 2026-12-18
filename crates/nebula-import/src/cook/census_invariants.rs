@@ -923,7 +923,7 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
     // Its fibres' and grains' own hue (pbr_hue, pbr_matt): the sheen's whole, the mirror's by how rough it is.
     let strongest = albedo.into_iter().fold(0.0f32, f32::max);
     let hue = if strongest > 1e-4 { albedo.map(|c| c / strongest) } else { [1.0; 3] };
-    let matt = ((s.roughness - 0.75) / 0.2).clamp(0.0, 1.0) * (1.0 - s.metalness);
+    let matt = ((s.roughness - 0.55) / 0.3).clamp(0.0, 1.0) * (1.0 - s.metalness);  // kPbrMattFrom 0.55, kPbrMattWhole 0.85
     [0, 1, 2].map(|k| {
         let mut left = 1.0 - coat;
         let sheen = left * s.sheen[k] * hue[k] * rise;

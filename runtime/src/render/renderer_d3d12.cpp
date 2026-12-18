@@ -3686,7 +3686,23 @@ void RendererD3D12::begin_frame() {
         if (const RingRemake due = upload_rings_due(rings, frame_index_, ring_growth_failed_); due != RingRemake::None) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::RingResize);
             std::vector<gpu::BufferRef> old;
-            if (remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old)) {
+            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
+            const auto retire_old = [&] {
+                for (gpu::BufferRef& buffer : old) {
+                    retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
+                }
+                old.clear();
+            };
+            bool remade = false;
+            try {
+                remade = remake_upload_rings(device_.Get(), rings, due == RingRemake::All, ring_growth_failed_, old);
+            } catch (...) {
+                // A ring that could not be made again even at its old size: the buffers it let go may still be read by
+                // the frames in flight, so they go to the retire ring as on success, never freed by the unwinding.
+                retire_old();
+                throw;
+            }
+            if (remade) {
                 // The vertex and matrix rings share one segment counter and one fence for each segment (history_segment_,
                 // history_segment_fence_). A ring made again is a new buffer, every segment of which is free; a ring that was not made
                 // again (the vertex ring, when only the matrix ring grew) keeps the segments the frames in flight write and read, so
@@ -3694,10 +3710,7 @@ void RendererD3D12::begin_frame() {
                 // segment a frame in flight was still drawing from (P-339).
                 history_used_ = true;
             }
-            const unsigned newest = static_cast<unsigned>((frame_index_ + kFramesInFlight - 1u) % kFramesInFlight);
-            for (gpu::BufferRef& buffer : old) {
-                retire_ring_.retire(newest, std::move(buffer), 0u, core::RetireRing::Release::Worker);
-            }
+            retire_old();
         }
     }
     frame_slot_ = static_cast<unsigned>(frame_index_ % kFramesInFlight);
@@ -4292,7 +4305,7 @@ void RendererD3D12::present_to_swap_chain() {
     // that frame generation replaced. With one present in flight it holds a picture drawn early for its refresh
     // (RenderCore's display lead) until the one before it is shown.
     DxgiPresent model_present{std::exchange(present_moment_, 0), galaxy::qpc_now(), 0};
-    if (latency_wait_ != nullptr && vsync != 0u && !generating && !fsr_swap_chain_) {
+    if (latency_wait_ != nullptr && vsync != 0u && !generating && !fsr_swap_chain_ && !present_skipped_) {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
         if (timeline_present) {
             galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
@@ -4306,11 +4319,19 @@ void RendererD3D12::present_to_swap_chain() {
     }
     model_present.call = galaxy::qpc_now();
     // No pipeline creation spans the Present (core/present_gate.h).
+    // Out of play a Present waits for them a bounded time and is not made past it (core::PresentGate::
+    // begin_present_within): the frame goes on, the picture before stays. Not with frame generation, whose chain counts
+    // every Present. A Present not made signals no frame latency object: the next frame does not wait for it.
     HRESULT present_hr = S_OK;
-    {
-        const core::PresentScope gate;
+    const bool may_skip = !generating && !fsr_swap_chain_ && !core::gPresentGate.in_play();
+    present_skipped_ = may_skip && !core::gPresentGate.begin_present_within(kOutOfPlayPresentWait);
+    if (!present_skipped_) {
+        if (!may_skip) {
+            core::gPresentGate.begin_present();
+        }
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
         present_hr = swap_chain_->Present(vsync, present_flags);
+        core::gPresentGate.end_present();
     }
     if (generating && collect_present_telemetry) {
         // What frame generation sends to the display per frame here, every ten seconds.
@@ -4330,7 +4351,9 @@ void RendererD3D12::present_to_swap_chain() {
     }
     streamline::marker(streamline::Marker::kPresentEnd);
     streamline_frame_open_ = false;
-    occluded_.store(present_hr == DXGI_STATUS_OCCLUDED, std::memory_order_relaxed);
+    if (!present_skipped_) {
+        occluded_.store(present_hr == DXGI_STATUS_OCCLUDED, std::memory_order_relaxed);
+    }
     if (timeline_present) {
         galaxy::timeline::record(galaxy::timeline::Event::PresentEnd,
                              timeline_present_ordinal);
@@ -4372,7 +4395,7 @@ void RendererD3D12::present_to_swap_chain() {
     }
     {
         std::int64_t vblank = 0, period = 0;
-        report_dxgi_present(swap_chain_.Get(), !generating && !fsr_swap_chain_ && present_hr == S_OK,
+        report_dxgi_present(swap_chain_.Get(), !generating && !fsr_swap_chain_ && !present_skipped_ && present_hr == S_OK,
                             vblank_grid(vblank, period) ? period : 0, display_model_, model_present, refresh_answer_, held);
     }
     {

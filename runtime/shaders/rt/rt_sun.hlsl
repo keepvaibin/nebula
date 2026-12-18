@@ -57,14 +57,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint own_item = g_item_map.Load(int3(pixel, 0)).x;
     // Water's surface on the second layer: the light its body takes in, by the surface itself, not by a ripple's tilt
     // (the waves' slopes are the mirror's; by them the body's light went dark and bright pixel by pixel).
-    const bool on_water = rt_second_layer() && own_item != 0u &&
-                          (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 44u) & 255u) == kClassWater;
+    const uint own_class = rt_second_layer() && own_item != 0u ? g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 44u) & 255u : 0u;
+    const bool on_water = own_class == kClassWater;
+    // A fall's sheet the same, by its smooth shape (the guide's vertex normal), not its coarse facets: by its ribs' tilt
+    // the sun went in and out pixel by pixel down the sheet, and by its facets each lip facet lit or dark on its own.
+    const bool on_fall = own_class == kClassWaterFoam;
     // A sheet drawn from both sides (a leaf) is lit from either; its ray leaves from the side the sun is on. So is
     // water: its body takes the sun in whichever way its surface faces (the far side of a sphere of water lets it in).
-    const float3 sun_way = rt_sun_about(on_water ? s.normal : s.smooth_);
-    const float turned = dot(on_water ? s.normal : s.smooth_, sun_way);
+    const float3 body_n = on_fall ? rt_unpack_normal(guide.a) : on_water ? s.normal : s.smooth_;
+    const float3 sun_way = rt_sun_about(body_n);
+    const float turned = dot(body_n, sun_way);
     const float through = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;
-    const float facing = thin || through > 0.0f || on_water ? abs(turned) : turned;
+    const float facing = thin || through > 0.0f || on_water || on_fall ? abs(turned) : turned;
     bool edge = false;
     [branch] if (facing <= 0.0f && facing > -kPbrWrapMost && own_item != 0u) {
         const uint named = g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 72u);

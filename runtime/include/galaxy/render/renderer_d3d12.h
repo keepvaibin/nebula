@@ -883,6 +883,10 @@ private:
     std::int64_t present_moment_ = 0;
     DisplayModel display_model_{galaxy::qpc_frequency()};
     unsigned latency_timeouts_ = 0u;
+    // The last frame's Present not made: out of play its creations in flight ran past kOutOfPlayPresentWait
+    // (core/present_gate.h begin_present_within).
+    bool present_skipped_ = false;
+    static constexpr std::chrono::milliseconds kOutOfPlayPresentWait{33};
     void release_latency_wait() noexcept;
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue_;
     Microsoft::WRL::ComPtr<IDXGISwapChain4> swap_chain_;

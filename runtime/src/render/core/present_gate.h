@@ -89,6 +89,39 @@ public:
                          static_cast<long long>(us), creations);
         }
     }
+    // Out of play (set_in_play false: a load waits for its pipelines, no scene shown yet, a new device), a Present waits
+    // for the creations in flight `most` at longest; past it the Present is not made (false: the picture before stays,
+    // the frame goes on), and the creations it held go on. One creation may be long: a tracer's pass on a cold driver
+    // cache, transmit's 16 s, held rt-arrival's Present and so the render and game threads at frame 9, read as NEB-N05
+    // (TO-PEER 33). The scene's load waits for those passes (RenderCore::pipeline_progress), so play begins with none.
+    // True: the Present may run now; end_present follows it.
+    [[nodiscard]] bool begin_present_within(std::chrono::milliseconds most) {
+        std::unique_lock held(lock_);
+        ++presents_;
+        if (creations_ == 0u) {
+            return true;
+        }
+        const unsigned creations = creations_;
+        for (Creator& creator : creators_) {
+            creator.raised = creator.raised || galaxy::host::raise_thread_for_wait(creator.thread);
+        }
+        ::galaxy::timeline::record(::galaxy::timeline::Event::GateWaitBegin, creations);
+        const bool turn = turn_.wait_for(held, most, [this] { return creations_ == 0u; });
+        ::galaxy::timeline::record(::galaxy::timeline::Event::GateWaitEnd);
+        if (turn) {
+            return true;
+        }
+        --presents_;
+        held.unlock();
+        turn_.notify_all();
+        if (const unsigned skipped = skipped_.fetch_add(1u, std::memory_order_relaxed); skipped < kSkipLines || skipped % 600u == 0u) {
+            std::fprintf(stderr, "[present] out of play, a Present not made: %u pipeline creations in flight past %lld ms (%u so far)\n",
+                         creations, static_cast<long long>(most.count()), skipped + 1u);
+        }
+        return false;
+    }
+    [[nodiscard]] bool in_play() const noexcept { return in_play_.load(std::memory_order_relaxed); }
+    [[nodiscard]] unsigned presents_skipped() const noexcept { return skipped_.load(std::memory_order_relaxed); }
     // The pipelines (Pipelines::picture_shown, set_hurried, initialize): true from the first picture with a scene, false
     // while a load waits for its pipelines and on a new device.
     void set_in_play(bool in_play) noexcept { in_play_.store(in_play, std::memory_order_relaxed); }
@@ -108,6 +141,7 @@ public:
 
 private:
     static constexpr unsigned kPlayWaitLines = 100u;  // then counted only (play_waits, the timeline)
+    static constexpr unsigned kSkipLines = 4u;        // then every 600th (presents_skipped)
     struct Creator {
         unsigned long thread;
         bool raised;  // by a waiting Present (begin_present)
@@ -119,6 +153,7 @@ private:
     unsigned presents_ = 0u;
     std::atomic<bool> in_play_{false};
     std::atomic<unsigned> play_waits_{0u};
+    std::atomic<unsigned> skipped_{0u};
 };
 
 // The one gate of the process: the device's pipeline workers and the render thread's Present.

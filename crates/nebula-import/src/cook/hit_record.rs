@@ -2005,6 +2005,12 @@ impl ReviewTable {
             if let Some(class) = row.class {
                 r.class = class;
                 r.rule = REVIEW_RULE;
+                // Water, and falling water, are water's index unless the row says otherwise: a row naming a fall's sheet
+                // water_foam left the painted surface's 1.5 (glass: F0 0.04, total reflection past 41.8 degrees), and
+                // Beach Bowl's lower fall refracted as glass (owner 12-17).
+                if matches!(class, Class::Water | Class::WaterFoam) && row.ior.is_none() {
+                    r.ior = 1.33;
+                }
             }
             if let Some(v) = row.roughness {
                 r.roughness = v.clamp(0.0, 1.0);
@@ -3112,6 +3118,7 @@ lake	Body	painted				0.24 0.51 0.68
             finish(stem, name, 0.0, &mut r);
             assert_eq!(r.class, Class::WaterFoam, "{stem} {name}");
             assert!((0.35..=0.45).contains(&r.roughness) && r.tint_keep == 0.0, "{stem} {name}");
+            assert!((r.ior - 1.33).abs() < 1e-6, "{stem} {name}: water's index, not the painted surface's 1.5");
         }
     }
 

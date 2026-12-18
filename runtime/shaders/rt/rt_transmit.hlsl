@@ -364,10 +364,54 @@ float3 water_through(WaterMedium m, float way) {
 // water before it leaves (a strand's water, kFallStrand, a few times over: bubbles scatter, the water between them takes
 // its colour), so a lagoon's white water is a little cyan (its red kept 0.69) and a clear river's all but white (0.85),
 // by each body's own absorption, no tint of its own (owner 12-17: Beach Bowl's falls turquoise, Honeyhive's clear).
-static const float kFallWhitePaths = 4.0f;
-float3 fall_white_tint(WaterMedium m) {
-    return water_through(m, kFallWhitePaths * kFallStrand);
+// Replaced (owner 12-17): over a fixed kFallWhitePaths strands Beach Bowl's warm sun came through its white water a
+// salmon pink beside its turquoise, and the sheet's water, 18 to 35 units of a 12,000-unit clear way, took no colour
+// at all: a grey veil.
+//
+// A fall's water is the water below it (owner 12-17: a frosted body read as jelly, not as the lagoon's or the stream's
+// clear glossy water): clear liquid seen through, its tint, and white water in ribbons.
+//   tint   Beer-Lambert over kFallTintDepth of green's 1/e, by the water's own absorption against green's
+//          (rt_water_ratio: a lagoon's red first, its blue last), at fall_tint_share of it: water whose deep colour is
+//          bluer than green (a lagoon, the sea) a translucent cyan-blue, a spring's or a river's none.
+//   glow   kFallGlow of the light about it scattered in the liquid toward the eye in the colour its water sends back
+//          where deep (rt_water_body, at its brightest channel 1: the lagoon's own turquoise): luminous, never a veil.
+//   white  aerated water (fall_aerated, kFallWhiteGreen: a dense froth, all but white, a trace of the water's colour,
+//          never the light's), only where fall_water_of lays its ribbons and the plunge.
+static const float kFallWhiteGreen = 0.004f;
+float3 fall_aerated(WaterMedium m, float green) {
+    const float3 k = green * m.sigma_a / max(m.sigma_a.g, 1e-12f);
+    const float3 y = sqrt(k / (1.0f + k));
+    return rt_water_hue((1.0f - y) / (1.0f + y));
 }
+static const float kFallTintDepth = 0.6f, kFallGlow = 0.4f;  // a lagoon's fall 0.4 glow: translucent, its rock seen
+// The share of its tint a fall takes: how much bluer than green its stage's deep water is (rt_water_body: a lagoon's
+// 0.45 over, whole; the sea's 0.2, 0.8; a spring's under, none).
+float fall_tint_share() {
+    const float3 deep = rt_water_body();
+    return saturate(4.0f * (deep.b - deep.g) / max(deep.g, 1e-3f));
+}
+float3 fall_tint() {
+    const float3 ratio = rt_water_ratio();
+    return lerp(float3(1.0f, 1.0f, 1.0f), exp(-kFallTintDepth * ratio / max(ratio.g, 1e-3f)), fall_tint_share());
+}
+// The light about a fall's sheet at `at`, its face `n` toward the eye: the radiance cache's on each side (a cave's dark
+// inside and the open air outside: by the open sky's on both, the sheet seen from behind a fall was lit as the open
+// air, a flat grey wall), its far side's light passed through by kFallBackShare, the sun on its face and through it
+// (kFoamThroughShare), and the lamps. `froth`: the light on its white water, a dense froth that scatters what reaches it
+// from every side (the sun whole, either side's light whole: lit as a face, white water came out half the foam's at its
+// foot, grey bands).
+static const float kFallBackShare = 0.5f;
+float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 froth) {
+#if RT_TRANSMIT_REFERENCE
+    const float3 front = rt_sky_about(n), back = rt_sky_about(-n);
+#else
+    const float3 front = rt_sharc_find_smooth(at, n, rt_sky_about(n)), back = rt_sharc_find_smooth(at, -n, rt_sky_about(-n));
+#endif
+    const float facing = dot(n, rt_sun_about(n));
+    froth = sun_lit + max(front, 0.0f) + max(back, 0.0f) + lamps;
+    return sun_lit * (max(facing, 0.0f) + kFoamThroughShare * max(-facing, 0.0f)) + max(front, 0.0f) + kFallBackShare * max(back, 0.0f) + lamps;
+}
+static const float kFallFootShare = 0.25f, kFallFootFade = 0.06f;  // a fall's foot (transmit_pixel)
 // The light the water itself sends toward the eye along `way` units of the view `dir` (into the water, the surface's
 // normal `n` toward the eye): the refracted sun scattered once by Henyey-Greenstein's lobe (single_scatter, its way
 // down lengthening with depth), and the sky's and the sun's light the water sends back, kWaterDeepBody of it where it
@@ -379,6 +423,17 @@ float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) 
     const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun;
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
+}
+// What a fall's water sends toward the eye at a point: what lies behind (`seen`, bent by the ribs) through `sheet` units
+// of the water and its tint, the light its liquid scatters in that tint (kFallGlow), white water over it by its share.
+float3 fall_water_light(WaterMedium m, float3 seen, float3 dir, float3 n, float sheet, float3 sun_v, float3 light, float3 froth, float white) {
+    const float3 tint = fall_tint();
+    const float3 clear_ = seen * water_through(m, sheet) + water_glow(m, dir, n, sheet, sun_v);
+    const float3 deep = rt_water_body();
+    const float3 own = deep / max(max(deep.r, max(deep.g, deep.b)), 1e-4f);
+    const float glow = kFallGlow * fall_tint_share();
+    const float3 water_ = (1.0f - glow) * tint * clear_ + glow * own * light;
+    return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }
 
 // `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
@@ -740,6 +795,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // two depths' precision). By a share ramped over the whole slack the shallows faded out in a band of their own and
     // Beach Bowl's shore showed a clipped seam where the water's colour stopped (RT-AAA spec, Subsystem 4.1).
     float share = 1.0f;
+    float fall_foot = 1.0f;  // a fall: its share over the frame where its foot meets what is drawn (below)
     {
         const float3 drawn = place_at(int2(id.xy));
         const float drawn_z = -drawn.z;
@@ -755,11 +811,25 @@ void transmit_pixel(uint3 id, bool lone) {
                 return;
             }
         }
+        // A fall's foot, where it plunges into the pool or meets the rock it falls on: faded in over kFallFootFade of
+        // its drop in front of what is drawn there, over the last kFallFootShare of its drop alone (the sheet down a
+        // cliff stands near the rock all the way). Cut where it went behind, a hard line showed across its foot, from
+        // the cave behind Beach Bowl's fall most.
+        if (foam && dot(drawn, drawn) > 0.0f) {
+            const FallPlace fp = fall_place(rt_wave_world(s.at));
+            const float near_foot = smoothstep((1.0f - kFallFootShare) * fp.drop, fp.drop, fp.at.z);
+            const float fade = max(kFallFootFade * fp.drop, kShoreEdge * slack);
+            fall_foot = lerp(1.0f, smoothstep(-kShoreEdge * slack, fade, drawn_z + s.at.z), near_foot);
+            if (fall_foot < 1.0f / 255.0f) {
+                g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+                return;
+            }
+        }
     }
     const float3 look = normalize(s.at);
     // The index (item word 15: bits 12-19 as (ior - 1) x 100; 0: the class's own).
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
-    const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water ? 1.33f : 1.5f);
+    const float ior = ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : (water || foam ? kRtWaterIor : 1.5f);  // as rt_clear.hlsl's
     // Crystal (index 1.7 and over: rt_clear.hlsl kOpticCrystal) is cut: each facet one flat face, so the view through it
     // bends by the facet's own normal, one way across the facet and another across the next, as a cut gem's. By the
     // smooth normal the crystals bent the view as a lens, the Star Bits inside smeared across the faces.
@@ -768,7 +838,12 @@ void transmit_pixel(uint3 id, bool lone) {
     // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), walked straight through.
     const bool water_body = klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
     const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
-    const float3 n_eye = crystal ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
+    // A fall's sheet by its smooth shape (the vertices' normal, the guide's, toward the eye), never its facet: a curved
+    // lip is a few coarse facets, and by each facet's own normal the strands, the ribs' bend and the way back out turned
+    // at every edge, dark glassy slats under Beach Bowl's lip that showed the cliff and sky in shards (owner 12-17).
+    const float3 shape = rt_unpack_normal(guide.a);
+    const float3 shape_eye = dot(shape, look) < 0.0f ? shape : -shape;
+    const float3 n_eye = crystal ? facet : dot(s.smooth_, look) < 0.0f ? s.smooth_ : foam ? shape_eye : s.normal;
     float3 n = n_eye;
     // The filter's colour in linear light at its own thickness: its class's through-colour
     // (lerp(white, art, k), rt_common.hlsli), not the art's whole colour (transmit_filter: the configured tint where the
@@ -843,7 +918,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // by their bend alone), made once, outside the looks' loop, where its strand noise is not laid out again per look.
     FallWater fall_w = (FallWater)0;
     [branch] if (fall) {
-        fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(s.normal));
+        fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
     }
     const uint colours = crystal ? 3u : 1u;
     // A fall's sheet: kFallLooks looks, by its normal a quarter pixel to either side across the screen (the neighbour's
@@ -917,7 +992,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 // down with the water, gathering speed as it falls (water_optics.hlsli fall_refract).
                 // Bent by the water alone: the air between torn strands bends nothing (by its water cover, the look
                 // eased back to straight on; bent whole there, the sky showed as warped patches through a cave's fall).
-                dir = normalize(lerp(look, fall_refract(look, n, s.normal, c_ior), fall_w.water));
+                // Turned by the ribs alone: the back the face turned over the sheet's smooth shape (a sheet of even
+                // thickness turns nothing; its facets' edges no longer show).
+                dir = normalize(lerp(look, fall_refract(look, n, shape_eye, c_ior), fall_w.water));
             }
         } else {
             // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
@@ -1362,12 +1439,11 @@ void transmit_pixel(uint3 id, bool lone) {
             // through. T is the whole view through: rt_clear.hlsl lays the surface's Fresnel mirror over its clear water.
             const WaterMedium medium = water_medium();
             const float sheet = fall_w.way / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
-            const float3 clear_way = seen * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v);
             const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
-            const float3 white = fall_white_tint(medium) *
-                                 foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
-            t = lerp(seen, lerp(clear_way, white, fall_w.white), fall_w.water);
-            foam_passed = 0.0f;
+            float3 froth;
+            const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true), froth);
+            t = lerp(seen, fall_water_light(medium, seen, dir, n, sheet, sun_v, light, froth, fall_w.white), fall_w.water);
+            foam_passed = 1.0f - fall_foot;
             fall_sum += t;
         } else if (way_kind == kWayWalls) {
             t = factor * seen + inner_glint;
@@ -1378,8 +1454,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 const WaterMedium medium = water_medium();
                 const float sheet = fall_w.way / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
                 const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
-                const float3 white = fall_white_tint(medium) * foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
-                t = lerp(t, lerp(t * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v), white, fall_w.white), fall_w.water);
+                float3 froth;
+                const float3 light = fall_light(s.at, n, sun_lit, float3(0.0f, 0.0f, 0.0f), froth);
+                t = lerp(t, fall_water_light(medium, t, dir, n, sheet, sun_v, light, froth, fall_w.white), fall_w.water);
             }
         } else if (water_body) {
             // Water held in glass (a water globe: Snow Cap's, Space Junk's water planets; a row of water's index and a

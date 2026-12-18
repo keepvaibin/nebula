@@ -1096,8 +1096,12 @@ void RenderCore::rt_start() {
     // side. Waiting here left the raster's 30 workers idle while the tracer's passes compiled; on a cold driver cache that
     // was 57 s of passes and then the start's whole raster set, and an FSR 3 test's boot passed the harness's 120 s hang
     // limit at frame 9 (RTQA-046).
+    // A run of fixed steps alone holds (its frames are its clock: a picture at a frame must be the same every run). A run
+    // in real time does not: the scene's load waits for the tracer's passes (RenderCore::pipeline_progress counts them
+    // with the forms left for a load), so its play's first frame is traced, and the frames go on meanwhile. Held in real
+    // time, a cold Vulkan cache held rt-arrival's start 14.1 s at frame 9, read as NEB-N05 (TO-PEER 33).
     rt_ready_ = false;
-    rt_hold_start_ = ::galaxy::launch_args().started_hidden;
+    rt_hold_start_ = ::galaxy::launch_args().started_hidden && (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
     rt_ready_told();
     if (!rt_ready_) {
         std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");

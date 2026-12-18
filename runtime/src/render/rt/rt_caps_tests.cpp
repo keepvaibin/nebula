@@ -182,15 +182,19 @@ bool the_start_runs_before_the_clear_layer() {
         });
         ok &= expect(until([&] { return making.core_made(); }), "the rest are told made while transmit is still being made");
         ok &= expect(making.result() == 0, "the making is not done while transmit is held");
+        // TO-PEER 33: what is still being made is what a scene's load waits for (RenderCore::pipeline_progress).
+        ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 1u, "transmit held is the one pass a load still waits for");
         release.store(true);
         making.wait();
         ok &= expect(making.result() == 1 && making.core_made(), "then every one made");
+        ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "and none is left for a load to wait for");
     }
     {
         galaxy::render::RtMaking making;
         making.begin(passes, [](unsigned p) { return p != static_cast<unsigned>(RtShader::Apply); });
         making.wait();
         ok &= expect(making.result() < 0 && !making.core_made(), "one of the rest refused: never made, the making refused");
+        ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "a refused pass is not waited for either");
     }
     {
         // The clear layer's made and the rest still held: the start is not made.

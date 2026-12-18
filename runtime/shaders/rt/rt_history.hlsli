@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // How a noisy light's average over time forgets: the filters over time of the lamps, the bounce light, the near field and the
-// reflections (rt_lights_time, rt_near_time, rt_reflect_time.hlsl). A long average is held near a SHORT one (as NVIDIA's NRD
-// holds its slow history by its fast): the luminance about the pixel (five by five of its own surface) and its spread, over the
+// reflections (rt_lights_time, rt_near_time, rt_reflect_time.hlsl). A long average is held near a SHORT one (the usual way a
+// slow history follows a fast): the luminance about the pixel (five by five of its own surface) and its spread, over the
 // last kRtShortFrames. Held near one frame's rays alone, as it was, a light few rays find was cut from the average in every
 // frame whose rays missed it: a strip that one ray in ten meets at eight times the wall's light kept a third of it.
 // A change is followed at once where this frame's rays leave no doubt (their mean is four of its own errors from the short

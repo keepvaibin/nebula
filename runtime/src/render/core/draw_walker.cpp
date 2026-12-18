@@ -359,7 +359,7 @@ void RenderCore::release_compose_inputs(ListData& now) noexcept {
     }
 }
 
-void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& time) {
+bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& time) {
     const std::int64_t rows_start = galaxy::qpc_now();
     const NebulaFrameList& list = *now.list;
     if (!now.scanned) {
@@ -459,7 +459,24 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_rows_.resize(std::size_t{instances_first} * 4u + 4u);
     auto* rows = reinterpret_cast<float (*)[4]>(walk_rows_.data());
     UploadRing& matrix_ring = renderer_.matrix_ring();
-    const UploadRing::Allocation rows_at = matrix_ring.allocate(std::size_t{total} * 16u + 16u, 16u);
+    // The ring has no chunks (the compose pass writes into it, its rows indexed from its base): rows that fit neither the
+    // frame's segment nor its spill left miss this frame. Thrown, they stopped the renderer (TO-PEER 27/32); the frame's
+    // ask (render_core.cpp begin_walk_frame) makes the ring large enough before the frame whenever it can be made.
+    const std::size_t rows_bytes = std::size_t{total} * 16u + 16u;
+    const std::size_t instance_bytes = std::size_t{list.item_count} * 16u + 16u;
+    const auto missed = [&](std::size_t bytes) {
+        matrix_ring.require_frame_bytes(matrix_ring.bytes_per_frame() + bytes + instance_bytes);
+        if (matrix_rows_missed_++ < 5u) {
+            std::fprintf(stderr, "[render] the matrix ring had no room for a walk's %zu bytes (asked %zu, segment %zu, "
+                                 "spill left %zu): this frame draws nothing new, and the ring grows before the next\n",
+                         bytes, matrix_ring.requested(), matrix_ring.bytes_per_frame(), matrix_ring.spill_left());
+        }
+        return false;
+    };
+    const UploadRing::Allocation rows_at = matrix_ring.try_allocate(rows_bytes, 16u);
+    if (rows_at.cpu == nullptr) {
+        return missed(rows_bytes);
+    }
     const auto base = static_cast<std::uint32_t>((rows_at.gpu - matrix_ring.gpu_base()) / 16u);
 
     // The compose pass makes every block's rows (compose_rows.hlsl; the CPU makes none, R5.8). A walk whose renderer cannot
@@ -550,7 +567,10 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
 
     // The instance table: one entry per item, in draw order. An instanced draw's light base is its first instance's
     // row. Vulkan binds it at its offset, which must be a multiple of minStorageBufferOffsetAlignment (at most 256).
-    const UploadRing::Allocation instances = matrix_ring.allocate(std::size_t{list.item_count} * 16u + 16u, 256u);
+    const UploadRing::Allocation instances = matrix_ring.try_allocate(instance_bytes, 256u);
+    if (instances.cpu == nullptr) {
+        return missed(instance_bytes);
+    }
     walk_.instances = instances.gpu;
     {
         auto* out = reinterpret_cast<std::uint32_t*>(instances.cpu);
@@ -781,6 +801,7 @@ void RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_material_at_.assign(list.constants_count, NEBULA_NONE32);
     walk_lerped_.clear();
     ++walk_view_stamp_;
+    return true;
 }
 
 const RenderCore::WalkView& RenderCore::walk_view(std::uint32_t index, const NebulaFramePass& pass) {
@@ -2953,7 +2974,9 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     if (now.refused) {
         return;  // it names an id no table holds (Registries::bad_id): nothing of it is drawn, the picture shown stays
     }
-    prepare_walk(now, before, time);
+    if (!prepare_walk(now, before, time)) {
+        return;  // no room for its rows (prepare_walk): the picture shown stays
+    }
     const NebulaFrameList& list = *now.list;
     count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) || count_every_draw_.load(std::memory_order_relaxed);
     if (count_draws_) [[unlikely]] {

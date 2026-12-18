@@ -38,8 +38,16 @@ static const float kFallLongest = 240.0f, kFallStep = 0.7f, kFallSpread = 0.15f;
 static const float kFallMeander = 24.0f, kFallMeanderWide = 180.0f, kFallMeanderLength = 420.0f;
 // A rib is kept to kFallFootprints pixels' footprints, twice the sea's: the view through a fall and its mirror are
 // one ray a pixel each, and at ten ribs to 8 units Beach Bowl's fall showed a fine grain of sparks over its rock.
-static const float kFallFootprints = 8.0f;
-static const float kFallSlope = 0.32f;
+// At 8 the ribs were blurred to soft blobs (owner 12-17: jelly); at 2.5 a fall's fine rivulets stay crisp, the filter's
+// lost slope still its roughness.
+static const float kFallFootprints = 2.5f;
+// 0.18 root mean square: at 0.32 (and the lip's curve under it) the ribs turned the view through the sheet a third of a
+// radian, enough to show the sky past the cliff in shards (owner 12-17).
+static const float kFallSlope = 0.18f;
+// A sheet leaves its lip glassy (its surface not yet disturbed: the nappe's smooth zone) and its ribs grow as it falls,
+// whole over the first kFallRibGrowth of its way to the tear.
+static const float kFallRibGrowth = 0.5f;
+static const float kFallWholeShare = 0.4f;  // the share of its breakup length a sheet falls whole (fall_water_of)
 static const float2 kFallPatch = float2(60.0f, 190.0f);
 static const float kFallBraid = 15.0f;
 static const float2 kFallBraidCell = float2(42.0f, 100.0f);
@@ -193,7 +201,9 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
         slope += side * (s.x * f.out_ + s.y * f.down);
         variance += side * lost;
     }
-    return slope * rsqrt(max(faces * faces + side * side, 0.5f));
+    const float grown = smoothstep(0.0f, kFallRibGrowth * kFallWholeShare * f.breakup, f.at.z);
+    variance *= grown * grown;
+    return grown * slope * rsqrt(max(faces * faces + side * side, 0.5f));
 }
 
 // What a fall is at a point, three things apart (owner 12-17: one aeration had set the white, the roughness and the mirror
@@ -203,7 +213,7 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
 //           the strands part and spread, the gaps between them open air (kFallCoverBroken, kFallCoverSpread of it water).
 //   white   the share of that water that is whitewater, scattering light (foam_light): air drawn into a strand as it falls,
 //           growing with its time in the air past the tear (kFallWhiteTime), most at a strand's thin edges and least in
-//           its thick glassy core (kStrandEdgeWhite, kStrandCoreWhite); the whole sheet's skin above the tear a trace.
+//           its thick glassy core none (kFallRibbonWhite in sharp ribbons); a whole sheet above the tear none.
 //   broken  how far it is torn (0 a whole sheet, 1 strands): its face's roughness (fall_sheet_roughness), not its white.
 // Where it strikes the water below (the last kFallImpactShare of its drop, kFallImpactLeast to kFallImpactMost units) the
 // strands are spray and foam: covered and white. Strands are long narrow noise across the flow (kStrandWide units at the
@@ -220,11 +230,13 @@ float3 fall_field(float3 at, float3 n, float pixel, out float variance) {
 struct FallWater {
     float water, white, broken, way;
 };
-static const float kFallWholeShare = 0.4f, kFallCoverBroken = 0.65f, kFallCoverSpread = 0.45f;
+static const float kFallCoverBroken = 0.65f, kFallCoverSpread = 0.45f;
 static const float kFallJetSpread = 0.04f, kFallStrand = 18.0f;
-static const float kFallWhiteTime = 0.35f, kStrandEdgeWhite = 0.95f, kStrandCoreWhite = 0.5f, kFallSkinWhite = 0.04f;
+static const float kFallWhiteTime = 0.35f, kFallRibbonWhite = 0.9f, kFallRibbonFrom = 0.55f, kFallRibbonRise = 0.12f,
+                    kFallRibbonWide = 70.0f, kFallRibbonStreak = 0.6f,
+                    kFallStreakWide = 9.0f;
 static const float kFallImpactShare = 0.2f, kFallImpactLeast = 150.0f, kFallImpactMost = 600.0f;
-static const float kStrandWide = 46.0f, kStrandTime = 0.4f, kStrandFine = 0.37f, kStrandSoft = 0.1f;
+static const float kStrandWide = 30.0f, kStrandTime = 0.4f, kStrandFine = 0.37f, kStrandSoft = 0.1f;
 static const int kStrandCells = 9000;  // 3600 s (g_stage.z's hour) / kStrandTime
 // Clumps: a torn strand is no even rope but lumps of water and air that ride down it, laid in launch time (kClumpTime
 // seconds a cell, kClumpWide units across) so they run down at the water's speed and stretch as they fall. They swing a
@@ -275,10 +287,20 @@ FallWater fall_water_of(FallPlace f, float across) {
     const float lumped = n + kClumpCover * clump;
     FallWater w;
     w.water = smoothstep(edge - kStrandSoft, edge + kStrandSoft, lumped);
-    const float core = saturate((lumped - edge) / 0.25f);
     const float aged = 1.0f - exp(-max(time - fall_time(tear, f.v0), 0.0f) / kFallWhiteTime);
-    w.white = saturate(broken * aged * lerp(kStrandEdgeWhite, kStrandCoreWhite, core) * (1.0f + kClumpWhite * 2.0f * clump)) +
-              (1.0f - broken) * kFallSkinWhite * saturate(s / f.breakup);
+    // White in ribbons, sharp: bands of churning water kFallRibbonWide units across, laid in launch time as the strands
+    // are (they run down at the water's speed), swung by the clumps, rising fast to kFallRibbonWhite where the field
+    // passes kFallRibbonFrom; clear water between them. White water is water: it covers what is behind (on a strand's
+    // thin edge alone it was half what is behind, grey slivers). Owner 12-17: a white haze over every strand read as
+    // grey soup.
+    const float ribbon = fall_strand_noise(float2(x / kFallRibbonWide + 41.7f, 0.5f * cells), kStrandCells);
+    // Streaked within a band by a fine field kFallStreakWide units across, long down the fall (launch time at twice
+    // the strands' rate): white water is torn water in threads, never a flat band (a smooth field over a threshold
+    // laid round grey blobs).
+    const float streak = fall_strand_noise(float2(x / kFallStreakWide + 3.7f, 2.0f * cells + 11.0f), 2 * kStrandCells);
+    const float churn = broken * aged * (ribbon * lerp(1.0f - kFallRibbonStreak, 1.0f + kFallRibbonStreak, streak) + kClumpWhite * clump);
+    w.white = kFallRibbonWhite * smoothstep(kFallRibbonFrom, kFallRibbonFrom + kFallRibbonRise, churn);
+    w.water = max(w.water, w.white);
     const float impact_height = clamp(kFallImpactShare * f.drop, kFallImpactLeast, kFallImpactMost);
     const float impact = smoothstep(f.drop - impact_height, f.drop, s);
     w.water = lerp(w.water, 1.0f, 0.85f * impact);
@@ -314,9 +336,11 @@ FallWater fall_water_at(float3 p, float3 n) {
 }
 // Its face's roughness: a whole sheet's polished water, a torn one's strands rougher, never its white water's (that
 // scatters; it is no rough mirror).
-static const float kFallStrandRough = 0.15f;
+// The traced lip kTracedLipRough (the raster's 0.05, kFallRoughnessLip, is one sample's; traced at 0.05 each of a
+// curved lip's few facets was a sharp mirror of its own).
+static const float kFallStrandRough = 0.05f, kTracedLipRough = 0.03f;  // glossy water, as the lagoon's (0.15 / 0.10 read matte)
 float fall_sheet_roughness(FallWater w) {
-    return lerp(kFallRoughnessLip, kFallStrandRough, w.broken);
+    return lerp(kTracedLipRough, kFallStrandRough, w.broken);
 }
 // The share of a point a crisp mirror lies over: its water that is not white (an air gap and white water mirror nothing).
 float fall_mirror_share(FallWater w) {

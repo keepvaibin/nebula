@@ -2011,11 +2011,14 @@ void test_shader_guard() {
           "shader guard: water is Beer-Lambert through its medium plus the medium's light");
     // A fall is water, white water and air apart (owner 12-17): its white water lit as foam within its water, the air
     // between its strands the view straight through, the mirror over its clear water alone.
-    check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){fall_w=fall_water_at(rt_wave_world(s.at),rt_world_dir(s.normal));}") != std::string::npos &&
-              foam_branch.find("foam_light(") != std::string::npos &&
-              foam_branch.find("t=lerp(seen,lerp(clear_way,white,fall_w.white),fall_w.water);") != std::string::npos &&
-              foam_branch.find("fall_opacity(") == std::string::npos,
-          "shader guard: a fall's white water lies within its water, lit as foam, and its gaps are air");
+    // Laid by its smooth shape, never its facets (owner 12-17: slats under Beach Bowl's lip); clear tinted water and white
+    // ribbons by fall_water_light, no frosted body (owner 12-17: jelly), lit from both sides (fall_light: the cache's).
+    check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){fall_w=fall_water_at(rt_wave_world(s.at),rt_world_dir(shape_eye));}") != std::string::npos &&
+              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,dir,n,sheet,sun_v,light,froth,fall_w.white),fall_w.water);") != std::string::npos &&
+              t.find("returnlerp(water_,fall_aerated(m,kFallWhiteGreen)*froth,white);") != std::string::npos && t.find("fall_body_share") == std::string::npos &&
+              t.find("rt_sharc_find_smooth(at,-n,") != std::string::npos && foam_branch.find("fall_opacity(") == std::string::npos &&
+              foam_branch.find("g_sky_light") == std::string::npos,
+          "shader guard: a fall's white water lies within its water, lit from both sides, and its gaps are air");
     check(clear_fall.find("fall_matte=1.0f-fall_mirror_share(fall_w);") != std::string::npos,
           "shader guard: rt_clear's fall mirror lies over its clear water alone");
 
@@ -2027,7 +2030,8 @@ void test_shader_guard() {
 
     // What each pass must carry.
     check(t.find("#include\"../water/water_meniscus.hlsli\"") != std::string::npos, "shader guard: rt_transmit shares the waterline");
-    check(t.find("dir=normalize(lerp(look,fall_refract(look,n,s.normal,c_ior),fall_w.water));") != std::string::npos,
+    check(t.find("dir=normalize(lerp(look,fall_refract(look,n,shape_eye,c_ior),fall_w.water));") != std::string::npos &&
+              t.find(":(water||foam?kRtWaterIor:1.5f);") != std::string::npos,
           "shader guard: a fall's view bent by its flowing face (fall_refract with the flow normal), by its water alone");
     check(t.find("clear_medium(") != std::string::npos && t.find("water_light(") != std::string::npos,
           "shader guard: rt_transmit's medium is the shared clear water's");

@@ -588,6 +588,8 @@ pub fn own_stops(ir: &ModelIr) -> Vec<Vec<f64>> {
 
 /// Points a material's means are taken over.
 const MEAN_POINTS: usize = 2048;
+/// No channel of a debaked albedo over this (substances.tsv: no surface sends back more than 0.90 of any colour).
+const ALBEDO_CHANNEL_MOST: f64 = 0.90;
 
 fn three<T: Copy>(v: [T; 4]) -> [T; 3] {
     [v[0], v[1], v[2]]
@@ -657,10 +659,10 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             out.painted = mean(&shown);
             out.albedo = out.painted;
             let Some(range) = lit else { return out };
-            // The range is of the luminance; a strong hue's own channel is held to it as well.
-            let strongest = out.painted.iter().fold(0.0f64, |a, &v| a.max(v));
-            let most = if strongest > 0.0 { range[1] * (luma(out.painted) / strongest).min(1.0) } else { range[1] };
-            let (own, range) = (range, [range[0].min(most), most]);
+            // The range is of the luminance alone, the colour scaled whole (its hue and saturation kept), no channel over
+            // ALBEDO_CHANNEL_MOST. Its strongest channel held to the luminance's top as well held a saturated colour's
+            // luminance well under a grey one's of the same range: Beach Bowl's and Honeyhive's grass, sand and wood dull
+            // beside the game's (owner 12-17).
             out.how = How::Plain;
             if has_paint {
                 out.how = How::Vertex(debake::Cleaned::Even);
@@ -732,7 +734,7 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             let light = luma(out.albedo);
             if light > 0.0 {
                 let strongest = out.albedo.iter().fold(light, |a, &v| a.max(v));
-                let gain = (light.clamp(range[0], range[1]) / light).min(own[1] / strongest);
+                let gain = (light.clamp(range[0], range[1]) / light).min(ALBEDO_CHANNEL_MOST / strongest);
                 out.level = gain.log2();
                 out.albedo = out.albedo.map(|v| v * gain);
             }
