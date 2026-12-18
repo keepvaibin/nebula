@@ -291,6 +291,24 @@ int main() {
     bool passed = old_files();
 
     {
+        // GH/45: frame generation chosen holds presents to 60 only while frames are generated; while the game does not
+        // allow them (a menu, a load) the player's rate stands.
+        using namespace galaxy::render;
+        RenderConfig cfg{};
+        cfg.max_fps = 120.0f;
+        set_frame_generation_running(false);
+        passed &= expect(presented_max_fps(cfg) == 120.0f, "no frame generation: the player's rate");
+        set_frame_generation_running(true);
+        note_frame_generation_allowed(false);
+        passed &= expect(presented_max_fps(cfg) == 120.0f, "frame generation not allowed: the player's rate, not 60");
+        note_frame_generation_allowed(true);
+        passed &= expect(presented_max_fps(cfg) == 60.0f,
+                         "frame generation adding frames: 60 presented");
+        set_frame_generation_running(false);
+        note_frame_generation_allowed(false);
+    }
+
+    {
         // The scene target kinds made ready before play: each one a frame of those settings draws to, by samples, the wide
         // scene and HDR output, where the whole scene is in the wide format in every look (a set without it left every
         // object out of its first pictures).
