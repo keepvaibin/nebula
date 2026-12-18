@@ -23,8 +23,10 @@
 #      on purpose) run over every text file git tracks in this repository, except third_party/ and docs/licenses/ (their authors'
 #      details). There a path, e-mail or MAC finding is let through when its line or the line above it says
 #      "release-check: allow": a test's made-up text, marked where it is written. -SkipSource leaves the tracked files out.
-#      An -Installer .exe with a PAYLOAD resource (Nebula Setup's zip of what it installs) has its entries unpacked and
-#      checked as shipped files by 2, 3 and 5; its own bytes are read with the payload's left out (read as zeros).
+#      An .exe with a PAYLOAD resource (Nebula Setup's zip of what it installs), named by -Installer or lying in -Path, is an
+#      installer: its entries are unpacked and checked as shipped files by 2, 3 and 5, its own bytes are read with the
+#      payload's left out (read as zeros), and its .sig is held to 4's rule. A file both in -Path and named by -Installer
+#      is checked once.
 #   3. Every .exe and .dll carries version information (product, file version, description), and none is a .NET
 #      assembly (1.0.0 and 1.0.1, built with .NET, were flagged by antivirus programs; 1.0.2's native ones were not).
 #   4. Signatures. Authenticode of every .exe, .dll and .msi: Valid passes; NotSigned is reported as "unsigned" and is
@@ -726,6 +728,9 @@ foreach ($file in $files) { $shipped.Add([pscustomobject]@{ Full = $file.FullNam
 foreach ($setup in $Installer) {
     if (-not (Test-Path -LiteralPath $setup)) { $failures.Add("installer $setup is missing"); continue }
     $full = (Resolve-Path -LiteralPath $setup).Path
+    # One that lies in -Path too is checked once, as the installer.
+    $same = @($shipped | Where-Object { -not $_.Installer -and $_.Full -eq $full })
+    foreach ($one in $same) { [void]$shipped.Remove($one) }
     $shipped.Add([pscustomobject]@{ Full = $full; Label = "installer " + [IO.Path]::GetFileName($full); Installer = $true })
 }
 
@@ -821,12 +826,21 @@ public static class NebulaPayload
 if (-not ('NebulaPayload' -as [type])) { Add-Type -TypeDefinition $payloadReader }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $payloadFolders = New-Object System.Collections.Generic.List[string]
-foreach ($item in @($shipped | Where-Object { $_.Installer -and $_.Full.ToLowerInvariant().EndsWith(".exe") })) {
+# Every .exe of -Path is asked too: a Setup in the release folder is an installer whether or not -Installer names it, or its
+# compressed payload would be read as text (findings in arbitrary bytes) and its entries never.
+foreach ($item in @($shipped | Where-Object { $_.Full.ToLowerInvariant().EndsWith(".exe") })) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) ("nebula-release-check-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force $folder | Out-Null
     $payloadFolders.Add($folder)
     $zip = Join-Path $folder "payload.zip"
-    if (-not [NebulaPayload]::Save($item.Full, $zip)) { $notes.Add("$($item.Label) has no PAYLOAD resource"); continue }
+    $saved = $false
+    try { $saved = [NebulaPayload]::Save($item.Full, $zip) }
+    catch { if ($item.Installer) { throw } }  # an .exe of -Path that is no PE image is read as bytes, as before
+    if (-not $saved) {
+        if ($item.Installer) { $notes.Add("$($item.Label) has no PAYLOAD resource") }
+        continue
+    }
+    $item.Installer = $true
     $at = [NebulaPayload]::Locate($item.Full, $zip)
     if ($at -ge 0) {
         $item | Add-Member -NotePropertyName PayloadAt -NotePropertyValue $at
