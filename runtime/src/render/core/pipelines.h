@@ -31,6 +31,13 @@ public:
 #endif
     void initialize(gpu::Device* device, RootLayout root, void* backend = nullptr);
     void shutdown() noexcept;
+    // The last stop's parts (DUO1/F-003): the joins, the workers that were in a job as it began (a build in the driver,
+    // which the stop waits out: the driver call holds the device), and the cache's write with the pipelines' release.
+    struct StopTimes {
+        std::int64_t joins_ms = 0, cache_ms = 0;
+        std::uint32_t in_jobs = 0u;
+    };
+    [[nodiscard]] StopTimes last_stop() const noexcept { return last_stop_; }
 
     // The pipeline of `id` for a target of `variant` (samples, HDR, a texture target) with `aux` beside the colour: 0 none,
     // 1 the motion, 2 the reactive mask, 3 the reactive mask and the effects layer, 4 the motion target there but not
@@ -78,6 +85,11 @@ public:
     // (the motion pass then drawn for the tracer). Set before the frame's pipelines are queued (RenderCore::follow_vis_forms).
     void set_vis_forms(bool on) noexcept { vis_forms_.store(on, std::memory_order_relaxed); }
     [[nodiscard]] bool vis_forms() const noexcept { return vis_forms_.load(std::memory_order_relaxed); }
+    // The visibility forms kept ready while they are off (RenderCore::follow_vis_forms: Direct3D 12, a device that traces,
+    // ray tracing off): left for a load's wait (left_jobs_), so ray tracing turned on in play finds them made and no
+    // worker compiles one while a Present waits (present_gate.h; RC8b's live switch queued every form again in play).
+    void set_vis_spare(bool on) noexcept { vis_spare_.store(on, std::memory_order_relaxed); }
+    [[nodiscard]] bool vis_spare() const noexcept { return vis_spare_.load(std::memory_order_relaxed); }
     void prepare(const std::vector<Prepared>& entries, const std::vector<unsigned>& variants, bool motion, bool layer,
                  bool one_pass);
     [[nodiscard]] std::uint32_t pending() const noexcept { return pending_.load(std::memory_order_relaxed); }
@@ -231,6 +243,7 @@ private:
     bool start_drained_ = false;  // this run's start's set drained (drained): the cache written from then holds it
     std::atomic<std::uint64_t> start_settings_{0u};
     std::atomic<bool> vis_forms_{false};  // set_vis_forms  // the first list's targets and passes (prepare); 0 before it
+    std::atomic<bool> vis_spare_{false};
     std::atomic<bool> warm_{false}, warm_decided_{false};
     std::filesystem::path targets_file_;
     std::unordered_set<std::uint64_t> target_cached_;  // in the cache the driver took at the start
@@ -277,6 +290,8 @@ private:
     bool quit_ = false;
     // From the start of a stop to its end: every worker is raised (shutdown), and none lowers itself again (worker).
     std::atomic<bool> stopping_{false};
+    std::atomic<std::uint32_t> in_jobs_{0u};  // workers between taking a job and its end
+    StopTimes last_stop_{};
 };
 
 

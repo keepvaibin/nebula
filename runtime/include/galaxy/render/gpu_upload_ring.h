@@ -99,7 +99,8 @@ public:
     // or taken). The new buffer is made on a worker (make_in_background) while this one serves, and taken at a frame
     // boundary (take_made): made on the render thread, a buffer of 8 MB took 4 to 6 ms, and the picture of that frame
     // missed its refresh (R-009: the constant ring's 4 to 8 MB at a stage's fade, on every renderer). Made at once only
-    // for a frame whose bytes would fit neither its segment nor the spill left (must_grow_now).
+    // for a frame whose bytes would fit neither its segment nor the spill left (must_grow_now), in a ring without chunks:
+    // one with chunks puts them in a chunk until the worker's buffer is taken (remake_upload_rings).
     [[nodiscard]] bool wants_growth() const {
         const std::size_t needed = std::max(high_water_, requested_);
         return mapped_ != nullptr && needed > bytes_per_frame_ / 2u;

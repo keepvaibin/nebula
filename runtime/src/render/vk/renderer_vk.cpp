@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -898,7 +899,7 @@ bool RendererVk::create_layouts() {
         attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[2] = attachments[0];
-        attachments[2].format = aux == 0u ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R8_UNORM;
+        attachments[2].format = aux == 0u ? VK_FORMAT_R16G16_SFLOAT : vk::kReactiveFormat;
         attachments[3] = attachments[0];
         attachments[3].format = vk::kLayerFormat;
         attachments[4] = attachments[3];
@@ -3716,8 +3717,30 @@ void RendererVk::prepare_frame_generation() {
               << (made ? ": made at the frame's start\n" : ": refused, not tried again for these sizes\n");
 }
 
+// A frame generation setting this build cannot run is named once per setting (DUO1/F-009), as Direct3D 11 names it: FSR 3's
+// generation swap chain is in the Windows build's FidelityFX alone (fsr_frame_generation_compiled), DLSS's in Streamline,
+// which is Windows only. The SDL builds (Linux, Android) took either setting without a word.
+namespace {
+void tell_generation_not_offered(unsigned setting) noexcept {
+    bool offered = setting == 0u;
+    if (setting == 2u) {
+        offered = fsr_frame_generation_compiled();
+    } else if (setting == 1u) {
+#if defined(_WIN32)
+        offered = true;
+#endif
+    }
+    static std::atomic<unsigned> told{0u};
+    if (!offered && told.exchange(setting, std::memory_order_relaxed) != setting) {
+        std::cerr << "[frame-generation] not offered on Vulkan in this build (setting " << setting
+                  << "): each picture drawn is presented\n";
+    }
+}
+}  // namespace
+
 bool RendererVk::fsr_generation_wanted() const {
     const RenderConfig cfg = get_render_config();
+    tell_generation_not_offered(cfg.frame_generation);
     const vk::Context& context = vk::Context::get();
     return fsr_frame_generation_compiled() && cfg.frame_generation == 2u &&
            (cfg.upscaler == 2u || cfg.upscaler == 4u || cfg.upscaler == 5u) &&

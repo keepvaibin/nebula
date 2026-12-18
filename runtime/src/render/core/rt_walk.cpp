@@ -631,7 +631,41 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
     if (ms_per_tick <= 0.0) {
         return;
     }
+    // Each pass's ticks, read once (timed_ticks clears them): the benchmark's table and the window's means both take them
+    // (the means read 0 for every pass under the benchmark before: its table had cleared them first).
+    std::array<std::uint64_t, kRtNodeCount> ends{};  // from the walk's first mark (timed_since), read before any is cleared
+    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+        ends[n] = backend_.timed_since(rt::kTimedWalk, rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot);
+    }
     const std::uint64_t walk = backend_.timed_ticks(rt::kTimedWalk, frame_slot);
+    std::array<std::uint64_t, kRtNodeCount> ticks{};
+    std::array<std::uint32_t, kRtNodeCount> order{};
+    std::size_t timed = 0u;
+    bool tiled = walk != 0u;
+    for (std::size_t n = 0; n < kRtNodeCount; ++n) {
+        ticks[n] = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot);
+        if (ticks[n] != 0u) {
+            order[timed++] = static_cast<std::uint32_t>(n);
+            tiled = tiled && ends[n] != ~std::uint64_t{0};
+        }
+    }
+    // Where the marks are one stream (Direct3D 12, Vulkan), the passes tile the walk's stretch: a pass's time runs from
+    // the end of the pass before it (the walk's first mark, for the first) to its own end, and the last pass's to the
+    // walk's end (core/rt_walk.h RtPassTimes: "from the end of the work before its first mark"). What lies between two
+    // passes is the next one's: a level's barriers, and the GPU's own writes of the timestamps. With each pass's own two
+    // marks, 0.12 to 0.15 ms of a 4K frame's walk (39 passes) fell in no pass: the matrix's untimed gate.
+    // Metal times by its encoders: each pass's own time, as before.
+    if (tiled && timed != 0u) {
+        std::sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(timed),
+                  [&](std::uint32_t a, std::uint32_t b) { return ends[a] < ends[b]; });
+        std::uint64_t before = 0u;
+        for (std::size_t k = 0; k < timed; ++k) {
+            const std::uint32_t n = order[k];
+            const std::uint64_t end = k + 1u == timed ? std::max(walk, before + 1u) : std::min(std::max(ends[n], before + 1u), walk);
+            ticks[n] = end > before ? end - before : 1u;  // a pass that ran keeps a tick: the table drops a pass of none
+            before = std::max(before, end);
+        }
+    }
     if (walk != 0u) {
         pass_times_.walk_ms += static_cast<double>(walk) * ms_per_tick;
         ++pass_times_.walk_frames;
@@ -643,9 +677,9 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
         std::size_t count = 0u;
         double whole = static_cast<double>(walk) * ms_per_tick;
         for (std::size_t n = 0; n < kRtNodeCount; ++n) {
-            if (const std::uint64_t ticks = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot); ticks != 0u) {
+            if (ticks[n] != 0u) {
                 names[count] = kRtNodes[n].name;
-                ms[count++] = static_cast<double>(ticks) * ms_per_tick;
+                ms[count++] = static_cast<double>(ticks[n]) * ms_per_tick;
             }
         }
         if (const std::uint64_t builds = backend_.timed_ticks(rt::kTimedBuilds, frame_slot); builds != 0u) {
@@ -656,8 +690,8 @@ void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned heigh
         ::galaxy::bench::note_tracer_frame(names.data(), ms.data(), count, whole);
     }
     for (std::size_t n = 0; n < kRtNodeCount; ++n) {
-        if (const std::uint64_t ticks = backend_.timed_ticks(rt::kTimedPassFirst + static_cast<unsigned>(n), frame_slot); ticks != 0u) {
-            pass_times_.ms[n] += static_cast<double>(ticks) * ms_per_tick;
+        if (ticks[n] != 0u) {
+            pass_times_.ms[n] += static_cast<double>(ticks[n]) * ms_per_tick;
             ++pass_times_.frames[n];
         }
     }
@@ -2358,13 +2392,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         return staged;
     };
-    const auto record = [&](const Staged& staged, const rt::PassBinds& binds) {
+    // `begun`: the pass's first mark is already recorded, before its level's barriers (the scheduled walk, below).
+    const auto record = [&](const Staged& staged, const rt::PassBinds& binds, bool begun = false) {
         const std::size_t node_index = staged.node;
         const RtNode& node = kRtNodes[node_index];
         bool done = false;
         if (staged.ready) {
             const unsigned stretch = rt::kTimedPassFirst + static_cast<unsigned>(node_index);
-            if (timing_) {
+            if (timing_ && !begun) {
                 backend_.time_mark(stretch, false);
             }
             done = backend_.dispatch(node.shader, binds, staged.groups[0], staged.groups[1]);
@@ -2478,6 +2513,13 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 }
                 staged[count++] = one;
             }
+            // The level's barriers are its first pass's time (the matrix's untimed gate): recorded between the last
+            // level's end and this one's first mark, the caches' flush and the images' changes of use were in no pass,
+            // 0.15-0.23 ms a frame of the walk at 4K. Should that pass be refused after all, its stretch is never ended
+            // and so never read (the backend reads a stretch its end marked).
+            if (timing_ && count != 0u) {
+                backend_.time_mark(rt::kTimedPassFirst + static_cast<unsigned>(staged[0].node), false);
+            }
             // The images that take memory another held (the transient heap) begin here: their aliasing barriers, before
             // the level's own barriers put them in the use its passes have.
             for (const AliasAt& at_level : alias_at_) {
@@ -2487,7 +2529,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             backend_.prepare(level_binds.data(), count);
             for (std::uint32_t k = 0; k < count; ++k) {
-                record(staged[k], level_binds[k]);
+                record(staged[k], level_binds[k], k == 0u);
             }
         }
         if (clear_tried) {

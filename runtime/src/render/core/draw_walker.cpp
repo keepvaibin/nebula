@@ -2738,11 +2738,16 @@ void RenderCore::follow_vis_forms() {
     // for holds them. Asked for by the first scene that drew the visibility buffer, as they once were, they came after
     // that scene: on a cold driver cache its first pictures lacked hundreds of draws.
     const bool want = rt::rt_will_trace() && renderer_.draws_vis();
+    // Off on Direct3D 12 on a device that traces: kept ready all the same, left for each load's wait (Pipelines::
+    // set_vis_spare), so turning ray tracing on in play finds them made (RC8b: queued again in play, compiled there while
+    // every Present waited, present_gate.h). Set before the first queueing, as `want`.
+    pipelines_.set_vis_spare(!want && renderer_.draws_vis() && rt_spare_vis_forms());
     if (want != pipelines_.vis_forms()) {
         pipelines_.set_vis_forms(want);
         if (pipelines_queued_.exchange(0u, std::memory_order_relaxed) != 0u) {  // all queued again with them (or without)
             std::fprintf(stderr, "[pipelines] the visibility forms %s: every pipeline is queued again\n", want ? "on" : "off");
             pipelines_settle_.begin();
+            rt_forms_wait_ = want;  // a start waits for them (rt_ready_told)
         }
     }
 }

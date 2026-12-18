@@ -727,7 +727,7 @@ std::atomic<std::uint64_t> gUtilityLoaded{0u};
 std::atomic<std::uint64_t> gUtilityMade{0u};
 
 template <typename Desc>
-HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12PipelineState** out) {
+HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12PipelineState** out, bool cached_only = false) {
     constexpr bool kGraphics = std::is_same_v<Desc, D3D12_GRAPHICS_PIPELINE_STATE_DESC>;
     const auto create = [&] {
         const CreationScope gate;
@@ -754,7 +754,7 @@ HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12Pipe
         }
     }
     if (cache == nullptr) {
-        return create();
+        return cached_only ? kUtilityNotCached : create();
     }
     const std::uint64_t hash = utility_hash(desc);
     // 'u' and the hash: never one of the game's names (cache_name, the hash alone).
@@ -776,6 +776,9 @@ HRESULT utility_through_cache(ID3D12Device* device, const Desc& desc, ID3D12Pipe
         gUtilityLoaded.fetch_add(1u, std::memory_order_relaxed);
         return hr;
     }
+    if (cached_only) {
+        return kUtilityNotCached;
+    }
     hr = create();
     if (SUCCEEDED(hr)) {
         const std::lock_guard held(named);
@@ -796,6 +799,11 @@ HRESULT utility_pipeline(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_STA
 HRESULT utility_pipeline(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc,
                          ID3D12PipelineState** out) {
     return utility_through_cache(device, desc, out);
+}
+
+HRESULT utility_pipeline_cached(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc,
+                                ID3D12PipelineState** out) {
+    return utility_through_cache(device, desc, out, true);
 }
 
 UtilityPipelineCounts utility_pipeline_counts() noexcept {

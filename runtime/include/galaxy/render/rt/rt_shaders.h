@@ -96,6 +96,9 @@ inline std::atomic<std::uint64_t> g_rt_scaled_pixels{0u};
 // pass in flight. On Direct3D 12 a pass's creation holds the frame's Present (core/present_gate.h): transmit's 16 s
 // compile on a cold driver cache held rt-arrival's at frame 9 in play's first seconds, read as NEB-N05 (TO-PEER 33).
 inline std::atomic<std::uint32_t> g_rt_pipelines_making{0u};
+// Passes a start in play left for the next time out of play (Direct3D 12: not in the pipeline cache, and nothing is compiled
+// in play: rt_backend_d3d12.cpp): a scene's load waits for them as for those being made, and makes them.
+inline std::atomic<std::uint32_t> g_rt_pipelines_later{0u};
 
 // A start's hold for its passes (RenderCore::rt_hold_for_start) ends when no pass has been made for kRtStartStillMost:
 // a compile that froze, never a slow one (the slowest seen, a cold reference pass, 20.6 s). The game then goes on and

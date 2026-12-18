@@ -16,6 +16,13 @@ HRESULT utility_pipeline(ID3D12Device* device, const D3D12_GRAPHICS_PIPELINE_STA
 HRESULT utility_pipeline(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc,
                          ID3D12PipelineState** out);
 
+// The cache's pipeline alone, never compiled: in play on a protected driver (present_gate.h) nothing is compiled, and a
+// pipeline the cache does not hold waits for the next time out of play (rt_backend_d3d12.cpp, the readiness of a start).
+// kUtilityNotCached when the cache holds none (or there is no cache for this device); *out is then left null.
+inline constexpr HRESULT kUtilityNotCached = static_cast<HRESULT>(0x80070490L);  // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+HRESULT utility_pipeline_cached(ID3D12Device* device, const D3D12_COMPUTE_PIPELINE_STATE_DESC& desc,
+                                ID3D12PipelineState** out);
+
 // Pipelines loaded from the cache and made (compiled) by utility_pipeline since the start: tests and diagnostics.
 struct UtilityPipelineCounts {
     std::uint64_t loaded = 0u;

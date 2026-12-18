@@ -17,6 +17,7 @@
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
 #include "render/core/material_block.h"
+#include "render/core/present_gate.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_records.h"
@@ -1042,16 +1043,29 @@ void RenderCore::rt_follow_setting() {
     if (rt_ != nullptr) {
         rt_ready_told();
         if (!wanted || rt_->gave_up()) {
-            std::fprintf(stderr, "[rt] ray tracing is off%s\n", wanted ? " until the setting is turned on again (the tracer gave up)" : "");
+            // A start still waiting is cancelled here as well: its passes in play are loads from the cache alone (no
+            // compile to wait out), and those left for later are no longer waited for (Backend::stop).
+            std::fprintf(stderr, "[rt] ray tracing is off%s%s\n", wanted ? " until the setting is turned on again (the tracer gave up)" : "",
+                         rt_ready_ ? "" : " (its start had not finished: cancelled)");
             renderer_.rt_wait_idle();  // nothing the GPU still reads goes before it has finished
             rt_stop();
             rt_gave_up_ = wanted;
+            rt_forms_wait_ = false;
+            rt_waiting_told_ = 0u;
+            rt::note_rt_readiness({});
+            return;
         }
+        rt::note_rt_readiness({true, rt_ready_, rt_ready_ ? 0u : rt_waiting_told_,
+                               rt_ready_ ? 0u
+                                         : g_rt_pipelines_making.load(std::memory_order_acquire) +
+                                               g_rt_pipelines_later.load(std::memory_order_acquire)});
         return;
     }
     if (!wanted) {
         rt_gave_up_ = false;
         rt_refusal_told_ = false;
+        rt_prepare_ahead();  // out of play: ray tracing turned on later in play then makes no pass
+        rt::note_rt_readiness({});
         return;
     }
     if (rt_gave_up_) {
@@ -1131,6 +1145,9 @@ void RenderCore::rt_hold_for_start() {
     if (made) {
         std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines (%u made)\n", held,
                      static_cast<unsigned>(rt::rt_pipelines_made()));
+    } else if (const unsigned later = rt_->backend().passes_left_for_later(); later != 0u) {
+        std::fprintf(stderr, "[rt] the hidden start ends its wait after %.1f s: %u passes are left for the next scene load (nothing "
+                     "is compiled in play); the raster draws until then\n", held, later);
     } else {
         std::fprintf(stderr, "[rt] the hidden start gave up its wait after %.1f s: no pipeline made for %lld s (%u made); the game goes "
                      "on, the tracer once its passes are\n",
@@ -1143,11 +1160,89 @@ void RenderCore::rt_hold_for_start() {
 }
 
 // The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.
+// The readiness of a start: ray tracing asked for, the raster's complete look shown until the tracer's passes are made
+// and the raster's visibility forms queued for it are too; then the tracer draws from one frame's start, never a frame
+// with some of it. On Direct3D 12 nothing is compiled in play (rt_backend_d3d12.cpp): a pass the cache does not hold is
+// made at the next scene load, and the raster is shown until then; the log and rt_readiness say what is waited for.
 void RenderCore::rt_ready_told() {
-    if (!rt_ready_ && rt_ != nullptr && rt_->ready()) {
-        rt_ready_ = true;
-        std::fprintf(stderr, "[rt] ray tracing started\n");
+    if (rt_ready_ || rt_ == nullptr) {
+        return;
     }
+    // The raster's visibility forms first (draw_walker.cpp follow_vis_forms): not yet on (a start in play is made before
+    // the chunk's queueing turns them on), or queued and not all made. The back end is not polled meanwhile: its poll
+    // marks it started (rt_active), and from then the renderer draws the visibility pass, whose draws would miss them
+    // (rtp-fix-plain, 12-18: the tracer started at once on passes made ahead, its draws missed the forms queued after).
+    std::uint32_t waiting = 0u;
+    if (renderer_.draws_vis() && !pipelines_.vis_forms()) {
+        waiting |= rt::kRtWaitForms;
+    } else if (rt_forms_wait_ && pipelines_.pending() != 0u) {
+        waiting |= rt::kRtWaitForms;
+    } else {
+        rt_forms_wait_ = false;
+    }
+    const unsigned later = rt_->backend().passes_left_for_later();
+    const bool made = waiting == 0u && rt_->ready();  // ready() also begins passes left for later once out of play
+    if (later != 0u) {
+        waiting |= rt::kRtWaitPassesLater;
+    } else if (waiting == 0u && !made) {
+        waiting |= rt::kRtWaitPasses;
+    }
+    if (made && waiting == 0u) {
+        rt_ready_ = true;
+        rt_waiting_told_ = 0u;
+        std::fprintf(stderr, "[rt] ray tracing started\n");
+        return;
+    }
+    if (waiting != rt_waiting_told_) {
+        rt_waiting_told_ = waiting;
+        std::fprintf(stderr, "[rt] ray tracing asked for; the raster is shown until%s%s%s\n",
+                     (waiting & rt::kRtWaitForms) != 0u ? " the raster's visibility forms are made" : "",
+                     (waiting & rt::kRtWaitPasses) != 0u ? " the tracer's passes are made" : "",
+                     (waiting & rt::kRtWaitPassesLater) != 0u ? " the next scene load makes the passes the cache does not hold "
+                                                                "(nothing is compiled in play)"
+                                                              : "");
+    }
+}
+
+// The parts the player's settings ask for (rt_walk.h rt_parts_of_request), one word for both of the walk's entry
+// points. A request no menu can make (a preset past Ultra, a level past 4: a hand-edited file) traces nothing and says
+// so once, rather than taking a preset in silence.
+std::uint32_t RenderCore::rt_requested_parts() {
+    const RenderConfig& config = get_render_config();
+    const core::RtPartsRequest request =
+        core::rt_parts_of_request(config.ray_tracing_custom, config.ray_tracing_quality, config.ray_tracing_levels);
+    if (!request.valid && !rt_request_refusal_told_) {
+        rt_request_refusal_told_ = true;
+        std::fprintf(stderr, "[rt] the settings ask for %s %u, which no menu offers: no part is traced until they change\n",
+                     config.ray_tracing_custom ? "a part's level past ultra, level" : "preset", config.ray_tracing_custom
+                         ? *std::max_element(std::begin(config.ray_tracing_levels), std::end(config.ray_tracing_levels))
+                         : config.ray_tracing_quality);
+    }
+    rt_request_refusal_told_ = rt_request_refusal_told_ && !request.valid;
+    return request.parts;
+}
+
+void RenderCore::rt_prepare_ahead() {
+    if (rt_prepared_ || !rt::rt_prepares_ahead() || core::gPresentGate.in_play() || !rt_capable(rt_caps())) {
+        return;
+    }
+    // Once the raster's own are made: begun beside them on a cold driver cache, its 36 compiles held the start's set
+    // back from 0.7 to 6.2 s and a stage's first draws missed their pipelines (rtp-fix-plain, 12-18). Out of play still
+    // (a title, a menu, a load): a load waits for them (RenderCore::pipeline_progress).
+    const galaxy::render::PipelineProgress progress = pipeline_progress();  // registered, not queued yet: left
+    if (progress.done == 0u || progress.left != 0u || progress.later != 0u) {
+        return;
+    }
+    rt_prepared_ = rt::rt_prepare(renderer_.device());
+}
+
+void RenderCore::rt_forget_prepared() noexcept {
+    rt::rt_release_prepared();
+    rt_prepared_ = false;
+}
+
+bool RenderCore::rt_spare_vis_forms() const noexcept {
+    return rt::rt_prepares_ahead() && rt_capable(rt_caps());
 }
 
 void RenderCore::rt_stop() noexcept {
@@ -1756,9 +1851,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         in.view = rt_view();
         {
-            const RenderConfig& config = get_render_config();
-            in.parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
-                                                 : core::rt_parts_of_quality(config.ray_tracing_quality);
+            in.parts = rt_requested_parts();
             // rt-toggle: each spell the tracer is on takes the next of the presets and the parts set apart (sun, lamps,
             // GI, reflections, water and glass, the air: off 0 to Ultra 4), so a run starts, stops and resizes every
             // part's images and caches as a player's menu would, under the validation layers.
@@ -1791,7 +1884,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             const RenderConfig& config = get_render_config();
             const char* const preset = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) ? "rt-toggle"
                                        : config.ray_tracing_custom                      ? "custom"
-                                                                                        : kPresets[config.ray_tracing_quality > 3u ? 3u : config.ray_tracing_quality];
+                                       : config.ray_tracing_quality < core::kRtPresetCount ? kPresets[config.ray_tracing_quality]
+                                                                                           : "refused (no such preset)";
             std::fprintf(stderr, "[rt] parts: preset %s sun %s lights %s gi %s reflections %s clear %s volume %s (word 0x%05x)\n",
                          preset, kLevels[core::rt_part_level(in.parts, 0u)], kLevels[core::rt_part_level(in.parts, 1u)],
                          kLevels[core::rt_part_level(in.parts, 2u)], kLevels[core::rt_part_level(in.parts, 3u)],
@@ -2192,9 +2286,7 @@ void RenderCore::rt_review_hidden() {
     // OCEAN_RING_BLOOM: over the traced water it brightened it twice). Beside them, the blended surfaces traced as solids
     // (a normal-mapped object, a lit prop), which the raster draws as solids (frame_solid_site).
     {
-        const RenderConfig& config = get_render_config();
-        const std::uint32_t parts = config.ray_tracing_custom ? core::rt_parts_of_levels(config.ray_tracing_levels)
-                                                              : core::rt_parts_of_quality(config.ray_tracing_quality);
+        const std::uint32_t parts = rt_requested_parts();
         // The reference traces no clear layer (RtPlan::clear): its stand-ins stay the game's there, as with Clear off.
         // OCEAN_SPHERE_ENV was left out whatever the setting: with Clear off, on the toggle's first frames and under
         // the reference, a water sphere showed no water at all (C5).

@@ -22,6 +22,20 @@ std::atomic<std::uint64_t> g_allocations{0};
 
 }  // namespace
 
+// Under a sanitizer that brings its own operator new (thread, address, memory) the program keeps that one: a second
+// definition is a duplicate symbol at the link (DUO1/F-005, the Linux thread-sanitizer build), and the warm-bin check below
+// is skipped (retire_ring_tests.cpp and audio_mixer_tests.cpp do the same).
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define NEBULA_SANITIZER_OWNS_NEW 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer) || __has_feature(memory_sanitizer)
+#define NEBULA_SANITIZER_OWNS_NEW 1
+#endif
+#endif
+#ifndef NEBULA_SANITIZER_OWNS_NEW
+#define NEBULA_SANITIZER_OWNS_NEW 0
+#endif
+#if !NEBULA_SANITIZER_OWNS_NEW
 void* operator new(std::size_t size) {
     g_allocations.fetch_add(1u, std::memory_order_relaxed);
     if (void* p = std::malloc(size != 0u ? size : 1u)) {
@@ -44,6 +58,7 @@ void operator delete(void* p, std::size_t) noexcept {
 void operator delete[](void* p, std::size_t) noexcept {
     std::free(p);
 }
+#endif
 
 namespace {
 
@@ -572,7 +587,7 @@ bool observatory_load(const char* name, float glow_most, float effect_most, bool
     list.bin(kWidth, kHeight, ray);
     const std::uint64_t allocated = g_allocations.load() - before;
     std::printf("%s: %llu allocations in a warm bin\n", name, static_cast<unsigned long long>(allocated));
-    ok &= expect(allocated == 0u, "a warm bin allocates nothing");
+    ok &= expect(NEBULA_SANITIZER_OWNS_NEW || allocated == 0u, "a warm bin allocates nothing");
 
     using clock = std::chrono::steady_clock;
     const auto time_us = [](auto&& run) {

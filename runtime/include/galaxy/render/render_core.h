@@ -198,7 +198,9 @@ public:
         // The tracer's passes still being made count with the forms left for a load (rt_shaders.h g_rt_pipelines_making):
         // the scene's load waits for them too, and play begins with none in flight (TO-PEER 33).
         return {static_cast<std::uint32_t>(pipelines_.created()), pipelines_.pending() + (count > queued ? count - queued : 0u),
-                pipelines_.later() + g_rt_pipelines_making.load(std::memory_order_acquire), pipelines_.warm()};
+                pipelines_.later() + g_rt_pipelines_making.load(std::memory_order_acquire) +
+                    g_rt_pipelines_later.load(std::memory_order_acquire),
+                pipelines_.warm()};
     }
     void set_pipelines_hurried(bool hurried) noexcept { pipelines_.set_hurried(hurried); }
     // Taken by the render thread's next queueing of the registered pipelines (render_api.h).
@@ -333,6 +335,12 @@ private:
     bool rt_ready_ = false;       // the tracer's start's pipelines all made: it runs (told once a start)
     bool rt_hold_start_ = false;  // a hidden start waits for them once its walk has queued the raster's (rt_hold_for_start)
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
+    bool rt_prepared_ = false;    // its passes made ahead for this device (rt_prepare_ahead; Direct3D 12 alone)
+    // The visibility forms were queued again for a start (follow_vis_forms): the start is shown once they are made, so the
+    // first traced picture finds every draw's form (no draw waits for a worker, PipelineSettle) (rt_ready_told).
+    bool rt_forms_wait_ = false;
+    bool rt_request_refusal_told_ = false;  // a request no menu offers, named once (rt_requested_parts)
+    std::uint32_t rt_waiting_told_ = 0u;  // the RtWait bits last named in the log while a start waits (rt_ready_told)
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
     bool rt_refusal_told_ = false;
     // The tracer's sky picture (rt_sky_capture): the sky as the screen draws it, into six faces about the eye (a cube's,
@@ -379,6 +387,13 @@ private:
     void rt_ready_told();       // tells the start once its pipelines are all made
     void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
+    // Out of play, the setting off on a device that traces: the tracer's passes made ahead (rt_backend.h rt_prepare), so
+    // ray tracing turned on in play makes none on Direct3D 12 (core/present_gate.h).
+    void rt_prepare_ahead();
+    void rt_forget_prepared() noexcept;  // the device goes: the passes made ahead go with it
+    // Whether the visibility forms are kept ready while off (Pipelines::set_vis_spare): rt_prepare_ahead's devices.
+    [[nodiscard]] bool rt_spare_vis_forms() const noexcept;
+    [[nodiscard]] std::uint32_t rt_requested_parts();
     void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
     // The clear layer's first interface, after rt_scene_items named the frame's clear draws: those draws again, the word
@@ -507,6 +522,8 @@ private:
     void rt_follow_setting() noexcept {}
     void rt_hold_for_start() noexcept {}
     void rt_stop() noexcept {}
+    void rt_forget_prepared() noexcept {}
+    [[nodiscard]] bool rt_spare_vis_forms() const noexcept { return false; }
     void rt_meshes(const core::RegistryOps&) noexcept {}
     void rt_sky_capture(const NebulaFramePass&) noexcept {}
     void rt_scene_end(const NebulaFramePass&) noexcept {}
@@ -799,8 +816,10 @@ private:
     unsigned compose_room_missed_ = 0u;  // walks the matrix ring had no room for the compose pass in (logged five times)
     unsigned matrix_rows_missed_ = 0u;   // walks the matrix ring had no room for the rows of (logged five times)
     std::vector<const core::ModelTables*> compose_models_;  // plan_compose's: each block's tables, or null
-    // begin_walk_frame's, kept from frame to frame: the frame's incoming models (id, place) sorted, and each block's model.
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_incoming_models_;
+    // begin_walk_frame's, kept from frame to frame: the models registered by the frame's list and by the undrawn lists before
+    // it (core::IncomingModels), and each block's model.
+    core::IncomingModels frame_incoming_models_;
+    std::vector<const core::RegistryOps*> frame_deferred_registries_;
     std::vector<const core::GpuModel*> frame_block_models_;
     std::uint64_t stat_rows_qpc_ = 0u, stat_rows_walks_ = 0u;  // the walks' time to the end of their rows, and how many
     // --diagnostics gpu-passes: what the walks drew against what the lists asked, summed over kDrawCountWalks walks
@@ -1101,6 +1120,23 @@ private:
     // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
     [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
+    // A list left undrawn: its services' operations to deferred_ops_, for the next frame that walks (render_core.cpp).
+    // At most kMostDeferredLists lists wait: past them (a run of undrawn lists with no walk) a list is left undrawn the old
+    // way, in a frame of its own that applies all of them (deferred_room), so what waits stays bounded.
+    static constexpr std::size_t kMostDeferredLists = 8u;
+    [[nodiscard]] bool deferred_room(const ListEntry& entry) const noexcept {
+        return !entry.ops_waiting || deferred_ops_.size() < kMostDeferredLists;
+    }
+    void defer_list_ops(ListEntry& entry);
+    struct DeferredOps {
+        core::RegistryOps registry;
+        std::shared_ptr<TextureStore::Ops> textures;
+        std::uint32_t serial = 0u;
+        std::uint32_t game_frame = 0u;
+    };
+    std::vector<DeferredOps> deferred_ops_;
+    void apply_list_ops(core::RegistryOps& registry, std::shared_ptr<TextureStore::Ops>& textures, std::uint32_t serial,
+                        std::uint32_t list_game_frame, ListEntry* walked);
     void note_list_undrawn();
     std::uint64_t undrawn_lists_ = 0u;  // since the start
     std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)

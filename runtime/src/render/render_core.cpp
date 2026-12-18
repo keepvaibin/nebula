@@ -1405,6 +1405,23 @@ bool RenderCore::list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameL
 
 // LateLists: a newer list that shows waits behind this one, whose step is past due. A run of fixed steps has no due
 // moments, so none of its lists is late: every picture is drawn.
+// A list left undrawn takes no GPU frame of its own: its services' operations wait in deferred_ops_ and are applied, in
+// their order, at the start of the next frame that walks (begin_walk_frame), the same place against every walk as when
+// they had a frame of their own. That frame took a frame slot, and the slot it reused was the picture just submitted's
+// whenever two lists in a row went undrawn: the render thread waited out that whole picture with nothing queued behind
+// it, the card idled while the next was recorded, and the two pictures after went out together (Batch F, 4K native:
+// Observatory, Beach Bowl and Buoy Base pictures of 43 ms then 3 ms, p99 twice the mean, wherever a picture took longer
+// than a step). The frame slots now turn with the pictures alone.
+void RenderCore::defer_list_ops(ListEntry& entry) {
+    if (!entry.ops_waiting) {
+        return;
+    }
+    entry.ops_waiting = false;
+    deferred_ops_.push_back({std::move(entry.registry_ops), std::move(entry.texture_ops), entry.data.serial,
+                             entry.data.list->game_frame});
+    entry.registry_ops = {};
+}
+
 bool RenderCore::late_for_newer(const FrameChunk& chunk) {
     bool newer = false;
     {
@@ -1507,8 +1524,12 @@ bool RenderCore::bear_device_loss(std::exception_ptr error) {
         }
         // One line for every loss, on every renderer and however it was seen (a removed device, a fence that never came):
         // what a log search and the harness look for.
-        std::cerr << "[render] the graphics card was reset (DEVICE REMOVED, loss " << ++device_losses_seen_ << " of this run): "
-                  << lost.what() << '\n';
+        // A loss a test asked for is named so, whichever call saw it first (DUO1/F-003: the matrix ring's grow, before).
+        std::cerr << "[render] the graphics card was reset (DEVICE REMOVED, loss " << ++device_losses_seen_ << " of this run): ";
+        if (asked_loss_frame_ != 0u) {
+            std::cerr << "the loss asked at frame " << asked_loss_frame_ << ", first seen by: ";
+        }
+        std::cerr << lost.what() << '\n';
     } catch (...) {
         return false;
     }
@@ -1548,6 +1569,7 @@ void RenderCore::drop_device_state() {
     }
     lists_.clear();
     free_lists_.clear();
+    deferred_ops_.clear();
     freed_textures_.clear();
     retired_tables_.clear();
 
@@ -1630,6 +1652,7 @@ bool RenderCore::restart_device() {
         };
         lap(steps.waited);
         rt_stop();  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
+        rt_forget_prepared();  // made for this device: the new one makes its own, out of play
         rt_gave_up_ = false;
         pipelines_.shutdown();
         lap(steps.pipelines);
@@ -1673,11 +1696,13 @@ bool RenderCore::restart_device() {
         queue_space_cv_.notify_all();
         return false;
     }
-    // Each step's time, so a slow restore names the step that took it (N-1072).
+    // Each step's time, so a slow restore names the step that took it (N-1072), the pipeline stop's in its parts (F-003).
+    const core::Pipelines::StopTimes stop = pipelines_.last_stop();
     std::cerr << "[render] a new device in " << (galaxy::qpc_now() - started) * 1000 / galaxy::qpc_frequency()
               << " ms (the gate " << steps.waited << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
-              << steps.starts << ")\n";
+              << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
+              << " in a build, cache " << stop.cache_ms << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;
@@ -2215,6 +2240,116 @@ void RenderCore::report_movie_stats() {
     }
 }
 
+// One list's services' operations, in the frame open now: the tracer's meshes and the registries, then its textures,
+// the tables they leave and the idle sweep. `walked`: the list that walks in this frame, whose ids are checked after
+// (null for a list left undrawn, whose operations came here in its place: defer_list_ops).
+void RenderCore::apply_list_ops(core::RegistryOps& registry, std::shared_ptr<TextureStore::Ops>& textures, std::uint32_t serial,
+                                std::uint32_t list_game_frame, ListEntry* walked) {
+    galaxy::timeline::record(galaxy::timeline::Event::ListOpsBegin, serial, 0u);
+    g_drawn_game_frame = list_game_frame;
+    advance_idle_clock(serial);
+    rt_meshes(registry);  // the tracer's structures for the meshes this list brings or frees
+    registries_.apply(registry, renderer_.submitted_fence_value());
+    if (const std::string bad = walked != nullptr ? registries_.bad_id(*walked->data.list) : std::string{}; !bad.empty()) [[unlikely]] {
+        walked->data.refused = true;
+        static std::atomic<unsigned> told{0u};
+        if (told.fetch_add(1u, std::memory_order_relaxed) < 4u) {
+            std::fprintf(stderr, "[render] list %u refused: it names %s\n", serial, bad.c_str());
+        }
+        ::galaxy::loss::note(::galaxy::loss::Kind::ListRefused);
+    }
+    freed_textures_.clear();
+    if (textures != nullptr) {
+        texture_store_.apply_ops(*textures, freed_textures_);
+        textures.reset();
+    } else {
+        texture_store_.release_held(freed_textures_);
+    }
+    retired_tables_.clear();
+    registries_.forget_textures(freed_textures_, retired_tables_);
+    give_up_released_lists();
+#if defined(NEBULA_GPU_VULKAN) || defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
+    // Draws with texture lists keep no tables: their lists are written each walk.
+    if (!renderer_.bindless()) {
+        for (const gpu::Table table : retired_tables_) {
+            renderer_.retire_texture_table(table);
+        }
+    }
+#endif
+    for (const std::uint32_t id : freed_textures_) {
+        if (TextureStore::is_target(id)) {
+            renderer_.free_target(id, texture_store_);
+            target_slots_.forget(id);  // forget_textures dropped the tables naming it
+        }
+    }
+    // Tables no walk has named for a long while give up what was built for them (core::Registries::retire_idle_tables).
+    // The idle time and the sweep interval are game frames (this list's serial), whatever the rate shows them at.
+    const std::uint64_t game_frame = serial;
+    if (game_frame >= table_sweep_at_) {
+        table_sweep_at_ = game_frame + core::Registries::kTableSweepFrames;
+        retired_tables_.clear();
+        registries_.retire_idle_tables(game_frame, retired_tables_, core::Registries::kTableIdleFrames);
+        give_up_released_lists();
+#if defined(NEBULA_GPU_VULKAN) || defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
+        if (!renderer_.bindless()) {
+            for (const gpu::Table table : retired_tables_) {
+                renderer_.retire_texture_table(table);
+            }
+        }
+#endif
+    }
+    // --diagnostics memory: every 600 game frames, the texture tables and where the video memory is.
+    if (game_frame >= table_log_at_ && ::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {
+        table_log_at_ = game_frame + 600u;
+        const core::Registries::TableCounts tables = registries_.table_counts();
+        std::fprintf(stderr, "[render] texture tables: %u live, %u retired (%llu released since the start)\n", tables.live,
+                     tables.retired, static_cast<unsigned long long>(tables.retirements));
+#if !defined(NEBULA_GPU_VULKAN) && !defined(NEBULA_GPU_METAL) && !defined(NEBULA_GPU_D3D11)
+        // The same 600 frames: where the process's video memory is (the renderer adds its own targets, rings and heaps).
+        Renderer::VideoMemoryOutside outside;
+        const PlacedTextureAllocator::Stats texture_heap = texture_store_.backend().heap_stats();
+        outside.texture_heap_bytes = texture_heap.heap_bytes;
+        outside.texture_used_bytes = texture_heap.used_bytes;
+        outside.texture_heaps = texture_heap.heaps;
+        outside.texture_committed = texture_heap.committed_fallbacks;
+        outside.staging_bytes = TextureStore::staging_bytes();
+        const core::Registries::MemoryStats meshes = registries_.memory_stats();
+        outside.mesh_pages = meshes.pages;
+        outside.mesh_empty_pages = meshes.empty_pages;
+        outside.mesh_page_bytes = meshes.page_bytes;
+        outside.mesh_local_bytes = meshes.local_bytes;
+        outside.mesh_live_bytes = meshes.live_bytes;
+        outside.slot_bytes = meshes.slot_bytes;
+        outside.slots = meshes.slots;
+        display_pictures_.for_each_texture([&](gpu::TextureObject* texture) {
+            outside.picture_bytes += renderer_.allocation_bytes(texture);
+            ++outside.picture_count;
+        });
+        outside.pipelines = pipelines_.created();
+        renderer_.log_video_memory(outside);
+#else
+        // The same 600 frames: the device-local heap as the driver and the allocator read it (the renderer adds its images and rings).
+        Renderer::VideoMemoryOutside outside;
+        outside.staging_bytes = TextureStore::staging_bytes();
+        const core::Registries::MemoryStats meshes = registries_.memory_stats();
+        outside.mesh_pages = meshes.pages;
+        outside.mesh_empty_pages = meshes.empty_pages;
+        outside.mesh_page_bytes = meshes.page_bytes;
+        outside.mesh_local_bytes = meshes.local_bytes;
+        outside.mesh_live_bytes = meshes.live_bytes;
+        outside.slot_bytes = meshes.slot_bytes;
+        outside.slots = meshes.slots;
+        display_pictures_.for_each_texture([&](gpu::TextureObject* texture) {
+            outside.picture_bytes += Renderer::allocation_bytes(texture);
+            ++outside.picture_count;
+        });
+        outside.pipelines = pipelines_.created();
+        renderer_.log_video_memory(outside);
+#endif
+    }
+    galaxy::timeline::record(galaxy::timeline::Event::ListOpsEnd, serial, 0u);
+}
+
 void RenderCore::begin_walk_frame(ListEntry& entry) {
     const RenderConfig render = get_render_config();
     enhanced_lighting_ = render.enhanced_lighting;
@@ -2231,24 +2366,25 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     // ring. Include all eye/world rows, even rows a particular program omits.
     const NebulaFrameList& list = *entry.data.list;
     std::size_t matrix_bytes = std::size_t{list.item_count} * 16u + 32u;
-    // The frame's incoming models (a load's) by id, sorted once: an id's first entry, the one a search from the front finds.
-    const auto& models = entry.registry_ops.models;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>>& incoming = frame_incoming_models_;
-    incoming.clear();
-    for (std::uint32_t i = 0; i < models.size(); ++i) {
-        incoming.emplace_back(models[i].first, i);
+    // The models as they will be when this list walks: its own registrations and those of the lists left undrawn before it,
+    // whose operations the walk applies first (core::IncomingModels), over the registry's.
+    frame_deferred_registries_.clear();
+    for (const DeferredOps& d : deferred_ops_) {
+        frame_deferred_registries_.push_back(&d.registry);
     }
-    std::sort(incoming.begin(), incoming.end());
+    core::IncomingModels& incoming = frame_incoming_models_;
+    incoming.gather(entry.registry_ops, frame_deferred_registries_.data(), frame_deferred_registries_.size());
     std::vector<const core::GpuModel*>& block_models = frame_block_models_;
     block_models.assign(list.block_count, nullptr);
     for (std::uint32_t b = 0; b < list.block_count; ++b) {
         const auto& block = list.blocks[b];
         std::size_t matrices = block.joint_count;
         if (block.model != 0u) {
-            const auto found = std::lower_bound(incoming.begin(), incoming.end(), std::pair{block.model, 0u});
-            block_models[b] = found != incoming.end() && found->first == block.model ? &models[found->second].second
-                : &registries_.model(block.model);
-            matrices = block_models[b]->draw_matrices.size();
+            const core::GpuModel* model = incoming.incoming(block.model);
+            block_models[b] = model != nullptr ? model : registries_.model_if_held(block.model);
+            if (block_models[b] != nullptr) {
+                matrices = block_models[b]->draw_matrices.size();
+            }
         }
         matrix_bytes += matrices * core::kRowsPerMatrix * 16u * 2u;
     }
@@ -2361,112 +2497,15 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
             return texture_store_.backend().create_upload_chunk(size);
         });
     }
-    // What the services queued before this list: its ids exist when it walks, and the lists before it have walked.
+    // What the services queued before this list: its ids exist when it walks, and the lists before it have walked. The
+    // lists left undrawn behind a newer one gave theirs to deferred_ops_ (defer_list_ops): first, in their order.
+    for (DeferredOps& d : deferred_ops_) {
+        apply_list_ops(d.registry, d.textures, d.serial, d.game_frame, nullptr);
+    }
+    deferred_ops_.clear();
     if (entry.ops_waiting) {
         entry.ops_waiting = false;
-        galaxy::timeline::record(galaxy::timeline::Event::ListOpsBegin, entry.data.serial, 0u);
-        g_drawn_game_frame = entry.data.list->game_frame;
-        advance_idle_clock(entry.data.serial);
-        rt_meshes(entry.registry_ops);  // the tracer's structures for the meshes this list brings or frees
-        registries_.apply(entry.registry_ops, renderer_.submitted_fence_value());
-        if (const std::string bad = registries_.bad_id(*entry.data.list); !bad.empty()) [[unlikely]] {
-            entry.data.refused = true;
-            static std::atomic<unsigned> told{0u};
-            if (told.fetch_add(1u, std::memory_order_relaxed) < 4u) {
-                std::fprintf(stderr, "[render] list %u refused: it names %s\n", entry.data.serial, bad.c_str());
-            }
-            ::galaxy::loss::note(::galaxy::loss::Kind::ListRefused);
-        }
-        freed_textures_.clear();
-        if (entry.texture_ops != nullptr) {
-            texture_store_.apply_ops(*entry.texture_ops, freed_textures_);
-            entry.texture_ops.reset();
-        } else {
-            texture_store_.release_held(freed_textures_);
-        }
-        retired_tables_.clear();
-        registries_.forget_textures(freed_textures_, retired_tables_);
-        give_up_released_lists();
-#if defined(NEBULA_GPU_VULKAN) || defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
-        // Draws with texture lists keep no tables: their lists are written each walk.
-        if (!renderer_.bindless()) {
-            for (const gpu::Table table : retired_tables_) {
-                renderer_.retire_texture_table(table);
-            }
-        }
-#endif
-        for (const std::uint32_t id : freed_textures_) {
-            if (TextureStore::is_target(id)) {
-                renderer_.free_target(id, texture_store_);
-                target_slots_.forget(id);  // forget_textures dropped the tables naming it
-            }
-        }
-        // Tables no walk has named for a long while give up what was built for them (core::Registries::retire_idle_tables).
-        // The idle time and the sweep interval are game frames (this list's serial), whatever the rate shows them at.
-        const std::uint64_t game_frame = entry.data.serial;
-        if (game_frame >= table_sweep_at_) {
-            table_sweep_at_ = game_frame + core::Registries::kTableSweepFrames;
-            retired_tables_.clear();
-            registries_.retire_idle_tables(game_frame, retired_tables_, core::Registries::kTableIdleFrames);
-            give_up_released_lists();
-#if defined(NEBULA_GPU_VULKAN) || defined(NEBULA_GPU_METAL) || defined(NEBULA_GPU_D3D11)
-            if (!renderer_.bindless()) {
-                for (const gpu::Table table : retired_tables_) {
-                    renderer_.retire_texture_table(table);
-                }
-            }
-#endif
-        }
-        // --diagnostics memory: every 600 game frames, the texture tables and where the video memory is.
-        if (game_frame >= table_log_at_ && ::galaxy::diagnosing(::galaxy::kDiagnoseMemory)) {
-            table_log_at_ = game_frame + 600u;
-            const core::Registries::TableCounts tables = registries_.table_counts();
-            std::fprintf(stderr, "[render] texture tables: %u live, %u retired (%llu released since the start)\n", tables.live,
-                         tables.retired, static_cast<unsigned long long>(tables.retirements));
-#if !defined(NEBULA_GPU_VULKAN) && !defined(NEBULA_GPU_METAL) && !defined(NEBULA_GPU_D3D11)
-            // The same 600 frames: where the process's video memory is (the renderer adds its own targets, rings and heaps).
-            Renderer::VideoMemoryOutside outside;
-            const PlacedTextureAllocator::Stats texture_heap = texture_store_.backend().heap_stats();
-            outside.texture_heap_bytes = texture_heap.heap_bytes;
-            outside.texture_used_bytes = texture_heap.used_bytes;
-            outside.texture_heaps = texture_heap.heaps;
-            outside.texture_committed = texture_heap.committed_fallbacks;
-            outside.staging_bytes = TextureStore::staging_bytes();
-            const core::Registries::MemoryStats meshes = registries_.memory_stats();
-            outside.mesh_pages = meshes.pages;
-            outside.mesh_empty_pages = meshes.empty_pages;
-            outside.mesh_page_bytes = meshes.page_bytes;
-            outside.mesh_local_bytes = meshes.local_bytes;
-            outside.mesh_live_bytes = meshes.live_bytes;
-            outside.slot_bytes = meshes.slot_bytes;
-            outside.slots = meshes.slots;
-            display_pictures_.for_each_texture([&](gpu::TextureObject* texture) {
-                outside.picture_bytes += renderer_.allocation_bytes(texture);
-                ++outside.picture_count;
-            });
-            outside.pipelines = pipelines_.created();
-            renderer_.log_video_memory(outside);
-#else
-            // The same 600 frames: the device-local heap as the driver and the allocator read it (the renderer adds its images and rings).
-            Renderer::VideoMemoryOutside outside;
-            outside.staging_bytes = TextureStore::staging_bytes();
-            const core::Registries::MemoryStats meshes = registries_.memory_stats();
-            outside.mesh_pages = meshes.pages;
-            outside.mesh_empty_pages = meshes.empty_pages;
-            outside.mesh_page_bytes = meshes.page_bytes;
-            outside.mesh_local_bytes = meshes.local_bytes;
-            outside.mesh_live_bytes = meshes.live_bytes;
-            outside.slot_bytes = meshes.slot_bytes;
-            outside.slots = meshes.slots;
-            display_pictures_.for_each_texture([&](gpu::TextureObject* texture) {
-                outside.picture_bytes += Renderer::allocation_bytes(texture);
-                ++outside.picture_count;
-            });
-            outside.pipelines = pipelines_.created();
-            renderer_.log_video_memory(outside);
-#endif
-        }
-        galaxy::timeline::record(galaxy::timeline::Event::ListOpsEnd, entry.data.serial, 0u);
+        apply_list_ops(entry.registry_ops, entry.texture_ops, entry.data.serial, entry.data.list->game_frame, &entry);
     }
     registries_.reclaim(renderer_.completed_fence_value());
     instance_blocks_.walk_began(renderer_.submitted_fence_value());
@@ -2673,11 +2712,9 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         // sequence would walk it whether or not a picture of it was shown. Its services' operations come after the playing
         // list's, so that one has walked.
         if (!schedule_.waiting() && interp_entry_ != nullptr && !interp_entry_->ops_waiting && calibration_.stage == 0u &&
-            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && late_for_newer(chunk)) {
+            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && deferred_room(entry) && late_for_newer(chunk)) {
             entry.undrawn = true;
-            begin_walk_frame(entry);
-            (void)renderer_.end_frame(false, nullptr, nullptr);
-            ++frame_index_;
+            defer_list_ops(entry);
             note_list_undrawn();
             return;
         }
@@ -2716,6 +2753,14 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // (begin_walk_frame); with no picture made nothing presents (frame_end_present), and an asked present repeats the shown
     // picture, which it skips. The next list pairs with the one drawn before it (list_arrived).
     entry.undrawn = shows && list_may_go_undrawn(chunk, list);
+    if (entry.undrawn && !chunk.present_swap_chain && !chunk.black && deferred_room(entry)) {
+        defer_list_ops(entry);
+        // Nothing to present either (a frame's end presents only a picture made in it): the step's work ends here.
+        note_list_undrawn();
+        g_step_work.record(chunk.list_step_qpc, galaxy::qpc_now());
+        release_lists_before(entry);
+        return;
+    }
     begin_walk_frame(entry);
     const std::int64_t walk_began = calibration_.stage != 0u ? galaxy::qpc_now() : 0;
     if (!entry.undrawn) {
