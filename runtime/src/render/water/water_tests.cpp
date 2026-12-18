@@ -1513,6 +1513,22 @@ void test_compute_plan() {
               "planted: caustics planned for a frame that reads none are refused");
     }
     {
+        // RB-08: nor the falls' material atlas (224.5 MB at a stage's falls): the clear layer makes the falls from their
+        // table (rt_waves.hlsli), so the tracer's frame plans no ribbon material and ensure_atlas makes nothing; the
+        // raster path's frame still does. rt_water_scene.cpp says so for every traced frame.
+        WaterComputeInput traced = s.input;
+        traced.falls_read = false;
+        const auto ribbons = [](const WaterComputePlan& p) {
+            return std::count_if(p.dispatches.begin(), p.dispatches.end(), [](const ComputeDispatch& d) { return d.pass == WaterPass::RibbonMaterial; });
+        };
+        const WaterComputePlan p = plan_water_compute(s.frame, s.bodies, traced);
+        check(ribbons(plan) == 1 && ribbons(p) == 0 && validate_water_compute(p, s.bodies, traced).empty(),
+              "compute: a frame that reads no fall atlas plans no ribbon material (the raster frame's one)");
+        const std::string scene = squash(strip_comments(shader_source("../src/render/rt/rt_water_scene.cpp")));
+        check(scene.find("input.falls_read=false;") != std::string::npos && scene.find("input.caustics_read=false;") != std::string::npos,
+              "source guard: the tracer's water input reads neither the fall atlas nor the caustics");
+    }
+    {
         WaterComputePlan p = plan;   // the columns before the rows
         std::swap(p.dispatches[0], p.dispatches[1]);
         check(refused_for(validate_water_compute(p, s.bodies, s.input), "fft_columns before fft_rows"), "planted: the FFT out of order is refused");
@@ -3008,6 +3024,29 @@ void test_gpu_recording() {
         (void)pass.record_async(dev, p, s.bodies, s.input, s.geometry, s.state);
     }
     check(dev.freed.size() > freed_before, "gpu pass: and freed after kWaterHoldFrames");
+    {
+        // RB-03: with the producer's revisions (rt_water_scene.cpp) a frame whose rings are as uploaded copies and hashes
+        // none of them; without, or with a revision raised on unchanged rings, every ring's bytes are read again (and,
+        // the same bytes, nothing new is made).
+        const auto frame_bytes = [&](std::uint64_t f, std::uint64_t revision) {
+            dev.ops.clear();
+            gpu_scene(s, f, true, {400.0f, 0.0f});
+            for (WaterBodyGeometry& g : s.geometry) {
+                g.ring_revisions.fill(revision);
+                g.surface_revision = g.surface != nullptr ? revision : 0u;
+            }
+            s.input.last = pass.copies();
+            (void)pass.record_async(dev, plan_water_compute(s.frame, s.bodies, s.input), s.bodies, s.input, s.geometry, s.state);
+            return pass.stats().stream_bytes;
+        };
+        const std::uint64_t made_before = dev.made;
+        const std::uint64_t unknown = frame_bytes(100u, 0u);
+        const std::uint64_t first = frame_bytes(101u, 7u);
+        const std::uint64_t still = frame_bytes(102u, 7u);
+        const std::uint64_t raised = frame_bytes(103u, 8u);
+        check(unknown > 0u && first == unknown && still == 0u, "gpu pass: rings at the revision uploaded are neither copied nor hashed");
+        check(raised == unknown && dev.made == made_before, "planted: a raised revision reads every ring again, and makes nothing for the same bytes");
+    }
 
     // The window: what was drawn on one body's plane is not moved onto another's, and only the body it lies on shows it.
     {

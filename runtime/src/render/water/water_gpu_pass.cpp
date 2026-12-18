@@ -1058,6 +1058,10 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
         }
         const WaterBodyGeometry& g = geometry[d.body];
         Stream& s = bodies_[d.body].rings[clip ? d.ring : 0u];
+        const std::uint64_t revision = clip ? g.ring_revisions[d.ring] : g.surface_revision;
+        if (revision != 0u && revision == s.revision && s.vertices != kNoWaterHandle) {
+            continue;  // the producer's revision as uploaded: nothing copied or hashed
+        }
         std::vector<std::uint8_t> vertices;
         std::uint32_t count = 0u;
         Vec2 centre{};
@@ -1086,6 +1090,7 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
                 std::memcpy(vertices.data() + static_cast<std::size_t>(i) * 32u, row, 32u);
             }
         }
+        stats_.stream_bytes += vertices.size();
         const RingBlasSlots* slots = clip ? g.slots[d.ring] : nullptr;
         const std::vector<std::uint32_t>* surface_indices = clip || g.surface == nullptr ? nullptr : &g.surface->indices;
         std::uint64_t key = mix(14695981039346656037ull, vertices.data(), vertices.size());
@@ -1096,6 +1101,7 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
             key = mix(key, surface_indices->data(), surface_indices->size() * sizeof(std::uint32_t));
         }
         if (key == s.key && s.vertices != kNoWaterHandle) {
+            s.revision = revision;
             continue;   // unchanged since its last upload
         }
         // Replaced: the old streams freed once no frame in flight reads them.
@@ -1145,7 +1151,9 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
             }
         }
         s.key = key;
-        ok = ok && s.vertices != kNoWaterHandle && s.displaced[0] != kNoWaterHandle && s.displaced[1] != kNoWaterHandle;
+        const bool made = s.vertices != kNoWaterHandle && s.displaced[0] != kNoWaterHandle && s.displaced[1] != kNoWaterHandle;
+        s.revision = made ? revision : 0u;
+        ok = ok && made;
     }
     return ok;
 }
