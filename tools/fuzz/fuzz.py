@@ -5,8 +5,10 @@ section 3.3, "Fuzzing"). The long run's part `fuzz` (tools/gate/gate.py fuzz_par
 
 A target is a libFuzzer program, tools/fuzz/<name>.cpp. Each C++ target's second line is its build (`// clang++ ...`), run from the
 tree's root; cook_fuzz links the importer (crates/nebula-import) as a static library built with coverage counters, so libFuzzer is
-guided through the Rust cook too. A target starts from tests/fuzz/<name>/ (the inputs that once failed: they must pass now) and, for
-cook_fuzz, every file of tests/hostile with its kind's byte first. An input that crashes, hangs (-timeout) or takes more memory than
+guided through the Rust cook too, and mod_import_fuzz links zlib, liblzma and libarchive from third_party/archive, built by the
+game's own cmake/archive_deps.cmake (tools/fuzz/archive) with coverage counters and AddressSanitizer. A target starts from
+tests/fuzz/<name>/ (the inputs that once failed: they must pass now; for mod_import_fuzz also its seed-* archives) and, for
+cook_fuzz, every file of tests/hostile with its kind's byte first, for mod_import_fuzz every zip, 7z and rar of tests/hostile. An input that crashes, hangs (-timeout) or takes more memory than
 -rss_limit_mb is a failure: it is copied into tests/fuzz/<name>/ of the tree, so the corpus keeps it, and the run fails naming it.
 
 Each target ends with one line `TARGET <name> pass|fail <detail>`; the run ends with `VERDICT pass|fail`.
@@ -135,6 +137,44 @@ def rust_library(work, log):
     return library, system
 
 
+def find_cmake():
+    """$NEBULA_CMAKE, else CMake's Windows install, else PATH's (on Windows an MSYS2 cmake there is passed over: it builds for MSYS2)."""
+    for given in (os.environ.get("NEBULA_CMAKE"), "C:/Program Files/CMake/bin/cmake.exe" if WINDOWS else None):
+        if given and pathlib.Path(given).is_file():
+            return given
+    found = shutil.which("cmake")
+    if found and not (WINDOWS and "msys" in found.lower()):
+        return found
+    raise SystemExit("no cmake: set NEBULA_CMAKE")
+
+
+def archive_libraries(llvm, work, log):
+    """zlib, liblzma and libarchive for mod_import_fuzz, as the game builds them (cmake/archive_deps.cmake through
+    tools/fuzz/archive), with coverage counters and AddressSanitizer: the clang++ arguments that compile and link against them.
+    On Windows clang-cl builds them, for the static C library a fuzz target links there (tools/fuzz/archive/toolchain.cmake)."""
+    build_dir = work / "archive"
+    shutil.rmtree(build_dir, ignore_errors=True)
+    compiler = llvm / ("clang-cl.exe" if WINDOWS else "clang")
+    flags = "-fsanitize=address -fsanitize=fuzzer-no-link" + (" /Zi /O1" if WINDOWS else " -g -O1")
+    # LLVM's folder, and on Windows that of AddressSanitizer's DLL, for a check that runs the program it built.
+    folders = [str(llvm)] + [str(d) for d in (llvm.parent / "lib" / "clang").glob("*/lib/windows")]
+    env = dict(os.environ, CFLAGS=flags, PATH=os.pathsep.join(folders + [os.environ.get("PATH", "")]))
+    cmd = [find_cmake(), "-S", FUZZ / "archive", "-B", build_dir, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=%s" % compiler,
+           "-DCMAKE_TOOLCHAIN_FILE=%s" % (FUZZ / "archive" / "toolchain.cmake")]
+    if shutil.which("ninja"):
+        cmd += ["-G", "Ninja"]
+    if run(cmd, log, env=env) != 0:
+        raise RuntimeError("the archive libraries did not build (see %s)" % log)
+    prefix = build_dir / "archive-deps"
+    names = ("archive.lib", "lzma.lib", "libzs.lib") if WINDOWS else ("libarchive.a", "liblzma.a", "libz.a")
+    libraries = [prefix / "lib" / n for n in names]
+    missing = [str(l) for l in libraries if not l.is_file()]
+    if missing:
+        raise RuntimeError("the archive build left no %s (see %s)" % (", ".join(missing), log))
+    system = ["-ladvapi32", "-lbcrypt"] if WINDOWS else []
+    return ["-I", TREE / "runtime" / "include", "-I", prefix / "include", "-DLIBARCHIVE_STATIC"], libraries + system
+
+
 def build(name, llvm, work, log):
     """The target's program in work/bin."""
     exe = work / "bin" / (name + EXE)
@@ -150,6 +190,10 @@ def build(name, llvm, work, log):
         runtime = ["-fms-runtime-lib=dll"] if WINDOWS else []
         cmd = ([clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address"] + runtime + annotations
                + [FUZZ / "cook_fuzz.cpp", library] + system + ["-o", exe])
+    elif name == "mod_import_fuzz":
+        include, libraries = archive_libraries(llvm, work, log)
+        cmd = ([clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address"] + annotations + include
+               + [FUZZ / "mod_import_fuzz.cpp"] + libraries + ["-o", exe])
     else:
         cmd = [clang] + annotations + written_build(name) + ["-o", exe]
     if run(cmd, log) != 0 or not exe.is_file():
@@ -176,6 +220,11 @@ def seeds(name, folder):
                 continue
             (folder / ("hostile-%s-%s" % (f.parent.name, f.name))).write_bytes(bytes([COOK_KINDS.index(kind)]) + f.read_bytes())
             count += 1
+    if name == "mod_import_fuzz":
+        for f in sorted(HOSTILE.glob("*/*")):
+            if f.suffix.lower() in (".zip", ".7z", ".rar") and f.stat().st_size <= (1 << 20):
+                shutil.copy2(f, folder / ("hostile-%s-%s" % (f.parent.name, f.name)))
+                count += 1
     return count
 
 

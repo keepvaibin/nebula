@@ -1777,10 +1777,10 @@ void pick_files(FilePick kind, std::function<void(galaxy::PickedFiles)> done) {
                 options &= ~static_cast<DWORD>(FOS_ALLOWMULTISELECT);
                 options |= FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST;
             } else {
-                const std::wstring kind_name = said("Mods and texture packs (luma, zip, 7z, rar, tar)");
+                const std::wstring kind_name = said("Mods and texture packs (luma, zip, 7z, rar)");
                 const std::wstring all = said("All files");
                 const COMDLG_FILTERSPEC filters[] = {
-                    {kind_name.c_str(), L"*.luma;*.lumas;*.zip;*.7z;*.rar;*.tar;*.tgz;*.gz;*.txz;*.xz"},
+                    {kind_name.c_str(), L"*.luma;*.lumas;*.zip;*.7z;*.rar"},
                     {all.c_str(), L"*.*"}};
                 dialog->SetFileTypes(2u, filters);
                 dialog->SetTitle(said("Import mods").c_str());

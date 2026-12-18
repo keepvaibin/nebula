@@ -55,10 +55,10 @@
       "row_5": "Storage",
       "cell_5": "8 GB free for setup",
       "row_6": "Your game",
-      "cell_6": "Super Mario Galaxy for Wii, from a US, PAL, Japanese or Korean disc. Super Mario Galaxy 2 is not supported.",
+      "cell_6": "Super Mario Galaxy for Wii, from a US, PAL or Japanese disc (a Korean disc is experimental). Super Mario Galaxy 2 is not supported.",
       "row_7": "Accepted formats",
       "cell_7": "ISO, RVZ, WIA, WBFS, CISO, GCZ or an extracted game folder",
-      "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Spanish, Italian and Dutch; the JP disc in Japanese; and the Korean disc in Korean."
+      "paragraph_2": "Each disc plays in its own languages: the US disc in English, French and Spanish; the PAL disc in English, French, German, Spanish, Italian and Dutch; the JP disc in Japanese; and the Korean disc, which is experimental, in Korean."
     },
     "install": {
       "div_1": "INSTALL",

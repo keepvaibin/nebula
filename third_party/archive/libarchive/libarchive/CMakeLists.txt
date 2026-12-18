@@ -22,7 +22,7 @@ SET(libarchive_SOURCES
   archive_check_magic.c
   archive_cmdline.c
   archive_cmdline_private.h
-  archive_crc32.h
+  archive_crc32.c
   archive_cryptor.c
   archive_cryptor_private.h
   archive_digest.c
@@ -40,6 +40,7 @@ SET(libarchive_SOURCES
   archive_entry_xattr.c
   archive_hmac.c
   archive_hmac_private.h
+  archive_integer.h
   archive_match.c
   archive_openssl_evp_private.h
   archive_openssl_hmac_private.h
@@ -52,6 +53,7 @@ SET(libarchive_SOURCES
   archive_pathmatch.h
   archive_platform.h
   archive_platform_acl.h
+  archive_platform_stat.h
   archive_platform_xattr.h
   archive_ppmd_private.h
   archive_ppmd8.c
@@ -118,6 +120,8 @@ SET(libarchive_SOURCES
   archive_string_sprintf.c
   archive_time.c
   archive_time_private.h
+  archive_umask.c
+  archive_umask_private.h
   archive_util.c
   archive_version_details.c
   archive_virtual.c
@@ -168,6 +172,7 @@ SET(libarchive_SOURCES
   archive_write_set_format_zip.c
   archive_write_set_options.c
   archive_write_set_passphrase.c
+  archive_xml_private.h
   archive_xxhash.h
   filter_fork_posix.c
   filter_fork.h
@@ -253,6 +258,9 @@ IF(BUILD_SHARED_LIBS)
                         SOVERSION ${SOVERSION}
                         MACHO_COMPATIBILITY_VERSION ${MACHO_COMPATIBILITY_VERSION}
                         MACHO_CURRENT_VERSION ${MACHO_CURRENT_VERSION})
+  IF(WIN32 AND MSVC AND MSVC_USE_STATIC_CRT)
+    SET_PROPERTY(TARGET archive PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  ENDIF(WIN32 AND MSVC AND MSVC_USE_STATIC_CRT)
 ENDIF(BUILD_SHARED_LIBS)
 
 # archive_static is a static library
@@ -261,14 +269,13 @@ TARGET_INCLUDE_DIRECTORIES(archive_static PUBLIC .)
 TARGET_LINK_LIBRARIES(archive_static ${ADDITIONAL_LIBS})
 SET_TARGET_PROPERTIES(archive_static PROPERTIES COMPILE_DEFINITIONS
   LIBARCHIVE_STATIC)
+IF(WIN32 AND MSVC AND MSVC_USE_STATIC_CRT)
+  SET_PROPERTY(TARGET archive_static PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+ENDIF(WIN32 AND MSVC AND MSVC_USE_STATIC_CRT)
 # On Posix systems, libarchive.so and libarchive.a can co-exist.
 IF(NOT WIN32 OR CYGWIN OR NOT BUILD_SHARED_LIBS)
   SET_TARGET_PROPERTIES(archive_static PROPERTIES OUTPUT_NAME archive)
 ENDIF(NOT WIN32 OR CYGWIN OR NOT BUILD_SHARED_LIBS)
-
-if(NOT DEFINED CMAKE_INSTALL_LIBDIR)
-    set(CMAKE_INSTALL_LIBDIR "lib")
-endif()
 
 IF(ENABLE_INSTALL)
   # How to install the libraries

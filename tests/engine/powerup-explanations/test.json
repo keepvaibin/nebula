@@ -1,0 +1,71 @@
+{
+  "harness": 1,
+  "name": "powerup-explanations",
+  "about": "The first-transformation explanations name the power-up taken (GitHub 42: in v1 Frost Mario showed Spring Mario's text). In HeavenlyBeachGalaxy 1 on a new file, MR::explainIceMarioIfAtFirst opens Ice Mario's window, A closes it, then MR::explainHopperMarioIfAtFirst opens Spring Mario's; each window is judged in its box against the renderer's picture. InformationObserver.cpp's table follows InformationObserver::TYPE in order: a row out of place shows another power-up's text and fails the box. The box (x, y, width, height) is the window's, and the window is translucent: another build's scenery behind it (rc6 on pak 66 against duo-1 on pak 64) moves the RMSE by 3.5 with the window open and 11.5 with it closed, while another power-up's text gives 42 and a window shown or missing 96. The limits, 15 for the windows and 40 for closed, sit between them.",
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::explainIceMarioIfAtFirst",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 240,
+      "picture": "ice"
+    },
+    {
+      "at": 400,
+      "hold": ["A"],
+      "frames": 6
+    },
+    {
+      "at": 460,
+      "picture": "closed"
+    },
+    {
+      "at": 520,
+      "call": "MR::explainHopperMarioIfAtFirst",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 640,
+      "picture": "spring"
+    },
+    {
+      "at": 660,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "picture": "ice",
+      "like": "refs/{renderer}/ice.png",
+      "box": [200, 80, 880, 215],
+      "within": {
+        "rmse": 15.0
+      }
+    },
+    {
+      "picture": "closed",
+      "like": "refs/{renderer}/closed.png",
+      "box": [200, 80, 880, 215],
+      "within": {
+        "rmse": 40.0
+      }
+    },
+    {
+      "picture": "spring",
+      "like": "refs/{renderer}/spring.png",
+      "box": [200, 80, 880, 215],
+      "within": {
+        "rmse": 15.0
+      }
+    }
+  ]
+}

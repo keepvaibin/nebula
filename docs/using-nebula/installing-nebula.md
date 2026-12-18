@@ -7,9 +7,9 @@ contentType: how-tos
 
 ## About installing Nebula
 
-Nebula plays Super Mario Galaxy from your own disc image. The installer reads the disc image you choose and prepares the game from it. Nebula reads the North American (RMGE01), European (RMGP01), Japanese (RMGJ01) and Korean (RMGK01) discs, as an ISO, RVZ or WBFS file or an extracted disc folder.
+Nebula plays Super Mario Galaxy from your own disc image. The installer reads the disc image you choose and prepares the game from it. Nebula reads the North American (RMGE01), European (RMGP01) and Japanese (RMGJ01) discs, as an ISO, RVZ or WBFS file or an extracted disc folder. The Korean disc (RMGK01) is experimental: Nebula reads it, but it has not yet been tested on a real Korean disc.
 
-Each disc plays in its own languages: the North American disc in English, French and Spanish; the European disc in English, French, German, Spanish, Italian and Dutch; the Japanese disc in Japanese; the Korean disc in Korean. Nebula's own menus are in all 14 of the game's languages.
+Each disc plays in its own languages: the North American disc in English, French and Spanish; the European disc in English, French, German, Spanish, Italian and Dutch; the Japanese disc in Japanese; the Korean disc in Korean. Nebula's own menus use the game's language.
 
 Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/nebula/releases/latest). `SHA256SUMS` on the release page lists the SHA-256 of each download.
 
@@ -19,7 +19,7 @@ Download Nebula from the [latest Nebula release](https://github.com/keepvaibin/n
 | Linux, one file | `Nebula-Linux-x86_64.AppImage` | x86-64, glibc 2.39 or later (for example Ubuntu 24.04 or Fedora 40), a Vulkan 1.1 driver. |
 | Linux, package | `Nebula-Linux-x64.tar.gz` | The same as the AppImage. |
 | macOS | `Nebula-macOS.zip` | macOS 12 or later, on Apple silicon or Intel. |
-| Android | `Nebula-Android.apk` | Android 8 or later, 64-bit ARM, Vulkan 1.1. |
+| Android | `Nebula-Android.apk` | Android 8 or later, 64-bit ARM, Vulkan 1.1. Tested on Qualcomm Adreno graphics; Arm Mali graphics are experimental. |
 
 There is no App Store version for iPhone and iPad: you build Nebula on a Mac and install it yourself. See [Nebula on iPhone and iPad](ios.md).
 
@@ -52,6 +52,8 @@ Nebula runs on Windows on ARM through Windows' x64 emulation. Install it with `N
 1. Open Nebula and choose your disc image.
 
 To update, install the new APK over the old one. Your saves and settings stay.
+
+Nebula for Android is tested on phones and tablets with Qualcomm Adreno graphics. On Arm Mali graphics (for example Mali-G57 and Mali-G720) it is experimental: the game can stop during the opening there ([issue 82](https://github.com/keepvaibin/nebula/issues/82), [issue 83](https://github.com/keepvaibin/nebula/issues/83)). It has not been tested on a Mali device yet.
 
 ## Installing Nebula on Linux
 

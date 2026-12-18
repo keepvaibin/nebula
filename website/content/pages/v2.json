@@ -58,7 +58,7 @@
     "comforts": {
       "div_1": "WHAT’S NEW",
       "heading_1": "What’s new in v2",
-      "item_1": "Every language of the US, PAL, Japanese and Korean discs, each from the disc that holds it.",
+      "item_1": "Every language of the US, PAL and Japanese discs, each from the disc that holds it (the Korean disc is experimental).",
       "item_2": "Windows (Direct3D 12, Direct3D 11 and Vulkan), Linux and Steam Deck, Android (Vulkan) and macOS (Metal).",
       "item_3": "A home screen with Play, Settings, Benchmark and Quit, and in-app updates.",
       "item_4": "DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX upscaling.",
@@ -72,7 +72,7 @@
       "item_12": "Mii import for file icons.",
       "item_13": "Discord status with your current galaxy and mission.",
       "item_14": "Save import and export in the game, from a Wii, Dolphin or the Switch release.",
-      "item_15": "Menus in all 14 of the game’s languages, and error codes with a saved report."
+      "item_15": "Menus in the game’s language, and error codes with a saved report."
     },
     "achievements": {
       "div_1": "ACHIEVEMENTS",

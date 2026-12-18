@@ -7,6 +7,7 @@
 #include "galaxy/path_text.h"
 
 #include "galaxy/mod_import.h"
+#include "galaxy/mod_archive_formats.h"
 
 #include "galaxy/luma.h"
 #include "galaxy/mods.h"
@@ -67,9 +68,6 @@ fs::path from_utf8(const std::string& text) {
 
 // A folder name from a file or folder name: no characters a file system refuses, no trailing dots or spaces.
 std::string folder_name(std::string name) {
-    for (const char* suffix : {".tar"}) {
-        if (lower(name).ends_with(suffix)) name.resize(name.size() - std::strlen(suffix));
-    }
     std::string out;
     for (const char c : name) {
         const auto u = static_cast<unsigned char>(c);
@@ -462,22 +460,16 @@ struct ArchiveClose {
 };
 using ArchiveReader = std::unique_ptr<archive, ArchiveClose>;
 
-// A reader on a file from a stranger: the formats the manual names (zip, 7z, rar, tar) and, for a tar, the two compressions built into
-// this program. Every other format and filter stays off: for those it was built without (bzip2, zstd, lz4, lzop, lrzip, grzip) libarchive
-// starts a program of that name, found beside the game, in the current folder or on PATH, on the file's bytes (D-34). A call that does not
-// answer ARCHIVE_OK is one that would (ARCHIVE_WARN, "using external program"): nothing is opened then. Null when the file does not open;
-// `error` gets libarchive's words.
+// A reader on a file from a stranger: the formats the manual names, zip, 7z and rar (mod_archive_formats.h, D-33), and no
+// other format or filter: for one it was built without (bzip2, zstd, lz4, lzop, lrzip, grzip) libarchive starts a program of that
+// name, found beside the game, in the current folder or on PATH, on the file's bytes (D-34). A call that does not answer ARCHIVE_OK is
+// one that would (ARCHIVE_WARN, "using external program"): nothing is opened then. Null when the file does not open; `error` gets
+// libarchive's words.
 ArchiveReader open_archive(const fs::path& source, std::size_t block, std::string* error = nullptr) {
     ArchiveReader reader(archive_read_new());
     if (reader == nullptr) return nullptr;
     archive* const a = reader.get();
-    bool ok = true;
-    for (int (*const support)(archive*) : {archive_read_support_filter_gzip, archive_read_support_filter_xz,
-                                           archive_read_support_format_zip, archive_read_support_format_7zip,
-                                           archive_read_support_format_rar, archive_read_support_format_rar5,
-                                           archive_read_support_format_tar}) {
-        ok = ok && support(a) == ARCHIVE_OK;
-    }
+    bool ok = read_mod_archive_formats(a);
 #if defined(_WIN32)
     ok = ok && archive_read_open_filename_w(a, source.c_str(), block) == ARCHIVE_OK;
 #else
@@ -848,7 +840,7 @@ ImportResult import_mod(const fs::path& source, const fs::path& mods_folder,
         return refuse_luma();
     }
     if (!folder && !is_mod_archive(source)) {
-        result.message = "NOT AN ARCHIVE NEBULA READS (ZIP, 7Z, RAR OR TAR): " + utf8(source.filename());
+        result.message = "NOT AN ARCHIVE NEBULA READS (ZIP, 7Z OR RAR): " + utf8(source.filename());
         return result;
     }
     if (folder) {

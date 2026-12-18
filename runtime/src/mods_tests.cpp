@@ -2621,12 +2621,12 @@ bool no_program_is_started(const char* self) {
         }
     }
     set_environment("PATH", path);
-    // What the manual and the file dialog name is still read: a tar, plain and in the two compressions built in.
-    const auto tar = [&](const char* name, int (*filter)(archive*)) {
+    // Only zip, 7z and rar are read (mod_archive_formats.h, D-33): the same mod as a tar, plain or in a compression libarchive
+    // can write, is neither an archive nor imported, and its zip is both (so the refusals are the format's, not the content's).
+    const auto pack = [&](const char* name, int (*format)(archive*), int (*filter)(archive*)) {
         archive* w = archive_write_new();
-        archive_write_set_format_pax_restricted(w);
-        const bool can = filter(w) == ARCHIVE_OK;
-        archive_write_open_filename(w, (root / name).string().c_str());
+        const bool can = format(w) == ARCHIVE_OK && filter(w) == ARCHIVE_OK &&
+                         archive_write_open_filename(w, (root / name).string().c_str()) == ARCHIVE_OK;
         archive_entry* e = archive_entry_new();
         archive_entry_set_pathname(e, "riivolution/a.xml");
         const std::string text = "<wiidisc version=\"1\"><id game=\"RMG\"/></wiidisc>";
@@ -2638,13 +2638,21 @@ bool no_program_is_started(const char* self) {
         archive_entry_free(e);
         archive_write_close(w);
         archive_write_free(w);
-        ok &= expect(can && galaxy::mods::is_mod_archive(root / name), name);
+        ok &= expect(can, (std::string(name) + ": written").c_str());
     };
-    tar("plain.tar", archive_write_add_filter_none);
-    tar("packed.tar.gz", archive_write_add_filter_gzip);
-    tar("packed.tar.xz", archive_write_add_filter_xz);
-    const galaxy::mods::ImportResult imported = galaxy::mods::import_mod(root / "packed.tar.gz", root / "mods");
-    ok &= expect(imported.ok && imported.files == 1u, ("a tar.gz imported: " + imported.message).c_str());
+    for (const auto& [name, filter] : {std::pair{"plain.tar", archive_write_add_filter_none},
+                                       std::pair{"packed.tar.gz", archive_write_add_filter_gzip},
+                                       std::pair{"packed.tar.xz", archive_write_add_filter_xz}}) {
+        pack(name, archive_write_set_format_pax_restricted, filter);
+        ok &= expect(!galaxy::mods::is_mod_archive(root / name), (std::string(name) + ": not an archive Nebula reads").c_str());
+        const galaxy::mods::ImportResult refused = galaxy::mods::import_mod(root / name, root / "mods");
+        ok &= expect(!refused.ok && refused.message.starts_with("NOT AN ARCHIVE NEBULA READS (ZIP, 7Z OR RAR)"),
+                     (std::string(name) + ": refused: " + refused.message).c_str());
+    }
+    pack("same.zip", archive_write_set_format_zip, archive_write_add_filter_none);
+    const galaxy::mods::ImportResult imported = galaxy::mods::import_mod(root / "same.zip", root / "mods");
+    ok &= expect(galaxy::mods::is_mod_archive(root / "same.zip") && imported.ok && imported.files == 1u,
+                 ("the same mod as a zip imported: " + imported.message).c_str());
     fs::remove_all(root, ec);
     return ok;
 }

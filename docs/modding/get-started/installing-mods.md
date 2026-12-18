@@ -19,7 +19,7 @@ A Wii mod that patches the game's code can't run in Nebula, because Nebula is no
 ## Installing a mod
 
 1. Open **Settings**, then the **MODS** page.
-1. Choose **Import file** or **Import folder**, or drop the mod on the game window. An archive can be `.zip`, `.7z`, `.rar` or `.tar`. If it has a password, extract it yourself and import the folder.
+1. Choose **Import file** or **Import folder**, or drop the mod on the game window. An archive can be `.zip`, `.7z` or `.rar`. If it has a password, extract it yourself and import the folder.
 1. Move the mod to the list of mods that are on. When two mods change the same thing, the higher one in the list wins.
 1. Choose the mod's options, then **Apply**.
 1. Restart Nebula. Mods are prepared when the game starts, so a change to the list takes effect at the next start.
