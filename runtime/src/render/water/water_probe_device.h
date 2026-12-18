@@ -41,6 +41,20 @@ inline void need(HRESULT hr, const char* what) {
     }
 }
 
+// No device to run on (no DXGI, no adapter, no D3D12 device at 12_0): the probe exits 77, skipped, never a pass or a
+// failure; a fault of its own past the device (a missing shader, a pipeline refused) stays 2.
+struct ProbeNoDevice final : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+inline void need_device(HRESULT hr, const char* what) {
+    if (FAILED(hr)) {
+        char text[200];
+        std::snprintf(text, sizeof text, "%s: 0x%08lX", what, static_cast<unsigned long>(hr));
+        throw ProbeNoDevice(text);
+    }
+}
+
 inline DXGI_FORMAT dxgi(WaterFormat f) {
     switch (f) {
     case WaterFormat::Rgba16f: return DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -57,15 +71,15 @@ class ProbeDevice final : public WaterGpuDevice {
 public:
     ProbeDevice(const std::string& shaders, bool hardware) : shaders_(shaders) {
         Com<IDXGIFactory6> factory;
-        need(CreateDXGIFactory2(0u, IID_PPV_ARGS(&factory)), "the DXGI factory");
+        need_device(CreateDXGIFactory2(0u, IID_PPV_ARGS(&factory)), "the DXGI factory");
         Com<IDXGIAdapter1> adapter;
-        need(hardware ? factory->EnumAdapterByGpuPreference(0u, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter))
+        need_device(hardware ? factory->EnumAdapterByGpuPreference(0u, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter))
                       : factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)),
              "the adapter");
         DXGI_ADAPTER_DESC1 desc{};
         adapter->GetDesc1(&desc);
         std::printf("adapter: %ls\n", desc.Description);
-        need(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device_)), "the device");
+        need_device(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device_)), "the device");
         D3D12_COMMAND_QUEUE_DESC q{};
         need(device_->CreateCommandQueue(&q, IID_PPV_ARGS(&queue_)), "the queue");
         need(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator_)), "the allocator");
