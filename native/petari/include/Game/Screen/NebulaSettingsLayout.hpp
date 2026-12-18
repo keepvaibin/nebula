@@ -18,7 +18,9 @@ namespace NebulaSettingsLayout {
     const f32 cRowTouchDp = 44.0f;    // a row under a finger, in density-independent units
     const f32 cRowsLeast = 3.0f;      // rows that stay whatever the text's size
     // The window's title shows where this many rows keep their place beside it: a picture higher than 16:9's (4:3, 16:10,
-    // portrait). Nine of 35 are the 315 units ten of 31.5 took before the rows grew, so every screen that had its title keeps it.
+    // portrait). Nine of 35 are the 315 units ten of 31.5 took before the rows grew, so a screen at the zoom it had keeps its
+    // title. A small window the readable-text floor zooms (its text 13.5 units, not 15.5, so 15/100 more zoom for the same
+    // 14 dp) has less room in units, and there the title goes first, as on any short screen: 960x720 at 150% shows no title.
     const f32 cTitledRows = 9.0f;
     const f32 cRowGap = 4.5f;         // between two rows' frames
     // A row's card (its frame, mRowHeight - cRowGap high) and what sits on it. The card's own buttons (a setting's
