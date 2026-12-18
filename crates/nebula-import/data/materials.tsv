@@ -1804,7 +1804,7 @@ signature	only	substance	set	state	reason	seen on
 82ef2d08667f673d		lacquer		verified	C-08: the game sets its colour as it runs; the disc's own is black	flippanel/Flip00_v +2
 82f2a6fa4878ff10		cloud		verified		raincloudlow/CloudMat
 8317a367be11d273		lacquer		verified		trialbubbleaplanet/BM_01_v +1
-8319b1032e026300		gold		verified		honeyqueen/HoneyQueenCrownMat_v
+8319b1032e026300		painted-metal		verified	its map paints the crown's blue jewel and the brooch's pink gem: painted under a clear coat (as gold, metal of gold's own colour, both mirrored the sky as chrome)	honeyqueen/HoneyQueenCrownMat_v
 833f49edaa2be61b		air		verified		homeair/AirMat_v
 834088cd680ccb87		painted-metal		verified		heavensdoormiddlerotatepartsa/ElectricPartsMat_v
 8345604c8dd67afb		earth		verified		trialbubblesplanet/tsuchi_v
@@ -2364,7 +2364,7 @@ a97436257858a91f		wood		verified		astrolibrary/librarygate00_v
 a980bd942bfe91f3		water		verified		minioceanphantomcavegalaxy/WaterFace_v +2
 a98f95b5b78ba915		leaf		verified		packunleaf/PackunLeaf_Mat_v
 a99042f3bdb47fe8		earth		verified		glassytwinsplanetblow/GTP_B_Low_v
-a9a7772be6dd7c36		gold		verified		honeyqueenmiddle/HoneyQueenCrownMat_v
+a9a7772be6dd7c36		painted-metal		verified	its map paints the crown's blue jewel and the brooch's pink gem: painted under a clear coat (as gold, metal of gold's own colour, both mirrored the sky as chrome)	honeyqueenmiddle/HoneyQueenCrownMat_v
 a9b2c7145c3ec9f7		painted-metal		verified		bigfan/FanMat1_v(2)
 a9ba4ba38f882e47		wood		verified		minicosmosgardengalaxy/WhiteWoodMat_v
 a9c1490212e217a6		wood		verified		oceanringplanet/nennrin_v
@@ -2847,7 +2847,7 @@ cca59b655ff6b9fa		bone		verified		phantomfirewood/lambert4_v
 ccb60e07e2339bc0		panel	emission=45	verified		tripod2bosslow/Core_v_x +1
 ccd8a89a501d958d		tile		verified		holediskdeathsandplanet/SandTileMat_v
 ccda8f633c941fb2		painted-metal		verified		floaterlandplanetlow/akasabiwall_lod_v
-ccdbb1ae5e2422d1		gold		verified		honeyqueenlow/HoneyQueenCrownMat_v
+ccdbb1ae5e2422d1		painted-metal		verified	its map paints the crown's blue jewel and the brooch's pink gem: painted under a clear coat (as gold, metal of gold's own colour, both mirrored the sky as chrome)	honeyqueenlow/HoneyQueenCrownMat_v
 cce0a2a2f212596b		rock		verified		brokenholeplanet/rock08_v
 cce5c0a2774ddcc5		eye		verified		ticocomet/Eye_Mat_v +2
 cceaa85e5a3a810f		rock		verified		cocoonstepa/TeresaMansionGatePlanet0412:lambert22_v +10
