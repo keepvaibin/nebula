@@ -452,8 +452,12 @@ const SMALLEST_SHIFT: u32 = 4;
 // The model's box is two to this many blocks along its longest side, whatever its shape: a flat floor's are as wide as it needs, not as
 // thin as it is.
 const ROOT_BITS: u32 = 2;
-// The octree stops splitting here (words): what it holds then stays in wider blocks.
+// The octree stops splitting here (words, its nodes' and its lists' together): what it holds then stays in wider blocks.
 const MOST_OCTREE: usize = 4 << 20;
+// A block's parts list its triangles at most this many times over, else it stays whole: past it its triangles run through
+// it together (fins round one edge, a fan's spine), every smaller block along them would list them all again, and the
+// lists grew as the triangles times the edge's length in smallest blocks (4000 fins on a 65536-unit edge: 1.66 GB).
+const MOST_SPREAD: usize = 3;
 
 struct Shape {
     corners: [[f32; 3]; 3],
@@ -479,9 +483,17 @@ fn held_by(shapes: &[Shape], from: &[u32], low: [f32; 3], width: f32, margin: f3
     from.iter().copied().filter(|p| touches(&shapes[*p as usize - 1], low, width, margin)).collect()
 }
 
+// Every leaf's list (its prisms and two bounds) is charged to `words` as it is made, so the octree's whole size is the
+// budget's at most and past it only the lists of blocks begun before it ran out: their parts' at most MOST_SPREAD times
+// their own, a block's each level down, whatever the triangles' shape.
+fn leaf(inside: Vec<u32>, words: &mut usize) -> Node {
+    *words += inside.len() + 2;
+    Node::Leaf(inside)
+}
+
 fn build(shapes: &[Shape], inside: Vec<u32>, low: [f32; 3], shift: u32, margin: f32, words: &mut usize) -> Node {
-    if inside.len() <= MOST_IN_BLOCK || shift <= SMALLEST_SHIFT || *words >= MOST_OCTREE {
-        return Node::Leaf(inside);
+    if inside.len() <= MOST_IN_BLOCK || shift <= SMALLEST_SHIFT || *words + inside.len() + 2 >= MOST_OCTREE {
+        return leaf(inside, words);
     }
     let width = (1u32 << (shift - 1)) as f32;
     let at = |index: usize| {
@@ -494,7 +506,10 @@ fn build(shapes: &[Shape], inside: Vec<u32>, low: [f32; 3], shift: u32, margin: 
     let held: [Vec<u32>; 8] = std::array::from_fn(|index| held_by(shapes, &inside, at(index), width, margin));
     // Triangles closer together than the margin reach every part alike: more blocks would find no fewer of them.
     if held.iter().all(|part| part.is_empty() || part.len() == inside.len()) && held.iter().filter(|part| !part.is_empty()).count() > 4 {
-        return Node::Leaf(inside);
+        return leaf(inside, words);
+    }
+    if held.iter().map(Vec::len).sum::<usize>() > MOST_SPREAD * inside.len() {
+        return leaf(inside, words);
     }
     *words += 8;
     let mut index = 0;
@@ -721,6 +736,36 @@ pub mod proof {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Agent 1's probe (12-17): n fins round one long edge, a "book". Every block along the edge held all n, split to the
+    /// smallest and listed all n in each: 4000 fins on a 65536-unit edge wrote 1.66 GB. Bounded now, and every fin is
+    /// still found from beside it.
+    #[test]
+    fn fins_round_one_edge_cost_what_their_triangles_do() {
+        for (count, edge) in [(500usize, 8192.0f32), (4000, 65536.0)] {
+            let fins: Vec<Triangle> = (0..count)
+                .map(|i| {
+                    let turn = std::f32::consts::TAU * i as f32 / count as f32;
+                    let reach = edge * 0.25;
+                    Triangle { corners: [[0.0, 0.0, 0.0], [edge, 0.0, 0.0], [edge * 0.5, reach * turn.cos(), reach * turn.sin()]], attribute: 0 }
+                })
+                .collect();
+            let started = std::time::Instant::now();
+            let file = from_triangles(&fins).unwrap();
+            let seconds = started.elapsed().as_secs_f32();
+            eprintln!("{count} fins, edge {edge}: {} bytes in {seconds:.2} s", file.len());
+            assert!(file.len() <= 4 * (MOST_OCTREE + 64 * count) + (1 << 20), "{count} fins: {} bytes", file.len());
+            let ncol = Ncol::from_ncol(&file).unwrap();
+            for i in (0..count).step_by(count / 50) {
+                let turn = std::f32::consts::TAU * i as f32 / count as f32;
+                let out = edge * 0.12;
+                let side = [-turn.sin() * 10.0, turn.cos() * 10.0];
+                let point = [edge * 0.5, out * turn.cos() + side[0], out * turn.sin() + side[1]];
+                let list = reached(&ncol, point).unwrap_or_default();
+                assert!(list.contains(&(i as u32 + 1)), "fin {i} of {count} not listed beside it");
+            }
+        }
+    }
 
     #[test]
     fn a_square_makes_a_model_the_game_can_walk() {
