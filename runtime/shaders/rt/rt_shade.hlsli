@@ -555,7 +555,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     // Held whole, not by channel (pbr_within): the gain that takes painted shade out may lift a colour past what a surface
     // sends back, and a channel at a time that made Mario's face grey and a coin silver.
     const float3 albedo = pbr_within(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
-    const float3 f0 = m.art_f0 ? pbr_within(look, 1.0f) : m.s.f0;
+    const float3 f0 = pbr_within(rt_metal_f0(m, m.art_f0 ? look : m.s.f0), 1.0f);
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
     p.emission = m.s.emission * pbr_srgb_decode(pbr_art_light(m.light, glow.rgb, face.vertex)) * clean_light;
@@ -836,9 +836,9 @@ float3 rt_air_share(float s, float3 v) {
 
 // ---- What a hit sends back.
 // Its own light, for a ray that looks; a ray that lights something takes a listed glow's through the lamps alone, never
-// again by meeting it.
+// again by meeting it, and none at all where the glows light nothing (kRtNoGlowLight: rt-no-glow's matched captures).
 float3 rt_hit_emission(RtHit h, bool lighting) {
-    return lighting && h.listed ? float3(0.0f, 0.0f, 0.0f) : h.emission;
+    return lighting && (h.listed || (g_more.z & kRtNoGlowLight) != 0u) ? float3(0.0f, 0.0f, 0.0f) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {

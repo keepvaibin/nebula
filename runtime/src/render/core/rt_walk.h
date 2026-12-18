@@ -579,6 +579,10 @@ static_assert(sizeof(RtPassConstants) == 64u);
 inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRtUnderWater = 1u << 12u, kRtLandingCue = 1u << 13u,
                                  kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u,
                                  kRtSunBothWays = 1u << 23u;  // 22: rt_tone.hlsli kRtSceneLinear
+inline constexpr std::uint32_t kRtNoGlowLight = 1u << 24u;
+// kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
+// glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
+// see every glow as before, and the exposure is the stage's, so the pictures differ by the light the glows give alone.
 // How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
@@ -929,6 +933,8 @@ struct RtFrameInput {
     // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
     // counters' bins.
     bool count_items = false;
+    // rt-no-glow (kRtNoGlowLight): the glows light nothing.
+    bool no_glow = false;
     // A glowing surface too wide to be an emitter (an area light: a lava sea, a lava sun) reaches past
     // kRtIndirectReach from the eye: a gathered ray that meets nothing nearer looks on for it (rt_indirect.hlsl).
     bool far_glow = false;
@@ -1080,10 +1086,18 @@ public:
     // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
     // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
     // traced as a player's, the clear layer the raster's until they are made.
-    void wait_ready() noexcept {
+    // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up.
+    [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
+        RtHoldWatch watch;
+        watch.since = std::chrono::steady_clock::now();
+        watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
         while (!backend_.poll() && !backend_.failed()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            if (watch.still_too_long(g_rt_pipelines_made.load(std::memory_order_acquire), std::chrono::steady_clock::now(), still_most)) {
+                return false;
+            }
         }
+        return true;
     }
 
     // A mesh of the renderer's wants a structure of its vertices as they lie, and goes (RenderCore's registry). Cheap and

@@ -2170,6 +2170,27 @@ pub fn metal_finish(stem: &str, material: &str, r: &mut Reading) {
     r.ior = 1.0 + f32::from(kind) / 100.0;
 }
 
+/// A metal kind its review names, over art painted in another hue (Battlerock's iron disks over a yellow map, owner
+/// 12-17). A grey kind's hue is the renderer's (rt_material.hlsli rt_grey_metal_hue: the kind's F0 over its luminance,
+/// times the art's luminance), so the record's colour, a gain on the art (a byte a channel, 0 to 1), sets only how bright:
+/// a grey, the kind's F0 luminance over the map's mean (`paint`, sRGB, the colour map the gain multiplies; not what the
+/// game shows, whose registers are no part of the gain), at most 1. The map's light and dark are kept. A gain that took
+/// the hue as well left the yellow map's iron at F0 about 0.02 (its blue raised only by the rest brought down), and with
+/// metal_finish's gain the disks were the map times iron's grey: cream. Only a grey metal's (iron, silver, chrome: its
+/// F0 within 10% across): a gold's, a brass's or a copper's art carries its own hue, which the renderer keeps.
+pub fn metal_kind_over_paint(named: bool, paint: [f32; 3], r: &mut Reading) {
+    if !named || r.class != Class::Metal {
+        return;
+    }
+    let Some(&(_, f0)) = METAL_KINDS.get(usize::from(r.metal_kind).wrapping_sub(1)) else { return };
+    if f0[0].min(f0[1]).min(f0[2]) < 0.9 * f0[0].max(f0[1]).max(f0[2]) {
+        return;
+    }
+    let paint = luminance(paint.map(srgb_to_linear)).max(1e-3);
+    let grey = linear_to_srgb((luminance(f0) / paint).clamp(0.0, 1.0));
+    r.base = [grey; 3];
+}
+
 /// Roughness from the art (14.2 change 4): a painted environment map's sharpness, the mean size of its luminance's
 /// gradient over level 0's texels (0 to 1 a texel), as roughness: crisp chrome 0.03, a soft gradient 0.35.
 pub fn roughness_of_map(width: u32, height: u32, texels: &[[u8; 4]]) -> Option<f32> {
@@ -2672,6 +2693,32 @@ lake	Body	painted				0.24 0.51 0.68
         finish("hoppermario.arc", "Snake_v", 10.0, &mut coil);
         assert_eq!(coil.class, Class::Metal);
         assert_eq!(METAL_KINDS[coil.metal_kind as usize - 1].0, "iron");
+        // A named iron over a yellow map: a grey gain (the hue is the renderer's), the art times it at iron's
+        // luminance; a map darker than iron keeps the whole of its light (gain 1).
+        let mut disk = coil.clone();
+        disk.class = Class::Metal;
+        let cream = [0.89, 0.77, 0.55];
+        for (map, gain_most) in [([0.95, 0.90, 0.20], false), (cream, false), ([0.30, 0.30, 0.30], true)] {
+            metal_kind_over_paint(true, map, &mut disk);
+            assert!(disk.base[0] == disk.base[1] && disk.base[1] == disk.base[2], "{:?}", disk.base);
+            let lit = luminance(map.map(srgb_to_linear)) * srgb_to_linear(disk.base[0]);
+            if gain_most {
+                assert!(disk.base[0] > 0.9999, "{:?}", disk.base);
+            } else {
+                assert!((lit - luminance([0.562, 0.565, 0.578])).abs() < 0.005, "{map:?} {lit}");
+            }
+        }
+        // A gold over its own paint keeps the gain metal_finish gave it.
+        let mut door = coil.clone();
+        door.class = Class::Metal;
+        door.metal_kind = METAL_KINDS.iter().position(|(n, _)| *n == "gold").unwrap() as u8 + 1;
+        metal_kind_over_paint(true, [0.9, 0.75, 0.3], &mut door);
+        assert_eq!(door.base, coil.base);
+        // Not named, no change.
+        let mut kept = coil.clone();
+        kept.class = Class::Metal;
+        metal_kind_over_paint(false, cream, &mut kept);
+        assert_eq!(kept.base, coil.base);
         let r = read(&painted());
         // The core's luminance as the energy audit sets it (a reviewed luminance, below zero).
         assert!(glow_of("astrocore", "CoreMat", &r)[3] < 0.0);
@@ -2879,9 +2926,9 @@ lake	Body	painted				0.24 0.51 0.68
         assert_eq!(glow_with_rule("vrsky", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("testmodelbloom", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -500.0], GLOW_NAME));
-        // A row of lava (the energy audit's) sets its strength and keeps the name rule.
+        // A row of lava sets its colour (a saturated orange-red) at the lava class's luminance and keeps the name rule.
         let row = glow_with_rule("lavahomeplanet", "lavamat_v", &r);
-        assert!(row.1 == GLOW_NAME && row.0[3] < 0.0 && row.0[3] > -500.0, "{row:?}");
+        assert_eq!(row, ([1.0, 0.4, 0.1, -500.0], GLOW_NAME));
         // The colour it shows with its own map (a red-orange map under a yellow-green register), not the register's.
         let mut lava = r.clone();
         lava.base = [0.55, 1.0, 0.02];

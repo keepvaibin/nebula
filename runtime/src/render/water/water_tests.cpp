@@ -1059,7 +1059,7 @@ void test_pak_golden() {
     check(d.bodies()[2].triangles == 96 && d.bodies()[2].l_id == -1, "NFLD: the fall's mesh");
 
     // What the tracer takes from the pak (rt_walk's water_medium and falls, patch w2-02): the largest water body's
-    // medium as the pak gives it, and three texels a fall.
+    // medium as the pak gives it, and four texels a fall.
     const RtWaterMedium medium = rt_water_medium(d);
     check(medium.values[0][0] == bowl.sigma_a[0] && medium.values[0][1] == bowl.sigma_a[1] && medium.values[0][2] == bowl.sigma_a[2] &&
               medium.values[0][3] == bowl.g && medium.values[1][0] == bowl.sigma_s[0] && medium.values[1][2] == bowl.sigma_s[2] &&
@@ -1068,8 +1068,13 @@ void test_pak_golden() {
     const auto texels = rt_fall_texels(d);
     const NfldBody& fall_body = d.bodies()[2];
     check(texels.size() == kRtFallTexels && texels[0][0] == -200.0f && texels[0][3] == 1300.0f && texels[1][0] == 200.0f &&
-              texels[1][1] == 2350.0f && texels[1][3] == 400.0f && texels[2][1] == -1.0f,
-          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow)");
+              texels[1][1] == 2350.0f && texels[1][3] == 400.0f && texels[2][1] == -1.0f && texels[3][0] == fall_body.v0 &&
+              texels[3][1] == rt_fall_breakup(fall_body.v0),
+          "NFLD: the tracer's falls texels: (lip0, drop), (lip1, aeration length), (down, bow), (v0, breakup length)");
+    // The breakup length (Horeni's nappe): Beach Bowl's cliff fall and Honeyhive's as their paks give them.
+    check(std::fabs(rt_fall_breakup(208.0f) - 437.0f) < 5.0f && std::fabs(rt_fall_breakup(846.0f) - 686.0f) < 5.0f &&
+              rt_fall_breakup(0.0f) > 0.0f && rt_fall_breakup(2000.0f) > rt_fall_breakup(1000.0f),
+          "a fall breaks into strands further down the faster it leaves its lip (Horeni: 6 q^0.32 m)");
     // The golden fall's lip runs along x at z 900, down -y: its plane's normal is z, and the bow is the box's farthest z.
     float far_z = std::fabs(fall_body.origin[2] - 900.0f);
     far_z += std::fabs(fall_body.side[2]) * fall_body.size[0] + std::fabs(fall_body.up[2]) * fall_body.size[1] + std::fabs(fall_body.front[2]) * fall_body.size[2];
@@ -1967,10 +1972,15 @@ void test_shader_guard() {
     }
     check(water_branch.find("water_through(") != std::string::npos && water_branch.find("water_glow(") != std::string::npos,
           "shader guard: water is Beer-Lambert through its medium plus the medium's light");
-    check(foam_branch.find("fall_aeration_at(") != std::string::npos && foam_branch.find("fall_opacity(") != std::string::npos &&
-              foam_branch.find("foam_light(") != std::string::npos,
-          "shader guard: a fall's white water is its aeration's, lit as foam");
-    check(clear_fall.find("fall_opacity(aeration)") != std::string::npos, "shader guard: rt_clear's fall matte is its aeration's");
+    // A fall is water, white water and air apart (owner 12-17): its white water lit as foam within its water, the air
+    // between its strands the view straight through, the mirror over its clear water alone.
+    check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){fall_w=fall_water_at(rt_wave_world(s.at),rt_world_dir(s.normal));}") != std::string::npos &&
+              foam_branch.find("foam_light(") != std::string::npos &&
+              foam_branch.find("t=lerp(seen,lerp(clear_way,white,fall_w.white),fall_w.water);") != std::string::npos &&
+              foam_branch.find("fall_opacity(") == std::string::npos,
+          "shader guard: a fall's white water lies within its water, lit as foam, and its gaps are air");
+    check(clear_fall.find("fall_matte=1.0f-fall_mirror_share(fall_w);") != std::string::npos,
+          "shader guard: rt_clear's fall mirror lies over its clear water alone");
 
     // Under water: the exact Fresnel (whole past the critical angle), R1, no Schlick taps.
     const std::string under = between(t, "if(from_under){", "#else");
@@ -1980,25 +1990,30 @@ void test_shader_guard() {
 
     // What each pass must carry.
     check(t.find("#include\"../water/water_meniscus.hlsli\"") != std::string::npos, "shader guard: rt_transmit shares the waterline");
-    check(t.find("dir=fall_refract(look,n,s.normal,c_ior);") != std::string::npos,
-          "shader guard: a fall's view bent by its flow-advected face (fall_refract with the flow normal)");
+    check(t.find("dir=normalize(lerp(look,fall_refract(look,n,s.normal,c_ior),fall_w.water));") != std::string::npos,
+          "shader guard: a fall's view bent by its flowing face (fall_refract with the flow normal), by its water alone");
     check(t.find("clear_medium(") != std::string::npos && t.find("water_light(") != std::string::npos,
           "shader guard: rt_transmit's medium is the shared clear water's");
     check(t.find("?kPanesHigh:kPanesLow") != std::string::npos, "shader guard: two panes on Low/Medium, four on High/Ultra");
     check(c.find("meniscus_fresnel(") != std::string::npos && c.find("decide_paths(") != std::string::npos &&
-              c.find("fall_roughness(aeration)") != std::string::npos,
-          "shader guard: rt_clear's meniscus, R1 and the fall's roughness by aeration");
-    const std::string flow = squash(function_body(code("rt/rt_waves.hlsli"), "float2 fall_flow_slope("));
-    check(flow.find("flow_phases(float2(0.0f,kFallFlowSpeed),g_stage.z,kFallFlowPeriod)") != std::string::npos,
-          "shader guard: the falls' face advected by the two-phase flow at the stage's time");
-    check(flow.find("q-f.offset0") != std::string::npos && flow.find("q-f.offset1") != std::string::npos &&
-              flow.find("f.weight0") != std::string::npos && flow.find("kFallSpeed") == std::string::npos,
-          "shader guard: both flow phases read and weighted (no time drift)");
+              c.find("fall_sheet_roughness(fall_w)") != std::string::npos && c.find("fall_roughness(") == std::string::npos,
+          "shader guard: rt_clear's meniscus, R1 and the fall's roughness by its tearing, not its white water");
+    // The flow is laid in launch time: the water at s below the lip left it (sqrt(v0^2 + 2 g s) - v0) / g ago, so it
+    // gathers speed down the fall and never restarts (no two-phase blend, no period).
+    const std::string waves_text = code("rt/rt_waves.hlsli");
+    const std::string launch = squash(function_body(waves_text, "float fall_launch("));
+    const std::string fall_t = squash(function_body(waves_text, "float fall_time("));
+    check(fall_t.find("(sqrt(v0*v0+2.0f*kWaterGravity*max(s,0.0f))-v0)/kWaterGravity") != std::string::npos &&
+              launch.find("f.v0*(g_stage.z-fall_time(f.at.z,f.v0))") != std::string::npos,
+          "shader guard: the falls' face flows in launch time, gathering speed as a body falls");
+    check(waves_text.find("flow_phases(") == std::string::npos && waves_text.find("kFallFlowPeriod") == std::string::npos,
+          "shader guard: no two-phase restart on the falls (no period to see)");
     // The ribs and the filaments lie in their fall's own frame, the same for every pixel of it: laid by the pixel's own
     // normal from the world's origin, a bend of the sheet packed them into lines that stood still in the picture.
     const std::string field = squash(function_body(code("rt/rt_waves.hlsli"), "float3 fall_field("));
-    check(field.find("constFallPlacef=fall_place(at);") != std::string::npos && field.find("fall_flow_slope(f.at.xz,") != std::string::npos &&
-              field.find("fall_flow_slope(f.at.yz+") != std::string::npos && field.find("cross(") == std::string::npos,
+    check(field.find("constFallPlacef=fall_place(at);") != std::string::npos &&
+              field.find("fall_rest_slope(float2(f.at.x,launch),") != std::string::npos &&
+              field.find("fall_rest_slope(float2(f.at.y,launch)+") != std::string::npos && field.find("cross(") == std::string::npos,
           "shader guard: the falls' ribs lie in their fall's own frame");
     const std::string surface_pass = squash(code("rt/rt_surface.hlsl"));
     check(surface_pass.find("#defineNEBULA_RT_FALLS1") != std::string::npos && surface_pass.find("fall_field(at_world,n_world,pixel,variance)") != std::string::npos,
@@ -2008,16 +2023,15 @@ void test_shader_guard() {
     const std::string waves = squash(code("rt/rt_waves.hlsli"));
     check(waves.find("Texture2D<float4>g_falls:register(t8);") != std::string::npos &&
               waves.find("StructuredBuffer<WaterFall>") == std::string::npos &&
-              waves.find("staticconstuintkFallsMost=32u;") != std::string::npos && kRtFallsMost == 32 && kRtFallTexels == 3,
-          "shader guard: the falls are a Texture2D at t8, three texels a fall, at most kRtFallsMost");
+              waves.find("staticconstuintkFallsMost=32u;") != std::string::npos && kRtFallsMost == 32 && kRtFallTexels == 4,
+          "shader guard: the falls are a Texture2D at t8, four texels a fall, at most kRtFallsMost");
     check(waves.find("max(length(sheet-across_unit*dot(sheet,across_unit))-c.w,0.0f)") != std::string::npos,
           "shader guard: a point within a sheet's bow is on it");
-    const std::string at = squash(function_body(code("rt/rt_waves.hlsli"), "float fall_aeration_at("));
     const std::string place = squash(function_body(code("rt/rt_waves.hlsli"), "FallPlace fall_place("));
-    check(place.find("if(count==0u||width<3u){") != std::string::npos && place.find("f.aeration_length=0.0f;returnf;}") != std::string::npos &&
-              at.find("known=f.aeration_length>0.0f;") != std::string::npos &&
-              at.find(":fall_aeration(kFallAerationLength,kFallAerationLength);") != std::string::npos,
-          "shader guard: with no falls bound a fall takes its mean aeration, one aeration length down");
+    check(place.find("if(count==0u||width<4u){") != std::string::npos &&
+              place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;returnf;}") != std::string::npos &&
+              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos,
+          "shader guard: with no falls bound a fall takes a free speed, breakup and drop; bound, its own fourth texel");
     const std::string e = squash(code("water/water_enhanced.hlsl"));
     for (const char* need : {"clear_medium(", "water_light(", "meniscus_fresnel(", "decide_paths(", "bed_with_caustics(",
                              "wet_bed_factor(", "shore_foam(", "g_fall_normal", "g_planar", "screen_march(",

@@ -831,6 +831,12 @@ void transmit_pixel(uint3 id, bool lone) {
     g_past_copy = water && (g_items.Load(at + 92u) & kRtOpticsSea) != 0u;
     // Aerated water (a fall's veil, foam): the art's tint none, water's medium over kFoamVeil instead.
     const bool fall = foam || (way_kind == kWayWalls && rt_clear_fall(at));
+    // A fall's water, white water and air at the pixel (rt_waves.hlsli fall_water_at): one for every look (they differ
+    // by their bend alone), made once, outside the looks' loop, where its strand noise is not laid out again per look.
+    FallWater fall_w = (FallWater)0;
+    [branch] if (fall) {
+        fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(s.normal));
+    }
     const uint colours = crystal ? 3u : 1u;
     // A fall's sheet: kFallLooks looks, by its normal a quarter pixel to either side across the screen (the neighbour's
     // own normal, of the same sheet, a quarter of the way), their mean T. One look bent by its pixel's rib alone switched
@@ -899,9 +905,11 @@ void transmit_pixel(uint3 id, bool lone) {
                 // over the sheet's own normal: a rib is thickest along its crest, a lens across it), so what lies behind
                 // wavers twice the one face's bend. Out by the sheet's flat back the rock behind Honeyhive's fall
                 // hardly moved.
-                // The face is the flow's (rt_waves.hlsli fall_field: Vlachos two-phase flow), so the view through moves
-                // down with the water (water_optics.hlsli fall_refract).
-                dir = fall_refract(look, n, s.normal, c_ior);
+                // The face is the flow's (rt_waves.hlsli fall_field, laid in launch time), so the view through moves
+                // down with the water, gathering speed as it falls (water_optics.hlsli fall_refract).
+                // Bent by the water alone: the air between torn strands bends nothing (by its water cover, the look
+                // eased back to straight on; bent whole there, the sky showed as warped patches through a cave's fall).
+                dir = normalize(lerp(look, fall_refract(look, n, s.normal, c_ior), fall_w.water));
             }
         } else {
             // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
@@ -1339,32 +1347,30 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 through = seen * water_through(medium, way) + water_glow(medium, dir, n, way, sun_v);
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
         } else if (foam) {
-            // A fall's sheet (audit 03 §6.3): what lies behind as its flow-advected face bends it (the walk's one look,
-            // `seen`, by fall_refract), through the sheet's water (kFoamVeil units over its slant), and its white water:
-            // aeration a(s) = 1 - exp(-s / L_a) down from its lip, the share of it that scatters (fall_opacity: 0.2 at
-            // the lip, 0.9 aerated) lit as foam is (foam_light: white, every colour alike), the rest clear. T is the whole
-            // view through: rt_clear.hlsl lays only the surface's Fresnel mirror over it, none over the white water.
+            // A fall's sheet (audit 03 §6.3): what lies behind as its flowing face bends it (the walk's one look, `seen`,
+            // by fall_refract) and, where the water is (rt_waves.hlsli fall_water_at), through the sheet's water (kFoamVeil
+            // units over its slant, the stage's water: a lagoon's or a spring's) with its white water lit as foam is
+            // (foam_light: every colour alike) by its share; the gaps between torn strands are air, the view straight
+            // through. T is the whole view through: rt_clear.hlsl lays the surface's Fresnel mirror over its clear water.
             const WaterMedium medium = water_medium();
             const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
-            const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at), rt_world_dir(s.normal)));
             const float3 clear_way = seen * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v);
             const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
             const float3 white = foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true));
-            t = lerp(clear_way, white, opacity);
+            t = lerp(seen, lerp(clear_way, white, fall_w.white), fall_w.water);
             foam_passed = 0.0f;
             fall_sum += t;
         } else if (way_kind == kWayWalls) {
             t = factor * seen + inner_glint;
             if (fall) {
                 // Falling water: the veil's way through it (its thickness over the refracted slant) is water, one
-                // medium with the sea, kFoamVeil units of it: the wet cliff behind shows through the clear gaps; its
-                // white water by its aeration down from its lip, as a fall's sheet's (above).
+                // medium with the sea, kFoamVeil units of it, and its white water by its share, where the water is; the
+                // wet cliff behind shows through the air between its strands, as a fall's sheet's (above).
                 const WaterMedium medium = water_medium();
                 const float sheet = kFoamVeil / transmit_cos_inside(c_ior, saturate(-dot(n, look)));
-                const float opacity = fall_opacity(fall_aeration_at(rt_wave_world(s.at), rt_world_dir(s.normal)));
                 const float3 sun_lit = rt_sun_traced() ? max(g_sun_light.rgb, 0.0f) * sun_v : float3(0.0f, 0.0f, 0.0f);
                 const float3 white = foam_light(n, rt_sun_about(n), sun_lit, max(g_sky_light.rgb, 0.0f), float3(0.0f, 0.0f, 0.0f));
-                t = lerp(t * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v), white, opacity);
+                t = lerp(t, lerp(t * water_through(medium, sheet) + water_glow(medium, dir, n, sheet, sun_v), white, fall_w.white), fall_w.water);
             }
         } else if (water_body) {
             // Water held in glass (a water globe: Snow Cap's, Space Junk's water planets; a row of water's index and a

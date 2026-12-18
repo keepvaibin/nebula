@@ -115,6 +115,14 @@ inline bool glow_lights_as_chain(const float (&sides)[3], float area, bool blend
     return blended || mesh_wants_spine(sides, area, true);
 }
 
+// Whether a glowing part wider than one lamp is an area light whatever its box (no chain of lamps): a glow given as a
+// surface's luminance (its row's strength below 0, cd/m2: a lava sea, a sun's face), opaque, and neither long nor thin
+// (`long_shape`: rt_glue.cpp kRtGlowLongShape, kRtGlowThinShare). Its light is where its surface is, and the rays that
+// meet it take it. A candela row (a lamp fixture's, strength above 0) is a point source's and stays a chain.
+inline bool glow_lights_by_surface(float strength, bool long_shape, bool blended) noexcept {
+    return strength < 0.0f && !long_shape && !blended;
+}
+
 // A mesh on the GPU. Model meshes have the four streams, site meshes one.
 struct GpuMesh {
     gpu::Address positions = 0u;

@@ -46,7 +46,24 @@ struct RtMaterial {
     float grey;           // rt_face's
     uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
     float cavity;         // how much of its mask map's cavity counts
+    float4 kind_hue;      // a grey metal's kind (silver, iron, chrome): its hue, w 1; its art gives its brightness alone
 };
+
+// A grey metal's hue by its kind (item word 15 bits 12-19 on a metal: hit_record.rs METAL_KINDS' place + 1), the kind's
+// F0 over its luminance; w 0 for any other kind, whose art's own colour is its reflectance. A painted part of an iron hull
+// (Battlerock's disks over a yellow map) mirrors as iron, its art's light and dark kept: a gain of 0 to
+// 1 can make no grey of a yellow map but by making it near black.
+float4 rt_grey_metal_hue(uint kind) {
+    return kind == 2u ? float4(1.0132f, 1.0007f, 0.9538f, 1.0f)    // silver 0.972 0.960 0.915
+         : kind == 4u ? float4(0.9942f, 0.9995f, 1.0225f, 1.0f)    // iron 0.562 0.565 0.578
+         : kind == 5u ? float4(0.9917f, 1.0025f, 0.9989f, 1.0f)    // chrome 0.550 0.556 0.554
+         : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+// A metal's reflectance, `art` linear: its art's (art_f0) or its record's F0, a grey kind's hue over its luminance.
+float3 rt_metal_f0(RtMaterial m, float3 art) {
+    return m.kind_hue.w > 0.0f ? m.kind_hue.rgb * dot(art, float3(0.2126f, 0.7152f, 0.0722f)) : art;
+}
 
 // A map times one encoded colour, times the vertices' where `vertex` is 1.
 PbrArt rt_plain_art(float3 gain, float vertex) {
@@ -72,11 +89,22 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
             m.light = m.art;
         }
         m.s.emission /= kRtSceneNits;
+        // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance at the stage's exposure (word 14:
+        // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
+        // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
+        // cd/m2 or at 500, and the rock at its shore took none (owner 12-17, lava a genuine light).
+        if ((w0.y & kRtItemHot) != 0u) {
+            const float3 root = rt_bytes3(w3.z);
+            m.s.emission = root * root * kRtEmissionMost;
+            m.light = rt_plain_art(float3(1.0f, 1.0f, 1.0f), 0.0f);
+        }
         m.art_f0 = pbr_f0_is_art(r);
         m.wet = pbr_wet_mask(r);
         m.grey = 1.0f;
         m.height = r.d.w;
         m.cavity = pbr_cavity_share(r);
+        // Its metal's kind is the item's (word 15 bits 12-19) on this route too: Battlerock's disks are records.
+        m.kind_hue = rt_grey_metal_hue(class_ == kClassMetal ? (w3.w >> 12u & 255u) : 0u);
     } else {
         const float3 colour = rt_bytes3(w3.x);  // encoded, as its map and its vertices' colour are
         const uint ior_bits = w3.w >> 12u & 255u;
@@ -120,6 +148,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         const uint map = w2.x == 0xFFFFFFFFu ? kPbrNoTexture : (w2.x & kPbrNoTexture) | 1u << 23u | 1u << 25u;
         m.maps = uint4(map, kPbrNoTexture, kPbrNoTexture, map);
         m.art_f0 = true;
+        m.kind_hue = rt_grey_metal_hue(class_ == kClassMetal ? ior_bits : 0u);
         m.wet = false;
         m.grey = kVertexGrey;
         m.height = kPbrNoHeight;
@@ -134,7 +163,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
 PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, float3 emission) {
     PbrSurface s = m.s;
     s.albedo = pbr_within(colour, kShadeBaseMost);
-    s.f0 = m.art_f0 ? colour : s.f0;
+    s.f0 = rt_metal_f0(m, m.art_f0 ? colour : s.f0);
     s.roughness = rough;
     s.metalness = metal;
     s.anisotropy = 0.0f;

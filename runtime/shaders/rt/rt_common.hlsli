@@ -208,6 +208,8 @@ static const uint kOccluderFirst = 64u, kOccluderBins = 4096u;
 static const uint kRtCountItems = 1u << 20u;
 // An area light reaches past kIndirectReach (rt_walk.h kRtFarGlow): gathered rays look on for it (rt_indirect.hlsl).
 static const uint kRtFarGlow = 1u << 21u;
+// The glows light nothing (rt_walk.h kRtNoGlowLight, --diagnostics rt-no-glow): rt_shade.hlsli rt_hit_emission.
+static const uint kRtNoGlowLight = 1u << 24u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;

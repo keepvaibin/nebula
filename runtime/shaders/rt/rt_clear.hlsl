@@ -354,11 +354,14 @@ void clear_pixel(uint3 id, bool lone) {
     // Crystal and glass (not ice) are polished dielectric skins: kCrystalGlint or kGlassGlint to kPolishedMost whatever
     // the row's roughness, so the Fresnel mirror of Mario, the coins and the sky and the glints stay crisp on them.
     const bool polished = crystal || mode == kOpticGlass;
-    // A fall's white water by its aeration down from its lip (Vlachos 2010; audit 03 §6.3): a(s) = 1 - exp(-s / L_a),
-    // its face 0.05 rough at the lip to 0.5 aerated, its white water 0.2 to 0.9 of it (fall_opacity).
-    const float aeration = foam ? fall_aeration_at(rt_wave_world(s.at), rt_world_dir(s.normal)) : 0.0f;
+    // A fall's water, white water and tearing (rt_waves.hlsli fall_water_at): its face polished water while whole and
+    // its strands rougher (fall_sheet_roughness), its white water no rough mirror but light scattered (rt_transmit.hlsl).
+    FallWater fall_w = (FallWater)0;
+    if (foam) {
+        fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(s.normal));
+    }
     const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
-                                 : foam ? max(material_rough, fall_roughness(aeration))
+                                 : foam ? max(material_rough, fall_sheet_roughness(fall_w))
                                  : max(material_rough, water ? kWaterGlint : kGlassGlint);
     // The highlight's index is the face's relative one, as the mirror's, its reciprocal where under 1 (the same
     // reflectance head-on): by the record's own 1.01 an air bubble's head-on reflectance was 0.000025 where water against
@@ -406,16 +409,17 @@ void clear_pixel(uint3 id, bool lone) {
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
                            : water || foam ? water_f : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
-                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f));
+                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f);
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)
     if (foam) {
-        // A fall's sheet: T is the whole of it (rt_transmit.hlsl): what lies behind as its flow-advected face bends it,
-        // through its water, and its white water lit as foam by its aeration. The mirror lies over its clear share alone
-        // (fall_matte: aerated water scatters, it mirrors nothing crisp). No picture of the game's: its paint stands for
-        // the white water and the colour the tracer gives it (RT-AAA spec, Rule 0).
-        fall_matte = fall_opacity(aeration);
+        // A fall's sheet: T is the whole of it (rt_transmit.hlsl): what lies behind as its flowing face bends it,
+        // through its water, its white water lit as foam, and the air between its strands. The mirror and the sun's
+        // glint lie over its clear water alone (fall_matte: white water scatters and an air gap is no face; neither
+        // mirrors anything). No picture of the game's: its paint stands for the white water and the colour the tracer
+        // gives it (RT-AAA spec, Rule 0).
+        fall_matte = 1.0f - fall_mirror_share(fall_w);
         frame_share = (1.0f - fall_matte) * saturate(2.0f * (1.0f - through.a));
     } else if (glass && !air_body && !film && !crystal) {
         // Ice alone has a frosted skin: its crystals and bubbles scatter at the face, at least kIceFrost of its body,

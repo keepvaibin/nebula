@@ -128,6 +128,30 @@ bool the_build_holds_the_shaders() {
                      !galaxy::render::rt_shader_made_on_first_use(RtShader::Apply) &&
                      !galaxy::render::rt_shader_made_on_first_use(RtShader::Transmit),
                  "the reference's passes, Accumulate too, wait for their first use; play's are made at the start");
+    // A diagnostic that draws them makes them with the start's, under its hold (gold-ref3, gold-ref-q1: NEB-N05).
+    ok &= expect(galaxy::render::rt_shader_made_at_start(RtShader::Reference, true) &&
+                     galaxy::render::rt_shader_made_at_start(RtShader::TransmitReference, true) &&
+                     !galaxy::render::rt_shader_made_at_start(RtShader::Reference, false) &&
+                     galaxy::render::rt_shader_made_at_start(RtShader::Apply, false),
+                 "a reference drawn makes its passes at the start; play leaves them to their first use");
+    // The hold's watch: a slow start that moves (a pass made every 20 s for 200 s) holds on; a frozen one (nothing made
+    // for 61 s) ends; a pass made after a long still starts the count again.
+    {
+        using clock = std::chrono::steady_clock;
+        const clock::time_point t0{};
+        galaxy::render::RtHoldWatch moving{0u, t0};
+        bool ended = false;
+        for (std::uint32_t s = 1u; s <= 200u; ++s) {
+            ended |= moving.still_too_long(s / 20u, t0 + std::chrono::seconds(s));
+        }
+        ok &= expect(!ended, "a hold whose passes keep being made never ends on its own");
+        galaxy::render::RtHoldWatch frozen{3u, t0};
+        ok &= expect(!frozen.still_too_long(3u, t0 + std::chrono::seconds(59)) && frozen.still_too_long(3u, t0 + std::chrono::seconds(61)),
+                     "a hold with no pass made for over 60 s ends (a frozen compile)");
+        ok &= expect(!frozen.still_too_long(4u, t0 + std::chrono::seconds(62)) && !frozen.still_too_long(4u, t0 + std::chrono::seconds(121)) &&
+                         frozen.still_too_long(4u, t0 + std::chrono::seconds(123)),
+                     "a pass made starts the count again");
+    }
     return ok;
 }
 

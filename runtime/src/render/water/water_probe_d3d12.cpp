@@ -17,8 +17,9 @@
 //
 // --step-alone: the probe puts the contacts into the ripple step's records itself, so the step and what follows it are
 // judged apart from how the pass feeds them (without `fall`, whose records are the pass's own).
-// Exit 0: every case holds; 1: a link is broken; 2: the probe itself could not run. `--plant` feeds the pass wrongly and
-// must end 1.
+// Exit 0: every case holds; 1: a link is broken; 2: the probe itself could not run; 77: no device to run on (skipped).
+// `--plant` feeds the pass wrongly and must end 1. The shaders' folder is the build tree's
+// generated/rt_shaders/rt_shaders_dxil_objects (the rt shaders' step writes the water's programs there).
 #include "water_probe_device.h"
 
 #include "galaxy/render/water/water_waves.h"
@@ -443,6 +444,9 @@ int main(int argc, char** argv) {
         }
         std::printf("%d of %d cases hold; %.2f s\n", ran - broken, ran,
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+    } catch (const ProbeNoDevice& e) {
+        std::printf("no device to run on, skipped: %s\n", e.what());
+        return 77;
     } catch (const std::exception& e) {
         std::printf("the probe could not run: %s\n", e.what());
         return 2;

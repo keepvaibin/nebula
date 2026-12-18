@@ -1117,12 +1117,22 @@ void RenderCore::rt_hold_for_start() {
     }
     // Published while it lasts (rt_stage.h rt_start_hold_active), so the host's watchdog takes the gap for this wait, and
     // its length logged: a cold Vulkan cache held vk-warm-q1's start 12.5 s, past the watchdog's 10, and read as a hang.
+    // Bounded: it moves while passes are made (rt_pipelines_made, the watchdog's evidence) and ends once none has been
+    // for kRtStartStillMost, a compile that froze; the game then goes on and the tracer starts when its passes are.
     const auto held_from = std::chrono::steady_clock::now();
     rt::note_rt_start_hold(true);
-    rt_->wait_ready();
+    const bool made = rt_->wait_ready();
     rt::note_rt_start_hold(false);
-    std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines\n",
-                 std::chrono::duration<double>(std::chrono::steady_clock::now() - held_from).count());
+    const double held = std::chrono::duration<double>(std::chrono::steady_clock::now() - held_from).count();
+    if (made) {
+        std::fprintf(stderr, "[rt] the hidden start waited %.1f s for the tracer's pipelines (%u made)\n", held,
+                     static_cast<unsigned>(rt::rt_pipelines_made()));
+    } else {
+        std::fprintf(stderr, "[rt] the hidden start gave up its wait after %.1f s: no pipeline made for %lld s (%u made); the game goes "
+                     "on, the tracer once its passes are\n",
+                     held, static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(kRtStartStillMost).count()),
+                     static_cast<unsigned>(rt::rt_pipelines_made()));
+    }
     rt_ready_told();
     galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
     galaxy::rt_game_set_picture_takes(rt_ready_ && rt::rt_active() ? NEBULA_PICTURE_TAKES_DECALS : 0u);
@@ -1484,6 +1494,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const std::size_t after_beams = after_glows - std::min(after_glows, rt_->frame_beam_lamps.size());
         core::rt_keep_strongest(rt_->frame_lamp_input, after_beams, score);
         core::rt_keep_strongest(rt_->frame_effect_lamps, after_beams - std::min(after_beams, rt_->frame_lamp_input.size()), score);
+        // rt-no-glow: no glowing part or effect is a lamp (the game's own lamps and beams stay; rt_walk.h kRtNoGlowLight).
+        const bool no_glow = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow);
+        if (no_glow) {
+            rt_->frame_glow_lamps.clear();
+            rt_->frame_effect_lamps.clear();
+        }
         for (const core::RtLamp& lamp : rt_->frame_glow_lamps) {
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
@@ -1503,6 +1519,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.emitters = &rt_->frame_lamps;
         in.items = rt_->frame_items;
         in.count_items = rt_count_items();
+        in.no_glow = no_glow;
         in.far_glow = rt_->frame_far_glow;
         rt_->backend().count_occluders(in.count_items);
         in.instances = rt_->frame_instances;
@@ -4747,8 +4764,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 // Its chain, where it is not one lamp and the game drew it from its own vertices under one world matrix.
+                // A glowing surface by its luminance (a row's negative strength: a lava sea, a sun's face), opaque and
+                // neither long nor thin, is no chain: it is an area light, met by the rays, its light where its surface
+                // is. Melty Molten's lava sea (48 x 105 x 138 metres, its surface 1.4 times its longest side squared)
+                // was a chain of 15 point lamps at its vertices' cells, and the volcano standing in it took no light from
+                // it at 30 cd/m2 or 500 (owner 12-17: lava a genuine light). A candela row (a room's lamp fixtures,
+                // RTAAA-033) stays a chain.
+                const bool surface_glow = core::glow_lights_by_surface(lamp_strength, long_shape, second);
                 std::vector<RtGlowLink> chain;
-                if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride >= 12u) {
+                if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && !surface_glow &&
+                    mesh.site_stride >= 12u) {
                     if (block.calc_mode == 0u && block.camera != NEBULA_NONE32 && (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u &&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
@@ -4760,7 +4785,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         });
                     }
                 } else if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride == 0u &&
-                           mesh.spine.size() >= 3u && core::glow_lights_as_chain(sides, mesh.area, second) &&
+                           mesh.spine.size() >= 3u && !surface_glow && core::glow_lights_as_chain(sides, mesh.area, second) &&
                            block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
                            (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && block.joints != nullptr) {
                     // A model's long glowing part (an electric rail's model, RTQA-022): the chain along its spine
@@ -4867,7 +4892,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // listed bits, or kRtItemArea, set on this item then.
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
-                } else if (lamp_strength != 0.0f && !second) {
+                } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
+                    // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)
                     words[1] |= kRtItemArea;
                     ++rt_->frame_area_lights;
                     // Its bound's far side past the gathered rays' reach from the eye (Bowser Jr.'s Lava Reactor's lava
@@ -4948,6 +4974,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             (item_set_kind(item) == kRtItemSetCharacter ? ", a character's" : "") +
                             (key_follows ? ", its key follows the camera" : "") + ((words[1] & kRtItemLit) != 0u ? ", lit" : ", unlit") +
                             masks + ")";
+                }
+                // Its kind and light as the tracer reads them: word 1 (hot, area, listed kinds), word 14 (emission bytes,
+                // listed bits), word 15 (index or metal kind, tint keep).
+                {
+                    char words_told[64];
+                    std::snprintf(words_told, sizeof(words_told), " [words 1 %08x, 14 %08x, 15 %08x]", words[1], words[14], words[15]);
+                    name += words_told;
                 }
                 // What a ray that meets it reads for its colour: its program on the draw's own values (live), on the cooked
                 // ones, or no program (the record's colour by its map and vertex).

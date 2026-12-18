@@ -679,11 +679,13 @@ bool Backend::State::make_pipeline(unsigned index) {
 
 // Every pass's pipeline, made with the passes' layout (a pass's first use in a frame never waits on the driver's
 // compile): at the start, and again only should the renderer's image set layout change (begin). The reference's
-// (rt_shader_made_on_first_use) are made at their first dispatch instead. False at the first pass refused.
+// (rt_shader_made_on_first_use) are made at their first dispatch instead, unless a diagnostic draws them
+// (rt_shader_made_at_start). False at the first pass refused.
 bool Backend::State::make_pipelines(bool behind) {
     const auto making = std::chrono::steady_clock::now();
     unsigned later = 0u;
     std::vector<unsigned> passes;
+    const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
         if (index == static_cast<unsigned>(RtShader::Omm) && !micromaps) {
             continue;
@@ -691,7 +693,7 @@ bool Backend::State::make_pipelines(bool behind) {
         if (index == static_cast<unsigned>(RtShader::Probe)) {
             continue;  // shaders_load's own layout (its u0 a buffer, not the passes' image): never a pass
         }
-        if (rt_shader_made_on_first_use(static_cast<RtShader>(index))) {
+        if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
             ++later;
             continue;
         }
