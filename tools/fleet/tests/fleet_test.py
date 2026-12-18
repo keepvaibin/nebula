@@ -522,6 +522,58 @@ class Crashes(Base):
             self.assertEqual(sorted(s, key=s.get), sorted(s, key=["asked", "granted", "started", "first_output", "ended", "down", "freed"].index))
 
 
+class LocalHosts(unittest.TestCase):
+    """Who logs in where is the local file's (hosts._local), never the repository's: the names stand when there is none."""
+
+    def setUp(self):
+        self.saved = {h: dict(v) for h, v in hosts.HOSTS.items() if h != "ipad"}
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def tearDown(self):
+        for h, v in self.saved.items():
+            hosts.HOSTS[h].clear()
+            hosts.HOSTS[h].update(v)
+        hosts._found.clear()
+
+    def write(self, value):
+        path = os.path.join(self.dir, "hosts.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(value if isinstance(value, str) else json.dumps(value))
+        return path
+
+    def test_the_repository_names_no_one(self):
+        for h, v in self.saved.items():
+            hosts.HOSTS[h]["address"] = h
+            hosts.HOSTS[h].pop("also", None)
+        hosts._local(os.path.join(self.dir, "none.json"))
+        self.assertEqual({h: hosts.address(h)[0] for h in ("linux", "macos", "icarus", "ipad")},
+                         {"linux": "linux", "macos": "macos", "icarus": "icarus", "ipad": "macos"})
+
+    def test_the_local_file_gives_the_address_and_the_fixed_ones(self):
+        hosts._local(self.write({"macos": {"address": "a@mac.local", "also": ["10.0.0.9"]}, "icarus": {"address": "b@10.0.0.8"}}))  # release-check: allow
+        self.assertEqual(hosts.HOSTS["icarus"]["address"], "b@10.0.0.8")
+        self.assertIs(hosts.HOSTS["ipad"], hosts.HOSTS["macos"])
+        tried = []
+
+        def connect(at, timeout):
+            tried.append(at[0])
+            if at[0] != "10.0.0.9":
+                raise OSError("no answer")
+            return io.BytesIO()
+        self.assertEqual(hosts.address("macos", connect), ("a@10.0.0.9", ("-o", "HostKeyAlias=mac.local")))
+        self.assertEqual(tried, ["mac.local", "10.0.0.9"])
+
+    def test_an_alias_with_fixed_addresses_has_no_user(self):
+        hosts._local(self.write({"macos": {"address": "mac", "also": ["10.0.0.9"]}}))
+        self.assertEqual(hosts.address("macos", lambda at, timeout: io.BytesIO()), ("mac", ()))
+
+    def test_a_broken_file_is_an_error(self):
+        for value in ('{"macos": ', {"elsewhere": {"address": "x@y"}}, {"linux": {"address": 7}}, {"linux": "x@y"}):
+            with self.assertRaises(ValueError, msg=repr(value)):
+                hosts._local(self.write(value))
+
+
 class PowerShell(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "PowerShell 5.1 is here")
     def test_what_did_not_run_there_is_no_success(self):
