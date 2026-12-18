@@ -505,10 +505,12 @@ void set_frame_generation(unsigned generated, bool dynamic, float target_fps) no
 
 unsigned frames_presented() noexcept { return g_generation.presented(); }
 
-// The proxies stand in for the game's queue and swap chain only where Frame Generation loaded (streamline_plugins.h
-// interposes_swap_chain): DLSS and Ray Reconstruction take the game's own.
+// The proxies stand in for the game's queue and swap chain whenever Streamline started (streamline_plugins.h
+// interposes_swap_chain): manual hooking needs the common plugin's presentCommon each frame, which runs in the proxy
+// swap chain's Present. Without it (DLSS or Ray Reconstruction alone took the game's own) each evaluation logged
+// "presentCommon() was not observed" and Streamline's per-frame bookkeeping and collection never ran (A-003).
 Microsoft::WRL::ComPtr<ID3D12Device> queue_device(ID3D12Device* device) noexcept {
-    if (!g_api.initialized || !g_api.dlssg_loaded || device == nullptr) {
+    if (!g_api.initialized || device == nullptr) {
         return device;
     }
     if (!g_device_proxy) {
@@ -531,7 +533,7 @@ ID3D12CommandQueue* native_queue(ID3D12CommandQueue* queue) noexcept {
 }
 
 Microsoft::WRL::ComPtr<IDXGIFactory4> swap_chain_factory(IDXGIFactory4* factory) noexcept {
-    if (!g_api.initialized || !g_api.dlssg_loaded || factory == nullptr) {
+    if (!g_api.initialized || factory == nullptr) {
         return factory;
     }
     if (!g_factory_proxy) {

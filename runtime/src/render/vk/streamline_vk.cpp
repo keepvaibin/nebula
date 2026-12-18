@@ -546,11 +546,10 @@ bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std
     if (frame_generation) {
         g_generation.attach(adapter);
     }
-    // A device made for Frame Generation or Reflex: every present passes through Streamline from here on (manual
-    // hooking), as its surface does (vk_context.cpp). Without either the swap chain is the game's own: DLSS and Ray
-    // Reconstruction read only the frame's tags.
-    const auto proxy = latency ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"))
-                               : nullptr;
+    // Every present passes through Streamline from here on (manual hooking), as its surface does (vk_context.cpp):
+    // the common plugin's presentCommon runs in its vkQueuePresentKHR each frame, which DLSS and Ray Reconstruction
+    // alone need as well (A-003: without it Streamline's per-frame bookkeeping and collection never ran).
+    const auto proxy = reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(g_interposer, "vkGetDeviceProcAddr"));
     g_presents_hooked = proxy != nullptr;
     if (proxy != nullptr) {
         const auto hook = [&](auto& function, const char* name) {
@@ -802,7 +801,18 @@ private:
             sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate,
                             &render),
             sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
-        bool recorded = g_api.set_tag_for_frame(token, viewport_, tags, biased ? 11u : 10u, in.commands) == sl::Result::eOk;
+        const std::uint32_t tag_count = biased ? 11u : 10u;
+        if (!formats_told_) {
+            // Streamline refuses an image with no format (isFormatSupported, each evaluation): named once, by buffer type.
+            formats_told_ = true;
+            for (std::uint32_t i = 0u; i < tag_count; ++i) {
+                if (tags[i].resource != nullptr && tags[i].resource->nativeFormat == static_cast<std::uint32_t>(VK_FORMAT_UNDEFINED)) {
+                    std::cerr << "[dlss] ray reconstruction (Vulkan): buffer type " << static_cast<unsigned>(tags[i].type)
+                              << " has no format\n";
+                }
+            }
+        }
+        bool recorded = g_api.set_tag_for_frame(token, viewport_, tags, tag_count, in.commands) == sl::Result::eOk;
         if (!recorded) {
             failed("ray reconstruction tags");
         } else {
@@ -842,6 +852,7 @@ private:
     sl::DLSSDOptions rr_options_{};
     float rr_view_[12] = {};
     bool rr_reported_ = false;
+    bool formats_told_ = false;
     bool evaluated_ = false;
     std::uint32_t evaluated_index_ = 0u;
 };

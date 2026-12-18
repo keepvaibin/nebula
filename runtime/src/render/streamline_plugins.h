@@ -53,7 +53,8 @@ enum class Api : unsigned char { D3D12, Vulkan };
     return load;
 }
 
-// Streamline's DXGI factory and device proxies interpose the swap chain and the queue for Frame Generation alone.
-[[nodiscard]] constexpr bool interposes_swap_chain(const Load& load) noexcept { return load.dlss_g; }
+// Streamline's proxies interpose the swap chain and the queue whenever it starts (DLSS always loads): manual hooking
+// needs the common plugin's presentCommon each frame, with or without Frame Generation (A-003).
+[[nodiscard]] constexpr bool interposes_swap_chain(const Load& load) noexcept { return load.dlss; }
 
 }  // namespace galaxy::render::streamline_plugins
