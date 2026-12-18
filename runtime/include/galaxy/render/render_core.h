@@ -1101,6 +1101,17 @@ private:
     // GPU must see (a frame copy for later lists, a test's picture, the first start's timing) depends on it.
     [[nodiscard]] bool list_may_go_undrawn(const FrameChunk& chunk, const NebulaFrameList& list);
     [[nodiscard]] bool late_for_newer(const FrameChunk& chunk);
+    // A list left undrawn: its services' operations to deferred_ops_, for the next frame that walks (render_core.cpp).
+    void defer_list_ops(ListEntry& entry);
+    struct DeferredOps {
+        core::RegistryOps registry;
+        std::shared_ptr<TextureStore::Ops> textures;
+        std::uint32_t serial = 0u;
+        std::uint32_t game_frame = 0u;
+    };
+    std::vector<DeferredOps> deferred_ops_;
+    void apply_list_ops(core::RegistryOps& registry, std::shared_ptr<TextureStore::Ops>& textures, std::uint32_t serial,
+                        std::uint32_t list_game_frame, ListEntry* walked);
     void note_list_undrawn();
     std::uint64_t undrawn_lists_ = 0u;  // since the start
     std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
