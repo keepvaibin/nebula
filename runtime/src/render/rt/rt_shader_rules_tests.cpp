@@ -757,6 +757,19 @@ bool a_pools_froth_is_beside_its_mirror() {
     return ok;
 }
 
+// The composite (rt_apply.hlsl) comes after every filter: what it draws by chance is seen as it fell. Its one random pick is
+// a black hole's lens; a thin sheet's far side is the radiance cache's, read between its cells.
+bool the_composite_draws_no_light_by_chance() {
+    const std::string apply = shader("rt_apply.hlsl");
+    std::size_t seeds = 0u;
+    for (std::size_t at = apply.find("rt_seed("); at != std::string::npos; at = apply.find("rt_seed(", at + 1u)) {
+        ++seeds;
+    }
+    return expect(holds(apply, "rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light)") && apply.find("rt_rear_light(") == std::string::npos && seeds == 1u &&
+                      holds(body(apply, "bool rt_lens("), "rt_seed("),
+                  "rt_apply.hlsl: a thin sheet's far side is read smoothly, and nothing but a lens is drawn by chance");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -783,6 +796,7 @@ int main(int argc, char** argv) {
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     ok &= a_reliefs_shadow_is_on_its_highlight();
     ok &= a_pools_froth_is_beside_its_mirror();
+    ok &= the_composite_draws_no_light_by_chance();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
