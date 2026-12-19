@@ -728,6 +728,17 @@ bool a_soap_bubble_sends_back_no_more_than_it_meets() {
     return ok;
 }
 
+// The sun's highlight lies in the same shadow of the surface's own relief as its body (rt_surface.hlsl's material alpha): one
+// factor on the sun's V in each of the two passes, none on the sky's mirror.
+bool a_reliefs_shadow_is_on_its_highlight() {
+    const std::string mirror = shader("rt_reflect_out.hlsl");
+    return expect(holds(shader("rt_surface.hlsl"), "float((class_ & 15u) | flags) / 255.0f, 1.0f - relief_shade);") &&
+                      holds(shader("rt_apply.hlsl"), "reached * (1.0f - g_material.Load(pixel).a)") &&
+                      holds(mirror, ": rt_untraced_v(i)) * (1.0f - material.a);") && mirror.find("material.a)") == mirror.rfind("material.a)") &&
+                      holds(mirror, "const float3 spec = mirrors * (r.a > 0.0f ? r.rgb : i) + highlights(here);"),
+                  "rt_reflect_out.hlsl: the relief's own shadow is on the sun's highlight once, and on no mirrored sky");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -752,6 +763,7 @@ int main(int argc, char** argv) {
     ok &= a_beds_fill_is_by_its_linear_colour();
     ok &= two_sun_rays_are_one_whichever_is_first();
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
+    ok &= a_reliefs_shadow_is_on_its_highlight();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

@@ -70,7 +70,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const PbrLook shares = pbr_look(made, -dot(n, look), 0.0f, kRtFlat);
     const float3 mirrors = pbr_mirrors(shares);
     const float3 i = (g_pass.w & 4u) != 0u ? rt_indirect_held(g_indirect.Load(here).rgb) : g_sky_light.rgb;
-    const float3 v = (g_more.z & 1u) != 0u && (g_pass.w & 16u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i);
+    // The sun's, less what the surface's own relief keeps from it (the material's alpha: a height map's horizon, 0 for a
+    // surface with none), as the body takes it (rt_apply.hlsl); the mirror's own light above is the sky's, not the sun's.
+    const float3 v = ((g_more.z & 1u) != 0u && (g_pass.w & 16u) != 0u ? g_sun_v.Load(here).rgb : rt_untraced_v(i)) * (1.0f - material.a);
     float3 to_eye, to_sun;
     rt_in_frame(n, -look, rt_sun_about(n), to_eye, to_sun);
     const PbrTurn turn = mirror_turn(g_guide, g_normals, pixel, guide, n);
