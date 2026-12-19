@@ -652,6 +652,111 @@ bool ray_tracing_off_compiles_nothing() {
                   "rt_backend_d3d12.cpp: rt_prepare loads its passes from the cache alone, none once let go, none for the cold diagnostic");
 }
 
+// A silvered pane's two shares (rt_clear.hlsl): what its face and its silver send back, and the view through by the rest,
+// once. Over no silver, a part of it and the most, met head on to grazing, the rest is (1 - F)(1 - s) / (1 - F s): never the
+// light twice taken, never more than came.
+bool a_silvered_pane_passes_what_it_does_not_mirror() {
+    const std::string main_ = body(shader("rt_clear.hlsl"), "void main(uint3 id");
+    const std::string pixel = main_.empty() || !holds(main_, "silvered_f") ? shader("rt_clear.hlsl") : main_;
+    bool ok = expect(holds(pixel, "f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f)") && !holds(pixel, "1.0f - silver;"),
+                     "rt_clear.hlsl: the silver takes its share of the view through once, in silvered_f");
+    const double most = constant(shader("rt_clear.hlsl"), "kSilver");
+    for (const double s : {0.0, 0.3 * most, 0.85 * most, most}) {
+        for (const double f : {0.0, 0.02, 0.04, 0.5, 0.95, 1.0}) {
+            const double back = s > 0.0 ? f + (1.0 - f) * (1.0 - f) * s / std::max(1.0 - f * s, 1.0e-3) : f;
+            const double rest = (1.0 - f) * (1.0 - s) / std::max(1.0 - f * s, 1.0e-3);
+            ok &= expect(back >= f - 1.0e-9 && back <= 1.0 + 1.0e-9 && std::abs(1.0 - back - rest) < 1.0e-3, "a silvered pane's shares sum to 1");
+        }
+    }
+    return ok;
+}
+
+// The floor's light on a steep bed under water (rt_transmit.hlsl bed_light) by its albedo in linear light: RtHit::base is
+// held in the display's encoding (rt_shade.hlsli), and read as it stands a mid grey sent back two and a half times its light.
+bool a_beds_fill_is_by_its_linear_colour() {
+    const std::string bed = body(shader("rt_transmit.hlsl"), "float3 bed_light(");
+    return expect(holds(bed, "return rt_lin(saturate(k.l.h.base)) * down") && holds(shader("rt_shade.hlsli"), "h.base = rt_enc(saturate(m.s.albedo));"),
+                  "rt_transmit.hlsl bed_light: a bed's encoded colour is decoded before light is sent by it");
+}
+
+// Ultra's two sun rays (rt_sun.hlsl): their V's mean and the nearer of the two distances, a blended thing's as a solid's, the
+// same whichever of the two was drawn first; a miss (kNoOccluder, past every distance) never hides the other's.
+bool two_sun_rays_are_one_whichever_is_first() {
+    const std::string text = shader("rt_sun.hlsl");
+    bool ok = expect(holds(text, "const float w2 = first2 >= 0.0f ? min(first2 + clear, kFarthestOccluder) : kNoOccluder;") &&
+                         holds(text, "v = float4(0.5f * (v.rgb + seen2), min(v.w, w2));") && holds(text, "float first2 = occluder2;"),
+                     "rt_sun.hlsl: the two rays' distances are joined by the nearer, each from what its own ray met");
+    const double none = constant(shader("rt_frame.hlsli"), "kNoOccluder"), far_ = constant(text, "kFarthestOccluder");
+    ok &= expect(far_ > 0.0 && none > far_, "no caster is past every caster's distance");
+    const auto way = [&](double first) { return first >= 0.0 ? std::min(first, far_) : none; };
+    for (const double a : {-1.0, 0.0, 12.0, 900.0, 1.0e6}) {
+        for (const double b : {-1.0, 3.0, 900.0, 1.0e6}) {
+            const double one = std::min(way(a), way(b)), other = std::min(way(b), way(a));
+            ok &= expect(one == other && (one == none) == (a < 0.0 && b < 0.0), "the rays swapped give the same distance");
+        }
+    }
+    return ok;
+}
+
+// A soap bubble's two films (rt_clear.hlsl): what both send back and what both pass, a colour at a time, sum to 1 whatever
+// the film's colour; and the far film's share is taken in one place (rt_transmit.hlsl leaves it out of the view through).
+bool a_soap_bubble_sends_back_no_more_than_it_meets() {
+    const std::string clear = shader("rt_clear.hlsl"), transmit = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(clear, "film ? 2.0f * film_r / (1.0f + film_r) : ") && !holds(clear, "film_back") &&
+                         holds(transmit, "* (film ? 1.0f : (1.0f - far_f) / (1.0f + far_f));"),
+                     "the two films' shares are one slab's, in rt_clear.hlsl alone");
+    ok &= expect(holds(body(clear, "uint clear_mode("), "(g_items.Load(at + 60u) & 255u) == 0u ? kOpticFilm") &&
+                     holds(transmit, "ior < kRtAirMost ? (g_items.Load(at + 60u) & 255u) == 0u : abs(ior - kRtWaterIor) < 0.015f && thickness < kThinGlass"),
+                 "the two passes tell a film alike");
+    for (int i = 0; i <= 100; ++i) {
+        const double face = i / 100.0;
+        for (const double swing : {0.0, 1.0, 2.0, 4.0}) {
+            const double r = face * swing / std::max((1.0 - face) * (1.0 - face) + face * swing, 1.0e-6);
+            // Every bounce between the two films summed.
+            double back = r, passed = 0.0, between = 1.0 - r;
+            for (int k = 0; k < 100000 && between > 1.0e-12; ++k) {
+                passed += between * (1.0 - r);
+                between *= r;
+                back += between * (1.0 - r);
+                between *= r;
+            }
+            const double share = 2.0 * r / (1.0 + r);
+            ok &= expect(share <= 1.0 && (r > 0.999 || (std::abs(share - back) < 1.0e-6 && std::abs(1.0 - share - passed) < 1.0e-6)),
+                         "a bubble's share is its two films' bounces summed");
+        }
+    }
+    return ok;
+}
+
+// The sun's highlight lies in the same shadow of the surface's own relief as its body (rt_surface.hlsl's material alpha): one
+// factor on the sun's V in each of the two passes, none on the sky's mirror.
+bool a_reliefs_shadow_is_on_its_highlight() {
+    const std::string mirror = shader("rt_reflect_out.hlsl");
+    return expect(holds(shader("rt_surface.hlsl"), "float((class_ & 15u) | flags) / 255.0f, 1.0f - relief_shade);") &&
+                      holds(shader("rt_apply.hlsl"), "reached * (1.0f - g_material.Load(pixel).a)") &&
+                      holds(mirror, ": rt_untraced_v(i)) * (1.0f - material.a);") && mirror.find("material.a)") == mirror.rfind("material.a)") &&
+                      holds(mirror, "const float3 spec = mirrors * (r.a > 0.0f ? r.rgb : i) + highlights(here);"),
+                  "rt_reflect_out.hlsl: the relief's own shadow is on the sun's highlight once, and on no mirrored sky");
+}
+
+// A pool's pixel with white water over a share `p` of it (rt_clear.hlsl): p of the froth and 1 - p of the liquid, whose mirror
+// F takes from the liquid alone. Under even light every split of it sums to 1 with a white froth; a fall keeps its own rule.
+bool a_pools_froth_is_beside_its_mirror() {
+    const std::string text = shader("rt_clear.hlsl");
+    bool ok = expect(holds(text, "const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;") &&
+                         holds(text, "foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;") &&
+                         holds(text, "const float3 below = keep_rgb * under + froth;") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
+                     "rt_clear.hlsl: white water's light is laid whole on its own share of the pixel");
+    for (const double p : {0.0, 0.1, 0.5, 0.9, 1.0}) {
+        for (const double f : {0.0, 0.02, 0.5, 1.0}) {
+            const double mirror = f * (1.0 - p), liquid = 1.0 - p - mirror;
+            ok &= expect(liquid >= -1.0e-12 && std::abs(p + mirror + liquid - 1.0) < 1.0e-12 && std::abs(liquid - (1.0 - p) * (1.0 - f)) < 1.0e-12,
+                         "froth, mirror and liquid share the pixel");
+        }
+    }
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -672,6 +777,12 @@ int main(int argc, char** argv) {
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
     ok &= ray_tracing_off_compiles_nothing();
+    ok &= a_silvered_pane_passes_what_it_does_not_mirror();
+    ok &= a_beds_fill_is_by_its_linear_colour();
+    ok &= two_sun_rays_are_one_whichever_is_first();
+    ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
+    ok &= a_reliefs_shadow_is_on_its_highlight();
+    ok &= a_pools_froth_is_beside_its_mirror();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

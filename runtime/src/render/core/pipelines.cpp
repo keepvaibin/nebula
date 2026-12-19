@@ -65,6 +65,7 @@ std::uint64_t available_physical_bytes() noexcept {
 }
 
 thread_local bool tl_out_of_memory = false;
+thread_local bool tl_cached_only = false, tl_not_cached = false;
 thread_local bool tl_device_lost = false;
 
 std::int64_t steady_ticks() noexcept {
@@ -103,6 +104,14 @@ std::string record_hex(const PipelineEntry& entry) {
 }
 
 }  // namespace
+
+bool pipeline_from_cache_only() noexcept {
+    return tl_cached_only;
+}
+
+void note_pipeline_not_cached() noexcept {
+    tl_not_cached = true;
+}
 
 void note_pipeline_out_of_memory() noexcept {
     tl_out_of_memory = true;
@@ -267,6 +276,10 @@ void Pipelines::failed(std::uint64_t id, const PipelineEntry& entry, unsigned va
             if (again && job != nullptr && !quit_) {
                 Job later = *job;
                 later.deferred = true;  // not counted in pending_ again: the start's drain does not wait for it
+                if (later.cold) {
+                    vis_left_.fetch_add(1u, std::memory_order_acq_rel);  // the job now ending takes its own off
+                    vis_cold_queued_.fetch_add(1u, std::memory_order_relaxed);
+                }
                 left_jobs_.push_back(std::move(later));
                 later_.fetch_add(1u, std::memory_order_relaxed);
             }
@@ -286,11 +299,20 @@ void Pipelines::failed(std::uint64_t id, const PipelineEntry& entry, unsigned va
     refuse(id, entry, variant, aux);
 }
 
-gpu::Pipeline* Pipelines::build_noting(const PipelineEntry& entry, unsigned variant, unsigned aux, Failure& why) {
+gpu::Pipeline* Pipelines::build_noting(const PipelineEntry& entry, unsigned variant, unsigned aux, Failure& why, bool cached_only) {
     tl_out_of_memory = false;
     tl_device_lost = false;
-    gpu::Pipeline* const built = build(entry, variant, aux);
-    why = tl_device_lost ? Failure::device_lost : tl_out_of_memory ? Failure::memory : Failure::refused;
+    tl_not_cached = false;
+    struct CachedOnly {
+        explicit CachedOnly(bool on) { tl_cached_only = on; }
+        ~CachedOnly() { tl_cached_only = false; }
+    };
+    gpu::Pipeline* built = nullptr;
+    {
+        const CachedOnly held(cached_only);
+        built = build(entry, variant, aux);
+    }
+    why = tl_device_lost ? Failure::device_lost : tl_out_of_memory ? Failure::memory : tl_not_cached ? Failure::not_cached : Failure::refused;
     tl_out_of_memory = false;
     tl_device_lost = false;
     return built;
@@ -560,9 +582,13 @@ void Pipelines::worker() {
             if (quit_) {
                 return;
             }
-            std::deque<Job>& from = !jobs_.empty() ? jobs_ : left_jobs_;
+            const bool left = jobs_.empty();
+            std::deque<Job>& from = left ? left_jobs_ : jobs_;
             job = std::move(from.front());
             from.pop_front();
+            if (left && job.cold) {
+                vis_cold_queued_.fetch_sub(1u, std::memory_order_relaxed);
+            }
             in_jobs_.fetch_add(1u, std::memory_order_seq_cst);
         }
         struct JobEnd {
@@ -612,9 +638,25 @@ void Pipelines::worker() {
                     defer(job);  // a load from the cache then, at this thread's priority, not the draw's
                 } else {
                     Failure why = Failure::refused;
-                    if (gpu::Pipeline* built = build_noting(*job.entry, job.variant, job.aux, why); built != nullptr) {
+                    const bool cached_only = vis_form_from_cache_only(
+                        aux_vis(job.aux) || job.aux == kAuxFirstInterface, job.urgent, job.deferred, vis_forms(),
+                        vis_start_waits_.load(std::memory_order_relaxed), gPresentGate.in_play());
+                    if (gpu::Pipeline* built = build_noting(*job.entry, job.variant, job.aux, why, cached_only); built != nullptr) {
                         note_target_stored(form);
                         publish(*at, built);
+                        if (cached_only) {
+                            vis_ahead_loaded_.fetch_add(1u, std::memory_order_relaxed);
+                        }
+                    } else if (why == Failure::not_cached) {
+                        if (vis_forms()) {  // a start in play: made by the next scene's load, which the start waits for
+                            Job left = job;
+                            left.cold = true;
+                            if (!job.cold) {
+                                defer(left);
+                            }
+                        } else {
+                            vis_ahead_cold_.fetch_add(1u, std::memory_order_relaxed);
+                        }
                     } else {
                         failed(job.id, *job.entry, job.variant, job.aux, why, &job);
                     }
@@ -649,8 +691,19 @@ void Pipelines::worker() {
             }
         }
         bool emptied = false;
+        if (job.cold) {
+            vis_left_.fetch_sub(1u, std::memory_order_acq_rel);
+        }
         if (job.deferred) {
             emptied = later_.fetch_sub(1u, std::memory_order_acq_rel) == 1u;
+            if (emptied) {
+                const std::uint32_t loaded = vis_ahead_loaded_.exchange(0u, std::memory_order_relaxed);
+                const std::uint32_t cold = vis_ahead_cold_.exchange(0u, std::memory_order_relaxed);
+                if (loaded != 0u || cold != 0u) {
+                    std::fprintf(stderr, "[pipelines] visibility forms ahead: %u loaded from the cache, %u not in it (made once ray "
+                                 "tracing is asked for)\n", loaded, cold);
+                }
+            }
         } else if (pending_.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
             drained();
             emptied = true;
@@ -705,6 +758,10 @@ void Pipelines::defer(const Job& job) noexcept {
         if (!quit_) {
             Job later = job;
             later.deferred = true;
+            if (later.cold) {
+                vis_left_.fetch_add(1u, std::memory_order_acq_rel);
+                vis_cold_queued_.fetch_add(1u, std::memory_order_relaxed);
+            }
             left_jobs_.push_back(std::move(later));
             later_.fetch_add(1u, std::memory_order_relaxed);
         }
@@ -715,6 +772,26 @@ void Pipelines::defer(const Job& job) noexcept {
     if (hurried_.load(std::memory_order_relaxed)) {
         wake_.notify_one();
     }
+}
+
+void Pipelines::make_few_vis_left() noexcept {
+    const std::uint32_t queued = vis_cold_queued_.load(std::memory_order_relaxed);
+    if (queued == 0u || vis_left() > kVisFormsInPlayMost) {
+        return;
+    }
+    try {
+        std::lock_guard guard(lock_);
+        std::deque<Job> rest;
+        for (Job& job : left_jobs_) {
+            (job.cold ? jobs_ : rest).push_back(std::move(job));  // still counted in later_, so a load waits for it too
+        }
+        left_jobs_.swap(rest);
+        vis_cold_queued_.store(0u, std::memory_order_relaxed);
+    } catch (...) {
+        return;  // out of memory for the list: the next load makes them
+    }
+    std::fprintf(stderr, "[pipelines] %u visibility forms the cache lacks are made now, beside the frames\n", queued);
+    wake_.notify_all();
 }
 
 void Pipelines::enter_play() noexcept {

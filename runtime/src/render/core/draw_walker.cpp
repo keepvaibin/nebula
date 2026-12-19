@@ -2740,7 +2740,9 @@ void RenderCore::follow_vis_forms() {
     const bool want = rt::rt_will_trace() && renderer_.draws_vis();
     // Off on Direct3D 12 on a device that traces: kept ready all the same, left for each load's wait (Pipelines::
     // set_vis_spare), so turning ray tracing on in play finds them made (RC8b: queued again in play, compiled there while
-    // every Present waited, present_gate.h). Set before the first queueing, as `want`.
+    // every Present waited, present_gate.h). Kept ready means loaded from the pipeline cache: with ray tracing off none is
+    // compiled, and turned on in play it starts after the next scene's load if the cache lacks some (as with the tracer's
+    // passes, rt_prepare). Set before the first queueing, as `want`.
     pipelines_.set_vis_spare(!want && renderer_.draws_vis() && rt_spare_vis_forms());
     if (want != pipelines_.vis_forms()) {
         pipelines_.set_vis_forms(want);
@@ -2750,6 +2752,7 @@ void RenderCore::follow_vis_forms() {
             rt_forms_wait_ = want;  // a start waits for them (rt_ready_told)
         }
     }
+    pipelines_.set_vis_start_waits(rt_forms_wait_);
 }
 
 void RenderCore::walk_scene_end() {

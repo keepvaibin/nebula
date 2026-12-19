@@ -447,31 +447,32 @@ void clear_pixel(uint3 id, bool lone) {
             const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, kIceFrost)));
             under = lerp(rt_clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
-        // A silvered pane passes what its silver does not send back, through the glass's two crossings.
-        under *= 1.0f - silver;
+        // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
+        // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
+        // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.
     }
-    if (plunge > 0.0f) {
-        under = lerp(under, kPlungeAlbedo * (sun * v + sky), plunge);
-    }
+    // White water over a share of a pool's pixel: that share of it whole, beside the liquid, whose mirror takes from the
+    // liquid's own light alone (below). Mixed into what shows under the mirror, the froth was dimmed by it too.
+    const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;
     // Water's traced mirror whole, by its Fresnel share (the owner, 12-08: "more reflective"; RT-AAA spec, Subsystem
     // 4.1: the sky, the clouds, the islands, the piers and Mario mirrored over shallow and deep water alike); a fall's
     // over all but its white water (fall_matte: aerated water scatters, it mirrors nothing crisp).
     const float matte_share = foam ? fall_matte : plunge;
-    // A film: its near face sends back film_r and passes the rest, 1 - film_r (Airy: every light it does not send back
-    // goes through). Its far face (a sphere's chord meets both at one angle) sends back film_r of what lies about the
-    // bubble on the eye's side, seen through the near face twice ((1 - film_r)^2), the near face's mirror standing for
-    // it; what lies behind the bubble came through the far face in T (rt_transmit.hlsl's pane law, the films' mean).
-    // By one face's mirror times the swing (to 4) with a second mirror over it, a bubble sent back up to 2.5 times
-    // the light it met at a grazing band of its colours (RTAAA-020).
-    const float3 film_back = film ? (1.0f - film_r) * (1.0f - film_r) * film_r * r : float3(0.0f, 0.0f, 0.0f);
-    const float3 mirror_rgb = film ? film_r : (mirror_f * (1.0f - matte_share)).xxx;
-    const float3 mirrored = mirror_rgb * r + film_back;
+    // A bubble: two films (a sphere's chord meets both at one angle), each sending back film_r and passing the rest
+    // (Airy: a film absorbs nothing). Between them they send back 2 R / (1 + R), the near one's mirror standing for the
+    // far one's, and pass (1 - R) / (1 + R), a colour at a time, the two shares together 1: T holds nothing of the far
+    // film (rt_transmit.hlsl). With the far film's share added over a view through that had lost none of it, a bubble
+    // sent back up to 4/27 more light than it met, at the brightest bands of its colours.
+    const float3 mirror_rgb = film ? 2.0f * film_r / (1.0f + film_r) : (mirror_f * (1.0f - matte_share)).xxx;
+    const float3 mirrored = mirror_rgb * r;
     // What the mirror takes from the face: its Fresnel share (a film's, each colour). A fall's T has its clear water's
     // share taken already (rt_transmit.hlsl fall_water_light: (1 - F) of the light into the sheet), its air gaps and white
     // water none: by taking the share of the whole of T here too, the gaps and the froth were dimmed by a mirror they do
     // not have and the clear water twice (TO-PEER Batch A).
-    const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - mirror_rgb;
-    float3 colour = view == 2u ? keep_rgb * under : view == 5u ? mirrored + glint : mirrored + glint + keep_rgb * under;
+    // A pool's white water leaves the liquid 1 - plunge of the pixel: that share of its mirror (mirror_rgb) and of the rest.
+    const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;
+    const float3 below = keep_rgb * under + froth;
+    float3 colour = view == 2u ? below : view == 5u ? mirrored + glint : mirrored + glint + below;
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
