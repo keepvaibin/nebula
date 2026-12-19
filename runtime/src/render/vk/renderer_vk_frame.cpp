@@ -1118,16 +1118,27 @@ bool RendererVk::publish_frame_pass(const FramePassRequest& params, gpu::Texture
                            textures);
 }
 
-bool RendererVk::temporal_mode() const {
-    const unsigned upscaler = get_render_config().upscaler;
-#if defined(_WIN32)
-    if (upscaler == 3u && streamline::dlss_supported()) {
-        return true;
+namespace {
+
+// The temporal upscaler that runs here for the configured one, 0 none: as Direct3D 12's, DLSS or XeSS that cannot run on this
+// device with what is installed gives way to FSR 3.1 at the same render scale (render_config.h temporal_upscaler_run).
+unsigned temporal_upscaler_here(unsigned upscaler) {
+    const vk::Context& context = vk::Context::get();
+    if (upscaler == 5u) {
+        return context.independent_blend() ? 5u : 0u;  // SGSR 2's motion pass blends the scene colour apart from the motion target
     }
+#if defined(_WIN32)
+    const bool dlss = streamline::dlss_supported();
+#else
+    const bool dlss = false;
 #endif
-    // SGSR 2's motion pass blends the scene colour apart from the motion target: independent blending.
-    return (upscaler == 2u && fsr3_available() && vk::Context::get().temporal_upscaling()) ||
-           (upscaler == 4u && vk::Context::get().xess_upscaling()) || (upscaler == 5u && vk::Context::get().independent_blend());
+    return temporal_upscaler_run(upscaler, fsr3_available() && context.temporal_upscaling(), dlss, context.xess_upscaling());
+}
+
+}  // namespace
+
+bool RendererVk::temporal_mode() const {
+    return temporal_upscaler_here(get_render_config().upscaler) != 0u;
 }
 
 // The settings ask for DLSS Ray Reconstruction when DLSS upscales and the denoiser is DLSS or Auto (Auto: it, where it
@@ -1182,7 +1193,6 @@ void RendererVk::prepare_temporal_upscaler() {
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
-        note_temporal_upscaler_running(0u);  // the settings say what runs (render_config.h), as Direct3D 12's (D-29)
         return;
     }
     const unsigned rw = render_map.width;
@@ -1190,7 +1200,7 @@ void RendererVk::prepare_temporal_upscaler() {
     const unsigned ow = output_map.width;
     const unsigned oh = output_map.height;
     const RenderConfig cfg = get_render_config();
-    const unsigned kind = cfg.upscaler;
+    const unsigned kind = temporal_upscaler_here(cfg.upscaler);
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
@@ -1225,7 +1235,12 @@ void RendererVk::prepare_temporal_upscaler() {
     temporal_quality_ = quality;
     temporal_rr_ = rr;
     temporal_wide_ = wide;
-    note_temporal_upscaler_running(kind);
+    if (kind != cfg.upscaler) {
+        std::cout << "[upscaler] " << temporal_upscaler_name(cfg.upscaler)
+                  << " was chosen and cannot run here (its files are not installed, or not for this graphics card): "
+                  << temporal_upscaler_name(kind) << " runs instead at the same render size, " << rw << "x" << rh << " -> " << ow
+                  << "x" << oh << "\n";
+    }
 #if defined(_WIN32)
     if (kind == 3u) {
         temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);
@@ -1248,6 +1263,23 @@ void RendererVk::prepare_temporal_upscaler() {
         return kind == 4u ? vk::create_xess_upscaler(instance, physical, device, ow, oh, quality, wide)
                           : vk::create_fsr3_upscaler(device, physical, rw, rh, ow, oh, wide);
     });
+}
+
+void RendererVk::report_upscaler() {
+    const RenderConfig cfg = get_render_config();
+    const bool sized = !upscale_output_.empty();
+    upscaler_report_.frame(cfg.upscaler, temporal_upscaler_here(cfg.upscaler), temporal_ != nullptr, temporal_pending_.valid() || !sized,
+                           !sized || scene_extent_.width <= upscale_output_.width);
+    if (!rt::rt_active()) {
+        scene_denoised_ = false;
+        upscaler_report_.denoiser(TracedDenoiser::None, TracedDenoiser::None, UpscalerReason::None);
+        return;
+    }
+    const bool refused = rt_denoiser_refusal() != nullptr;
+    const TracedDenoiser wanted = refused || denoiser_takes_light() ? TracedDenoiser::RayReconstruction : TracedDenoiser::Own;
+    const bool seen = upscaler_status().state == UpscalerState::Running;
+    const TracedDenoiser ran = !seen && !refused ? TracedDenoiser::None : scene_denoised_ ? TracedDenoiser::RayReconstruction : TracedDenoiser::Own;
+    upscaler_report_.denoiser(ran, wanted, refused ? UpscalerReason::NotHere : UpscalerReason::None);
 }
 
 // Every kind goes to the retire ring: DLSS's contexts each have their own viewport (P-049, P-057), so freeing an old
@@ -1826,6 +1858,8 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
     // The upscaler binds its own pipelines and descriptor sets.
     reset_draw_bindings();
     temporal_history_valid_ = recorded;
+    scene_denoised_ = recorded && light_back;
+    upscaler_report_.scene(recorded, in.render_height, in.output_height);
     return recorded;
 }
 

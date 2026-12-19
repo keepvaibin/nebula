@@ -353,6 +353,8 @@ target_compile_definitions(galaxy_temporal_continuity_tests PRIVATE
 # Which Streamline plugins a start loads: DLSS Frame Generation and its swap chain proxy only when it is chosen
 # (render/streamline_plugins.h).
 galaxy_test(galaxy_streamline_plugins_tests SOURCES ${render_src}/streamline_plugins_tests.cpp)
+# Which upscaler and denoiser drew the last frames, as the settings name them (render/upscaler_status.h).
+galaxy_test(galaxy_upscaler_status_tests SOURCES ${render_src}/upscaler_status_tests.cpp)
 # Streamline's end while the game's thread and the settings still call its plugins (render/streamline_teardown.h).
 galaxy_test(galaxy_streamline_teardown_tests SOURCES ${render_src}/streamline_teardown_tests.cpp)
 target_compile_definitions(galaxy_streamline_teardown_tests PRIVATE

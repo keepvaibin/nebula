@@ -5,6 +5,7 @@
 
 #include "galaxy/render/vk/utility_spirv.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/upscaler_status.h"
 
 #include "barriers_vk.h"
 
@@ -784,6 +785,7 @@ PostProcessorVk::PresentStep PostProcessorVk::prepare_present(VkCommandBuffer co
     }
     const VkRect2D window{{0, 0}, {target_width, target_height}};
     if (plan.easu) {
+        note_spatial_upscale(1u, source_height, target_height);
         set_fsr_easu_constants(step.constants, static_cast<float>(source_width), static_cast<float>(source_height),
                                static_cast<float>(target_width), static_cast<float>(target_height));
         if (!plan.rcas) {

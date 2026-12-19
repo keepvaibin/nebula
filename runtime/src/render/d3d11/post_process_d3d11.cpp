@@ -2,6 +2,7 @@
 // PostProcessor: the Direct3D 11 presentation chain (post_process_d3d11.h), pass for pass the D3D12 one (post_process.cpp).
 #include "galaxy/render/d3d11/post_process_d3d11.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/release_worker.h"
 
 #include <algorithm>
@@ -617,6 +618,7 @@ void PostProcessor::record(ID3D11DeviceContext* context, const Texture& source, 
     };
 
     if (plan.easu) {
+        note_spatial_upscale(1u, source_height, target_height);
         PostConstants e = c;
         set_fsr_easu_constants(e, static_cast<float>(source_width), static_cast<float>(source_height),
                                static_cast<float>(target_width), static_cast<float>(target_height));

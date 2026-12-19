@@ -32,6 +32,7 @@
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/gpu_upload_ring.h"
 #include "galaxy/render/vk/ambient_occlusion_vk.h"
@@ -1163,6 +1164,7 @@ private:
     void destroy_motion_framebuffers();
     [[nodiscard]] VkFramebuffer motion_framebuffer(unsigned aux);
     void prepare_temporal_upscaler();
+    void report_upscaler();  // upscaler_status.h, once a frame
     // A creation still running (temporal_pending_) is handed to the release worker to finish and be dropped.
     void drop_pending_upscaler();
     // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
@@ -1171,6 +1173,8 @@ private:
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);
     std::unique_ptr<vk::TemporalUpscaler> temporal_;
     std::future<std::unique_ptr<vk::TemporalUpscaler>> temporal_pending_;
+    UpscalerReport upscaler_report_{UpscalerApi::Vulkan};
+    bool scene_denoised_ = false;  // the last scene's light went through the upscaler's denoiser
     FrameMap upscale_output_{};
     unsigned temporal_render_w_ = 0u;
     unsigned temporal_render_h_ = 0u;

@@ -49,6 +49,7 @@
 #include "render/core/draw_record.h"
 #include "render/core/retire_ring.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/window_owner.h"
@@ -801,6 +802,7 @@ private:
     // Creates, replaces or releases the temporal upscaler for the live render
     // and output scales, from begin_frame before its command list records.
     void prepare_temporal_upscaler();
+    void report_upscaler();  // upscaler_status.h, once a frame
     // A creation still running (temporal_pending_) is handed to the release worker to finish and be dropped.
     void drop_pending_upscaler();
     // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
@@ -1093,6 +1095,8 @@ private:
     // An FSR 3 context being created off the render thread (its pipelines take seconds on an
     // integrated GPU), for the sizes and mode recorded below.
     std::future<std::unique_ptr<TemporalUpscaler>> temporal_pending_;
+    UpscalerReport upscaler_report_{UpscalerApi::D3D12};
+    bool scene_denoised_ = false;  // the last scene's light went through the upscaler's denoiser
     unsigned temporal_kind_ = 0;       // upscaler setting it was made for (2 FSR 3, 3 DLSS)
     bool temporal_wide_ = false;       // made for the float scene (HDR output): colour past white
     bool temporal_rr_ = false;         // DLSS made as Ray Reconstruction (the tracer running)

@@ -1984,6 +1984,7 @@ void RendererVk::shutdown() {
         }
         // Release every renderer-owned child while its device and allocator still exist.
         // Member destructors run after Context::shutdown and cannot perform this cleanup then.
+        upscaler_report_.cleared();
         temporal_pending_ = {};
         temporal_.reset();
         destroy_motion_framebuffers();
@@ -2138,6 +2139,7 @@ void RendererVk::shutdown() {
         } else {
             drop_draw_objects();
         }
+        upscaler_report_.cleared();
         temporal_pending_ = {};
         temporal_.reset();
         destroy_motion_framebuffers();
@@ -2257,6 +2259,7 @@ void RendererVk::begin_frame() {
     apply_window_size();
     grow_rings();
     prepare_temporal_upscaler();
+    report_upscaler();
     prepare_frame_generation();
     apply_dynamic_resolution();
     // draw.post: a program reading motion registers only while a temporal upscaler makes it.

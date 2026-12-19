@@ -3045,6 +3045,7 @@ void RendererD3D12::shutdown() {
     // Streamline shuts down before the swap chain and device it wraps go; a retired DLSS context (in the retire ring,
     // the GPU drained above) frees its viewport's resources first.
     retain_shutdown_failure("Streamline", [&] {
+        upscaler_report_.cleared();
         temporal_.reset();
         temporal_pending_ = {};
         retire_ring_.release_all();
@@ -3668,6 +3669,7 @@ void RendererD3D12::begin_frame() {
     reconcile_hdr_output();
     apply_window_size();
     prepare_temporal_upscaler();
+    report_upscaler();
     prepare_frame_generation();
     apply_dynamic_resolution();
     sync_post_process_settings();
@@ -5156,7 +5158,6 @@ void RendererD3D12::prepare_temporal_upscaler() {
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
-        note_temporal_upscaler_running(0u);
         return;
     }
     const unsigned rw = render_map.width;
@@ -5194,7 +5195,6 @@ void RendererD3D12::prepare_temporal_upscaler() {
                   << temporal_upscaler_name(kind) << " runs instead at the same render size, " << rw << "x" << rh << " -> " << ow
                   << "x" << oh << "\n";
     }
-    note_temporal_upscaler_running(kind);
     temporal_kind_ = kind;
     temporal_quality_ = quality;
     temporal_rr_ = rr;
@@ -5223,6 +5223,23 @@ void RendererD3D12::prepare_temporal_upscaler() {
         std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh
                   << " -> " << ow << "x" << oh << "\n";
     }
+}
+
+void RendererD3D12::report_upscaler() {
+    const RenderConfig cfg = get_render_config();
+    const bool sized = !upscale_output_.empty();
+    upscaler_report_.frame(cfg.upscaler, temporal_upscaler_here(cfg.upscaler), temporal_ != nullptr, temporal_pending_.valid() || !sized,
+                           !sized || scene_extent_.width <= upscale_output_.width);
+    if (!rt::rt_active()) {
+        scene_denoised_ = false;
+        upscaler_report_.denoiser(TracedDenoiser::None, TracedDenoiser::None, UpscalerReason::None);
+        return;
+    }
+    const bool refused = rt_denoiser_refusal() != nullptr;
+    const TracedDenoiser wanted = refused || denoiser_takes_light() ? TracedDenoiser::RayReconstruction : TracedDenoiser::Own;
+    const bool seen = upscaler_status().state == UpscalerState::Running;
+    const TracedDenoiser ran = !seen && !refused ? TracedDenoiser::None : scene_denoised_ ? TracedDenoiser::RayReconstruction : TracedDenoiser::Own;
+    upscaler_report_.denoiser(ran, wanted, refused ? UpscalerReason::NotHere : UpscalerReason::None);
 }
 
 // Every kind goes to the retire ring: DLSS's contexts each have their own viewport (P-049), so freeing an old one's
@@ -5476,6 +5493,8 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     command_list_->SetGraphicsRootSignature(root_signature_.Get());
     invalidate_draw_bindings();
     temporal_history_valid_ = recorded;
+    scene_denoised_ = recorded && light_back;
+    upscaler_report_.scene(recorded, in.render_height, in.output_height);
     return recorded;
 }
 
