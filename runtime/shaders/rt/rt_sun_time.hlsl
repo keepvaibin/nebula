@@ -45,10 +45,31 @@ bool same_surface(float4 guide, float4 before, float away) {
     return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
 }
 
+// The five by five about each pixel, read from the group's tile: its 8 x 8 pixels and two around (12 x 12, each at the
+// picture's edge clamped as the taps are), each neighbour's object, normal and ray read and its normal unpacked once for
+// the group, not by each of the 25 pixels whose taps it is. Only a group in a penumbra reads it: in_penumbra goes by 16 x 16
+// tiles, so it is one answer for all of an 8 x 8 group. The same values summed in the same order: the direct reads' result
+// bit for bit.
+static const int kTile = 12;
+groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
+groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
+groupshared float4 s_raw[kTile * kTile];     // g_raw there
+
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
+    if ((g_more.z & 2048u) == 0u && in_penumbra(group.xy * 8u)) {  // the same for every thread of the group
+        const int2 origin = int2(group.xy) * 8 - 2;
+        for (int e = int(flat); e < kTile * kTile; e += 64) {
+            const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
+            const float4 near = g_guide.Load(int3(at, 0));
+            s_slot[e] = near.gb;
+            s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
+            s_raw[e] = g_raw.Load(int3(at, 0));
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
     if (id.x >= width || id.y >= height) {
         return;
     }
@@ -64,12 +85,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     // This frame's rays around the pixel, on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f), square = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, nearest = kNoOccluder, hits = 0.0f;
+    const float3 normal = rt_unpack_normal(guide.a);
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-            const float4 near = g_guide.Load(int3(at, 0));
-            if (rt_same_surface_now(guide, near)) {
-                const float4 value = g_raw.Load(int3(at, 0));
+            const int e = (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
+            const float3 near_normal = s_normal[e];
+            // rt_same_surface_now: a surface, the same object, facing the same way.
+            if (dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
+                dot(near_normal, normal) >= kRtSameFacing) {
+                const float4 value = s_raw[e];
                 first += value.rgb;
                 square += value.rgb * value.rgb;
                 taps += 1.0f;

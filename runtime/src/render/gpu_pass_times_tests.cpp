@@ -129,7 +129,9 @@ void test_tracer_buckets() {
     // Every pass the tracer times has a bucket (core/rt_walk.h kRtNodes): the variance passes of the lamps' and the
     // bounce light's filters were missing, and every traced frame's table was refused for them.
     const char* const tracer[] = {"lights-variance", "indirect-variance", "lights-time", "indirect-time", "clear", "transmit",
-                                  "sun-clear", "surface-clear", "primary-vis-clear", "clear-time"};
+                                  "sun-clear", "surface-clear", "primary-vis-clear", "clear-time",
+                                  // transmit's other two dispatches, timed apart (core/rt_walk.h kRtTimedExtraNames)
+                                  "transmit-under", "transmit-glass"};
     for (const char* name : tracer) {
         check(frame_bucket(name) != FrameBucket::Count, name);
     }

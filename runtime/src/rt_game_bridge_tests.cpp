@@ -205,12 +205,21 @@ void test_picture_takes() {
     expect(g_takes_calls == 1 && g_takes_last == 3u, "both bits reach the module as given");
     galaxy::rt_game_set_picture_takes(0u);
     expect(g_takes_calls == 2 && g_takes_last == 0u, "none: the game draws both itself");
+    // The occlusion (P0-4): RtSignals.h's NEBULA_PICTURE_TAKES_OCCLUSION is 4 (review/duo-1); the bridge's own constant the
+    // same bit, apart from the other two.
+    static_assert(galaxy::kPictureTakesOcclusion == 4u, "the occlusion bit is RtSignals.h's 4");
+    static_assert((galaxy::kPictureTakesOcclusion & (NEBULA_PICTURE_TAKES_DECALS | NEBULA_PICTURE_TAKES_LENS)) == 0u,
+                  "the occlusion bit is its own");
+    galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS | galaxy::kPictureTakesOcclusion);
+    expect(g_takes_calls == 3 && g_takes_last == 5u, "decals and the occlusion reach the module as given");
+    galaxy::rt_game_set_picture_takes(galaxy::kPictureTakesOcclusion);
+    expect(g_takes_calls == 4 && g_takes_last == 4u, "the occlusion alone (no tracer, the screen's running)");
     galaxy::rt_game_unbind();
     galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS);
-    expect(g_takes_calls == 2, "after unbind picture_takes reaches nothing");
+    expect(g_takes_calls == 4, "after unbind picture_takes reaches nothing");
     expect(galaxy::rt_game_bind(&resolver_of<fake_export>), "a module with the record only: bound");
     galaxy::rt_game_set_picture_takes(NEBULA_PICTURE_TAKES_DECALS);
-    expect(g_takes_calls == 2, "an absent picture export is a no-op");
+    expect(g_takes_calls == 4, "an absent picture export is a no-op");
     galaxy::rt_game_unbind();
 }
 

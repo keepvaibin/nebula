@@ -106,6 +106,8 @@ public:
     void suspend_temporal_interpolation(double) {}
     [[nodiscard]] bool temporal_interpolation() const noexcept { return false; }
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return 0u; }
+    [[nodiscard]] unsigned temporal_output_height() const noexcept { return 0u; }
+    [[nodiscard]] const char* rt_denoiser_refusal() const noexcept { return nullptr; }
     void set_scene_view(const std::array<float, 12>* view) noexcept {
         scene_view_known_ = view != nullptr;
         if (view != nullptr) {

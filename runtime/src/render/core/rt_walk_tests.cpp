@@ -990,21 +990,37 @@ bool active_runs_the_graph() {
                  "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
     const unsigned transmit = static_cast<unsigned>(RtShader::Transmit), under = static_cast<unsigned>(RtShader::TransmitUnder),
                    glass = static_cast<unsigned>(RtShader::TransmitGlass);
-    ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 1u,
-                 "the camera above water: T by transmit (water, falls) and transmit_glass (glass, crystals, bubbles), never "
-                 "transmit_under");
+    ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 0u,
+                 "the camera above water, no glass in the table: T by transmit (water, falls) alone, never transmit_under, "
+                 "and no transmit_glass (it has no pixel)");
+    // The item table holds a glass item (word 11's class 3): transmit_glass too, for glass, crystals and bubbles.
+    std::vector<std::uint32_t> glass_items(2u * kRtItemWords, 0u);
+    glass_items[kRtItemClassWord] = 9u;                                  // water
+    glass_items[kRtItemWords + kRtItemClassWord] = 0x100u | kRtItemClassGlass;  // glass (other bits over the class byte)
+    ok &= expect(rt_items_hold_glass(glass_items) && !rt_items_hold_glass(std::span(glass_items).first(kRtItemWords)) &&
+                     !rt_items_hold_glass({}),
+                 "rt_items_hold_glass: true for a table with a glass item, by word 11's low byte alone");
+    ++world.frame_index;
+    RtFrameInput with_glass = world.input();
+    with_glass.clear = true;
+    with_glass.items = glass_items;
+    const RtFrameReport glass_frame = walk.frame(with_glass);
+    ok &= expect(glass_frame.refused == 0u && log.shader_passes[transmit] == 2u && log.shader_passes[under] == 0u &&
+                     log.shader_passes[glass] == 1u,
+                 "the camera above water, glass in the table: T by transmit and transmit_glass, never transmit_under");
     // The camera under water: transmit_under after transmit, with its binds, for the water seen from under its surface
     // (rt_transmit.hlsl RT_TRANSMIT_PIXELS: one build of both was a minute's cold compile, RTQA-051).
     ++world.frame_index;
     RtFrameInput in_water = world.input();
     in_water.clear = true;
     in_water.under_water = true;
+    in_water.items = glass_items;
     const std::uint32_t before_under = log.passes;
     const RtFrameReport under_frame = walk.frame(in_water);
     // The back end's passes: the frame's nodes, the instances' pass, transmit_under's and transmit_glass's (one node,
     // three dispatches).
     ok &= expect(under_frame.refused == 0u && under_frame.clear_texture != nullptr && log.passes == before_under + under_frame.recorded + 3u &&
-                     log.shader_passes[transmit] == 2u && log.shader_passes[under] == 1u && log.shader_passes[glass] == 2u,
+                     log.shader_passes[transmit] == 3u && log.shader_passes[under] == 1u && log.shader_passes[glass] == 2u,
                  "the camera under water: transmit and transmit_under, one node, the water seen from under its surface the second's");
 
     // What the frame lacks: it says why and records no pass of the graph.

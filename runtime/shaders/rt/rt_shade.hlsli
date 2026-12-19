@@ -1168,26 +1168,23 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, ou
     return true;
 }
 
-// The local lights' share at a hit the screen shows: the walk before's D out there (`added`,
-// RtImage::Added: every light, shadowed, through the lights' filters), unless the walk before's blended layer put its
-// own light at that pixel (`blended`, its guide: a surface there; read only when `blended_bound`, the pass's bit that the
-// walk before ran that layer and its guide is bound: without it Added holds the opaque layer's lights alone). False:
-// the world light grid stands in.
-bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, Texture2D<float4> blended, bool blended_bound, float3 at,
-                      out float3 d) {
+// The local lights' share at a hit the screen shows: the walk before's lamps' light there (`added`: RtRes::LampsSeen,
+// which the apply writes for the opaque layer's pixels alone, every lamp shadowed, through the lights' filters). The
+// clear layer's lights never reach it (the clear pass lights its own surfaces), so a pixel the guide matches holds the
+// opaque surface's lamps and nothing of a blended layer over it. False: the world light grid stands in.
+bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, float3 at, out float3 d) {
     d = float3(0.0f, 0.0f, 0.0f);
     int3 p;
-    if (!rt_screen_pixel(guide, at, p) || (blended_bound && blended.Load(p).a != 0.0f)) {
+    if (!rt_screen_pixel(guide, at, p)) {
         return false;
     }
     d = added.Load(p).rgb;
     return true;
 }
-bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, Texture2D<float4> blended, bool blended_bound, RtHit h,
-                      out float3 d) {
+bool rt_screen_lights(Texture2D<float4> guide, Texture2D<float4> added, RtHit h, out float3 d) {
     d = float3(0.0f, 0.0f, 0.0f);
     int3 p;
-    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p) || (blended_bound && blended.Load(p).a != 0.0f)) {
+    if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
         return false;
     }
     d = added.Load(p).rgb;

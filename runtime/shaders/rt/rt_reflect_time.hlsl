@@ -102,16 +102,46 @@ float history_at(float2 centre, float4 guide, float away, float3 normal_before, 
     return weight;
 }
 
+// The five by five about each pixel, read from the group's tile: its 8 x 8 pixels and two around (12 x 12, each at the
+// picture's edge clamped as the taps are), each neighbour's object, normal and ray read and its normal unpacked once for
+// the group, not by each of the 25 pixels whose taps it is; a group none of whose pixels has a reflection reads none. The
+// same values summed in the same order: the direct reads' result bit for bit.
+static const int kTile = 12;
+groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
+groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
+groupshared float4 s_raw[kTile * kTile];     // g_raw there
+groupshared uint s_any;                      // a pixel of the group reflects
+
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    if (id.x >= width || id.y >= height) {
-        return;
-    }
-    const int2 pixel = int2(id.xy);
+    const bool inside = id.x < width && id.y < height;
+    const int2 pixel = int2(min(id.xy, uint2(width, height) - 1u));
     const float4 raw = g_raw.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
+    if (flat == 0u) {
+        s_any = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (inside && raw.a != 0.0f && guide.a != 0.0f && (g_more.z & 2048u) == 0u) {
+        s_any = 1u;  // any writer: the same value
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (s_any != 0u) {
+        const int2 origin = int2(group.xy) * 8 - 2;
+        for (int e = int(flat); e < kTile * kTile; e += 64) {
+            const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
+            const float4 near = g_guide.Load(int3(at, 0));
+            s_slot[e] = near.gb;
+            s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
+            s_raw[e] = g_raw.Load(int3(at, 0));
+        }
+        GroupMemoryBarrierWithGroupSync();  // s_any is the whole group's: every thread or none comes here
+    }
+    if (!inside) {
+        return;
+    }
     if (raw.a == 0.0f || guide.a == 0.0f) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_moved[id.xy] = 0.0f;
@@ -127,11 +157,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     // What this frame's rays saw around the pixel on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, length_sum = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
+    const float3 normal = rt_unpack_normal(guide.a);
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-            const float4 value = g_raw.Load(int3(at, 0));
-            if (value.a > 0.0f && rt_same_surface_now(guide, g_guide.Load(int3(at, 0)))) {
+            const int e = (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
+            const float4 value = s_raw[e];
+            const float3 near_normal = s_normal[e];
+            // rt_same_surface_now: a surface, the same object, facing the same way.
+            if (value.a > 0.0f && dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
+                dot(near_normal, normal) >= kRtSameFacing) {
                 const float lum = dot(value.rgb, kLum);
                 first += value.rgb;
                 lum_first += lum;
