@@ -2319,8 +2319,14 @@ bool RendererVk::rt_over_ready() const noexcept {
 }
 
 void RendererVk::rt_over(void* picture, unsigned width, unsigned height) {
-    if (picture == nullptr || !rt_over_ready() || !scene_pass_open_ || width == 0u || height == 0u) {
+    if (picture == nullptr || !rt_over_ready() || width == 0u || height == 0u) {
         return;
+    }
+    // Laid at the scene's end (draw_walker.cpp walk_scene_end) after a copy or a compute pass closed the scene's: opened
+    // again. Left out with the pass closed, the crystal at Honeyclimb's start was in no Vulkan picture.
+    if (!scene_pass_open_) {
+        begin_scene_pass();
+        reset_draw_bindings();
     }
     rt_draw_over(*static_cast<vk::Texture*>(picture), SceneUtility::Over, width, height);
 }
