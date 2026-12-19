@@ -215,7 +215,7 @@ void Pipelines::shutdown() noexcept {
     last_stop_ = StopTimes{};
     last_stop_.in_jobs = in_jobs_.load(std::memory_order_seq_cst);
     last_job_end_.store(0, std::memory_order_relaxed);
-    {
+    const auto raise = [this] {
         const std::lock_guard raising(raise_lock_);
         for (std::thread& thread : threads_) {
             galaxy::host::raise_waited_thread(thread);
@@ -223,7 +223,8 @@ void Pipelines::shutdown() noexcept {
             (void)SetThreadPriority(static_cast<HANDLE>(thread.native_handle()), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
         }
-    }
+    };
+    raise();
     {
         std::lock_guard guard(lock_);
         quit_ = true;
@@ -236,7 +237,7 @@ void Pipelines::shutdown() noexcept {
     made_.notify_all();
     // On Vulkan a worker still in the driver after a moment is left to it (DUO1/F-003: raised as they are, the second of two
     // losses beside a busy CPU still waited 5 to 6 s for one call). Its thread goes with the lost device (destroy_all).
-    const std::vector<std::size_t> left = crew_ != nullptr ? crew_->stop(kStopPatience) : std::vector<std::size_t>{};
+    const std::vector<std::size_t> left = crew_ != nullptr ? crew_->stop(kStopPatience, raise) : std::vector<std::size_t>{};
     for (std::size_t i = 0u, next = 0u; i < threads_.size(); ++i) {
         if (next < left.size() && left[next] == i) {
             ++next;
@@ -655,9 +656,15 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
 // At a worker's start too: one a busy CPU had not yet run when the next stop raised it lowered itself after that, and the
 // second of two device losses four frames apart waited 11 s for workers with no job (DUO1/F-003). True where raised.
 bool Pipelines::set_worker_priority(bool waited) noexcept {
+    // Asked before, so one already waited for never lowers itself: beside busy threads it would not run again to raise itself.
+    // And asked after, for who began to wait in between; a stop raises again until all have ended (PipelineCrew::stop).
+    const auto needed = [this] {
+        return stopping_.load(std::memory_order_seq_cst) || hurried_.load(std::memory_order_seq_cst) ||
+               draws_waiting_.load(std::memory_order_seq_cst) != 0u;
+    };
+    waited = waited || needed();
     galaxy::host::set_current_thread_waited_for(waited);
-    if (!waited && (stopping_.load(std::memory_order_seq_cst) || hurried_.load(std::memory_order_seq_cst) ||
-                    draws_waiting_.load(std::memory_order_seq_cst) != 0u)) {
+    if (!waited && needed()) {
         galaxy::host::set_current_thread_waited_for(true);
         waited = true;
     }

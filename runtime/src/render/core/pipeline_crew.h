@@ -64,7 +64,11 @@ public:
     }
     // No driver call begins from here on. Waits for every worker outside the driver, however long, and at most `patience`
     // for those inside. The workers left behind, by index; none when all have ended.
-    [[nodiscard]] std::vector<std::size_t> stop(std::chrono::milliseconds patience) {
+    // `raise` is called at once and again every few milliseconds while a worker is waited for, outside the crew's lock: it puts
+    // the workers above the busy threads. Once is not enough: a worker that had read "no stop yet" and lowers itself after
+    // that is taken off its processor at the same moment, and nothing but the stop can bring it back soon.
+    template <typename Raise>
+    [[nodiscard]] std::vector<std::size_t> stop(std::chrono::milliseconds patience, Raise&& raise) {
         const auto until = std::chrono::steady_clock::now() + patience;
         std::unique_lock<std::mutex> lock(lock_);
         stopping_ = true;
@@ -76,9 +80,17 @@ public:
             }
             return true;
         };
-        (void)changed_.wait_until(lock, until, [&] { return none(At::Working) && none(At::Driver); });
+        const auto wait = [&](const auto& done, const auto& out_of_patience) {
+            while (!done() && !out_of_patience()) {
+                lock.unlock();
+                raise();
+                lock.lock();
+                (void)changed_.wait_for(lock, kRaiseEvery, done);
+            }
+        };
+        wait([&] { return none(At::Working) && none(At::Driver); }, [&] { return std::chrono::steady_clock::now() >= until; });
         // One that came out of the driver meanwhile works again, to its end: it is waited for.
-        changed_.wait(lock, [&] { return none(At::Working); });
+        wait([&] { return none(At::Working); }, [] { return false; });
         std::vector<std::size_t> left;
         for (std::size_t worker = 0u; worker < at_.size(); ++worker) {
             if (at_[worker] == At::Driver) {
@@ -89,10 +101,15 @@ public:
         return left;
     }
 
+    [[nodiscard]] std::vector<std::size_t> stop(std::chrono::milliseconds patience) {
+        return stop(patience, [] {});
+    }
+
     // What the workers left behind made after all. Asked once they have ended (their threads joined).
     [[nodiscard]] const std::vector<std::uint64_t>& strays() const noexcept { return strays_; }
 
 private:
+    static constexpr std::chrono::milliseconds kRaiseEvery{10};
     enum class At : unsigned char { Working, Driver, Left, Ended };
     std::mutex lock_;
     std::condition_variable changed_;

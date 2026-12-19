@@ -118,6 +118,29 @@ bool a_worker_at_its_own_work_is_never_left() {
     return expect(none && first, "the stop waited past its patience for a worker outside the driver");
 }
 
+// F-003's second half: a worker that lowers itself after the stop raised it once. Here it needs raising three times, each
+// after it has sunk again; a stop that raised it only at its beginning would wait for ever (here: until the test's own limit).
+bool a_worker_that_sinks_again_is_raised_again() {
+    const auto crew = std::make_shared<PipelineCrew>(1u);
+    std::atomic<bool> up{false}, gave_up{false};
+    std::thread worker([&, crew] {
+        const auto began = Clock::now();
+        for (int sinks = 0; sinks < 3; ++sinks) {
+            up.store(false);
+            while (!up.load() && !gave_up.load()) {
+                std::this_thread::sleep_for(1ms);
+                gave_up.store(gave_up.load() || since(began) > 2000ms);
+            }
+        }
+        crew->ended(0u);
+    });
+    const auto began = Clock::now();
+    const bool none = crew->stop(1ms, [&] { up.store(true); }).empty();
+    const auto took = since(began);
+    worker.join();
+    return expect(none && !gave_up.load() && took < 1000ms, "the stop raised a worker as often as it sank");
+}
+
 // Back from one call at the moment of the stop, a worker begins no other.
 bool no_call_begins_after_a_stop() {
     const auto crew = std::make_shared<PipelineCrew>(1u);
@@ -185,6 +208,7 @@ bool every_worker_is_accounted_for() {
 
 int main() {
     const bool ok = a_held_worker_is_left() & a_quick_call_is_waited_for() & a_worker_at_its_own_work_is_never_left() &
+                    a_worker_that_sinks_again_is_raised_again() &
                     no_call_begins_after_a_stop() & every_worker_is_accounted_for();
     std::puts(ok ? "pipeline crew tests passed" : "pipeline crew tests FAILED");
     return ok ? 0 : 1;
