@@ -303,7 +303,7 @@ void OldInstalls(const World& w) {
 }
 
 // The room asked for: one more packed game only where one is packed, and the programs always.
-void Room(World& w) {
+void Room(const World& w) {
     at = "the room an install asks for";
     const long long programs = InstallEngine::RequiredFreeBytes(false) - (256LL << 20);
     expect(programs > 0 && programs < (64LL << 20), "this package's programs and 256 MiB");
