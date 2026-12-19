@@ -132,6 +132,12 @@ void TextureBackend::write_view(std::uint32_t index, mtl::Texture* texture, unsi
     views_[index] = texture->view();
     if (texture->heap != nullptr) {
         loose_.erase(index);
+        if (open_pass_ != nullptr && draws_read_array_) {
+            // The open pass named the heaps there were when it began; this one may be a load worker's, made since. Named here,
+            // by the thread that records the pass, before any draw of it can read the slot (an encoder takes one thread's
+            // calls; named again where the pass had it already, which Metal allows).
+            [(__bridge id<MTLRenderCommandEncoder>)open_pass_ useHeap:(__bridge id<MTLHeap>)texture->heap stages:MTLRenderStageFragment];
+        }
     } else {
         loose_[index] = views_[index];
         if (open_pass_ != nullptr && draws_read_array_) {
@@ -359,10 +365,7 @@ mtl::Object TextureBackend::allocate(void* descriptor, mtl::Object& heap_out) {
     heap.single = single;
     heaps_.push_back(heap);
     heap_list_.push_back(heap.heap);
-    if (open_pass_ != nullptr && draws_read_array_) {
-        // The pass that is open named the heaps there were when it began.
-        [(__bridge id<MTLRenderCommandEncoder>)open_pass_ useHeap:fresh stages:MTLRenderStageFragment];
-    }
+    // Not named to the open pass here: this may be a load worker's thread (write_view names it).
     ++placed_;
     heap_out = heap.heap;
     return (__bridge_retained void*)made;
