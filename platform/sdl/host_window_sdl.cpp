@@ -116,11 +116,12 @@ void ios_touch_arranging_done() noexcept;
 
 namespace galaxy::sdl {
 
-// The device that gave input last (button_icons' Auto): none (touch controls), the keyboard and mouse, or a
-// controller: kLastPad plus its scheme.
+// The device that gave input last (button_icons' Auto): none yet (or the controller that did has gone), the keyboard
+// and mouse, the touch controls, or a controller: kLastPad plus its scheme.
 constexpr std::uint32_t kLastNone = 0u;
 constexpr std::uint32_t kLastKeyboard = 1u;
-constexpr std::uint32_t kLastPad = 2u;
+constexpr std::uint32_t kLastTouch = 2u;
+constexpr std::uint32_t kLastPad = 3u;
 std::atomic<std::uint32_t> g_last_input{kLastNone};
 // The icon model (input::ButtonIconModel) of the pad that gave input last.
 std::atomic<std::uint8_t> g_last_pad_icons{0};
@@ -1360,7 +1361,7 @@ void ios_reveal_controls() {
 void ios_touch_controls(std::uint32_t held, float stick_x, float stick_y) {
     std::lock_guard<std::mutex> lock(g_input_mutex);
     if ((held & ~g_input.touch_buttons) != 0u) {
-        g_last_input.store(kLastNone, std::memory_order_relaxed);
+        g_last_input.store(kLastTouch, std::memory_order_relaxed);
     }
     g_touch_pressed |= held & ~g_input.touch_buttons;
     g_input.touch_buttons = held;
@@ -1374,7 +1375,7 @@ void ios_touch_pointer(int action, std::uint64_t id, float x, float y) {
     }
     std::lock_guard<std::mutex> lock(g_input_mutex);
     if (action == 0) {
-        g_last_input.store(kLastNone, std::memory_order_relaxed);
+        g_last_input.store(kLastTouch, std::memory_order_relaxed);
     }
     finger_event(id, x, y, action == 0, action >= 2, action == 3);
 }
@@ -2037,7 +2038,7 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_FINGER_UP:
         case SDL_EVENT_FINGER_CANCELED:
             // Platforms whose touches reach SDL (Android's go to the activity's controls, nativePointer).
-            g_last_input.store(kLastNone, std::memory_order_relaxed);
+            g_last_input.store(kLastTouch, std::memory_order_relaxed);
             g_input.mouse_pointer = false;
             finger_event(event.tfinger.fingerID, event.tfinger.x * static_cast<float>(g_input.window_width),
                          event.tfinger.y * static_cast<float>(g_input.window_height),
@@ -2455,7 +2456,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeTouc
     std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
     const auto held = static_cast<std::uint32_t>(buttons);
     if ((held & ~galaxy::sdl::g_input.touch_buttons) != 0u) {
-        galaxy::sdl::g_last_input.store(galaxy::sdl::kLastNone, std::memory_order_relaxed);
+        galaxy::sdl::g_last_input.store(galaxy::sdl::kLastTouch, std::memory_order_relaxed);
     }
     galaxy::sdl::g_touch_pressed |= held & ~galaxy::sdl::g_input.touch_buttons;
     galaxy::sdl::g_input.touch_buttons = held;
@@ -2469,7 +2470,7 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePoin
     JNIEnv*, jclass, jint action, jint id, jfloat x, jfloat y) {
     std::lock_guard<std::mutex> lock(galaxy::sdl::g_input_mutex);
     if (action == 0) {
-        galaxy::sdl::g_last_input.store(galaxy::sdl::kLastNone, std::memory_order_relaxed);
+        galaxy::sdl::g_last_input.store(galaxy::sdl::kLastTouch, std::memory_order_relaxed);
     }
     galaxy::sdl::finger_event(static_cast<std::uint64_t>(id), x, y, action == 0, action >= 2, action == 3);
 }
@@ -3655,9 +3656,10 @@ JoyConStatus joycon_status() noexcept {
 
 void set_joycon_pairing(bool) noexcept {}
 
-// The game's button icons (the Windows host's rules, native_host.cpp): the ButtonIcons setting; Auto's the keyboard's
-// after a key or mouse button (always in the keyboard and mouse input mode, never in the controller one), a
-// controller's family after its input while it stays attached, else the Wii's (touch controls).
+// The game's button icons (the Windows host's rules, host_input.cpp): the ButtonIcons setting; Auto's the keyboard's
+// after a key or mouse button, and from the start where a keyboard is at hand and nothing has given input yet (a
+// desktop, a phone or tablet with one attached), always in the keyboard and mouse input mode, never in the controller
+// one; a controller's family after its input while it stays attached; else the Wii's (touch controls).
 input::ButtonIconSpec button_icons(bool menu) noexcept {
     using input::ButtonIconStyle;
     using input::ControlScheme;
@@ -3666,8 +3668,15 @@ input::ButtonIconSpec button_icons(bool menu) noexcept {
         last >= galaxy::sdl::kLastPad ? std::optional<ControlScheme>(static_cast<ControlScheme>(last - galaxy::sdl::kLastPad))
                                       : std::nullopt;
     const RuntimeInputMode mode = get_runtime_settings().input_mode;
+#if defined(__ANDROID__)
+    const bool keyboard_at_hand = g_external_keyboard.load(std::memory_order_relaxed);
+#else
+    const bool keyboard_at_hand = SDL_HasKeyboard();
+#endif
+    const bool keyboard_last =
+        last == galaxy::sdl::kLastKeyboard || (last == galaxy::sdl::kLastNone && keyboard_at_hand);
     const bool keyboard = mode == RuntimeInputMode::KeyboardMouse ||
-                          (mode != RuntimeInputMode::Controller && last == galaxy::sdl::kLastKeyboard);
+                          (mode != RuntimeInputMode::Controller && keyboard_last);
     ButtonIconStyle style = ButtonIconStyle::Game;
     if (keyboard) {
         style = ButtonIconStyle::Keyboard;
