@@ -1987,6 +1987,10 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
     VkResult result = VK_ERROR_DEVICE_LOST;
     if (simulated_loss_.exchange(false, std::memory_order_acq_rel)) {
         loss_was_simulated_ = true;  // a host extension's lose_gpu_device: the commands are not submitted
+        // The device is alive all the same: what was submitted before ends here, as a lost device's has. Left running, the
+        // recovery freed the tracer's objects under it (rt_stop, before any drain): a submission still waiting for the async
+        // compute's semaphore then waited for ever, and vkDeviceWaitIdle with it (RTX 4070, Linux; DUO1/F-027).
+        (void)vkDeviceWaitIdle(device_);
     } else {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Submit);
         result = vkQueueSubmit(queue_, 1, &submit, fence);

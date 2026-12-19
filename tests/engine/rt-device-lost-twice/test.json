@@ -3,7 +3,8 @@
   "name": "rt-device-lost-twice",
   "about": "Ray Traced, the graphics device lost twice in play 300 frames apart: what was made for the old device goes with it and the tracer starts again on each new one. Three starts in all.",
   "renderers": [
-    "d3d12"
+    "d3d12",
+    "vulkan"
   ],
   "save": {
     "spin": true
