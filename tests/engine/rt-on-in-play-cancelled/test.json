@@ -1,0 +1,87 @@
+{
+  "harness": 1,
+  "name": "rt-on-in-play-cancelled",
+  "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache, then the Original look before the tracer has started: the raster is shown throughout, nothing is compiled in play and the waiting start is cancelled. A card that cannot trace says so.",
+  "renderers": [
+    "d3d12"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 800,
+      "settings": "graphics"
+    },
+    {
+      "at": 830,
+      "row": "LOOK"
+    },
+    {
+      "at": 860,
+      "key": "right"
+    },
+    {
+      "at": 875,
+      "key": "right"
+    },
+    {
+      "at": 890,
+      "key": "enter"
+    },
+    {
+      "at": 1000,
+      "key": "left"
+    },
+    {
+      "at": 1015,
+      "key": "left"
+    },
+    {
+      "at": 1030,
+      "key": "enter"
+    },
+    {
+      "at": 1150,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[settings\\] LOOK: ",
+      "times": 4
+    },
+    {
+      "log": "ray tracing asked for; the raster is shown until|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "\\[rt\\] ray tracing is off \\(its start had not finished: cancelled\\)|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "no_log": "compiled, not loaded from a cache"
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "a Present in play waited [0-9]{5,} us"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ]
+}

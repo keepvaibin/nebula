@@ -1,0 +1,54 @@
+{
+  "harness": 1,
+  "name": "rt-toggled-in-play",
+  "about": "Ray Traced at the game's own speed, turned off and on every 90 frames in play (--diagnostics rt-toggle): the first start, out of play, fills the cache; each later one loads from it and starts with nothing compiled, and each stop returns to the raster. A card that cannot trace says so.",
+  "renderers": [
+    "d3d12"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 400,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=ray_traced",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 1450,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "\\[rt\\] passes: [0-9]+ made ahead taken, 0 to make \\(in play: from the cache alone\\)|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "\\[rt\\] ray tracing is off|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "a Present in play waited [0-9]{5,} us"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ],
+  "diagnostics": [
+    "rt-toggle"
+  ]
+}
