@@ -177,18 +177,6 @@ native_test(native_sound_audience_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/sound
     "${game_src}/Sound/SoundAudience3D.cpp" "${CMAKE_CURRENT_LIST_DIR}/arena_test_host.c"
     "${CMAKE_CURRENT_LIST_DIR}/arena_test_tables.cpp" "${game_src}/System/NebulaArena.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/math/src/nebula_math.c")
-# Every test built with the game's arenas (NebulaArena.cpp, which defines operator new/delete as in the module) under
-# the sanitizers: on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the address sanitizer's
-# are weak and give way by themselves, the thread sanitizer's are not (its C++ runtime, tsan_new_delete.cpp), so the
-# program is linked without that runtime and the arena's operators are the program's, as in the module (P-012).
-foreach(arena_test native_arena_tests native_material_sources_tests native_sensor_hit_tests native_binder_tests
-        native_binder_plain_tests native_gravity_bound_tests native_collision_index_tests native_sound_audience_tests)
-    if(NEBULA_SANITIZE AND WIN32)
-        target_link_options(${arena_test} PRIVATE LINKER:/force:multiple)
-    elseif(NEBULA_SANITIZE MATCHES "thread")
-        target_link_options(${arena_test} PRIVATE -fno-sanitize-link-c++-runtime)
-    endif()
-endforeach()
 # The frame-list writer, against the list the renderer reads.
 native_test(native_frame_list_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/frame_list_tests.cpp" "${game_src}/Render/FrameList.cpp")
 # G3.6 part 2c: the category runs recorded by their own writers and joined hold what one writer's list does; deferred
@@ -350,4 +338,31 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT NEBULA_SANITIZE)
     add_test(NAME native_win7_imports_check
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_win7_imports.py"
                 ${native_win7_modules})
+endif()
+# Every test built with the game's arenas (NebulaArena.cpp, which defines operator new/delete as in the module) under
+# the sanitizers, found by its own sources (a list kept by hand here missed native_quat_blend_tests, whose thread
+# sanitizer build then did not link): on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the
+# address sanitizer's are weak and give way by themselves, the thread sanitizer's are not (its C++ runtime,
+# tsan_new_delete.cpp), so the program is linked without that runtime and the arena's operators are the program's, as in
+# the module (P-012). The last lines of this file: a test added below them would not be found.
+if(NEBULA_SANITIZE)
+    get_property(every_test DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    set(arena_tests "")
+    foreach(one_test IN LISTS every_test)
+        get_target_property(one_source_list ${one_test} SOURCES)
+        if(NOT one_source_list MATCHES "/System/NebulaArena\\.cpp")
+            continue()
+        endif()
+        list(APPEND arena_tests ${one_test})
+        if(WIN32)
+            target_link_options(${one_test} PRIVATE LINKER:/force:multiple)
+        elseif(NEBULA_SANITIZE MATCHES "thread")
+            target_link_options(${one_test} PRIVATE -fno-sanitize-link-c++-runtime)
+        endif()
+    endforeach()
+    if(NOT arena_tests)
+        message(FATAL_ERROR "native/tests: no test was found built with the game's arenas (System/NebulaArena.cpp)")
+    endif()
+    list(LENGTH arena_tests arena_test_count)
+    message(STATUS "native/tests: ${arena_test_count} tests built with the game's arenas: ${arena_tests}")
 endif()

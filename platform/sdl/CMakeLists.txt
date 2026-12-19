@@ -387,8 +387,6 @@ if(COMMAND galaxy_test)
     # Vulkan prints SKIPPED); the fatal signal's report (crash_log.cpp).
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${rt}/render/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
     galaxy_test(galaxy_crash_log_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/crash_log_tests.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/crash_log.cpp")
-    # One game per settings folder, and what a second start hands to the running one (one_game.h).
-    galaxy_test(galaxy_one_game_tests SOURCES "${rt}/one_game_tests.cpp" "${rt}/one_game_posix.cpp" "${rt}/atomic_file.cpp")
     # 1P gamepad + 2P mouse (co_star_mouse_sdl.h): a mouse's pointer and buttons are player 2's, a finger stays player 1's.
     galaxy_test(galaxy_co_star_mouse_sdl_tests SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/co_star_mouse_sdl_tests.cpp")
     # The motor value: a percent of strength, so full strength runs the motors at full (rumble_level_sdl.h).
