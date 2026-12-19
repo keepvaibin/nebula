@@ -709,6 +709,39 @@ std::uint32_t Backend::make_every_pass() {
     return missing;
 }
 
+// --diagnostics rt-cold-pipelines: the pass's code with a string of this run's own in its debug part (OpString), which no
+// instruction reads. A driver's cache holds a pipeline by its code, so every pass compiles, and the player's cached
+// pipelines stay where they are (Direct3D 12's way: a sampler no shader reads, rt_backend_d3d12.cpp). Where the driver
+// reads a switch for its cache, vk_context.cpp sets that too; NVIDIA's on Windows reads none. Empty: not a module.
+static std::vector<std::uint32_t> cold_code(const RtShaderBytes& code) {
+    constexpr std::size_t kHeader = 5u;
+    constexpr std::uint32_t kOpString = 7u, kOpExtension = 10u, kOpExtInstImport = 11u, kOpMemoryModel = 14u, kOpEntryPoint = 15u,
+                            kOpExecutionMode = 16u, kOpCapability = 17u, kOpExecutionModeId = 331u;
+    // One number for the whole process, as Direct3D 12's: a start's passes and a later start's are the same pipelines.
+    static const std::uint64_t run = static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+    std::vector<std::uint32_t> words(code.size / 4u);
+    if (words.size() <= kHeader) {
+        return {};
+    }
+    std::memcpy(words.data(), code.data, words.size() * 4u);
+    // The debug part begins after the capabilities, extensions, imports, memory model, entry points and modes.
+    std::size_t at = kHeader;
+    while (at < words.size()) {
+        const std::uint32_t op = words[at] & 0xFFFFu, count = words[at] >> 16u;
+        if (count == 0u || (op != kOpExtension && op != kOpExtInstImport && op != kOpMemoryModel && op != kOpEntryPoint &&
+                            op != kOpExecutionMode && op != kOpCapability && op != kOpExecutionModeId)) {
+            break;
+        }
+        at += count;
+    }
+    char text[20]{};  // sixteen digits and the string's end, in whole words
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(run));
+    std::uint32_t line[7] = {7u << 16u | kOpString, words[3]++};  // the module's id bound: one more id
+    std::memcpy(&line[2], text, sizeof(text));
+    words.insert(words.begin() + static_cast<std::ptrdiff_t>(std::min(at, words.size())), std::begin(line), std::end(line));
+    return words;
+}
+
 bool PassSet::make_pipeline(unsigned index) {
     if (refused[index] || layout == VK_NULL_HANDLE) {
         return false;  // no layout yet is no refusal: the passes are made with it (make_pipelines)
@@ -718,6 +751,12 @@ bool PassSet::make_pipeline(unsigned index) {
     VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     module_info.codeSize = code.size;
     module_info.pCode = static_cast<const std::uint32_t*>(code.data);
+    const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);
+    const std::vector<std::uint32_t> own = cold ? cold_code(code) : std::vector<std::uint32_t>{};
+    if (!own.empty()) {
+        module_info.codeSize = own.size() * 4u;
+        module_info.pCode = own.data();
+    }
     bool made = code.size != 0u && create_module(device, &module_info, nullptr, &module) == VK_SUCCESS;
     if (made) {
         VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -727,7 +766,6 @@ bool PassSet::make_pipeline(unsigned index) {
         info.stage.pName = "main";
         info.layout = layout;
         const auto began = std::chrono::steady_clock::now();
-        const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);  // and the driver's: vk_context.cpp
         made = create_pipelines(device, cold ? VK_NULL_HANDLE : cache, 1u, &info, nullptr, &pipelines[index]) == VK_SUCCESS;
         destroy_module(device, module, nullptr);
         if (made) {
