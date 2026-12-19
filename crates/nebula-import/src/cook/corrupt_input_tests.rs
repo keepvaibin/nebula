@@ -27,6 +27,7 @@ fn readers() -> Vec<(&'static str, Reader)> {
         ("archive::members", |b| drop(archive::members(b))),
         ("model_ir::read_file(bmd)", |b| drop(model_ir::read_file(b, model_ir::Source::Bmd, &mut Stats::default()))),
         ("model_ir::read_file(bdl)", |b| drop(model_ir::read_file(b, model_ir::Source::Bdl, &mut Stats::default()))),
+        ("model_ir::read_shapes_only(bdl)", |b| drop(model_ir::read_shapes_only(b, model_ir::Source::Bdl))),
         ("model_ir::read_file(table)", |b| drop(model_ir::read_file(b, model_ir::Source::Table, &mut Stats::default()))),
         ("particles::read_jpc", |b| drop(particles::read_jpc(b, &mut Stats::default()))),
         ("particles::read_nptc", |b| drop(particles::read_nptc(b))),

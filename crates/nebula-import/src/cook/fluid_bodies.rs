@@ -931,7 +931,7 @@ impl FluidSource for DiscSource<'_> {
                         "bdl" | "bmd" => {
                             data.model_files.insert(stem.to_string());
                             if registry.lists_model(stem) {
-                                let ir = model_ir::read_file(&m.bytes, model_ir::Source::of(&m.bytes), &mut super::Stats::default())
+                                let ir = model_ir::read_shapes_only(&m.bytes, model_ir::Source::of(&m.bytes))
                                     .with_context(|| format!("{name}: {}", m.path))?;
                                 data.meshes.insert(stem.to_string(), meshes_of(&ir).with_context(|| format!("{name}: {}", m.path))?);
                             }

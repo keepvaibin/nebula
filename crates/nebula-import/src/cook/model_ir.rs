@@ -1537,9 +1537,20 @@ pub fn plain_texture(name: String, width: u32, height: u32, record: usize) -> Te
 
 /// The J3D input: a BDL, a BMD or a BMT file's bytes as the disc holds them.
 pub fn read_file(bytes: &[u8], source: Source, stats: &mut Stats) -> Result<ModelIr> {
+    read_parts(bytes, source, Some(stats))
+}
+
+/// The same without its textures, and so without what is told from their texels (ramps, highlights, fades): for a cook that takes
+/// only the shapes and the materials' names. Encoding the textures is nearly all of a model's time.
+pub fn read_shapes_only(bytes: &[u8], source: Source) -> Result<ModelIr> {
+    read_parts(bytes, source, None)
+}
+
+fn read_parts(bytes: &[u8], source: Source, textures: Option<&mut Stats>) -> Result<ModelIr> {
+    let textured = textures.is_some();
     let parts = blocks(bytes)?;
     let mut ir = ModelIr { materials_only: source == Source::Table, ..Default::default() };
-    if let Some(b) = parts.get(b"TEX1") {
+    if let (Some(b), Some(stats)) = (parts.get(b"TEX1"), textures) {
         read_textures(b, &mut ir, stats)?;
     }
     if let Some(b) = parts.get(b"MAT3") {
@@ -1550,9 +1561,11 @@ pub fn read_file(bytes: &[u8], source: Source, stats: &mut Stats) -> Result<Mode
         }
     }
     // A normal-indexed map that holds a colour ramp, not a reflection, by its content.
-    super::material_marks::mark_ramps(&mut ir);
-    // And one that is a painted highlight sprite.
-    super::material_marks::mark_highlights(&mut ir);
+    if textured {
+        super::material_marks::mark_ramps(&mut ir);
+        // And one that is a painted highlight sprite.
+        super::material_marks::mark_highlights(&mut ir);
+    }
     if source == Source::Table {
         // A table's fades too (no vertices: their alpha counts 1); a model's are marked at the end, after VTX1.
         super::material_marks::mark_fades(&mut ir);
@@ -1618,7 +1631,9 @@ pub fn read_file(bytes: &[u8], source: Source, stats: &mut Stats) -> Result<Mode
         }
     }
     // A material blended only for a fade (its alpha high over its texels and vertices).
-    super::material_marks::mark_fades(&mut ir);
+    if textured {
+        super::material_marks::mark_fades(&mut ir);
+    }
     Ok(ir)
 }
 
