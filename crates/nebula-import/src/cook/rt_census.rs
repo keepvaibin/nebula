@@ -664,9 +664,7 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
 /// The bare metals the m8 to m10 rows held as a satin or worn coat to match RT-off, restored (AAA 12-10): class metal,
 /// metal 1 (Tier A), each at the spec's roughness, never again a gloss (the invariant NAMED_METAL_WORDS too).
-pub const BARE_METALS: [(&str, &str); 36] = [
-    ("starduststartplanet", "whitenut_v"),
-    ("assemblyblockplanet", "whitenut_v"),
+pub const BARE_METALS: [(&str, &str); 32] = [
     ("floaterlandplanet", "redtekkotu_v"),
     ("floaterlandplanet", "whiteneji_v"),
     ("floaterlandplanet", "KillerGunnerMat_v"),
@@ -699,14 +697,12 @@ pub const BARE_METALS: [(&str, &str); 36] = [
     ("kameckshiplv1", "k_tetu_S_v*"),
     ("koopajrshipcannon*", "CannonShell_v"),
     ("reversegravitytowerinside", "RefIron_v"),
-    ("beamgoroundplanet", "whitemetal_v*"),
-    ("seabottomtriplepropeller*", "whitemetal_v*"),
 ];
 /// Painted metal under a crisp clearcoat (AAA 12-10): gloss, metal 0, roughness in CLEARCOAT_ROUGHNESS, its paint's
 /// colour: the warp pipes, the Koopa shells, the Starshroom's hull, Flip-Swap's spiked blocks, Bowser's painted panels.
 pub const CLEARCOAT: Recipe = Recipe { class: "gloss", roughness: None, ior: None, tint_keep: None, body: None };
 pub const CLEARCOAT_ROUGHNESS: (f32, f32) = (0.12, 0.22);
-pub const CLEARCOAT_MEMBERS: [(&str, &str); 12] = [
+pub const CLEARCOAT_MEMBERS: [(&str, &str); 16] = [
     ("astrodomeentrance*", "whitemetal_v"),  // the Observatory domes' white shells: white enamel (the owner 12-18)
     ("earthenpipe", "EarthenPipeMat_v"),
     ("waterroadcaveplanet", "dokan1_v"),
@@ -719,6 +715,11 @@ pub const CLEARCOAT_MEMBERS: [(&str, &str); 12] = [
     ("sidespikemovestepa", "lambert3_v"),
     ("koopavs1partsrotatemovestep?", "iron_v"),
     ("teardropplanet", "lambert7_v"),
+    // Painted, by their maps (the owner 12-18): yellow, riveted cream and white paint, no bare metal.
+    ("beamgoroundplanet", "whitemetal_v*"),
+    ("seabottomtriplepropeller*", "whitemetal_v*"),
+    ("starduststartplanet", "whitenut_v"),
+    ("assemblyblockplanet", "whitenut_v"),
 ];
 /// Painted metal, never bare (the owner's m16 order 12-11 and m17 brief, a law of physics, no list): real bare iron,
 /// steel and chrome are a low-chroma grey or silver; only gold, brass and copper are warm (hue within WARM_METAL_HUE,
@@ -778,8 +779,10 @@ pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool
         || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
-pub const PAINTED_OVER_METAL: [(&str, &str, &str); 10] = [
+pub const PAINTED_OVER_METAL: [(&str, &str, &str); 12] = [
     ("astrodomeentrance*", "whitemetal_v", "the Observatory domes' shells: glossy white enamel over metal, a clearcoat (the owner 12-18: as bare mirror metal they were blotchy chrome, dark space and the seams in them)"),
+    ("beamgoroundplanet", "whitemetal_v*", "yellow paint over brushed metal (its map yellowMetalBase): a clearcoat"),
+    ("seabottomtriplepropeller*", "whitemetal_v*", "riveted cream paint over metal (its map): a clearcoat"),
     ("hatchwaterplanet*", "orangemetal_v*", "orange paint over metal: a clearcoat, as Buoy Base's hatch planet's near twin"),
     ("hatchwaterplanet*", "redmetal*", "red paint over metal: a clearcoat"),
     ("minioceanfloaterlandgalaxy", "*metal*", "the Observatory's Buoy Base miniature's orange and red paint: a clearcoat"),
@@ -791,7 +794,9 @@ pub const PAINTED_OVER_METAL: [(&str, &str, &str); 10] = [
     ("koopaplatecoin", "MetalMat_v*", "a gold collectible: gloss of metal 0.95 (GOLD_COLLECTIBLES)"),
 ];
 /// Tier B's satin: walls, concrete, marble, a lens, an apple, machine bodies, painted (never bare) metal.
-pub const TIER_B_MEMBERS: [(&str, &str); 27] = [
+pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
+    // Yellow plastic, as its red, green and blue sisters the painted-metal law finds.
+    ("mechakoopapartscaterpillar", "lambert40_v"),
     // Megaleg's maroon plating and pipes (m17 audit): painted metal, a satin coat, never the fallback matte.
     ("tripodboss*", "FixMainBody*"),
     ("tripodboss*", "FixPipeA*"),
