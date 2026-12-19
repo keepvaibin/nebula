@@ -95,6 +95,13 @@ void the_record_is_the_importers(const std::map<std::string, SurfaceRecord>& gol
     art.vertex_on_base = true;
     expect(near(pbr_art(closure_art(art), half, {0.5f, 1.0f, 0.0f}), {0.375f, 0.5f, 0.0f}, 1e-6f), "on the base alone, and never under black");
     expect(near(closure_surface(art).albedo, pbr_srgb_decode(float3(0.5f, 1.0f, 0.0f)), 1e-6f), "a surface before its maps: both white, past white whole");
+    // The strength of its map, in the normal map's word: the importer's words (materials_table.rs holds the same one), whole
+    // where nothing is said, and kept when the maps get their slots.
+    art.detail = 5.0f / 31.0f;
+    const SurfaceRecord faint = pack_surface(art);
+    expect(faint.words[13] == 0xD00FFFFFu && pack_surface(s).words[13] == kNoTexture, "a faint map's word");
+    expect(near(unpack_surface(with_maps(faint, {1u, 2u, 3u, 4u, 5u})).detail, 5.0f / 31.0f, 1e-6f) && unpack_surface(faint).texture[2] == kNoTexture,
+           "its strength stays beside its slot");
     expect(near(s.anisotropy, -0.5f, 0.004f) && near(s.brush, 0.25f, 0.002f) && near(s.coat, 0.8f, 0.002f) && near(s.coat_roughness, 0.2f, 0.002f) &&
                near(s.coat_ior, 1.333f, 0.002f),
            "every field: the coat's");

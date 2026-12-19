@@ -19,7 +19,8 @@
 //   10    emission, cd/m2 (the same form)
 //   11-14 textures: albedo, mask, normal, emission: 0-19 the heap's slot (0xFFFFF none), 20-22 the mesh's coordinate,
 //         23-24 and 25-26 the wraps (0 held, 1 repeated, 2 mirrored); of the albedo's 27: the gain is times the
-//         vertex colour too, 28-29: gain and base are over 1, 2, 4 or 8, 30: the base is times the vertex colour
+//         vertex colour too, 28-29: gain and base are over 1, 2, 4 or 8, 30: the base is times the vertex colour; of the
+//         normal's 27-31: what the albedo's map lacks of its whole strength, of 31 (a faint pattern over a painted mesh)
 //   15    0-15 height map's slot (0xFFFF none), 16-23 its scale (64 (v / 255)^2 units), 24-29 the level
 //         that lies on the mesh, 30-31 its mode (auto, geometry, parallax)
 //
@@ -55,6 +56,7 @@ struct SurfaceNumbers {
     float3 base;                    // (none for a metal of its own reflectance)
     bool vertex_on_map = false;     // either times the mesh's vertex colour
     bool vertex_on_base = false;
+    float detail = 1.0f;            // how much of the map's own light and dark shows: white to the map as it is
     float roughness = 0.8f;
     float metalness = 0.0f;
     float ior = 1.5f;
@@ -171,6 +173,7 @@ inline SurfaceRecord pack_surface(const SurfaceNumbers& s) {
     r.words[10] = shared_exponent(s.emission);
     std::copy(s.texture, s.texture + 4, r.words + 11);
     r.words[11] = (r.words[11] & kSlotBits) | (s.vertex_on_map ? kVertexOnMap : 0u) | step << 28 | (s.vertex_on_base ? kVertexOnBase : 0u);
+    r.words[13] = (r.words[13] & kSlotBits) | unorm(1.0f - s.detail, 5) << 27;
     r.words[15] = (s.height_slot & 0xFFFFu) | unorm(std::sqrt(std::max(s.height_scale, 0.0f) / 64.0f), 8) << 16 |
                   unorm(s.height_mid, 6) << 24 | static_cast<std::uint32_t>(s.height_mode) << 30;
     return r;
@@ -197,6 +200,7 @@ inline SurfaceNumbers unpack_surface(const SurfaceRecord& r) {
     s.base = own_metal ? float3() : from_signed10(w[1]) * over;
     s.vertex_on_map = (w[11] & kVertexOnMap) != 0;
     s.vertex_on_base = (w[11] & kVertexOnBase) != 0;
+    s.detail = 1.0f - from_unorm(w[13] >> 27, 5);
     s.transport = static_cast<Transport>(w[0] >> 30);
     s.f0 = own_metal ? from_colour10(w[1]) : float3();
     s.f0_from_art = bit(1, 30);
@@ -226,6 +230,7 @@ inline SurfaceNumbers unpack_surface(const SurfaceRecord& r) {
     s.emission = from_shared_exponent(w[10]);
     std::copy(w + 11, w + 15, s.texture);
     s.texture[0] &= kSlotBits;
+    s.texture[2] &= kSlotBits;
     s.height_slot = w[15] & 0xFFFFu;
     const float scale = from_unorm(w[15] >> 16, 8);
     s.height_scale = scale * scale * 64.0f;

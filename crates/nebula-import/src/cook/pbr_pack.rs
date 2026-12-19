@@ -513,6 +513,8 @@ pub struct Fit {
 const FIT_POINTS: usize = 1024;
 /// How much more of the art a map, the vertex colour or a base has to bring in to be worth its place in a record.
 const FIT_WORTH: f64 = 0.005;
+/// Two fits this near each other are alike: the one that shows more of its map is taken.
+const FIT_ALIKE: f64 = 0.001;
 
 /// What a record holds of a material's colour.
 struct Colour {
@@ -545,11 +547,32 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
     [gain, alone(bb, by - gain * ab)]
 }
 
+/// Whether a map of an art is a picture on the surface: its texels differ (Picture::varies), and the mesh says where they lie. One
+/// read by the normal or the look is a reflection: a record reads its map by the mesh's own coordinates alone.
+fn pictures(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
+    m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source)) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
+}
+
+/// Water shows what lies under and over it by its own optics; its art is the console's foam and shine, read where it has a
+/// picture of its own colour and by nothing else (a fall's sheet takes its white water from the map's alpha).
+fn shows_pictures(family: Family) -> bool {
+    family != Family::Water
+}
+
+/// Whether a record has lost the picture its art draws: a lake of mud or lava in one flat colour. The cook stops on one
+/// (made_of). `coloured`: a row gives its colour in the art's place.
+fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Family, map: Option<[u64; 2]>, coloured: bool) -> bool {
+    let mut maps = BTreeSet::new();
+    split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut maps));
+    map.is_none() && !coloured && shows_pictures(family) && maps.iter().any(|f| pictures(laid, m, f.map, f.coord))
+}
+
 /// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
 /// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
-/// and `Fit::off` says how much that is. `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
+/// and `Fit::off` says how much that is. With `pictured` a map that is a picture (`pictures`) is always kept, as faintly as the
+/// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
 /// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
-fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool) -> Colour {
+fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool) -> Colour {
     let (points, _) = art.points(material, FIT_POINTS);
     let first = |c: [f64; 4]| [c[0], c[1], c[2]];
     let mut maps = BTreeSet::new();
@@ -583,27 +606,37 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
         .collect();
     let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
     let mean = [0, 1, 2].map(|k: usize| target.iter().map(|t| t[k]).sum::<f64>() / (target.len() as f64).max(1.0));
-    let mut best: Option<(f64, Colour)> = None;
-    for map in std::iter::once(None).chain(maps.into_iter().map(Some)) {
-        let picture = map.and_then(|(map, _)| art.laid.picture(art.m, map));
-        let texels: Vec<V3> = points
-            .iter()
-            .map(|(shape, at)| match (map, picture) {
-                (Some((_, coord)), Some((p, wrap))) => first(p.at(art.coordinate(*shape, coord, at), wrap)),
-                _ => [1.0; 3],
-            })
-            .collect();
-        let forms = [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)];
+    let texels_of = |(map, coord): (u8, u8)| -> Vec<V3> {
+        let picture = art.laid.picture(art.m, map);
+        let read = |(shape, at): &(usize, super::debake_map::At)| picture.map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)));
+        points.iter().map(read).collect()
+    };
+    let slot_of = |(map, coord): (u8, u8)| {
+        let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
+        texture_slot(u32::from(map), source.saturating_sub(4).min(7), art.laid.picture(art.m, map).map_or([1, 1], |p| p.1))
+    };
+    let off_of = |texels: &[V3], own: ArtColour| -> f64 {
+        let each = target.iter().enumerate().map(|(n, t)| {
+            let c = if lit { own.at(texels[n], vertex[n]) } else { own.light_at(texels[n], vertex[n]) };
+            luma([0, 1, 2].map(|k: usize| (t[k] - c[k]).abs()))
+        });
+        each.sum::<f64>() / whole
+    };
+    // Every form of a record's art over the texels of one map at one strength, and what each leaves out.
+    let forms = [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)];
+    let each_form = |map: Option<&[V3]>, detail: f32, told: &mut dyn FnMut(f64, ArtColour, bool)| {
         for (shown, (on_map, on_base, base)) in [&shown, &opened].into_iter().take(1 + usize::from(past)).flat_map(|s| forms.map(|f| (s, f))) {
             // Without a map the gain is a colour, and a base says nothing new but beside the vertex colour.
             if base && (!based || map.is_none() && on_map == on_base) {
                 continue;
             }
-            let mut own = ArtColour { vertex_on_map: on_map, vertex_on_base: on_base, ..ArtColour::MAP };
+            let texel = |n: usize| map.map_or([1.0; 3], |m| m[n]);
+            let seen = |n: usize, k: usize| if detail < 1.0 { 1.0 + (texel(n)[k] - 1.0) * f64::from(detail) } else { texel(n)[k] };
+            let mut own = ArtColour { vertex_on_map: on_map, vertex_on_base: on_base, detail, ..ArtColour::MAP };
             for k in 0..3 {
                 let pairs: Vec<([f64; 2], f64)> = (0..points.len())
                     .map(|n| {
-                        let a = texels[n][k] * if on_map { vertex[n][k] } else { 1.0 };
+                        let a = seen(n, k) * if on_map { vertex[n][k] } else { 1.0 };
                         let b = if !base { 0.0 } else if on_base { vertex[n][k] } else { 1.0 };
                         ([a, b], shown[n][k])
                     })
@@ -611,26 +644,49 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
                 let [g, b] = least(&pairs);
                 (own.gain[k], own.base[k]) = (g as f32, b as f32);
             }
-            let off = target
-                .iter()
-                .enumerate()
-                .map(|(n, t)| {
-                    let c = if lit { own.at(texels[n], vertex[n]) } else { own.light_at(texels[n], vertex[n]) };
-                    luma([0, 1, 2].map(|k: usize| (t[k] - c[k]).abs()))
-                })
-                .sum::<f64>()
-                / whole;
-            let cost = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(on_map || on_base) + u8::from(base));
+            told(map.map_or_else(|| off_of(&vec![[1.0; 3]; points.len()], own), |m| off_of(m, own)), own, base);
+        }
+    };
+    let mut best: Option<(f64, Colour)> = None;
+    for map in std::iter::once(None).chain(maps.iter().copied().map(Some)) {
+        let texels = map.map(texels_of);
+        each_form(texels.as_deref(), 1.0, &mut |off, own, base| {
+            let vertex = own.vertex_on_map || own.vertex_on_base;
+            let cost = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
             if !matches!(&best, Some(b) if b.0 <= cost) {
-                let slot = map.map_or(NO_TEXTURE, |(map, coord)| {
-                    let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
-                    texture_slot(u32::from(map), source.saturating_sub(4).min(7), picture.map_or([1, 1], |p| p.1))
-                });
-                best = Some((cost, Colour { slot, art: own, mean, fit: Fit { off, map: map.is_some(), vertex: on_map || on_base } }));
+                best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, mean, fit: Fit { off, map: map.is_some(), vertex } }));
             }
+        });
+    }
+    let best = best.expect("one choice at least").1;
+    let drawn: Vec<(u8, u8)> = maps.into_iter().filter(|&(map, coord)| pictures(art.laid, art.m, map, coord)).collect();
+    if best.fit.map || !pictured || drawn.is_empty() {
+        return best;
+    }
+    // A surface the game draws a picture on keeps it. At its whole strength the map said less than the paint on the mesh:
+    // it is a pattern laid faintly over that paint (Bubble Breeze's mud over the swamp's shade, Dark Matter Plant's lava),
+    // and a record holds one or the other at full strength. So it is found again with the strength beside it, which
+    // holds both; of those as near as makes no matter the strongest.
+    if points.is_empty() {
+        return Colour { slot: slot_of(drawn[0]), art: ArtColour::MAP, mean, fit: Fit { off: 0.0, map: true, vertex: false } };
+    }
+    // By what the record holds of it: a map that hardly changes under the points can be told from the base only by numbers
+    // past the record's (8 at the most).
+    let held = |own: ArtColour| SurfaceRecord::pack(&materials_table::Surface { art: own, ..materials_table::Surface::default() }).unpack().art;
+    let mut kept: Vec<(f64, (u8, u8), ArtColour)> = Vec::new();
+    for &map in &drawn {
+        let texels = texels_of(map);
+        for step in 1..=materials_table::DETAIL_STEPS {
+            each_form(Some(&texels), step as f32 / materials_table::DETAIL_STEPS as f32, &mut |_, own, _| kept.push((off_of(&texels, held(own)), map, own)));
         }
     }
-    best.expect("one choice at least").1
+    let least_off = kept.iter().fold(f64::MAX, |a, k| a.min(k.0));
+    let (off, map, own) = kept
+        .into_iter()
+        .filter(|k| k.0 <= least_off + FIT_ALIKE)
+        .max_by(|a, b| a.2.detail.total_cmp(&b.2.detail).then(b.0.total_cmp(&a.0)))
+        .expect("a form at least");
+    Colour { slot: slot_of(map), art: own, mean, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
 
 /// A cooked surface, its maps still the model's own.
@@ -714,7 +770,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         let mut s = materials_table::surface(row, substance, ArtColour::MAP);
         by_review(&mut s, &reading, &metal);
         let based = s.metalness == 0.0 || s.f0_from_art;
-        let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based, albedo_range(substance).is_some());
+        let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based, albedo_range(substance).is_some(), shows_pictures(substance.family));
         // A row's own colour stands in the art's place. The art lays its light out as it does its colour: one map is both.
         let own = reading.decided.colour.is_some() || row.set.albedo.is_some();
         s.art = if own { s.art } else { colour.art };
@@ -734,6 +790,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some([long(record, 32), long(record, 40)])
         };
         let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
+        if picture_lost(laid, m, split, substance.family, maps[0], own) {
+            bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
+        }
         let mean = if own { s.art.open().map(f64::from) } else { colour.mean };
         let solid = s.cover <= 1 && matches!(s.transport, Transport::Opaque | Transport::Thin);
         let stands = substance.drawn && solid && !matches!(substance.family, Family::Mark | Family::Sky);
@@ -1149,6 +1208,45 @@ mod tests {
         of.iter().map(|&(open, all)| open as f32 / all.max(1) as f32).collect()
     }
 
+    /// Stone, earth, a liquid or lava read by the tracer as a metal: what no use of the game may be. (One whose art has
+    /// a picture and whose record has none stops `made_of` itself: the list has it as UNREAD.)
+    fn fault_of(model: &str, m: &model_ir::MaterialIr, one: &Made, class: Class, tables: &Tables) -> Option<String> {
+        let row = tables.materials.row(one.signature, model, &m.name)?;
+        let ground = matches!(tables.substances.get(&row.substance)?.family, Family::Stone | Family::Earth | Family::Liquid | Family::Lava);
+        (ground && class == Class::Metal).then(|| format!("{model}/{}: {}, a metal to the tracer", m.name, row.substance))
+    }
+
+    /// A map that says little beside the paint on a mesh (Bubble Breeze's mud, Dark Matter Plant's lava) stays in the record,
+    /// though the paint alone fits nearly as well; a dummy of one colour and a reflection are no picture.
+    #[test]
+    fn a_faint_picture_is_kept_and_a_dummy_is_not() {
+        use super::super::census_invariants::tests::{asset, ball, Asset};
+        use super::super::debake_map::Picture;
+        fn paint(n: V3) -> f64 {
+            0.3 + 0.5 * n[1].max(0.0)
+        }
+        let swamp = asset("swamp", [[255; 3]; 2], paint, "mud", "");
+        // Two specks on an even map; the even map alone, a dummy; the specks on a map read by the look.
+        for (what, specks, kept) in [(swamp.clone(), 2, true), (swamp.clone(), 0, false), (Asset { seen: true, ..swamp }, 2, false)] {
+            let (ir, _, mesh, posed) = ball(&what);
+            let pictures = vec![Some(Picture::new(16, 16, (0..256).map(|n| [if n % 128 < 1 && n / 128 < specks { 190 } else { 255 }; 3]).map(|[r, g, b]| [r, g, b, 255]).collect()))];
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let split = art_split::split(m).unwrap();
+            let made = |pictured: bool| colour_of(&Art { laid: &laid, m, split: &split }, 0, 0.0, 1.0, true, true, pictured);
+            let (by_fit, by_rule) = (made(false), made(true));
+            assert_eq!(by_fit.slot & NO_TEXTURE, NO_TEXTURE, "the fit alone leaves it out: {:?}", by_fit.fit);
+            assert_eq!(by_rule.slot & NO_TEXTURE != NO_TEXTURE, kept, "{:?}", by_rule.fit);
+            assert!(!kept || by_rule.fit.off < 0.01, "as it looks in the game: {:?}", by_rule.fit);
+            // The cook's own rule: a record without the map is refused for any family but water, unless a row colours it.
+            let lost = |family, map, coloured| picture_lost(&laid, m, &split, family, map, coloured);
+            for family in [Family::Liquid, Family::Lava, Family::Stone] {
+                assert_eq!((lost(family, None, false), lost(family, None, true), lost(family, Some([1, 2]), false)), (kept, false, false));
+            }
+            assert!(!lost(Family::Water, None, false));
+        }
+    }
+
     /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`) as both writers take it, the
     /// tracer's record and the surface's, a line each to NEBULA_USES: what a change of the tables changes is the two
     /// files' difference, with no cook of the disc. No clip is read (a pulse is not told), and a far twin follows its near
@@ -1171,6 +1269,7 @@ mod tests {
         models.iter().for_each(|(name, ir)| hit_record::twins_put(name, ir));
         let tables = super::super::census_invariants::shipped().unwrap();
         let (next, lines) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(BTreeMap::<String, Vec<String>>::new()));
+        let broken = std::sync::Mutex::new(Vec::<String>::new());
         let (facts, judged) = (std::sync::Mutex::new(BTreeMap::new()), std::env::var_os("NEBULA_RULES").is_some());
         std::thread::scope(|scope| {
             for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(4).max(1)) {
@@ -1194,6 +1293,7 @@ mod tests {
                         let m = &ir.materials[i];
                         let r = rt_measure::reading_of(ir, model, i, &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
                         let glow = hit_record::glow_with_rule(model, &m.name, &r).0;
+                        broken.lock().unwrap().extend(fault_of(model, m, one, r.class, &tables));
                         format!(
                             "{model}/{}\t{i}\t{:016x}\t{}\t{:?}\t{:.2}\t{:.3}\t{}\t{}\t{:?}\t{:.2}\t{:.3}\t{:.2}\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{},{:.1}\t{}\t{:.3}",
                             m.name, one.signature, tables.materials.row(one.signature, model, &m.name).unwrap().substance,
@@ -1220,7 +1320,10 @@ mod tests {
             std::fs::write(rules, broken.join("\n") + "\n").unwrap();
         }
         std::fs::write(out, format!("{head}{}\n", lines.values().flatten().cloned().collect::<Vec<_>>().join("\n"))).unwrap();
-        assert!(!lines.values().flatten().any(|l| l.contains("\tUNREAD ")), "a model the tables do not know");
+        let broken = broken.into_inner().unwrap();
+        assert!(broken.is_empty(), "{} uses are ground read as metal:\n{}", broken.len(), broken.join("\n"));
+        let unread: Vec<&String> = lines.values().flatten().filter(|l| l.contains("\tUNREAD ")).collect();
+        assert!(unread.is_empty(), "a model the tables do not know, or a picture lost: {unread:?}");
     }
 
     const HEAD_ROW: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tnote\n";
