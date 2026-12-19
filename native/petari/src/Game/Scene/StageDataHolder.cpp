@@ -425,6 +425,11 @@ bool StageDataHolder::findStageArchiveResource(const char* pName, AssetFolder::R
 
 void StageDataHolder::initPlacementMario() {
     TableIter iter = makeCurrentMarioTableIter();
+    // A hidden scenario (a star found inside another one) can have no layer and so no start; only a mod or a test asks for it.
+    if (!iter.isValid()) {
+        NEBULA_PANIC("the stage %s has no start %d in scenario %d", mStageName, static_cast< int >(MR::getCurrentMarioStartIdInfo().mId),
+                     static_cast< int >(MR::getCurrentScenarioNo()));
+    }
     MR::setCurrentPlacementZoneId(MR::getPlacedZoneId(iter));
     const char* objName = "";
     MR::getObjectName(&objName, iter);
