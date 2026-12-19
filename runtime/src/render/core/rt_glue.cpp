@@ -1442,6 +1442,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // machine's load.
         const bool fixed_steps = (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
         const auto clock_now = std::chrono::steady_clock::now();
+        // A pause or a hitch: what the histories show may be long gone (rt_frame.hlsli rt_revalidated).
+        in.long_gap = !fixed_steps && rt_->frame_clock_known &&
+                      std::chrono::duration<float>(clock_now - rt_->frame_clock).count() > core::kRtIntervalLongest;
         if (fixed_steps) {
             rt_->frame_interval = static_cast<float>(1.0 / ::galaxy::kGameStepRate);
         } else if (rt_->frame_clock_known) {

@@ -11,6 +11,10 @@
 // a moving object or under a turning camera; ReBLUR's), it holds fewer (`frames` / (1 + what is past it / 2 pixels), at
 // least kFramesMoving). Judged by the mirror point alone, whatever the lobe, rough metal kept 4 to 10 frames of its 32
 // whenever the eye moved.
+// A surface that moves by itself (a thing carried, a skin bending): the mirror image then is what the ray met, mirrored in the
+// plane the surface stood in (its own place then, rt_surface.hlsl's motion; its normal there, the guide's of the frame before where it
+// turned: normal_then). Carried as if the surface stood with the world, the image was looked for where it never was, and a turning
+// face lost its history each frame. In a bulge the image stands nearer than the ray is long (rt_image_distance).
 // The frames the average holds at each pixel, n (g_frames, the frame before's at t15; ReBLUR's accumulated frame
 // count): a traced pixel with its history n + 1 up to `frames`, a new one 1, an untraced one keeps its history's n
 // (0 with none). This frame's ray takes 1 / n of the average, so a pixel just uncovered is its own ray at once and
@@ -18,10 +22,10 @@
 // (the walk before's average and count are this pass's own).
 // Channels: rgb the radiance seen, a the ray's length (0: no reflection here; in R raw -1: a pixel Medium did not
 // trace this frame, which keeps its history, held inside what its traced neighbours saw, or takes their mean).
+// Raw signals for an outside denoiser pass as traced, but the short average runs and g_moved tells of a light that is another.
 // A firefly on a glossy surface (one rare ray of its lobe meeting the sun or a lamp's core) is brought down before it
-// joins the average or the neighbourhood the history is held in: over kFireflyMost times the light about the pixel (the
-// short average's mean, or its neighbours' now where that is more) it is scaled to that (ReBLUR's anti-firefly, as the
-// lamps' boiling filter in rt_lights_time.hlsl): a light one ray in forty meets is still whole. A mirror under roughness 0.08 traces one exact ray a pixel: a
+// joins the average or the neighbourhood the history is held in: over what a ray brings there (rt_outlier, every signal's one
+// limit) it is scaled to that: a light one ray in forty meets is still whole. A mirror under roughness 0.08 traces one exact ray a pixel: a
 // glint there one pixel wide is the sun's own and stays. Without it such a ray held the average high for 8 to 32
 // frames and the space steps spread it: a blob that crawled over the floor as the camera panned.
 // g_moved (R): 1 where the reflection's average moved by more than a quarter from its history
@@ -39,6 +43,7 @@ Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);
 Texture2D<float4> g_material : register(t14);
 Texture2D<float4> g_frames_before : register(t15);  // the frame before's n and short average
+Texture2D<float4> g_normals : register(t16);        // rg the shading normal (rt_oct)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 RT_FORMAT(r8) RWTexture2D<unorm float> g_moved : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_frames : register(u2);  // r n; g, b the light about the pixel (RtShort)
@@ -48,7 +53,6 @@ static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 static const float kFramesMoving = 3.0f;
 // The roughness from which a pixel's ray is guarded against fireflies (above): under it the lobe is one exact ray.
 static const float kFireflyRough = 0.08f;
-static const float kFireflyMost = 40.0f;
 
 // How many frames a history holds, as a share of what it holds at 60 a second (rt_history_scale, rt_frame.hlsli:
 // every history lasts the same time at any frame rate); 1 before that is in the frame's constants.
@@ -67,6 +71,48 @@ float fb_history_scale() {
 bool same_surface(float4 guide, float4 before, float away, float3 normal_before) {
     return before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f &&
            dot(rt_unpack_normal(before.a), normal_before) >= kRtSameFacing;
+}
+
+// The pixel's normal in the frame before, for a surface that moves by itself: `carried` (this frame's, turned as the eye did)
+// where a pixel of it there faces so, within what the guide's packed normal can say; else the one of those about its place then that
+// is nearest to it, not past kTurnMost (a bevel beside it). No turn is read into a still surface: its carried one is whole.
+static const float kTurnMost = 0.8f, kTurnTold = 0.9992f;
+float3 normal_then(float2 centre, float4 guide, float away, float3 carried, uint width, uint height) {
+    const int2 corner = int2(floor(centre - 0.5f));
+    float best = kTurnMost;
+    float3 found = carried;
+    for (int tap = 0; tap < 4; ++tap) {
+        const int2 from = corner + int2(tap & 1, tap >> 1);
+        if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
+            continue;
+        }
+        const float4 before = g_guide_before.Load(int3(from, 0));
+        if (before.a == 0.0f || before.g != guide.g || before.b != guide.b || abs(before.r - away) >= 0.02f * away + 1.0f) {
+            continue;
+        }
+        const float3 n = rt_unpack_normal(before.a);
+        const float like = dot(n, carried);
+        if (like > best) {
+            best = like;
+            found = n;
+        }
+    }
+    return best >= kTurnTold ? carried : found;
+}
+
+// How much the pixel's surface bulges (rt_bulge), the mean of its two ways on the screen, from its neighbours two pixels off.
+float bulge_at(int2 pixel, float4 guide, uint width, uint height) {
+    float sum = 0.0f;
+    [unroll] for (int way = 0; way < 2; ++way) {
+        const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
+        const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, int2(width, height) - 1);
+        const float4 at_a = g_guide.Load(int3(a, 0)), at_b = g_guide.Load(int3(b, 0));
+        if (rt_same_surface_now(guide, at_a) && rt_same_surface_now(guide, at_b)) {
+            sum += rt_bulge(rt_eye_ray(g_ray, float2(b) + 0.5f) * at_b.r - rt_eye_ray(g_ray, float2(a) + 0.5f) * at_a.r,
+                            rt_unoct(g_normals.Load(int3(b, 0)).rg) - rt_unoct(g_normals.Load(int3(a, 0)).rg));
+        }
+    }
+    return 0.5f * sum;
 }
 
 // The frame before's average about `centre` (a pixel's middle there), and its n, from the taps that showed the same
@@ -124,7 +170,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         s_any = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (inside && raw.a != 0.0f && guide.a != 0.0f && (g_more.z & 2048u) == 0u) {
+    if (inside && raw.a != 0.0f && guide.a != 0.0f) {
         s_any = 1u;  // any writer: the same value
     }
     GroupMemoryBarrierWithGroupSync();
@@ -146,12 +192,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_moved[id.xy] = 0.0f;
         g_frames[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        return;
-    }
-    if ((g_more.z & 2048u) != 0u) {  // raw signals for an outside denoiser: this frame's as traced
-        g_out[id.xy] = rt_finite(raw);
-        g_moved[id.xy] = 0.0f;
-        g_frames[id.xy] = float4(raw.a > 0.0f ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
     // What this frame's rays saw around the pixel on the same object.
@@ -190,19 +230,28 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         float2 surface_centre = float2(-1.0e9f, -1.0e9f), image_centre = float2(-1.0e9f, -1.0e9f);
         const float4 motion = g_motion.Load(int3(pixel, 0));
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
-        const float3 normal_before = normalize(mul((float3x3)to_before, rt_unpack_normal(guide.a)));
+        float3 normal_before = normalize(mul((float3x3)to_before, normal));
+        const float3 at = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
+        float3 was_at = mul(to_before, float4(at, 1.0f));  // where the surface stood, had it stood with the world
+        bool moves = false;                                // it moves by itself
         if (motion.z > 0.0f) {
             surface_centre = float2(pixel) + 0.5f + motion.xy;
+            const float3 stood = rt_eye_ray(g_ray_before, surface_centre) * motion.z;
+            moves = distance(stood, was_at) > 0.001f * motion.z + 0.1f;
+            if (moves) {
+                was_at = stood;
+                normal_before = normal_then(surface_centre, guide, motion.z, normal_before, width, height);
+            }
             surface_weight = history_at(surface_centre, guide, motion.z, normal_before, width, height, by_surface, surface_kept);
         }
         // The mirror image's point: the surface's, carried on along the view by the ray's length.
-        const float3 at = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
-        const float image_away = min(ray_length, 1000000.0f);
-        const float3 image = at + normalize(at) * image_away;
-        const float3 was = mul(to_before, float4(image, 1.0f));
+        const float bulge = bulge_at(pixel, guide, width, height), met = min(ray_length, 1000000.0f);
+        const float image_away = rt_image_distance(met, bulge);
+        const float3 view = normalize(at);
+        const float3 was = moves ? rt_mirrored(mul(to_before, float4(at + reflect(view, normal) * met, 1.0f)), was_at, normal_before, bulge)
+                                 : mul(to_before, float4(at + view * image_away, 1.0f));
         // Where the frame before's eye saw the image, the surface stood on this pixel's plane (its point and normal
         // there): that depth is what a tap there must show (a planar mirror's; a curved one's within the test's 2 %).
-        const float3 was_at = mul(to_before, float4(at, 1.0f));
         const float facing = dot(was, normal_before);
         const float along = facing < 0.0f ? dot(was_at, normal_before) / facing : 0.0f;
         if (-was.z > 1e-3f && along > 0.0f) {
@@ -234,7 +283,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float3 sample = raw.rgb;
     if (traced && roughness > kFireflyRough && taps >= 4.0f) {
         const float own = dot(raw.rgb, kLum);
-        const float most = kFireflyMost * max((lum_first - own) / (taps - 1.0f), found ? was_short.mean : 0.0f) + 0.01f;
+        const float most = rt_outlier(rt_ray_light(lum_first - own, lum_square - own * own, was_short));
         if (own > most) {
             sample = raw.rgb * (most / own);
             first += sample - raw.rgb;  // the neighbourhood with the pixel's own ray as it is kept
@@ -243,15 +292,21 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     const float3 mean = first / max(taps, 1.0f);
-    bool changed;
-    const RtShort about = rt_short(lum_first, lum_square, taps, was_short, found ? min(kept.x, min(kRtShortFrames * fb_history_scale(), frames_now)) : 0.0f, changed);
+    float another;  // how sure the light is another
+    const RtShort about = rt_short(lum_first, lum_square, taps, was_short, found ? min(kept.x, min(kRtShortFrames * fb_history_scale(), frames_now)) : 0.0f, another);
+    if ((g_more.z & 2048u) != 0u) {
+        g_out[id.xy] = rt_finite(float4(sample, raw.a));
+        g_moved[id.xy] = found && another > 0.5f && abs(about.mean - was_short.mean) > 0.25f ? 1.0f : 0.0f;
+        g_frames[id.xy] = rt_finite(float4(traced ? min(kept.x + 1.0f, frames_now) : kept.x, about.mean, about.spread, 0.0f));
+        return;
+    }
     float3 now = traced ? sample : mean;
     float n = traced ? 1.0f : 0.0f;  // with no history: this frame's ray alone, or none (the neighbours' mean)
     float moved = 0.0f;
     if (found) {
-        const float3 held = taps > 0.0f ? rt_hold(history, now, mean, about) : history;
+        const float3 held = taps > 0.0f ? rt_hold(history, mean, about) : history;
         if (traced) {
-            n = min(kept.x + 1.0f, changed ? min(frames_now, kRtShortFrames * fb_history_scale()) : frames_now);
+            n = min(rt_revalidated(kept.x) + 1.0f, rt_moved_frames(frames_now, another, fb_history_scale()));
             now = lerp(held, sample, 1.0f / n);
         } else {
             now = held;

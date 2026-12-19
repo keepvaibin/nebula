@@ -211,7 +211,7 @@ std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
         const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                                              node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace ||
+                                              node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace || node.shader == RtShader::SpecSpace ||
                                               (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
         count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides || node.shader == RtShader::Signals ? 0u : 1u;
     }
@@ -233,7 +233,7 @@ bool the_lamps_plan_their_passes() {
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             lights += !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                                         node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace)
+                                         node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace || node.shader == RtShader::SpecSpace)
                           ? 1u
                           : 0u;
             if (node.shader == RtShader::Apply) {
@@ -243,9 +243,9 @@ bool the_lamps_plan_their_passes() {
             at_near = node.shader == RtShader::NearTime ? n : at_near;
         }
         ok &= expect(plan.lamps == lamps, "the plan says whether the lamps are traced");
-        ok &= expect(lamps ? lights == 6u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
+        ok &= expect(lamps ? lights == 7u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
                            : lights == 0u && lit == 0u && plain == 1u,
-                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, the apply that adds them"
+                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, its highlights' step, the apply that adds them"
                            : "without lamps: the plain apply alone");
     }
     RtPlanInput reference{true, true, true};
@@ -316,12 +316,13 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
-                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecAverage));
+                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecOut));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
     // The lamps' highlights (Revision 3, section 3 step 4): filtered over time on the surface by lights-time (t16 as
-    // traced, t17 its history, t18 the roughness; u2), added once by the specular picture (t17), never read by the
+    // traced, t17 its history, t18 the roughness, t19 the short average about the pixel; u2, u3), then over space by
+    // lights-spec-space, added once by the specular picture (t17), never read by the
     // reflections' rays (folded into R they were moved as the mirror image moves).
     for (const RtNode& node : kRtNodes) {
         const bool reads_spec = std::find(std::begin(node.reads), std::end(node.reads), RtRes::LightsSpec) != std::end(node.reads);
@@ -331,16 +332,18 @@ bool the_indirect_light_plans_its_passes() {
         }
         if (node.shader == RtShader::LightsTime && !node.indirect) {
             ok &= expect(node.reads[7] == RtRes::LightsSpec && node.reads[8] == RtRes::LightsSpecAverageBefore && node.reads[9] == RtRes::Material &&
-                             node.writes[2] == RtRes::LightsSpecAverage,
-                         "lights-time filters the highlights: t16, t17, t18 and u2");
+                             node.reads[10] == RtRes::LightsSpecShortBefore && node.writes[2] == RtRes::LightsSpecAverage &&
+                             node.writes[3] == RtRes::LightsSpecShort,
+                         "lights-time filters the highlights: t16 to t19, u2 and u3");
         }
         if (node.shader == RtShader::ReflectOut) {
-            ok &= expect(node.reads[8] == RtRes::LightsSpecAverage, "the specular picture reads the highlights over time at t17");
+            ok &= expect(node.reads[8] == RtRes::LightsSpecOut, "the specular picture reads the highlights over time and space at t17");
         }
         ok &= expect(!writes_average || (node.shader == RtShader::LightsTime && !node.indirect), "only lights-time writes the highlights over time");
     }
-    ok &= expect(rt_res_info(RtRes::LightsSpecAverage).history && rt_res_base(RtRes::LightsSpecAverageBefore) == RtRes::LightsSpecAverage,
-                 "the highlights over time are a pair");
+    ok &= expect(rt_res_info(RtRes::LightsSpecAverage).history && rt_res_base(RtRes::LightsSpecAverageBefore) == RtRes::LightsSpecAverage &&
+                     rt_res_info(RtRes::LightsSpecShort).history && rt_res_base(RtRes::LightsSpecShortBefore) == RtRes::LightsSpecShort,
+                 "the highlights over time and their short average are pairs");
     // The clear layer: planned with water or glass whatever the sky and bounce light's part (the shading frame and the
     // radiance cache run for it), its visibility first and its colour before the apply; never in the reference.
     for (const bool with_indirect : {false, true}) {
@@ -1007,8 +1010,8 @@ bool active_runs_the_graph() {
                  "water or glass: the clear layer's visibility, surfaces, sun, T, colour and its filter over time, then the apply");
     const void* const raw_clear = reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::Clear)} + 1u);
     ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
-                     clear.clear_texture != raw_clear,
-                 "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
+                     clear.clear_texture == reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::ClearShown)} + 1u) && clear.clear_texture != raw_clear,
+                 "the renderer draws the clear layer's light over time, toned and fogged (rt_clear_time.hlsl), not its single frame");
     const unsigned transmit = static_cast<unsigned>(RtShader::Transmit), under = static_cast<unsigned>(RtShader::TransmitUnder),
                    glass = static_cast<unsigned>(RtShader::TransmitGlass);
     ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 0u,
@@ -2143,6 +2146,13 @@ bool the_histories_hold_their_seconds_at_any_rate() {
     };
     const auto close = [](float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.0f, std::fabs(b)); };
     ok &= expect(rt_history_scale_of(0.0f) == 1.0f, "no mean known: 1");
+    // A history of n frames gives each new one 1 / n; n scaled by the rate, that is 1 - exp(-dt / tau) at tau = 32 / 60 s, and what
+    // is left of an old light after half a second is the same at any rate.
+    for (const float rate : {30.0f, 60.0f, 120.0f, 240.0f}) {
+        const float n = 32.0f * rt_history_scale_of(1.0f / rate), by_time = 1.0f - std::exp(-60.0f / (32.0f * rate));
+        ok &= expect(std::fabs(1.0f / n / by_time - 1.0f) < 0.04f && std::fabs(std::pow(1.0f - 1.0f / n, 0.5f * rate) - std::exp(-0.5f * 60.0f / 32.0f)) < 0.02f,
+                     "an old light goes as fast at any frame rate");
+    }
     ok &= expect(close(rt_history_scale_of(settle(1.0f / 60.0f)), 1.0f), "60 frames a second: 1");
     ok &= expect(close(rt_history_scale_of(settle(1.0f / 120.0f)), 2.0f), "120: 2");
     ok &= expect(close(rt_history_scale_of(settle(1.0f / 240.0f)), 4.0f), "240: 4");
@@ -3293,6 +3303,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
                     : res == RtRes::LightsRaw || res == RtRes::IndirectRaw ? node.shader == RtShader::LightsTime
                     : res == RtRes::LightsSpec ? node.shader == RtShader::LightsTime ||
                           !written[static_cast<std::size_t>(res)] || written[static_cast<std::size_t>(RtRes::LightsSpecAverage)]
+                    : res == RtRes::LightsSpecAverage ? node.shader == RtShader::SpecSpace
                     : res == RtRes::ReflectRaw ? node.shader == RtShader::ReflectTime
                     : res == RtRes::Clear ? node.shader == RtShader::ClearTime
                                           : true;

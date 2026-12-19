@@ -60,6 +60,9 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Lights", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Spec Average", ImageFormat::Rgba16f, RtSize::Full, true},
     {"lights-spec-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lights Spec Short", ImageFormat::Rg16f, RtSize::Full, true},
+    {"lights-spec-short-before", ImageFormat::Rg16f, RtSize::Full, false},
+    {"Nebula RT Lights Spec", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Half, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Half, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Half, true},
@@ -125,6 +128,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Average", ImageFormat::Rgba16f, RtSize::Full, true},
     {"clear-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Shown", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Volume", ImageFormat::Rgba16f, RtSize::Froxel, true},
     {"volume-before", ImageFormat::Rgba16f, RtSize::Froxel, false},
     {"Nebula RT Volume Lights", ImageFormat::Rgba16f, RtSize::Froxel, true},
@@ -195,7 +199,7 @@ constexpr bool in_paths(const RtNode& node) noexcept {
 // emitters alone; the plain apply on a frame without.
 constexpr bool for_lamps(const RtNode& node) noexcept {
     return !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsVariance ||
-                              node.shader == RtShader::LightsSpace || (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
+                              node.shader == RtShader::LightsSpace || node.shader == RtShader::SpecSpace || (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
 }
 // The sun's rays and filter over the opaque layer (the real-time graph's; the clear layer's sun pass stays, its shader
 // writing an unshadowed V with the part off).
@@ -561,7 +565,7 @@ RtSchedule rt_schedule(const RtPlan& plan) noexcept {
 bool rt_res_read_after_walk(RtRes res) noexcept {
     switch (rt_res_base(res)) {
     case RtRes::ItemMap: case RtRes::ItemMap2:  // every later pass binds them at t6, the reactive pass too
-    case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearAverage:
+    case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearShown:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
     case RtRes::RrSpecularMotion:
     case RtRes::Moments: case RtRes::ReflectMoved:  // the reactive pass (reactive())
@@ -2122,7 +2126,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     fc.more[2] = (sun ? kRtSunTraced : 0u) | (plan.guides ? kRtRawSignals : 0u) | (in.under_water ? kRtUnderWater : 0u) |
                   (in.landing_cue ? kRtLandingCue : 0u) |
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
-                  (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u);
+                  (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
+                  (in.long_gap ? kRtLongGap : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];
@@ -2305,8 +2310,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
                 pc.pass[1] = checker;
-                // g_pass.z bit 1: the air's scatter is bound (t18); bit 2: transmit's soft sun is (t16).
-                pc.pass[2] = (scatter_ran ? 2u : 0u) | (written[static_cast<std::size_t>(RtRes::SunSoft2)] != 0u ? 4u : 0u);
+                // g_pass.z bit 1: the air's scatter is bound (t18); bit 2: transmit's soft sun is (t16); bit 3: its filter over
+                // time follows and takes light (not the path-traced reference's).
+                pc.pass[2] = (scatter_ran ? 2u : 0u) | (written[static_cast<std::size_t>(RtRes::SunSoft2)] != 0u ? 4u : 0u) |
+                             (plan.paths ? 0u : 8u);
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
                 pc.pass[2] = history && volume_before_ && (node.shader == RtShader::Volume || paths_history) ? 1u : 0u;
@@ -2366,10 +2373,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 }
             } else if (node.shader == RtShader::ReflectOut) {
                 // g_pass.w bit 0 R is the path tracer's mean, 1 the lamps' highlights, 2 I, 3 R, 4 the sun's V, 5 the
-                // highlights over time (t17: lights-time's, where it filtered them).
+                // highlights over time and space (t17: lights-spec-space's, where they were filtered).
                 pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
                              (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::LightsSpecAverage)] != 0u ? 32u : 0u);
+                             (written[static_cast<std::size_t>(RtRes::LightsSpecOut)] != 0u ? 32u : 0u);
             }
             if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
                 // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).
@@ -2661,13 +2668,13 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     // The clear layer's colour over time where its filter ran, else as traced (the path-traced reference's).
-    const bool clear_timed = written[static_cast<std::size_t>(RtRes::ClearAverage)] != 0u;
+    const bool clear_timed = written[static_cast<std::size_t>(RtRes::ClearShown)] != 0u;
     if (report.factor && (clear_timed || written[static_cast<std::size_t>(RtRes::Clear)] != 0u)) {
-        report.clear_texture = backend_.image_to_sample(image(clear_timed ? RtRes::ClearAverage : RtRes::Clear));
+        report.clear_texture = backend_.image_to_sample(image(clear_timed ? RtRes::ClearShown : RtRes::Clear));
     }
     traced_frame_ = in.frame_index;
     traced_[0] = report.added_texture != nullptr ? image(RtRes::Added) : rt::kNoImage;
-    traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearAverage : RtRes::Clear) : rt::kNoImage;
+    traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearShown : RtRes::Clear) : rt::kNoImage;
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;

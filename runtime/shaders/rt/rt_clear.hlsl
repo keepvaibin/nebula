@@ -23,7 +23,8 @@
 // alone, in view 6 nothing (the opaque layer under it seen).
 // The air between the eye and the surface (a stage with air): its light added, the rest let through by its share.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z bit 1 the air's
-// scatter is bound (t18), g_pass.w the shading frame's first byte in t4.
+// scatter is bound (t18), bit 3 its filter over time follows and takes the colour as light (rt_clear_time.hlsl lays the tone and
+// the fog), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #include "rt_shade.hlsli"
@@ -265,7 +266,8 @@ void clear_pixel(uint3 id, bool lone) {
         // and the eye (rt_eye_medium).
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        const float3 seen_under = rt_tone(rt_eye_medium(t, air, air_traced, length(s.at)));
+        const float3 light_under = rt_eye_medium(t, air, air_traced, length(s.at));
+        const float3 seen_under = (g_pass.z & 8u) != 0u ? light_under : rt_tone(light_under);
         rt_count_sum(52u, rt_is_finite(seen_under) ? 0u : 1u);  // a colour not finite, counted before rt_finite hides it
         g_out[id.xy] = rt_finite(float4(seen_under, 1.0f));
         return;
@@ -492,9 +494,10 @@ void clear_pixel(uint3 id, bool lone) {
     // game's fog over that (the fall's draw fogs its own colour, the frame under it holds its own fog).
     // A fall's sheet whole over its foot's share: the frame under it where it fades into what it falls on.
     const float sheet_a = 1.0f - frame_share;
-    const float3 toned = rt_tone(colour);
+    const bool as_light = (g_pass.z & 8u) != 0u;
+    const float3 toned = as_light ? max(colour, 0.0f) : rt_tone(colour);
     // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
-    const float3 shown = view == 0u && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
+    const float3 shown = view == 0u && !as_light && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
     // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
     // shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);

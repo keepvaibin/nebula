@@ -285,11 +285,11 @@ static Wall wall(float chance, float bright, float after, float dim) {
                         square += v * v;
                     }
                 }
-                bool changed = false;
-                near_[i] = rt_short(first, square, 25.0f, near_[i], g_blind ? 0.0f : std::min(age[i], kRtShortFrames), changed);
+                float moved = 0.0f;
+                near_[i] = rt_short(first, square, 25.0f, near_[i], g_blind ? 0.0f : std::min(age[i], kRtShortFrames), moved);
                 const float hue = first / 25.0f;
-                const float held = age[i] < 1.0f ? raw[i] : rt_hold({history[i], history[i], history[i]}, {raw[i], raw[i], raw[i]}, {hue, hue, hue}, near_[i]).x;
-                age[i] = std::min(age[i] + 1.0f, changed ? kRtShortFrames : kMost);
+                const float held = age[i] < 1.0f ? raw[i] : rt_hold({history[i], history[i], history[i]}, {hue, hue, hue}, near_[i]).x;
+                age[i] = std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f));
                 history[i] = held + (raw[i] - held) / age[i];
                 sum += history[i];
             }
@@ -342,6 +342,49 @@ static void over_time() {
     g_ok = g_ok && keeps;
     std::printf("frames kept at 16 pixels of parallax: rough metal %.1f, a near mirror %.1f: %s\n", static_cast<double>(frames(0.3f, 16.0f)),
                 static_cast<double>(frames(0.05f, 16.0f)), keeps ? "ok" : "FAIL");
+}
+
+// The one limit on a spike (rt_outlier): a light one ray in forty finds keeps its whole light, a ray in ten thousand that meets a
+// lamp's core brings little, and a flash every ray sees is let in whole. The fault: a limit set by the mean, not by a ray.
+static void spikes() {
+    const auto kept = [](float chance, float bright, float dim) {
+        constexpr int kWide = 128;
+        std::vector<float> raw(kWide * kWide);
+        // A light as seldom as one ray in a thousand is in no short average beforehand.
+        const float known = chance > 0.001f ? chance : 0.0f;
+        std::vector<RtShort> near_(kWide * kWide, RtShort{known * bright + (1.0f - known) * dim, (bright - dim) * std::sqrt(known * (1.0f - known))});
+        uint seed = 5u;
+        double got = 0.0, sent = 0.0;
+        for (int f = 0; f < 24; ++f) {
+            for (float& v : raw) {
+                v = rt_random(seed) < chance ? bright : dim;
+            }
+            for (int y = 0; y < kWide; ++y) {
+                for (int x = 0; x < kWide; ++x) {
+                    const size_t i = static_cast<size_t>(y * kWide + x);
+                    float first = 0.0f, square = 0.0f;
+                    for (int k = 0; k < 25; ++k) {
+                        const float v = raw[static_cast<size_t>((y + k / 5 - 2 + kWide) % kWide * kWide + (x + k % 5 - 2 + kWide) % kWide)];
+                        first += k == 12 ? 0.0f : v;
+                        square += k == 12 ? 0.0f : v * v;
+                    }
+                    const float most = g_blind ? 3.0f * std::max(first / 24.0f, near_[i].mean) : rt_outlier(rt_ray_light(first, square, near_[i]));
+                    const float own = std::min(raw[i], most);
+                    float moved = 0.0f;
+                    near_[i] = rt_short(first + own, square + own * own, 25.0f, near_[i], kRtShortFrames, moved);
+                    got += own;
+                    sent += raw[i];
+                }
+            }
+        }
+        return got / sent;
+    };
+    const double seldom = std::min(kept(0.025f, 8.0f, 0.0f), kept(0.01f, 4.0f, 0.2f)), core = kept(0.0001f, 2000.0f, 0.2f) * 2.0 - 1.0;  // of its own light: the wall's is as much
+    const bool flash = rt_outlier(rt_ray_light(24.0f * 50.0f, 24.0f * 2500.0f, {0.0f, 0.0f})) >= 50.0f;
+    const bool good = g_blind ? seldom < 0.9 : seldom >= 0.97 && core < 0.05 && flash;
+    g_ok = g_ok && good;
+    std::printf("a spike's limit: a seldom light keeps %.1f %%, a lamp's core %.1f %%, a flash %s: %s\n", seldom * 100.0, core * 100.0, flash ? "whole" : "cut",
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A shadow's history (rt_sun_time.hlsl): a wall of pixels, one ray each, lit or not, the history held by the 25 rays about it.
@@ -534,6 +577,60 @@ static void rim() {
 #pragma warning(pop)
 #endif
 
+// ---- Where a mirror image stood in the frame before (rt_image_distance, rt_mirrored), against the optics of a ball worked out whole:
+// the point of the ball where the eye sees a thing is searched for, before and after the eye moves, and before and after the ball does.
+static float3 ball_shows(float3 eye, float3 centre, float radius, float3 thing) {
+    // The point of the ball in the plane of the eye, its centre and the thing where the two make equal angles.
+    const float3 a = normalize(eye - centre), b = normalize(thing - centre);
+    float low = 0.0f, high = 1.0f;
+    float3 n = a;
+    for (int i = 0; i < 60; ++i) {
+        const float t = 0.5f * (low + high);
+        n = normalize(a * (1.0f - t) + b * t);
+        const float3 at = centre + n * radius;
+        (dot(n, normalize(eye - at)) > dot(n, normalize(thing - at)) ? low : high) = t;
+    }
+    return centre + n * radius;
+}
+static float pixels_apart(float3 eye, float3 p, float3 q) {  // at 0.0006 a pixel
+    return std::acos(std::min(dot(normalize(p - eye), normalize(q - eye)), 1.0f)) / 0.0006f;
+}
+static void mirrors() {
+    const float radius = 100.0f;
+    const float3 centre = {0.0f, 0.0f, 0.0f}, eye = {0.0f, -600.0f, 0.0f}, thing = {220.0f, -500.0f, 60.0f};
+    const float3 on = ball_shows(eye, centre, radius, thing), n = normalize(on - centre), view = normalize(on - eye);
+    const float away = std::sqrt(dot(thing - on, thing - on));
+    // Its bulge as the filter reads it, from two points of it either side.
+    const float3 side = normalize(float3{n.y, -n.x, 0.0f}) * 2.0f;
+    const float3 p = normalize(on - side) * radius, q = normalize(on + side) * radius;
+    const float curve = rt_bulge(q - p, normalize(q) - normalize(p));
+    // The eye stood 6 units to one side.
+    const float3 eye_was = {-6.0f, -600.0f, 0.0f};
+    const float3 truth = ball_shows(eye_was, centre, radius, thing);
+    const float near = pixels_apart(eye_was, truth, on + view * rt_image_distance(away, curve));
+    const float plane = pixels_apart(eye_was, truth, on + view * away);
+    // The ball stood 6 units to one side, the eye still.
+    const float3 centre_was = {-6.0f, 0.0f, 0.0f};
+    const float3 truth_ball = ball_shows(eye, centre_was, radius, thing), on_was = on + centre_was;
+    const float3 met = on + reflect(view, n) * away;
+    const float mirrored = pixels_apart(eye, truth_ball, rt_mirrored(met, on_was, n, curve));
+    const float stood = pixels_apart(eye, truth_ball, on + view * away);  // as if it stood with the world, and flat
+    // A flat mirror that slides, and one that turns: whole, by the same two.
+    const float3 flat_n = {0.0f, -1.0f, 0.0f}, flat_at = {30.0f, 0.0f, 0.0f};
+    const float3 to = normalize(flat_at - eye), hit = flat_at + reflect(to, flat_n) * 400.0f;
+    const float turn = 0.05f;
+    const float3 turned = {std::sin(turn), -std::cos(turn), 0.0f};
+    const float3 image = rt_mirrored(hit, flat_at, turned, 0.0f);
+    const float3 back = hit - turned * (2.0f * dot(hit - flat_at, turned));
+    const bool flat = pixels_apart(eye, image, back) < 0.01f && pixels_apart(eye, rt_mirrored(hit, flat_at, flat_n, 0.0f), flat_at + to * 400.0f) < 0.5f;
+    const bool still = rt_bulge({4.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f}) == 0.0f && rt_bulge({4.0f, 0.0f, 0.0f}, {-0.1f, 0.0f, 0.0f}) == 0.0f;
+    std::printf("a ball's image when the eye moves: off by %.1f pixels, as a plane's %.1f; when the ball moves: %.1f, as standing still %.1f\n", near, plane,
+                mirrored, stood);
+    const bool ok = near < 2.0f && plane > 4.0f * near && mirrored < 3.0f && stood > 3.0f * mirrored && flat && still && std::abs(curve * radius - 1.0f) < 0.01f;
+    std::printf("the mirror image is looked for where it stood: %s\n", ok ? "ok" : "FAILED");
+    g_ok = g_ok && ok;
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
@@ -544,6 +641,8 @@ int main() {
             std::printf("planted: the neighbours see what the pixel sees\n");
         }
         over_time();
+        spikes();
+        mirrors();
         shadows();
         thin_shadow();
         rim();

@@ -94,7 +94,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float4 both = s_raw[e];
             const float3 near_normal = s_normal[e];
             // rt_same_surface_now: a surface, the same object, facing the same way.
-            if (both.a >= 0.0f && dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
+            if ((x != 0 || y != 0) && both.a >= 0.0f && dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
                 dot(near_normal, normal) >= kRtSameFacing) {
                 const float value = both.a;
                 first += value;
@@ -107,12 +107,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             }
         }
     }
-    const float mean = first / max(taps, 1.0f);
-    const float3 light_mean = light_first / max(taps, 1.0f);
     const bool lone = left_out && taps == 0.0f;  // no traced pixel of its surface about it: its history alone, unheld
     if (left_out) {
-        raw = taps > 0.0f ? mean : 1.0f;
-        raw_light = light_mean;
+        raw = taps > 0.0f ? first / taps : 1.0f;
+        raw_light = light_first / max(taps, 1.0f);
         if ((g_more.z & 2048u) != 0u) {  // raw signals: the fill alone, copied through
             g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), rt_luminance(raw_light), 0.0f));
             g_light[id.xy] = rt_finite(float4(raw_light, raw));
@@ -148,13 +146,25 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     const bool known = weight >= 0.01f;
-    const float behind = known ? frames / weight * most_frames() : 0.0f, short_most = min(behind, kRtShortFrames * rt_history_scale());
+    const float behind = known ? rt_revalidated(frames / weight * most_frames()) : 0.0f, short_most = min(behind, kRtShortFrames * rt_history_scale());
     RtShort was;
     was.mean = known ? light_was.x / weight : 0.0f;
     was.spread = known ? light_was.y / weight : 0.0f;
-    bool light_changed, open_changed;
-    const RtShort light_about = rt_short(lum_first, lum_square, taps, was, short_most, light_changed);
-    const RtShort open_about = rt_short(first, square, taps, short_open(known ? light_sum.a / weight : 0.0f), short_most, open_changed);
+    if (!left_out) {  // the pixel's own ray, first held to what a ray brings there (a filled pixel is its neighbours' mean already)
+        if (taps >= 3.0f || known) {
+            raw_light *= min(1.0f, rt_outlier(rt_ray_light(lum_first, lum_square, was)) / max(rt_luminance(raw_light), 1e-6f));
+        }
+        const float lum = rt_luminance(raw_light);
+        first += raw;
+        square += raw * raw;
+        light_first += raw_light;
+        lum_first += lum;
+        lum_square += lum * lum;
+        taps += 1.0f;
+    }
+    float light_moved, open_moved;  // how sure each is another than it was
+    const RtShort light_about = rt_short(lum_first, lum_square, taps, was, short_most, light_moved);
+    const RtShort open_about = rt_short(first, square, taps, short_open(known ? light_sum.a / weight : 0.0f), short_most, open_moved);
     if (!known) {
         g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), light_about.mean, light_about.spread));
         g_light[id.xy] = rt_finite(float4(raw_light, taps > 0.0f ? open_about.mean : raw));
@@ -163,17 +173,15 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // The history's age scaled by how much of the reprojected footprint is the same surface (the matched taps' weight,
     // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
     // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
-    // trails. Half the footprint or more keeps the whole age. A light that changed is as young as the short average.
-    float count = min(behind * saturate(weight * 2.0f) + 1.0f, most_frames());
-    if (light_changed || open_changed) {
-        count = min(count, kRtShortFrames * rt_history_scale());
-    }
+    // trails. Half the footprint or more keeps the whole age. A light that changed is young, as far as that is sure.
+    const float count = min(behind * saturate(weight * 2.0f) + 1.0f,
+                            rt_moved_frames(most_frames(), max(light_moved, open_moved), rt_history_scale()));
     const float share = 1.0f / count;
     const float open_was = sum / weight;
     const float3 light = light_sum.rgb / weight;
     const float open_hold = kRtHoldSpread * short_open(open_about.mean).spread + 0.01f;
-    const float open_held = lone ? open_was : clamp(open_was, min(raw, open_about.mean - open_hold), max(raw, open_about.mean + open_hold));
-    const float3 light_held = lone ? light : rt_hold(light, raw_light, light_mean, light_about);
+    const float open_held = lone ? open_was : clamp(open_was, open_about.mean - open_hold, open_about.mean + open_hold);
+    const float3 light_held = lone ? light : rt_hold(light, light_first / max(taps, 1.0f), light_about);
     g_out[id.xy] = rt_finite(float4(lerp(open_held, raw, share), count / most_frames(), light_about.mean, light_about.spread));
     g_light[id.xy] = rt_finite(float4(lerp(light_held, raw_light, share), open_about.mean));
 }

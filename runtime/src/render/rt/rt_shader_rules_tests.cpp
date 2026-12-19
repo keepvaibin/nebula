@@ -601,7 +601,7 @@ bool every_surface_takes_the_sun_it_faces() {
     // The frame word's (g_more.z) named bits are each their own, over the files that name them: on bit 22 the flag was
     // rt_tone.hlsli's kRtSceneLinear too, and Melty Molten's picture went to the target without its display curve.
     const std::string named = frame + shader("rt_tone.hlsli") + shader("rt_common.hlsli") + walk;
-    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight"};
+    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight", "kRtLongGap"};
     std::set<unsigned long> bits;
     for (const std::string_view name : names) {
         const std::string head = std::string(name) + " = 1u << ";
@@ -638,8 +638,8 @@ bool a_settled_light_keeps_its_detail() {
                   "rt_lights_space.hlsl: a settled pixel (its noise at most a small share of its light) keeps its value before any tap");
 }
 
-// A lamp's highlight with no history behind it is its surface's mean, not one frame as traced (rt_lights_time.hlsl): no pass
-// over space comes after, and after a cut the Observatory's floor was drawn with a black pinhole wherever the one ray met
+// A lamp's highlight with no history behind it is its surface's mean, not one frame as traced (rt_lights_time.hlsl): the pass
+// over space after it has no history to go by yet, and after a cut the Observatory's floor was drawn with a black pinhole wherever the one ray met
 // no lamp. The mean gives way to the pixel's own as the history grows, and ends within a quarter of a second.
 bool a_new_highlight_is_its_surfaces_mean() {
     const std::string text = shader("rt_lights_time.hlsl");
@@ -647,8 +647,8 @@ bool a_new_highlight_is_its_surfaces_mean() {
     const size_t mean = filter.find("now = lerp(now, about, spec_young("), none = filter.find("if (history.a <= 0.0f) {");
     const double frames = constant(text, "kSpecYoungFrames"), rough = constant(text, "kSpecYoungRough");
     return expect(mean != std::string::npos && none != std::string::npos && mean < none && holds(body(text, "float spec_young("), "1.0f - frames /") &&
-                      holds(body(text, "void main(uint3 id"), "spec_about /= spec_taps + 1.0f;") &&
-                      holds(body(text, "void main(uint3 id"), "if (spec && (spec_new || dot(spec_raw, kLuminance) > 0.0f") && frames >= 4.0 && frames <= 15.0 &&
+                      holds(body(text, "void main(uint3 id"), "spec_about /= taps + 1.0f;") &&
+                      holds(body(text, "void main(uint3 id"), "if (near && spec_first > 0.0f && spec_young(") && frames >= 4.0 && frames <= 15.0 &&
                       rough > 0.0 && rough <= 0.3,
                   "rt_lights_time.hlsl: a highlight with no history takes its surface's mean before it is kept, lit itself or not");
 }
@@ -802,6 +802,45 @@ bool a_shadow_goes_with_its_caster() {
     return ok;
 }
 
+// One rule for every signal's history (rt_history.hlsli): no pixel's own ray widens what its history is held in, the share a
+// change takes is graded (rt_short's `moved`, rt_moved_frames), a spike meets one limit, and a history older than a quarter of a
+// second counts for little until it is seen again (rt_revalidated, the walk's kRtLongGap).
+bool every_history_forgets_by_one_rule() {
+    bool ok = true;
+    for (const char* file : {"rt_lights_time.hlsl", "rt_near_time.hlsl", "rt_reflect_time.hlsl", "rt_clear_time.hlsl", "rt_sun_time.hlsl", "rt_history.hlsli"}) {
+        const std::string text = shader(file);
+        ok &= expect(!text.empty() && !holds(text, "min(raw.") && !holds(text, "min(raw, ") && !holds(text, "min(least, raw") && !holds(text, "max(most, raw") && !holds(text, "max(high, own"),
+                     (std::string(file) + ": no ray widens its own hold").c_str());
+        if (std::string_view(file) != "rt_history.hlsli") {
+            ok &= expect(holds(text, "rt_revalidated("), (std::string(file) + ": a history over a quarter of a second old is young").c_str());
+        }
+        if (std::string_view(file) != "rt_sun_time.hlsl") {  // (a coin toss has no spike)
+            ok &= expect(holds(text, "rt_outlier("), (std::string(file) + ": the one limit of a spike").c_str());
+        }
+    }
+    const std::string frame = shader("rt_frame.hlsli");
+    std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::stringstream walk;
+    walk << walk_in.rdbuf();
+    return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
+}
+
+// What the clear layer averages is light (rt_clear.hlsl, rt_clear_time.hlsl): the tone and the fog are laid on the average, once.
+bool the_clear_layer_averages_light() {
+    const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 id"), put = body(time, "void put(");
+    return expect(holds(clear, "as_light ? max(colour, 0.0f) : rt_tone(colour)") && !filter.empty() && !holds(filter, "rt_tone(") && !holds(filter, "rt_fogged(") &&
+                      holds(put, "rt_tone(light)") && holds(put, "rt_fogged("),
+                  "rt_clear_time.hlsl: light in the history, the tone and the fog on its average");
+}
+
+// A rough body under a sharp coat is smoothed by its body (rt_reflect_space.hlsl, rt_lobe.hlsli), and a moving or bulging mirror's
+// image is looked for where it stood (rt_reflect_time.hlsl; the optics: rt_reuse_tests.cpp).
+bool a_reflections_history_goes_with_its_surface() {
+    const std::string space = shader("rt_reflect_space.hlsl"), time = body(shader("rt_reflect_time.hlsl"), "void main(uint3 id");
+    return expect(holds(space, "rt_lobe_blurred(") && holds(space, "kFewTaps"), "rt_reflect_space.hlsl: the body's lobe sets the taps, and few are told") &
+           expect(holds(time, "normal_then(") && holds(time, "rt_mirrored(") && holds(time, "bulge_at("), "rt_reflect_time.hlsl: a moving and a curved mirror");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -831,6 +870,9 @@ int main(int argc, char** argv) {
     ok &= a_pools_froth_is_beside_its_mirror();
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
+    ok &= every_history_forgets_by_one_rule();
+    ok &= the_clear_layer_averages_light();
+    ok &= a_reflections_history_goes_with_its_surface();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

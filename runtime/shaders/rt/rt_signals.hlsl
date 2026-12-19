@@ -63,7 +63,8 @@ float frames_at(int2 p) {
     case kSignalHighlights: return average.a * 32.0f * scale;
     case kSignalNear: return average.g * 16.0f * scale;
     case kSignalReflections: return g_moments.Load(int3(p, 0)).r;
-    default: return 0.0f;  // the clear layer's keeps none
+    case kSignalClear: return floor(average.a * 0.5f);  // rt_clear_time.hlsl clear_pack
+    default: return 0.0f;
     }
 }
 

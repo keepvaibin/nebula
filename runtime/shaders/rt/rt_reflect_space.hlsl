@@ -17,6 +17,14 @@
 // A sky miss's image is at infinity, where the footprint is the lobe's angle alone (hundreds of pixels at roughness
 // 0.5): it is held to kMissFootprint pixels (times the widening), so the sky's blur does not carry across a near
 // image's edge. The lobe's normal bound is the cosine to the power 0.5 / m (at least 4: 60 degrees apart weigh 0.06).
+// A clear coat over a rough body: one signal of two images. The body's rays are the noise, so the body's lobe sets the taps
+// (the coat's, sharp, set none, and a varnished stone kept its body's grain); a tap then counts by its light as well, within
+// kCoatEdge of the noise left, so the coat's sharp image keeps its edges.
+// The noise left is the light's spread about the pixel over the root of the frames it holds (rt_reflect_time.hlsl). Under
+// kSettled of the light the pixel keeps its own value and reads no taps; over it a rough lobe always has the taps beside it,
+// for rays that end close by (a chin over a collar, a wheel in its arch) made the footprint less than a pixel, and left them
+// one ray each. Taps that came to less than kFewTaps samples' worth, (sum w)^2 / sum w^2, are no mean of anything: a young
+// pixel takes its surface's plain mean there instead, and one with no such tap stays its own.
 // Channels: rgb the radiance seen, a the ray's length (0: no reflection here). Pass constants: g_pass.y the step;
 // g_pass.w bit 1: S.normal bound at t13 (the lobe by the shading normal, the plane by the geometric one, each whole;
 // without it the guide's packed normal for both); bit 2: n bound at t14.
@@ -28,11 +36,17 @@ Texture2D<float4> g_in : register(t9);
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_normals : register(t13);  // S.normal: rg the shading normal, ba the geometric one (rt_oct)
-Texture2D<float> g_frames : register(t14);  // n, this frame's (rt_reflect_time.hlsl)
+Texture2D<float4> g_frames : register(t14);  // this frame's (rt_reflect_time.hlsl): r n, b the light's spread about the pixel
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
 // A sky miss's footprint at most, pixels (before the widening): the kernel's reach at step 2 (2 taps of 2, 4 to 5.7).
 static const float kMissFootprint = 4.0f;
+static const float kCoatEdge = 3.0f;
+static const float kSettled = 0.02f;
+// The least footprint of a rough lobe whose noise is not settled, pixels: the eight beside it at step 1.
+static const float kLeastFootprint = 2.5f;
+static const float kFewTaps = 2.5f;
+static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -44,7 +58,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const int2 pixel = int2(id.xy);
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    const float roughness = rt_lobe_rough(pixel, g_material.Load(int3(pixel, 0)).r);
+    bool coated;
+    const float roughness = rt_lobe_blurred(pixel, g_material.Load(int3(pixel, 0)).r, coated);
     if (centre.a == 0.0f || guide.a == 0.0f || roughness < 0.05f || (g_more.z & 2048u) != 0u) {  // raw signals: the centre alone
         g_out[id.xy] = rt_finite(centre);
         return;
@@ -60,11 +75,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float m = roughness * roughness;
     const float lobe = max(0.5f / max(m, 0.001f), 4.0f);
     const float half_angle = 1.5707963f * m / (1.0f + m);
-    float widen = 1.0f;
+    const float bright = dot(centre.rgb, kLum);
+    float widen = 1.0f, left = bright;  // left: the noise left in the average
+    float held = 1.0f;                  // the frames it holds
     if ((g_pass.w & 4u) != 0u) {
         // rt_reflect_time.hlsl's frames at this roughness; an n past them (frames fell with the rate) is held to them.
         const float frames = lerp(8.0f, 32.0f, saturate((roughness - 0.05f) / 0.25f)) * rt_history_scale();
-        widen = sqrt(frames / clamp(g_frames.Load(int3(pixel, 0)), 1.0f, frames));
+        const float4 behind = g_frames.Load(int3(pixel, 0));
+        held = clamp(behind.r, 1.0f, frames);
+        widen = sqrt(frames / held);
+        left = max(behind.b, 0.0f) / sqrt(held * float(step_));  // the first step's taps have halved it by the second
+        if (left <= kSettled * bright) {
+            g_out[id.xy] = rt_finite(centre);
+            return;
+        }
     }
     // The length the footprint is set by: the pixel's own for a near mirror, the mean of its 3 x 3 on the same object for
     // a rough lobe (above).
@@ -92,6 +116,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (centre.a >= kNoOccluder) {
         footprint = min(footprint, kMissFootprint * widen);
     }
+    if (step_ == 1) {
+        footprint = max(footprint, kLeastFootprint * length_eased);
+    }
     // A tap weighs something only nearer than the footprint (`within`): as many of them each way as lie there, none for a
     // lobe narrower than the step, whose pixel stays its own.
     const int taps = int(min(ceil(footprint / float(step_)), 3.0f)) - 1;
@@ -102,7 +129,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float length_room = lerp(0.1f, 1.0f, length_eased);
     const float rough_norm = roughness * roughness * 0.99f + 0.01f;
     float3 sum = centre.rgb * (kTap[0] * kTap[0]);
-    float weight = kTap[0] * kTap[0];
+    float weight = kTap[0] * kTap[0], squares = weight * weight;
+    float3 plain = float3(0.0f, 0.0f, 0.0f);  // its surface's taps, by their place alone
+    float plain_weight = 0.0f;
+    const float like = 1.0f / (kCoatEdge * left + 0.01f);
     [loop] for (int y = -taps; y <= taps; ++y) {
         [loop] for (int x = -taps; x <= taps; ++x) {
             if (x == 0 && y == 0) {
@@ -125,10 +155,21 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float facing = pow(max(dot(normal, near_normal), 0.0f), lobe);
             const float length_like = exp(-abs(value.a - reach) / (length_room * reach + 10.0f));
             const float rough_like = saturate(1.0f - abs(g_material.Load(int3(at, 0)).r - roughness) / rough_norm);
-            const float w = kTap[abs(x)] * kTap[abs(y)] * same * facing * length_like * rough_like * within;
+            const float near_place = kTap[abs(x)] * kTap[abs(y)] * same * facing * rough_like;
+            const float edge = coated ? exp(-abs(dot(value.rgb, kLum) - bright) * like) : 1.0f;
+            const float w = near_place * length_like * within * edge;
             sum += value.rgb * w;
             weight += w;
+            squares += w * w;
+            plain += value.rgb * near_place;
+            plain_weight += near_place;
         }
     }
-    g_out[id.xy] = rt_finite(float4(sum / weight, centre.a));
+    float3 now = sum / weight;
+    const float samples = weight * weight / squares;
+    if (samples < kFewTaps && held < 4.0f && plain_weight > 0.0f && !coated) {
+        const float3 about = (plain + centre.rgb * (kTap[0] * kTap[0])) / (plain_weight + kTap[0] * kTap[0]);
+        now = lerp(now, about, saturate(kFewTaps - samples) * saturate((4.0f - held) / 3.0f) * length_eased);
+    }
+    g_out[id.xy] = rt_finite(float4(now, centre.a));
 }

@@ -207,6 +207,15 @@ float rt_history_scale() {
     return scale > 0.0f ? scale : 1.0f;
 }
 
+// The frames behind a history after a picture held for longer than a quarter of a second (rt_walk.h kRtIntervalLongest; bit 25 of
+// g_more.z, set by the walk): what it shows may be long gone, so it counts as kRevalidated frames and is checked as it is used,
+// whatever its length; else its own. A cut's history is none at all (g_kept.z).
+static const uint kLongGap = 1u << 25u;
+static const float kRevalidated = 2.0f;
+float rt_revalidated(float frames) {
+    return (g_more.z & kLongGap) != 0u ? min(frames, kRevalidated) : frames;
+}
+
 // Ray tracing's parts as the player set them (RtPart's order): 0 off, 1 low, 2 medium, 3 high.
 static const uint kPartSun = 0u, kPartLights = 1u, kPartIndirect = 2u, kPartReflect = 3u, kPartTransmit = 4u, kPartVolume = 5u;
 uint rt_part(uint part) {

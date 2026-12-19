@@ -91,9 +91,11 @@ enum class RtRes : std::uint8_t {
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight; over time with the noise's
     // moments; the noise's deviation smoothed once (rt_lights_variance.hlsl); over space by turns; D, the light they add
     // as a share of the surface's colour (rgb); the highlights over time (rt_lights_time.hlsl: rgb, a the frames held over
-    // most_frames), which the specular picture adds (rt_reflect_out.hlsl).
+    // most_frames), the short average of them about the pixel (rg its mean and spread: rt_history.hlsli), and them over space
+    // (rt_spec_space.hlsl), which the specular picture adds (rt_reflect_out.hlsl).
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec, LightsAverage, LightsAverageBefore, Moments, MomentsBefore,
     LightsDeviation, LightsBlurA, LightsBlurB, LightsOut, LightsSpecAverage, LightsSpecAverageBefore,
+    LightsSpecShort, LightsSpecShortBefore, LightsSpecOut,
     // The sky and bounce light (rt_indirect.hlsl) at half size: its reservoirs (the sample's place, normal and M; its
     // light and W), the receivers' guide and motion, I raw; over time and space by the lamps' filters at half size; I
     // at full size (rt_indirect_up.hlsl), in light units.
@@ -122,13 +124,14 @@ enum class RtRes : std::uint8_t {
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
     // traced, SunSoft2 as rt_transmit.hlsl filters it), T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
-    // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over); that colour
-    // over time (rt_clear_time.hlsl: rgb, a this frame's cover), which the renderer draws in its place where it ran. The
+    // its alpha (rt_clear.hlsl: a 1 where it covers; RenderCore::rt_clear_over): rgb light where its filter over time follows, which
+    // averages light (ClearAverage: rgb, a the frames held and the cover) and writes it toned and under the fog
+    // (ClearShown: rt_clear_time.hlsl) for the renderer to draw; with no such filter, in the display's range itself. The
     // guide keeps the frame before's for its test of the same surface. Shape2 is the surface's smooth normal whole
     // (octahedral, two halves): the guide's packed one is 1.5 degree steps, and a fall's sheet bent by its ribs against
     // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
     ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoft2, Transmit, Clear,
-    ClearAverage, ClearAverageBefore,
+    ClearAverage, ClearAverageBefore, ClearShown,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
     // then the air in front of each cell integrated from the eye (rt_scatter.hlsl: rgb the light the air scatters toward
@@ -203,8 +206,8 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::LightsTime, "lights-time",
      {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::Reservoirs,
-      RtRes::LightsSpec, RtRes::LightsSpecAverageBefore, RtRes::Material},
-     {RtRes::LightsAverage, RtRes::Moments, RtRes::LightsSpecAverage}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+      RtRes::LightsSpec, RtRes::LightsSpecAverageBefore, RtRes::Material, RtRes::LightsSpecShortBefore},
+     {RtRes::LightsAverage, RtRes::Moments, RtRes::LightsSpecAverage, RtRes::LightsSpecShort}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The built-in denoiser's variance pass (rt::BuiltInDenoiser): the noise's deviation, once for the three steps.
     {RtShader::LightsVariance, "lights-variance", {RtRes::LightsAverage, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
      RtGrid::Pixels, 0u, 0u},
@@ -214,6 +217,10 @@ inline constexpr RtNode kRtNodes[] = {
      RtGrid::Pixels, 2u, 0u},
     {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
      RtGrid::Pixels, 4u, 1u},
+    // Their highlights over space, one step, where the average still has noise (rt_spec_space.hlsl).
+    {RtShader::SpecSpace, "lights-spec-space",
+     {RtRes::LightsSpecAverage, RtRes::LightsSpecShort, RtRes::Guide, RtRes::Material, RtRes::Normals}, {RtRes::LightsSpecOut}, RtCache::None,
+     RtGrid::Pixels, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather at half size reads it.
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
@@ -248,7 +255,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::ReflectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     {RtShader::ReflectTime, "reflect-time",
      {RtRes::ReflectRaw, RtRes::ReflectAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::Material,
-      RtRes::ReflectFramesBefore},
+      RtRes::ReflectFramesBefore, RtRes::Normals},
      {RtRes::ReflectAverage, RtRes::ReflectMoved, RtRes::ReflectFrames}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, true},
     {RtShader::ReflectSpace, "reflect-space-1",
      {RtRes::ReflectAverage, RtRes::None, RtRes::Guide, RtRes::Material, RtRes::Normals, RtRes::ReflectFrames}, {RtRes::ReflectBlur},
@@ -269,7 +276,7 @@ inline constexpr RtNode kRtNodes[] = {
     // highlights and I where they ran (rt_optional_read).
     {RtShader::ReflectOut, "reflect-out",
      {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect,
-      RtRes::LightsSpecAverage},
+      RtRes::LightsSpecOut},
      {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
     // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
@@ -311,7 +318,7 @@ inline constexpr RtNode kRtNodes[] = {
     // Its colour over time where the surface stayed the same (rt_clear_time.hlsl): one ray of each light a pixel and
     // frame left its stipple on shallow water, a bubble's film and a crystal's edges.
     {RtShader::ClearTime, "clear-time", {RtRes::Clear, RtRes::ClearAverageBefore, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2},
-     {RtRes::ClearAverage}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+     {RtRes::ClearAverage, RtRes::ClearShown}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // An outside denoiser's guides, where one asks (RtPlan::guides), from the opaque layer's surfaces and the reflection
     // and bounce rays' lengths where those ran this frame, and the clear layer's surface where it covers (water, glass:
     // the denoiser takes the picture with that layer drawn in, so its guides there are the layer's), all where written
@@ -343,7 +350,7 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::LightsAverageBefore, RtRes::Reservoirs, RtRes::ReservoirsBefore},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 2u, 0u},
     {RtShader::Signals, "signal-highlights",
-     {RtRes::LightsSpec, RtRes::LightsSpecAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::LightsSpecAverage, RtRes::None,
+     {RtRes::LightsSpec, RtRes::LightsSpecAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::LightsSpecOut, RtRes::None,
       RtRes::LightsSpecAverageBefore},
      {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 3u, 0u},
     {RtShader::Signals, "signal-reflections",
@@ -401,7 +408,7 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
            (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
            (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
            (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
-           (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecAverage)) ||
+           (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecOut)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem));
@@ -446,6 +453,7 @@ struct RtResInfo {
            : res == RtRes::ReservoirsBefore    ? RtRes::Reservoirs
            : res == RtRes::LightsAverageBefore ? RtRes::LightsAverage
            : res == RtRes::LightsSpecAverageBefore ? RtRes::LightsSpecAverage
+           : res == RtRes::LightsSpecShortBefore   ? RtRes::LightsSpecShort
            : res == RtRes::MomentsBefore       ? RtRes::Moments
            : res == RtRes::GiReservoirsBefore    ? RtRes::GiReservoirs
            : res == RtRes::GiWeightsBefore       ? RtRes::GiWeights
@@ -649,6 +657,8 @@ inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRt
                                  kRtViewShift = 16u, kRtWideScene = 1u << 19u, kRtCountItems = 1u << 20u, kRtFarGlow = 1u << 21u,
                                  kRtSunBothWays = 1u << 23u;  // 22: rt_tone.hlsli kRtSceneLinear
 inline constexpr std::uint32_t kRtNoGlowLight = 1u << 24u;
+// The frame before is longer ago than kRtIntervalLongest (RtFrameInput::long_gap; rt_frame.hlsli rt_revalidated).
+inline constexpr std::uint32_t kRtLongGap = 1u << 25u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the exposure is the stage's, so the pictures differ by the light the glows give alone.
@@ -981,6 +991,7 @@ struct RtFrameInput {
     float stage_seconds = 0.0f;            // the stage's time, wrapped at an hour (rt_stage_seconds; g_stage.z)
     std::uint32_t parts = kRtPartsHigh;
     bool cut = false;                      // the camera cut or the stage changed: no history
+    bool long_gap = false;                 // the tracer's frame before began over kRtIntervalLongest ago (a pause, a hitch)
     bool no_history = false;               // no history whatever the camera did (--diagnostics rt-no-history)
     bool reference = false;                // the reference picture: kRtReferenceSamples of the sun, no filter
     bool paths = false;                    // the path-traced reference (--diagnostics rt-paths): every signal traced
