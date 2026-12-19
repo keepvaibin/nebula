@@ -23,7 +23,7 @@ def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, size
     (folder / "run" / "pictures").mkdir(parents=True)
     run = folder / "run"
     (folder / "test.json").write_text(json.dumps({"harness": 1, "name": name, "about": "request", "bare": True, "settings": list(settings), "steps": steps,
-                                                  "expect": list(expect), **({"continue_from": continued} if continued else {})}), encoding="utf-8")
+                                                  "expect": list(expect)}), encoding="utf-8")
     lines = [card] + (["[rt] parts: preset %s" % preset] if preset else [])
     lines += ["[    1.700] host: frame 100, file reads 1, renderer frames %d" % shown,
               "[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0"]
@@ -36,7 +36,9 @@ def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, size
         luma_test.write_png(run / "pictures" / (n + ".png"), w, h, row * h)
     was, luma_test.HOST_SYSTEM = luma_test.HOST_SYSTEM, system
     try:
-        checks = luma_test.evaluate(luma_test.read_test(folder), "d3d12", run,
+        test = luma_test.read_test(folder)
+        test["continue_from"] = continued   # set here: a bare test, which needs no game half, cannot name one
+        checks = luma_test.evaluate(test, "d3d12", run,
                                     {"code": 0, "seconds": 1.0, "mods": [], "software": software, "screen": screen})[2]
     finally:
         luma_test.HOST_SYSTEM = was
