@@ -638,6 +638,21 @@ bool a_settled_light_keeps_its_detail() {
                   "rt_lights_space.hlsl: a settled pixel (its noise at most a small share of its light) keeps its value before any tap");
 }
 
+// A lamp's highlight with no history behind it is its surface's mean, not one frame as traced (rt_lights_time.hlsl): no pass
+// over space comes after, and after a cut the Observatory's floor was drawn with a black pinhole wherever the one ray met
+// no lamp. The mean gives way to the pixel's own as the history grows, and ends within a quarter of a second.
+bool a_new_highlight_is_its_surfaces_mean() {
+    const std::string text = shader("rt_lights_time.hlsl");
+    const std::string filter = body(text, "float4 spec_over_time(");
+    const size_t mean = filter.find("now = lerp(now, about, spec_young("), none = filter.find("if (history.a <= 0.0f) {");
+    const double frames = constant(text, "kSpecYoungFrames"), rough = constant(text, "kSpecYoungRough");
+    return expect(mean != std::string::npos && none != std::string::npos && mean < none && holds(body(text, "float spec_young("), "1.0f - frames /") &&
+                      holds(body(text, "void main(uint3 id"), "spec_about /= spec_taps + 1.0f;") &&
+                      holds(body(text, "void main(uint3 id"), "if (spec && (spec_new || dot(spec_raw, kLuminance) > 0.0f") && frames >= 4.0 && frames <= 15.0 &&
+                      rough > 0.0 && rough <= 0.3,
+                  "rt_lights_time.hlsl: a highlight with no history takes its surface's mean before it is kept, lit itself or not");
+}
+
 // With ray tracing off nothing of it is compiled (TO-PEER 49): rt_backend_d3d12.cpp's passes made ahead are loaded from
 // the pipeline cache alone (make_pass's last argument, cached_only, true), a pass not yet begun is not loaded once the set
 // is let go, and the cold-pass diagnostic loads none ahead. Compiling them held a cold driver's boot 20.2 s (NEB-N05).
@@ -792,6 +807,7 @@ int main(int argc, char** argv) {
     ok &= maps_are_read_at_their_footprint();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
+    ok &= a_new_highlight_is_its_surfaces_mean();
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
