@@ -1427,7 +1427,9 @@ a.docs-nav-heading[aria-current='page'] {
   border: 1px solid var(--line);
   border-radius: 10px;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 .docs-quiz-option:hover {
   border-color: var(--link);
@@ -1557,7 +1559,10 @@ a.docs-nav-heading[aria-current='page'] {
   color: var(--ink-soft);
   font-size: 14px;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    color 0.14s ease;
 }
 .docs-lang-pill:hover {
   border-color: var(--link);

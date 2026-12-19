@@ -331,7 +331,8 @@ document.addEventListener('keydown', (event) => {
         store.set(qId, correct);
       } else {
         feedback.className = 'docs-quiz-feedback is-wrong';
-        feedback.innerHTML = '<p class="docs-quiz-verdict">Not quite — give another choice a try.</p>';
+        feedback.innerHTML =
+          '<p class="docs-quiz-verdict">Not quite — give another choice a try.</p>';
         resetBtn.hidden = false;
       }
     };

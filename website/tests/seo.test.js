@@ -259,7 +259,12 @@ test('ray tracing is described on v2, graphics and setup among the player pages,
   for (const [path, html] of blog) assert.doesNotMatch(html, RT, path);
   const howTo = [...docs].find(([path]) => path.endsWith(howToPath));
   assert.ok(howTo, 'the ray tracing how-to is rendered');
-  for (const table of ['NebulaData/Materials.tsv', 'NebulaData/Glow.tsv', 'NebulaData/Water.tsv', 'NebulaData/Celestial.tsv'])
+  for (const table of [
+    'NebulaData/Materials.tsv',
+    'NebulaData/Glow.tsv',
+    'NebulaData/Water.tsv',
+    'NebulaData/Celestial.tsv',
+  ])
     assert.ok(howTo[1].includes(table), table);
   for (const route of routes) {
     const copy = JSON.stringify(copies.get(route.path));
