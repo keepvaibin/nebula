@@ -699,6 +699,8 @@ void RendererD3D11::begin_frame() {
                 ctx->GetData(frame.frame_time[1].Get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && end >= start) {
                 const double gpu_ms = static_cast<double>(end - start) * 1000.0 / static_cast<double>(disjoint.Frequency);
                 frame_gpu_.add(gpu_ms, frame.scene_drawn, frame.generated);
+                // Direct3D 11 has no call that reads its clock beside the runtime's: the length is the card's, the place the read's.
+                galaxy::timeline::record_gpu(0u, gpu_ms, frame.fence);
                 const float before = frame_gpu_ema_ms_.load(std::memory_order_relaxed);
                 frame_gpu_ema_ms_.store(before == 0.0f ? static_cast<float>(gpu_ms)
                                                        : before + (static_cast<float>(gpu_ms) - before) * 0.1f,

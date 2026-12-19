@@ -1506,6 +1506,7 @@ private:
         bool ok = false;
     } gpu_clock_;
     bool calibrate_gpu_clock();
+    [[nodiscard]] long long runtime_moment(std::uint64_t ticks) const;
     void write_frame_record(std::FILE* records, const std::uint64_t ticks[2]);
     // --diagnostics gpu-passes: GPU time by pass for present-stats' gpu-pass-ms (RendererD3D12's). A mark starts a pass in
     // the frame's commands; the time to the next mark (or the frame's end) is that pass's. The curved surfaces' sort,

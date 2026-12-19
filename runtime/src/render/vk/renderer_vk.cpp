@@ -2291,6 +2291,10 @@ void RendererVk::begin_frame() {
         if (interval) {
             const double gpu_ms = static_cast<double>(*interval) * timestamp_period_ns_ / 1'000'000.0;
             frame_gpu_.add(gpu_ms, frame_scene_drawn_[frame_slot_], frame_generated_[frame_slot_]);
+            if (galaxy::timeline::recording()) {
+                galaxy::timeline::record_gpu(calibrate_gpu_clock() ? static_cast<std::uint64_t>(runtime_moment(ticks[1])) : 0u, gpu_ms,
+                                             frame.fence);
+            }
             stats_.gpu_ms += gpu_ms;
             ++stats_.gpu_samples;
             gpu_window_.ms += gpu_ms;
@@ -3152,6 +3156,12 @@ bool RendererVk::calibrate_gpu_clock() {
 #endif
 }
 
+// A timestamp of the GPU in the runtime's clock, by the last calibrate_gpu_clock that read it.
+long long RendererVk::runtime_moment(std::uint64_t ticks) const {
+    const double ns = static_cast<double>(static_cast<std::int64_t>(ticks - gpu_clock_.device)) * timestamp_period_ns_;
+    return static_cast<long long>(gpu_clock_.runtime) + std::llround(ns * static_cast<double>(galaxy::qpc_frequency()) / 1e9);
+}
+
 // --diagnostics present-records (G10.11): one line "G present-id submit begin colour end acquire slot-wait clock sixteenths" for the
 // slot's last frame, as its timestamps are read back. submit is the runtime's clock before the submission (the P lines'
 // clock); begin and end are the GPU's timestamps at the top and the bottom of the frame's commands, and colour one at
@@ -3171,9 +3181,7 @@ void RendererVk::write_frame_record(std::FILE* records, const std::uint64_t tick
         if (!calibrated) {
             return std::llround(static_cast<double>(t) * timestamp_period_ns_);
         }
-        const double ns = static_cast<double>(static_cast<std::int64_t>(t - gpu_clock_.device)) * timestamp_period_ns_;
-        return static_cast<long long>(gpu_clock_.runtime) +
-               std::llround(ns * static_cast<double>(galaxy::qpc_frequency()) / 1e9);
+        return runtime_moment(t);
     };
     const FrameRecord& record = frame_records_[frame_slot_];
     std::fprintf(records, "G %u %lld %lld %lld %lld %lld %lld %d %u\n", record.present_id, static_cast<long long>(record.submit),

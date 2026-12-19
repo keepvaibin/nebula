@@ -168,6 +168,17 @@ inline void record(Event event, std::uint64_t a = 0u, std::uint64_t b = 0u) noex
     record_at(event, now(), a, b);
 }
 
+// A frame's time on the graphics card, as a renderer reads its two timestamps back (GpuBegin, GpuEnd): `ended` is its end in
+// this clock where the renderer can tell (a calibrated clock), else 0 and the pair stands at the moment it is read; `ms` is
+// the card's own measure either way.
+inline void record_gpu(std::uint64_t ended, double ms, std::uint64_t fence) noexcept {
+    if (!recording() || !(ms >= 0.0)) return;
+    const std::uint64_t end = ended != 0u ? ended : now();
+    const std::uint64_t length = static_cast<std::uint64_t>(ms * static_cast<double>(::galaxy::qpc_frequency()) / 1000.0);
+    record_at(Event::GpuBegin, end > length ? end - length : 0u, fence);
+    record_at(Event::GpuEnd, end, fence);
+}
+
 // Called once on the main thread before any worker thread starts.
 inline void initialize() noexcept {
     if (!::galaxy::diagnosing(::galaxy::kDiagnoseTimeline)) {
