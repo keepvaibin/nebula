@@ -698,6 +698,36 @@ bool two_sun_rays_are_one_whichever_is_first() {
     return ok;
 }
 
+// A soap bubble's two films (rt_clear.hlsl): what both send back and what both pass, a colour at a time, sum to 1 whatever
+// the film's colour; and the far film's share is taken in one place (rt_transmit.hlsl leaves it out of the view through).
+bool a_soap_bubble_sends_back_no_more_than_it_meets() {
+    const std::string clear = shader("rt_clear.hlsl"), transmit = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(clear, "film ? 2.0f * film_r / (1.0f + film_r) : ") && !holds(clear, "film_back") &&
+                         holds(transmit, "* (film ? 1.0f : (1.0f - far_f) / (1.0f + far_f));"),
+                     "the two films' shares are one slab's, in rt_clear.hlsl alone");
+    ok &= expect(holds(body(clear, "uint clear_mode("), "(g_items.Load(at + 60u) & 255u) == 0u ? kOpticFilm") &&
+                     holds(transmit, "ior < kRtAirMost ? (g_items.Load(at + 60u) & 255u) == 0u : abs(ior - kRtWaterIor) < 0.015f && thickness < kThinGlass"),
+                 "the two passes tell a film alike");
+    for (int i = 0; i <= 100; ++i) {
+        const double face = i / 100.0;
+        for (const double swing : {0.0, 1.0, 2.0, 4.0}) {
+            const double r = face * swing / std::max((1.0 - face) * (1.0 - face) + face * swing, 1.0e-6);
+            // Every bounce between the two films summed.
+            double back = r, passed = 0.0, between = 1.0 - r;
+            for (int k = 0; k < 100000 && between > 1.0e-12; ++k) {
+                passed += between * (1.0 - r);
+                between *= r;
+                back += between * (1.0 - r);
+                between *= r;
+            }
+            const double share = 2.0 * r / (1.0 + r);
+            ok &= expect(share <= 1.0 && (r > 0.999 || (std::abs(share - back) < 1.0e-6 && std::abs(1.0 - share - passed) < 1.0e-6)),
+                         "a bubble's share is its two films' bounces summed");
+        }
+    }
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -721,6 +751,7 @@ int main(int argc, char** argv) {
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
     ok &= two_sun_rays_are_one_whichever_is_first();
+    ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

@@ -868,6 +868,9 @@ void transmit_pixel(uint3 id, bool lone) {
     // A solid body of glass of water's index (not a film: thicker than kThinGlass; not an air body or ice by its index):
     // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), walked straight through.
     const bool water_body = klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
+    // A soap bubble's skin in air, as rt_clear.hlsl clear_mode tells it (kOpticFilm).
+    const bool film = klass == kClassGlass && !rt_eye_under() && !rt_clear_fall(at) &&
+                      (ior < kRtAirMost ? (g_items.Load(at + 60u) & 255u) == 0u : abs(ior - kRtWaterIor) < 0.015f && thickness < kThinGlass);
     const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
     // A fall's sheet by its smooth shape (the vertices' normal, the guide's, toward the eye), never its facet: a curved
     // lip is a few coarse facets, and by each facet's own normal the strands, the ribs' bend and the way back out turned
@@ -1297,7 +1300,8 @@ void transmit_pixel(uint3 id, bool lone) {
                     inner_glint += factor * shade_highlight(m_in, lobes_in, h.ns, -dir, rt_sun_about(h.ns), g_sun.w) * max(g_sun_light.rgb, 0.0f) *
                                    sun_v * (2.0f / (1.0f + far_f));
                 }
-                factor *= pow(face, 1.0f / transmit_cos_inside(c_ior, c2)) * (1.0f - far_f) / (1.0f + far_f);
+                // A soap film's far side takes its share in rt_clear.hlsl, with the near side's, by its colours there.
+                factor *= pow(face, 1.0f / transmit_cos_inside(c_ior, c2)) * (film ? 1.0f : (1.0f - far_f) / (1.0f + far_f));
                 from = h.at + look * max(0.003f * length(h.at), 0.5f);
                 phase = kStepLast;
             } else {
