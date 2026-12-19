@@ -1214,6 +1214,37 @@ fn what_is_drawn_opaque_is_opaque_to_both_records() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// 13b. What is a closed body of leaves, grass, spikes or paper lets no light through (RC11 4.8; measured on the meshes: no
+/// edge of it open, or a skin on the ground); tufts, leaf cards, petals and pages still do.
+#[test]
+fn only_what_is_thin_lets_light_through() {
+    let tables = super::super::census_invariants::shipped().unwrap();
+    let transport = |signature: u64, only: &str| {
+        let row = tables.materials.iter().find(|r| r.signature == signature && r.only == only).unwrap_or_else(|| panic!("{signature:016x} {only}: no row"));
+        materials_table::surface(row, tables.substances.get(&row.substance).unwrap(), materials_table::ArtColour::MAP).transport
+    };
+    for (signature, only) in [
+        (0x27e7_4465_c288_7edd_u64, ""),     // lavamazecubeplanet/LeefMat_v: the hedges
+        (0x6493_d2e4_9aee_71af, ""),         // lavamazecubeplanetlow/LeefMat_v
+        (0x31ce_2aa1_0d6f_410e, ""),         // CactusSpikeMat_v: three-sided spikes, their feet in the cactus
+        (0x9b3c_187b_81ee_f041, ""),         // palmisland/LawnMat_v: the island's ground
+        (0xbe8f_4928_4ab5_ac69, ""),         // the race planets' karekusa_v: patches of dead grass on the ground
+        (0x24d7_0a90_fd8f_3fd8, "twinpeanutsplanetalow/kokedama_low_v"),
+        (0x77cb_726f_9f03_2c55, ""),         // astrolibrary/BookShelfMat_v
+        (0x2049_f481_2d4c_9629, ""),         // astroroomlibrary/Book_v
+        (0x3802_683d_1c24_085f, ""),         // the mansion's Book_A_v and naka_08_v
+        (0xd528_ea0a_c7aa_bb16, ""),         // the mansion's Book_B_v
+    ] {
+        assert_eq!(transport(signature, only), materials_table::Transport::Opaque, "{signature:016x} {only}");
+    }
+    for signature in [
+        0x24d7_0a90_fd8f_3fd8_u64,  // twinpeanutsplaneta/Grasses_v: tufts of fourteen triangles
+        0xfbda_bd2f_aeb0_16cf,      // teresamansiongateplanet/Grass1_v: tufts of five
+    ] {
+        assert_eq!(transport(signature, ""), materials_table::Transport::Thin, "{signature:016x}");
+    }
+}
+
 /// 13c. Seam 5, lights: no crystal shell is a lamp (every crystal cage and box, whole and breaking, 0 by its own row; no
 /// crystal shell or sheen layer lit); the Star Bits in a cage a glint (STAR_BITS_IN_CAGE candela); the shell's search
 /// light a headlight (SEARCH_LIGHT); no mark, emote, counter, cursor, speed line, dust, smoke, water, debris or shadow

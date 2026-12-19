@@ -437,7 +437,7 @@ signature	only	substance	set	state	reason	seen on
 1fe7b50ac96432bd		cotton		verified		mariotornado/Body1_v +1
 1ff1abac4e1343eb		sky		verified		astrodomeskyc/UnderUniverseMat_v
 200a18e04ea214fe		steel		verified		spaceshipstep/bolt_v +1
-2049f4812d4c9629		paper		verified		astroroomlibrary/Book_v
+2049f4812d4c9629		paper	through=0,0,0	verified		astroroomlibrary/Book_v
 2060c0ef15269b9e		glass-pane		verified		penguingoodsswimcap/lambert13_v
 20618da4e560f4a0		brick		verified		twinfalllakeplanetlow/lambert2_v
 2067551c108c78b9		gem		verified		crystalcagem/IndTex(2)
@@ -500,6 +500,7 @@ signature	only	substance	set	state	reason	seen on
 24baa7f457933dbc		plastic		verified		hopperbeltconveyermovepartsa/pink_v +2
 24d7034dc58cfe2d		petal		verified		windmouth/seed_v
 24d70a90fd8f3fd8		grass		verified		broadbeancrowdplanet/Grasses_v +2
+24d70a90fd8f3fd8	twinpeanutsplanetalow/kokedama_low_v	grass	through=0,0,0	verified	a closed ball of moss: no light comes through it; the tufts of its signature let it through
 24e876ee14b8caec		brick		verified		oceanfloatertowerrotatestepa/rotateA_v +2
 250e02b51daf638e		wood		verified		kameckship/mokume_v
 2511de41595a1170		tile		verified		smallmazeplanet/TileMat2_v
@@ -534,7 +535,7 @@ signature	only	substance	set	state	reason	seen on
 27c407ed65a19396		painted-metal		verified		minitrileglv1galaxy/lambert77_v
 27cfe932642d4386		grass	through=0,0,0	verified		starduststar/lambert137_v
 27d55aaded19eb70		cotton		verified		peachlow/PeachClothe2Mat_v
-27e74465c2887edd		leaf		verified		lavamazecubeplanet/LeefMat_v
+27e74465c2887edd		leaf	through=0,0,0	verified		lavamazecubeplanet/LeefMat_v
 27f3acd7cc4e44a7		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/side1_v(2) +5
 28283478c59c00e6		tile		verified		holediskdeathsandplanet/Brock_v +1
 283a70c8b9e4f8a9		cotton		verified		astrodomeentrancekitchen/cloth04_v
@@ -668,7 +669,7 @@ signature	only	substance	set	state	reason	seen on
 314cc24dc0315aad	wormeatenplanetd/blinn2_v(3)	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
 3166b8ae9885fb76		rock		verified		poltagroundrock/GroundRock_v
 31811d87377d90d1		rock		verified		tombspiderplanet/MainMat_v +9
-31ce2aa10d6f410e		leaf-waxy		verified		deathsandenvironmentsapotena/CactusSpikeMat_v +2
+31ce2aa10d6f410e		leaf-waxy	through=0,0,0	verified		deathsandenvironmentsapotena/CactusSpikeMat_v +2
 31d6a109ed74ab69		brick		verified		lavarotatestepsplanet/Back2B_v +1
 31e17d2a5f6e9d2c		paint-matte		verified		twinpeanutsplanetblow/GP1pMat
 31e6d45e6a239bc3		chitin		verified		tombspider/NewSpider2:blinn2_v +2
@@ -759,7 +760,7 @@ signature	only	substance	set	state	reason	seen on
 37b8aaf706db7a4d		marble		verified	C-11: a floor or a wall of polished stone	astrodomedemoastrogalaxy/AstrodemA_v
 37ce9e8e3ff7d68b		paint-matte		verified		neostarmanfort/Brown_v
 37f6e073c8baf5c3		steel	f0=art	verified		biribiribegomanspikeplanet/maruwaku_v +10
-3802683d1c24085f		paper		verified		teresamansionplanetb/Book_A_v +1
+3802683d1c24085f		paper	through=0,0,0	verified		teresamansionplanetb/Book_A_v +1
 380b2c315904620c		panel	emission=45	verified		bossbegoman/BossBegomanHead_m4_v +1
 3823a93abb50d667		steel		verified		cannonstormspaceshipplanet/bolt_v +1
 38315eb67cf04820		chitin		verified		tombspider/lambert35_v
@@ -1395,7 +1396,7 @@ signature	only	substance	set	state	reason	seen on
 645dd0e2ee93e673		painted-metal		verified		beamgoroundplanet/whitepla_v +6
 646e75887569197a		bone		verified		koopathorn/ThronMat_v +1
 648afc3a004cca1a		skin-smooth		verified		polta/MouthMat_v
-6493d2e49aee71af		leaf		verified		lavamazecubeplanetlow/LeefMat_v
+6493d2e49aee71af		leaf	through=0,0,0	verified		lavamazecubeplanetlow/LeefMat_v
 649661826b50abf5		gold		verified		coinblock/Question_Mat_v
 6499d585d05c0cdf		earth		verified		trialbubblesplanet/tsuchi01_v
 649e74846780f8eb		ice		verified		icemeramerakingbreak/BodyMat_v +13
@@ -1672,7 +1673,7 @@ signature	only	substance	set	state	reason	seen on
 772c483baf7dfc88		wood		verified		astrodomeentranceobservatory/itawood_v
 77725ff27cb4d3ac		skin		verified		peach/PeachSkinMat_v
 779eae42e415aff8		brick		verified		minioceanfloaterlandgalaxy/meisaiwall_v
-77cb726f9f032c55		paper		verified		astrolibrary/BookShelfMat_v
+77cb726f9f032c55		paper	through=0,0,0	verified		astrolibrary/BookShelfMat_v
 7808ff1dc8305fb0		brick		verified		koopavs3castlewallplanet/koopa02_v
 781e884f1bb4ab28		bone		verified		deathpromenaderotatecirclel/lambert10_v +2
 782a8cc791b56ee0		water		verified		heavenlybeachplanetwater/DxFallMat_v_x +1
@@ -2176,7 +2177,7 @@ signature	only	substance	set	state	reason	seen on
 9af7606678d50bb3		cloud		verified		normalmapboard/NormalBillCroud1
 9b1240e3ad9a2a2d		glass-pane		verified		marbleplanetelectron/FaceMat
 9b12887adcd4d7c3		bone		verified		pigpoppo/Kiba
-9b3c187b81eef041		grass		verified		palmisland/LawnMat_v
+9b3c187b81eef041		grass	through=0,0,0	verified		palmisland/LawnMat_v
 9b3e0b9499ff2f4c		rock		verified		poltaformationrock/PartsMat_v +11
 9b46c82114ba417e		gold		verified		heavensdoormiddleplanet/kinmekki_v +1
 9b4881dfafc4b5cf		grass	through=0,0,0	verified		cocotwina/lambert29_v +1
@@ -2658,7 +2659,7 @@ be3c7a9bc536cebf		brick		verified		homeplanet/lambert25_v +2
 be4af13359b86ebb		tile		verified		sandupdowntrirock/SandUpDownTowerTop0522b:lambert15_v +2
 be56249517dc19f0		skin-smooth		verified		kuribochief/Kuribo_Mat_v
 be5eb4593a6fa131		eye		verified		mogucchi/Eye_Mat_v
-be8f49284ab5ac69		grass		verified		teresaracegoalplanet/karekusa_v +1
+be8f49284ab5ac69		grass	through=0,0,0	verified		teresaracegoalplanet/karekusa_v +1
 be91fe561bfbda60		marble		verified	C-11: a floor or a wall of polished stone	astrodomeentrancekitchen/mableW_v
 be94bbde0c1d9ac3		wood		verified		challengeballrotatebridgea/lambert16_v
 be96b6a1c4865668		sky		verified		openingceremonysky/Sky1_v
@@ -3024,7 +3025,7 @@ d4b568f3ae87454b	yellowchip/lambert60	lacquer	albedo=0.8,0.55,0.04	verified	a ye
 d4c029a203e98d26		rock		verified		astrodomedemohomeplanet/lambert8_v
 d4dd8db6d41f01ba		painted-metal		verified		questionboxplanete/Purple01_v
 d51aed3ef59e9bd4		cotton		verified		kinopiolow/Clothes_v
-d528ea0ac7aabb16		paper		verified		teresamansionplanetb/Book_B_v
+d528ea0ac7aabb16		paper	through=0,0,0	verified		teresamansionplanetb/Book_B_v
 d52a94fea779f950		brick		verified		oceanringruinsbase/TempMat_v
 d558198ab3f2d875		painted-metal		verified		planetdisk/PlanetDisk_lambert4
 d56db16f5127c672		painted-metal		verified		jumpguarder/JumpGuarderBody_m_v
