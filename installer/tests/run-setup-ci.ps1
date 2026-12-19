@@ -161,10 +161,15 @@ $install.version = $older
 [IO.File]::WriteAllText($installJson, ($install | ConvertTo-Json -Depth 8))
 [IO.File]::WriteAllText((Join-Path $first 'current.json'), (@{ version = $older } | ConvertTo-Json))
 Move-Item -LiteralPath $first -Destination $moved
+$check = @('--start-check', '60')
+if ($env:NEBULA_BACKGROUND -eq '1') {
+    # A hidden start must name these two (runtime/include/galaxy/hidden_start.h): the copy's own. The data folder stays unnamed: the copy finds it.
+    $check += '--settings', "`"$moved\data\settings`"", '--crash-dumps', "`"$moved\data\crashes`""
+}
 $userLocalAppData = $env:LOCALAPPDATA
 $env:LOCALAPPDATA = $outside
 try {
-    $p = Start-Process -FilePath (Join-Path $moved "versions\$older\NebulaD11.exe") -WindowStyle Hidden -PassThru -ArgumentList '--start-check', '60' `
+    $p = Start-Process -FilePath (Join-Path $moved "versions\$older\NebulaD11.exe") -WindowStyle Hidden -PassThru -ArgumentList $check `
         -RedirectStandardOutput (Join-Path $base 'portable-out.txt') -RedirectStandardError (Join-Path $base 'portable-err.txt')
     $null = $p.Handle
     if (-not $p.WaitForExit(300000)) { $p.Kill(); $p.WaitForExit() }
