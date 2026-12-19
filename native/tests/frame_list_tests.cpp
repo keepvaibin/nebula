@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <map>
+
 namespace {
     int sFailures;
 
@@ -52,13 +54,35 @@ namespace {
             sHeapPageSized++;
         }
     }
+    // The heap's blocks in use and their bytes: what texts/7001 reads of the process's.
+    std::map< void*, size_t > sHeapBlocks;
+    u64 sHeapLive;
+
+    void heapLost(void* p) {
+        const auto at = sHeapBlocks.find(p);
+        if (at != sHeapBlocks.end()) {
+            sHeapLive -= at->second;
+            sHeapBlocks.erase(at);
+        }
+    }
+    void heapGot(void* p, size_t size) {
+        if (p != nullptr) {
+            sHeapBlocks[p] = size;
+            sHeapLive += size;
+        }
+    }
     void* heapAlloc(void*, size_t size) {
         countHeap(nullptr, size);
-        return sHeapEmpty ? nullptr : malloc(size);
+        void* const pNew = sHeapEmpty ? nullptr : malloc(size);
+        heapGot(pNew, size);
+        return pNew;
     }
     void* heapRealloc(void*, void* p, size_t size) {
         countHeap(p, size);
-        return realloc(p, size);
+        heapLost(p);
+        void* const pNew = realloc(p, size);
+        heapGot(pNew, size);
+        return pNew;
     }
 
     using frame_pages_host::inSpan;
@@ -66,6 +90,7 @@ namespace {
     using frame_pages_host::sHighest;
     using frame_pages_host::sReserveCalls;
     void heapFree(void*, void* p) {
+        heapLost(p);
         free(p);
     }
     void log(void*, const char*) {
@@ -366,6 +391,87 @@ int main() {
     Frame::end();
     expect(sLastItemCount == 100000 && sLastItemMesh == 63, "a trimmed list grows again");
     sReleaseAtOnce = false;
+
+    // DUO1/F-034: a renderer holding more lists takes no more of the heap than each one's own record (8 KB): its lists of
+    // 4 KB and more lie in the span with its pages. Let go of and idle, they go back, and the next lists take the same
+    // addresses. In the heap those lists were 1,085 KB for these 24.
+    {
+        NebulaFrameList* held[24];
+        const auto holdLists = [&held](u32 mesh) {
+            for (u32 l = 0; l < 24; l++) {
+                Frame::begin();
+                for (u32 i = 0; i < 40; i++) {
+                    Frame::addItem().mesh = mesh + l * 40 + i;
+                }
+                static_cast< u8* >(Frame::arena(16, 16))[0] = 1;
+                Frame::end();
+                held[l] = lastList();
+            }
+            for (u32 l = 0; l < 24; l++) {
+                bool kept = held[l]->item_count == 40 && inSpan(held[l]->items);
+                for (u32 i = 0; kept && i < 40; i++) {
+                    kept = held[l]->items[i].mesh == mesh + l * 40 + i;
+                }
+                expect(kept, "a held list's own 40 items, in the span");
+            }
+        };
+        const auto settle = [] {
+            sReleaseAtOnce = true;
+            for (u32 f = 0; f < 1300; f++) {
+                Frame::begin();
+                Frame::addItem().mesh = 72;
+                Frame::end();
+            }
+            sReleaseAtOnce = false;
+        };
+        const auto letGo = [&held, &settle] {
+            for (NebulaFrameList* const p : held) {
+                p->released = 1;
+            }
+            settle();
+        };
+        for (NebulaFrameList* const p : sSubmitted) {  // whatever the tests above still held
+            p->released = 1;
+        }
+        settle();
+        const u64 heapBefore = sHeapLive;
+        const u64 heapMost = heapBefore + 24u * (12u << 10);
+        const u64 committedBefore = sCommitted;
+        holdLists(1000);
+        const u64 committedHeld = sCommitted;
+        expect(sHeapLive < heapMost, "24 lists held: the heap holds no more than a record for each (DUO1/F-034)");
+        expect(committedHeld > committedBefore + (24u << 14), "their lists and pages committed in the span");
+        u8* const pHighest = sHighest;
+        letGo();
+        // A run of each small class may stay for the next block of it.
+        const u64 committedMost = committedBefore + 4u * (256u << 10);
+        expect(committedHeld > committedMost, "what the lists held is more than what may stay");
+        expect(sCommitted <= committedMost, "let go of and idle, they go back to the host");
+        holdLists(5000);
+        expect(sHighest == pHighest, "the next lists take the same addresses");
+        expect(sHeapLive < heapMost, "and again no more than that");
+        letGo();
+        for (u32 round = 0; round < 6; round++) {
+            holdLists(9000 + round);
+            letGo();
+        }
+        expect(sHighest == pHighest && sHeapLive < heapMost, "nor does holding and letting go over and over");
+        expect(sCommitted <= committedMost, "and it goes back every time");
+        // One more list held each round, so runs are made at every place among the 64 KB pages.
+        for (u32 count = 1; count <= 24; count++) {
+            for (u32 l = 0; l < count; l++) {
+                Frame::begin();
+                for (u32 i = 0; i < 40u * count; i++) {
+                    Frame::addItem().mesh = i;
+                }
+                static_cast< u8* >(Frame::arena(60u << 10, 16))[0] = 1;
+                Frame::end();
+                held[l] = lastList();
+            }
+            letGo();
+        }
+        expect(sCommitted <= committedMost, "nor is any kept however many lists of whatever length there were");
+    }
 
     // A test's setting of the switch (FRAME-MODEL 2.7.3, set after begin) is the list's; the next list starts from main's
     // defaults again. No group is switched now (R3.13), so the setting is a set of bits no group reads.
