@@ -210,6 +210,19 @@ void Pipelines::shutdown() noexcept {
     last_stop_.cache_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - joined).count();
 }
 
+std::size_t Pipelines::save_at_exit() noexcept {
+    // The forms stored before the write are the ones the cache holds (drained()).
+    std::vector<std::uint64_t> stored;
+    try {
+        stored = stored_forms();
+    } catch (...) {
+    }
+    unsaved_.store(false, std::memory_order_release);
+    const std::size_t written = save_cache();  // asked whatever unsaved_ says: the tracer's passes are not counted there
+    save_targets(stored);
+    return written;
+}
+
 std::atomic<gpu::Pipeline*>* Pipelines::cell(std::uint64_t id, unsigned variant, unsigned aux) {
     const std::uint32_t key = key_of(variant, aux);
     Page* page = page_of(id);
@@ -801,9 +814,10 @@ void Pipelines::enter_play() noexcept {
 
 // The cache files (the driver's pipeline library or cache, both back ends) are written twice at most in a run, never on the
 // render thread and never in the middle of a frame's work: when the first queue drains (warm-up done, here, on the worker that
-// finished it), so the next boot loads it whatever way this one ends, and at exit (destroy_all). Each write is whole or absent:
-// a temporary file renamed over (replace_file), one writer at a time. Pipelines made later in the run, by what a scene change
-// registers or for a draw that missed one, join the file at exit.
+// finished it), so the next boot loads it whatever way this one ends, and at exit (save_at_exit from a host's exit, which ends
+// the process without shutdown; destroy_all where there is one). Each write is whole or absent: a temporary file renamed over
+// (replace_file), one writer at a time. Pipelines made later in the run, by what a scene change registers, for a draw that
+// missed one or for ray tracing turned on in play (the tracer's passes), join the file at exit.
 void Pipelines::drained() noexcept {
     if (reported_.exchange(true, std::memory_order_relaxed)) {
         return;

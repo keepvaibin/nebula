@@ -84,6 +84,9 @@ void wait_for_render_idle();
 // At a host's exit that ends the process without the renderer's shutdown: the pictures handed to an extension are
 // taken from the GPU and written first. False when the render thread did not answer within `limit_ms`.
 bool finish_pictures(std::uint32_t limit_ms);
+// At the same exit: the pipelines made since the start's set written to the driver cache's file, so the next start loads
+// them (ray tracing turned on in play: its passes take a cold driver half a minute). False when not done in `limit_ms`.
+bool save_pipelines_at_exit(std::uint32_t limit_ms);
 
 
 // The services' registries and texture store; any thread.

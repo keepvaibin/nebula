@@ -6312,6 +6312,11 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
         log_line("host:", text);
 #endif
     }
+    // What was made since the start's set joins the pipeline cache here, for no shutdown writes it: before a restart's
+    // new process reads the file. A driver that holds it is not waited for past 3 s.
+    if (!galaxy::render::save_pipelines_at_exit(3000u)) {
+        log_line("host:", "the pipeline cache was not written at exit: the next start makes the run's late pipelines again");
+    }
 #endif
 #if defined(NEBULA_HOST_RENDERER)
     // --diagnostics pipelines: the pipelines this run created (tools/dev/site_pipelines.py merges them).

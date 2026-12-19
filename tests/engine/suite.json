@@ -76,6 +76,7 @@
     "rt-off-cold",
     "rt-off-cold-fixed",
     "rt-on-in-play-cold",
+    "rt-on-in-play-again",
     "rt-on-in-play-cancelled",
     "rt-toggled-in-play",
     "rt-device-lost-twice",

@@ -76,6 +76,11 @@ def main():
         check((got / "Exchange" / "pass" / "note.txt").read_bytes() == b"for b", "the second run reads the Exchange file")
         check(not (got / "shadercache").exists(), "the shader cache is not carried")
         check(not (got / "diagnostics").exists(), "diagnostics are not carried")
+        cached = new_run(root, "cached")
+        luma_test.carry_data(first, cached, cache=True)
+        check((game_data_folder(cached) / "shadercache" / "RMGE01" / "d3d12.bin").read_bytes() == b"cache",
+              "a test that keeps the cache starts with it")
+        check(not (game_data_folder(cached) / "diagnostics").exists(), "and still without diagnostics")
         check(sorted(p.relative_to(first).as_posix() for p in first.rglob("*")) == before,
               "the first run's folder is left as it was")
 

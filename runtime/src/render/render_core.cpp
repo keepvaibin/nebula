@@ -760,6 +760,42 @@ bool RenderCore::finish_pictures(std::chrono::milliseconds limit) {
     return pictures_finished_cv_.wait_for(lock, limit, [this] { return pictures_finished_; });
 }
 
+bool RenderCore::save_pipelines_at_exit(std::chrono::milliseconds limit) {
+    if (!initialized_) {
+        return true;
+    }
+    struct Answer {
+        std::mutex lock;
+        std::condition_variable done;
+        bool ended = false;
+        std::size_t bytes = 0u;
+    };
+    try {
+        const auto answer = std::make_shared<Answer>();  // outlives a wait given up
+        std::thread([this, answer] {
+            std::size_t bytes = 0u;
+            {
+                const auto hold = device_gate_.hold();  // never beside a card's remake, which lets the cache go
+                bytes = pipelines_.save_at_exit();
+            }
+            const std::lock_guard<std::mutex> guard(answer->lock);
+            answer->bytes = bytes;
+            answer->ended = true;
+            answer->done.notify_all();
+        }).detach();
+        std::unique_lock<std::mutex> wait(answer->lock);
+        if (!answer->done.wait_for(wait, limit, [&] { return answer->ended; })) {
+            return false;
+        }
+        if (answer->bytes != 0u) {
+            std::fprintf(stderr, "[pipelines] cache %zu bytes written at the end of the run\n", answer->bytes);
+        }
+        return true;
+    } catch (...) {
+        return false;  // no thread, no memory: the next start makes them again
+    }
+}
+
 void RenderCore::wait_for_render_idle() {
     if (!initialized_) {
         return;

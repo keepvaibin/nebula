@@ -31,6 +31,9 @@ public:
 #endif
     void initialize(gpu::Device* device, RootLayout root, void* backend = nullptr);
     void shutdown() noexcept;
+    // At a host's exit, which ends the process without shutdown: the cache files written with what was made since the start's
+    // set (the tracer's passes, a scene's late forms). Any thread, the workers still running; bytes written, 0 when nothing new.
+    std::size_t save_at_exit() noexcept;
     // The last stop's parts (DUO1/F-003): the joins, the workers that were in a job as it began (a build in the driver,
     // which the stop waits out: the driver call holds the device), and the cache's write with the pipelines' release.
     struct StopTimes {

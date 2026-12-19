@@ -498,7 +498,7 @@ def read_test(folder, types=None):
     t = load_json(folder / "test.json")
     keys_known(t, "", {"harness", "name", "about", "proves", "mods", "pack", "code", "language", "seed", "continue_from",
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
-                       "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "window",
+                       "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "keeps_cache", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
                        "systems", "near", "sanitizers_find"})
     for key in ("harness", "name", "about", "steps", "expect"):
@@ -521,6 +521,10 @@ def read_test(folder, types=None):
     # A test of the first start ("fresh": true) runs with an empty app data folder even when the run is given a warm one
     # (run --warm): no pipeline library from an earlier start.
     fresh = boolean(t, "fresh", "") if "fresh" in t else False
+    # The same player's next start ("keeps_cache": true, with continue_from): the shader cache the earlier test left comes along.
+    keeps_cache = boolean(t, "keeps_cache", "") if "keeps_cache" in t else False
+    if keeps_cache and "continue_from" not in t:
+        raise HarnessError("keeps_cache takes the shader cache of the test this one continues from (continue_from)")
     # Player 1's device: the keyboard (the default) or a controller whose motor the harness reads (fact input.motor).
     device = text(t, "device", "") if "device" in t else "keyboard"
     if device not in ("keyboard", "pad"):
@@ -775,7 +779,7 @@ def read_test(folder, types=None):
             "expect": expect,
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
-            "starts": starts, "fresh": fresh, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
+            "starts": starts, "fresh": fresh, "keeps_cache": keeps_cache, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
             "paths": paths, "near": near}
 
 
@@ -1755,7 +1759,8 @@ def remove_kept(settings, mod_folder, folder=None):
 # What a restart keeps of Nebula's data folder (platform_paths.h nebula_data_directory: a run's is in <run>/appdata,
 # run_data_folder): every mod's own data folder, mod-data/<id> (services/fs.md 2;
 # a removed mod's stays until the player forgets it, services/mods.md 8), and the Exchange folder, the player's and the
-# granted mods' (services/fs.md 2). The shader cache and diagnostics are not carried: each run makes its own.
+# granted mods' (services/fs.md 2). Diagnostics are not carried: each run makes its own; nor is the shader cache, unless the
+# test asks for it ("keeps_cache": what a start loads of the one before it).
 CARRIED_DATA = ("mod-data", "Exchange")
 
 
@@ -1768,10 +1773,10 @@ def run_data_folder(run_folder):
     return run_folder / "appdata" / "Nebula"
 
 
-def carry_data(previous, run_folder):
+def carry_data(previous, run_folder, cache=False):
     """continue_from: the mods' data and the Exchange folder as the test before left them come along (test-harness.md);
     links inside stay links (services-fs 5: a player may move a folder away and link it)."""
-    for sub in CARRIED_DATA:
+    for sub in CARRIED_DATA + (("shadercache",) if cache else ()):
         source = run_data_folder(previous) / sub
         if source.is_dir():
             shutil.copytree(source, run_data_folder(run_folder) / sub, symlinks=True)
@@ -2279,7 +2284,7 @@ def run_one(test, renderer, args, run_folder, previous):
         for sub in ("saves", "settings"):
             shutil.rmtree(run_folder / sub)
             shutil.copytree(previous / sub, run_folder / sub)
-        carry_data(previous, run_folder)
+        carry_data(previous, run_folder, test["keeps_cache"])
     place_saves(test, run_folder)
     frozen = {}
     # The plain module when the bin folder has it: without it the game loads the rows module and says so.

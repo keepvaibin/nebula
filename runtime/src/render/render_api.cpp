@@ -39,6 +39,10 @@ bool finish_pictures(std::uint32_t limit_ms) {
     return backend().finish_pictures(std::chrono::milliseconds(limit_ms));
 }
 
+bool save_pipelines_at_exit(std::uint32_t limit_ms) {
+    return backend().save_pipelines_at_exit(std::chrono::milliseconds(limit_ms));
+}
+
 void set_frame_end_presents(bool enabled) noexcept {
     backend().set_frame_end_presents(enabled);
 }

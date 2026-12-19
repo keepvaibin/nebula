@@ -1,0 +1,74 @@
+{
+  "harness": 1,
+  "name": "rt-on-in-play-again",
+  "about": "The same player's next start, ray tracing off again, with the cache rt-on-in-play-cold left at its end: every pass the tracer needs is loaded from it, so Ray Traced chosen in play starts there, with no scene load and nothing compiled. Passes made after the start's set were once never written: the game ends without the renderer's shutdown. A card that cannot trace says so.",
+  "renderers": [
+    "d3d12"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 800,
+      "settings": "graphics"
+    },
+    {
+      "at": 830,
+      "row": "LOOK"
+    },
+    {
+      "at": 860,
+      "key": "right"
+    },
+    {
+      "at": 875,
+      "key": "right"
+    },
+    {
+      "at": 890,
+      "key": "enter"
+    },
+    {
+      "at": 980,
+      "key": "esc"
+    },
+    {
+      "at": 1500,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] passes ahead: [1-9][0-9]* loaded from the cache, 0 not in it|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "no_log": "makes what the cache does not hold"
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "a Present in play waited [0-9]{5,} us"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ],
+  "continue_from": "rt-on-in-play-cold",
+  "keeps_cache": true
+}

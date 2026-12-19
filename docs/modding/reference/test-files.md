@@ -72,6 +72,7 @@ Unrecognized keys or mistyped values anywhere in `test.json` abort the test imme
 | `starts` | No | Expected number of Nebula process launches when steps trigger restarts. |
 | `safe_start` | No | Simulates safe-start conditions: `asked` (manual safe start), `crash` (all mods disabled after an unattributed crash), or `crash-code` (all mod code disabled after a code-active crash). To test an attributed crash, follow an `"ends": "crash"` test with `continue_from`. |
 | `fresh` | No | `true` clears the shader cache to simulate a first-time launch. |
+| `keeps_cache` | No | With `continue_from`: `true` also carries over the shader cache the earlier test left, as the same player's next launch would find it. |
 | `time` | No | `steps` (default, deterministic fixed-step) or `real` (wall-clock pacing). See [The test clock](#the-test-clock). |
 | `clock` | No | `title` (default) or `start`, for tests without `stage`. See [The test clock](#the-test-clock). |
 | `saves` | No | Relative directory of pre-seeded save files matching Nebula's save layout (for example, `RMGE/Nebula.sav`). |

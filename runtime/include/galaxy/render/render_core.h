@@ -180,6 +180,9 @@ public:
     // (present_snapshot_path) taken from the GPU and written, on the render thread. False when it did not answer
     // within `limit` (stopped, or its device gone).
     bool finish_pictures(std::chrono::milliseconds limit);
+    // At a host's exit too, after the pictures: the pipelines made since the start's set to the driver cache's file. On a
+    // thread of its own, waited for at most `limit`: false when a driver held it longer (the file is then the one before).
+    bool save_pipelines_at_exit(std::chrono::milliseconds limit);
     void set_frame_end_presents(bool enabled) noexcept {
         frame_end_presents_.store(enabled, std::memory_order_relaxed);
     }
