@@ -101,6 +101,7 @@ Entries in `mods` accept either a path string or an object:
 | `loads` | `true` | Set `false` when the mod is expected to fail loading (pair with a log check such as `{"log": "gold-flower not started: "}`). |
 | `enabled` | `true` | `false` installs the mod disabled. With `continue_from`, explicitly toggles a carried-over mod (omit to preserve the prior test's state). |
 | `remove` | `false` | `true` removes a mod carried over via `continue_from` (entry must contain only `path` and `remove`). |
+| `loose` | `false` | `true` copies a folder without a `luma.json` into `mods/` as it is, the way a player installs a Dolphin texture pack (entry must contain only `path` and `loose`). |
 | `folder` | Mod ID | Custom destination folder name (`a-z`, `0-9`, `-`, `.`, up to 64 characters). |
 
 Mod binaries must already be compiled for the host platform (`lumalink test` builds them automatically). Any mod with `"loads": true` that fails to start fails the test.

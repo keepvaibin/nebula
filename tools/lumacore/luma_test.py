@@ -615,12 +615,18 @@ def read_test(folder, types=None):
             if isinstance(entry, str):
                 entry = {"path": entry}
             keys_known(entry, path, {"path", "options", "code", "permissions", "install", "loads", "folder", "enabled",
-                                     "remove", "copies"})
+                                     "remove", "copies", "loose"})
             if "path" not in entry:
                 raise HarnessError("%s has no path" % path)
             mod = {"path": (folder / text(entry, "path", path)).resolve(), "code": code, "loads": True,
                    "install": "placed", "permissions": "allow", "options": {}, "folder": None, "enabled": True,
-                   "remove": False, "copies": 1}
+                   "remove": False, "copies": 1, "loose": False}
+            # "loose": true: a folder with no luma.json, dropped in the mods folder as a player unpacks a texture pack.
+            if "loose" in entry:
+                mod["loose"] = boolean(entry, "loose", path)
+                if mod["loose"] and set(entry) != {"path", "loose"}:
+                    raise HarnessError("%s: a loose folder's entry has its path and loose, nothing else" % path)
+                mod["loads"] = mod["loads"] and not mod["loose"]
             # "copies": n (2 or more): the mod placed n times, copy k with the id <id>-<k> in its own folder, one after
             # another in the order, each its own library loaded from its own folder (as n mods built alike): a test
             # of as many mods as it likes from one source (N-3008: past the 256 the loader held).
@@ -2023,6 +2029,12 @@ def place_mods(test, settings, previous, frozen, ports=None):
         if m["path"].suffix == ".luma":
             raise HarnessError("the mod %s: a .luma is installed by the game's import (install \"import\"); a placed mod "
                                "is its folder" % m["path"])
+        if m["loose"]:
+            if not m["path"].is_dir() or (m["path"] / "luma.json").exists():
+                raise HarnessError("the loose mod %s must be a folder without a luma.json" % m["path"])
+            mod_ids.append((install(settings, m["path"], False, i + 1 + later, kept=previous is not None, broken_ok=True),
+                            dict(m, has_code=False)))
+            continue
         if not (m["path"] / "luma.json").is_file():
             raise HarnessError("the mod %s has no luma.json" % m["path"])
         if m["remove"]:
