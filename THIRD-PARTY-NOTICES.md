@@ -166,6 +166,14 @@ accepts the NVIDIA RTX SDKs license.
 License: `third_party/xess/LICENSE.txt`. The XeSS library (`libxess.dll`) is not part of Nebula: the settings download it
 from Intel's release when the player asks for XeSS, with Intel's license and its list of third-party programs beside it.
 
+## Optional DLSS and XeSS libraries
+
+Nebula ships no NVIDIA or Intel binary. The Streamline and DLSS libraries and Intel's `libxess.dll` are optional
+plugins: Setup or the settings download them from NVIDIA's or Intel's own release only when the player asks for DLSS
+or XeSS and accepts that vendor's license. They are kept in Nebula's data folder (`vendor/`), and the runtime loads
+them while it runs only if they are there and carry their vendor's signature. Nothing in Nebula links against them,
+and without them those options are simply not offered. Each is covered by its vendor's license, not by Nebula's.
+
 ## stb_image and stb_image_write (MIT or public domain)
 
 `third_party/stb/` holds unmodified `stb_image.h` v2.30 and `stb_image_write.h` v1.16 from
@@ -393,6 +401,14 @@ GPL-2.0-or-later code is used under version 3 of the license in this GPL-3.0-onl
 
 Design references, with no code copied: Dolphin's native-resolution bloom graphics mod for Super Mario Galaxy
 (low-resolution bloom copies) and Dolphin's scaled EFB copy filtering.
+
+## NebulaDisplay font (website)
+
+`website/public/fonts/NebulaDisplay.ttf` and `.woff2`, the website's lettering, are a Modified Version of
+[Mochiy Pop P One](https://github.com/fontdasu/Mochiypop) by FONTDASU.
+Copyright 2020 The MochiyPop Project Authors; modifications copyright 2026 keepvaibin. Licensed under the SIL
+Open Font License 1.1, not the GPL: `website/public/fonts/OFL-NebulaDisplay.txt`. It uses no Reserved Font Name.
+`website/scripts/build-display-font.py` builds it from the Mochiy Pop P One release.
 
 ## Nintendo content
 

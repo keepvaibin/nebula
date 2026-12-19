@@ -14,7 +14,13 @@
       property="og:description"
       content="Frame rate, resolution, upscaling and detail settings."
     />
-    <link rel="preload" href="../../fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="../../fonts/NebulaDisplay.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="../../style.css" />
     <link rel="stylesheet" href="../../reference-ui.css" />
     <link rel="stylesheet" href="../../player-site.css" />
@@ -75,7 +81,8 @@
         <a href="../../v2/">v2</a><a href="../../guide/">Setup</a
         ><a href="../../play/">Player guide</a><a href="../../modding/docs/">Modding</a
         ><a href="../../help/">Help</a><a href="../../blog/">Blog</a
-        ><a href="../../donate/">Donate</a><a href="../../download/">Download</a>
+        ><a href="https://keepvaibin.com/donate" rel="noopener">Support keepvaibin</a
+        ><a href="../../download/">Download</a>
       </nav>
     </header>
     <main id="main-content" class="inner-main">
@@ -190,6 +197,37 @@
                   </td>
                   <td>Turn it on if your display takes 10-bit input. HDR is 10-bit already.</td>
                 </tr>
+                <tr>
+                  <th scope="row">Ray tracing preset</th>
+                  <td>
+                    Low, Medium, High, Ultra or Custom, with the Ray Traced look. Traces shadows,
+                    light, reflections, water and fog through the whole scene. Direct3D 12 and
+                    Vulkan, on GPUs with hardware ray tracing.
+                  </td>
+                  <td>
+                    Shown with the Ray Traced look (off by default), where MSAA and ambient
+                    occlusion are not offered. Under it, six parts from Off to Ultra: changing one
+                    makes the preset Custom. Higher presets lower the frame rate.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Denoiser</th>
+                  <td>
+                    Cleans up the noise of the traced light. Auto uses DLSS Ray Reconstruction with
+                    DLSS upscaling, and the built-in filters otherwise.
+                  </td>
+                  <td>Shown while ray tracing is on. Leave it on Auto.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Landing shadow</th>
+                  <td>
+                    A soft mark under the player to judge a landing: Off, Airborne or Classic.
+                  </td>
+                  <td>
+                    Shown while ray tracing is on. Airborne shows it only in the air; Classic shows
+                    it always, like the original game.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -204,6 +242,10 @@
             <li>
               Use DLSS, FSR 3 or XeSS in Quality or Balanced mode. DLSS needs an NVIDIA RTX GPU and
               a one-time download.
+            </li>
+            <li>
+              With ray tracing on, use DLSS, FSR 3 or XeSS, and lower the preset or the internal
+              resolution for 60 FPS or more.
             </li>
             <li>
               The Performance preset on the GRAPHICS page lowers resolution and turns off optional
@@ -253,7 +295,8 @@
           <h3>Nebula</h3>
           <a class="text-link" href="../../credits/">Credits</a
           ><a class="text-link" href="../../legal/">Legal &amp; privacy</a
-          ><a class="text-link" href="../../donate/">Donate</a
+          ><a class="text-link" href="https://keepvaibin.com/donate" rel="noopener"
+            >Support keepvaibin</a
           ><a class="text-link" href="https://github.com/keepvaibin/nebula">GitHub ↗</a>
         </div>
       </div>

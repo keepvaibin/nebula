@@ -1899,19 +1899,18 @@ unsigned dlss_min_width(unsigned quality, unsigned width, unsigned height) noexc
     return dlss_min_render_width(quality, width, height);
 }
 
+// Each feature's pinned files (vendor_download.h): the interposer alone is no DLSS, and DLSS alone no Ray
+// Reconstruction (an older folder: only what it lacks is offered).
 bool dlss_files_present() {
-    const std::wstring interposer = streamline::default_directory() + L"\\sl.interposer.dll";
-    return GetFileAttributesW(interposer.c_str()) != INVALID_FILE_ATTRIBUTES;
+    return vendor_download::installed(vendor_download::Feature::DlssUpscaling, streamline::default_directory());
+}
+
+bool dlss_rr_files_present() {
+    return vendor_download::installed(vendor_download::Feature::DlssRayReconstruction, streamline::default_directory());
 }
 
 bool frame_generation_files_present() {
-    const std::wstring directory = streamline::default_directory();
-    for (const wchar_t* name : {L"sl.dlss_g.dll", L"nvngx_dlssg.dll", L"sl.reflex.dll", L"sl.pcl.dll"}) {
-        if (GetFileAttributesW((directory + L"\\" + name).c_str()) == INVALID_FILE_ATTRIBUTES) {
-            return false;
-        }
-    }
-    return true;
+    return vendor_download::installed(vendor_download::Feature::DlssFrameGeneration, streamline::default_directory());
 }
 
 bool xess_files_present() {
@@ -1933,6 +1932,16 @@ unsigned vendor_megabytes(unsigned upscaler) {
     return 0u;
 #else
     return vendor_download::download_megabytes(vendor_package(upscaler));
+#endif
+}
+
+unsigned vendor_missing_megabytes(unsigned upscaler) {
+#if defined(NEBULA_GPU_D3D11)
+    (void)upscaler;
+    return 0u;
+#else
+    const std::wstring directory = upscaler == 4u ? xess_library::directory() : streamline::default_directory();
+    return vendor_download::missing_megabytes(vendor_package(upscaler), directory);
 #endif
 }
 

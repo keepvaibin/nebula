@@ -30,6 +30,12 @@ struct GraphicsPageState {
     bool dlss_installed = false;
     bool xess_supported = false;
     bool xess_installed = false;
+    // A part of DLSS this NVIDIA RTX GPU would run whose files are not all there (a folder from before Ray
+    // Reconstruction, or with DLSS alone): its choice is listed with "(DOWNLOAD)", and choosing it asks to download only
+    // what is missing. dlss_downloaded: the download ended this session, and what it brings runs after a restart.
+    bool rr_download = false;           // DENOISER's RAY RECONSTRUCTION
+    bool dlss_frames_download = false;  // INTERPOLATION's DLSS FRAME GENERATION
+    bool dlss_downloaded = false;
     bool temporal_upscaling = false;
     bool curved_surfaces_offered = false;
     bool dynamic_resolution_offered = false;

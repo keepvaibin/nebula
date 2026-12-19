@@ -2112,6 +2112,10 @@ bool dlss_files_present() {
     return false;
 }
 
+bool dlss_rr_files_present() {
+    return false;
+}
+
 bool frame_generation_files_present() {
     return false;
 }
@@ -2121,6 +2125,10 @@ bool xess_files_present() {
 }
 
 unsigned vendor_megabytes(unsigned) {
+    return 0u;
+}
+
+unsigned vendor_missing_megabytes(unsigned) {
     return 0u;
 }
 

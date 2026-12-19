@@ -57,6 +57,8 @@ public:
     unsigned msaa_max = 8;
     unsigned refresh_hz = 144;
     bool generated = false;
+    bool generated_waits = false;  // DLSS Frame Generation listed, not running yet (its files load at the next start, or download)
+    bool rr_download = false, frames_download = false, downloaded = false;
     RtStart rt_start = RtStart::Running;
     mutable int opened = -1;
     GraphicsPageState query(const RenderConfig& render) const override {
@@ -71,6 +73,10 @@ public:
         state.frame_rates.refresh_hz = refresh_hz;
         state.frame_rates.display_clock_missing = clock_missing;
         state.frame_rates.generated_offered = state.frame_rates.generated_supported = generated;
+        if (generated_waits) state.frame_rates.generated_offered = true;
+        state.rr_download = rr_download;
+        state.dlss_frames_download = frames_download;
+        state.dlss_downloaded = downloaded;
         state.frame_rates.fsr_generation_offered = generated;
         state.target_missed = missed;
         state.dynamic_resolution_offered = dynamic_offered;
@@ -245,6 +251,55 @@ void denoiser_and_landing() {
     auto rows = graphics_page(config, host);
     check(!has(rows, "  LANDING SHADOW") && config.ray_tracing_landing_shadow == RenderConfig::kRtLandingShadowAirborne,
           "another look hides the row and keeps its choice");
+}
+
+// An older DLSS folder (before Ray Reconstruction, or DLSS alone) on an RTX GPU: the parts it lacks are offered for
+// download on their own rows, and AUTO says what runs instead of Ray Reconstruction until they are in.
+void dlss_part_downloads() {
+    Host host;
+    host.can = nvidia_pc();
+    host.can.ray_reconstruction = no("NEEDS ITS DLSS FILES");
+    host.rr_download = true;
+    RenderConfig config = config_of(UpscalerChoice::Dlss, Look::RayTraced);
+    check(value_of(host, config, "  DENOISER") == "AUTO (BUILT-IN)", "AUTO with DLSS upscaling says the built-in denoiser runs");
+    check(help_of(host, config, "  DENOISER").find(". RAY RECONSTRUCTION NEEDS ITS DLSS FILES: CHOOSE IT TO DOWNLOAD THEM") !=
+              std::string::npos,
+          "and how to get Ray Reconstruction");
+    check(help_of(host, config, "  DENOISER").rfind("REMOVES NOISE FROM RAY TRACING", 0) == 0u, "after what the row is for");
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::RayReconstruction, "Ray Reconstruction is listed while its files are missing");
+    check(value_of(host, config, "  DENOISER") == "RAY RECONSTRUCTION (DOWNLOAD)", "and says it is to download");
+    host.downloaded = true;
+    check(value_of(host, config, "  DENOISER") == "RAY RECONSTRUCTION (AFTER RESTART)", "downloaded: it starts after a restart");
+    config.chosen.rt_denoiser = RtDenoiser::Auto;
+    check(help_of(host, config, "  DENOISER").find(". RAY RECONSTRUCTION STARTS AFTER A RESTART") != std::string::npos,
+          "AUTO says so too");
+    host.downloaded = false;
+    // AUTO without DLSS upscaling would not run Ray Reconstruction: nothing to say.
+    config.chosen.upscaler = UpscalerChoice::Fsr3;
+    check(value_of(host, config, "  DENOISER") == "AUTO" && help_of(host, config, "  DENOISER").find("DOWNLOAD") == std::string::npos,
+          "AUTO with another upscaler says nothing of it");
+    // Running Ray Reconstruction is no download, and a GPU with no download offered keeps the reason.
+    config.chosen.upscaler = UpscalerChoice::Dlss;
+    host.can.ray_reconstruction = kRuns;
+    check(value_of(host, config, "  DENOISER") == "AUTO", "running: plain AUTO");
+    host.can.ray_reconstruction = no("NEEDS AN NVIDIA RTX GPU");
+    host.rr_download = false;
+    config.chosen.rt_denoiser = RtDenoiser::RayReconstruction;
+    check(value_of(host, config, "  DENOISER") == "RAY RECONSTRUCTION (NEEDS AN NVIDIA RTX GPU)", "no download: the reason");
+    config.chosen.rt_denoiser = RtDenoiser::Auto;
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn, "and it is not listed");
+    // DLSS Frame Generation of a folder with DLSS alone: listed, to download, then after a restart.
+    RenderConfig frames = config_of(UpscalerChoice::Dlss);
+    host.generated_waits = true;
+    host.frames_download = true;
+    set_frame_generation(frames, FrameGeneration::Dlss);
+    check(value_of(host, frames, "INTERPOLATION") == "DLSS FRAME GENERATION (DOWNLOAD)", "Frame Generation's files to download");
+    host.downloaded = true;
+    check(value_of(host, frames, "INTERPOLATION") == "DLSS FRAME GENERATION (AFTER RESTART)", "downloaded: after a restart");
+    host.downloaded = host.frames_download = false;
+    check(value_of(host, frames, "INTERPOLATION") == "DLSS FRAME GENERATION (AFTER RESTART)", "installed files load at the next start");
 }
 
 void resolution_rows() {
@@ -528,6 +583,7 @@ int main() {
         temporal_rule();
         look_rows();
         denoiser_and_landing();
+        dlss_part_downloads();
         resolution_rows();
         anti_aliasing_rows();
         frame_rows();

@@ -10,14 +10,20 @@
     <title>Nebula v2 — Native Super Mario Galaxy PC Port</title>
     <meta
       name="description"
-      content="Native code from the Petari decompilation, every language, four platforms, more controllers, mods and 35 achievements."
+      content="Native code from the Petari decompilation, every language, Windows, Linux, macOS, Android, iPhone and iPad, more controllers, mods and 35 achievements."
     />
     <meta property="og:title" content="Nebula v2 — Native Super Mario Galaxy PC Port" />
     <meta
       property="og:description"
-      content="Native code from the Petari decompilation, every language, four platforms, more controllers, mods and 35 achievements."
+      content="Native code from the Petari decompilation, every language, Windows, Linux, macOS, Android, iPhone and iPad, more controllers, mods and 35 achievements."
     />
-    <link rel="preload" href="../fonts/Delfino.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="../fonts/NebulaDisplay.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link rel="stylesheet" href="../style.css" />
     <link rel="stylesheet" href="../reference-ui.css" />
     <link rel="stylesheet" href="../player-site.css" />
@@ -35,7 +41,7 @@
     <meta name="twitter:title" content="Nebula v2 — Native Super Mario Galaxy PC Port" />
     <meta
       name="twitter:description"
-      content="Native code from the Petari decompilation, every language, four platforms, more controllers, mods and 35 achievements."
+      content="Native code from the Petari decompilation, every language, Windows, Linux, macOS, Android, iPhone and iPad, more controllers, mods and 35 achievements."
     />
     <meta name="twitter:image" content="https://nebula.keepvaibin.com/share-card.png" />
     <script type="application/ld+json">
@@ -70,7 +76,8 @@
       <nav id="main-navigation" aria-label="Main navigation">
         <a aria-current="page" href="../v2/">v2</a><a href="../guide/">Setup</a
         ><a href="../play/">Player guide</a><a href="../modding/docs/">Modding</a
-        ><a href="../help/">Help</a><a href="../blog/">Blog</a><a href="../donate/">Donate</a
+        ><a href="../help/">Help</a><a href="../blog/">Blog</a
+        ><a href="https://keepvaibin.com/donate" rel="noopener">Support keepvaibin</a
         ><a href="../download/">Download</a>
       </nav>
     </header>
@@ -83,7 +90,8 @@
       </div>
       <nav class="page-toc" aria-label="On this page">
         <a href="#overview">OVERVIEW</a><a href="#showcase" hidden>A CLOSER LOOK</a
-        ><a href="#comforts">WHAT’S NEW</a><a href="#achievements">ACHIEVEMENTS</a>
+        ><a href="#comforts">WHAT’S NEW</a><a href="#ray-tracing">RAY TRACING</a
+        ><a href="#achievements">ACHIEVEMENTS</a>
       </nav>
       <section class="content" id="overview">
         <div class="section-label">OVERVIEW</div>
@@ -173,7 +181,124 @@
             <li>Discord status with your current galaxy and mission.</li>
             <li>Save import and export in the game, from a Wii, Dolphin or the Switch release.</li>
             <li>Menus in the game’s language, and error codes with a saved report.</li>
+            <li>Ray tracing (beta) on Direct3D 12 and Vulkan, off by default.</li>
           </ul>
+        </div>
+      </section>
+      <section class="content" id="ray-tracing">
+        <div class="section-label">RAY TRACING (BETA)</div>
+        <div class="section-body">
+          <h2>Ray tracing (beta)</h2>
+          <p>
+            Nebula v2 can trace light through the whole scene in real time: sun shadows, local and
+            emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and
+            volumetrics. It is off by default and runs on GPUs with hardware ray tracing, on Windows
+            with Direct3D 12 and on Windows and Linux with Vulkan.
+          </p>
+          <p>
+            Turn it on with LOOK on the GRAPHICS page: choose Ray Traced, then a RAY TRACING PRESET.
+            While it is on, MSAA and ambient occlusion are not offered.
+          </p>
+          <ul class="player-list">
+            <li>
+              Presets: Low, Medium, High, Ultra and Custom. Higher presets trace more light and
+              lower the frame rate.
+            </li>
+            <li>
+              Custom: set Sun shadows, Local and emissive lights, Sky and indirect lighting,
+              Reflections, Water, glass and crystals, and Volumetrics each from Off to Ultra.
+              Changing one of them switches the preset to Custom, which keeps your levels.
+            </li>
+            <li>
+              Denoiser: Auto, Ray Reconstruction or Built-in. Auto uses DLSS Ray Reconstruction with
+              DLSS upscaling, and the game’s built-in filters otherwise. Ray Reconstruction is
+              offered on NVIDIA RTX GPUs once DLSS is installed.
+            </li>
+            <li>
+              Landing shadow: a soft mark under the player to judge a landing. Off, Airborne (only
+              in the air, the default) or Classic (always, like the original game).
+            </li>
+          </ul>
+          <h3>Performance and hardware</h3>
+          <p>
+            Measured with Benchmark on the home screen, on an RTX 5090 with a Ryzen 9 9950X3D,
+            Direct3D 12 and NVIDIA driver 610.88. Every run outputs 3840 x 2160: DLSS upscales to
+            it, and with Upscaling off the render resolution is scaled up with a plain filter. Frame
+            generation, dynamic resolution and HDR were off.
+          </p>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Ray tracing performance">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Preset</th>
+                  <th scope="col">Render resolution</th>
+                  <th scope="col">Upscaling</th>
+                  <th scope="col">Average FPS</th>
+                  <th scope="col">1% low</th>
+                  <th scope="col">Target GPU for 60 FPS</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Ray tracing off</th>
+                  <td>2160p</td>
+                  <td>Off</td>
+                  <td>1150</td>
+                  <td>468</td>
+                  <td>No ray tracing hardware needed</td>
+                </tr>
+                <tr>
+                  <th scope="row">Medium</th>
+                  <td>1080p</td>
+                  <td>Off</td>
+                  <td>220</td>
+                  <td>117</td>
+                  <td>RTX 4060 Ti, RTX 3070</td>
+                </tr>
+                <tr>
+                  <th scope="row">High</th>
+                  <td>1440p</td>
+                  <td>Off</td>
+                  <td>128</td>
+                  <td>65</td>
+                  <td>RTX 4070 Ti Super, RTX 5070 Ti</td>
+                </tr>
+                <tr>
+                  <th scope="row">High</th>
+                  <td>1440p</td>
+                  <td>DLSS Quality</td>
+                  <td>114</td>
+                  <td>66</td>
+                  <td>RTX 4080, RTX 5070 Ti</td>
+                </tr>
+                <tr>
+                  <th scope="row">High</th>
+                  <td>1080p</td>
+                  <td>DLSS Performance</td>
+                  <td>165</td>
+                  <td>109</td>
+                  <td>RTX 4070 Super, RTX 5070</td>
+                </tr>
+                <tr>
+                  <th scope="row">Ultra</th>
+                  <td>1440p</td>
+                  <td>DLSS Quality</td>
+                  <td>106</td>
+                  <td>67</td>
+                  <td>RTX 4080 Super, RTX 5080</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            The target GPUs are estimates scaled from these results, for about 60 FPS on average at
+            the same settings. They were not measured on those cards. The DLSS rows need an NVIDIA
+            RTX GPU.
+          </p>
+          <p>
+            Ray tracing is optional. With it off, Nebula v2 runs on every supported GPU: Direct3D
+            11, Direct3D 12 and Vulkan on Windows, Vulkan on Linux and Android, and Metal on macOS.
+          </p>
         </div>
       </section>
       <section class="content" id="achievements">
@@ -234,7 +359,8 @@
           <h3>Nebula</h3>
           <a class="text-link" href="../credits/">Credits</a
           ><a class="text-link" href="../legal/">Legal &amp; privacy</a
-          ><a class="text-link" href="../donate/">Donate</a
+          ><a class="text-link" href="https://keepvaibin.com/donate" rel="noopener"
+            >Support keepvaibin</a
           ><a class="text-link" href="https://github.com/keepvaibin/nebula">GitHub ↗</a>
         </div>
       </div>

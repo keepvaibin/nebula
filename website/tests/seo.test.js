@@ -33,6 +33,8 @@ const ldOf = (html) =>
   );
 const ofType = (html, type) => ldOf(html).filter((item) => item['@type'] === type);
 const RT = /ray[- ]?trac|path[- ]?trac|\bDXR\b/i;
+// The only pages that describe ray tracing (beta): what it is, its settings, and what it needs.
+const RT_PAGES = new Set(['v2/', 'play/graphics/', 'guide/']);
 
 test('the home and download pages describe the site and Nebula, crediting keepvaibin and laihco', () => {
   for (const path of ['', 'download/']) {
@@ -204,7 +206,7 @@ test('every page credits laihco for the website and artwork, and keepvaibin with
   assert.equal(credits.text.contents.link_4, 'ART & WEBSITE');
 });
 
-test('llms.txt and llms-full.txt name Nebula 2.0.0, keepvaibin, laihco and every page, with no RT', () => {
+test('llms.txt and llms-full.txt name Nebula 2.0.0, keepvaibin, laihco and every page', () => {
   const { short, full } = llmsFiles(routes, copies);
   for (const text of [short, full]) {
     assert.match(text, /^# Nebula\n/);
@@ -216,7 +218,6 @@ test('llms.txt and llms-full.txt name Nebula 2.0.0, keepvaibin, laihco and every
     assert.match(text, /LumaLink/);
     assert.match(text, /https:\/\/nebula\.keepvaibin\.com\/modding\/docs\//);
     for (const route of indexable) assert.ok(text.includes(`(${pageUrl(route.path)})`), route.path);
-    assert.doesNotMatch(text, RT);
     assert.doesNotMatch(text, /\{\{|undefined|\[object/);
   }
   assert.ok(full.length > short.length * 3, 'the full file holds the pages’ text');
@@ -249,15 +250,49 @@ test('sitemap.xml lists every page with its date, and robots.txt lets every craw
   );
 });
 
-// The modding docs describe ray tracing for mods (how-tos/customizing-ray-tracing.md, owner-approved 12-18): the tables
-// of surfaces, lamps, water and skies a layer merges, as crates/luma-validate/src/tables.rs reads them. The site's own
-// pages, their copy and the blog still never mention it.
-test('no page or post mentions ray tracing; the modding docs describe it by the tables Nebula reads', () => {
-  for (const [path, html] of [...rendered, ...blog]) assert.doesNotMatch(html, RT, path);
-  for (const route of routes)
-    assert.doesNotMatch(JSON.stringify(copies.get(route.path)), RT, route.copy);
-  const howTo = [...docs].find(([path]) => path.endsWith('how-tos/customizing-ray-tracing/index.html'));
+// Ray tracing is described on three player pages, v2, graphics and setup, with the settings the game shows; no other
+// player page and no blog post mentions it. The modding docs describe it for mods (the editorial pass, owner-approved
+// 12-18), and their how-to (how-tos/customizing-ray-tracing.md) names the tables of surfaces, lamps, water and skies a
+// layer merges, as crates/luma-validate/src/tables.rs reads them.
+test('ray tracing is described on v2, graphics and setup among the player pages, and the modding how-to names its tables', () => {
+  const howToPath = 'how-tos/customizing-ray-tracing/index.html';
+  for (const [path, html] of blog) assert.doesNotMatch(html, RT, path);
+  const howTo = [...docs].find(([path]) => path.endsWith(howToPath));
   assert.ok(howTo, 'the ray tracing how-to is rendered');
   for (const table of ['NebulaData/Materials.tsv', 'NebulaData/Glow.tsv', 'NebulaData/Water.tsv', 'NebulaData/Celestial.tsv'])
     assert.ok(howTo[1].includes(table), table);
+  for (const route of routes) {
+    const copy = JSON.stringify(copies.get(route.path));
+    if (RT_PAGES.has(route.path)) assert.match(copy, RT, route.copy);
+    else {
+      assert.doesNotMatch(rendered.get(route.path), RT, route.path);
+      assert.doesNotMatch(copy, RT, route.copy);
+    }
+  }
+  // The names and choices of the game's GRAPHICS page (runtime/src/ui/settings_graphics_page.cpp, NebulaText.tsv's English).
+  const v2 = JSON.stringify(copies.get('v2/'));
+  for (const name of [
+    'Low, Medium, High, Ultra and Custom',
+    'Sun shadows',
+    'Local and emissive lights',
+    'Sky and indirect lighting',
+    'Reflections',
+    'Water, glass and crystals',
+    'Volumetrics',
+    'DLSS Ray Reconstruction',
+    'Off, Airborne',
+    'RAY TRACING PRESET',
+  ])
+    assert.ok(v2.includes(name), name);
+  // v2 has four presets and Custom: no Off preset and no path traced one.
+  assert.doesNotMatch(v2, /Off, Low|[Pp]ath[ -]traced/);
+  const graphics = JSON.stringify(copies.get('play/graphics/'));
+  for (const name of [
+    'Ray tracing preset',
+    'Denoiser',
+    'Landing shadow',
+    'Off, Airborne or Classic',
+  ])
+    assert.ok(graphics.includes(name), name);
+  assert.match(JSON.stringify(copies.get('guide/')), /DXR 1\.1.*Vulkan 1\.2 with ray queries/);
 });

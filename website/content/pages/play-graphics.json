@@ -20,7 +20,7 @@
       "link_5": "Modding",
       "link_6": "Help",
       "link_8": "Blog",
-      "link_9": "Donate",
+      "link_9": "Support keepvaibin",
       "link_7": "Download"
     },
     "page": {
@@ -84,13 +84,23 @@
       "cell_11_2": "Shown when the display is in HDR mode.",
       "row_12": "10-bit output",
       "cell_12_1": "On the DISPLAY page: the picture is sent at 10 bits a channel instead of 8, for smoother skies and fades. Direct3D 12 and Vulkan.",
-      "cell_12_2": "Turn it on if your display takes 10-bit input. HDR is 10-bit already."
+      "cell_12_2": "Turn it on if your display takes 10-bit input. HDR is 10-bit already.",
+      "row_13": "Ray tracing preset",
+      "cell_13_1": "Low, Medium, High, Ultra or Custom, with the Ray Traced look. Traces shadows, light, reflections, water and fog through the whole scene. Direct3D 12 and Vulkan, on GPUs with hardware ray tracing.",
+      "cell_13_2": "Shown with the Ray Traced look (off by default), where MSAA and ambient occlusion are not offered. Under it, six parts from Off to Ultra: changing one makes the preset Custom. Higher presets lower the frame rate.",
+      "row_14": "Denoiser",
+      "cell_14_1": "Cleans up the noise of the traced light. Auto uses DLSS Ray Reconstruction with DLSS upscaling, and the built-in filters otherwise.",
+      "cell_14_2": "Shown while ray tracing is on. Leave it on Auto.",
+      "row_15": "Landing shadow",
+      "cell_15_1": "A soft mark under the player to judge a landing: Off, Airborne or Classic.",
+      "cell_15_2": "Shown while ray tracing is on. Airborne shows it only in the air; Classic shows it always, like the original game."
     },
     "performance": {
       "div_1": "PERFORMANCE",
       "heading_1": "Performance",
       "item_1": "Lower the internal resolution before the display resolution.",
       "item_2": "Use DLSS, FSR 3 or XeSS in Quality or Balanced mode. DLSS needs an NVIDIA RTX GPU and a one-time download.",
+      "item_9": "With ray tracing on, use DLSS, FSR 3 or XeSS, and lower the preset or the internal resolution for 60 FPS or more.",
       "item_4": "The Performance preset on the GRAPHICS page lowers resolution and turns off optional effects.",
       "item_5": "Choose a lower interpolation target, such as 120 instead of 240.",
       "item_6": "Turn off ambient occlusion or lower MSAA.",
@@ -117,7 +127,7 @@
       "subheading_4": "Nebula",
       "link_12": "Credits",
       "link_13": "Legal & privacy",
-      "link_16": "Donate",
+      "link_16": "Support keepvaibin",
       "link_14": "GitHub ↗",
       "paragraph_2": "© 2026 keepvaibin. Nebula is free software under the GNU GPL v3. Super Mario Galaxy, Wii and Nintendo are trademarks of Nintendo. Nebula is not affiliated with Nintendo.",
       "credit_1": "Made by",
