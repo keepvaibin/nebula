@@ -1,0 +1,46 @@
+{
+  "harness": 1,
+  "name": "6106-dolphin-pack",
+  "about": "A Dolphin texture pack unpacked into the mods folder as players do (GitHub 120: RMGE01/Title/tex1_440x256_66579db7433db2a9_5.png, four times the title logo's size, and one picture of no texture of this game): the start converts it once, counts the one it cannot use, and the title shows the pack's picture, here one magenta plate, in the logo's place",
+  "mods": [
+    {
+      "path": "../mods/dolphin-pack",
+      "loose": true
+    }
+  ],
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11"
+  ],
+  "steps": [
+    {
+      "at": 400,
+      "picture": "title"
+    },
+    {
+      "at": 420,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[mods\\] dolphin-pack: Dolphin pack converted: 2 files, 1 textures named, 0 taken, 1 for none of the game's textures, 0 failed"
+    },
+    {
+      "picture": "title",
+      "box": [
+        310,
+        395,
+        160,
+        55
+      ],
+      "mean_rgb": [
+        255,
+        0,
+        255
+      ],
+      "within": 30
+    }
+  ]
+}

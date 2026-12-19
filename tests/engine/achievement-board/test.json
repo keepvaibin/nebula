@@ -1,0 +1,195 @@
+{
+  "harness": 1,
+  "name": "achievement-board",
+  "about": "The achievement board as a player opens it (GitHub 85): at the Observatory after the first Grand Star, Mario beside the Achievements Luma, A to talk and to end its words, the board open; its pages turned and its list walked with the Control Pad, B back to the Observatory, where Mario walks again.",
+  "save": {
+    "spin": true,
+    "grand_stars": 1
+  },
+  "stage": {
+    "name": "AstroGalaxy",
+    "scenario": 1
+  },
+  "player": {
+    "position": [
+      2823,
+      900,
+      -3180
+    ]
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "picture": "luma"
+    },
+    {
+      "at": 60,
+      "read": "NebulaAchievementBoard.mIsOpen",
+      "of": "class:NebulaAchievementBoard#0",
+      "type": "bool",
+      "fact": "board.before"
+    },
+    {
+      "at": 90,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 150,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 210,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 270,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 330,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 390,
+      "picture": "said"
+    },
+    {
+      "at": 400,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 460,
+      "picture": "said-again"
+    },
+    {
+      "at": 470,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 600,
+      "read": "NebulaAchievementBoard.mIsOpen",
+      "of": "class:NebulaAchievementBoard#0",
+      "type": "bool",
+      "fact": "board.open"
+    },
+    {
+      "at": 600,
+      "picture": "all"
+    },
+    {
+      "at": 620,
+      "hold": [
+        "PLUS"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 700,
+      "picture": "second"
+    },
+    {
+      "at": 720,
+      "hold": [
+        "PLUS"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 740,
+      "hold": [
+        "DOWN"
+      ],
+      "frames": 90
+    },
+    {
+      "at": 860,
+      "picture": "third-down"
+    },
+    {
+      "at": 880,
+      "hold": [
+        "B"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1060,
+      "read": "NebulaAchievementBoard.mIsOpen",
+      "of": "class:NebulaAchievementBoard#0",
+      "type": "bool",
+      "fact": "board.after"
+    },
+    {
+      "at": 1070,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "walk.from"
+    },
+    {
+      "at": 1080,
+      "stick": [
+        0,
+        1
+      ],
+      "frames": 60
+    },
+    {
+      "at": 1150,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "walk.to"
+    },
+    {
+      "at": 1160,
+      "picture": "back"
+    },
+    {
+      "at": 1170,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "board.before",
+      "is": false
+    },
+    {
+      "fact": "board.open",
+      "is": true
+    },
+    {
+      "fact": "board.after",
+      "is": false
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ]
+}

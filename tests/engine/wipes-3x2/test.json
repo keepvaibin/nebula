@@ -1,0 +1,573 @@
+{
+  "harness": 1,
+  "name": "wipes-3x2",
+  "about": "Wipes and cinema bars at 3:2 (1080 x 720): the bars reach both sides, and the circle, the fade, the white fade and the wipe of a lost life cover the picture to its corners.",
+  "window": [
+    1080,
+    720
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 200,
+  "steps": [
+    {
+      "at": 120,
+      "picture": "open"
+    },
+    {
+      "at": 130,
+      "call": "MR::tryScreenToFrameCinemaFrame",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 240,
+      "picture": "cinema"
+    },
+    {
+      "at": 250,
+      "call": "MR::tryFrameToScreenCinemaFrame",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 360,
+      "picture": "cinema-gone"
+    },
+    {
+      "at": 370,
+      "call": "MR::closeWipeCircle",
+      "signature": "void(s32)",
+      "args": [
+        60
+      ]
+    },
+    {
+      "at": 400,
+      "picture": "circle-half"
+    },
+    {
+      "at": 450,
+      "picture": "circle-closed"
+    },
+    {
+      "at": 460,
+      "call": "MR::openWipeCircle",
+      "signature": "void(s32)",
+      "args": [
+        30
+      ]
+    },
+    {
+      "at": 520,
+      "call": "MR::closeWipeFade",
+      "signature": "void(s32)",
+      "args": [
+        30
+      ]
+    },
+    {
+      "at": 570,
+      "picture": "fade-closed"
+    },
+    {
+      "at": 580,
+      "call": "MR::openWipeFade",
+      "signature": "void(s32)",
+      "args": [
+        30
+      ]
+    },
+    {
+      "at": 640,
+      "call": "MR::closeWipeWhiteFade",
+      "signature": "void(s32)",
+      "args": [
+        30
+      ]
+    },
+    {
+      "at": 690,
+      "picture": "white-closed"
+    },
+    {
+      "at": 700,
+      "call": "MR::openWipeWhiteFade",
+      "signature": "void(s32)",
+      "args": [
+        30
+      ]
+    },
+    {
+      "at": 760,
+      "call": "MR::startDownWipe",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 800,
+      "picture": "down-half"
+    },
+    {
+      "at": 960,
+      "picture": "down-closed"
+    },
+    {
+      "at": 970,
+      "call": "MR::forceOpenWipeFade",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 1000,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "picture": "circle-half",
+      "box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "circle-half",
+      "box": [
+        1056,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "circle-half",
+      "box": [
+        0,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "circle-half",
+      "box": [
+        1056,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "circle-closed",
+      "box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "circle-closed",
+      "box": [
+        1056,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "circle-closed",
+      "box": [
+        0,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "circle-closed",
+      "box": [
+        1056,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "circle-closed",
+      "box": [
+        516,
+        336,
+        48,
+        48
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "fade-closed",
+      "box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "fade-closed",
+      "box": [
+        1056,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "fade-closed",
+      "box": [
+        0,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "fade-closed",
+      "box": [
+        1056,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "fade-closed",
+      "box": [
+        516,
+        336,
+        48,
+        48
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "white-closed",
+      "box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        255,
+        255,
+        255
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "white-closed",
+      "box": [
+        1056,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        255,
+        255,
+        255
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "white-closed",
+      "box": [
+        0,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        255,
+        255,
+        255
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "white-closed",
+      "box": [
+        1056,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        255,
+        255,
+        255
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "white-closed",
+      "box": [
+        516,
+        336,
+        48,
+        48
+      ],
+      "mean_rgb": [
+        255,
+        255,
+        255
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "down-closed",
+      "box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "down-closed",
+      "box": [
+        1056,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "down-closed",
+      "box": [
+        0,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "down-closed",
+      "box": [
+        1056,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "down-closed",
+      "box": [
+        516,
+        336,
+        48,
+        48
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6,
+      "one_colour": true
+    },
+    {
+      "picture": "cinema",
+      "box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "cinema",
+      "box": [
+        1056,
+        0,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "cinema",
+      "box": [
+        0,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    },
+    {
+      "picture": "cinema",
+      "box": [
+        1056,
+        696,
+        24,
+        24
+      ],
+      "mean_rgb": [
+        0,
+        0,
+        0
+      ],
+      "within": 6
+    }
+  ]
+}

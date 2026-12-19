@@ -5,6 +5,7 @@
   2. a mod kept from the test before (continue_from) is switched off or on in place: its section's enabled line
      changes, the other lines and sections stay;
   3. "remove": true takes a kept mod's folder away (as a player deleting it); its mods.ini section stays;
+  5. "loose": true places a folder without a luma.json as it is, switched on, and is refused beside other keys;
   4. remove without continue_from, remove with other keys, and loads true on a mod switched off are harness errors.
 Exit 0 only when every check holds.
 """
@@ -86,12 +87,33 @@ def main():
         except luma_test.HarnessError as error:
             check("not installed" in str(error), "the error names it: %s" % error)
 
+        # 5: a folder without a luma.json, as it is.
+        pack = root / "tex-pack"
+        (pack / "RMGE01").mkdir(parents=True)
+        (pack / "RMGE01" / "tex1_8x8_0123456789abcdef_14.png").write_bytes(b"png")
+        t = luma_test.read_test(test_folder(root, "loose", {"mods": [{"path": "../tex-pack", "loose": True}]}))
+        fresh = root / "fresh"
+        (fresh / "mods").mkdir(parents=True)
+        placed, extra = luma_test.place_mods(t, fresh, None, {})
+        check([(i, m["loads"], m["has_code"]) for i, m in placed] == [("tex-pack", False, False)] and extra == [],
+              "a loose folder is placed under its name and not waited for: %r" % placed)
+        check((fresh / "mods" / "tex-pack" / "RMGE01" / "tex1_8x8_0123456789abcdef_14.png").read_bytes() == b"png",
+              "a loose folder's files are placed")
+        check(fresh.joinpath("mods.ini").read_text(encoding="utf-8") == "[tex-pack]\nenabled=1\norder=1\n", "a loose folder is on")
+        t["mods"][0]["path"] = mod
+        try:
+            luma_test.place_mods(t, fresh, None, {})
+            failed.append("no harness error for a loose mod with a luma.json")
+        except luma_test.HarnessError as error:
+            check("without a luma.json" in str(error), "the error says why: %s" % error)
+
         # 4: malformed entries.
         for name, test, named in (
                 ("r1", {"mods": [{"path": "../m", "remove": True}]}, "continue_from"),
                 ("r2", {"continue_from": "off", "mods": [{"path": "../m", "remove": True, "options": {}}]}, "nothing else"),
                 ("r3", {"mods": [{"path": "../m", "enabled": False, "loads": True}]}, "does not load"),
-                ("r4", {"mods": [{"path": "../m", "enabled": "no"}]}, "enabled")):
+                ("r4", {"mods": [{"path": "../m", "enabled": "no"}]}, "enabled"),
+                ("r5", {"mods": [{"path": "../m", "loose": True, "options": {}}]}, "nothing else")):
             try:
                 luma_test.read_test(test_folder(root, name, test))
                 failed.append("no harness error for %s" % name)
