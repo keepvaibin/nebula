@@ -530,6 +530,10 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
             const CreationScope gate;
             hr = cache->LoadGraphicsPipeline(name.data(), &pd, IID_PPV_ARGS(&pipeline));
         }
+        if (FAILED(hr) && pipeline_from_cache_only()) {
+            note_pipeline_not_cached();
+            return nullptr;
+        }
         if (FAILED(hr)) {
             {
                 const CreationScope gate;
@@ -542,6 +546,9 @@ gpu::Pipeline* Pipelines::build(const PipelineEntry& entry, unsigned variant, un
                 gCache.changed = SUCCEEDED(cache->StorePipeline(name.data(), pipeline.Get())) || gCache.changed;
             }
         }
+    } else if (pipeline_from_cache_only()) {
+        note_pipeline_not_cached();  // no cache to load it from
+        return nullptr;
     } else {
         const CreationScope gate;
         hr = device_->CreateGraphicsPipelineState(&pd, IID_PPV_ARGS(&pipeline));

@@ -17,6 +17,7 @@
 #include "render/core/compose.h"
 #include "render/core/fade_stencil.h"
 #include "render/core/material_block.h"
+#include "render/core/pipeline_workers.h"
 #include "render/core/present_gate.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
@@ -1070,7 +1071,7 @@ void RenderCore::rt_follow_setting() {
         rt::note_rt_readiness({true, rt_ready_, rt_ready_ ? 0u : rt_waiting_told_,
                                rt_ready_ ? 0u
                                          : g_rt_pipelines_making.load(std::memory_order_acquire) +
-                                               g_rt_pipelines_later.load(std::memory_order_acquire)});
+                                               g_rt_pipelines_later.load(std::memory_order_acquire) + pipelines_.vis_left()});
         return;
     }
     if (!wanted) {
@@ -1189,6 +1190,10 @@ void RenderCore::rt_ready_told() {
         waiting |= rt::kRtWaitForms;
     } else if (rt_forms_wait_ && pipelines_.pending() != 0u) {
         waiting |= rt::kRtWaitForms;
+    } else if (rt_forms_wait_ && pipelines_.vis_left() != 0u) {
+        // A few the cache lacks are made now; more are the next scene load's.
+        pipelines_.make_few_vis_left();
+        waiting |= rt::kRtWaitForms | (pipelines_.vis_left() > core::kVisFormsInPlayMost ? rt::kRtWaitPassesLater : 0u);
     } else {
         rt_forms_wait_ = false;
     }
@@ -1210,9 +1215,11 @@ void RenderCore::rt_ready_told() {
         std::fprintf(stderr, "[rt] ray tracing asked for; the raster is shown until%s%s%s\n",
                      (waiting & rt::kRtWaitForms) != 0u ? " the raster's visibility forms are made" : "",
                      (waiting & rt::kRtWaitPasses) != 0u ? " the tracer's passes are made" : "",
-                     (waiting & rt::kRtWaitPassesLater) != 0u ? " the next scene load makes the passes the cache does not hold "
+                     (waiting & rt::kRtWaitPassesLater) != 0u ? " the next scene load makes what the cache does not hold "
                                                                 "(nothing is compiled in play)"
                                                               : "");
+        std::fprintf(stderr, "[rt] waiting for: %u forms queued, %u the cache lacks, %u passes\n", pipelines_.pending(), pipelines_.vis_left(),
+                     later);
     }
 }
 

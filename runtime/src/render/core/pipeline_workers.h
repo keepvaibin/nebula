@@ -37,4 +37,20 @@ inline constexpr unsigned kPipelineMemoryShare = 4u;  // a quarter
 inline constexpr unsigned kPipelineMemoryWaitMs = 500u;
 inline constexpr unsigned kPipelineMemoryTries = 4u;
 
+// A visibility form (program_table.h aux 5 to 7) is drawn by the tracer's motion pass alone. Whether a worker may only load
+// it from the pipeline cache, never compile it (Direct3D 12, where a creation holds every Present: present_gate.h):
+//  - with ray tracing not asked for (`wanted` false): the forms kept ready for it (Pipelines::set_vis_spare) are some
+//    17,000; compiled on a cold driver cache they held a start with ray tracing off for over 10 s (NEB-N05);
+//  - for a start in play (`start_waits`, `in_play`) whose form was not left for a load yet (`left`): the ones the cache
+//    lacks are left for the next scene's load, as the tracer's own passes are, and the raster draws until then.
+// A draw that waits for its form (`urgent`) is never left without it.
+[[nodiscard]] constexpr bool vis_form_from_cache_only(bool vis_form, bool urgent, bool left, bool wanted, bool start_waits,
+                                                      bool in_play) noexcept {
+    return vis_form && !urgent && (!wanted || (!left && start_waits && in_play));
+}
+
+// So few left that a start in play makes them at once, beside the frames, instead of waiting for a load: a millisecond or
+// two each, and a Present waits only for the ones in flight. A cache that lacks more holds the start for the next load.
+inline constexpr std::uint32_t kVisFormsInPlayMost = 64u;
+
 }  // namespace galaxy::render::core
