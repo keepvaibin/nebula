@@ -92,12 +92,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (centre.a >= kNoOccluder) {
         footprint = min(footprint, kMissFootprint * widen);
     }
+    // A tap weighs something only nearer than the footprint (`within`): as many of them each way as lie there, none for a
+    // lobe narrower than the step, whose pixel stays its own.
+    const int taps = int(min(ceil(footprint / float(step_)), 3.0f)) - 1;
+    if (!(taps >= 1)) {
+        g_out[id.xy] = rt_finite(centre);
+        return;
+    }
     const float length_room = lerp(0.1f, 1.0f, length_eased);
     const float rough_norm = roughness * roughness * 0.99f + 0.01f;
     float3 sum = centre.rgb * (kTap[0] * kTap[0]);
     float weight = kTap[0] * kTap[0];
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
+    [loop] for (int y = -taps; y <= taps; ++y) {
+        [loop] for (int x = -taps; x <= taps; ++x) {
             if (x == 0 && y == 0) {
                 continue;
             }
