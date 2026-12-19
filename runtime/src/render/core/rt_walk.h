@@ -331,6 +331,41 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Guide, RtRes::Normals, RtRes::SunOut, RtRes::Material, RtRes::NearAverage, RtRes::LightsOut, RtRes::Base, RtRes::Indirect,
       RtRes::Mirror, RtRes::Scatter},
      {RtRes::Factor, RtRes::Added, RtRes::LampsSeen}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
+    // The tracer's signals, each measured or shown alone (rt_signals.hlsl, its step the signal's number): planned only
+    // under --diagnostics rt-signals or rt-signal-* (RtPlan::signals), where the signal's own passes run; a view goes in
+    // place of the composite's picture, so after it.
+    {RtShader::Signals, "signal-sun",
+     {RtRes::SunRaw, RtRes::SunAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SunOut, RtRes::None, RtRes::SunAverageBefore,
+      RtRes::SunDistance, RtRes::SunDistanceBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 1u, 0u},
+    {RtShader::Signals, "signal-lamps",
+     {RtRes::LightsRaw, RtRes::LightsAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::LightsOut, RtRes::Moments,
+      RtRes::LightsAverageBefore, RtRes::Reservoirs, RtRes::ReservoirsBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 2u, 0u},
+    {RtShader::Signals, "signal-highlights",
+     {RtRes::LightsSpec, RtRes::LightsSpecAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::LightsSpecAverage, RtRes::None,
+      RtRes::LightsSpecAverageBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 3u, 0u},
+    {RtShader::Signals, "signal-reflections",
+     {RtRes::ReflectRaw, RtRes::ReflectAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::Reflect, RtRes::ReflectFrames,
+      RtRes::ReflectAverageBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 4u, 0u},
+    {RtShader::Signals, "signal-bounce",
+     {RtRes::IndirectRaw, RtRes::IndirectAverage, RtRes::IndirectGuide, RtRes::IndirectGuideBefore, RtRes::IndirectMotion, RtRes::IndirectHalf,
+      RtRes::IndirectMoments, RtRes::IndirectAverageBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 5u, 0u},
+    {RtShader::Signals, "signal-near",
+     {RtRes::NearRaw, RtRes::NearAverage, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::NearAverage, RtRes::None,
+      RtRes::NearAverageBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 6u, 0u},
+    {RtShader::Signals, "signal-clear",
+     {RtRes::Clear, RtRes::ClearAverage, RtRes::Guide2, RtRes::Guide2Before, RtRes::Motion2, RtRes::ClearAverage, RtRes::None,
+      RtRes::ClearAverageBefore},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 7u, 0u},
+    {RtShader::Signals, "signal-air",
+     {RtRes::None, RtRes::None, RtRes::Guide, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None, RtRes::None,
+      RtRes::Scatter},
+     {RtRes::Factor, RtRes::Added}, RtCache::None, RtGrid::Pixels, 8u, 0u},
     // The reference picture's (RtPlan::reference): after the sun pass of each sample, its mean; the first starts it in A,
     // then B and A by turns, so the last of an even count of samples is in B.
     {RtShader::Accumulate, "accumulate-first", {RtRes::SunRaw}, {RtRes::MeanA}, RtCache::None, RtGrid::Pixels, 0u, 0u, true},
@@ -989,6 +1024,10 @@ struct RtFrameInput {
     // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
     // counters' bins.
     bool count_items = false;
+    // The tracer's signals measured (--diagnostics rt-signals), and one shown alone (rt-signal-*: its number, rt_signals.hlsl
+    // kSignal*; 0 none) at a stage. Neither: no pass of theirs is planned.
+    bool signals = false;
+    std::uint32_t signal = 0u, signal_stage = 0u;
     // rt-no-glow (kRtNoGlowLight): the glows light nothing.
     bool no_glow = false;
     // A glowing surface too wide to be an emitter (an area light: a lava sea, a lava sun) reaches past
@@ -1645,6 +1684,8 @@ struct RtPlanInput {
     bool reference = false;
     bool paths = false;  // the path-traced reference (over `reference`)
     bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
+    bool signals = false;      // the signals' measure: every signal whose passes run (--diagnostics rt-signals)
+    std::uint32_t signal = 0u;  // one signal shown alone (rt-signal-*), 0 none
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights passes and the apply that adds their light
     bool indirect = false;  // the sky and bounce light's part is on: the gather, its filters, I
     bool reflect = false;   // the reflections' part is on: R traced and filtered

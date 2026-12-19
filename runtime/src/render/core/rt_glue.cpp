@@ -113,7 +113,7 @@ bool rt_count_items() {
 // The census's bins (rt_apply.hlsl): three words a row, from the occluder bins' first, its pixels and the sums of their
 // x and y over 8; row 0 the traced pixels the item map names no item, row r item r (from 1); the rows the bins hold.
 constexpr std::uint32_t kRtItemCensusWords = 3u, kRtItemCensusRows = 2u * rt::kOccluderBins / kRtItemCensusWords;
-constexpr std::uint64_t kRtCensusEvery = 32u;  // frames between censuses
+constexpr std::uint64_t kRtCensusEvery = 32u;  // frames between censuses, and between the signals' measures
 constexpr std::uint64_t kRtPathsTellEvery = 30u;  // frames between the path-traced reference's counts (--diagnostics rt-paths)
 
 // Each item the census counted on screen, most pixels first: its row, pixels, the middle of them (render pixels) and
@@ -137,6 +137,37 @@ void rt_print_items(std::uint64_t frame, const std::uint32_t* bins, const std::v
     for (const Seen& s : seen) {
         std::fprintf(stderr, "[rt]   item %u: %u pixels about %.0f %.0f: %s\n", s.row, s.pixels, s.x, s.y,
                      s.row == 0u ? "(no item: a traced pixel the item map names none)" : s.row - 1u < names.size() ? names[s.row - 1u].c_str() : "?");
+    }
+}
+
+// The signals' measure (--diagnostics rt-signals): kRtSignalWords words a signal from the occluder bins' first
+// (rt_signals.hlsl, its words' numbers), a line each with a pixel counted: means a pixel, and shares of the pixels in a
+// thousand.
+constexpr std::uint32_t kRtSignalWords = 64u;
+void rt_print_signals(std::uint64_t frame, const std::uint32_t* bins) {
+    static constexpr const char* kSignals[] = {"sun", "lamps", "highlights", "reflections", "bounce", "near", "clear"};
+    static constexpr struct { unsigned word; bool sum; const char* name; } kWords[] = {
+        {1u, false, "left_out"}, {2u, true, "raw"}, {3u, true, "time"}, {4u, true, "result"}, {5u, true, "raw_off_time"},
+        {6u, true, "grain"}, {7u, false, "bright_specks"}, {8u, false, "dark_specks"}, {9u, false, "spikes"},
+        {10u, true, "spike_light"}, {17u, true, "deviation"}, {11u, false, "age1"}, {12u, false, "age4"}, {13u, false, "age8"},
+        {14u, false, "age16"}, {15u, false, "age32"}, {16u, false, "older"}, {18u, false, "kept"}, {19u, false, "no_frame_before"},
+        {20u, false, "unknown_before"}, {21u, false, "off_picture"}, {22u, false, "other_item"}, {23u, false, "other_distance"},
+        {24u, false, "other_facing"}, {25u, true, "change"}, {26u, false, "moves_itself"}, {31u, false, "far_end_moved"},
+        {27u, false, "alone"}, {28u, false, "taps_to_5"}, {29u, false, "taps_to_15"}, {30u, false, "taps_to_24"},
+        {32u, false, "lamp_kept"}, {33u, false, "lamp_changed"}, {34u, false, "no_lamp"}, {35u, false, "lamp_gone"}};
+    for (std::size_t s = 0; s < std::size(kSignals); ++s) {
+        const std::uint32_t* const b = bins + s * kRtSignalWords;
+        if (b[0] == 0u) {
+            continue;
+        }
+        std::string line;
+        char text[64];
+        for (const auto& word : kWords) {
+            std::snprintf(text, sizeof(text), word.sum ? " %s %.5f" : " %s %.2f", word.name,
+                          word.sum ? static_cast<double>(b[word.word]) / 64.0 / b[0] : 1000.0 * static_cast<double>(b[word.word]) / b[0]);
+            line += text;
+        }
+        std::fprintf(stderr, "[rt] signal %s frame %llu: pixels %u%s\n", kSignals[s], static_cast<unsigned long long>(frame), b[0], line.c_str());
     }
 }
 
@@ -1651,10 +1682,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->frame_lamps.grid(in.up);
         in.emitters = &rt_->frame_lamps;
         in.items = rt_->frame_items;
-        in.count_items = rt_count_items();
+        // The signals' measure takes the bins the census of items counts in: one of the two a run.
+        in.signals = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals);
+        in.signal = (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseSignal) >> ::galaxy::kRtDiagnoseSignalShift;
+        in.signal_stage = (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseSignalStage) >> ::galaxy::kRtDiagnoseSignalStageShift;
+        in.count_items = rt_count_items() && !in.signals;
         in.no_glow = no_glow;
         in.far_glow = rt_->frame_far_glow;
-        rt_->backend().count_occluders(in.count_items);
+        rt_->backend().count_occluders(in.count_items || in.signals);
         in.instances = rt_->frame_instances;
         in.skins = rt_->frame_skins;
         // What the GPU counted the last time this frame slot ran (its commands have finished: the renderer waited for them).
@@ -1662,6 +1697,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const bool counts = rt_->started() && frame_index_ >= kFramesInFlight;
         if (counts) {
             rt_->backend().read_counters(in.frame_slot, counted);
+        }
+        if (in.signals && counts && frame_index_ % kRtCensusEvery == 0u) {
+            std::vector<std::uint32_t> bins(std::size_t{2u} * rt::kOccluderBins);
+            rt_->backend().read_occluders(in.frame_slot, bins.data());
+            rt_print_signals(frame_index_ - kFramesInFlight, bins.data());  // the slot's last frame's
         }
         // The census of items (--diagnostics rt-items): with the summary and every kRtCensusEvery frames, what the slot's
         // last frame counted, by the names of that frame's items; then this frame's names for the slot. The harness's

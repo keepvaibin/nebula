@@ -201,7 +201,17 @@ enum RtDiagnostic : std::uint32_t {
     // rt-no-glow (the owner's matched captures, 12-17): no glowing part is made a lamp or an area light, and hot bodies show
     // at their art; the exposure stays the stage's, which glow never moves (rt_glue.cpp)
     kRtDiagnoseNoGlow = 1u << 12u,
+    // rt-signals (the filters' measure): each of the tracer's signals measured every frame (rt_signals.hlsl: its light as
+    // traced, over time and after its last filter, its history's age and why a pixel has none, its specks), told every 32
+    // frames ("[rt] signal", rt_glue.cpp rt_print_signals). No pass of it runs without
+    kRtDiagnoseSignals = 1u << 13u,
+    // rt-signal-* (one signal shown alone): four bits, the signal's number (rt_signals.hlsl kSignal*), and three, the stage
+    // it is shown at: its result, or with rt-signal-raw as traced, -time over time, -age its history's age, -lost why a
+    // pixel has no history
+    kRtDiagnoseSignal = 15u << 14u,
+    kRtDiagnoseSignalStage = 7u << 18u,
 };
+inline constexpr unsigned kRtDiagnoseSignalShift = 14u, kRtDiagnoseSignalStageShift = 18u;
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
 inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
 
@@ -220,6 +230,19 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-from-zero", kRtDiagnoseFromZero},
     {"rt-paths-held", kRtDiagnosePathsHeld},
     {"rt-no-glow", kRtDiagnoseNoGlow},
+    {"rt-signals", kRtDiagnoseSignals},
+    {"rt-signal-sun", 1u << kRtDiagnoseSignalShift},
+    {"rt-signal-lamps", 2u << kRtDiagnoseSignalShift},
+    {"rt-signal-highlights", 3u << kRtDiagnoseSignalShift},
+    {"rt-signal-reflections", 4u << kRtDiagnoseSignalShift},
+    {"rt-signal-bounce", 5u << kRtDiagnoseSignalShift},
+    {"rt-signal-near", 6u << kRtDiagnoseSignalShift},
+    {"rt-signal-clear", 7u << kRtDiagnoseSignalShift},
+    {"rt-signal-air", 8u << kRtDiagnoseSignalShift},
+    {"rt-signal-raw", 1u << kRtDiagnoseSignalStageShift},
+    {"rt-signal-time", 2u << kRtDiagnoseSignalStageShift},
+    {"rt-signal-age", 3u << kRtDiagnoseSignalStageShift},
+    {"rt-signal-lost", 4u << kRtDiagnoseSignalStageShift},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},

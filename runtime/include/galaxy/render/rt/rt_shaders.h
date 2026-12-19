@@ -28,13 +28,13 @@ namespace galaxy::render {
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
-// render/rt/rt_pose_pass.h).
+// render/rt/rt_pose_pass.h). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
 enum class RtShader : unsigned {
     Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Signals, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -45,7 +45,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
     "near_time",
     "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
-    "clear_time", "pose", "lights_variance", "light_boundary"};
+    "clear_time", "pose", "lights_variance", "light_boundary", "signals"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -70,9 +70,10 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // ground truth, not play. The back ends make their pipelines at their first
 // dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
 [[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
-    // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10).
+    // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10). Signals: a
+    // developer's measure of the filters (--diagnostics rt-signals, rt-signal-*) alone.
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
-           shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
+           shader == RtShader::VolumeReference || shader == RtShader::Accumulate || shader == RtShader::Signals;
 }
 
 // Whether a pass is made with the start's: every one but the reference's, and those too when a diagnostic draws them

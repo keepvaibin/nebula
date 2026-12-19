@@ -89,6 +89,10 @@ constexpr BucketName kBucketOf[] = {
     {"reflect-time", FrameBucket::Denoise}, {"reflect-space-1", FrameBucket::Denoise},
     {"reflect-space-2", FrameBucket::Denoise}, {"clear-time", FrameBucket::Denoise},
     {"rr-guides", FrameBucket::Denoise},
+    // A developer's measure of the signals (--diagnostics rt-signals, rt-signal-*), never in play.
+    {"signal-sun", FrameBucket::Finish}, {"signal-lamps", FrameBucket::Finish}, {"signal-highlights", FrameBucket::Finish},
+    {"signal-reflections", FrameBucket::Finish}, {"signal-bounce", FrameBucket::Finish}, {"signal-near", FrameBucket::Finish},
+    {"signal-clear", FrameBucket::Finish}, {"signal-air", FrameBucket::Finish},
     // The water's async submission beside the tracer's graphics work (core/rt_walk.cpp read_pass_times): the spectrum,
     // ripples, clipmap displacement and refits.
     {"water async", FrameBucket::AsyncSimulation},

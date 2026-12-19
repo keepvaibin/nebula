@@ -100,7 +100,11 @@ int main() {
     for (const RtDiagnosticName& entry : kRtDiagnosticNames) {
         rt_every |= entry.what;
     }
-    ok &= expect(rt_every == (kRtDiagnoseNoGlow | (kRtDiagnoseNoGlow - 1u)), "every bit of the tracer's word has a name");
+    ok &= expect(rt_every == ((kRtDiagnoseSignalStage << 1u) & ~kRtDiagnoseSignalStage) - 1u, "every bit of the tracer's word has a name");
+    ok &= expect(parses_rt("rt-signals", kRtDiagnoseSignals) &&
+                     parses_rt("rt-signal-air,rt-signal-lost", (8u << kRtDiagnoseSignalShift) | (4u << kRtDiagnoseSignalStageShift)) &&
+                     (kRtDiagnoseSignals & (kRtDiagnoseSignal | kRtDiagnoseSignalStage)) == 0u && (kRtDiagnoseSignal & kRtDiagnoseSignalStage) == 0u,
+                 "the signals' measure and each signal shown alone have their names, in bits of their own");
     ok &= expect(parses_rt("rt-cold-pipelines", kRtDiagnoseColdPipelines), "the cold start's measure has its name");
     ok &= expect(parses_rt("rt-from-zero", kRtDiagnoseFromZero), "the tracer's start at a test's frame 0 has its name");
     ok &= expect(parses_rt("rt-no-glow", kRtDiagnoseNoGlow) && (kRtDiagnoseNoGlow & (kRtDiagnoseView | kRtDiagnosePathsHeld)) == 0u,

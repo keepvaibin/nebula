@@ -208,6 +208,19 @@ constexpr bool without_lamps(const RtNode& node) noexcept {
     return node.shader == RtShader::Apply && !node.reference && node.reads[5] != RtRes::LightsOut;
 }
 
+// A signal's measure or view (rt_signals.hlsl, kRtNodes' signal-*), where the passes that make the signal are in the plan.
+constexpr bool signal_made(const RtNode& node, const RtPlan& plan) noexcept {
+    switch (node.step) {
+    case 1u: return plan.sun;
+    case 2u: case 3u: return plan.lamps;
+    case 4u: return plan.reflect;
+    case 5u: return plan.indirect;
+    case 7u: return plan.clear;
+    case 8u: return plan.volume;
+    default: return true;  // the near field, every frame's
+    }
+}
+
 unsigned ceil_div(unsigned a, unsigned b) noexcept { return (a + b - 1u) / b; }
 
 // The instance pass's own constants (rt_instances.hlsl InstanceConstants).
@@ -461,6 +474,9 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
             continue;
         }
         if (kRtNodes[i].paths || (kRtNodes[i].guides && !plan.guides)) {
+            continue;
+        }
+        if (kRtNodes[i].shader == RtShader::Signals && ((!in.signals && in.signal != kRtNodes[i].step) || !signal_made(kRtNodes[i], plan))) {
             continue;
         }
         if (in.reference ? in_reference(kRtNodes[i]) : !kRtNodes[i].reference) {
@@ -1868,6 +1884,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.reference = in.reference;
     plan_in.paths = in.paths;
     plan_in.guides = in.guides;
+    plan_in.signals = in.signals;
+    plan_in.signal = in.signal;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     if (timing_) {
@@ -2329,6 +2347,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::ClearTime) {
                 pc.pass[1] = checker;  // the pixels the checkerboard left out, which it fills
                 pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
+            } else if (node.shader == RtShader::Signals) {
+                // g_pass.w bit 2 this signal is shown, at bits 4-6's stage; bit 3 it is measured.
+                pc.pass[3] = (in.signal == node.step ? 4u : 0u) | (in.signals ? 8u : 0u) | (in.signal_stage & 7u) << 4u;
             } else if (node.shader == RtShader::ReflectSpace) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
             } else if (node.shader == RtShader::RrGuides) {

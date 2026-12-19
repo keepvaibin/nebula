@@ -213,7 +213,7 @@ std::uint32_t real_time_nodes() {
         const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
                                               node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace ||
                                               (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
-        count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides ? 0u : 1u;
+        count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides || node.shader == RtShader::Signals ? 0u : 1u;
     }
     return count;
 }
@@ -2349,6 +2349,70 @@ bool the_guides_are_made_when_asked() {
     return ok;
 }
 
+// The signals' measure and views (--diagnostics rt-signals, rt-signal-*) cost nothing where nobody asked: no plan, real-time,
+// reference or path-traced, holds a pass of theirs. Asked: one a signal whose own passes run, after the composite they
+// may draw over; one shown alone plans itself alone.
+bool the_signals_are_measured_only_when_asked() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;  // active needs a started tracer
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    const auto steps = [](const RtPlan& plan) {
+        std::uint32_t found = 0u;
+        bool composed = false;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            composed = composed || node.shader == RtShader::Apply;
+            if (node.shader == RtShader::Signals) {
+                found |= composed ? 1u << node.step : 1u;  // bit 0: one before the composite
+            }
+        }
+        return found;
+    };
+    for (std::uint32_t mode = 0u; mode < 3u; ++mode) {
+        RtPlanInput in{true, true, true};
+        in.lamps = in.indirect = in.reflect = in.clear = in.volume = true;
+        in.reference = mode == 1u;
+        in.paths = mode == 2u;
+        ok &= expect(rt_plan(in).count != 0u && steps(rt_plan(in)) == 0u, "not asked: no pass of theirs in any plan");
+        in.signals = true;
+        ok &= expect(steps(rt_plan(in)) == (mode == 0u ? 0x1FEu : 0u), "asked: every signal of the real-time graph, after the composite");
+    }
+    RtPlanInput in{true, true, true};
+    in.sun = false;
+    in.signals = true;
+    ok &= expect(steps(rt_plan(in)) == 1u << 6u, "only the near field runs: it alone is measured");
+    in.reflect = true;
+    in.signals = false;
+    in.signal = 4u;
+    ok &= expect(steps(rt_plan(in)) == 1u << 4u, "the reflections shown: their pass alone");
+    in.signal = 2u;
+    ok &= expect(steps(rt_plan(in)) == 0u, "the lamps shown where none shine: no pass");
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto ran = [](const RtFrameReport& report) {
+        std::uint32_t times = 0u;
+        for (std::size_t i = 0; i < kRtNodeCount; ++i) {
+            times += kRtNodes[i].shader == RtShader::Signals ? report.ran[i] : 0u;
+        }
+        return times;
+    };
+    ++world.frame_index;
+    const RtFrameReport plain = walk.frame(world.input());
+    ++world.frame_index;
+    RtFrameInput asked_in = world.input();
+    asked_in.signals = true;
+    const RtFrameReport asked = walk.frame(asked_in);
+    ok &= expect(plain.factor && ran(plain) == 0u && asked.factor && asked.refused == 0u && ran(asked) != 0u &&
+                     asked.recorded >= plain.recorded + ran(asked) - 1u,
+                 "recorded when asked, the picture's own passes with them");
+    walk.stop();
+    return ok;
+}
+
 // While an outside denoiser takes the signals (the guides are made), the built-in filters copy them through
 // (g_more.z kRtRawSignals); otherwise they filter. A reference frame never hands them over.
 bool the_signals_go_raw_only_with_the_guides() {
@@ -3766,6 +3830,7 @@ int main(int argc, char** argv) {
     ok &= the_paths_trace_once_a_frame();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();
+    ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
     ok &= the_record_round_trips();
     ok &= a_painted_reflection_takes_the_draws_registers();
