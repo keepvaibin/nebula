@@ -1247,7 +1247,7 @@ mod tests {
         }
     }
 
-    /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`) as both writers take it, the
+    /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`, `.bmd`) as both writers take it, the
     /// tracer's record and the surface's, a line each to NEBULA_USES: what a change of the tables changes is the two
     /// files' difference, with no cook of the disc. No clip is read (a pulse is not told), and a far twin follows its near
     /// model by the files' names, the near one's the shorter and so the first. With NEBULA_RULES set, what breaks the
@@ -1258,8 +1258,9 @@ mod tests {
     fn every_use_of_the_models_is_listed() {
         use super::super::hit_record;
         let (Some(folder), Some(out)) = (std::env::var_os("NEBULA_MODELS"), std::env::var_os("NEBULA_USES")) else { panic!("NEBULA_MODELS and NEBULA_USES") };
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl")).collect();
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
         files.sort_by_key(|p| p.file_stem().unwrap().to_ascii_lowercase());
+        assert!(files.iter().any(|p| p.extension().unwrap() == "bmd"), "some of the game's models are .bmd (Sunshine Mario, Peach's hands)");
         assert!(files.len() > 1000, "the game has some 1750 models: {}", files.len());
         hit_record::twins_begin();
         let models: Vec<(String, ModelIr)> = files
