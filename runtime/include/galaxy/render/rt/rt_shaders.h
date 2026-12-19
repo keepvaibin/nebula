@@ -17,6 +17,8 @@
 #include <thread>
 #include <vector>
 
+#include "galaxy/launch_args.h"
+
 namespace galaxy::render {
 
 // In the order of the shader table (the table's row for a shader is its number here; the header the build includes
@@ -79,9 +81,12 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // Whether a pass is made with the start's: every one but the reference's, and those too when a diagnostic draws them
 // (rt-reference, rt-paths: `reference_drawn`). Made at their first dispatch they held the frame for their compile, past
 // any start's hold: gold-ref3's frame 163 14.4 s and gold-ref-q1's 20.6 s for the reference pass, then 13.5 s for its
-// transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest.
-[[nodiscard]] constexpr bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
-    return reference_drawn || !rt_shader_made_on_first_use(shader);
+// transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest. The signals'
+// measure is made with them too where this run asks for it: in play a pass the pipeline cache does not hold is left out
+// (rt_backend_d3d12.cpp make_pipeline), so at its first dispatch it was refused in every frame and the run measured nothing.
+[[nodiscard]] inline bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
+    return reference_drawn || !rt_shader_made_on_first_use(shader) ||
+           (shader == RtShader::Signals && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals | ::galaxy::kRtDiagnoseSignal));
 }
 
 // Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves
