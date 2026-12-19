@@ -323,7 +323,7 @@ float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
     }
     const float mu = saturate(dot(rt_sun_about(up), up));
     const float3 down = g_sun_light.rgb * sun_v * (mu * water_entry(mu)) * rt_water_absorb(way);  // the sun's light on the floor
-    return k.l.h.base * down * (0.5f * saturate(1.0f - rise) / 3.14159265f);
+    return rt_lin(saturate(k.l.h.base)) * down * (0.5f * saturate(1.0f - rise) / 3.14159265f);  // RtHit::base is encoded
 }
 #endif
 

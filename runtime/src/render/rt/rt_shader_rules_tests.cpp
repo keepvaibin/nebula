@@ -671,6 +671,14 @@ bool a_silvered_pane_passes_what_it_does_not_mirror() {
     return ok;
 }
 
+// The floor's light on a steep bed under water (rt_transmit.hlsl bed_light) by its albedo in linear light: RtHit::base is
+// held in the display's encoding (rt_shade.hlsli), and read as it stands a mid grey sent back two and a half times its light.
+bool a_beds_fill_is_by_its_linear_colour() {
+    const std::string bed = body(shader("rt_transmit.hlsl"), "float3 bed_light(");
+    return expect(holds(bed, "return rt_lin(saturate(k.l.h.base)) * down") && holds(shader("rt_shade.hlsli"), "h.base = rt_enc(saturate(m.s.albedo));"),
+                  "rt_transmit.hlsl bed_light: a bed's encoded colour is decoded before light is sent by it");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -692,6 +700,7 @@ int main(int argc, char** argv) {
     ok &= a_settled_light_keeps_its_detail();
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
+    ok &= a_beds_fill_is_by_its_linear_colour();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
