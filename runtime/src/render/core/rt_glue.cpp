@@ -2461,21 +2461,6 @@ void RenderCore::rt_review_hidden() {
                 hidden.push_back(i);
                 continue;
             }
-            // A blended glow card whose row makes its light a traced spot (rt_glow.tsv spot: Captain Toad's headlamp,
-            // kinopiogoodslight's lambert27_v_x), placed as the glow walk places that spot (rt_scene_items rowed_spot: a
-            // model's mesh under the scene's joints, no site cone): the spot lights the ground ahead and the air, and the
-            // card, a flat starburst the console laid over the frame for want of light, is left out. Drawn, its rays stood
-            // over Toad and the grass at full strength in every picture, the path-traced one too (RTAAA-051). The lamp's
-            // housing and lens are their own parts and stay.
-            const std::uint32_t card_state = registries_.pipeline(item.pipeline).desc.state;
-            if (look.spot_outer > 0.0f && (card_state & kRtBlendBits) != 0u && mesh.site_stride < 12u && item.block < list.block_count) {
-                const NebulaFrameBlock& block = list.blocks[item.block];
-                if (block.joints != nullptr && block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
-                    (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u) {
-                    hidden.push_back(i);
-                    continue;
-                }
-            }
             // Water the game draws opaque (a shore's shallows, faded into the sand by an alpha test on a coarse
             // transparency map: Beach Bowl's lagoon) is the clear layer's as its blended water is, and its draw is left
             // out of the raster too where the tracer holds its structure. Drawn, its depth stood where the test let it
