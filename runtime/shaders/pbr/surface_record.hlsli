@@ -66,7 +66,7 @@ PbrSurface pbr_open(PbrRecord r) {
     PbrSurface s;
     const float3 white = float3(1.0f, 1.0f, 1.0f);
     s.albedo = pbr_srgb_decode(pbr_art(pbr_open_art(r), white, white));
-    s.transport = r.a.x >> 30u;
+    s.transport = pbr_drawn_transport(r.a.x >> 30u, r.a.z >> 30u);
     s.f0 = pbr_own_metal(r) ? pbr_colour10(r.a.y) : float3(0.0f, 0.0f, 0.0f);
     s.edge_tint = pbr_colour10(r.a.z);
     s.roughness = pbr_u8(r.a.w, 0u);

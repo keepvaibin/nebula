@@ -85,6 +85,14 @@ struct PbrSurface {
     float3 emission;      // cd/m2
 };
 
+// How a body is shaded by how the game draws it (`cover`: the record's, 0 opaque, 1 cut out, 2 blended, 3 added). A medium
+// drawn opaque (honey, a swamp's mud, jade) shows nothing of what lies behind it, so all the light that enters it comes back by
+// its own colour. No model gives such a body a thickness (only clear things have one), and over none of it pbr_look let
+// all the light straight through and none meet its colour: Bubble Breeze's mud and Honeyhive's honey showed the light's tint alone.
+inline uint pbr_drawn_transport(uint transport, uint cover) {
+    return transport == kPbrMedium && cover < 2u ? kPbrOpaque : transport;
+}
+
 inline float pbr_luminance(float3 c) {
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
