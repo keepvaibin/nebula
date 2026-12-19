@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -85,6 +86,47 @@ bool shaders_load(gpu::Device* device) {
                  probe.size);
     return ok;
 }
+
+// A start's passes: the layouts and the sampler they are made over, a pipeline a shader, and the threads that make them
+// (RtMaking). Apart from the State, for ray tracing turned off while a pass still compiles leaves this alone behind
+// (Backend::stop) and the State goes at once.
+struct PassSet {
+    VkDevice device = VK_NULL_HANDLE;
+    VkSampler sampler = VK_NULL_HANDLE;  // s0
+    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;  // over the passes' set and the renderer's image set (use_images_layout)
+    VkDescriptorSetLayout images_layout = VK_NULL_HANDLE;
+    VkPipeline pipelines[static_cast<unsigned>(RtShader::Count)]{};
+    bool refused[static_cast<unsigned>(RtShader::Count)]{};
+    [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered), or no layout yet
+    std::chrono::steady_clock::time_point making_since{};
+    unsigned making_count = 0u, making_later = 0u;
+    RtMaking maker;
+    PassSet() = default;
+    PassSet(const PassSet&) = delete;
+    PassSet& operator=(const PassSet&) = delete;
+    ~PassSet() {
+        maker.wait();  // nothing its threads use goes before they are done
+        for (const VkPipeline pipeline : pipelines) {
+            if (pipeline != VK_NULL_HANDLE) {
+                vkDestroyPipeline(device, pipeline, nullptr);
+            }
+        }
+        if (layout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(device, layout, nullptr);
+        }
+        if (sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device, sampler, nullptr);
+        }
+        if (set_layout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
+        }
+    }
+};
+// The passes of a start turned off while they were being made (Backend::stop): one set, the render thread's. A start on the
+// same device and image layout takes it up (nothing is compiled twice), else that start or the device's end frees it: never
+// a static's destructor at exit, after the device.
+PassSet* g_left = nullptr;
 
 struct Backend::State {
     struct Page {
@@ -155,17 +197,11 @@ struct Backend::State {
         async_value = async_wait_value = 0u;
         async_open = false;
     }
-    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
+    std::unique_ptr<PassSet> set;  // its passes and who makes them (make_passes); kept past a stop while busy
     // Fills a pass's set in one call from a block of vk_pass::kSlotCount descriptors (rt_vk_backend.h), each slot in
     // the layout's order.
     VkDescriptorUpdateTemplate set_template = VK_NULL_HANDLE;
-    VkPipelineLayout layout = VK_NULL_HANDLE;  // over the passes' set and the renderer's image set (use_images_layout)
-    VkSampler sampler = VK_NULL_HANDLE;        // s0
     VkDescriptorSet texture_set = VK_NULL_HANDLE;  // the renderer's textures, set 1
-    VkDescriptorSetLayout images_layout = VK_NULL_HANDLE;
-    VkPipeline pipelines[static_cast<unsigned>(RtShader::Count)]{};
-    bool refused[static_cast<unsigned>(RtShader::Count)]{};
-    [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered), or no layout yet
     // Every pass's but the reference's; false: one refused. `behind`: begun on threads of their own (maker), true.
     [[nodiscard]] bool make_pipelines(bool behind = false);
     // The passes' pipeline layout over `images` (the renderer's image set layout) and every pass's pipeline with it;
@@ -176,9 +212,6 @@ struct Backend::State {
     bool counted = false;  // the start's pipelines all made (Backend::clear_ready)
     bool running = false;  // all but the clear layer's made (or all), note_backend_started called for it (rt_active.h)
     VkDescriptorSetLayout seen_layout = VK_NULL_HANDLE;  // the renderer's image set layout at the last begin
-    RtMaking maker;
-    std::chrono::steady_clock::time_point making_since{};
-    unsigned making_count = 0u, making_later = 0u;
     // Counters: the GPU adds to `counters`; a frame slot's copy is read a frame later.
     VkBuffer counters = VK_NULL_HANDLE;
     VmaAllocation counters_allocation = nullptr;
@@ -410,16 +443,21 @@ VkDescriptorSet Backend::State::allocate_set() {
         VkDescriptorSetAllocateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         info.descriptorPool = slot_pools[at];
         info.descriptorSetCount = 1u;
-        info.pSetLayouts = &set_layout;
-        VkDescriptorSet set = VK_NULL_HANDLE;
-        if (vkAllocateDescriptorSets(device, &info, &set) == VK_SUCCESS) {
-            return set;
+        info.pSetLayouts = &set->set_layout;
+        VkDescriptorSet made = VK_NULL_HANDLE;
+        if (vkAllocateDescriptorSets(device, &info, &made) == VK_SUCCESS) {
+            return made;
         }
     }
     return VK_NULL_HANDLE;
 }
 
 bool Backend::State::make_passes() {
+    const bool taken = set != nullptr;  // the one left by a start turned off (Backend::start): its sampler and layout as they are
+    if (!taken) {
+        set = std::make_unique<PassSet>();
+        set->device = device;
+    }
     // The pass slots in their order (rt_vk_backend.h), then the fixed sampler.
     VkDescriptorSetLayoutBinding bindings[vk_pass::kSlotCount + 1u]{};
     std::uint32_t count = 0u;
@@ -432,10 +470,11 @@ bool Backend::State::make_passes() {
     sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     sampler_info.addressModeU = sampler_info.addressModeV = sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sampler_info.maxLod = VK_LOD_CLAMP_NONE;
-    if (vkCreateSampler(device, &sampler_info, nullptr, &sampler) != VK_SUCCESS) {
+    if (!taken && vkCreateSampler(device, &sampler_info, nullptr, &set->sampler) != VK_SUCCESS) {
+        set->sampler = VK_NULL_HANDLE;
         return false;
     }
-    bindings[count++] = {vk_pass::kSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, &sampler};
+    bindings[count++] = {vk_pass::kSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, &set->sampler};
     VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     set_info.bindingCount = count;
     set_info.pBindings = bindings;
@@ -453,7 +492,8 @@ bool Backend::State::make_passes() {
         binding_flags.pBindingFlags = flags;
         set_info.pNext = &binding_flags;
     }
-    if (vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set_layout) != VK_SUCCESS) {
+    if (!taken && vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set->set_layout) != VK_SUCCESS) {
+        set->set_layout = VK_NULL_HANDLE;
         return false;
     }
     // Every slot of a pass's set in one call (dispatch), in place of a write per slot built and checked on each one.
@@ -462,7 +502,7 @@ bool Backend::State::make_passes() {
     template_info.descriptorUpdateEntryCount = static_cast<std::uint32_t>(entries.size());
     template_info.pDescriptorUpdateEntries = entries.data();
     template_info.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_DESCRIPTOR_SET;
-    template_info.descriptorSetLayout = set_layout;
+    template_info.descriptorSetLayout = set->set_layout;
     if (vkCreateDescriptorUpdateTemplate == nullptr ||
         vkCreateDescriptorUpdateTemplate(device, &template_info, nullptr, &set_template) != VK_SUCCESS) {
         set_template = VK_NULL_HANDLE;
@@ -575,23 +615,24 @@ Backend::~Backend() { stop(); }
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
 
-bool Backend::failed() const noexcept { return state_ != nullptr && (state_->failed || state_->maker.result() < 0); }
+bool Backend::failed() const noexcept { return state_ != nullptr && (state_->failed || (state_->set != nullptr && state_->set->maker.result() < 0)); }
 
 bool Backend::poll() noexcept {
     if (state_ == nullptr || state_->counted || state_->running) {
         return state_ != nullptr;
     }
-    if (state_->maker.result() > 0) {
+    (void)state_->set->maker.resume();  // those left out while ray tracing was off
+    if (state_->set->maker.result() > 0) {
         return clear_ready();  // every one made
     }
-    if (!state_->maker.core_made()) {
+    if (!state_->set->maker.core_made()) {
         return false;  // still making, or refused (failed)
     }
     // Every pass but the clear layer's made (RtMaking::core_made): the tracer runs, the clear layer the raster's until
     // clear_ready finds its passes made too (a cold driver cache: transmit's compile some 20 s, RTQA-051).
     std::fprintf(stderr, "[rt] passes: the start's made in %.1f ms but the clear layer's: the tracer runs, water, glass and crystals "
                  "the raster's until they are made\n",
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count());
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->set->making_since).count());
     state_->running = true;
     note_backend_started();
     return true;
@@ -601,13 +642,14 @@ bool Backend::clear_ready() noexcept {
     if (state_ == nullptr || state_->counted) {
         return state_ != nullptr;
     }
-    if (state_->maker.result() <= 0) {
+    (void)state_->set->maker.resume();
+    if (state_->set->maker.result() <= 0) {
         return false;  // still making, or refused (failed)
     }
-    state_->maker.wait();
-    std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", state_->making_count,
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count(),
-                 state_->making_later);
+    state_->set->maker.wait();
+    std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", state_->set->making_count,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->set->making_since).count(),
+                 state_->set->making_later);
     state_->counted = true;
     if (!state_->running) {
         note_backend_started();
@@ -619,11 +661,11 @@ bool Backend::clear_ready() noexcept {
 // Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
 bool rt_prepares_ahead() noexcept { return false; }
 bool rt_prepare(gpu::Device*) { return false; }
-void rt_release_prepared() noexcept {}
+void rt_release_prepared() noexcept { delete std::exchange(g_left, nullptr); }  // waited for: the device goes
 unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {
     if (state_ != nullptr) {
-        state_->maker.wait();
+        state_->set->maker.wait();
     }
 }
 
@@ -637,15 +679,15 @@ std::uint32_t Backend::make_every_pass() {
             ++missing;
             continue;
         }
-        state_->maker.wait();
-        if (state_->pipelines[index] == VK_NULL_HANDLE && !state_->make_pipeline(index)) {
+        state_->set->maker.wait();
+        if (state_->set->pipelines[index] == VK_NULL_HANDLE && !state_->set->make_pipeline(index)) {
             ++missing;
         }
     }
     return missing;
 }
 
-bool Backend::State::make_pipeline(unsigned index) {
+bool PassSet::make_pipeline(unsigned index) {
     if (refused[index] || layout == VK_NULL_HANDLE) {
         return false;  // no layout yet is no refusal: the passes are made with it (make_pipelines)
     }
@@ -702,20 +744,20 @@ bool Backend::State::make_pipelines(bool behind) {
             ++later;
             continue;
         }
-        if (pipelines[index] == VK_NULL_HANDLE) {
+        if (set->pipelines[index] == VK_NULL_HANDLE) {
             passes.push_back(index);
         }
     }
     // Side by side (rt_make_each): each pass's module and pipeline its own; the start's on threads of their own.
     const auto made = static_cast<unsigned>(passes.size());
     if (behind) {
-        making_since = making;
-        making_count = made;
-        making_later = later;
-        maker.begin(std::move(passes), [this](unsigned index) { return make_pipeline(index); });
+        set->making_since = making;
+        set->making_count = made;
+        set->making_later = later;
+        set->maker.begin(std::move(passes), [of = set.get()](unsigned index) { return of->make_pipeline(index); });
         return true;
     }
-    if (!rt_make_each(passes, [this](unsigned index) { return make_pipeline(index); })) {
+    if (!rt_make_each(passes, [this](unsigned index) { return set->make_pipeline(index); })) {
         return false;  // (make_pipeline named the pass)
     }
     std::fprintf(stderr, "[rt] passes: %u pipelines made in %.1f ms, %u at their first use\n", made,
@@ -725,27 +767,27 @@ bool Backend::State::make_pipelines(bool behind) {
 
 bool Backend::State::use_images_layout(VkDescriptorSetLayout image_set_layout, bool behind) {
     // The pipelines and the layout made with an earlier image set layout go (after the GPU's use of them).
-    for (VkPipeline& pipeline : pipelines) {
+    for (VkPipeline& pipeline : set->pipelines) {
         if (pipeline != VK_NULL_HANDLE) {
             const VkPipeline old = pipeline;
             vk::Context::get().defer([device = device, old] { vkDestroyPipeline(device, old, nullptr); });
             pipeline = VK_NULL_HANDLE;
         }
     }
-    if (layout != VK_NULL_HANDLE) {
-        const VkPipelineLayout old = layout;
+    if (set->layout != VK_NULL_HANDLE) {
+        const VkPipelineLayout old = set->layout;
         vk::Context::get().defer([device = device, old] { vkDestroyPipelineLayout(device, old, nullptr); });
-        layout = VK_NULL_HANDLE;
+        set->layout = VK_NULL_HANDLE;
     }
-    images_layout = image_set_layout;
+    set->images_layout = image_set_layout;
     // A refusal was the driver's over the old layout: each pass is asked again with this one.
-    std::fill(std::begin(refused), std::end(refused), false);
-    const VkDescriptorSetLayout sets[2] = {set_layout, image_set_layout};
+    std::fill(std::begin(set->refused), std::end(set->refused), false);
+    const VkDescriptorSetLayout sets[2] = {set->set_layout, image_set_layout};
     VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout_info.setLayoutCount = 2u;
     layout_info.pSetLayouts = sets;
-    if (vkCreatePipelineLayout(device, &layout_info, nullptr, &layout) != VK_SUCCESS) {
-        layout = VK_NULL_HANDLE;
+    if (vkCreatePipelineLayout(device, &layout_info, nullptr, &set->layout) != VK_SUCCESS) {
+        set->layout = VK_NULL_HANDLE;
         std::fprintf(stderr, "[rt] the driver refused the passes' pipeline layout\n");
         return false;
     }
@@ -834,6 +876,13 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
         }
     }
     state_ = state;
+    // On again while the passes of the start before were being made: the same ones go on, over their own layouts.
+    const bool taken = g_left != nullptr && g_left->device == device &&
+                       g_left->images_layout == static_cast<VkDescriptorSetLayout>(texture_layout) && g_left->maker.result() >= 0;
+    if (taken) {
+        state->set.reset(std::exchange(g_left, nullptr));
+    }
+    delete std::exchange(g_left, nullptr);
     if (!state->make_passes()) {
         stop();
         return false;
@@ -848,6 +897,11 @@ bool Backend::start(gpu::Device* device, void* texture_layout) {
             state->times = VK_NULL_HANDLE;
         }
     }
+    if (taken) {
+        state->set->maker.take_up();
+        std::fprintf(stderr, "[rt] passes: on again while they are being made: the same ones go on\n");
+        return true;
+    }
     // Every pass now, the micromaps' opt-in settled: a pass the driver refuses leaves no tracer to run.
     if (!state->use_images_layout(static_cast<VkDescriptorSetLayout>(texture_layout), true)) {
         stop();
@@ -860,7 +914,6 @@ void Backend::stop() noexcept {
     if (state_ == nullptr) {
         return;
     }
-    state_->maker.wait();  // nothing it writes goes before it is done
     state_->drop_async();
     for (std::uint32_t heap = 0; heap < state_->heaps.size(); ++heap) {
         free_heap(heap);
@@ -876,22 +929,8 @@ void Backend::stop() noexcept {
     for (std::uint32_t page = 0; page < state_->pages.size(); ++page) {
         free_page(page);
     }
-    for (const VkPipeline pipeline : state_->pipelines) {
-        if (pipeline != VK_NULL_HANDLE) {
-            vkDestroyPipeline(state_->device, pipeline, nullptr);
-        }
-    }
-    if (state_->layout != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(state_->device, state_->layout, nullptr);
-    }
-    if (state_->sampler != VK_NULL_HANDLE) {
-        vkDestroySampler(state_->device, state_->sampler, nullptr);
-    }
     if (state_->set_template != VK_NULL_HANDLE) {
         vkDestroyDescriptorUpdateTemplate(state_->device, state_->set_template, nullptr);
-    }
-    if (state_->set_layout != VK_NULL_HANDLE) {
-        vkDestroyDescriptorSetLayout(state_->device, state_->set_layout, nullptr);
     }
     if (state_->counters != VK_NULL_HANDLE) {
         vmaDestroyBuffer(vk::Context::get().allocator(), state_->counters, state_->counters_allocation);
@@ -922,6 +961,14 @@ void Backend::stop() noexcept {
     }
     if (state_->running) {
         note_backend_stopped();
+    }
+    // Passes still being made are never waited for: the render thread goes on (a compile cannot be cut short).
+    if (state_->set != nullptr) {
+        state_->set->maker.let_go();
+        if (state_->set->maker.busy()) {
+            std::fprintf(stderr, "[rt] passes: off while they are being made: those begun go on behind, the rest are left out\n");
+            delete std::exchange(g_left, state_->set.release());  // (none was there: each start takes or frees the one left)
+        }
     }
     delete state_;
     state_ = nullptr;
@@ -1078,7 +1125,7 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
         s.seen_layout = images_layout;
         // (Not while the start's pipelines are being made: they are made with the start's layout, and a change after
         // is met here at the first begin once they are.)
-        if (s.counted && !s.failed && s.images_layout != images_layout && !s.use_images_layout(images_layout)) {
+        if (s.counted && !s.failed && s.set->images_layout != images_layout && !s.use_images_layout(images_layout)) {
             s.failed = true;  // the caller stops the tracer (Backend::failed)
         }
     }
@@ -1387,16 +1434,16 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     const auto index = static_cast<unsigned>(shader);
     // No pass runs before the renderer's image set exists (its first texture): the passes' layout names set 1.
     // Nor before the start's pipelines are all made (poll).
-    if (!s.running || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || groups_x == 0u || groups_y == 0u ||
-        s.layout == VK_NULL_HANDLE || s.texture_set == VK_NULL_HANDLE) {
+    if (!s.running || index >= static_cast<unsigned>(RtShader::Count) || s.set->refused[index] || groups_x == 0u || groups_y == 0u ||
+        s.set->layout == VK_NULL_HANDLE || s.texture_set == VK_NULL_HANDLE) {
         return false;
     }
     // The clear layer's passes still being made on the start's threads (clear_ready): never made twice at once. And while
     // any are, an image set layout other than the one they are made with runs nothing (begin applies it once they are).
-    if (!s.counted && (rt_shader_clear_layer(shader) || s.images_layout != s.seen_layout)) {
+    if (!s.counted && (rt_shader_clear_layer(shader) || s.set->images_layout != s.seen_layout)) {
         return false;
     }
-    if (s.pipelines[index] == VK_NULL_HANDLE && !s.make_pipeline(index)) {
+    if (s.set->pipelines[index] == VK_NULL_HANDLE && !s.set->make_pipeline(index)) {
         return false;  // made with the layout (begin), or here at the first use (rt_shader_made_on_first_use); false: refused
     }
     const VkCommandBuffer commands = s.commands;
@@ -1480,9 +1527,9 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
         s.forget((after & VK_PIPELINE_STAGE_2_COPY_BIT) != 0u);
     }
     s.touched(binds);
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.pipelines[index]);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.set->pipelines[index]);
     const VkDescriptorSet sets[2] = {set, s.texture_set};
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.layout, 0u, 2u, sets, 0u, nullptr);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, s.set->layout, 0u, 2u, sets, 0u, nullptr);
     vkCmdDispatch(commands, groups_x, groups_y, 1u);
     return true;
 }
@@ -1762,7 +1809,7 @@ void Backend::free_buffer(std::uint32_t buffer) noexcept {
 // Only with the pass that writes a micromap's input made (as Direct3D 12): a micromap built over input no pass wrote
 // reads where its garbage points.
 bool Backend::micromaps() const noexcept {
-    return state_ != nullptr && state_->micromaps && state_->pipelines[static_cast<unsigned>(RtShader::Omm)] != VK_NULL_HANDLE;
+    return state_ != nullptr && state_->micromaps && state_->set->pipelines[static_cast<unsigned>(RtShader::Omm)] != VK_NULL_HANDLE;
 }
 
 BuildSizes Backend::micromap_sizes(const MicromapInput& input) const {

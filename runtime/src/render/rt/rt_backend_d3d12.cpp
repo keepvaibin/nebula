@@ -24,8 +24,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 
 // The table again as Shader Model 6.9 DXIL (compile_rt_shaders.py dxil69, made by the build where a dxc writes 6.9):
 // its ray queries meet opacity micromaps (rt_query.hlsli NEBULA_SM69). A build without it runs the 6.6 table alone and
@@ -124,6 +126,35 @@ bool shaders_load(gpu::Device* device) {
     return true;
 }
 
+// A start's passes: one root signature for every pass (rt_bindings.hlsli), a pipeline a shader, and the threads that make
+// them (RtMaking). Apart from the State, for ray tracing turned off while a pass still compiles leaves this alone behind
+// (leave_passes) and the State goes at once.
+struct PassSet {
+    ComPtr<ID3D12Device5> device;
+    ComPtr<ID3D12RootSignature> root;
+    // Opacity micromaps: the device has DXR 1.2 and Shader Model 6.9, and the passes are the 6.9 table's (their ray
+    // queries' own opt-in, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS).
+    bool micromaps = false;
+    D3D12_PIPELINE_STATE_FLAGS flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
+    bool refused[static_cast<unsigned>(RtShader::Count)]{};
+    // A pass asked for in play that the cache does not hold (make_pipeline): never compiled there (present_gate.h), made at
+    // the next time out of play (Backend::poll: resume_later). `later_count` of them, each also in g_rt_pipelines_later
+    // while a start has the set (`wanted`), so a scene's load waits for them (RenderCore::pipeline_progress).
+    std::array<std::atomic<bool>, static_cast<unsigned>(RtShader::Count)> later{};
+    std::atomic<unsigned> later_count{0u};
+    std::mutex later_lock;
+    bool wanted = true;
+    void want(bool on);
+    // false: refused (remembered), or left for later (`later`)
+    [[nodiscard]] bool make_pipeline(unsigned index);
+    // The passes left for later begun on the start's threads, out of play only (false: in play, or none left).
+    bool resume_later();
+    std::chrono::steady_clock::time_point making_since{};
+    unsigned making_count = 0u, making_later = 0u;
+    RtMaking maker;  // last: its threads write the rest, and it waits for them before the rest goes
+};
+
 struct Backend::State {
     struct Page {
         ComPtr<ID3D12Resource> buffer;
@@ -170,25 +201,9 @@ struct Backend::State {
     unsigned compute_slot = 0u;
     bool compute_open = false;
     DescriptorRing* descriptors = nullptr;
-    ComPtr<ID3D12RootSignature> pass_root;
-    ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
-    bool refused[static_cast<unsigned>(RtShader::Count)]{};
-    // A pass asked for in play that the cache does not hold (make_pipeline): never compiled there (present_gate.h), made at
-    // the next time out of play (Backend::poll: resume_later). `later_count` of them; each also counted in
-    // g_rt_pipelines_later, so a scene's load waits for them (RenderCore::pipeline_progress).
-    std::array<std::atomic<bool>, static_cast<unsigned>(RtShader::Count)> later{};
-    std::atomic<unsigned> later_count{0u};
-    // false: refused (remembered), or left for later (`later`)
-    [[nodiscard]] bool make_pipeline(unsigned index);
-    // The passes left for later begun on the start's threads, out of play only (false: in play, or none left).
-    bool resume_later();
-    // The start's pipelines, made on threads of their own (Backend::poll); `running`: all but the clear layer's made
-    // (or all), note_backend_started called for it; `counted`: all made (Backend::clear_ready).
-    RtMaking maker;
+    std::unique_ptr<PassSet> set = std::make_unique<PassSet>();  // its passes and who makes them; kept past a stop while busy
     bool counted = false;
     bool running = false;
-    std::chrono::steady_clock::time_point making_since{};
-    unsigned making_count = 0u, making_later = 0u;
     // Counters: the GPU adds to `counters`; `counters_zero` clears it; a frame slot's copy is read a frame later.
     ComPtr<ID3D12Resource> counters, counters_zero;
     ComPtr<ID3D12Resource> counters_read[kFramesInFlight];
@@ -263,10 +278,6 @@ struct Backend::State {
     // counted by Backend::frame).
     std::vector<std::pair<std::uint64_t, ComPtr<ID3D12Resource>>> uploads;
     std::uint64_t frames = 0u;
-    // Opacity micromaps: the device has DXR 1.2 and Shader Model 6.9, and the passes are the 6.9 table's (their ray
-    // queries' own opt-in, RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS).
-    bool micromaps = false;
-    D3D12_PIPELINE_STATE_FLAGS pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
     // The device's adapter, for its memory budget (memory_budget), and the last answer, asked at most every 100 ms (as
     // the renderer's video_memory).
     ComPtr<IDXGIAdapter3> adapter;
@@ -284,6 +295,7 @@ struct Backend::State {
     }
 
     [[nodiscard]] bool make_passes();
+    void make_start_passes();
     // Waits for the async queue to pass `value`. False: it never did (gpu_wait.h). A removed device signals every fence.
     [[nodiscard]] bool compute_reached(std::uint64_t value) const noexcept {
         if (compute_fence == nullptr || compute_fence->GetCompletedValue() >= value) {
@@ -409,30 +421,29 @@ Backend::~Backend() { stop(); }
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
 
-bool Backend::failed() const noexcept { return state_ != nullptr && state_->maker.result() < 0; }
+bool Backend::failed() const noexcept { return state_ != nullptr && state_->set->maker.result() < 0; }
 
 bool Backend::poll() noexcept {
     if (state_ == nullptr || state_->counted || state_->running) {
         return state_ != nullptr;
     }
-    if (state_->later_count.load(std::memory_order_acquire) != 0u) {
+    (void)state_->set->maker.resume();  // those left out while ray tracing was off
+    if (state_->set->later_count.load(std::memory_order_acquire) != 0u) {
         // Left for a time out of play: begun then (a scene's load waits for them), not before.
-        if (state_->maker.result() != 0) {
-            (void)state_->resume_later();
-        }
+        (void)state_->set->resume_later();
         return false;
     }
-    if (state_->maker.result() > 0) {
+    if (state_->set->maker.result() > 0) {
         return clear_ready();  // every one made
     }
-    if (!state_->maker.core_made()) {
+    if (!state_->set->maker.core_made()) {
         return false;  // still making, or refused (failed)
     }
     // Every pass but the clear layer's made (RtMaking::core_made): the tracer runs, the clear layer the raster's until
     // clear_ready finds its passes made too (a cold driver cache: transmit's compile some 20 s, RTQA-051).
     std::fprintf(stderr, "[rt] passes: the start's made in %.1f ms but the clear layer's: the tracer runs, water, glass and crystals "
                  "the raster's until they are made\n",
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count());
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->set->making_since).count());
     state_->running = true;
     note_backend_started();
     return true;
@@ -442,19 +453,18 @@ bool Backend::clear_ready() noexcept {
     if (state_ == nullptr || state_->counted) {
         return state_ != nullptr;
     }
-    if (state_->later_count.load(std::memory_order_acquire) != 0u) {
-        if (state_->maker.result() != 0) {
-            (void)state_->resume_later();
-        }
+    (void)state_->set->maker.resume();
+    if (state_->set->later_count.load(std::memory_order_acquire) != 0u) {
+        (void)state_->set->resume_later();
         return false;
     }
-    if (state_->maker.result() <= 0) {
+    if (state_->set->maker.result() <= 0) {
         return false;  // still making, or refused (failed)
     }
-    state_->maker.wait();
-    std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", state_->making_count,
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->making_since).count(),
-                 state_->making_later);
+    state_->set->maker.wait();
+    std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", state_->set->making_count,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - state_->set->making_since).count(),
+                 state_->set->making_later);
     state_->counted = true;
     if (!state_->running) {
         note_backend_started();
@@ -465,22 +475,22 @@ bool Backend::clear_ready() noexcept {
 
 void Backend::wait() noexcept {
     if (state_ != nullptr) {
-        state_->maker.wait();
+        state_->set->maker.wait();
     }
 }
 
 std::uint32_t Backend::make_every_pass() {
     std::uint32_t missing = 0u;
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
-        if (index == static_cast<unsigned>(RtShader::Probe) || (index == static_cast<unsigned>(RtShader::Omm) && (state_ == nullptr || !state_->micromaps))) {
+        if (index == static_cast<unsigned>(RtShader::Probe) || (index == static_cast<unsigned>(RtShader::Omm) && (state_ == nullptr || !state_->set->micromaps))) {
             continue;  // shaders_load's own root signature; the micromaps' pass where the start left them off
         }
         if (state_ == nullptr) {
             ++missing;
             continue;
         }
-        state_->maker.wait();
-        if (state_->pipelines[index] == nullptr && !state_->make_pipeline(index)) {
+        state_->set->maker.wait();
+        if (state_->set->pipelines[index] == nullptr && !state_->set->make_pipeline(index)) {
             ++missing;
         }
     }
@@ -528,32 +538,47 @@ PassMade make_pass(ID3D12Device5* device, ID3D12RootSignature* root, bool microm
 
 }  // namespace
 
-bool Backend::State::make_pipeline(unsigned index) {
+bool PassSet::make_pipeline(unsigned index) {
     if (refused[index] || later[index].load(std::memory_order_acquire)) {
         return false;
     }
     // In play nothing is compiled on this device: a creation holds every Present (core/present_gate.h), and RC8b's live
     // switch to ray tracing held one 19.9 s for 36 passes compiling on a cold driver cache (NEB-N05).
-    switch (make_pass(device.Get(), pass_root.Get(), micromaps, pipeline_flags, index, pipelines[index], core::gPresentGate.in_play())) {
+    switch (make_pass(device.Get(), root.Get(), micromaps, flags, index, pipelines[index], core::gPresentGate.in_play())) {
     case PassMade::Made:
         return true;
     case PassMade::Refused:
         refused[index] = true;
         return false;
     case PassMade::Later:
-        if (!later[index].exchange(true, std::memory_order_acq_rel)) {
+        if (const std::lock_guard held(later_lock); !later[index].exchange(true, std::memory_order_acq_rel)) {
             later_count.fetch_add(1u, std::memory_order_acq_rel);
-            g_rt_pipelines_later.fetch_add(1u, std::memory_order_release);
+            g_rt_pipelines_later.fetch_add(wanted ? 1u : 0u, std::memory_order_release);
         }
         return false;
     }
     return false;
 }
 
-bool Backend::State::resume_later() {
-    if (later_count.load(std::memory_order_acquire) == 0u || core::gPresentGate.in_play() || maker.result() == 0) {
+// The passes left for later are waited for by a scene's load only while a start has the set: in vain once none has.
+void PassSet::want(bool on) {
+    const std::lock_guard held(later_lock);
+    if (wanted != on) {
+        wanted = on;
+        const std::uint32_t count = later_count.load(std::memory_order_acquire);
+        if (on) {
+            g_rt_pipelines_later.fetch_add(count, std::memory_order_release);
+        } else {
+            g_rt_pipelines_later.fetch_sub(std::min(g_rt_pipelines_later.load(std::memory_order_acquire), count), std::memory_order_release);
+        }
+    }
+}
+
+bool PassSet::resume_later() {
+    if (later_count.load(std::memory_order_acquire) == 0u || core::gPresentGate.in_play() || maker.busy()) {
         return false;
     }
+    const std::lock_guard held(later_lock);
     std::vector<unsigned> passes;
     for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
         if (later[index].exchange(false, std::memory_order_acq_rel)) {
@@ -629,6 +654,32 @@ unsigned take_prepared(ID3D12Device5* device, bool micromaps, D3D12_PIPELINE_STA
     return taken;
 }
 
+// The passes of a start turned off while they were being made (Backend::stop): one set, the render thread's. It keeps what its
+// threads write until they are done; a start on the same device takes it up (nothing is compiled twice), else the next stop
+// or the device's end frees it: never a static's destructor at exit, after the device.
+PassSet* g_left = nullptr;
+
+void leave_passes(std::unique_ptr<PassSet> set) {
+    set->want(false);
+    set->maker.let_go();
+    if (set->maker.busy()) {
+        std::fprintf(stderr, "[rt] passes: off while they are being made: those begun go on behind, the rest are left out\n");
+        delete std::exchange(g_left, set.release());  // (none was there: a start takes the one left: take_left)
+    }
+}
+
+// The set left on this device for these shaders, its threads going on for the new start; none: nullptr, and one that cannot
+// serve is waited for.
+std::unique_ptr<PassSet> take_left(ID3D12Device5* device, bool micromaps, D3D12_PIPELINE_STATE_FLAGS flags) {
+    std::unique_ptr<PassSet> set(std::exchange(g_left, nullptr));
+    if (set == nullptr || set->device.Get() != device || set->micromaps != micromaps || set->flags != flags || set->maker.result() < 0) {
+        return nullptr;
+    }
+    set->maker.take_up();
+    set->want(true);
+    return set;
+}
+
 }  // namespace
 
 bool rt_prepares_ahead() noexcept { return true; }
@@ -702,6 +753,7 @@ bool rt_prepare(gpu::Device* device) {
 }
 
 void rt_release_prepared() noexcept {
+    delete std::exchange(g_left, nullptr);  // waited for: a device is freed, and the next one made, only once no call in the driver holds it
     const std::lock_guard held(g_prepared_lock);
     if (g_prepared != nullptr) {
         g_prepared->cancelled.store(true, std::memory_order_release);
@@ -712,7 +764,45 @@ void rt_release_prepared() noexcept {
 }
 
 unsigned Backend::passes_left_for_later() const noexcept {
-    return state_ != nullptr ? state_->later_count.load(std::memory_order_acquire) : 0u;
+    return state_ != nullptr ? state_->set->later_count.load(std::memory_order_acquire) : 0u;
+}
+
+// Every pass a start makes, begun on threads of their own.
+void Backend::State::make_start_passes() {
+    const auto making = std::chrono::steady_clock::now();
+    unsigned later = 0u;
+    std::vector<unsigned> passes;
+    const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
+    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
+        if (index == static_cast<unsigned>(RtShader::Omm) && !set->micromaps) {
+            continue;
+        }
+        if (index == static_cast<unsigned>(RtShader::Probe)) {
+            continue;  // shaders_load's own root signature (its u0 a buffer): never a pass, as on Vulkan (C10)
+        }
+        if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
+            ++later;
+            continue;
+        }
+        if (set->pipelines[index] == nullptr) {
+            passes.push_back(index);
+        }
+    }
+    set->making_since = making;
+    set->making_later = later;
+    // Passes made ahead (rt_prepare) on this device, for these shaders and flags, are taken as they are: nothing is made
+    // for them (in play, nothing is made at all where the cache does not hold a pass: make_pipeline).
+    const unsigned taken = take_prepared(device.Get(), set->micromaps, set->flags, set->pipelines, set->root);
+    if (taken != 0u) {
+        passes.erase(std::remove_if(passes.begin(), passes.end(), [this](unsigned index) { return set->pipelines[index] != nullptr; }),
+                     passes.end());
+        std::fprintf(stderr, "[rt] passes: %u made ahead taken, %zu to make%s\n", taken, passes.size(),
+                     core::gPresentGate.in_play() ? " (in play: from the cache alone)" : "");
+    }
+    set->making_count = static_cast<unsigned>(passes.size());
+    set->maker.begin(std::move(passes), [of = set.get()](unsigned index) {
+        return of->make_pipeline(index) || of->later[index].load(std::memory_order_acquire);
+    });
 }
 
 bool Backend::start(gpu::Device* device, void*) {
@@ -757,6 +847,7 @@ bool Backend::start(gpu::Device* device, void*) {
         state->sizes_mapped[slot] = static_cast<const std::uint64_t*>(mapped);
     }
     ok = ok && state->make_passes();
+    state->set->device = state->device;
     if (!ok) {
         delete state;
         return false;
@@ -770,9 +861,9 @@ bool Backend::start(gpu::Device* device, void*) {
     // O6: rays through them a third faster, the same picture). Elsewhere the 6.6 table, without micromaps; the log says why.
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
     const char* why_off = micromaps_off(state->device.Get(), options5);
-    state->micromaps = why_off == nullptr;
-    state->pipeline_flags = D3D12_PIPELINE_STATE_FLAG_NONE;
-    if (state->micromaps) {
+    state->set->micromaps = why_off == nullptr;
+    state->set->flags = D3D12_PIPELINE_STATE_FLAG_NONE;
+    if (state->set->micromaps) {
         std::fprintf(stderr, "[rt] d3d12: raytracing tier %u.%u; opacity micromaps on (Shader Model 6.9 shaders)\n",
                      static_cast<unsigned>(options5.RaytracingTier) / 10u, static_cast<unsigned>(options5.RaytracingTier) % 10u);
     } else {
@@ -785,39 +876,12 @@ bool Backend::start(gpu::Device* device, void*) {
     // the driver refuses leaves no tracer to run: the tracer fails (Backend::failed), as on a device that cannot trace.
     // Made side by side on threads of their own (RtMaking) while the frames go on; no pass runs until poll finds them
     // all made.
-    const auto making = std::chrono::steady_clock::now();
-    unsigned later = 0u;
-    std::vector<unsigned> passes;
-    const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
-    for (unsigned index = 0; index < static_cast<unsigned>(RtShader::Count); ++index) {
-        if (index == static_cast<unsigned>(RtShader::Omm) && !state->micromaps) {
-            continue;
-        }
-        if (index == static_cast<unsigned>(RtShader::Probe)) {
-            continue;  // shaders_load's own root signature (its u0 a buffer): never a pass, as on Vulkan (C10)
-        }
-        if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
-            ++later;
-            continue;
-        }
-        if (state->pipelines[index] == nullptr) {
-            passes.push_back(index);
-        }
+    if (std::unique_ptr<PassSet> left = take_left(state->device.Get(), state->set->micromaps, state->set->flags); left != nullptr) {
+        state->set = std::move(left);
+        std::fprintf(stderr, "[rt] passes: on again while they are being made: the same ones go on\n");
+    } else {
+        state->make_start_passes();
     }
-    state->making_since = making;
-    state->making_later = later;
-    // Passes made ahead (rt_prepare) on this device, for these shaders and flags, are taken as they are: nothing is made
-    // for them (in play, nothing is made at all where the cache does not hold a pass: make_pipeline).
-    const unsigned taken = take_prepared(state->device.Get(), state->micromaps, state->pipeline_flags, state->pipelines, state->pass_root);
-    if (taken != 0u) {
-        passes.erase(std::remove_if(passes.begin(), passes.end(), [state](unsigned index) { return state->pipelines[index] != nullptr; }),
-                     passes.end());
-        std::fprintf(stderr, "[rt] passes: %u made ahead taken, %zu to make%s\n", taken, passes.size(),
-                     core::gPresentGate.in_play() ? " (in play: from the cache alone)" : "");
-    }
-    state->making_count = static_cast<unsigned>(passes.size());
-    state->maker.begin(std::move(passes),
-                       [state](unsigned index) { return state->make_pipeline(index) || state->later[index].load(std::memory_order_acquire); });
     D3D12_QUERY_HEAP_DESC times_desc{};
     times_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
     times_desc.Count = 2u * kTimedStretches * kFramesInFlight;
@@ -967,7 +1031,7 @@ bool make_pass_root(ID3D12Device* device, ComPtr<ID3D12RootSignature>& pass_root
 }  // namespace
 
 bool Backend::State::make_passes() {
-    if (!make_pass_root(device.Get(), pass_root)) {
+    if (!make_pass_root(device.Get(), set->root)) {
         return false;
     }
     const std::uint64_t bytes = std::uint64_t{kCounterWords} * 4u;  // the occluder bins after the counters
@@ -995,11 +1059,7 @@ bool Backend::State::make_passes() {
 
 void Backend::stop() noexcept {
     if (state_ != nullptr) {
-        state_->maker.wait();  // nothing it writes goes before it is done
-        // Passes left for later are no longer waited for (a load would wait for them in vain).
-        const unsigned left = state_->later_count.exchange(0u, std::memory_order_acq_rel);
-        g_rt_pipelines_later.fetch_sub(std::min<std::uint32_t>(g_rt_pipelines_later.load(std::memory_order_acquire), left),
-                                       std::memory_order_release);
+        leave_passes(std::move(state_->set));  // never waited for: the render thread goes on
         // The async queue's last submissions finish before its objects go.
         (void)state_->compute_reached(state_->compute_value);
         if (state_->running) {
@@ -1576,14 +1636,14 @@ namespace {
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t groups_x, std::uint32_t groups_y) {
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
-    if (!s.running || index >= static_cast<unsigned>(RtShader::Count) || s.refused[index] || s.descriptors == nullptr || groups_x == 0u ||
+    if (!s.running || index >= static_cast<unsigned>(RtShader::Count) || s.set->refused[index] || s.descriptors == nullptr || groups_x == 0u ||
         groups_y == 0u) {
         return false;  // (no pass before the start's pipelines are made: poll)
     }
     if (!s.counted && rt_shader_clear_layer(shader)) {
         return false;  // still being made on the start's threads (clear_ready): never made twice at once
     }
-    if (s.pipelines[index] == nullptr && !s.make_pipeline(index)) {
+    if (s.set->pipelines[index] == nullptr && !s.set->make_pipeline(index)) {
         return false;  // made at the start, or here at the first use (rt_shader_made_on_first_use); false: refused
     }
     ID3D12GraphicsCommandList4* const list = s.commands.Get();
@@ -1718,8 +1778,8 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
                                             cpu(kWritesAt + kPassWrites - 1u));
     }
 
-    list->SetComputeRootSignature(s.pass_root.Get());
-    list->SetPipelineState(s.pipelines[index].Get());
+    list->SetComputeRootSignature(s.set->root.Get());
+    list->SetPipelineState(s.set->pipelines[index].Get());
     s.descriptors->bind(list);
     if (binds.constants.at != 0u) {
         list->SetComputeRootConstantBufferView(0, binds.constants.at);
@@ -2068,7 +2128,7 @@ BufferView Backend::view_of(gpu::Address at, std::uint64_t bytes, std::uint32_t&
 
 // Opacity micromaps: DXR 1.2's micromap arrays, one micromap a triangle, in the structures' pages (128-byte
 // aligned at least: ranges are 256). A micromap's name and handle are its address.
-bool Backend::micromaps() const noexcept { return state_ != nullptr && state_->micromaps; }
+bool Backend::micromaps() const noexcept { return state_ != nullptr && state_->set->micromaps; }
 
 BuildSizes Backend::micromap_sizes(const MicromapInput& input) const {
     D3D12_RAYTRACING_OPACITY_MICROMAP_HISTOGRAM_ENTRY histogram{};
