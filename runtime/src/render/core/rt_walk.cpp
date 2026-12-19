@@ -1902,6 +1902,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         return report;
     }
     std::memset(items.cpu, 0, item_bytes);
+    frame_glass_ = rt_items_hold_glass(in.items);
     if (!in.items.empty()) {
         std::memcpy(items.cpu, in.items.data(), in.items.size_bytes());
         // The water draws the rings take: named by no pixel of the clear layer (rt_water_vis.hlsli).
@@ -2424,8 +2425,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 done = timed_dispatch(RtShader::TransmitUnder, kRtTimedTransmitUnder);
             }
             // Glass, crystals and bubbles are transmit_glass's, with transmit's binds and grid (RT_TRANSMIT_PIXELS 3;
-            // transmit leaves them): one build of the walk's water and its gems compiled 19.7 s cold (RTQA-051).
-            if (done && node.shader == RtShader::Transmit) {
+            // transmit leaves them): one build of the walk's water and its gems compiled 19.7 s cold (RTQA-051). Only
+            // where the frame's table holds such an item (rt_items_hold_glass): the pass costs 0.14 ms at native 4K
+            // with none of its pixels on screen (Beach Bowl, 12-18), so a stage with no glass pays none of it.
+            if (done && node.shader == RtShader::Transmit && frame_glass_) {
                 done = timed_dispatch(RtShader::TransmitGlass, kRtTimedTransmitGlass);
             }
             if (timing_ && done) {

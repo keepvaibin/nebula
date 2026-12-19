@@ -513,6 +513,20 @@ inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
+// Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass and the rest; rt_transmit.hlsl transmit_kind).
+inline constexpr std::size_t kRtItemClassWord = 11u;
+inline constexpr std::uint32_t kRtItemClassGlass = 3u;
+// Whether an item of the table is glass, a crystal or a bubble (class glass): transmit_glass's pixels are the clear layer's
+// pixels of those items alone, so a frame whose table holds none has none of them, and that pass is not recorded (every
+// other pixel's T is transmit's, which writes the same cleared T where no clear surface is).
+[[nodiscard]] inline bool rt_items_hold_glass(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
+        if ((items[at] & 255u) == kRtItemClassGlass) {
+            return true;
+        }
+    }
+    return false;
+}
 // Item word 29 of such a draw: the first ring standing under it, from 1 (rt_common.hlsli rt_item_ring). Set by the walk too.
 inline constexpr std::size_t kRtItemRingWord = 29u;
 // The clear layer's visibility word for a pixel on the rings (rt_frame.hlsli kVisRingHit): y bit 31, the ray's distance
@@ -1508,6 +1522,7 @@ private:
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
     // whose rings wait for their first build keeps its drawn water.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
+    bool frame_glass_ = false;  // the frame's item table holds glass (rt_items_hold_glass): transmit_glass recorded
     std::array<bool, kRtWaterOwners> ring_bodies_placed_{};
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)
