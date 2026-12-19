@@ -9023,6 +9023,10 @@ int main(int argc, char** argv) {
             gStallDump.frames_asked = frames;
             gStallDump.state.store(StallDump::kWriting, std::memory_order_release);
             std::thread([type = dump_type_for(false)] {
+#if defined(NEBULA_HOST_RENDERER)
+                // What led to it: the frame pipeline's last events (frame_timeline.h), before the dump, which takes long.
+                (void)galaxy::timeline::dump_rolling("the watchdog");
+#endif
                 gStallDump.written = galaxy::crash_watch::write_dump(GetCurrentThreadId(), nullptr, type, gStallDump.path,
                                                                      std::size(gStallDump.path), &gStallDump.error,
                                                                      &gStallDump.snapshot, StallDump::kWaitMs, L"nebula-hang");

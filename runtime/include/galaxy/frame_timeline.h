@@ -20,12 +20,17 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 namespace galaxy::timeline {
 
@@ -64,7 +69,24 @@ enum class Event : std::uint16_t {
     DisplayModel = 39,     // render, Direct3D and Vulkan: a present of a picture drawn for a refresh (dxgi_pacing.h; on
                            // Vulkan the refresh it asked for with present timing, renderer_vk.cpp). qpc=that refresh,
                            // a=the present's count (DisplayStats' PresentCount) or id, b=when it was ready to present
+    QueueWaitBegin = 40,   // game: a frame waits for room in the render queue (render_core.cpp). a=chunks queued, b=limit
+    QueueWaitEnd = 41,
+    HistoryWaitBegin = 42, // render, Direct3D 12: a frame waits for a history slot's fence. a=fence
+    HistoryWaitEnd = 43,
+    RingMakeBegin = 44,    // render: an upload ring's buffer made on the render thread (gpu_upload_ring.cpp). b=bytes
+    RingMakeEnd = 45,
+    SlowFrame = 46,        // render: the gap since the last Present passed kSlowFrameMs. a=the gap in microseconds
 };
+
+// The rolling trace: the last kRollingRecords events, kept in every run (the full timeline off), and written to the
+// diagnostics folder's slow-frame-<pid>-<n>.bin when a frame is slow (dump_rolling: a gap of kSlowFrameMs between
+// Presents, or the host's watchdog before it reports a hang), at most kRollingDumps a run, the last of them the
+// watchdog's alone, and the folder keeps the newest kRollingKept. The same format as dump()'s,
+// version 2, its records oldest first: what led to a stall is on disk before the watchdog's 10 s.
+inline constexpr std::uint64_t kRollingRecords = 16384u;  // 512 KB
+inline constexpr unsigned kRollingDumps = 4u;
+inline constexpr std::size_t kRollingKept = 8u;  // 4 MB, of every run together
+inline constexpr unsigned kSlowFrameMs = 1000u;
 
 struct Record {
     std::uint64_t qpc;
@@ -85,7 +107,18 @@ struct State {
 
 inline State g_state;
 
+struct Rolling {
+    Record* records = nullptr;  // kRollingRecords, written at next & (kRollingRecords - 1)
+    std::atomic<std::uint64_t> next{0};
+    std::atomic<unsigned> dumps{0};
+    std::filesystem::path folder;  // where dump_rolling writes; empty: the diagnostics folder (a test sets its own)
+};
+
+inline Rolling g_rolling;
+
 [[nodiscard]] inline bool enabled() noexcept { return g_state.enabled; }
+// Whether an event is kept: the full timeline, or the rolling trace, on in every other run.
+[[nodiscard]] inline bool recording() noexcept { return g_state.enabled || g_rolling.records != nullptr; }
 
 [[nodiscard]] inline std::uint64_t now() noexcept { return static_cast<std::uint64_t>(::galaxy::qpc_now()); }
 
@@ -111,10 +144,17 @@ inline State g_state;
 
 inline void record_at(Event event, std::uint64_t qpc, std::uint64_t a = 0u,
                       std::uint64_t b = 0u) noexcept {
-    if (!g_state.enabled) return;
-    const std::uint64_t index = g_state.next.fetch_add(1u, std::memory_order_relaxed);
-    if (index >= g_state.capacity) return;
-    Record& r = g_state.records[index];
+    Record* slot = nullptr;
+    if (g_state.enabled) {
+        const std::uint64_t index = g_state.next.fetch_add(1u, std::memory_order_relaxed);
+        if (index >= g_state.capacity) return;
+        slot = &g_state.records[index];
+    } else if (g_rolling.records != nullptr) {
+        slot = &g_rolling.records[g_rolling.next.fetch_add(1u, std::memory_order_relaxed) & (kRollingRecords - 1u)];
+    } else {
+        return;
+    }
+    Record& r = *slot;
     r.qpc = qpc;
     r.a = a;
     r.b = b;
@@ -124,13 +164,15 @@ inline void record_at(Event event, std::uint64_t qpc, std::uint64_t a = 0u,
 }
 
 inline void record(Event event, std::uint64_t a = 0u, std::uint64_t b = 0u) noexcept {
-    if (!g_state.enabled) return;
+    if (!g_state.enabled && g_rolling.records == nullptr) return;
     record_at(event, now(), a, b);
 }
 
 // Called once on the main thread before any worker thread starts.
 inline void initialize() noexcept {
     if (!::galaxy::diagnosing(::galaxy::kDiagnoseTimeline)) {
+        // The rolling trace instead (kRollingRecords): 512 KB, zeroed so an unwritten record reads as invalid.
+        g_rolling.records = static_cast<Record*>(std::calloc(static_cast<std::size_t>(kRollingRecords), sizeof(Record)));
         return;
     }
     // Events: 128 MB of address space, its pages taken as records fill them; about four minutes of an uncapped run
@@ -186,6 +228,96 @@ inline void dump() noexcept {
     std::fprintf(stderr, "[frame-timeline] wrote %llu of %llu events to %s ok=%d\n",
                  static_cast<unsigned long long>(count), static_cast<unsigned long long>(written_count),
                  shown_text, ok ? 1 : 0);
+}
+
+// The folder's slow-frame files past the newest `count` removed. A file that cannot be read or removed stays.
+inline void keep_newest_rolling(const std::filesystem::path& folder, std::size_t count) noexcept {
+    try {
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+            const std::string name = it->path().filename().string();
+            std::error_code unread;
+            const auto written = it->last_write_time(unread);
+            if (!unread && name.starts_with("slow-frame-") && name.ends_with(".bin")) files.emplace_back(written, it->path());
+        }
+        std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (std::size_t i = count; i < files.size(); ++i) {
+            std::error_code kept;
+            (void)std::filesystem::remove(files[i].second, kept);
+        }
+    } catch (...) {
+    }
+}
+
+// The rolling trace written now (a slow frame, a watchdog about to report a hang): its records oldest first, as long as
+// this run has written fewer than `most` (a slow frame leaves the last for the watchdog). Records still being written by
+// other threads may be torn: each carries `valid`, and a reader drops what it cannot place. Returns whether a file was
+// written.
+inline bool dump_rolling(const char* why, unsigned most = kRollingDumps) noexcept {
+    if (g_rolling.records == nullptr) {
+        return false;
+    }
+    unsigned before = g_rolling.dumps.load(std::memory_order_relaxed);
+    do {
+        if (before >= most) {
+            return false;
+        }
+    } while (!g_rolling.dumps.compare_exchange_weak(before, before + 1u, std::memory_order_relaxed));
+    std::filesystem::path path;
+    try {
+        const std::filesystem::path folder =
+            g_rolling.folder.empty() ? ::galaxy::nebula_diagnostics_directory() : g_rolling.folder;
+        if (folder.empty()) return false;
+        // Room for this one first, so the folder never holds more than kRollingKept.
+        keep_newest_rolling(folder, kRollingKept - 1u);
+        path = folder / ("slow-frame-" + std::to_string(::galaxy::current_process_id()) + "-" + std::to_string(before + 1u) + ".bin");
+    } catch (...) {
+        return false;
+    }
+    const std::u8string shown = path.generic_u8string();
+    const char* const shown_text = reinterpret_cast<const char*>(shown.c_str());
+    std::FILE* const file = ::galaxy::open_path(path, "wb");
+    if (file == nullptr) {
+        std::fprintf(stderr, "[frame-timeline] cannot create %s\n", shown_text);
+        return false;
+    }
+    const std::uint64_t written = g_rolling.next.load(std::memory_order_acquire);
+    const std::uint64_t count = written < kRollingRecords ? written : kRollingRecords;
+    const std::uint64_t first = written - count;
+    std::uint64_t header[8]{};
+    std::memcpy(&header[0], "NBTL0001", 8);
+    header[1] = 2u;  // format version: the rolling trace
+    header[2] = static_cast<std::uint64_t>(::galaxy::qpc_frequency());
+    header[3] = count;
+    header[4] = written;
+    header[5] = ::galaxy::current_process_id();
+    bool ok = std::fwrite(header, sizeof(header), 1u, file) == 1u;
+    for (std::uint64_t i = 0; ok && i < count; ++i) {
+        ok = std::fwrite(&g_rolling.records[(first + i) & (kRollingRecords - 1u)], sizeof(Record), 1u, file) == 1u;
+    }
+    ok = std::fclose(file) == 0 && ok;
+    std::fprintf(stderr, "[frame-timeline] %s: the last %llu events written to %s ok=%d\n", why,
+                 static_cast<unsigned long long>(count), shown_text, ok ? 1 : 0);
+    return ok;
+}
+
+// Each Present, from the renderer, with whether the game is in play (core/present_gate.h): a gap between two Presents in
+// play past kSlowFrameMs is a SlowFrame event, and the rolling trace is written (dump_rolling). Out of play (a load
+// skips Presents while it waits for pipelines) no gap counts.
+inline std::atomic<std::uint64_t> g_last_present_in_play{0};
+inline void note_present(bool in_play) noexcept {
+    const std::uint64_t at = in_play ? now() : 0u;
+    const std::uint64_t before = g_last_present_in_play.exchange(at, std::memory_order_relaxed);
+    if (at == 0u || before == 0u || at <= before) {
+        return;
+    }
+    const auto frequency = static_cast<std::uint64_t>(::galaxy::qpc_frequency());
+    const std::uint64_t gap_us = frequency != 0u ? (at - before) / frequency * 1'000'000u + (at - before) % frequency * 1'000'000u / frequency : 0u;
+    if (gap_us >= std::uint64_t{kSlowFrameMs} * 1000u) {
+        record_at(Event::SlowFrame, at, gap_us);
+        (void)dump_rolling("a slow frame", kRollingDumps - 1u);
+    }
 }
 
 }  // namespace galaxy::timeline

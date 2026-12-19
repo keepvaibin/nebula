@@ -312,17 +312,15 @@ input::ButtonIconSpec button_icons(bool menu) noexcept {
     // since a controller's last input; with no controller attached and none used, from the start), and always in the
     // keyboard and mouse input mode, never in the controller one; else the controller's family. Moving the mouse alone
     // leaves them (a controller's player may aim with it).
+    // (input::auto_icon_style; the keyboard is at hand while no controller is remembered.)
     const RuntimeInputMode mode = get_runtime_settings().input_mode;
-    const bool keyboard_last = device.has_value() ? device->scheme == ControlScheme::Keyboard : !pad.has_value();
-    const bool keyboard = mode == RuntimeInputMode::KeyboardMouse ||
-                          (mode != RuntimeInputMode::Controller && keyboard_last);
-    ButtonIconStyle auto_style = ButtonIconStyle::Game;
-    if (real_wiimote_in_use()) {
-    } else if (keyboard) {
-        auto_style = ButtonIconStyle::Keyboard;
-    } else {
-        auto_style = input::button_icon_style(pad.value_or(ControlScheme::Keyboard));
-    }
+    const input::LastInput last = !device.has_value()                     ? input::LastInput::None
+                                  : device->scheme == ControlScheme::Keyboard ? input::LastInput::Keyboard
+                                                                              : input::LastInput::Pad;
+    const ButtonIconStyle auto_style =
+        real_wiimote_in_use() ? ButtonIconStyle::Game
+                              : input::auto_icon_style(last, pad, !pad.has_value(), mode == RuntimeInputMode::KeyboardMouse,
+                                                       mode == RuntimeInputMode::Controller);
     g_auto_icon_style.store(auto_style, std::memory_order_relaxed);
     ButtonIconStyle style = auto_style;
     switch (get_runtime_settings().button_icons) {

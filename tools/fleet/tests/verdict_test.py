@@ -14,8 +14,10 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zlib
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import verdict  # noqa: E402
@@ -311,6 +313,14 @@ class Judged(unittest.TestCase):
             self.release.put(D3D, "run.log", log)
             self.release.harness(D3D, **{"exit": 0, "frames": 241, **harness})
             self.assertEqual(self.release.judge()[0], 0 if green else 1, (test, harness))
+
+    def test_frozen_on_the_clock_files_are_stamped_with(self):
+        """A file written just after the freeze is never older than the list: the freeze reads its time from a file's own stamp,
+        not from a finer clock that runs ahead of it (RC9's self-tests: the expected crash judged red at 1.6 s)."""
+        real = time.time
+        with mock.patch("time.time", lambda: real() + 0.5):
+            self.played()
+        self.assertEqual(self.release.judge()[:2], (0, ""))
 
     def test_an_earlier_verdict_never_stands_for_this_one(self):
         self.played()

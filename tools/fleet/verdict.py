@@ -607,7 +607,6 @@ def write(path, value):
 
 
 def main(argv=None):
-    import time
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="what", required=True)
     f = sub.add_parser("freeze")
@@ -631,7 +630,14 @@ def main(argv=None):
                 return 1
             if pathlib.Path(args.out).exists():
                 raise Bad("%s is there already: a frozen list is not written twice" % args.out)
-            write(args.out, dict(m, frozen_at=time.time()))
+            # The time of the freeze on the clock that files' own times come from: Windows stamps a file with the coarse
+            # system time, up to a tick (about 16 ms) behind time.time(), so a file written just after a precise freeze
+            # read as older than the list. A file made now carries that clock's present time.
+            stamp = pathlib.Path(str(args.out) + ".time")
+            stamp.write_bytes(b"")
+            frozen_at = stamp.stat().st_mtime
+            stamp.unlink()
+            write(args.out, dict(m, frozen_at=frozen_at))
             print(sha(args.out))
             return 0
         if args.what == "judge":

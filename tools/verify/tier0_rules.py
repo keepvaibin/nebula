@@ -124,7 +124,7 @@ def project(url):
 # A project the notices call by another name than its address does.
 OWN_FONTS = ("tests/mods/",)  # drawn for the mod tests (GlTitle: 13 letters, no maker's name in the file)
 # A font whose owner still has to settle its licence or take it out; printed, and a finding when it is gone.
-OWED_FONTS = (("website/public/fonts/Delfino", "the website: no licence for it in the tree"),)
+OWED_FONTS = ()
 CALLED = {"microsoft.direct3d.d3d12": "DirectX 12 Agility SDK", "FidelityFX-SDK": "FidelityFX SDK"}
 
 

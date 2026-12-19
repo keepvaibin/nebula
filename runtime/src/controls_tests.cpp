@@ -1804,6 +1804,31 @@ void test_button_icons() {
                button_icon_style(ControlScheme::PlayStation) == ButtonIconStyle::PlayStation &&
                button_icon_style(ControlScheme::Keyboard) == ButtonIconStyle::Game,
            "each family's style: a generic controller's is Xbox's");
+    // The Auto style before and after each kind of input (DUO1/F-015: the SDL and Mac hosts drew the Wii's pictures
+    // until the first key press where Windows drew the keyboard's).
+    using L = LastInput;
+    const std::optional<ControlScheme> none;
+    expect(auto_icon_style(L::None, none, true, false, false) == ButtonIconStyle::Keyboard,
+           "nothing yet with a keyboard at hand: the keyboard's");
+    expect(auto_icon_style(L::None, none, false, false, false) == ButtonIconStyle::Game,
+           "nothing yet with no keyboard (a phone): the game's");
+    expect(auto_icon_style(L::Keyboard, none, false, false, false) == ButtonIconStyle::Keyboard &&
+               auto_icon_style(L::Keyboard, ControlScheme::Xbox, true, false, false) == ButtonIconStyle::Keyboard,
+           "after a key: the keyboard's, a remembered controller or not");
+    expect(auto_icon_style(L::Pad, ControlScheme::Xbox, true, false, false) == ButtonIconStyle::Xbox &&
+               auto_icon_style(L::Pad, ControlScheme::PlayStation, true, false, false) == ButtonIconStyle::PlayStation &&
+               auto_icon_style(L::Pad, ControlScheme::SwitchPro, true, false, false) == ButtonIconStyle::Nintendo,
+           "after a controller's input: its family's, a keyboard at hand or not");
+    expect(auto_icon_style(L::None, none, true, false, true) == ButtonIconStyle::Game &&
+               auto_icon_style(L::Keyboard, none, true, false, true) == ButtonIconStyle::Game &&
+               auto_icon_style(L::Keyboard, ControlScheme::Xbox, true, false, true) == ButtonIconStyle::Xbox,
+           "the controller mode: never the keyboard's; the remembered controller's, else the game's");
+    expect(auto_icon_style(L::Pad, ControlScheme::Xbox, true, true, false) == ButtonIconStyle::Keyboard &&
+               auto_icon_style(L::Touch, none, false, true, false) == ButtonIconStyle::Keyboard,
+           "the keyboard and mouse mode: always the keyboard's");
+    expect(auto_icon_style(L::Touch, none, false, false, false) == ButtonIconStyle::Game &&
+               auto_icon_style(L::Touch, none, true, false, false) == ButtonIconStyle::Game,
+           "after a touch: the game's, a keyboard attached or not");
     const ButtonIconSpec generic =
         button_icon_spec(button_icon_style(ControlScheme::Generic), default_binding_table(ControlScheme::Generic), false);
     expect(icon(generic, ButtonIcon::A) == Glyph{ButtonGlyph::Face, 0u}, "generic: A's south button shows by its place");
