@@ -331,6 +331,52 @@ Apart displays_apart(A standard, B bright) {
     return out;
 }
 
+// A pigmented thin sheet passes light of its own colour (a backlit petal or leaf glows in its art's hue, never grey-white)
+// and keeps its colour in front; a clear sheet (a pane: spread 0) passes light as its `through` leaves it, whatever its
+// art; neither sends back or passes more than reaches its body.
+void a_backlit_sheet_keeps_its_colour(const std::map<std::string, SurfaceRecord>& golden) {
+    const auto petal = golden.find("petal"), pane = golden.find("glass-pane");
+    expect(petal != golden.end() && pane != golden.end(), "the golden records hold petal and glass-pane");
+    if (petal == golden.end() || pane == golden.end()) {
+        return;
+    }
+    const float3 pink{0.9f, 0.3f, 0.5f};
+    PbrSurface s = closure_surface(unpack_surface(petal->second));
+    s.albedo = pink;
+    PbrSurface clear = closure_surface(unpack_surface(pane->second));
+    clear.albedo = {0.2f, 0.9f, 0.2f};
+    expect(s.transport == kPbrThin && s.thin_spread > 0.0f && clear.transport == kPbrThin && clear.thin_spread == 0.0f,
+           "petal a pigmented sheet, glass-pane a clear one");
+    // What passes and what comes back meet the same light past the sheet's mirror (`left`, its own per channel): passed
+    // through times albedo of it, sent back albedo (1 - through albedo) of it. A pane's straight light is the same whatever
+    // its art's colour.
+    PbrSurface grey = clear;
+    grey.albedo = {0.5f, 0.5f, 0.5f};
+    float worst_law = 0.0f, most = 0.0f, pane_off = 0.0f, hue_off = 0.0f;
+    for (const float nv : {0.05f, 0.3f, 0.7f, 1.0f}) {
+        const PbrLook o = pbr_look(s, nv, 0.0f, 1e6f);
+        const float3 passed = o.behind + o.straight;
+        float3 left;
+        for (int k = 0; k < 3; ++k) {
+            const float a = (&pink.x)[k], t = (&s.through.x)[k];
+            (&left.x)[k] = (&o.diffuse.x)[k] / (a * (1.0f - t * a));
+            worst_law = max(worst_law, std::fabs((&passed.x)[k] - (&left.x)[k] * t * a) / max((&left.x)[k], 1e-6f));
+            most = max(most, ((&o.diffuse.x)[k] + (&passed.x)[k]) / max((&left.x)[k], 1e-6f));
+        }
+        // Its hue behind: the art's, by the share of light past the mirror (petal's `through` is grey).
+        hue_off = max(hue_off, std::fabs(passed.x / left.x / (passed.y / left.y) - pink.x / pink.y) / (pink.x / pink.y));
+        const PbrLook c = pbr_look(clear, nv, 0.0f, 1e6f), g = pbr_look(grey, nv, 0.0f, 1e6f);
+        pane_off = max(pane_off, most_of(max(c.straight - g.straight, g.straight - c.straight)));
+    }
+    char text[200];
+    std::snprintf(text, sizeof text, "a pigmented sheet passes through x albedo and sends back albedo (1 - through albedo) of the same light (off by "
+                                     "%.5f), its hue the art's (%.5f), at most %.4f of it", worst_law, hue_off, most);
+    expect(worst_law < 1e-4f && hue_off < 1e-3f && most <= 1.0001f, text);
+    expect(pane_off < 1e-6f, "a clear pane's straight light is not of its art's colour: off by " + std::to_string(pane_off));
+    std::printf("thin sheets: a backlit petal's light by the law within %.6f, its hue within %.6f, at most %.4f of what passes its mirror; a pane's "
+                "straight light by its art within %.7f\n", worst_law, hue_off, most, pane_off);
+}
+
 void the_displays_agree() {
     const auto srgb = [](float3 c) { return pbr_srgb_decode(c); };
     const auto power = [](float3 c) { return pow(c, float3(2.2f, 2.2f, 2.2f)); };
@@ -801,6 +847,7 @@ int main(int argc, char** argv) {
     flesh_is_warm_and_gives_no_light();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
+    a_backlit_sheet_keeps_its_colour(golden);
     the_displays_agree();
     a_picture_goes_through_light_unchanged();
     the_bloom_keeps_the_light();

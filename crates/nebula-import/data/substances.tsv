@@ -13,7 +13,10 @@
 # sheen        colour r g b and roughness of the fuzz's grazing light
 # transport    opaque; thin (light goes straight through a sheet); solid (a body that bends light); medium (a body that
 #              scatters); none (not drawn by the enhanced and traced pictures)
-# through      colour left after a thin sheet, or after `depth` units of a solid or a medium, r g b
+# through      colour left after a thin sheet, or after `depth` units of a solid or a medium, r g b; a pigmented sheet's
+#              (thin, spread over 0) passed light takes its art's colour too (surface_closure.hlsli), so a petal's is
+#              grey: the share that passes, its hue the texture's. Grass and leaves keep a green through until every
+#              plant record carries its own green (Gusty Garden's start tuft read grey-white at 0.45 grey, 12-18)
 # spread       thin: 0 a clear film, 1 light goes every way behind it
 # depth        units of the body that leave `through` (1 unit is 1 cm)
 # scatter      how far light wanders inside, units, r g b; g is its forward share
@@ -23,7 +26,7 @@ substance	family	albedo	f0	edge	ior	rough	aniso	coat	sheen	transport	through	spr
 grass	leaf	0.04 0.30			1.45	0.75				thin	0.35 0.5 0.2	1						lawns and tufts; blades let half their own colour through (a lawn drawn one-sided is cooked opaque: pbr_pack.rs)
 leaf	leaf	0.04 0.45			1.45	0.5				thin	0.35 0.5 0.2	0.9						tree leaves, fronds, stems of flowers
 leaf-waxy	leaf	0.04 0.45			1.45	0.5		0.2 0.25 1.45		thin	0.2 0.35 0.1	0.9						lotus leaves, Piranha Plants, palms
-petal	leaf	0.10 0.80			1.45	0.5			0.06 0.06 0.06 0.5	thin	0.6 0.6 0.6	0.9						flower petals
+petal	leaf	0.10 0.80			1.45	0.5			0.06 0.06 0.06 0.5	thin	0.4 0.4 0.4	0.9						flower petals
 earth	earth	0.06 0.45			1.5	0.9				opaque								dry soil, dirt, asteroid ground
 sand	earth	0.15 0.55			1.5	0.95				opaque								desert and beach sand
 mud-wet	earth	0.04 0.30			1.5	0.35		1.0 0.08 1.333		opaque								mud and soil under a film of water; with a wet mask only where it is wet
