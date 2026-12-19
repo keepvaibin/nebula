@@ -1,0 +1,217 @@
+{
+  "harness": 1,
+  "name": "co-star-controllers-come-and-go",
+  "about": "Co-Star while controllers leave and come back: player 2's controller plays the game alone, is player 2's again once player 1's is back, and a third one that joins is player 1's.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 50,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two"
+    },
+    {
+      "at": 60,
+      "controller": {
+        "number": 1,
+        "unplug": true
+      }
+    },
+    {
+      "at": 70,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 90,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two_alone"
+    },
+    {
+      "at": 94,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "alone"
+    },
+    {
+      "at": 140,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 170,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "LB"
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 190,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two_again"
+    },
+    {
+      "at": 192,
+      "picture": "again"
+    },
+    {
+      "at": 280,
+      "controller": {
+        "number": 3,
+        "plug": "nintendo"
+      }
+    },
+    {
+      "at": 300,
+      "controller": {
+        "number": 3,
+        "hold": [
+          "EAST"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 310,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two_with_three"
+    },
+    {
+      "at": 324,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "third"
+    },
+    {
+      "at": 360,
+      "controller": {
+        "number": 2,
+        "unplug": true
+      }
+    },
+    {
+      "at": 380,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "third_takes_over"
+    },
+    {
+      "at": 400,
+      "controller": {
+        "number": 3,
+        "unplug": true
+      }
+    },
+    {
+      "at": 420,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "nobody_left"
+    },
+    {
+      "at": 440,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "two",
+      "is": true
+    },
+    {
+      "fact": "alone",
+      "near": [
+        -3304.5,
+        -12809.9,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "two_alone",
+      "is": false
+    },
+    {
+      "fact": "two_again",
+      "is": true
+    },
+    {
+      "fact": "third",
+      "near": [
+        -3304.5,
+        -12809.9,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "two_with_three",
+      "is": true
+    },
+    {
+      "fact": "third_takes_over",
+      "is": true
+    },
+    {
+      "fact": "nobody_left",
+      "is": false
+    }
+  ]
+}

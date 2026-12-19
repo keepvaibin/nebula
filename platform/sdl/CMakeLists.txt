@@ -225,6 +225,7 @@ add_library(galaxy_render_vk STATIC
     ${rt}/input/controls_engine.cpp
     ${rt}/input/live_controls_engine.cpp
     ${rt}/input/co_star.cpp
+    ${rt}/input/extension_devices.cpp
     ${rt}/native_input.cpp
     ${rt}/pointer_control.cpp
     ${rt}/rumble.cpp

@@ -454,6 +454,10 @@ NEBULA_EXTENSION_EXPORT const NebulaHostExtension* nebula_extension_attach(const
         static_cast<std::uint32_t>(std::min<std::uint64_t>(env_u64("GALAXY_TEST_EXTRA_SERVICES", 0u), LUMA_TEST_EXTRA_MOST)),
         &e.luma_provider_count);
     e.motor = [](void*, std::uint8_t strength) { harness::motor(strength); };
+    e.devices = [](void*, const NebulaExtensionFrame* frame, NebulaExtensionDevices* devices) {
+        return harness::devices(frame->game_frames, devices);
+    };
+    e.pad_motor = [](void*, std::uint32_t number, std::uint8_t strength) { harness::pad_motor(number, strength); };
     e.holds_menus = [](void*) -> std::uint32_t { return harness::holds_menus() ? 1u : 0u; };
     e.render_paths = [](void*, std::uint64_t game_frame, std::uint32_t* new_groups) { return harness::render_paths(game_frame, new_groups); };
     log("test extension attached");

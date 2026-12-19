@@ -160,6 +160,31 @@ The most recently used device controls steering, and the pointer stays visible d
 
 Pushing the right stick left or right rotates the camera by one step per push, matching a single press of the Wii D-pad.
 
+## Co-Star mode
+
+Co-Star mode gives a second player their own Star Pointer. To turn it on, open **Settings** > **CONTROLS** and set **Co-Star** to **ON**.
+
+Nebula picks player 2's device from what is connected:
+
+| Connected | Player 1 | Player 2 |
+|---|---|---|
+| Two or more controllers | Every other controller, plus the keyboard and mouse | The controller you connected last |
+| One controller and a mouse | The controller and the keyboard | The mouse |
+| One controller, no mouse | The controller and the keyboard | Nobody |
+| No controller | The keyboard and mouse | Nobody |
+
+Player 2 keeps the same controller until you disconnect it, even if you connect a third one. If player 1's controller disconnects, player 2's controller takes over for player 1 until the other one is back. While one of Nebula's menus is open, the mouse works the menu instead.
+
+| Player 2 action | Controller | Mouse |
+|---|---|---|
+| Aim | Right stick | Move the mouse |
+| Collect Star Bits | Point at them | Point at them |
+| Shoot Star Bits | Star Bits button (**L**, **LB**, or **L1**) | Right button |
+| Hold an enemy in place | Point at it and hold jump | Point at it and hold the left button |
+| Boost Mario's jump, or make him spin in midair | Point at Mario and press jump | Point at Mario and press the left button |
+
+Player 2's buttons follow the bindings of their controller type. Gyro, touchpad, and touchscreen aiming are for player 1 only, and Co-Star mode is unavailable while player 1 uses a real Wii Remote.
+
 ## Vibration
 
 When the game activates the Wii Remote rumble motor (for example, when firing Star Bits, taking damage, or during tremors), the active controller vibrates:

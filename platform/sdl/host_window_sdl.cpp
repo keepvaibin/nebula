@@ -3650,6 +3650,14 @@ bool keyboard_or_mouse_attached() noexcept {
 #endif
 }
 
+bool mouse_attached() noexcept {
+#if defined(__ANDROID__)
+    return g_external_mouse.load(std::memory_order_relaxed);
+#else
+    return SDL_HasMouse();
+#endif
+}
+
 JoyConStatus joycon_status() noexcept {
     return {};
 }

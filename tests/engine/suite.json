@@ -92,6 +92,15 @@
     "rt-device-lost-real",
     "rt-device-lost-waiting",
     "rt-water-rings",
-    "hdr-arrival"
+    "hdr-arrival",
+    "co-star-two-controllers",
+    "co-star-collect",
+    "co-star-enemy",
+    "co-star-mouse",
+    "co-star-controllers-come-and-go",
+    "co-star-off",
+    "co-star-taken-by-a-mod",
+    "co-star-menu",
+    "co-star-picture-shapes"
   ]
 }

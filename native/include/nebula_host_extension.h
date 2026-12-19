@@ -50,6 +50,47 @@ typedef struct NebulaExtensionControls {
     float look_x, look_y;    /* a mod's look's turn this game frame, degrees (x right, y up) */
 } NebulaExtensionControls;
 
+/* A controller an extension plays (NebulaExtensionDevices). `buttons` and the axes are a controller's own, by place: the
+   player's bindings make them the game's. */
+enum {
+    NEBULA_EXT_PAD_XBOX = 0,
+    NEBULA_EXT_PAD_NINTENDO = 1,
+    NEBULA_EXT_PAD_PLAYSTATION = 2,
+};
+enum {
+    NEBULA_EXT_PAD_UP = 1u << 0,
+    NEBULA_EXT_PAD_DOWN = 1u << 1,
+    NEBULA_EXT_PAD_LEFT = 1u << 2,
+    NEBULA_EXT_PAD_RIGHT = 1u << 3,
+    NEBULA_EXT_PAD_START = 1u << 4,
+    NEBULA_EXT_PAD_BACK = 1u << 5,
+    NEBULA_EXT_PAD_LEFT_STICK = 1u << 6,
+    NEBULA_EXT_PAD_RIGHT_STICK = 1u << 7,
+    NEBULA_EXT_PAD_LEFT_SHOULDER = 1u << 8,
+    NEBULA_EXT_PAD_RIGHT_SHOULDER = 1u << 9,
+    NEBULA_EXT_PAD_HOME = 1u << 10,
+    NEBULA_EXT_PAD_SOUTH = 1u << 12,
+    NEBULA_EXT_PAD_EAST = 1u << 13,
+    NEBULA_EXT_PAD_WEST = 1u << 14,
+    NEBULA_EXT_PAD_NORTH = 1u << 15,
+};
+typedef struct NebulaExtensionPad {
+    uint32_t number;  /* its own, from 1: the same one while it stays plugged in */
+    uint32_t kind;    /* NEBULA_EXT_PAD_XBOX, _NINTENDO, _PLAYSTATION */
+    uint32_t buttons; /* NEBULA_EXT_PAD_UP.. */
+    float left_x, left_y, right_x, right_y; /* the sticks as the hardware reads, -1 to 1 (y up) */
+    float left_trigger, right_trigger;      /* 0 to 1 */
+} NebulaExtensionPad;
+
+/* The controllers and the mouse an extension plays, in place of the ones attached to the machine. */
+typedef struct NebulaExtensionDevices {
+    uint32_t pad_count; /* 0 to 4 */
+    NebulaExtensionPad pads[4];
+    uint32_t has_mouse;     /* a mouse is attached */
+    float mouse_x, mouse_y; /* where it is on the game's picture, -1 to 1 (y down); outside: off the picture */
+    uint32_t mouse_buttons; /* 1 left, 2 right, 4 middle */
+} NebulaExtensionDevices;
+
 /* Where the game is, as the host counts it. */
 typedef struct NebulaExtensionFrame {
     uint64_t game_frames; /* frames the game has run since its start */
@@ -228,6 +269,14 @@ typedef struct NebulaHostExtension {
        case (".ast": every stream of music). Any extension's. A test run's GALAXY_TEST_UNREADABLE: what the game does
        with content it cannot read (it goes on without it, never waits for it, never crashes). */
     const char* unreadable_files;
+    /* Game thread, at each sample of the controls: the controllers and the mouse attached now, nonzero when the extension
+       gives them. The host then takes these in place of the machine's own (and no keyboard), whatever window is in front:
+       the bindings, the menus, co-star mode's player 2 and the motors work on them as on a player's. The first extension
+       that gives them is used. A test run's `controller` and `mouse` steps. */
+    uint32_t (*devices)(void* user, const NebulaExtensionFrame* frame, NebulaExtensionDevices* devices);
+    /* Game thread: the motor of player 2's controller, one of `devices` by its number (0 still, 255 full), at each
+       change. Player 1's is `motor`. */
+    void (*pad_motor)(void* user, uint32_t number, uint8_t strength);
 } NebulaHostExtension;
 
 typedef const NebulaHostExtension* (*NebulaExtensionAttach)(const NebulaHostForExtension* host);

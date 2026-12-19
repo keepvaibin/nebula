@@ -2370,6 +2370,11 @@ bool keyboard_or_mouse_attached() noexcept {
     return true;
 }
 
+// Asked only once a mouse or trackpad moved the pointer (InputState::mouse_pointer).
+bool mouse_attached() noexcept {
+    return true;
+}
+
 JoyConStatus joycon_status() noexcept {
     return {};
 }

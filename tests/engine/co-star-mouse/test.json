@@ -1,0 +1,321 @@
+{
+  "harness": 1,
+  "name": "co-star-mouse",
+  "about": "Co-Star with one controller and a mouse: the mouse is player 2 (jump, Star Bits, a held Goomba); a second controller takes player 2 over and gives them back; a Nebula menu has the mouse while it is open.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 40,
+      "call": "MR::addStarPiece",
+      "signature": "void(int)",
+      "args": [
+        20
+      ]
+    },
+    {
+      "at": 50,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two"
+    },
+    {
+      "at": 100,
+      "mouse": {
+        "at": [
+          0.5,
+          0.5
+        ],
+        "frames": 2
+      }
+    },
+    {
+      "at": 104,
+      "mouse": {
+        "at": [
+          0.5,
+          0.5
+        ],
+        "hold": [
+          "LEFT"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 128,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump"
+    },
+    {
+      "at": 162,
+      "mouse": {
+        "at": [
+          0.2,
+          0.3
+        ],
+        "hold": [
+          "RIGHT"
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 190,
+      "call": "MR::getStarPieceNum",
+      "signature": "s32()",
+      "args": [],
+      "fact": "bits"
+    },
+    {
+      "at": 260,
+      "call": "MR::resetPosition",
+      "signature": "void(LiveActor *, const Vec3f &)",
+      "args": [
+        "object:クリボー#0",
+        [
+          -4449.0,
+          -12800.0,
+          -16532.0
+        ]
+      ]
+    },
+    {
+      "at": 285,
+      "mouse": {
+        "at": [
+          0.4975,
+          0.296
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 290,
+      "mouse": {
+        "at": [
+          0.4975,
+          0.296
+        ],
+        "hold": [
+          "LEFT"
+        ],
+        "frames": 170
+      }
+    },
+    {
+      "at": 310,
+      "read": "LiveActor.mPosition",
+      "of": "object:クリボー#0",
+      "type": "Vec3f",
+      "fact": "held_at"
+    },
+    {
+      "at": 330,
+      "picture": "held"
+    },
+    {
+      "at": 455,
+      "read": "LiveActor.mPosition",
+      "of": "object:クリボー#0",
+      "type": "Vec3f",
+      "fact": "still_held"
+    },
+    {
+      "at": 480,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 490,
+      "mouse": {
+        "at": [
+          0.1,
+          0.9
+        ],
+        "hold": [
+          "LEFT"
+        ],
+        "frames": 10
+      }
+    },
+    {
+      "at": 508,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "mouse_is_player_one"
+    },
+    {
+      "at": 560,
+      "controller": {
+        "number": 2,
+        "unplug": true
+      }
+    },
+    {
+      "at": 570,
+      "mouse": {
+        "at": [
+          0.1,
+          0.9
+        ],
+        "hold": [
+          "LEFT"
+        ],
+        "frames": 10
+      }
+    },
+    {
+      "at": 588,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "mouse_is_player_two"
+    },
+    {
+      "at": 620,
+      "settings": "controls"
+    },
+    {
+      "at": 630,
+      "mouse": {
+        "at": [
+          0.5,
+          0.97
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 632,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two_in_menu"
+    },
+    {
+      "at": 640,
+      "picture": "menu"
+    },
+    {
+      "at": 660,
+      "key": "esc"
+    },
+    {
+      "at": 700,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two_after_menu"
+    },
+    {
+      "at": 720,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "two",
+      "is": true
+    },
+    {
+      "fact": "jump",
+      "near": [
+        -3304.5,
+        -12821.8,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "bits",
+      "is": 19
+    },
+    {
+      "fact": "held_at",
+      "near": [
+        -4448.2,
+        -12954.7,
+        -16533.2
+      ],
+      "within": 3.0
+    },
+    {
+      "fact": "still_held",
+      "near": [
+        -4448.2,
+        -12954.7,
+        -16533.2
+      ],
+      "within": 3.0
+    },
+    {
+      "fact": "mouse_is_player_one",
+      "near": [
+        -3304.5,
+        -12850.1,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "mouse_is_player_two",
+      "near": [
+        -3304.5,
+        -13081.8,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "two_in_menu",
+      "is": false
+    },
+    {
+      "fact": "two_after_menu",
+      "is": true
+    },
+    {
+      "log": "input: player 2 plays with the mouse",
+      "times": 3
+    },
+    {
+      "log": "input: player 2 plays with a controller",
+      "times": 1
+    }
+  ]
+}

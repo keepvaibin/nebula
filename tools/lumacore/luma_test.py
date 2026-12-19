@@ -103,6 +103,10 @@ def library_in(pattern):
 
 
 EXES = HOST["exes"]
+# A controller's buttons by place and a mouse's, as the steps "controller" and "mouse" hold them.
+PAD_BUTTONS = {"UP", "DOWN", "LEFT", "RIGHT", "START", "BACK", "LS", "RS", "LB", "RB", "HOME", "SOUTH", "EAST", "WEST", "NORTH"}
+PAD_KINDS = {"xbox", "nintendo", "playstation"}
+MOUSE_BUTTONS = {"LEFT", "RIGHT", "MIDDLE"}
 BUTTONS = {"A", "B", "Z", "C", "PLUS", "MINUS", "ONE", "TWO", "HOME", "UP", "DOWN", "LEFT", "RIGHT"}
 # "home": a controller's HOME button as the host's menus take it (it closes the HOME menu; {"hold": ["HOME"]} is the
 # game's Wii remote, which opens it from the game but never reaches the host's menu).
@@ -1086,7 +1090,7 @@ def read_steps(t, bare, classes, rate=None):
     pictures = set()
     actions = {"hold", "stick", "shake", "pointer", "look", "key", "text", "settings", "row", "picture", "call", "read", "stage", "wait", "hash",
                "end", "take_out", "reload", "forget", "copy_file", "load_file", "erase_file", "new_file", "window",
-               "lose_device", "freeze", "camera"}
+               "lose_device", "freeze", "camera", "controller", "mouse"}
     for i, s in enumerate(steps):
         path = "steps[%d]" % i
         if not isinstance(s, dict):
@@ -1220,6 +1224,8 @@ def read_steps(t, bare, classes, rate=None):
             if not isinstance(v, bool):
                 raise HarnessError("%s.freeze takes true (the world held from the next frame) or false (let go)" % path)
             step["line"] = "game freeze %d" % (1 if v else 0)
+        elif action in ("controller", "mouse"):
+            step["line"] = device_line(action, v, first, rate, path + "." + action)
         elif action == "camera":
             step["line"] = camera_line(v, path + ".camera")
         elif action == "lose_device":
@@ -1319,6 +1325,52 @@ def read_steps(t, bare, classes, rate=None):
         # The first step of the run (frame 0) sets the world's rate; it takes effect from the next frame.
         out.insert(0, {"action": "rate", "at": 0, "after": None, "timeout": 600, "line": "game rate %d" % rate})
     return out
+
+
+def device_line(action, v, first, rate, path):
+    """The plan line of a "controller" or "mouse" step: the run's own devices, in place of the machine's, so two
+    controllers play on any machine (co-star mode). {"number": 1, "plug": "xbox"}, {"number": 1, "unplug": true} or
+    {"number": 1, "hold": ["SOUTH"], "left": [x, y], "right": [x, y], "triggers": [l, r], "frames": n}; {"plug": true},
+    {"unplug": true} or {"at": [x, y], "hold": ["LEFT"], "frames": n}."""
+    pad = action == "controller"
+    play = {"hold", "frames"} | ({"left", "right", "triggers"} if pad else {"at"})
+    keys_known(v, path, {"plug", "unplug"} | play | ({"number"} if pad else set()))
+    words = [action]
+    if pad:
+        number = whole(v, "number", path, 1)
+        if number > 4:
+            raise HarnessError("%s.number is 1 to 4" % path)
+        words.append(str(number))
+    if ("plug" in v) + ("unplug" in v) + ("frames" in v) != 1 or (play & set(v) and "frames" not in v):
+        raise HarnessError("%s needs plug, unplug, or what is held with frames" % path)
+    if "unplug" in v:
+        if v["unplug"] is not True:
+            raise HarnessError("%s.unplug takes true" % path)
+        return " ".join(words + ["unplug"])
+    if "plug" in v:
+        if not (v["plug"] in PAD_KINDS if pad and isinstance(v["plug"], str) else not pad and v["plug"] is True):
+            raise HarnessError("%s.plug is %s" % (path, " or ".join(sorted(PAD_KINDS)) if pad else "true"))
+        return " ".join(words + ["plug"] + ([v["plug"]] if pad else []))
+
+    def pair(key, low):
+        n = v.get(key, [0, 0])
+        if not (isinstance(n, list) and len(n) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and low <= x <= 1 for x in n)):
+            raise HarnessError("%s.%s must be two numbers, each %d to 1" % (path, key, low))
+        return [repr(float(x)) for x in n]
+
+    known = PAD_BUTTONS if pad else MOUSE_BUTTONS
+    held = v.get("hold", [])
+    if not isinstance(held, list) or not all(isinstance(b, str) and b in known for b in held):
+        raise HarnessError("%s.hold must list buttons of %s" % (path, " ".join(sorted(known))))
+    if not pad and "at" not in v:
+        raise HarnessError("%s needs at with frames" % path)
+    if pad and not {"hold", "left", "right", "triggers"} & set(v):
+        raise HarnessError("%s holds nothing for its frames" % path)
+    held = "+".join(held) or "-"
+    frames = str(span_frames(first, whole(v, "frames", path, 1), rate, path + ".frames"))
+    if pad:
+        return " ".join(words + ["play", held] + pair("left", -1) + pair("right", -1) + pair("triggers", 0) + [frames])
+    return " ".join(words + ["play"] + pair("at", 0) + [held, frames])
 
 
 def signature_params(sig, path):

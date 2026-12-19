@@ -1,0 +1,127 @@
+{
+  "harness": 1,
+  "name": "co-star-collect",
+  "about": "Co-Star: player 2's pointer collects the Star Bits it is moved over, and none before that.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "nintendo"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 40,
+      "call": "MR::declareStarPiece",
+      "signature": "void(const NameObj *, s32)",
+      "args": [
+        "player",
+        20
+      ]
+    },
+    {
+      "at": 60,
+      "call": "MR::appearStarPiece",
+      "signature": "bool(const NameObj *, const Vec3f &, s32, f32, f32, bool)",
+      "args": [
+        "player",
+        [
+          -3304.5,
+          -12900.0,
+          -16000.0
+        ],
+        5,
+        10.0,
+        10.0,
+        false
+      ],
+      "fact": "made"
+    },
+    {
+      "at": 168,
+      "picture": "bits"
+    },
+    {
+      "at": 170,
+      "call": "MR::getStarPieceNum",
+      "signature": "s32()",
+      "args": [],
+      "fact": "bits_untouched"
+    },
+    {
+      "at": 170,
+      "controller": {
+        "number": 2,
+        "right": [
+          0,
+          1
+        ],
+        "frames": 7
+      }
+    },
+    {
+      "at": 180,
+      "controller": {
+        "number": 2,
+        "right": [
+          1,
+          0
+        ],
+        "frames": 24
+      }
+    },
+    {
+      "at": 204,
+      "picture": "over"
+    },
+    {
+      "at": 260,
+      "call": "MR::getStarPieceNum",
+      "signature": "s32()",
+      "args": [],
+      "fact": "bits_collected"
+    },
+    {
+      "at": 280,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "made",
+      "is": true
+    },
+    {
+      "fact": "bits_untouched",
+      "is": 0
+    },
+    {
+      "fact": "bits_collected",
+      "at_least": 1
+    }
+  ]
+}

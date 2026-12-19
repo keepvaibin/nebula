@@ -1,0 +1,124 @@
+{
+  "harness": 1,
+  "name": "co-star-picture-shapes",
+  "about": "Co-Star in a 4:3, a 21:9 and a tall picture: player 2's mouse pointer is where the mouse is.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 60,
+      "window": [
+        1024,
+        768
+      ]
+    },
+    {
+      "at": 90,
+      "mouse": {
+        "at": [
+          0.25,
+          0.25
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 110,
+      "picture": "s1024x768"
+    },
+    {
+      "at": 140,
+      "window": [
+        2520,
+        1080
+      ]
+    },
+    {
+      "at": 170,
+      "mouse": {
+        "at": [
+          0.25,
+          0.25
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 190,
+      "picture": "s2520x1080"
+    },
+    {
+      "at": 220,
+      "window": [
+        720,
+        1280
+      ]
+    },
+    {
+      "at": 250,
+      "mouse": {
+        "at": [
+          0.25,
+          0.25
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 270,
+      "picture": "s720x1280"
+    },
+    {
+      "at": 300,
+      "window": [
+        1280,
+        720
+      ]
+    },
+    {
+      "at": 330,
+      "mouse": {
+        "at": [
+          0.25,
+          0.25
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 350,
+      "picture": "s1280x720"
+    },
+    {
+      "at": 390,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "input: player 2"
+    }
+  ]
+}

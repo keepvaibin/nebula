@@ -460,23 +460,8 @@ final class TouchControlsView extends View {
         return Math.max(0.55f, Math.min(1.1f, shortest / 400.0f));
     }
 
-    private void layoutControls(int width, int height) {
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        final String key = TouchLayouts.key(width, height, dp);
-        if (!key.equals(layoutKey)) {
-            if (arranging && layoutKey != null) {
-                layouts.save(layoutKey, layout);
-            }
-            layoutKey = key;
-            layout = layouts.load(key);
-            selected = -1;
-            layoutLoaded = true;
-        } else {
-            layoutLoaded = false;
-        }
-        scale = Float.isNaN(layout.size) ? startingSize(width, height) : layout.size;
+    // Every control at its own place for this screen, at the scale.
+    private void placeAtSize(int width, int height) {
         final float u = dp * scale;
         final float left = Math.max(safeLeft, 0) + 20 * dp;
         final float right = width - Math.max(safeRight, 0) - 20 * dp;
@@ -520,6 +505,45 @@ final class TouchControlsView extends View {
         stickRestY = bottom - stickRadius;
         dpadX = left + dpadRadius;
         dpadY = height > width ? stickRestY - stickRadius - dpadRadius - 28 * u : top + dpadRadius + 8 * u;
+    }
+
+    private boolean placesOverlap() {
+        for (int i = 0; i < TouchLayouts.ITEMS; ++i) {
+            for (int j = i + 1; j < TouchLayouts.ITEMS; ++j) {
+                if (!layout.moved(i) && !layout.moved(j)
+                        && Math.hypot(itemX(i) - itemX(j), itemY(i) - itemY(j)) < itemRadius(i) + itemRadius(j)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void layoutControls(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        final String key = TouchLayouts.key(width, height, dp);
+        if (!key.equals(layoutKey)) {
+            if (arranging && layoutKey != null) {
+                layouts.save(layoutKey, layout);
+            }
+            layoutKey = key;
+            layout = layouts.load(key);
+            selected = -1;
+            layoutLoaded = true;
+        } else {
+            layoutLoaded = false;
+        }
+        // The size asked for, or as near it as the controls at their own places stand clear of each other (two the player
+        // put on each other are theirs): on a small phone the largest sizes had C over 2, or upright B and Z over the stick.
+        scale = Float.isNaN(layout.size) ? startingSize(width, height) : layout.size;
+        placeAtSize(width, height);
+        while (scale > SIZE_MIN && placesOverlap()) {
+            scale = Math.max(SIZE_MIN, scale - 0.02f);
+            placeAtSize(width, height);
+        }
+        final float u = dp * scale;
         stickZoneRight = width * 0.46f;
         stickZoneTop = dpadY + dpadRadius + 12 * u;
         text.setTextSize(20 * u);

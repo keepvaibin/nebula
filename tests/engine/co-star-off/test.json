@@ -1,0 +1,86 @@
+{
+  "harness": 1,
+  "name": "co-star-off",
+  "about": "Co-Star off: two controllers and a mouse are all player 1's, and nobody plays player 2.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=0"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 60,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two"
+    },
+    {
+      "at": 70,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 94,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "second_controller_jumps"
+    },
+    {
+      "at": 120,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "two",
+      "is": false
+    },
+    {
+      "fact": "second_controller_jumps",
+      "near": [
+        -3304.5,
+        -12809.9,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "no_log": "input: player 2"
+    }
+  ]
+}

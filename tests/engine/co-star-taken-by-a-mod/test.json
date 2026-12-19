@@ -1,0 +1,173 @@
+{
+  "harness": 1,
+  "name": "co-star-taken-by-a-mod",
+  "about": "Co-Star while a mod has the second controller for an extra player: its button gives the game's own Mario no jump help until it is given back.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 50,
+      "call": "MR::isCoStarFree",
+      "signature": "bool()",
+      "args": [],
+      "fact": "free"
+    },
+    {
+      "at": 70,
+      "call": "MR::takeCoStar",
+      "signature": "void(bool)",
+      "args": [
+        true
+      ]
+    },
+    {
+      "at": 71,
+      "call": "MR::isCoStarFree",
+      "signature": "bool()",
+      "args": [],
+      "fact": "taken"
+    },
+    {
+      "at": 75,
+      "picture": "taken"
+    },
+    {
+      "at": 80,
+      "controller": {
+        "number": 1,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 84,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 110,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump_taken"
+    },
+    {
+      "at": 160,
+      "call": "MR::takeCoStar",
+      "signature": "void(bool)",
+      "args": [
+        false
+      ]
+    },
+    {
+      "at": 161,
+      "call": "MR::isCoStarFree",
+      "signature": "bool()",
+      "args": [],
+      "fact": "given_back"
+    },
+    {
+      "at": 170,
+      "picture": "given_back"
+    },
+    {
+      "at": 180,
+      "controller": {
+        "number": 1,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 184,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 210,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump_given_back"
+    },
+    {
+      "at": 260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "free",
+      "is": true
+    },
+    {
+      "fact": "taken",
+      "is": false
+    },
+    {
+      "fact": "jump_taken",
+      "near": [
+        -3304.5,
+        -12818.3,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "given_back",
+      "is": true
+    },
+    {
+      "fact": "jump_given_back",
+      "near": [
+        -3304.5,
+        -12432.2,
+        -15353.9
+      ],
+      "within": 15.0
+    }
+  ]
+}

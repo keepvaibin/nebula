@@ -113,6 +113,8 @@ void note_keyboard_input() noexcept;
 [[nodiscard]] bool key_opens_home(std::uintptr_t virtual_key) noexcept;
 // The system lists a keyboard or a mouse.
 [[nodiscard]] bool keyboard_or_mouse_attached() noexcept;
+// The system lists a mouse (a keyboard alone is none).
+[[nodiscard]] bool mouse_attached() noexcept;
 // The phone's on-screen controls: the editor where they are arranged (the settings menu shows its words and answers
 // while touch_arranging() is true: from arrange_touch_controls until it is saved, cancelled or the phone's Back cancels
 // it), and what the input mode says of them.
@@ -188,8 +190,12 @@ struct WiiRemoteState {
     std::uint64_t current_frame,
     std::int32_t star_pointer_mode,
     std::uint8_t tilt_section);
-// Player 2 (co-star mode), as of the last native_game_input: false while nobody plays it.
-[[nodiscard]] bool native_game_co_star(galaxy::input::PlayerInput* input) noexcept;
+// Player 2 (co-star mode, input/co_star.h), as of the last native_game_input: who plays it, and its input while somebody
+// does (`input` is left alone with Nobody).
+enum class PlayerTwo : std::uint8_t { Nobody, Controller, Mouse };
+[[nodiscard]] PlayerTwo native_game_co_star(galaxy::input::PlayerInput* input) noexcept;
+// Nobody plays player 2 from now: player 1 is a real Wii Remote, whose samples read no controls.
+void rest_native_game_co_star() noexcept;
 // The game's rumble strength (0-255) to the controller in use, held off in menus (the HOME Menu, pause, error). Renew it with every
 // input sample: a motor whose state goes stale stops.
 void native_game_rumble(std::uint8_t strength, std::int32_t star_pointer_mode) noexcept;

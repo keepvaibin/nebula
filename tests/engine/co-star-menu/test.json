@@ -1,0 +1,108 @@
+{
+  "harness": 1,
+  "name": "co-star-menu",
+  "about": "Co-Star while a Nebula menu is open: player 2's button does nothing to the game behind it, and works again after.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 60,
+      "settings": "controls"
+    },
+    {
+      "at": 90,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 10
+      }
+    },
+    {
+      "at": 100,
+      "picture": "menu"
+    },
+    {
+      "at": 120,
+      "key": "esc"
+    },
+    {
+      "at": 150,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "after_menu"
+    },
+    {
+      "at": 160,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 180,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump"
+    },
+    {
+      "at": 220,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "after_menu",
+      "near": [
+        -3304.5,
+        -13081.8,
+        -15353.9
+      ],
+      "within": 3.0
+    },
+    {
+      "fact": "jump",
+      "near": [
+        -3304.5,
+        -12837.8,
+        -15353.9
+      ],
+      "within": 15.0
+    }
+  ]
+}

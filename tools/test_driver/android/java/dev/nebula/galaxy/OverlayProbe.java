@@ -182,6 +182,7 @@ final class OverlayProbe extends Thread {
         capture("idle");
         touchEvery(places);
         readers(places);
+        sizes();
         onUi(() -> {
             controls.startArranging();
             return null;
@@ -274,6 +275,35 @@ final class OverlayProbe extends Thread {
             }
             expect("reader: " + name + " let go", 0, 0, 0);
         }
+    }
+
+    // At General's sizes the controls at their own places stand clear of each other, however small the window is.
+    private void sizes() {
+        final float opacity = onUi(() -> (Float) field("opacity"));
+        final boolean haptics = onUi(() -> (Boolean) field("haptics"));
+        for (int percent : new int[] {80, 100, 150, 200, 0}) {  // 0, the screen's own size, last: the shape's next steps have it
+            final float[] p = onUi(() -> {
+                controls.applySettings(percent, Math.round(opacity * 100.0f), haptics);
+                return controls.places();
+            });
+            final StringBuilder over = new StringBuilder();
+            for (int i = 0; i < p.length; i += 3) {
+                for (int j = i + 3; j < p.length; j += 3) {
+                    final double apart = Math.hypot(p[i] - p[j], p[i + 1] - p[j + 1]);
+                    if (apart < p[i + 2] + p[j + 2] - 1.0f) {
+                        over.append(String.format(Locale.ROOT, " %d on %d by %.0f;", i / 3, j / 3, p[i + 2] + p[j + 2] - apart));
+                    }
+                }
+            }
+            say(String.format(Locale.ROOT, "shape %d size %d: A %.1f across", shape, percent, 2 * p[2]));
+            check(over.length() == 0, "size " + percent + ":" + over);
+        }
+    }
+
+    private Object field(String name) throws ReflectiveOperationException {
+        final java.lang.reflect.Field f = TouchControlsView.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(controls);
     }
 
     private void check(boolean ok, String what) {
