@@ -385,6 +385,8 @@ private:
     void rt_follow_setting();     // the start of a render chunk: the flag as it is now (a start, a stop)
     void rt_start();
     void rt_ready_told();       // tells the start once its pipelines are all made
+    // What the picture takes from the frame list (rt_game_set_picture_takes's bits), the tracer drawing or not.
+    [[nodiscard]] std::uint32_t picture_takes(bool tracing) const;
     void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
     // Out of play, the setting off on a device that traces: the tracer's passes made ahead (rt_backend.h rt_prepare), so

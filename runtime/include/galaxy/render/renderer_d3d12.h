@@ -520,6 +520,10 @@ public:
     // perspective projections).
     [[nodiscard]] bool scene_temporal_begin(float& jitter_x, float& jitter_y);
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return temporal_output_w_; }
+    [[nodiscard]] unsigned temporal_output_height() const noexcept { return temporal_output_h_; }
+    // Why DLSS Ray Reconstruction does not take the traced light though the settings ask for it (the log's
+    // "[rt] denoiser:" line names it); nullptr when they do not ask, or when it runs.
+    [[nodiscard]] const char* rt_denoiser_refusal() const;
     // After scene_temporal_begin, in a temporal scene: clears the motion target for the scene. False
     // otherwise or when it could not be created (no motion writers).
     [[nodiscard]] bool begin_motion_scene();

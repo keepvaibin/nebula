@@ -132,9 +132,10 @@ void rt_game_set_picture_takes(std::uint32_t bits) {
     if (takes == nullptr) return;
     takes(bits);
     if (g_takes_told.exchange(bits, std::memory_order_relaxed) != bits) {
-        std::fprintf(stderr, "[picture] footprints %s, screen effects %s\n",
+        std::fprintf(stderr, "[picture] footprints %s, screen effects %s, wall shade %s\n",
                      (bits & NEBULA_PICTURE_TAKES_DECALS) != 0u ? "as the picture's decals" : "drawn by the game",
-                     (bits & NEBULA_PICTURE_TAKES_LENS) != 0u ? "by the picture's lens" : "drawn by the game");
+                     (bits & NEBULA_PICTURE_TAKES_LENS) != 0u ? "by the picture's lens" : "drawn by the game",
+                     (bits & kPictureTakesOcclusion) != 0u ? "the picture's own occlusion" : "drawn by the game");
     }
 }
 

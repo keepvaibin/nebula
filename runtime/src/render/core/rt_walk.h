@@ -240,7 +240,8 @@ inline constexpr RtNode kRtNodes[] = {
     // cache, which run for them whatever the sky and bounce light's part). R traced (I at t13 and the lamps' highlights at t14 where they ran this
     // frame: rt_optional_read), over time, over space.
     {RtShader::Reflect, "reflect",
-     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Indirect, RtRes::LightsSpec, RtRes::Base, RtRes::LampsSeenBefore},
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::Indirect, RtRes::LightsSpec, RtRes::Base, RtRes::LampsSeenBefore,
+      RtRes::None, RtRes::GuideBefore, RtRes::ReflectFramesBefore},
      {RtRes::ReflectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, true},
     {RtShader::ReflectTime, "reflect-time",
      {RtRes::ReflectRaw, RtRes::ReflectAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::Material,
@@ -336,6 +337,16 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::Read, RtGrid::Pixels, 0u, 0u, true},  // the cache: rt_apply.hlsl declares it (a thin sheet's far side)
 };
 inline constexpr std::size_t kRtNodeCount = std::size(kRtNodes);
+// Stretches timed beside the nodes' own: transmit's second and third dispatches, the water seen from under it
+// (TransmitUnder, the camera under water) and glass, crystals and bubbles (TransmitGlass), each a line of its own in the
+// pass times and the benchmark's table, so the water's three parts are told apart (rt_walk.cpp record). "transmit" is
+// then the water and falls alone.
+inline constexpr const char* kRtTimedExtraNames[] = {"transmit-under", "transmit-glass"};
+inline constexpr std::size_t kRtTimedTransmitUnder = kRtNodeCount, kRtTimedTransmitGlass = kRtNodeCount + 1u;
+inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
+inline constexpr const char* rt_timed_name(std::size_t n) {
+    return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];
+}
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
 inline constexpr const char* kRtBuildsName = "builds";
@@ -502,6 +513,20 @@ inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
+// Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass and the rest; rt_transmit.hlsl transmit_kind).
+inline constexpr std::size_t kRtItemClassWord = 11u;
+inline constexpr std::uint32_t kRtItemClassGlass = 3u;
+// Whether an item of the table is glass, a crystal or a bubble (class glass): transmit_glass's pixels are the clear layer's
+// pixels of those items alone, so a frame whose table holds none has none of them, and that pass is not recorded (every
+// other pixel's T is transmit's, which writes the same cleared T where no clear surface is).
+[[nodiscard]] inline bool rt_items_hold_glass(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
+        if ((items[at] & 255u) == kRtItemClassGlass) {
+            return true;
+        }
+    }
+    return false;
+}
 // Item word 29 of such a draw: the first ring standing under it, from 1 (rt_common.hlsli rt_item_ring). Set by the walk too.
 inline constexpr std::size_t kRtItemRingWord = 29u;
 // The clear layer's visibility word for a pixel on the rings (rt_frame.hlsli kVisRingHit): y bit 31, the ray's distance
@@ -596,9 +621,10 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
 //           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
-//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): two
-//           reflection rays a pixel (kRtPartsTwoRays: half the noise on glossy metal), two rays to the sun's disc,
-//           16 lamp candidates, five bounce neighbours, four segments inside a crystal, two sun rays in the air.
+//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): a second
+//           reflection ray where the average over time is short of frames (kRtPartsTwoRays: rt_reflect.hlsl
+//           second_ray_wanted), two rays to the sun's disc, 16 lamp candidates, five bounce neighbours, four segments
+//           inside a crystal, two sun rays in the air.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
@@ -1078,8 +1104,8 @@ struct RtImageLife {
 // level's passes is the level's, and the walk's stretch is the whole.
 inline constexpr std::uint32_t kRtPassTimesFrames = 300u;
 struct RtPassTimes {
-    std::array<double, kRtNodeCount> ms{};             // summed over the frames that timed the node
-    std::array<std::uint32_t, kRtNodeCount> frames{};  // frames that timed it
+    std::array<double, kRtTimedCount> ms{};             // summed over the frames that timed the node (or extra stretch)
+    std::array<std::uint32_t, kRtTimedCount> frames{};  // frames that timed it
     double walk_ms = 0.0;
     std::uint32_t walk_frames = 0u;
     unsigned width = 0u, height = 0u;
@@ -1108,16 +1134,21 @@ public:
     [[nodiscard]] bool ready() noexcept { return backend_.poll(); }
     // The clear layer's passes made too (Backend::clear_ready): until then the frame's parts take it as off.
     [[nodiscard]] bool clear_ready() noexcept { return backend_.clear_ready(); }
-    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed), not
-    // for the clear layer's passes, which a cold driver cache takes some 20 s to make (RTQA-051): its first frames
-    // traced as a player's, the clear layer the raster's until they are made.
+    // A hidden start's wait (RenderCore::rt_hold_for_start): until the tracer runs (poll) or cannot (failed). Where
+    // pipeline creations hold every Present (Direct3D 12: rt_prepares_ahead, core/present_gate.h), until the clear
+    // layer's passes are made too (clear_ready): left to finish in play, their creations held the first Present in play
+    // for as long as they took (Beach Bowl at Ultra after a shader change, a cold driver cache: transmit 18.4 s, the
+    // Present 16.9 s, the game thread stopped and read as NEB-N05), the frames no sooner traced for it. Elsewhere not
+    // for them (a cold driver cache takes some 20 s, RTQA-051): the first frames traced as a player's, the clear layer the
+    // raster's until they are made beside the frames.
     // Bounded (RtHoldWatch): false when no pass has been made for `still_most`, the wait given up. False at once when a
     // pass is left for a time out of play (Direct3D 12 in play makes only what the cache holds): nothing would end it.
     [[nodiscard]] bool wait_ready(std::chrono::milliseconds still_most = kRtStartStillMost) noexcept {
         RtHoldWatch watch;
         watch.since = std::chrono::steady_clock::now();
         watch.seen = g_rt_pipelines_made.load(std::memory_order_acquire);
-        while (!backend_.poll() && !backend_.failed()) {
+        const bool with_clear = rt::rt_prepares_ahead();
+        while (!(with_clear ? backend_.clear_ready() : backend_.poll()) && !backend_.failed()) {
             if (backend_.passes_left_for_later() != 0u) {
                 return false;
             }
@@ -1402,6 +1433,7 @@ public:
     std::uint32_t frame_glow_cones = 0;       // glowing parts shaped as cones of light made spotlights (core::rt_cone_of)
     int denoiser_told = -1;
     std::uint32_t parts_told = ~0u;  // the parts word last named in the log (rt_glue.cpp)
+    std::array<unsigned, 9> plan_told{~0u};  // the plan last named in the log (rt_glue.cpp): parts, sizes, denoiser, generation, preset
     std::uint64_t toggle_spell_told = ~0ull;  // rt-toggle: the spell whose parts the log last named  // the denoiser last named in the log: 0 the tracer's own filters, 1 DLSS Ray Reconstruction
     std::uint32_t moved_stage = 0xFFFFFFFFu;
     std::unordered_map<std::uint64_t, std::uint64_t> part_rows;
@@ -1490,6 +1522,7 @@ private:
     // primary-vis-clear). A draw is marked kRtItemRinged on the table's copy only where a ring of its body stands: a body
     // whose rings wait for their first build keeps its drawn water.
     std::vector<std::pair<std::uint32_t, std::uint8_t>> ringed_items_;
+    bool frame_glass_ = false;  // the frame's item table holds glass (rt_items_hold_glass): transmit_glass recorded
     std::array<bool, kRtWaterOwners> ring_bodies_placed_{};
     std::array<std::uint32_t, kRtWaterOwners> item_rings_{};  // by owner: its first ring in the table, from 1 (kRtItemRingWord)
     std::array<rt::TextureView, rt::kPassSea> sea_now_{};  // this frame's sea (t32 up)

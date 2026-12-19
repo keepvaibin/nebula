@@ -1013,7 +1013,19 @@ std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, con
     return pbr::with_maps(record, maps);
 }
 
+
 }  // namespace
+
+// What the picture takes from the frame list (rt_game_set_picture_takes): with the tracer drawing, the footprints' decals
+// (rt_surface.hlsl) and the occlusion (its sky and bounce light); without it, the occlusion where the enhanced look's
+// screen pass runs (begin_walk_frame's ambient_occlusion_, the same test).
+std::uint32_t RenderCore::picture_takes(bool tracing) const {
+    if (tracing) {
+        return NEBULA_PICTURE_TAKES_DECALS | galaxy::kPictureTakesOcclusion;
+    }
+    const RenderConfig render = get_render_config();
+    return render.ambient_occlusion && !rt::rt_active() && renderer_.ambient_occlusion_ready() ? galaxy::kPictureTakesOcclusion : 0u;
+}
 
 // The flag is read at the start of every render chunk: a change in config.ini, or the device gone and come back, starts or
 // stops the tracer here, between frames.
@@ -1022,13 +1034,13 @@ void RenderCore::rt_follow_setting() {
     // tracer shows itself (the ocean sphere's inner wall, Mario's drawn shadow). Untold, the game drew the water ball's
     // inner wall under the trace, and the traced surface met it just under the water: Bonefin's ball a milky shell with
     // Kingfin and the sunken ship gone, where the game shows them through the water.
-    // And what the picture takes from the list (P0-5): the tracer puts the footprints' decals on its surfaces
-    // (rt_surface.hlsl); a picture without it gets the game's own quads. The screen effects' record no live picture takes
+    // And what the picture takes from the list (P0-5, picture_takes): the tracer puts the footprints' decals on its
+    // surfaces (rt_surface.hlsl); a picture without it gets the game's own quads. The occlusion too (P0-4). The screen effects' record no live picture takes
     // (hdr_lens.hlsl runs in the enhanced deferred list alone, sky_post_gpu.cpp): the game draws its own effects.
     const auto tell_game = [this] {
         const bool tracing = rt_ != nullptr && rt_ready_ && rt::rt_active();
         galaxy::rt_game_set_tracing(tracing);
-        galaxy::rt_game_set_picture_takes(tracing ? NEBULA_PICTURE_TAKES_DECALS : 0u);
+        galaxy::rt_game_set_picture_takes(picture_takes(tracing));
     };
     struct TellAtEnd {
         const decltype(tell_game)& tell;
@@ -1156,7 +1168,7 @@ void RenderCore::rt_hold_for_start() {
     }
     rt_ready_told();
     galaxy::rt_game_set_tracing(rt_ready_ && rt::rt_active());
-    galaxy::rt_game_set_picture_takes(rt_ready_ && rt::rt_active() ? NEBULA_PICTURE_TAKES_DECALS : 0u);
+    galaxy::rt_game_set_picture_takes(picture_takes(rt_ready_ && rt::rt_active()));
 }
 
 // The tracer's start told once its pipelines are all made (RtWalk::ready): it runs from this frame.
@@ -1419,12 +1431,15 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
         // The denoiser that draws the traced light, named in the log when it changes (a capture says which drew it).
-        const int denoiser_now = in.guides ? 1 : 0;
+        // A Ray Reconstruction asked for that does not run is named with its reason (never a silent fallback).
+        const char* const refusal = in.guides ? nullptr : renderer_.rt_denoiser_refusal();
+        const int denoiser_now = in.guides ? 1 : refusal != nullptr ? 2 : 0;
         if (denoiser_now != rt_->denoiser_told) {
             rt_->denoiser_told = denoiser_now;
-            std::fprintf(stderr, "[rt] denoiser: %s\n",
+            std::fprintf(stderr, "[rt] denoiser: %s%s%s\n",
                          in.guides ? "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)"
-                                   : "the tracer's own filters (space and time, per signal)");
+                                   : "the tracer's own filters (space and time, per signal)",
+                         refusal != nullptr ? "; DLSS Ray Reconstruction was asked for: " : "", refusal != nullptr ? refusal : "");
         }
         in.no_history = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoHistory);
         in.budget_triangles = kRtBuildBudget;
@@ -1885,12 +1900,35 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             const char* const preset = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseToggle) ? "rt-toggle"
                                        : config.ray_tracing_custom                      ? "custom"
                                        : config.ray_tracing_quality < core::kRtPresetCount ? kPresets[config.ray_tracing_quality]
-                                                                                           : "refused (no such preset)";
+                                                                                           : "refused";  // one word: wave7_perf_matrix.py reads the name
             std::fprintf(stderr, "[rt] parts: preset %s sun %s lights %s gi %s reflections %s clear %s volume %s (word 0x%05x)\n",
                          preset, kLevels[core::rt_part_level(in.parts, 0u)], kLevels[core::rt_part_level(in.parts, 1u)],
                          kLevels[core::rt_part_level(in.parts, 2u)], kLevels[core::rt_part_level(in.parts, 3u)],
                          kLevels[core::rt_part_level(in.parts, 4u)], kLevels[core::rt_part_level(in.parts, 5u)],
                          static_cast<unsigned>(in.parts));
+        }
+        {
+            // What runs, as one JSON object on each change (wave7_perf_matrix.py reads it per measured stage): the
+            // preset, the parts word, the traced size and the picture's, who denoises, and the frame generation running.
+            const unsigned out_w = renderer_.temporal_output_width() != 0u ? renderer_.temporal_output_width() : width;
+            const unsigned out_h = renderer_.temporal_output_height() != 0u ? renderer_.temporal_output_height() : height;
+            const RenderConfig& config = get_render_config();
+            const unsigned generation = frame_generation_running() ? (config.frame_generation == 2u ? 2u : 1u) : 0u;
+            const std::array<unsigned, 9> plan{static_cast<unsigned>(in.parts), width, height, out_w, out_h, in.guides ? 1u : 0u,
+                                               generation, config.ray_tracing_custom ? 1u : 0u, config.ray_tracing_quality};
+            if (plan != rt_->plan_told) {
+                rt_->plan_told = plan;
+                static constexpr const char* kModes[] = {"low", "medium", "high", "ultra"};
+                const char* const mode = config.ray_tracing_custom                          ? "custom"
+                                         : config.ray_tracing_quality < core::kRtPresetCount ? kModes[config.ray_tracing_quality]
+                                                                                             : "refused";
+                std::fprintf(stderr,
+                             "[rt] plan: {\"mode\": \"%s\", \"integrator\": \"real-time\", \"part_word\": \"0x%05X\", "
+                             "\"internal\": [%u, %u], \"output\": [%u, %u], \"reconstruction\": \"%s\", "
+                             "\"frame_generation\": \"%s\"}\n",
+                             mode, static_cast<unsigned>(in.parts), width, height, out_w, out_h, in.guides ? "rr" : "built-in",
+                             generation == 2u ? "fsr" : generation == 1u ? "dlss" : "off");
+            }
         }
         in.beams = !rt_->frame_beam_lamps.empty();
         in.wide = wide_scene_;

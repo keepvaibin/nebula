@@ -5305,6 +5305,34 @@ bool RendererD3D12::temporal_inputs_match(const TemporalUpscaleInputs& in) const
 }
 
 
+// The settings ask for DLSS Ray Reconstruction when DLSS upscales and the denoiser is DLSS or Auto (Auto: it, where it
+// runs), or when the denoiser is DLSS whatever the upscaler.
+const char* RendererD3D12::rt_denoiser_refusal() const {
+#if defined(NEBULA_RT_HOST)
+    const RenderConfig cfg = get_render_config();
+    const bool asked =
+        cfg.ray_tracing_denoiser == RenderConfig::kRtDenoiserDlss || (cfg.upscaler == 3u && cfg.ray_tracing_denoiser_allows_rr());
+    if (!asked || !rt::rt_active()) {
+        return nullptr;
+    }
+    if (cfg.upscaler != 3u) {
+        return "it runs with DLSS upscaling, and another upscaler is chosen";
+    }
+    if (!streamline::dlss_supported()) {
+        return "DLSS does not run here (the [streamline] lines say why)";
+    }
+    if (!streamline::dlss_rr_supported()) {
+        return "not installed (sl.dlss_d.dll, nvngx_dlssd.dll), or this adapter does not run it";
+    }
+    if (!(temporal_upscaler_here(cfg.upscaler) == 3u)) {
+        return "DLSS upscaling is not running yet";
+    }
+    return nullptr;
+#else
+    return nullptr;
+#endif
+}
+
 bool RendererD3D12::denoiser_takes_light() const {
 #if defined(NEBULA_RT_HOST)
     const RenderConfig cfg = get_render_config();

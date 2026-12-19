@@ -42,10 +42,40 @@ bool same_surface(float4 guide, float4 before, float away) {
 
 // The least lit neighbours of the pixel's own surface its firefly bound takes (rt_lights_time main).
 static const float kFireflyLeast = 4.0f;
+// The five by five about each pixel (the boiling filter's rings, the short average's taps), read from the group's tile:
+// its 8 x 8 pixels and two around (12 x 12, each at the picture's edge clamped as the taps are), each neighbour's object,
+// normal and raw read and its normal unpacked once for the group, not by each of the 25 pixels whose taps it is. The same
+// values summed in the same order: the direct reads' result bit for bit.
+static const int kTile = 12;
+groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
+groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
+groupshared float4 s_raw[kTile * kTile];     // g_raw there
+
+// The tap (x, y) about this thread's pixel, in the tile; and rt_same_surface_now by the tile.
+int tile_at(uint3 local, int x, int y) {
+    return (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
+}
+bool tile_same_surface(float4 guide, float3 normal, int e) {
+    const float3 near_normal = s_normal[e];
+    return dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
+           dot(near_normal, normal) >= kRtSameFacing;
+}
+
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
+    {
+        const int2 origin = int2(group.xy) * 8 - 2;
+        for (int e = int(flat); e < kTile * kTile; e += 64) {
+            const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
+            const float4 near = g_guide.Load(int3(at, 0));
+            s_slot[e] = near.gb;
+            s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
+            s_raw[e] = g_raw.Load(int3(at, 0));
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
     if (id.x >= width || id.y >= height) {
         return;
     }
@@ -68,6 +98,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         raw = to_left < 1e30f || to_right < 1e30f ? g_raw.Load(int3(to_left <= to_right ? left : right, 0)).rba : float3(0.0f, 0.0f, 0.0f);
     }
     const float own = dot(raw, kLuminance);
+    const float3 normal = rt_unpack_normal(guide.a);
     const bool lamps = (g_pass.w & 1u) != 0u;  // this frame's reservoirs bound (t15): the lamps' filter
     if ((!lamps || g_reservoirs_now.Load(int3(pixel, 0)).b > 0.0f) && own > 0.0f && !left_out) {
         // Its lit neighbours (on a surface of the layer; their kept light seen: weight > 0; not left out by Low): the
@@ -84,11 +115,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                         continue;
                     }
                     const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-                    const float4 near = g_raw.Load(int3(at, 0));
-                    const float4 near_guide = g_guide.Load(int3(at, 0));
+                    const int e = tile_at(local, x, y);
+                    const float4 near = s_raw[e];
                     // the pixel's own surface, facing its way (the bevel's own pixels, not the top face beside it), and with the
                     // lamps their kept light seen
-                    const bool kept = rt_same_surface_now(guide, near_guide) && (!lamps || g_reservoirs_now.Load(int3(at, 0)).b > 0.0f);
+                    const bool kept = tile_same_surface(guide, normal, e) && (!lamps || g_reservoirs_now.Load(int3(at, 0)).b > 0.0f);
                     if (kept && near.g >= 0.0f) {
                         total += dot(near.rba, kLuminance);
                         lit += 1.0f;
@@ -114,10 +145,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     float taps = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            const int2 at = clamp(pixel + int2(x, y), int2(0, 0), int2(width, height) - 1);
-            const float4 near = g_guide.Load(int3(at, 0));
-            if (rt_same_surface_now(guide, near)) {
-                const float4 shares = g_raw.Load(int3(at, 0));
+            const int e = tile_at(local, x, y);
+            if (tile_same_surface(guide, normal, e)) {
+                const float4 shares = s_raw[e];
                 if (shares.g < 0.0f) {
                     continue;  // left out by Low's checkerboard
                 }

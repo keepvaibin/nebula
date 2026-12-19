@@ -259,6 +259,10 @@ public:
     void suspend_temporal_interpolation(double ms_per_frame);
     [[nodiscard]] bool temporal_interpolation() const noexcept { return temporal_interp_; }
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return temporal_output_w_; }
+    [[nodiscard]] unsigned temporal_output_height() const noexcept { return temporal_output_h_; }
+    // Why DLSS Ray Reconstruction does not take the traced light though the settings ask for it (the log's
+    // "[rt] denoiser:" line names it); nullptr when they do not ask, or when it runs.
+    [[nodiscard]] const char* rt_denoiser_refusal() const;
     void set_scene_view(const std::array<float, 12>* view) noexcept {
         scene_view_known_ = view != nullptr;
         if (view != nullptr) {

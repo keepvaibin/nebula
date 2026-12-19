@@ -21,8 +21,8 @@
 // its normal and M in Rgba32ui, its radiance and W in Rgba16f.
 // Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs and I count, bit 1 the near field
 // runs (rt_near.hlsl: the gather from its reach on), bit 2 the host reads the dome's and the hits' counts
-// (rt_dome_read), bit 3 the walk before's blended guide (t18) is bound (rt_screen_lights), bit 4 the walk before's
-// lamps' light (t17, LampsSeen: D in light units) is there to read at hits the screen shows; g_pass.w the shading
+// (rt_dome_read), bit 4 the walk before's lamps' light (t17, LampsSeen: D in light units) is there to read at hits the
+// screen shows (rt_screen_lights); g_pass.w the shading
 // frame's first byte in t4; g_pass_value[0..2] this frame's eye space from the frame before's (3x4 rows).
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
@@ -37,7 +37,6 @@ Texture2D<float4> g_weights_before : register(t14);
 Texture2D<float4> g_half_guide_before : register(t15);
 Texture2D<float4> g_out_before : register(t16);  // the frame before's I out (full res): the screen's own
 Texture2D<float4> g_added_before : register(t17);    // the walk before's D in light units (LampsSeen): the screen's own
-Texture2D<float4> g_blended_before : register(t18);  // the walk before's blended guide (rt_screen_lights)
 RT_FORMAT(rgba32ui) RWTexture2D<uint4> g_reservoirs : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_weights : register(u1);
 RT_FORMAT(rgba32f) RWTexture2D<float4> g_half_guide : register(u2);  // r: the receiver's own distance, whole (gi_drawn_from)
@@ -233,7 +232,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // The lamps on a hit the screen shows, as the screen has them, else the grid's.
                 float3 d_seen;
                 const bool d_known = (g_pass.z & 16u) != 0u &&
-                                     rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, h, d_seen);
+                                     rt_screen_lights(g_guide, g_added_before, h, d_seen);
                 fresh.light = rt_hit_radiance_with(h, options, o, d_known, d_seen, seed);
             }
         }

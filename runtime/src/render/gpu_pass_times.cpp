@@ -73,6 +73,7 @@ constexpr BucketName kBucketOf[] = {
     {"volume", FrameBucket::Volume}, {"volume-paths", FrameBucket::Volume}, {"scatter", FrameBucket::Volume},
     {"primary-vis-clear", FrameBucket::Water}, {"surface-clear", FrameBucket::Water},
     {"sun-clear", FrameBucket::Water}, {"transmit", FrameBucket::Water}, {"transmit-paths", FrameBucket::Water},
+    {"transmit-under", FrameBucket::Water}, {"transmit-glass", FrameBucket::Water},
     {"clear", FrameBucket::Water}, {"apply", FrameBucket::Finish}, {"apply-lit", FrameBucket::Finish},
     {"apply-reference", FrameBucket::Finish}, {"reflect-out", FrameBucket::Finish},
     {"paths-out", FrameBucket::Finish}, {"accumulate-first", FrameBucket::Finish},
