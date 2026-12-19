@@ -134,7 +134,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         } else if (rr_waits && render.chosen.rt_denoiser == RtDenoiser::Auto && upscaler_run(render, state.can) == kEngineDlss) {
             value += " (BUILT-IN)";
             help += state.dlss_downloaded ? ". RAY RECONSTRUCTION STARTS AFTER A RESTART"
-                                          : ". RAY RECONSTRUCTION NEEDS ITS DLSS FILES: CHOOSE IT TO DOWNLOAD THEM";
+                                          : ". RAY RECONSTRUCTION NEEDS ITS DLSS FILES. CHOOSE IT TO DOWNLOAD THEM";
         } else if (const char* needs = denoiser_needs(render, state.can)) {
             value += std::string(" (") + needs + ")";
         }
