@@ -89,9 +89,11 @@ astrodomecomet	own	0
 # The Observatory core by luminance (a value below 0: candela a square metre) and its own live colour (CoreMat's
 # register as the game's Revival0-6 animation sets it), so its light follows its growth (root joint 0.508 to 3.0)
 # and its hue the Grand Stars restored. It is the core's one light: the landmark lamp takes its colour, size and
-# candela (rt_glue.cpp rt_scene_items), so no second source. 265 gives the full-grown core 30000 cd. Its nova and
-# glow sheets are its halo: no light of their own.
-astrocore/coremat	own	-265
+# candela (rt_glue.cpp rt_scene_items), so no second source. 360 (the owner 12-18: brighter, warm shadowed starlight
+# over the plaza and the inner terraces, the outer Observatory still night) gives the core 2600 cd with no Grand Star
+# (body 304 units) and 91000 with six (1797 units); 265 gave 1900 and 67000 (the run log's "star core" line, 12-18).
+# Its nova and glow sheets are its halo: no light of their own.
+astrocore/coremat	own	-360
 astrocore/novamat_v_x	own	0
 astrocore/glowmat	own	0
 # The Observatory dome's underside: its painted bands show themselves (rt_materials.tsv, RTQA-018), no light.

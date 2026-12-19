@@ -1476,7 +1476,7 @@ signature	only	substance	set	state	reason	seen on
 6a9b3672041e2107		painted-metal		verified		electricbazooka/WaterBazooka2_v
 6abdba2940de3a52		brick		verified		mysterygravityroomplanet/floor_v
 6ae3f7aa4a8c3a7f		wood		verified		darknessroomdoora/ki_mm_v +23
-6ae8ced5251b01ab		ice		verified		astrorotatestepa/Ice_v +1
+6ae8ced5251b01ab		glass-pane		verified	the Beacon's turning ring (the owner 12-18): a back-silvered pane, crisp and mirrored about the core (rt_census.rs BEACON_RINGS); named Ice, it was filed as frosted ice and read cloudy and see-through	astrorotatestepa/Ice_v +1
 6af6439f813f1d90		painted-metal		verified		bosscrab/LegGrid +16
 6af6d0a5a3a88f7e		brick		verified		minioceanringgalaxy/StoneWall_v +5
 6af9c641f52c8d13		eye		verified		mogucchishooter/Eye_Mat_v

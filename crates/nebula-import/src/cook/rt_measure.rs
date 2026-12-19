@@ -291,7 +291,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // row names stands; its colour stays its stages' (its program kept, keep_program).
     let paint = hit_record::paint_colour(m, &|n| means.get(usize::from(n)).copied().flatten(), vertex);
     let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    if (r.class == Class::Metal || r.metal >= 0.5)
+    if super::rt_census::under_painted_metal_law(r.class, r.metal)
         && (super::rt_census::painted_not_bare(paint) || super::rt_marks::material(&m.name).has(super::rt_marks::PAINT))
         && !super::rt_census::painted_metal_exempt(&model, &m.name, r.metal_kind)
     {

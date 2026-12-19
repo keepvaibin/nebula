@@ -498,7 +498,8 @@ fn every_ice_floor_is_one_clear_ice() {
     let block_sheens = in_family(&families, &ICE_BLOCK_SHEENS);
     assert_eq!(block_sheens.len(), ICE_BLOCK_SHEENS.len(), "each ice block's sheen a material of the game");
     faults.extend(hidden(review, &block_sheens, "ice block's sheen"));
-    assert!(count + faces + sheets >= 22 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
+    // 20: the Beacon's turning ring (astrorotatestepa/b Ice_v) left for a silvered pane (BEACON_RINGS, the owner 12-18).
+    assert!(count + faces + sheets >= 20 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");
@@ -747,6 +748,18 @@ const NAMED_METAL_WORDS: [&str; 9] = ["gold", "silver", "platinum", "iron", "met
 /// metal downgraded (NAMED_METAL_WORDS). Tier C (TIER_C_MEMBERS): a bright coat of kind art, self-lit, a light; the coins
 /// and stars gleaming gold (GOLD_COLLECTIBLES, TIER_C_PROGRAM: metal GOLD_METAL), the purple coin anodized (PURPLE_METAL).
 /// No Launch Star, Koopa shell, Luma or Polari a metal.
+/// The painted-metal law reads metals alone: a glass row's metal is its back silvering, never paint over metal.
+#[test]
+fn a_silvered_pane_is_no_painted_metal() {
+    use super::super::hit_record::Class;
+    assert!(under_painted_metal_law(Class::Metal, 0.0));
+    assert!(under_painted_metal_law(Class::Metal, 1.0));
+    assert!(under_painted_metal_law(Class::Gloss, 0.5));
+    assert!(!under_painted_metal_law(Class::Gloss, 0.4));
+    assert!(!under_painted_metal_law(Class::Glass, BEACON_RING_METAL));
+    assert!(!under_painted_metal_law(Class::Glass, MIRROR_FLOOR_METAL));
+}
+
 #[test]
 fn metals_are_bare_painted_or_collectible() {
     let (families, _) = census();
@@ -1024,6 +1037,18 @@ fn no_raster_crutch_and_no_clear_stone() {
         });
         if !ok {
             faults.push(format!("mirror floor {model} {material}: not a back-silvered pane ({:?})", row.map(|r| (r.class, r.metal, r.roughness))));
+        }
+    }
+    let rings = in_family(&families, &BEACON_RINGS);
+    assert_eq!(rings.len(), 2, "the Beacon's ring, both of its models");
+    for (model, material) in rings {
+        let row = review.merged(model, material);
+        let ok = row.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Glass) && r.metal == Some(BEACON_RING_METAL) && r.roughness == Some(0.02) && r.ior == Some(1.5)
+                && r.tint_keep == Some(BEACON_RING_TINT_KEEP) && r.body.is_none_or(|b| b == 0.0) && !r.traced_raster && r.traced_hidden != Some(true)
+        });
+        if !ok {
+            faults.push(format!("the Beacon's ring {model} {material}: not a silvered pane ({:?})", row.map(|r| (r.class, r.metal, r.roughness, r.tint_keep, r.body))));
         }
     }
     // No row gives a magenta colour (MAGENTA_HUE at a saturation over MAGENTA_SATURATION): the RTAAA-019 guard on
