@@ -426,7 +426,7 @@ static Shade shade(float chance, float after) {
                     const float room = 1.25f * std::max(spread, rt_toss_error(first, 25.0f) * 5.0f) + 0.02f;
                     moved = rt_toss_moved(before, first, 25.0f);
                     held = std::clamp(was[i], first - room, first + room);
-                    held += (first - held) * 0.5f * moved;
+                    held += (first - held) * std::max(0.5f * moved, rt_toss_told(spread, std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f)), 1.0f));
                 }
                 age[i] = std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f));
                 now[i] = held + (raw[i] - held) / age[i];
@@ -448,6 +448,52 @@ static Shade shade(float chance, float after) {
     out.noise /= still;
     return out;
 }
+// A hard shadow's edge that goes over the wall, `step` pixels a frame: what is left of the light three pixels and more behind it, the
+// mean there and the most. `told` off, the fault: a history held within the rays' error alone.
+static void shadow_passes() {
+    for (const bool told : {true, false}) {
+        double mean = 0.0, most = 0.0;
+        for (const float step : {0.4f, 1.3f, 3.0f}) {
+            constexpr int kAcross = 160, kHigh = 5, kFrames = 45;
+            std::vector<float> was(kAcross, 1.0f), now(kAcross), age(kAcross, 16.0f);
+            const auto lit = [](float edge, int i) { return std::clamp(static_cast<float>(i) + 1.0f - edge, 0.0f, 1.0f) > 0.5f ? 1.0f : 0.0f; };
+            double sum = 0.0;
+            int counted = 0;
+            for (int f = 0; f < kFrames; ++f) {
+                const float edge = 8.0f + step * static_cast<float>(f);
+                for (int i = 0; i < kAcross; ++i) {
+                    float first = 0.0f, before = 0.0f;
+                    for (int k = -2; k <= 2; ++k) {
+                        const int at = std::clamp(i + k, 0, kAcross - 1);
+                        first += lit(edge, at) / 5.0f;
+                        before += was[static_cast<size_t>(at)] / 5.0f;
+                    }
+                    const size_t n = static_cast<size_t>(i);
+                    const float spread = std::sqrt(std::max(first - first * first, 0.0f)), tosses = 5.0f * kHigh;
+                    const float room = 1.25f * std::max(spread, rt_toss_error(first, tosses) * std::sqrt(tosses)) + 0.02f;
+                    const float moved = rt_toss_moved(before, first, tosses);
+                    const float count = std::min(age[n] + 1.0f, rt_moved_frames(16.0f, moved, 1.0f));
+                    float held = std::clamp(was[n], first - room, first + room);
+                    held += (first - held) * std::max(0.5f * moved, told ? rt_toss_told(spread, count, 1.0f) : 0.0f);
+                    now[n] = held + (lit(edge, i) - held) / count;
+                    age[n] = count;
+                    if (f > 20 && static_cast<float>(i) > 10.0f && static_cast<float>(i) < edge - 3.5f) {
+                        sum += now[n];
+                        most = std::max(most, static_cast<double>(now[n]));
+                        ++counted;
+                    }
+                }
+                was = now;
+            }
+            mean = std::max(mean, sum / std::max(counted, 1));
+        }
+        const bool good = told ? mean <= 0.005 && most <= 0.03 : most > 0.06;
+        g_ok = g_ok && good;
+        std::printf("behind a shadow's edge as it passes%s: %.3f of the light left, %.3f at most: %s\n", told ? "" : " (the fault: the rays' error alone)", mean, most,
+                    good ? "ok" : "FAIL");
+    }
+}
+
 static void shadows() {
     double off = 0.0, noise = 0.0, left = 0.0;
     for (const float chance : {0.0f, 0.02f, 0.1f, 0.3f, 0.5f, 0.8f, 0.97f, 1.0f}) {
@@ -643,6 +689,7 @@ int main() {
         over_time();
         spikes();
         mirrors();
+    shadow_passes();
         shadows();
         thin_shadow();
         rim();

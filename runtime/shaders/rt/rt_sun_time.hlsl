@@ -200,7 +200,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                             rt_moved_frames(most_frames(), moved, rt_history_scale()));
     const float share = max(1.0f / count, 1.0f / most_frames());
     const float3 held = clamp(sum / weight, low, high);
-    const float3 now = lerp(lerp(held, mean, 0.5f * moved), raw.rgb, share);
+    const float told = taps >= 9.0f ? rt_toss_told(max(spread.r, max(spread.g, spread.b)), count, rt_history_scale()) : 0.0f;
+    const float3 now = lerp(lerp(held, mean, max(0.5f * moved, told)), raw.rgb, share);
     g_out[id.xy] = rt_finite(float4(now, count / most_frames()));
     const float before = distance_weight > 0.01f ? distance_was / distance_weight : 0.0f;
     // No caster met by any of the rays about it: gone, as fast as the shadow's own history goes, else slowly (the thin edge of

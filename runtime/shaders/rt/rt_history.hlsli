@@ -102,6 +102,14 @@ static const float kRtTossSure = 2.0f, kRtTossGone = 5.0f;
 float rt_toss_moved(float was, float now, float tosses) {
     return saturate((abs(was - now) / rt_toss_error(now, tosses) - kRtTossSure) / (kRtTossGone - kRtTossSure));
 }
+// How far a history of `frames` that has lately changed goes to the rays' own answer where all of them agree (`spread` none): whole up to
+// kRtToldFrames, not at all a frame later (longer, and a still shadow's thin edge lost the few rays that cross it). Only an old history can say that a ray in thirty finds another light; a young one
+// was what the edge left as it passed, and held within the rays' error it stayed in the new shadow as a grey floor, a ring for
+// each step the edge had taken.
+static const float kRtToldFrames = 4.0f;
+float rt_toss_told(float spread, float frames, float scale) {
+    return spread < 1e-3f ? 1.0f - saturate((frames / scale - kRtToldFrames) / (0.25f * kRtToldFrames)) : 0.0f;
+}
 // The frames a shadow's history may hold once it has moved so far: `most`, down to kRtMovedFrames (both at any rate:
 // `scale`, rt_history_scale).
 static const float kRtMovedFrames = 4.0f;
