@@ -33,6 +33,7 @@
 #include "streamline_common.h"
 #include "streamline_frame_generation.h"
 #include "streamline_plugins.h"
+#include "streamline_teardown.h"
 #endif
 
 namespace galaxy::render {
@@ -96,6 +97,7 @@ struct ReflexBackend {
 ReflexBackend g_reflex;
 galaxy::math::LatencyPacer g_latency;
 std::mutex g_latency_lock;
+streamline_common::PluginDoor g_door;  // the plugin functions the settings ask (dlss_min_render_width)
 
 [[nodiscard]] sl::ReflexMode reflex_mode_of(galaxy::math::LatencyMode mode) noexcept {
     switch (mode) {
@@ -345,6 +347,7 @@ bool attach_device(ID3D12Device* device, const LUID& adapter) noexcept {
     g_api.dlss_get_optimal_settings = reinterpret_cast<PFun_slDLSSGetOptimalSettings*>(optimal);
     g_api.dlss_set_options = reinterpret_cast<PFun_slDLSSSetOptions*>(options);
     g_api.dlss = true;
+    g_door.open();
     std::cerr << "[streamline] DLSS ready\n";
     if (g_api.dlssd_loaded) {
         void* rr_options = nullptr;
@@ -550,7 +553,17 @@ void shutdown() noexcept {
     if (!g_api.initialized) {
         return;
     }
-    const sl::Result result = g_api.shutdown();
+    // The game's thread marks its input read and the settings ask for a width meanwhile: both shut out first
+    // (streamline_teardown.h).
+    g_api.dlss = false;
+    g_api.dlssd = false;
+    const sl::Result result = streamline_common::take_down(
+        g_latency_lock, g_latency, g_door,
+        [] {
+            g_reflex = ReflexBackend{};
+            g_generation.shutdown();
+        },
+        [] { return g_api.shutdown(); });
     if (result != sl::Result::eOk) {
         std::cerr << "[streamline] slShutdown: " << result_name(result) << '\n';
     }
@@ -558,15 +571,9 @@ void shutdown() noexcept {
     g_factory_proxy.Reset();
     g_device_proxy.Reset();
     g_api.initialized = false;
-    g_api.dlss = false;
-    g_api.dlssd = false;
-    galaxy::input::install_input_sampled(nullptr);
-    {
-        const std::lock_guard<std::mutex> lock(g_latency_lock);
-        g_latency.unbind();
-    }
-    g_reflex = ReflexBackend{};
-    g_generation.shutdown();
+    g_api.dlss_get_optimal_settings = nullptr;
+    g_api.dlss_set_options = nullptr;
+    g_api.dlssd_set_options = nullptr;
 }
 
 }  // namespace streamline
@@ -837,16 +844,17 @@ std::unique_ptr<TemporalUpscaler> create_dlss_upscaler(unsigned render_width, un
 }
 
 unsigned dlss_min_render_width(unsigned quality, unsigned output_width, unsigned output_height) noexcept {
-    if (!streamline::dlss_supported() || g_api.dlss_get_optimal_settings == nullptr || output_width == 0u ||
-        output_height == 0u) {
-        return 0u;
-    }
-    sl::DLSSOptions options{};
-    options.mode = dlss_mode(quality);
-    options.outputWidth = output_width;
-    options.outputHeight = output_height;
-    sl::DLSSOptimalSettings settings{};
-    return g_api.dlss_get_optimal_settings(options, settings) == sl::Result::eOk ? settings.renderWidthMin : 0u;
+    return g_door.ask(0u, [&] {
+        if (!streamline::dlss_supported() || g_api.dlss_get_optimal_settings == nullptr || output_width == 0u || output_height == 0u) {
+            return 0u;
+        }
+        sl::DLSSOptions options{};
+        options.mode = dlss_mode(quality);
+        options.outputWidth = output_width;
+        options.outputHeight = output_height;
+        sl::DLSSOptimalSettings settings{};
+        return g_api.dlss_get_optimal_settings(options, settings) == sl::Result::eOk ? static_cast<unsigned>(settings.renderWidthMin) : 0u;
+    });
 }
 
 #else  // !GALAXY_WITH_STREAMLINE

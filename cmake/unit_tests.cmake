@@ -351,6 +351,11 @@ target_compile_definitions(galaxy_temporal_continuity_tests PRIVATE
 # Which Streamline plugins a start loads: DLSS Frame Generation and its swap chain proxy only when it is chosen
 # (render/streamline_plugins.h).
 galaxy_test(galaxy_streamline_plugins_tests SOURCES ${render_src}/streamline_plugins_tests.cpp)
+# Streamline's end while the game's thread and the settings still call its plugins (render/streamline_teardown.h).
+galaxy_test(galaxy_streamline_teardown_tests SOURCES ${render_src}/streamline_teardown_tests.cpp)
+target_compile_definitions(galaxy_streamline_teardown_tests PRIVATE
+    GALAXY_STREAMLINE_D3D12_CPP="${galaxy_root}/runtime/src/render/streamline_bridge.cpp"
+    GALAXY_STREAMLINE_VK_CPP="${galaxy_root}/runtime/src/render/vk/streamline_vk.cpp")
 # Direct3D 12's present choices: the swap queue follows ALLOW_TEARING (PW2) and the presents' proof keeps the game's
 # steps (PW1), as Vulkan's do (renderer_d3d12.h and .cpp, read as text).
 galaxy_test(galaxy_present_choice_tests SOURCES ${render_src}/core/present_choice_tests.cpp)
