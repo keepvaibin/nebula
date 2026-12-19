@@ -74,7 +74,7 @@ pictures_per_step and every cpu_<name>_ms of a frame thread other than game and 
   step_max_ms     the longest game step's work
   steps_over_18   game steps whose work took over 18 ms
   render_ms       the render thread's work per picture (a list's walk), median
-  gpu_ms          the GPU's time per frame, the median of the frames' times (a frame's command lists added when it has
+  gpu_ms          the GPU's time per picture, the median of the pictures' times (a picture's command lists added when it has
                   more than one): an average would take in every moment another program held the graphics card. A
                   renderer that records no GPU times in the timeline gives `not measured` (written -, never 0), compared
                   with nothing
@@ -154,6 +154,7 @@ THE PAIR (for a PC that is in use: the owner works on it, his own jobs use the p
       gives every judged figure makes hidden the form).
 """
 import argparse
+import bisect
 import ctypes
 import datetime
 import json
@@ -190,7 +191,7 @@ SCENE_LINE = re.compile(r"^\[ *([0-9.]+)\] game: scene: \[(initialize Scene: [^\
 # The harness's frame 0 line with its time: the one place the log's seconds and a game frame of the timeline are known together.
 FRAME_ZERO_TIME = re.compile(r"^\[ *([0-9.]+)\][^\n]*harness: frame 0 is game frame (\d+)", re.M)
 # frame_timeline.h's events.
-GPU_BEGIN, GPU_END, PRESENT_END, GAME_FRAME, WALK_BEGIN, WALK_END, WAIT_BEGIN, WAIT_END = 7, 8, 15, 26, 29, 30, 31, 32
+RENDER_SUBMITTED, GPU_BEGIN, GPU_END, PRESENT_END, GAME_FRAME, WALK_BEGIN, WALK_END, WAIT_BEGIN, WAIT_END = 6, 7, 8, 15, 26, 29, 30, 31, 32
 CONTENT_TIME = 33  # render: a picture of an interpolation sequence; a = its list's game frame (every platform)
 
 
@@ -267,15 +268,20 @@ def timeline_figures(path, first_frame, span_steps=None):
         elif e == WALK_END and walk is not None:
             walks.append((q - walk) * ms)
             walk = None
-    # A frame's GPU time: its spans (one a fence) added when a frame has more than one.
+    # A picture's GPU time: the spans of all its lists added. Each list has its own fence, and a picture's are those up to its
+    # submission's: Direct3D draws a picture in one list and shows it by a small one of its own, whose times among the
+    # pictures' halved the number (N-1080). With no submission in the timeline, a fence is a picture.
+    submitted = sorted({b for _q, e, _a, b in records if e == RENDER_SUBMITTED})
     gpu_open, gpu_frames = {}, {}
     for q, e, a, _b in records:
         if e == GPU_BEGIN:
             gpu_open.setdefault(a, []).append(q)
         elif e == GPU_END and gpu_open.get(a):
             began = gpu_open[a].pop(0)
-            if q > began:
-                gpu_frames[a] = gpu_frames.get(a, 0.0) + (q - began) * ms
+            at = bisect.bisect_left(submitted, a)
+            picture = a if not submitted else submitted[at] if at < len(submitted) else None
+            if q > began and picture is not None:
+                gpu_frames[picture] = gpu_frames.get(picture, 0.0) + (q - began) * ms
     gpu = list(gpu_frames.values())
     f = {}
     if gaps:

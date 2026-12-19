@@ -59,6 +59,27 @@ zero_gpu = no_gpu + [(110, m.GPU_BEGIN, 7, 0), (110, m.GPU_END, 7, 0)]
 timeline(work / "zerogpu.bin", zero_gpu)
 check("gpu_ms" not in m.timeline_figures(work / "zerogpu.bin", 10), "GPU events of no length: gpu_ms is left out, not 0")
 
+# Direct3D's way: each picture drawn in one list (4 ms) and shown by a small one of its own (0.1 ms) before the next. The
+# picture is both; a median over the lists said 0.1 or 4 by which was in its middle, and did not move when pictures got slow.
+def two_lists(draw, show, pictures=9, shown=True):
+    out = [(0, m.GAME_FRAME, 10, 0)]
+    for k in range(pictures):
+        t = 1000 + 200 * k
+        out += [(t, m.RENDER_SUBMITTED, 0, 2 * k + 2), (t, m.GPU_BEGIN, 2 * k + 2, 0), (t + draw, m.GPU_END, 2 * k + 2, 0)]
+        out += [(t + 100, m.GPU_BEGIN, 2 * k + 3, 0), (t + 100 + show, m.GPU_END, 2 * k + 3, 0)] if shown else []
+    return out
+
+
+def gpu_of(records):
+    timeline(work / "lists.bin", records, freq=10000)
+    return m.timeline_figures(work / "lists.bin", 10).get("gpu_ms", 0)
+
+
+check(abs(gpu_of(two_lists(40, 1)) - 4.1) < 1e-6, "a picture of two lists is both of them: %s" % gpu_of(two_lists(40, 1)))
+check(abs(gpu_of(two_lists(80, 1)) - 8.1) < 1e-6, "planted: a picture twice as slow to draw is seen: %s" % gpu_of(two_lists(80, 1)))
+check(abs(gpu_of(two_lists(40, 60)) - 10.0) < 1e-6, "planted: the list that shows it slow is seen: %s" % gpu_of(two_lists(40, 60)))
+check(abs(gpu_of(two_lists(40, 1, shown=False)) - 4.0) < 1e-6, "a picture of one list (Vulkan's) is that one")
+
 # A run folder: [pace] lines after frame 0 (the first left out), memory facts, the timeline.
 run = work / "runs" / "measure-route" / "d3d12"
 run.mkdir(parents=True)
