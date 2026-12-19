@@ -286,7 +286,7 @@ print("%s red %.0f green %.0f blue %.0f" % (sys.argv[1].rsplit("/", 1)[1][:-4], 
 EOF
             rm -f "$shot.bmp"
         done
-        bluest=$(awk '{ if ($7 - $3 > best) { best = $7 - $3; line = $0 } } END { print line }' "$out/beach-bowl-colour.txt")
+        bluest=$(awk '{ if (NR == 1 || $7 - $3 > best) { best = $7 - $3; line = $0 } } END { print line }' "$out/beach-bowl-colour.txt")
         say LOOK beach-bowl-water "bottom third, the bluest: $bluest"
     else
         say FAIL beach-bowl-pictures "no picture kept in Beach Bowl: $out/benchmark.log, $harness"
