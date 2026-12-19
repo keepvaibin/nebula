@@ -17,13 +17,13 @@ STEPS = [{"at": 60, "picture": "a"}, {"at": 70, "window": [640, 360]}, {"at": 90
 
 
 def play(work, name, card=CARD % "d3d12", preset="high", shown=200, late=2, sizes=((1280, 720), (640, 360)), colours=2, settings=(), software=False,
-         steps=STEPS, screen=(3840, 2160), system="windows", expect=()):
+         steps=STEPS, screen=(3840, 2160), system="windows", expect=(), continued=None):
     """The checks of the run that fail."""
     folder = work / name
     (folder / "run" / "pictures").mkdir(parents=True)
     run = folder / "run"
     (folder / "test.json").write_text(json.dumps({"harness": 1, "name": name, "about": "request", "bare": True, "settings": list(settings), "steps": steps,
-                                                  "expect": list(expect)}), encoding="utf-8")
+                                                  "expect": list(expect), **({"continue_from": continued} if continued else {})}), encoding="utf-8")
     lines = [card] + (["[rt] parts: preset %s" % preset] if preset else [])
     lines += ["[    1.700] host: frame 100, file reads 1, renderer frames %d" % shown,
               "[loss] draws-no-material=0 draws-no-pipeline=0 textures-blank=0 sound-reads-missing=0"]
@@ -72,6 +72,9 @@ CASES = [       # name, the start of the one check that fails (None: the run pas
     ("ultra-ran", None, {"preset": "ultra", "settings": ["GALAXY_RT_PRESET=ultra"]}),
     ("no-preset-id", None, {"preset": "high", "settings": ["GALAXY_RT_PRESET=9"]}),
     ("old-levels-own", None, {"preset": "custom", "settings": ["GALAXY_RAY_TRACING_CUSTOM=1"]}),
+    # A start that continues another test's player keeps that player's preset; one its own settings name is still held to.
+    ("continued-custom", None, {"preset": "custom", "continued": "before"}),
+    ("continued-other-asked", "the tracer's preset is ultra", {"preset": "custom", "continued": "before", "settings": ["GALAXY_RT_PRESET=ultra"]}),
     ("few-shown", "a picture was shown", {"shown": 99}),
     ("late", "every picture was taken", {"late": 61}),
     ("early", "every picture was taken", {"late": -1}),
