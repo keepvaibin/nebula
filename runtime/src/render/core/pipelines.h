@@ -35,6 +35,7 @@ public:
     // which the stop waits out: the driver call holds the device), and the cache's write with the pipelines' release.
     struct StopTimes {
         std::int64_t joins_ms = 0, cache_ms = 0;
+        std::int64_t jobs_ms = 0;  // until the last job under way ended; the joins' rest is the threads' own end
         std::uint32_t in_jobs = 0u;
     };
     [[nodiscard]] StopTimes last_stop() const noexcept { return last_stop_; }
@@ -319,6 +320,7 @@ private:
     bool quit_ = false;
     // From the start of a stop to its end: every worker is raised (shutdown), and none lowers itself again (worker).
     std::atomic<bool> stopping_{false};
+    std::atomic<std::int64_t> last_job_end_{0};  // steady_ticks() at the last job's end once a stop began
     std::atomic<std::uint32_t> in_jobs_{0u};  // workers between taking a job and its end
     StopTimes last_stop_{};
 };
