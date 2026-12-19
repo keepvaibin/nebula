@@ -20,7 +20,9 @@
 // about the pixel (a mean and spread of the 5 x 5 on its surface, wider on a rough face), and a spike brought down first:
 // its log1p luminance past kSpecOutlier spreads (at least kSpecLogFloor) over the larger of its neighbours' log mean and
 // its own history's, its colour scaled whole. A highlight that stays (a lamp's on a floor) is its history, kept; one that
-// starts is let in as the history follows. Folded into the reflections' raw signal instead, divided by the specular
+// starts is let in as the history follows. While the history is young (a cut, a surface just come into view) this frame's
+// part is the mean of the pixel's own surface about it, less of it the older the history and the smoother the face: no
+// pass over space comes after, and one frame's highlight as traced left a pinhole wherever its one ray met no lamp. Folded into the reflections' raw signal instead, divided by the specular
 // albedo (as small as 0.02), the filters there moved it as the mirror image moves, and where no ray was traced it was
 // drawn raw over five pixels (Revision 3, section 3 step 4).
 #include "rt_bindings.hlsli"
@@ -63,6 +65,9 @@ static const float kFireflyLeast = 4.0f;
 static const float kSpecOutlier = 3.0f, kSpecLogFloor = 0.5f;
 static const float kSpecSharpFrames = 6.0f, kSpecRoughFrames = 24.0f, kSpecRough = 0.5f;
 static const float kSpecHoldSharp = 1.0f, kSpecHoldRough = 3.0f;
+// The frames (at 60 a second) over which a new highlight goes from its surface's mean to its own, and the roughness from
+// which it takes that mean whole.
+static const float kSpecYoungFrames = 8.0f, kSpecYoungRough = 0.15f;
 // log(1 + x) and its inverse (HLSL has neither): luminance in light units, past 1e-3 where the difference from the exact
 // forms is far under a half float's step.
 float spec_log1p(float x) {
@@ -91,12 +96,17 @@ bool tile_same_surface(float4 guide, float3 normal, int e) {
            dot(near_normal, normal) >= kRtSameFacing;
 }
 
+// How much of its surface's mean a highlight takes with `frames` behind it: all with none, none from kSpecYoungFrames.
+float spec_young(float frames) {
+    return saturate(1.0f - frames / (kSpecYoungFrames * rt_history_scale()));
+}
+
 // The highlights over time at a pixel (the filter above): `now` as traced; `history` the point's in the frame before
 // (rgb, a its frames over most_frames(); 0 where none), `matched` the share of its footprint on the same surface; `changed`
 // the lamps' light changed there (rt_short); the neighbours' sums (their luminance, its square, how many) and
-// their log1p mean and spread.
+// their log1p mean and spread; `about` their mean colour (where spec_young).
 float4 spec_over_time(int2 pixel, float3 now, float4 history, float matched, bool changed, bool near, float near_first,
-                      float near_square, float taps, float log_mean, float log_spread) {
+                      float near_square, float taps, float log_mean, float log_spread, float3 about) {
     // A spike: past kSpecOutlier spreads of the larger of the neighbours' log mean and the history's, its colour scaled.
     const float own = dot(now, kLuminance);
     const float history_lum = dot(history.rgb, kLuminance);
@@ -109,6 +119,9 @@ float4 spec_over_time(int2 pixel, float3 now, float4 history, float matched, boo
     const float rough = rt_lobe_rough(pixel, g_material.Load(int3(pixel, 0)).r);
     const float by_rough = saturate(rough / kSpecRough);
     const float most = lerp(kSpecSharpFrames, kSpecRoughFrames, by_rough) * rt_history_scale();
+    if (near) {
+        now = lerp(now, about, spec_young(history.a * most_frames() * matched) * saturate(rough / kSpecYoungRough));
+    }
     if (history.a <= 0.0f) {
         return float4(now, 1.0f / most_frames());
     }
@@ -289,9 +302,12 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // The highlights about the pixel on its surface (the 5 x 5): their luminance's mean and spread, and in log1p their
     // mean and spread, for the spike test and the history's hold; gathered only where there is a highlight now or in the
     // history (both none: the spike test and the hold have nothing to act on, and most pixels of a stage hold no lamp's
-    // highlight).
+    // highlight), or the history is young (a new pixel whose one ray met no lamp takes its neighbours' light too).
+    const float4 spec_kept = known ? spec_history / weight : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const float spec_matched = known ? saturate(weight * 2.0f) : 0.0f;
+    const bool spec_new = spec && spec_young(spec_kept.a * most_frames() * spec_matched) > 0.0f;
     float spec_taps = 0.0f, spec_first = 0.0f, spec_square = 0.0f, spec_log_first = 0.0f, spec_log_square = 0.0f;
-    if (spec && (dot(spec_raw, kLuminance) > 0.0f || (known && dot(spec_history.rgb, kLuminance) > 0.0f))) {
+    if (spec && (spec_new || dot(spec_raw, kLuminance) > 0.0f || dot(spec_kept.rgb, kLuminance) > 0.0f)) {
         for (int sy = -2; sy <= 2; ++sy) {
             for (int sx = -2; sx <= 2; ++sx) {
                 const int e = tile_at(local, sx, sy);
@@ -310,9 +326,25 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float spec_log_mean = spec_near ? spec_log_first / spec_taps : 0.0f;
     const float spec_log_spread = spec_near ? sqrt(max(spec_log_square / spec_taps - spec_log_mean * spec_log_mean, 0.0f)) : 0.0f;
     if (spec) {
-        g_spec[id.xy] = rt_finite(spec_over_time(pixel, spec_raw, known ? spec_history / weight : float4(0.0f, 0.0f, 0.0f, 0.0f),
-                                                 known ? saturate(weight * 2.0f) : 0.0f, changed, spec_near, spec_first,
-                                                 spec_square, spec_taps, spec_log_mean, spec_log_spread));
+        // A young highlight's mean about the pixel, itself among them, each held to the neighbours' own spike bound.
+        float3 spec_about = float3(0.0f, 0.0f, 0.0f);
+        [branch] if (spec_new && spec_near && spec_first > 0.0f) {
+            const float bound = spec_expm1(spec_log_mean + kSpecOutlier * max(spec_log_spread, kSpecLogFloor));
+            for (int my = -2; my <= 2; ++my) {
+                for (int mx = -2; mx <= 2; ++mx) {
+                    const int e = tile_at(local, mx, my);
+                    const bool own_pixel = mx == 0 && my == 0;
+                    if (own_pixel || (tile_same_surface(guide, normal, e) && s_raw[e].g >= 0.0f)) {
+                        const int2 at = clamp(pixel + int2(mx, my), int2(0, 0), int2(width, height) - 1);
+                        const float3 there = own_pixel ? spec_raw : max(g_spec_raw.Load(int3(at, 0)).rgb, 0.0f);
+                        spec_about += there * min(1.0f, bound / max(dot(there, kLuminance), 1e-6f));
+                    }
+                }
+            }
+            spec_about /= spec_taps + 1.0f;
+        }
+        g_spec[id.xy] = rt_finite(spec_over_time(pixel, spec_raw, spec_kept, spec_matched, changed, spec_near, spec_first,
+                                                 spec_square, spec_taps, spec_log_mean, spec_log_spread, spec_about));
     }
     if (!known) {
         g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
