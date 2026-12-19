@@ -316,10 +316,31 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
-                                 (node.shader == RtShader::ReflectOut && res == RtRes::Reflect);
+                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecAverage));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
+    // The lamps' highlights (Revision 3, section 3 step 4): filtered over time on the surface by lights-time (t16 as
+    // traced, t17 its history, t18 the roughness; u2), added once by the specular picture (t17), never read by the
+    // reflections' rays (folded into R they were moved as the mirror image moves).
+    for (const RtNode& node : kRtNodes) {
+        const bool reads_spec = std::find(std::begin(node.reads), std::end(node.reads), RtRes::LightsSpec) != std::end(node.reads);
+        const bool writes_average = std::find(std::begin(node.writes), std::end(node.writes), RtRes::LightsSpecAverage) != std::end(node.writes);
+        if (node.shader == RtShader::Reflect) {
+            ok &= expect(!reads_spec, "the reflections' rays read no lamps' highlights");
+        }
+        if (node.shader == RtShader::LightsTime && !node.indirect) {
+            ok &= expect(node.reads[7] == RtRes::LightsSpec && node.reads[8] == RtRes::LightsSpecAverageBefore && node.reads[9] == RtRes::Material &&
+                             node.writes[2] == RtRes::LightsSpecAverage,
+                         "lights-time filters the highlights: t16, t17, t18 and u2");
+        }
+        if (node.shader == RtShader::ReflectOut) {
+            ok &= expect(node.reads[8] == RtRes::LightsSpecAverage, "the specular picture reads the highlights over time at t17");
+        }
+        ok &= expect(!writes_average || (node.shader == RtShader::LightsTime && !node.indirect), "only lights-time writes the highlights over time");
+    }
+    ok &= expect(rt_res_info(RtRes::LightsSpecAverage).history && rt_res_base(RtRes::LightsSpecAverageBefore) == RtRes::LightsSpecAverage,
+                 "the highlights over time are a pair");
     // The clear layer: planned with water or glass whatever the sky and bounce light's part (the shading frame and the
     // radiance cache run for it), its visibility first and its colour before the apply; never in the reference.
     for (const bool with_indirect : {false, true}) {

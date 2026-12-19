@@ -13,12 +13,12 @@
 // (shade_core.hlsli shade_lamp_share).
 // Writes R raw: rgb the radiance seen, demodulated (the specular albedo pbr_mirrors is the composite's,
 // rt_reflect_out.hlsl), a the ray's length (0: the pixel does not reflect), which the filter over time reprojects the
-// mirror image by (the in-lobe hit distance a reflection denoiser reprojects by). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
-// over the specular albedo, so the filter takes their noise out with the rest.
+// mirror image by (the in-lobe hit distance a reflection denoiser reprojects by). What the rays saw alone: the local
+// lights' highlights (rt_lights.hlsl LightsSpec) have their own filter on the surface (rt_lights_time.hlsl).
 // Pass constants: g_pass.y 3 Ultra (High, a second ray where the history wants it: second_ray_wanted), 2 High (every
 // reflecting class, the lights shadowed at hits), 1 below High (Medium and Low, by the part's level: their roughness,
 // traced_rough); g_pass.z bit 0 the sky and bounce light's I is there to read, bit 1 the walk before's local lights
-// (LampsSeen, t16: rt_screen_lights), bit 2 the local lights' highlights (t14), bit 4 the walk before's guide and frames
+// (LampsSeen, t16: rt_screen_lights), bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 4 the walk before's guide and frames
 // (t18, t19) are reflect-time's own history; g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
@@ -31,7 +31,6 @@ Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_motion : register(t11);
 Texture2D<float4> g_material : register(t12);
 Texture2D<float4> g_indirect : register(t13);  // this frame's I (rt_indirect_up.hlsl): the screen's own at hits
-Texture2D<float4> g_lights_spec : register(t14);  // the local lights' highlights (rt_lights.hlsl), with their albedo
 Texture2D<float4> g_base : register(t15);
 Texture2D<float4> g_added_before : register(t16);    // the walk before's D out: the screen's own lamps at hits
 Texture2D<float4> g_guide_before : register(t18);    // the walk before's guide (Ultra's second ray: below)
@@ -288,10 +287,10 @@ void main(uint3 id : SV_DispatchThreadID) {
             // The hit's own far is its last leg's, from the last pane it passed (C8): a ray through glass cut them short.
             seen_sum += lobe_weight * mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);
         }
-        float3 seen = seen_sum / float(rays);
-        if ((g_pass.z & 4u) != 0u) {
-            seen += g_lights_spec.Load(here).rgb / max(pbr_mirrors(shares), 0.02f);
-        }
+        // What the rays saw alone: the lamps' highlights on the surface are filtered over time on the surface itself
+        // (rt_lights_time.hlsl) and added by the specular picture (rt_reflect_out.hlsl), never folded in here (divided by
+        // the albedo and moved as the mirror image moves, a raw highlight reached the filters fifty times over).
+        const float3 seen = seen_sum / float(rays);
         // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
         // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
         g_raw[px] = rt_finite(float4(min(seen, 64.0f), clamp(far_, 1.0f, kNoOccluder)));

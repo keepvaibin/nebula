@@ -58,6 +58,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Lights Blur A", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Blur B", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lights Spec Average", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"lights-spec-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Half, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Half, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Half, true},
@@ -2309,7 +2311,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.value[0][2] = near_in_indirect ? 1.0f : 0.0f;
             } else if (node.shader == RtShader::Reflect) {
                 // g_pass.y 3 Ultra (a second ray where the history wants it), 2 High, 1 below it; z bit 0 I is there to
-                // read, 1 the walk before's lamps' light (LampsSeen), 2 the lamps' highlights, 4 the walk before's
+                // read, 1 the walk before's lamps' light (LampsSeen), 2 the lamps' highlights are drawn (a glowing body
+                // leaves its lamp's share to them), 4 the walk before's
                 // guide and reflection frames are this average's (t18, t19: reflect-time's own history); w the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
                 pc.pass[2] = (indirect_ran ? 1u : 0u) | (history && lamps_seen_before_ ? 2u : 0u) | (lights_spec ? 4u : 0u) |
@@ -2335,9 +2338,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     }
                 }
             } else if (node.shader == RtShader::ReflectOut) {
-                // g_pass.w bit 0 R is the path tracer's mean, 1 the lamps' highlights, 2 I, 3 R.
+                // g_pass.w bit 0 R is the path tracer's mean, 1 the lamps' highlights, 2 I, 3 R, 4 the sun's V, 5 the
+                // highlights over time (t17: lights-time's, where it filtered them).
                 pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u);
+                             (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u) |
+                             (written[static_cast<std::size_t>(RtRes::LightsSpecAverage)] != 0u ? 32u : 0u);
             }
             if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
                 // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).
@@ -2352,7 +2357,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::LightsTime) {
                 // g_pass.w bit 0: this frame's reservoirs are bound (t15, the lamps'): the boiling filter asks which
                 // neighbours kept a light; the bounce's filter has none and asks the neighbours on a surface.
-                pc.pass[3] = node.reads[6] == RtRes::Reservoirs ? 1u : 0u;
+                // Bit 1: the lamps' highlights are there to filter too (t16; their history t17, the roughness t18; u2).
+                pc.pass[3] = (node.reads[6] == RtRes::Reservoirs ? 1u : 0u) | (node.reads[7] == RtRes::LightsSpec && lights_spec ? 2u : 0u);
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};

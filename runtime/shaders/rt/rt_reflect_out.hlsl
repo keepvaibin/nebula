@@ -2,18 +2,18 @@
 // The opaque layer's specular picture (rt_apply.hlsl adds it to the light on the body): rgb what the surface's faces
 // mirror, its own and its clear coat's: their shares of even light (pbr_mirrors) x Spec + the sun's highlight; a what they
 // leave of white light (1 where the surface has no such face).
-//   Spec  where the reflections pass traced the lobes (R held: a > 0), R filtered, which already carries the local
-//         lights' highlights over the specular albedo (rt_reflect.hlsl); elsewhere (a lobe past the preset's
-//         roughness, Medium's pixels with no R yet) I, the sky and bounce light, the mean radiance over the surface's
-//         half of the world (the limit of a rough lobe), with the local lights' highlights over it and its four
-//         neighbours on the same object.
+//   Spec  where the reflections pass traced the lobes (R held: a > 0), R filtered; elsewhere (a lobe past the
+//         preset's roughness, Medium's pixels with no R yet) I, the sky and bounce light, the mean radiance over the
+//         surface's half of the world (the limit of a rough lobe); either way plus the local lights' highlights H, with
+//         their albedo already (rt_lights.hlsl), once: filtered over time on the surface itself (rt_lights_time.hlsl,
+//         t17), as traced where that filter did not run (the path tracer's frames).
 //   The sun's highlight: the closure's own lobes widened by the disc (pbr_lit_by), times the sun's light on a
 //         face square to it and its visibility V. It is the sun's mirror image: no ray adds the disc.
 // The surface is the pixel's whole one (rt_mirror.hlsli mirror_surface). One that shows itself (emissive, painted) has no
 // face: 0. Glass and water on the second layer are rt_transmit.hlsl's and rt_clear.hlsl's.
-// Pass constants: g_pass.w bit 0: R is the reference's mean, and the local lights' highlights join it here; bit 1 the
-// local lights' highlights are bound (t14), bit 2 I (t16), bit 3 R (t9), bit 4 the sun's V (t15): each where a pass
-// wrote it this frame (the sun's part off: V estimated from I, rt_untraced_v).
+// Pass constants: g_pass.w bit 0: R is the reference's mean; bit 1 the local lights' highlights are bound (t14), bit 2 I
+// (t16), bit 3 R (t9), bit 4 the sun's V (t15), bit 5 the highlights over time (t17): each where a pass wrote it this
+// frame (the sun's part off: V estimated from I, rt_untraced_v).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 
@@ -25,6 +25,7 @@ Texture2D<float4> g_base : register(t13);
 Texture2D<float4> g_lights_spec : register(t14);  // the local lights' highlights (rt_lights.hlsl), with their albedo
 Texture2D<float4> g_sun_v : register(t15);        // V as the sun's filter leaves it (SunOut)
 Texture2D<float4> g_indirect : register(t16);     // I (rt_indirect_up.hlsl), where g_more.z bit 8 says
+Texture2D<float4> g_highlights : register(t17);   // the local lights' highlights over time (rt_lights_time.hlsl)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_mirror : register(u0);
 ByteAddressBuffer g_items : register(t1);    // the item table (rt_common.hlsli's)
 Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1
@@ -38,27 +39,11 @@ float3 unoct(float2 o) {
     return normalize(n);
 }
 
-// The local lights' highlight at the pixel, over it and its four neighbours on the same object (one light a pixel is
-// noisy; where R is traced its filter takes that noise).
-float3 highlight_near(int2 pixel, float4 guide, uint width, uint height) {
-    if ((g_pass.w & 2u) == 0u) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    float3 sum = g_lights_spec.Load(int3(pixel, 0)).rgb;
-    float taps = 1.0f;
-    const int2 steps[4] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
-    for (uint k = 0u; k < 4u; ++k) {
-        const int2 at = pixel + steps[k];
-        if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
-            continue;
-        }
-        const float4 near = g_guide.Load(int3(at, 0));
-        if (near.a != 0.0f && near.g == guide.g && near.b == guide.b) {
-            sum += g_lights_spec.Load(int3(at, 0)).rgb;
-            taps += 1.0f;
-        }
-    }
-    return sum / taps;
+// H, the local lights' highlights at the pixel: over time where lights-time filtered them, else as traced.
+float3 highlights(int3 here) {
+    return (g_pass.w & 32u) != 0u ? g_highlights.Load(here).rgb
+           : (g_pass.w & 2u) != 0u ? g_lights_spec.Load(here).rgb
+                                   : float3(0.0f, 0.0f, 0.0f);
 }
 
 [numthreads(8, 8, 1)]
@@ -95,15 +80,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const PbrLook wide = pbr_look_lit(lit, shares);
     const float3 sun = (pbr_light_mirror(lit, wide, to_eye, to_sun) + pbr_light_coat(lit, wide, to_eye, to_sun)) * kPbrPi * g_sun_light.rgb * v;
     const float4 r = (g_pass.w & 8u) != 0u ? g_reflect.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-    float3 spec;
-    if (r.a > 0.0f) {
-        spec = mirrors * r.rgb;
-        if ((g_pass.w & 3u) == 3u) {
-            spec += g_lights_spec.Load(here).rgb;
-        }
-    } else {
-        // A lobe not traced takes the sky and bounce light as the surface's body takes it (rt_apply.hlsl).
-        spec = mirrors * i + highlight_near(pixel, guide, width, height);
-    }
+    // A lobe not traced takes the sky and bounce light as the surface's body takes it (rt_apply.hlsl).
+    const float3 spec = mirrors * (r.a > 0.0f ? r.rgb : i) + highlights(here);
     g_mirror[id.xy] = rt_finite(float4(spec + sun, saturate(1.0f - pbr_luminance(mirrors))));
 }

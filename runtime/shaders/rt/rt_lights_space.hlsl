@@ -17,6 +17,8 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 Texture2D<float4> g_in : register(t9);
 Texture2D<float> g_deviation : register(t10);  // the luminance's deviation, smoothed (rt_lights_variance.hlsl)
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
+// The noise at a step's reach, against the light, at or under which a pixel is settled and keeps its own value.
+static const float kSettled = 0.02f;
 
 // The step (b1, rt_frame.hlsli): g_pass.y pixels between taps; g_pass.z 1 the last step.
 
@@ -54,10 +56,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float unsure = max(g_deviation.Load(int3(pixel, 0)), 0.0f) / float(g_pass.y);
     const float like = 1.0f / (4.0f * unsure + 0.004f);
     const float bright = dot(centre.rba, kLuminance);
-    if (bright <= 0.0f && unsure <= 0.0f) {
-        // No light here and no noise about it (a lamp's light steadily none: past its reach, or shadowed): the taps
-        // would weigh a lit neighbour by exp(-250 x its luminance), light leaked into the dark. None is added, and a
-        // daytime stage's lampless pixels (most of them) skip the 24 taps.
+    if (unsure <= kSettled * bright) {
+        // Settled: the noise left at this step's reach is at most a fiftieth of the light (the average over time holds
+        // it). The taps would only soften real detail (a light's edge, a texture's shading) and cost 24 reads; the pixel
+        // keeps its own value. The deviation halves with each step, so each wider step leaves more pixels alone. This
+        // holds the case of no light and no noise about it too (a lamp's light steadily none: past its reach, or
+        // shadowed), where the taps would weigh a lit neighbour by exp(-250 x its luminance), light leaked into the dark.
         g_out[id.xy] = rt_finite(g_pass.z != 0u ? float4(centre.r, centre.b, centre.a, 1.0f) : float4(centre.r, frames, centre.b, centre.a));
         return;
     }

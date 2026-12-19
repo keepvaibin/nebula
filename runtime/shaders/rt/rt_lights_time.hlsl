@@ -13,8 +13,19 @@
 // is a firefly, brought down to that; and a flash stays a flash: where the light changed, the history counts as young. The same pass filters the sky and bounce light at half size (indirect-time), which
 // binds no reservoirs (g_pass.w bit 0 clear): its boiling filter asks its neighbours on the same object instead, so a
 // reused ReSTIR GI sample's spike is brought down too before the steps over space spread it.
+// The lamps' highlights (g_pass.w bit 1, the lamps' filter alone: LightsSpec, one light's highlight a pixel with its
+// albedo, rt_lights.hlsl) are filtered here too, on the surface: the same point found again and the same surface test,
+// their own history (u2), held by the roughness (kSpecSharpFrames on a mirror to kSpecRoughFrames on a rough face: a
+// highlight moves over a smooth face as the eye does, a rough one's barely), the history held within the highlights
+// about the pixel (a mean and spread of the 5 x 5 on its surface, wider on a rough face), and a spike brought down first:
+// its log1p luminance past kSpecOutlier spreads (at least kSpecLogFloor) over the larger of its neighbours' log mean and
+// its own history's, its colour scaled whole. A highlight that stays (a lamp's on a floor) is its history, kept; one that
+// starts is let in as the history follows. Folded into the reflections' raw signal instead, divided by the specular
+// albedo (as small as 0.02), the filters there moved it as the mirror image moves, and where no ray was traced it was
+// drawn raw over five pixels (Revision 3, section 3 step 4).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_lobe.hlsli"
 #include "rt_same_surface.hlsli"
 #include "rt_history.hlsli"
 
@@ -29,6 +40,10 @@ Texture2D<float4> g_moments_before : register(t14);            // the frame befo
 // spread below 0 where the average moved by more than a quarter (rt_reactive.hlsl).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_moments : register(u1);
 Texture2D<float4> g_reservoirs_now : register(t15);           // this frame's reservoirs: b the kept light's weight
+Texture2D<float4> g_spec_raw : register(t16);                 // the lamps' highlights as traced (g_pass.w bit 1)
+Texture2D<float4> g_spec_before : register(t17);              // the frame before's over time: rgb, a the frames held
+Texture2D<float4> g_material : register(t18);                 // r the surface's roughness (rt_lobe_rough: its coat's if sharper)
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_spec : register(u2);  // the highlights over time: rgb, a the frames over most_frames()
 static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 
 // The most frames a history holds: 32 at 60 frames a second, as many seconds at any rate.
@@ -42,6 +57,20 @@ bool same_surface(float4 guide, float4 before, float away) {
 
 // The least lit neighbours of the pixel's own surface its firefly bound takes (rt_lights_time main).
 static const float kFireflyLeast = 4.0f;
+// The highlights' filter (above): the spike test's spreads and least spread (log1p luminance), the frames held at 60 a
+// second on a mirror and on a face of roughness kSpecRough or more, and the history's hold about the highlights near it
+// (that many deviations of their luminance, a mirror's to a rough face's).
+static const float kSpecOutlier = 3.0f, kSpecLogFloor = 0.5f;
+static const float kSpecSharpFrames = 6.0f, kSpecRoughFrames = 24.0f, kSpecRough = 0.5f;
+static const float kSpecHoldSharp = 1.0f, kSpecHoldRough = 3.0f;
+// log(1 + x) and its inverse (HLSL has neither): luminance in light units, past 1e-3 where the difference from the exact
+// forms is far under a half float's step.
+float spec_log1p(float x) {
+    return log(1.0f + x);
+}
+float spec_expm1(float x) {
+    return exp(x) - 1.0f;
+}
 // The five by five about each pixel (the boiling filter's rings, the short average's taps), read from the group's tile:
 // its 8 x 8 pixels and two around (12 x 12, each at the picture's edge clamped as the taps are), each neighbour's object,
 // normal and raw read and its normal unpacked once for the group, not by each of the 25 pixels whose taps it is. The same
@@ -50,6 +79,7 @@ static const int kTile = 12;
 groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
 groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
 groupshared float4 s_raw[kTile * kTile];     // g_raw there
+groupshared float2 s_spec[kTile * kTile];    // g_spec_raw there: its luminance and that in log1p, once for the group
 
 // The tap (x, y) about this thread's pixel, in the tile; and rt_same_surface_now by the tile.
 int tile_at(uint3 local, int x, int y) {
@@ -59,6 +89,47 @@ bool tile_same_surface(float4 guide, float3 normal, int e) {
     const float3 near_normal = s_normal[e];
     return dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
            dot(near_normal, normal) >= kRtSameFacing;
+}
+
+// The highlights over time at a pixel (the filter above): `now` as traced; `history` the point's in the frame before
+// (rgb, a its frames over most_frames(); 0 where none), `matched` the share of its footprint on the same surface; `changed`
+// the lamps' light changed there (rt_short); the neighbours' sums (their luminance, its square, how many) and
+// their log1p mean and spread.
+float4 spec_over_time(int2 pixel, float3 now, float4 history, float matched, bool changed, bool near, float near_first,
+                      float near_square, float taps, float log_mean, float log_spread) {
+    // A spike: past kSpecOutlier spreads of the larger of the neighbours' log mean and the history's, its colour scaled.
+    const float own = dot(now, kLuminance);
+    const float history_lum = dot(history.rgb, kLuminance);
+    if (own > 0.0f && (near || history.a > 0.0f)) {
+        const float bound = max(near ? log_mean : 0.0f, spec_log1p(history_lum)) + kSpecOutlier * max(log_spread, kSpecLogFloor);
+        if (spec_log1p(own) > bound) {
+            now *= spec_expm1(bound) / own;
+        }
+    }
+    const float rough = rt_lobe_rough(pixel, g_material.Load(int3(pixel, 0)).r);
+    const float by_rough = saturate(rough / kSpecRough);
+    const float most = lerp(kSpecSharpFrames, kSpecRoughFrames, by_rough) * rt_history_scale();
+    if (history.a <= 0.0f) {
+        return float4(now, 1.0f / most_frames());
+    }
+    // The history held within the highlights near it: its luminance within the hold's deviations of their mean, the
+    // colour scaled whole (where the history is dark, the pixel's own colour now at that luminance; none: none).
+    float3 held = history.rgb;
+    if (near) {
+        const float mean = near_first / taps;
+        const float deviation = sqrt(max(near_square / taps - mean * mean, 0.0f));
+        const float hold = lerp(kSpecHoldSharp, kSpecHoldRough, by_rough) * deviation;
+        const float target = clamp(history_lum, max(mean - hold, 0.0f), mean + hold);
+        if (target != history_lum) {
+            const float now_lum = dot(now, kLuminance);
+            held = history_lum > 1e-6f ? history.rgb * (target / history_lum) : now_lum > 1e-6f ? now * (target / now_lum) : float3(0.0f, 0.0f, 0.0f);
+        }
+    }
+    float count = min(history.a * most_frames() * matched + 1.0f, most);
+    if (changed) {
+        count = min(count, kRtShortFrames * rt_history_scale());
+    }
+    return float4(lerp(held, now, 1.0f / count), count / most_frames());
 }
 
 [numthreads(8, 8, 1)]
@@ -73,6 +144,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             s_slot[e] = near.gb;
             s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
             s_raw[e] = g_raw.Load(int3(at, 0));
+            if ((g_pass.w & 2u) != 0u) {
+                const float lum = dot(max(g_spec_raw.Load(int3(at, 0)).rgb, 0.0f), kLuminance);
+                s_spec[e] = float2(lum, spec_log1p(lum));
+            }
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -82,20 +157,27 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const int2 pixel = int2(id.xy);
     const float4 guide = g_guide.Load(int3(pixel, 0));
     float3 raw = g_raw.Load(int3(pixel, 0)).rba;
+    const bool spec = (g_pass.w & 2u) != 0u;  // the lamps' highlights filtered too (u2)
     if (guide.a == 0.0f) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_moments[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        if (spec) {
+            g_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        }
         return;
     }
     // Low's checkerboard (rt_lights.hlsl, R-2): a pixel the lights pass left out (g -1) takes its left or right
     // neighbour's share, whichever surface lies nearer its depth (both were traced; one with no surface is not one).
     const bool left_out = g_raw.Load(int3(pixel, 0)).g < 0.0f;
+    float3 spec_raw = spec ? max(g_spec_raw.Load(int3(pixel, 0)).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     if (left_out) {
         const int2 left = int2(max(pixel.x - 1, 0), pixel.y), right = int2(min(pixel.x + 1, int(width) - 1), pixel.y);
         const float4 guide_left = g_guide.Load(int3(left, 0)), guide_right = g_guide.Load(int3(right, 0));
         const float to_left = left.x == pixel.x || guide_left.a == 0.0f ? 1e30f : abs(guide_left.r - guide.r);
         const float to_right = right.x == pixel.x || guide_right.a == 0.0f ? 1e30f : abs(guide_right.r - guide.r);
         raw = to_left < 1e30f || to_right < 1e30f ? g_raw.Load(int3(to_left <= to_right ? left : right, 0)).rba : float3(0.0f, 0.0f, 0.0f);
+        spec_raw = spec && (to_left < 1e30f || to_right < 1e30f) ? max(g_spec_raw.Load(int3(to_left <= to_right ? left : right, 0)).rgb, 0.0f)
+                                                                 : float3(0.0f, 0.0f, 0.0f);
     }
     const float own = dot(raw, kLuminance);
     const float3 normal = rt_unpack_normal(guide.a);
@@ -138,6 +220,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         // filter done), one frame, no history.
         g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
         g_moments[id.xy] = rt_finite(float4(bright, bright * bright, bright, 0.0f));
+        if (spec) {
+            g_spec[id.xy] = rt_finite(float4(spec_raw, 1.0f / most_frames()));  // the highlights as traced too
+        }
         return;
     }
     // What this frame's rays saw around the pixel on the same object.
@@ -161,6 +246,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     float3 sum = float3(0.0f, 0.0f, 0.0f);
+    float4 spec_history = float4(0.0f, 0.0f, 0.0f, 0.0f);  // the highlights' history at the point (rgb, a frames), weighted
     float frames = 0.0f, weight = 0.0f;
     float4 moments = float4(0.0f, 0.0f, 0.0f, 0.0f);
     if (rt_history()) {
@@ -187,6 +273,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 weight += w;
                 const float4 kept = g_moments_before.Load(int3(from, 0));
                 moments += float4(kept.rgb, abs(kept.a)) * w;
+                if (spec) {
+                    spec_history += g_spec_before.Load(int3(from, 0)) * w;
+                }
             }
         }
     }
@@ -197,6 +286,34 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     bool changed;
     const float before = known ? frames / weight * most_frames() : 0.0f;  // the frames behind the history
     const RtShort about = rt_short(lum_first, lum_square, taps, was, min(before, kRtShortFrames * rt_history_scale()), changed);
+    // The highlights about the pixel on its surface (the 5 x 5): their luminance's mean and spread, and in log1p their
+    // mean and spread, for the spike test and the history's hold; gathered only where there is a highlight now or in the
+    // history (both none: the spike test and the hold have nothing to act on, and most pixels of a stage hold no lamp's
+    // highlight).
+    float spec_taps = 0.0f, spec_first = 0.0f, spec_square = 0.0f, spec_log_first = 0.0f, spec_log_square = 0.0f;
+    if (spec && (dot(spec_raw, kLuminance) > 0.0f || (known && dot(spec_history.rgb, kLuminance) > 0.0f))) {
+        for (int sy = -2; sy <= 2; ++sy) {
+            for (int sx = -2; sx <= 2; ++sx) {
+                const int e = tile_at(local, sx, sy);
+                if ((sx != 0 || sy != 0) && tile_same_surface(guide, normal, e) && s_raw[e].g >= 0.0f) {
+                    const float lum = s_spec[e].x, log_lum = s_spec[e].y;
+                    spec_first += lum;
+                    spec_square += lum * lum;
+                    spec_log_first += log_lum;
+                    spec_log_square += log_lum * log_lum;
+                    spec_taps += 1.0f;
+                }
+            }
+        }
+    }
+    const bool spec_near = spec_taps >= 3.0f;  // enough neighbours to judge the pixel by
+    const float spec_log_mean = spec_near ? spec_log_first / spec_taps : 0.0f;
+    const float spec_log_spread = spec_near ? sqrt(max(spec_log_square / spec_taps - spec_log_mean * spec_log_mean, 0.0f)) : 0.0f;
+    if (spec) {
+        g_spec[id.xy] = rt_finite(spec_over_time(pixel, spec_raw, known ? spec_history / weight : float4(0.0f, 0.0f, 0.0f, 0.0f),
+                                                 known ? saturate(weight * 2.0f) : 0.0f, changed, spec_near, spec_first,
+                                                 spec_square, spec_taps, spec_log_mean, spec_log_spread));
+    }
     if (!known) {
         g_out[id.xy] = rt_finite(float4(raw.x, 1.0f / most_frames(), raw.y, raw.z));
         g_moments[id.xy] = rt_finite(float4(bright, bright * bright, about.mean, about.spread));
