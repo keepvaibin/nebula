@@ -9,6 +9,7 @@ struct MaterialConstants {
     float4 deep;       // rgb, and the surface's alpha
     float4 shallow;    // rgb
     float4 tint;       // rgb
+    float4 scroll;     // the texture's two scrolls (xy, zw), running sums the renderer blends between two steps
 };
 
 #define NATIVE_COORDS 2
@@ -16,7 +17,7 @@ struct MaterialConstants {
 
 void material_vertex(NativeVertex v, inout NativeVaryings o) {
     o.color = float4(1.0, 1.0, 1.0, 1.0);
-    o.uv[0] = float4(v.uv[0], v.uv[1]);
+    o.uv[0] = float4(v.uv[0] + material.scroll.xy, v.uv[1] + material.scroll.zw);
 }
 
 float4 material_color(NativeVaryings i) {

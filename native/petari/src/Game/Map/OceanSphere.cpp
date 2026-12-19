@@ -11,6 +11,7 @@
 #include "Game/Util/DemoUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
+#include "Game/Util/MotionSignal.hpp"
 #include "Game/Util/ObjUtil.hpp"
 #include "Game/Util/SceneUtil.hpp"
 #include <nebula_geometry.hpp>
@@ -37,6 +38,20 @@ namespace NrvOceanSphere {
 };  // namespace NrvOceanSphere
 
 namespace {
+    // A visual scroll is a running sum the renderer blends between two steps, brought back by a whole number of repeats so that
+    // it stays exact to far under a texel (OceanBowl.cpp, the same two).
+    const f32 cScrollBound = 1024.0f;
+    void advanceVisualSum(f32& rValue, f32 step, f32 bound, bool& rRebased) {
+        rValue += step;
+        if (rValue >= bound) {
+            rValue -= bound;
+            rRebased = true;
+        } else if (rValue <= -bound) {
+            rValue += bound;
+            rRebased = true;
+        }
+    }
+
     Vec sAxisX = {1.0f, 0.0f, 0.0f};
     Vec sAxisY = {0.0f, 1.0f, 0.0f};
     Vec sAxisZ = {0.0f, 0.0f, 1.0f};
@@ -420,10 +435,16 @@ void OceanSphere::control() {
     const f32 add = 0.0008f;
     const f32 sub = -0.0008f;
 
-    mTexOffs0X = MR::repeat(add + mTexOffs0X, 0.0f, 1.0f);
-    mTexOffs0Y = MR::repeat(add + mTexOffs0Y, 0.0f, 1.0f);
-    mTexOffs1X = MR::repeat(add + mTexOffs1X, 0.0f, 1.0f);
-    mTexOffs1Y = MR::repeat(sub + mTexOffs1Y, 0.0f, 1.0f);
+    // The scrolls reach the shader as material constants (constants[16..19]), which the renderer blends linearly between
+    // steps: running sums as the other seas' are, and a new motion life on the step one is brought back by its bound.
+    bool rebased = false;
+    advanceVisualSum(mTexOffs0X, add, cScrollBound, rebased);
+    advanceVisualSum(mTexOffs0Y, add, cScrollBound, rebased);
+    advanceVisualSum(mTexOffs1X, add, cScrollBound, rebased);
+    advanceVisualSum(mTexOffs1Y, sub, cScrollBound, rebased);
+    if (rebased) {
+        MotionSignal::newLife(this);
+    }
 }
 
 void OceanSphere::updatePoints() {
@@ -633,7 +654,7 @@ namespace {
     // runtime/src/render/materials/ocean_sphere.hlsl with its four colours: blended by alpha, depth tested and not
     // written, `cull` (NEBULA_CULL_*), no fog.
     SiteMaterial faceMaterial(GameTexture* pTexture, const NebulaColor8& rHighlight, const NebulaColor8& rDeep, const NebulaColor8& rShallow,
-                          const NebulaColor8& rTint, u8 cull) {
+                          const NebulaColor8& rTint, u8 cull, const Vec2f& rScroll0, const Vec2f& rScroll1) {
         SiteMaterial material;
         material.init(NEBULA_SHADER_OCEAN_SPHERE, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_LEQUAL, false,
                            cull);
@@ -641,6 +662,10 @@ namespace {
         material.setColor(4, rDeep.r, rDeep.g, rDeep.b, rDeep.a);
         material.setColor(8, rShallow.r, rShallow.g, rShallow.b, rShallow.a);
         material.setColor(12, rTint.r, rTint.g, rTint.b, rTint.a);
+        material.constants[16] = rScroll0.x;
+        material.constants[17] = rScroll0.y;
+        material.constants[18] = rScroll1.x;
+        material.constants[19] = rScroll1.y;
         material.setTexture(0, pTexture);
         return material;
     }
@@ -669,7 +694,7 @@ void OceanSphere::draw() const {
     if (mIsStartPosCamera) {
         if (mIsCameraInside) {
             site.setMaterial(faceMaterial(mWaterTex, sOceanSphereStageColor0Face, mStageColor1Front, sOceanSphereStageColor2Face,
-                                          sOceanSphereKColor0Face, NEBULA_CULL_FRONT));
+                                          sOceanSphereKColor0Face, NEBULA_CULL_FRONT, Vec2f(mTexOffs0X, mTexOffs0Y), Vec2f(mTexOffs1X, mTexOffs1Y)));
         }
 
         if (mUseMesh) {
@@ -682,7 +707,7 @@ void OceanSphere::draw() const {
     }
 
     site.setMaterial(faceMaterial(mWaterTex, sOceanSphereStageColor0Face, mStageColor1Front, sOceanSphereStageColor2Face, sOceanSphereKColor0Face,
-                                  NEBULA_CULL_FRONT));
+                                  NEBULA_CULL_FRONT, Vec2f(mTexOffs0X, mTexOffs0Y), Vec2f(mTexOffs1X, mTexOffs1Y)));
     drawFace(site, faceWritten);
 
     if (mIsCameraInside) {
@@ -690,7 +715,7 @@ void OceanSphere::draw() const {
     }
 
     site.setMaterial(faceMaterial(mWaterTex, sOceanSphereStageColor0Back, mStageColor1Back, sOceanSphereStageColor2Back, sOceanSphereKColor0Back,
-                                  NEBULA_CULL_BACK));
+                                  NEBULA_CULL_BACK, Vec2f(mTexOffs0X, mTexOffs0Y), Vec2f(mTexOffs1X, mTexOffs1Y)));
     drawFace(site, faceWritten);
 }
 
@@ -714,7 +739,7 @@ void OceanSphere::drawBack(TypedDraw& rDraw) const {
 
 SiteMaterial OceanSphere::loadMaterialFace() const {
     return faceMaterial(mWaterTex, sOceanSphereStageColor0Face, mStageColor1Front, sOceanSphereStageColor2Face, sOceanSphereKColor0Face,
-                     NEBULA_CULL_BACK);
+                     NEBULA_CULL_BACK, Vec2f(mTexOffs0X, mTexOffs0Y), Vec2f(mTexOffs1X, mTexOffs1Y));
 }
 
 SiteMaterial OceanSphere::loadMaterialBack() const {
@@ -743,5 +768,5 @@ void OceanSphere::writeVertex(const OceanSpherePoint* pPoint, VertexPN*& rVtx) c
 
 void OceanSphere::writeVertex(const OceanSpherePoint* pPoint, VertexPNT2*& rVtx) const {
     *rVtx++ = {pPoint->mPos.x, pPoint->mPos.y, pPoint->mPos.z, pPoint->mNormal.x, pPoint->mNormal.y, pPoint->mNormal.z,
-               mTexOffs0X + pPoint->mTexCoord.x, mTexOffs0Y + pPoint->mTexCoord.y, mTexOffs1X + pPoint->mTexCoord.x, mTexOffs1Y + pPoint->mTexCoord.y};
+               pPoint->mTexCoord.x, pPoint->mTexCoord.y, pPoint->mTexCoord.x, pPoint->mTexCoord.y};
 }

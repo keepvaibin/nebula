@@ -16,7 +16,7 @@ static const unsigned char nebula_shader_rows[] = {
     1, /* TEX_MODULATE */
     2, /* WATER_PLANT */
     9, /* OCEAN_RING_PIPE_INSIDE */
-    4, /* OCEAN_SPHERE */
+    5, /* OCEAN_SPHERE */
     5, /* OCEAN_SPHERE_ENV */
     16, /* OCEAN_RING */
     8, /* OCEAN_RING_BLOOM */
