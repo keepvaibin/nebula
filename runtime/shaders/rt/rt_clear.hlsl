@@ -447,8 +447,9 @@ void clear_pixel(uint3 id, bool lone) {
             const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, kIceFrost)));
             under = lerp(rt_clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
-        // A silvered pane passes what its silver does not send back, through the glass's two crossings.
-        under *= 1.0f - silver;
+        // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
+        // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
+        // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.
     }
     if (plunge > 0.0f) {
         under = lerp(under, kPlungeAlbedo * (sun * v + sky), plunge);

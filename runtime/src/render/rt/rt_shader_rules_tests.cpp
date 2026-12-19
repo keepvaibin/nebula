@@ -652,6 +652,25 @@ bool ray_tracing_off_compiles_nothing() {
                   "rt_backend_d3d12.cpp: rt_prepare loads its passes from the cache alone, none once let go, none for the cold diagnostic");
 }
 
+// A silvered pane's two shares (rt_clear.hlsl): what its face and its silver send back, and the view through by the rest,
+// once. Over no silver, a part of it and the most, met head on to grazing, the rest is (1 - F)(1 - s) / (1 - F s): never the
+// light twice taken, never more than came.
+bool a_silvered_pane_passes_what_it_does_not_mirror() {
+    const std::string main_ = body(shader("rt_clear.hlsl"), "void main(uint3 id");
+    const std::string pixel = main_.empty() || !holds(main_, "silvered_f") ? shader("rt_clear.hlsl") : main_;
+    bool ok = expect(holds(pixel, "f + (1.0f - f) * (1.0f - f) * silver / max(1.0f - f * silver, 1e-3f)") && !holds(pixel, "1.0f - silver;"),
+                     "rt_clear.hlsl: the silver takes its share of the view through once, in silvered_f");
+    const double most = constant(shader("rt_clear.hlsl"), "kSilver");
+    for (const double s : {0.0, 0.3 * most, 0.85 * most, most}) {
+        for (const double f : {0.0, 0.02, 0.04, 0.5, 0.95, 1.0}) {
+            const double back = s > 0.0 ? f + (1.0 - f) * (1.0 - f) * s / std::max(1.0 - f * s, 1.0e-3) : f;
+            const double rest = (1.0 - f) * (1.0 - s) / std::max(1.0 - f * s, 1.0e-3);
+            ok &= expect(back >= f - 1.0e-9 && back <= 1.0 + 1.0e-9 && std::abs(1.0 - back - rest) < 1.0e-3, "a silvered pane's shares sum to 1");
+        }
+    }
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -672,6 +691,7 @@ int main(int argc, char** argv) {
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
     ok &= ray_tracing_off_compiles_nothing();
+    ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
