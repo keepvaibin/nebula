@@ -60,6 +60,8 @@ public:
     bool generated_waits = false;  // DLSS Frame Generation listed, not running yet (its files load at the next start, or download)
     bool rr_download = false, frames_download = false, downloaded = false;
     RtStart rt_start = RtStart::Running;
+    UpscalerStart upscaler_start = UpscalerStart::Expected;
+    unsigned upscaler_seen = 0;
     mutable int opened = -1;
     GraphicsPageState query(const RenderConfig& render) const override {
         GraphicsPageState state{.can = can, .upscalers = upscalers, .output_size = output};
@@ -85,6 +87,8 @@ public:
         state.anti_aliasing_text = "ANTI-ALIASING: OFF";
         state.texture_packs = {7, 2, true, {}, {}};
         state.rt_start = rt_start;
+        state.upscaler_start = upscaler_start;
+        state.upscaler_seen = upscaler_seen;
         return state;
     }
     void open_folder(GraphicsFolder folder) const override { opened = static_cast<int>(folder); }
@@ -211,6 +215,34 @@ void look_rows() {
           "the next load is said");
     check(help_of(host, config, "RAY TRACING PRESET").rfind("HIGHER PRESETS TRACE MORE LIGHT", 0) == 0u, "after what the row is for");
     host.rt_start = RtStart::Running;
+}
+
+// D-29: the row names the upscaler of the picture on the screen, not the one this device was expected to run.
+void upscaler_seen_running() {
+    static_assert(temporal_upscaler_now(3u, UpscalerStart::Expected, 0u) == 3u && temporal_upscaler_now(3u, UpscalerStart::Preparing, 0u) == 3u);
+    static_assert(temporal_upscaler_now(3u, UpscalerStart::Running, 2u) == 2u && temporal_upscaler_now(6u, UpscalerStart::Running, 6u) == 6u);
+    static_assert(temporal_upscaler_now(3u, UpscalerStart::Failed, 0u) == 0u);
+    Host host;
+    host.can = nvidia_pc();
+    RenderConfig config = config_of(UpscalerChoice::Dlss, Look::Original);
+    const auto says = [&](const char* words) { return help_of(host, config, "UPSCALING").find(words) != std::string::npos; };
+    const std::string expected = value_of(host, config, "UPSCALING");
+    check(expected == "DLSS" && !says("PREPARED") && !says("COULD NOT"), "before a scene: the one this device would run: " + expected);
+    host.upscaler_start = UpscalerStart::Preparing;
+    check(value_of(host, config, "UPSCALING") == "DLSS" && says(". THE UPSCALER IS BEING PREPARED AND STARTS BY ITSELF"), "being made is said");
+    host.upscaler_start = UpscalerStart::Running;
+    host.upscaler_seen = kEngineDlss;
+    check(value_of(host, config, "UPSCALING") == "DLSS" && !says("PREPARED") && !says("COULD NOT"), "it runs: nothing more said");
+    host.upscaler_seen = 2u;
+    check(value_of(host, config, "UPSCALING") == "FSR 3 (DLSS: NOT HERE)", "another runs in its place: " + value_of(host, config, "UPSCALING"));
+    host.upscaler_start = UpscalerStart::Failed;
+    host.upscaler_seen = 0u;
+    check(value_of(host, config, "UPSCALING") == "DLSS (NOT RUNNING)" && says(". THE UPSCALER COULD NOT START. ANOTHER ONE MAY RUN HERE"),
+          "one that failed is not said to run: " + value_of(host, config, "UPSCALING"));
+    config.chosen.upscaler = UpscalerChoice::Auto;
+    host.upscaler_start = UpscalerStart::Running;
+    host.upscaler_seen = 2u;
+    check(value_of(host, config, "UPSCALING") == "AUTO (FSR 3)", "AUTO names the one on the screen: " + value_of(host, config, "UPSCALING"));
 }
 
 void denoiser_and_landing() {
@@ -582,6 +614,7 @@ int main() {
     try {
         temporal_rule();
         look_rows();
+        upscaler_seen_running();
         denoiser_and_landing();
         dlss_part_downloads();
         resolution_rows();

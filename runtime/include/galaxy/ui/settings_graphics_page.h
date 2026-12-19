@@ -20,6 +20,10 @@ struct TexturePackSummary {
 // Preparing: its passes or the raster's visibility forms are being made beside the frames. NextLoad: passes the cache does
 // not hold are made at the next scene load, nothing being compiled in play (Direct3D 12).
 enum class RtStart : std::uint8_t { Running, Preparing, NextLoad };
+// What the renderer says of the applied setting's upscaler (D-29). Expected: nothing yet, or the draft asks for another one, so
+// the row names what this device would run. Running: the last scene went through `upscaler_seen`. Preparing: it is being made
+// and the picture is enlarged without it. Failed: it could not be made, or refused the scene.
+enum class UpscalerStart : std::uint8_t { Expected, Running, Preparing, Failed };
 
 struct GraphicsPageState {
     Capabilities can;                 // what this device runs, and why not (graphics_rules.h)
@@ -51,6 +55,8 @@ struct GraphicsPageState {
     std::string anti_aliasing_text;
     TexturePackSummary texture_packs;
     RtStart rt_start = RtStart::Running;
+    UpscalerStart upscaler_start = UpscalerStart::Expected;
+    unsigned upscaler_seen = 0;  // with Running: the engine of the picture on the screen, by RenderConfig::upscaler
 };
 
 enum class GraphicsFolder { TextureDumps, Movies };
@@ -74,6 +80,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     if (upscaler == 5u) return sgsr2 ? 5u : 0u;
     if (upscaler == 6u) return metalfx ? 6u : 0u;
     return render::temporal_upscaler_run(upscaler, fsr3, dlss, xess);
+}
+// The same, once the renderer spoke of the applied setting (UpscalerStart): one that failed does not run, so the rows it hides
+// are back; one that runs is the one seen (a spatial scaler, 1 or 6 without MetalFX's temporal one, is not a temporal one).
+[[nodiscard]] constexpr unsigned temporal_upscaler_now(unsigned expected, UpscalerStart start, unsigned seen) noexcept {
+    if (start == UpscalerStart::Failed) return 0u;
+    return start == UpscalerStart::Running && seen >= 2u && seen <= 5u ? seen : expected;
 }
 // The engine whose render-scale rule sizes the scene: the one configured where FSR 3.1 stands in for it ("at the same render
 // size"), the one that runs otherwise, the configured one where none runs.

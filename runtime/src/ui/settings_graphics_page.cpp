@@ -168,21 +168,25 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     {
         const UpscalerChoice choice = render.chosen.upscaler;
         const unsigned engine = engine_upscaler(choice, running);
+        // What the renderer drew the last scene with, once it has drawn one by these settings, not what it was expected to.
+        const unsigned shown = state.upscaler_start == UpscalerStart::Running && state.upscaler_seen < std::size(kUpscalers)
+                                   ? state.upscaler_seen : running;
         std::string value;
         if (choice == UpscalerChoice::Auto) {
             value = "AUTO";
-            value.append(" (").append(kUpscalers[running]).append(")");
+            value.append(" (").append(kUpscalers[shown]).append(")");
         } else if (choice == UpscalerChoice::Dlss && !state.dlss_supported && state.can.upscalers[kEngineDlss].why == nullptr) {
             value = state.dlss_installed ? "DLSS (AFTER RESTART)" : "DLSS (DOWNLOAD)";
         } else if (choice == UpscalerChoice::Xess && !state.xess_supported && state.can.upscalers[kEngineXess].why == nullptr) {
             value = state.xess_installed ? "XESS (AFTER RESTART)" : "XESS (DOWNLOAD)";
-        } else if (running != engine) {
+        } else if (shown != engine) {
             // What runs in its place, at the same scale, and why.
             const char* why = state.can.upscalers[engine].why;
-            value = std::string(kUpscalers[running]) + " (" + kUpscalers[engine] + ": " + (why != nullptr ? why : "NOT HERE") + ")";
+            value = std::string(kUpscalers[shown]) + " (" + kUpscalers[engine] + ": " + (why != nullptr ? why : "NOT HERE") + ")";
         } else {
             value = kUpscalers[engine];
         }
+        if (state.upscaler_start == UpscalerStart::Failed) value += " (NOT RUNNING)";
         rows.push_back({"UPSCALING", std::move(value),
                         [&host](RenderConfig& draft, int delta) {
                             const GraphicsPageState now = host.query(draft);
@@ -200,7 +204,10 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             settle(draft, now);
                             normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
-                        "RENDERS FEWER PIXELS AND REBUILDS A SHARP IMAGE. AUTO PICKS THE BEST ONE FOR THIS DEVICE"});
+                        std::string("RENDERS FEWER PIXELS AND REBUILDS A SHARP IMAGE. AUTO PICKS THE BEST ONE FOR THIS DEVICE") +
+                            (state.upscaler_start == UpscalerStart::Preparing ? ". THE UPSCALER IS BEING PREPARED AND STARTS BY ITSELF"
+                             : state.upscaler_start == UpscalerStart::Failed  ? ". THE UPSCALER COULD NOT START. ANOTHER ONE MAY RUN HERE"
+                                                                              : "")});
     }
     {
         const unsigned scale = render_scale_shown(render, state.output_size.second);
