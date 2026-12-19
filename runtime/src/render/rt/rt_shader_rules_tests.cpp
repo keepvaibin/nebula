@@ -679,6 +679,25 @@ bool a_beds_fill_is_by_its_linear_colour() {
                   "rt_transmit.hlsl bed_light: a bed's encoded colour is decoded before light is sent by it");
 }
 
+// Ultra's two sun rays (rt_sun.hlsl): their V's mean and the nearer of the two distances, a blended thing's as a solid's, the
+// same whichever of the two was drawn first; a miss (kNoOccluder, past every distance) never hides the other's.
+bool two_sun_rays_are_one_whichever_is_first() {
+    const std::string text = shader("rt_sun.hlsl");
+    bool ok = expect(holds(text, "const float w2 = first2 >= 0.0f ? min(first2 + clear, kFarthestOccluder) : kNoOccluder;") &&
+                         holds(text, "v = float4(0.5f * (v.rgb + seen2), min(v.w, w2));") && holds(text, "float first2 = occluder2;"),
+                     "rt_sun.hlsl: the two rays' distances are joined by the nearer, each from what its own ray met");
+    const double none = constant(shader("rt_frame.hlsli"), "kNoOccluder"), far_ = constant(text, "kFarthestOccluder");
+    ok &= expect(far_ > 0.0 && none > far_, "no caster is past every caster's distance");
+    const auto way = [&](double first) { return first >= 0.0 ? std::min(first, far_) : none; };
+    for (const double a : {-1.0, 0.0, 12.0, 900.0, 1.0e6}) {
+        for (const double b : {-1.0, 3.0, 900.0, 1.0e6}) {
+            const double one = std::min(way(a), way(b)), other = std::min(way(b), way(a));
+            ok &= expect(one == other && (one == none) == (a < 0.0 && b < 0.0), "the rays swapped give the same distance");
+        }
+    }
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -701,6 +720,7 @@ int main(int argc, char** argv) {
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
+    ok &= two_sun_rays_are_one_whichever_is_first();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
