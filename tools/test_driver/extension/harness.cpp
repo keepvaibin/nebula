@@ -28,7 +28,13 @@
 //                                  A timed step written after one waits until it is done
 //   step menu <ms> fact            the same wait for the cond fact lines below it
 // Actions: hold <BUTTON+BUTTON> <frames> | stick <x> <y> <frames> | shake <frames> | pointer <x> <y> <frames> |
-// key <name> | picture <name> | wait | end | game <line for the game half: call, read, stage>.
+// controller <number> plug <xbox|nintendo|playstation> | controller <number> unplug | controller <number> play
+// <BUTTON+BUTTON or -> <left x> <left y> <right x> <right y> <left trigger> <right trigger> <frames> | mouse plug |
+// mouse unplug | mouse play <x> <y> <LEFT+RIGHT or -> <frames> | key <name> | picture <name> | wait | end | game <line for the game half: call, read, stage>.
+//
+// A plan with a `controller` or `mouse` step plays its own controllers (1 to 4) and mouse in place of the machine's
+// (NebulaHostExtension.devices), none of them attached before its plug; player 2's motor is the fact input.motor2
+// {"controller", "strength"} at each change. A mouse stays where it last was.
 //
 // Facts go to <out>/facts.jsonl: {"frame": <test clock, -1 before frame 0>, "key": ..., "value": <JSON>}. Besides the
 // game half's and the mods' (a log line "[mod <id>] fact <key> <JSON>" is the fact "mod.<id>.<key>", the key
@@ -63,6 +69,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <span>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -385,7 +392,7 @@ std::string json_string(std::string_view text) {
 
 // --- The plan ------------------------------------------------------------------------------------------------------
 
-enum class Action { Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Wait, End, Game, TakeOut,
+enum class Action { Controller, Mouse, Hold, Stick, Shake, Pointer, Look, Key, Text, Settings, SettingsRow, Picture, Wait, End, Game, TakeOut,
                     Reload, Forget, Window, LoseDevice, Menu, MenuFact };
 
 struct Cond {
@@ -408,6 +415,8 @@ struct Step {
     float x = 0.0f, y = 0.0f;
     std::uint32_t key = 0u;
     std::uint32_t width = 0u, height = 0u;  // window's
+    enum class Device { Plug, Unplug, Play } device = Device::Play;  // controller's and mouse's
+    NebulaExtensionPad pad{};                // controller's: its number and, with plug, its kind; with play, what is held
     std::int64_t frames = 0;
     std::vector<Cond> conds;
     std::int64_t timeout = 600;
@@ -430,6 +439,14 @@ struct Input {
     std::uint32_t buttons;
     bool shake, stick, pointer, look;
     float x, y;
+};
+
+// What a controller or the mouse (number 0) holds for its frames.
+struct Played {
+    std::int64_t start, frames;
+    NebulaExtensionPad pad;
+    float x, y;
+    std::uint32_t mouse_buttons;
 };
 
 struct Picture {
@@ -471,6 +488,12 @@ struct State {
     std::size_t given_step = 0u;         // its step, 0 for setup or a frame line
     bool given_frame_line = false;
     std::vector<Input> inputs;
+    // The plan's own controllers (in the order they were plugged in) and mouse, and what they hold.
+    bool plays_devices = false;
+    std::vector<NebulaExtensionPad> pads;
+    bool mouse = false;
+    float mouse_x = 0.0f, mouse_y = 0.0f;
+    std::vector<Played> played;
     std::deque<Picture> pictures;
     std::string picture_file;
     std::map<std::string, std::string> latest;  // each fact's newest value, as JSON text
@@ -587,6 +610,34 @@ std::uint32_t button(const std::string& name) {
         }
     }
     return 0u;
+}
+
+// A controller's buttons by place, "A+B" style; a mouse's by side. `-`: none. False: a name that is none of them.
+bool held_buttons(const std::string& names, bool mouse, std::uint32_t& buttons) {
+    static constexpr std::pair<std::string_view, std::uint32_t> kPad[] = {
+        {"UP", NEBULA_EXT_PAD_UP},       {"DOWN", NEBULA_EXT_PAD_DOWN},   {"LEFT", NEBULA_EXT_PAD_LEFT},
+        {"RIGHT", NEBULA_EXT_PAD_RIGHT}, {"START", NEBULA_EXT_PAD_START}, {"BACK", NEBULA_EXT_PAD_BACK},
+        {"LS", NEBULA_EXT_PAD_LEFT_STICK}, {"RS", NEBULA_EXT_PAD_RIGHT_STICK},
+        {"LB", NEBULA_EXT_PAD_LEFT_SHOULDER}, {"RB", NEBULA_EXT_PAD_RIGHT_SHOULDER}, {"HOME", NEBULA_EXT_PAD_HOME},
+        {"SOUTH", NEBULA_EXT_PAD_SOUTH}, {"EAST", NEBULA_EXT_PAD_EAST},   {"WEST", NEBULA_EXT_PAD_WEST},
+        {"NORTH", NEBULA_EXT_PAD_NORTH}};
+    static constexpr std::pair<std::string_view, std::uint32_t> kMouse[] = {{"LEFT", 1u}, {"RIGHT", 2u}, {"MIDDLE", 4u}};
+    buttons = 0u;
+    if (names == "-") {
+        return true;
+    }
+    std::stringstream in(names);
+    std::string name;
+    while (std::getline(in, name, '+')) {
+        const std::span<const std::pair<std::string_view, std::uint32_t>> known =
+            mouse ? std::span<const std::pair<std::string_view, std::uint32_t>>(kMouse) : kPad;
+        const auto found = std::find_if(known.begin(), known.end(), [&](const auto& entry) { return entry.first == name; });
+        if (found == known.end()) {
+            return false;
+        }
+        buttons |= found->second;
+    }
+    return buttons != 0u;
 }
 
 std::uint32_t menu_key(const std::string& name) {
@@ -773,6 +824,52 @@ bool read_line(const std::string& line, std::string& why) {
             s.x = static_cast<float>(x);
             s.y = static_cast<float>(y);
             s.frames = frames_at(2u);
+        } else if (a == "controller" && args.size() >= 2u && number(args[0], value) && value >= 1.0 && value <= 4.0 &&
+                   value == std::floor(value)) {
+            s.action = Action::Controller;
+            s.pad.number = static_cast<std::uint32_t>(value);
+            float* const axes[] = {&s.pad.left_x, &s.pad.left_y, &s.pad.right_x, &s.pad.right_y, &s.pad.left_trigger,
+                                   &s.pad.right_trigger};
+            bool good = false;
+            if (args[1] == "plug" && args.size() == 3u) {
+                s.device = Step::Device::Plug;
+                good = args[2] == "xbox" || args[2] == "nintendo" || args[2] == "playstation";
+                s.pad.kind = args[2] == "nintendo" ? NEBULA_EXT_PAD_NINTENDO
+                             : args[2] == "playstation" ? NEBULA_EXT_PAD_PLAYSTATION : NEBULA_EXT_PAD_XBOX;
+            } else if (args[1] == "unplug" && args.size() == 2u) {
+                s.device = Step::Device::Unplug;
+                good = true;
+            } else if (args[1] == "play" && args.size() == 10u) {
+                good = held_buttons(args[2], false, s.pad.buttons);
+                for (std::size_t i = 0; i < 6u && good; ++i) {
+                    good = number(args[3u + i], value) && value >= (i < 4u ? -1.0 : 0.0) && value <= 1.0;
+                    *axes[i] = static_cast<float>(value);
+                }
+                s.frames = frames_at(9u);
+                good = good && s.frames != 0;
+            }
+            if (!good) {
+                why = "step " + std::to_string(s.number) + ": not a controller step: " + s.text;
+                return false;
+            }
+            g.plays_devices = true;
+        } else if (a == "mouse" && !args.empty()) {
+            s.action = Action::Mouse;
+            bool good = args.size() == 1u && (args[0] == "plug" || args[0] == "unplug");
+            s.device = args[0] == "plug" ? Step::Device::Plug : args[0] == "unplug" ? Step::Device::Unplug : Step::Device::Play;
+            double y = 0.0;
+            if (args.size() == 5u && args[0] == "play") {
+                good = number(args[1], value) && number(args[2], y) && held_buttons(args[3], true, s.key);
+                s.x = static_cast<float>(value);
+                s.y = static_cast<float>(y);
+                s.frames = frames_at(4u);
+                good = good && s.frames != 0;
+            }
+            if (!good) {
+                why = "step " + std::to_string(s.number) + ": not a mouse step: " + s.text;
+                return false;
+            }
+            g.plays_devices = true;
         } else if (a == "shake" && args.size() == 1u) {
             s.action = Action::Shake;
             s.frames = frames_at(0u);
@@ -1001,6 +1098,38 @@ void run_step(Step& s, std::int64_t now) {
     g.since_step.clear();
     switch (s.action) {
     case Action::Hold: g.inputs.push_back({now, s.frames, s.buttons, false, false, false, false, 0.0f, 0.0f}); break;
+    case Action::Controller: {
+        // Plugged in by number, the newest last; a number already in is plugged in again, as its newest.
+        const auto there = std::find_if(g.pads.begin(), g.pads.end(), [&](const NebulaExtensionPad& p) { return p.number == s.pad.number; });
+        if (s.device == Step::Device::Play) {
+            if (there == g.pads.end()) {
+                finish("harness-error", "step " + std::to_string(s.number) + ": controller " + std::to_string(s.pad.number) + " is not plugged in");
+                return;
+            }
+            g.played.push_back({now, s.frames, s.pad, 0.0f, 0.0f, 0u});
+            break;
+        }
+        if (there != g.pads.end()) {
+            g.pads.erase(there);
+        }
+        std::erase_if(g.played, [&](const Played& p) { return p.pad.number == s.pad.number; });
+        if (s.device == Step::Device::Plug) {
+            g.pads.push_back(s.pad);
+        }
+        break;
+    }
+    case Action::Mouse:
+        if (s.device == Step::Device::Play) {
+            if (!g.mouse) {
+                finish("harness-error", "step " + std::to_string(s.number) + ": no mouse is plugged in");
+                return;
+            }
+            g.played.push_back({now, s.frames, {}, s.x * 2.0f - 1.0f, s.y * 2.0f - 1.0f, s.key});
+            break;
+        }
+        g.mouse = s.device == Step::Device::Plug;
+        std::erase_if(g.played, [](const Played& p) { return p.pad.number == 0u; });
+        break;
     case Action::Shake: g.inputs.push_back({now, s.frames, 0u, true, false, false, false, 0.0f, 0.0f}); break;
     case Action::Stick: g.inputs.push_back({now, s.frames, 0u, false, true, false, false, s.x, s.y}); break;
     // The plan's pointer is in 0..1 of the screen; the host's in -1..1.
@@ -1571,6 +1700,56 @@ void controls(std::uint64_t game_frames, NebulaExtensionControls* out) {
             out->look_x = i.x;
             out->look_y = i.y;
         }
+    }
+}
+
+std::uint32_t devices(std::uint64_t game_frames, NebulaExtensionDevices* out) {
+    std::lock_guard<std::recursive_mutex> hold(g_lock);
+    if (!g.on || !g.plays_devices || out == nullptr) {
+        return 0u;
+    }
+    *out = {};
+    out->has_mouse = g.mouse ? 1u : 0u;
+    for (const NebulaExtensionPad& pad : g.pads) {
+        if (out->pad_count < 4u) {
+            out->pads[out->pad_count++] = pad;
+        }
+    }
+    const std::int64_t now = g.base ? static_cast<std::int64_t>(game_frames) - static_cast<std::int64_t>(*g.base) : -1;
+    const auto further = [](float a, float b) { return std::fabs(b) > std::fabs(a) ? b : a; };
+    for (const Played& p : g.played) {
+        if (now < p.start || now - p.start >= p.frames) {
+            continue;
+        }
+        if (p.pad.number == 0u) {
+            g.mouse_x = p.x;
+            g.mouse_y = p.y;
+            out->mouse_buttons |= p.mouse_buttons;
+            continue;
+        }
+        for (std::uint32_t i = 0; i < out->pad_count; ++i) {
+            NebulaExtensionPad& pad = out->pads[i];
+            if (pad.number != p.pad.number) {
+                continue;
+            }
+            pad.buttons |= p.pad.buttons;
+            pad.left_x = further(pad.left_x, p.pad.left_x);
+            pad.left_y = further(pad.left_y, p.pad.left_y);
+            pad.right_x = further(pad.right_x, p.pad.right_x);
+            pad.right_y = further(pad.right_y, p.pad.right_y);
+            pad.left_trigger = further(pad.left_trigger, p.pad.left_trigger);
+            pad.right_trigger = further(pad.right_trigger, p.pad.right_trigger);
+        }
+    }
+    out->mouse_x = g.mouse_x;
+    out->mouse_y = g.mouse_y;
+    return 1u;
+}
+
+void pad_motor(std::uint32_t controller, std::uint8_t strength) {
+    std::lock_guard<std::recursive_mutex> hold(g_lock);
+    if (g.on && !g.finished) {
+        write_fact("input.motor2", "{\"controller\":" + std::to_string(controller) + ",\"strength\":" + std::to_string(strength) + "}");
     }
 }
 

@@ -34,31 +34,40 @@ constexpr std::uint8_t kMiddle = 1u << static_cast<unsigned>(galaxy::input::Mous
 }  // namespace
 
 int main() {
+    using galaxy::host::PlayerTwo;
     using galaxy::sdl::co_star_mouse;
     const auto p = pointer_at(0.25f, -0.5f);
 
     // Co-star takes a mouse: player 2 points where it is, left is A, right is B; player 1 has none of it.
-    const auto both = co_star_mouse(true, true, p, static_cast<std::uint8_t>(kLeft | kRight | kMiddle));
+    const auto both = co_star_mouse(PlayerTwo::Mouse, p, static_cast<std::uint8_t>(kLeft | kRight | kMiddle));
     check(both.to_player_two, "a mouse with co-star taking it is player 2's");
     check(!both.player_one_pointer, "player 1 no longer points with player 2's mouse");
     check(both.player_one_buttons == 0u, "player 1's bindings see none of player 2's buttons");
     check(both.player_two.projected.visible && both.player_two.projected.x == 0.25f && both.player_two.projected.y == -0.5f,
           "player 2's pointer is the mouse's place on the picture");
     check(both.player_two.left_button && both.player_two.right_button, "left and right reach player 2");
-    const auto left = co_star_mouse(true, true, p, kLeft);
+    const auto left = co_star_mouse(PlayerTwo::Mouse, p, kLeft);
     check(left.player_two.left_button && !left.player_two.right_button, "the left button alone is A alone");
-    const auto right = co_star_mouse(true, true, p, kRight);
+    const auto right = co_star_mouse(PlayerTwo::Mouse, p, kRight);
     check(!right.player_two.left_button && right.player_two.right_button, "the right button alone is B alone");
-    const auto middle = co_star_mouse(true, true, p, kMiddle);
+    const auto middle = co_star_mouse(PlayerTwo::Mouse, p, kMiddle);
     check(!middle.player_two.left_button && !middle.player_two.right_button, "another button is neither A nor B");
 
     // A finger is no mouse: a tablet's touches stay player 1's, co-star or not.
-    const auto finger = co_star_mouse(true, false, p, kLeft);
+    const auto there = +[]() noexcept { return true; };
+    check(!galaxy::sdl::co_star_mouse_offer(false, false, there).allowed, "a finger is never offered as a mouse");
+    check(!galaxy::sdl::co_star_mouse_offer(true, true, there).allowed, "an open Nebula menu keeps the mouse");
+    const auto offer = galaxy::sdl::co_star_mouse_offer(true, false, there);
+    check(offer.allowed && offer.attached == there, "a mouse is offered in play, and asked for by the route");
+    const auto finger = co_star_mouse(PlayerTwo::Nobody, p, kLeft);
     check(!finger.to_player_two && finger.player_one_pointer, "a finger stays player 1's pointer");
     check(finger.player_one_buttons == kLeft, "a finger's frame leaves player 1's buttons as they are");
+    const auto second = co_star_mouse(PlayerTwo::Controller, p, static_cast<std::uint8_t>(kLeft | kRight));
+    check(!second.to_player_two && second.player_one_pointer && second.player_one_buttons == (kLeft | kRight),
+          "with a controller as player 2 the mouse is player 1's");
 
     // Co-star not taking the mouse (off, two controllers, a menu open): player 1's as before.
-    const auto alone = co_star_mouse(false, true, p, static_cast<std::uint8_t>(kLeft | kRight));
+    const auto alone = co_star_mouse(PlayerTwo::Nobody, p, static_cast<std::uint8_t>(kLeft | kRight));
     check(!alone.to_player_two && alone.player_one_pointer, "without co-star taking it the mouse is player 1's pointer");
     check(alone.player_one_buttons == (kLeft | kRight), "and player 1's bindings see its buttons");
     check(!alone.player_two.left_button && !alone.player_two.right_button && !alone.player_two.projected.visible,

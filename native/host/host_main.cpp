@@ -5170,6 +5170,21 @@ bool local_input_held() noexcept {
 }
 #endif
 
+#if defined(NEBULA_HOST_RENDERER)
+// The game's thread: who plays player 2 (co-star mode), a line of the log at each change, so a run says why player 2 did
+// or did not answer.
+void note_player_two(galaxy::host::PlayerTwo by) {
+    static galaxy::host::PlayerTwo before = galaxy::host::PlayerTwo::Nobody;
+    if (by == before) {
+        return;
+    }
+    before = by;
+    log_line("input:", by == galaxy::host::PlayerTwo::Controller ? "player 2 plays with a controller"
+                       : by == galaxy::host::PlayerTwo::Mouse    ? "player 2 plays with the mouse"
+                                                                 : "nobody plays player 2");
+}
+#endif
+
 uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, NebulaInputSample* sample) {
 #if defined(NEBULA_HOST_RENDERER)
     // A benchmark plays nothing: player 1's remote connected and at rest.
@@ -5199,13 +5214,16 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         // Player 2, when someone plays it (co-star mode): the pointer and its buttons, no move stick.
         if (player == kHostPlayerCoStar) {
             galaxy::input::PlayerInput co_star{};
-            if (galaxy::host::native_game_co_star(&co_star)) {
+            const galaxy::host::PlayerTwo by = galaxy::host::native_game_co_star(&co_star);
+            note_player_two(by);
+            if (by != galaxy::host::PlayerTwo::Nobody) {
                 device->connected = 1;
                 device->battery = 4;
                 if (sample != nullptr) {
                     *sample = local_input_held() ? rest_input_sample() : input_sample(co_star);
                     // A controller, whose motor is player 2's (co_star_rumble), or the mouse beside player 1's only one.
-                    const uint32_t kind = galaxy::host::co_star_rumble().on ? LUMA_INPUT_DEVICE_PAD : LUMA_INPUT_DEVICE_KEYBOARD_MOUSE;
+                    const uint32_t kind =
+                        by == galaxy::host::PlayerTwo::Controller ? LUMA_INPUT_DEVICE_PAD : LUMA_INPUT_DEVICE_KEYBOARD_MOUSE;
                     galaxy::luma_input::game_read(1u, sample, kind, main_motor(kind));
                     return 1;
                 }
@@ -5243,6 +5261,8 @@ uint32_t svc_input_read(void*, uint32_t player, NebulaInputDevice* device, Nebul
         const uint32_t device = missing ? LUMA_INPUT_DEVICE_NONE : main_device_kind(false);
         galaxy::luma_input::game_read(0u, sample, device, main_motor(device));
     } else {
+        // The remote's samples read no controls: player 2 would stay as the last of those left it, a held button held.
+        galaxy::host::rest_native_game_co_star();
         galaxy::input::wiimote::MotionFrame frame;
         const galaxy::input::PlayerInput input =
             gRemoteMotion.read(galaxy::input::tilt::section_of(gTiltSection.load(std::memory_order_relaxed)), frame);

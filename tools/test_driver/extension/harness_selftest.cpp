@@ -108,6 +108,32 @@ int main(int argc, char** argv) {
             std::printf("look %g %g\n", static_cast<double>(controls.look_x), static_cast<double>(controls.look_y));
             std::fflush(stdout);
         }
+        // The controllers and the mouse the host takes at the frame: a `devices` line at each change.
+        NebulaExtensionDevices devices{};
+        if (harness::devices(static_cast<std::uint64_t>(f), &devices) != 0u) {
+            std::string line = "devices " + std::to_string(f);
+            for (std::uint32_t i = 0; i < devices.pad_count; ++i) {
+                const NebulaExtensionPad& p = devices.pads[i];
+                char text[160];
+                std::snprintf(text, sizeof(text), " pad %u %u %x %g,%g %g,%g %g,%g", p.number, p.kind, p.buttons, static_cast<double>(p.left_x),
+                              static_cast<double>(p.left_y), static_cast<double>(p.right_x), static_cast<double>(p.right_y),
+                              static_cast<double>(p.left_trigger), static_cast<double>(p.right_trigger));
+                line += text;
+            }
+            if (devices.has_mouse != 0u) {
+                char text[80];
+                std::snprintf(text, sizeof(text), " mouse %g,%g %u", static_cast<double>(devices.mouse_x),
+                              static_cast<double>(devices.mouse_y), devices.mouse_buttons);
+                line += text;
+            }
+            static std::string before;
+            const std::string what = line.substr(line.find(' ', 8u) == std::string::npos ? line.size() : line.find(' ', 8u));
+            if (what != before) {
+                before = what;
+                std::printf("%s\n", line.c_str());
+                std::fflush(stdout);
+            }
+        }
         // The game writing the frame's list: a `paths` line's answer.
         std::uint32_t groups = 0u;
         if (const std::uint32_t mode = harness::render_paths(static_cast<std::uint64_t>(f), &groups); mode != NEBULA_EXT_PATHS_DEFAULT) {

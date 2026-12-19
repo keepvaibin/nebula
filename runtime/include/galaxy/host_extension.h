@@ -27,6 +27,10 @@ void frame(const NebulaExtensionFrame& frame) noexcept;
 
 // Game thread, at each sample: the controls the extensions hold, together. False when none gives controls.
 [[nodiscard]] bool controls(const NebulaExtensionFrame& frame, NebulaExtensionControls& controls) noexcept;
+// Game thread, at each sample: the controllers and the mouse the first extension that gives them gives. False when none.
+[[nodiscard]] bool devices(const NebulaExtensionFrame& frame, NebulaExtensionDevices& devices) noexcept;
+// Game thread: the motor of the controller `number` of `devices`.
+void pad_motor(std::uint32_t number, std::uint8_t strength) noexcept;
 // Game thread, at each sample: player 1's motor strength now, given to the extensions that take it when it changes.
 void motor(std::uint8_t strength) noexcept;
 

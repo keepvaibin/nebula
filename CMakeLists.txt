@@ -212,6 +212,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/input/controls_engine.cpp
     runtime/src/input/live_controls_engine.cpp
     runtime/src/input/co_star.cpp
+    runtime/src/input/extension_devices.cpp
     runtime/src/input/key_positions_win32.cpp
     runtime/src/input/raw_mouse_win32.cpp
     runtime/src/input/rumble_route.cpp

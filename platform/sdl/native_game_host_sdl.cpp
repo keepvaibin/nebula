@@ -11,6 +11,7 @@
 
 #include "galaxy/content_viewport.h"
 #include "galaxy/input/co_star.h"
+#include "galaxy/input/extension_devices.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/stick_shape.h"
@@ -550,12 +551,24 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     finger.raw_motion = finger_moved;
     finger.projected = {s_finger_x, s_finger_y, finger_shown};
 
+    // A test's controllers and mouse, in place of the machine's own (extension_devices.h).
+    controls::ExtensionDevices given = controls::extension_devices(frame, config);
+    if (given.given) {
+        finger = given.pointer;
+    }
+    const bool mouse_pointer = given.given ? given.mouse : state.mouse_pointer;
+    in::KeyboardMouseLevels keys = state.keys;
+    if (given.given) {
+        keys = {};
+        keys.mouse = given.mouse_buttons;
+    }
+
     // Gamepads as on Windows: each one's scheme, dead zones, gyro, touch surface and shake.
     std::array<controls::LivePad, sdl::kMaxPads> pads{};
     std::size_t pad_count = 0;
     for (std::size_t i = 0; i < sdl::kMaxPads; ++i) {
         const in::PadSample& sample = state.pads[i];
-        if (!sample.connected) {
+        if (!sample.connected || given.given) {
             continue;
         }
         const in::SchemeTuning& tuning = config.tune(sample.scheme);
@@ -569,7 +582,7 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
         live.sample.axes[1] = left.y;
         live.sample.axes[2] = right.x;
         live.sample.axes[3] = right.y;
-        live.device_slot = static_cast<std::uint8_t>(i);
+        live.device_slot = static_cast<std::uint32_t>(i);
         live.imu_live = motion.imu_live;
         live.gyro_x = motion.gyro_x;
         live.gyro_y = motion.gyro_y;
@@ -586,25 +599,31 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     // Player 2 (co-star mode): the controller attached last, the one with the highest id (SDL's and the Apple host's
     // ids grow with every controller attached).
     std::size_t newest = pad_count;
-    for (std::size_t i = 0; i < pad_count; ++i) {
+    if (given.given) {
+        std::copy(given.live().begin(), given.live().end(), pads.begin());
+        pad_count = given.pad_count;
+        newest = given.newest;
+    }
+    for (std::size_t i = 0; i < pad_count && !given.given; ++i) {
         if (newest == pad_count || state.pad_ids[pads[i].device_slot] > state.pad_ids[pads[newest].device_slot]) newest = i;
     }
-    controls::update_co_star(std::span<controls::LivePad>(pads.data(), pad_count), newest, config);
     // 1P gamepad + 2P mouse (co_star_mouse_sdl.h): in co-star mode with one controller, a mouse is player 2's, out of
     // player 1's pointer and bindings, as on Windows; never while a Nebula menu is open, and never a finger.
     const bool host_menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
-    const bool co_star_takes = controls::co_star_takes_mouse(std::span<const controls::LivePad>(pads.data(), pad_count),
-                                                             keyboard_or_mouse_attached(), host_menu);
-    const sdl::CoStarMouse co_star_mouse = sdl::co_star_mouse(co_star_takes, state.mouse_pointer, finger, state.keys.mouse);
+    const controls::CoStarRoute co_star_route =
+        controls::take_co_star(std::span<controls::LivePad>(pads.data(), pad_count), newest,
+                               sdl::co_star_mouse_offer(mouse_pointer, host_menu,
+                                                        given.given ? &controls::extension_mouse_attached : &mouse_attached));
+    const sdl::CoStarMouse co_star_mouse = sdl::co_star_mouse(co_star_route.by, finger, keys.mouse);
 
     controls::LiveControlsFrame controls_frame{config, {}};
     controls_frame.pads = std::span<const controls::LivePad>(pads.data(), pad_count);
-    controls_frame.keyboard_levels = state.keys;
+    controls_frame.keyboard_levels = keys;
     controls_frame.keyboard_levels.mouse = co_star_mouse.player_one_buttons;
     controls_frame.script = controls::extension_controls(frame);
     controls_frame.script_pointer_grace_ms = 250u;
     controls_frame.game_frame = frame;
-    controls_frame.window_focused = state.window_focused;
+    controls_frame.window_focused = state.window_focused || given.given;
     controls_frame.use_keyboard = use_keyboard;
     controls_frame.use_pads = pad_count != 0u;
     controls_frame.allow_background_device_input = true;
@@ -624,9 +643,9 @@ in::PlayerInput native_game_input(std::uint64_t frame, std::int32_t star_pointer
     static controls::LiveControlsEngine s_engine;
     SdlControlsHost host(finger, state, read, now, now_us);
     const controls::LiveControlsResult result = s_engine.sample(controls_frame, host);
-    if (co_star_mouse.to_player_two) controls::update_co_star_mouse(co_star_mouse.player_two);
+    controls::play_co_star(co_star_route, config, co_star_mouse.player_two);
     // Held only for a mouse that points here: a phone's finger is no mouse (Android's pointer capture is a mouse's).
-    sdl::set_mouse_look(result.mouse_look && state.mouse_pointer);
+    sdl::set_mouse_look(result.mouse_look && state.mouse_pointer && !given.given);
     in::PlayerInput snapshot = result.input;
     if (direct_press || tap_pressing) {
         snapshot.buttons.a = true;

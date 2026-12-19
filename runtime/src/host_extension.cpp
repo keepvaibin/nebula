@@ -37,6 +37,7 @@ std::array<NebulaHostExtension, kMostExtensions> g_extensions{};
 std::size_t g_count = 0u;
 std::uint32_t g_flags = 0u;
 bool g_controls = false;
+bool g_devices = false;
 bool g_pictures = false;
 bool g_sound = false;
 bool g_motor = false;              // an extension takes the motor (NEBULA_EXT_CONTROLS_PAD and `motor`)
@@ -128,6 +129,7 @@ bool attach(std::span<const std::filesystem::path> files, const NebulaHostForExt
         g_extensions[g_count++] = kept;
         g_flags |= kept.flags;
         g_controls = g_controls || kept.controls != nullptr;
+        g_devices = g_devices || kept.devices != nullptr;
         g_pictures = g_pictures || kept.picture_path != nullptr;
         g_sound = g_sound || kept.sound != nullptr;
         g_motor = g_motor || ((kept.flags & NEBULA_EXT_CONTROLS_PAD) != 0u && kept.motor != nullptr);
@@ -319,6 +321,28 @@ bool controls(const NebulaExtensionFrame& frame, NebulaExtensionControls& contro
         }
     }
     return true;
+}
+
+bool devices(const NebulaExtensionFrame& frame, NebulaExtensionDevices& devices) noexcept {
+    devices = {};
+    if (!g_devices) {
+        return false;
+    }
+    for (std::size_t i = 0; i < g_count; ++i) {
+        if (g_extensions[i].devices != nullptr && g_extensions[i].devices(g_extensions[i].user, &frame, &devices) != 0u) {
+            return true;
+        }
+        devices = {};
+    }
+    return false;
+}
+
+void pad_motor(std::uint32_t number, std::uint8_t strength) noexcept {
+    for (std::size_t i = 0; i < g_count; ++i) {
+        if (g_extensions[i].devices != nullptr && g_extensions[i].pad_motor != nullptr) {
+            g_extensions[i].pad_motor(g_extensions[i].user, number, strength);
+        }
+    }
 }
 
 bool keeps_pictures() noexcept {

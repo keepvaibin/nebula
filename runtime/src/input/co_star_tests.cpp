@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Co-star mode's player 2 (co_star.h, IN2): its pointer moves as player 1's (the same response curve at its controller's
-// pointer speed), starts at the middle whenever player 2 begins, and player 2 stays the controller it was while that one
-// is connected.
+// Co-star mode's player 2 (co_star.h). The route: one decision from the controllers as they were sampled, whatever is
+// attached, so two controllers and a mouse are never one controller and a mouse (the mouse took player 2's place then).
+// IN2: a controller's pointer moves as player 1's (the same response curve at its controller's pointer speed), starts at
+// the middle whenever player 2 begins, and player 2 stays the controller it was while that one is connected. IN3: the
+// mouse beside one controller.
 #include "galaxy/input/co_star.h"
 
 #include "galaxy/input/controls_engine.h"
@@ -11,10 +13,12 @@
 #include "galaxy/pointer_control.h"
 #include "galaxy/runtime_settings.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -40,12 +44,196 @@ LivePad pad(in::ControlScheme scheme, std::uint32_t slot, float right_x) {
     return p;
 }
 
-// Player 2's pointer x after one update over `pads`.
+namespace controls = galaxy::host::controls;
+using galaxy::host::PlayerTwo;
+
+bool g_mouse_there = false;
+int g_mouse_asked = 0;
+bool mouse_there() noexcept {
+    ++g_mouse_asked;
+    return g_mouse_there;
+}
+
+// One sample as a host takes it: the controllers read, player 2 decided, player 1 given what is left, player 2 played.
+struct Sampled {
+    PlayerTwo by = PlayerTwo::Nobody;    // what the game reads
+    in::PlayerInput two;                 // player 2's input
+    std::vector<LivePad> one;            // player 1's controllers
+    galaxy::host::CoStarRumble rumble;   // player 2's motor
+};
+controls::PointerSample clicking_mouse() {
+    controls::PointerSample mouse;
+    mouse.polled = true;
+    mouse.window_focused = true;
+    mouse.left_button = true;
+    mouse.projected = {0.3f, 0.2f, true};
+    return mouse;
+}
+Sampled sample_of(std::vector<LivePad> pads, std::size_t newest, const in::ControlsConfig& config, bool mouse_allowed = true) {
+    const controls::CoStarRoute route = controls::take_co_star(pads, newest, {mouse_allowed, &mouse_there});
+    controls::play_co_star(route, config, clicking_mouse());
+    Sampled out;
+    out.by = galaxy::host::native_game_co_star(&out.two);
+    out.one = std::move(pads);
+    out.rumble = galaxy::host::co_star_rumble();
+    return out;
+}
+std::size_t connected(const std::vector<LivePad>& pads) {
+    return static_cast<std::size_t>(std::count_if(pads.begin(), pads.end(), [](const LivePad& p) { return p.sample.connected; }));
+}
+
+// Player 2's pointer x after one sample over `pads`.
 float pointer_after(std::vector<LivePad> pads, std::size_t newest, const in::ControlsConfig& config) {
-    galaxy::host::controls::update_co_star(pads, newest, config);
-    in::PlayerInput player;
-    if (!galaxy::host::native_game_co_star(&player)) return -9.0f;
-    return player.pointer_x;
+    const Sampled sample = sample_of(std::move(pads), newest, config);
+    return sample.by == PlayerTwo::Nobody ? -9.0f : sample.two.pointer_x;
+}
+void nobody_here(const in::ControlsConfig& config) {
+    (void)sample_of({}, 0u, config);
+}
+
+// The controller the game's target `target` is on, held or let go.
+LivePad holding(in::ControlScheme scheme, std::uint32_t slot, std::uint32_t buttons) {
+    LivePad p = pad(scheme, slot, 0.0f);
+    p.sample.buttons = buttons;
+    return p;
+}
+
+// The buttons of `scheme` that hold `target` and nothing else the game reads.
+std::uint32_t buttons_for(const in::ControlsConfig& config, in::ControlScheme scheme, in::GameInput target) {
+    for (std::uint32_t bit = 0u; bit < 32u; ++bit) {
+        const LivePad p = holding(scheme, 0u, 1u << bit);
+        if (in::evaluate_pad_bindings(config.table(scheme), p.sample, 0.5f).pressed == in::game_input_bit(target)) return 1u << bit;
+    }
+    return 0u;
+}
+
+void route_tests(const in::ControlsConfig& config) {
+    const in::ControlScheme xbox = in::ControlScheme::Xbox;
+    const in::ControlScheme sony = in::ControlScheme::PlayStation;
+    const std::uint32_t xbox_a = buttons_for(config, xbox, in::GameInput::A);
+    const std::uint32_t sony_a = buttons_for(config, sony, in::GameInput::A);
+    expect(xbox_a != 0u && sony_a != 0u, "each scheme has a button that is A alone");
+    char what[160];
+    // 0 to 3 controllers, a mouse there or not, the mouse allowed or not (a menu open, a hidden window), each order the
+    // controllers may have come in: player 2 is the newest of two or more, the mouse beside exactly one, else nobody.
+    for (std::size_t count = 0; count <= 3u; ++count) {
+        for (const bool mouse : {false, true}) {
+            for (const bool allowed : {false, true}) {
+                for (std::size_t newest = 0; newest < std::max<std::size_t>(count, 1u); ++newest) {
+                    nobody_here(config);
+                    g_mouse_there = mouse;
+                    g_mouse_asked = 0;
+                    std::vector<LivePad> pads;
+                    for (std::size_t i = 0; i < count; ++i) pads.push_back(pad(xbox, static_cast<std::uint32_t>(i), 0.0f));
+                    const Sampled got = sample_of(pads, newest, config, allowed);
+                    const PlayerTwo want = count >= 2u ? PlayerTwo::Controller
+                                           : count == 1u && mouse && allowed ? PlayerTwo::Mouse : PlayerTwo::Nobody;
+                    std::snprintf(what, sizeof(what), "%zu controllers, mouse %d, allowed %d, newest %zu", count, mouse, allowed, newest);
+                    expect(got.by == want, what, static_cast<double>(got.by));
+                    expect(connected(got.one) == count - (want == PlayerTwo::Controller ? 1u : 0u), what, 100.0);
+                    expect(got.rumble.on == (want == PlayerTwo::Controller), what, 200.0);
+                    expect(want != PlayerTwo::Controller || (got.rumble.device == in::DeviceKey{xbox, static_cast<std::uint32_t>(newest)} &&
+                                                             !got.one[newest].sample.connected), what, 300.0);
+                    // The mouse's click is player 2's A only when the mouse plays it.
+                    expect(got.two.buttons.a == (want == PlayerTwo::Mouse), what, 400.0);
+                    expect(g_mouse_asked == (count == 1u && allowed ? 1 : 0), what, 500.0);
+                }
+            }
+        }
+    }
+    g_mouse_there = true;
+
+    // Two controllers and a mouse: each player hears its own controller and nothing of the other's, held or let go.
+    for (const in::ControlScheme second : {xbox, sony}) {
+        nobody_here(config);
+        const std::uint32_t two_a = second == xbox ? xbox_a : sony_a;
+        for (const bool one_holds : {false, true}) {
+            for (const bool two_holds : {false, true}) {
+                const Sampled got = sample_of({holding(xbox, 0u, one_holds ? xbox_a : 0u), holding(second, 1u, two_holds ? two_a : 0u)},
+                                              1u, config);
+                std::snprintf(what, sizeof(what), "player 1 holds A %d, player 2 holds A %d", one_holds, two_holds);
+                expect(got.by == PlayerTwo::Controller && got.two.pointer_on, what, 1.0);
+                expect(got.two.buttons.a == two_holds, what, 2.0);
+                expect(got.one[0].sample.buttons == (one_holds ? xbox_a : 0u) && !got.one[1].sample.connected &&
+                           got.one[1].sample.buttons == 0u, what, 3.0);
+            }
+        }
+    }
+
+    // Comings and goings with a mouse attached. The mouse plays while one controller is there and gives way to a second;
+    // player 2's motor follows at once.
+    nobody_here(config);
+    Sampled got = sample_of({pad(xbox, 0u, 0.0f)}, 0u, config);
+    expect(got.by == PlayerTwo::Mouse && got.two.buttons.a && !got.rumble.on, "one controller: the mouse plays player 2");
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(xbox, 1u, 0.0f)}, 1u, config);
+    expect(got.by == PlayerTwo::Controller && !got.two.buttons.a && got.rumble.on && got.rumble.device.slot == 1u,
+           "a second controller takes the place from the mouse, its motor with it");
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(xbox, 1u, 0.0f), pad(sony, 0u, 0.0f)}, 2u, config);
+    expect(got.rumble.device == in::DeviceKey{xbox, 1u} && connected(got.one) == 2u, "a third controller is player 1's too");
+    got = sample_of({pad(xbox, 0u, 0.0f)}, 0u, config);
+    expect(got.by == PlayerTwo::Mouse && !got.rumble.on, "player 2's controller gone: the mouse again, no motor");
+
+    // Player 1's controller leaves (a battery): the other plays on as player 1, and the two are who they were when it is
+    // back, though it is the one attached last then.
+    nobody_here(config);
+    g_mouse_there = false;
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(sony, 0u, 0.0f)}, 1u, config);
+    expect(got.rumble.device == in::DeviceKey{sony, 0u}, "player 2 is the second controller");
+    got = sample_of({holding(sony, 0u, sony_a)}, 0u, config);
+    expect(got.by == PlayerTwo::Nobody && connected(got.one) == 1u && got.one[0].sample.buttons == sony_a,
+           "player 1's controller gone: the other one plays player 1");
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(sony, 0u, 0.0f)}, 0u, config);
+    expect(got.by == PlayerTwo::Controller && got.rumble.device == in::DeviceKey{sony, 0u} && got.one[0].sample.connected,
+           "player 1's controller back: each has its own place again");
+    // Another controller in the freed slot of player 2 between two samples is player 2: the place is the slot's.
+    got = sample_of({pad(xbox, 0u, 0.0f), holding(sony, 0u, sony_a)}, 1u, config);
+    expect(got.by == PlayerTwo::Controller && got.two.buttons.a, "a slot used again at once is still player 2's");
+
+    // A sample whose controllers are not read (another window in front, a binding row's press): nobody plays, player 1's
+    // list is untouched, and player 2 is who it was after it, the mouse attached all the while.
+    nobody_here(config);
+    g_mouse_there = true;
+    (void)sample_of({pad(xbox, 0u, 0.0f), pad(xbox, 1u, 0.0f)}, 1u, config);
+    controls::play_co_star({}, config);
+    in::PlayerInput untouched;
+    untouched.buttons.a = true;
+    expect(galaxy::host::native_game_co_star(&untouched) == PlayerTwo::Nobody && untouched.buttons.a && !galaxy::host::co_star_rumble().on,
+           "not read: nobody plays player 2");
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(xbox, 1u, 0.0f)}, 0u, config);
+    expect(got.rumble.device.slot == 1u, "read again: player 2 is who it was");
+    // A real Wii Remote plays player 1: its samples read no controls, and nothing player 2 held stays held.
+    (void)sample_of({pad(xbox, 0u, 0.0f), holding(xbox, 1u, xbox_a)}, 1u, config);
+    galaxy::host::rest_native_game_co_star();
+    expect(galaxy::host::native_game_co_star(&untouched) == PlayerTwo::Nobody && !galaxy::host::co_star_rumble().on,
+           "a Wii Remote as player 1: nobody plays player 2");
+
+    // A button on a stick's direction holds until the stick is well back, as player 1's: near the level it is one press.
+    in::ControlsConfig by_stick = config;
+    by_stick.table(xbox)[in::GameInput::B] = {in::InputSource{in::SourceKind::AxisPositive, static_cast<std::uint8_t>(in::PadAxis::LeftY)}};
+    nobody_here(by_stick);
+    for (const auto [level, held] : {std::pair{0.45f, false}, std::pair{0.6f, true}, std::pair{0.45f, true}, std::pair{0.2f, false},
+                                     std::pair{0.45f, false}}) {
+        LivePad second = pad(xbox, 1u, 0.0f);
+        second.sample.axes[1] = level;
+        got = sample_of({pad(xbox, 0u, 0.0f), second}, 1u, by_stick);
+        expect(got.by == PlayerTwo::Controller && got.two.buttons.b == held, "a button on a stick holds until the stick is well back", level);
+    }
+
+    // Off: every controller is player 1's, a mouse too, and nothing of the last player 2 is kept.
+    galaxy::RuntimeSettings settings = galaxy::get_runtime_settings();
+    settings.co_star = false;
+    galaxy::set_runtime_settings(settings);
+    g_mouse_asked = 0;
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(xbox, 1u, 0.0f)}, 1u, config);
+    expect(got.by == PlayerTwo::Nobody && connected(got.one) == 2u && !got.rumble.on, "off: both controllers are player 1's");
+    got = sample_of({pad(xbox, 0u, 0.0f)}, 0u, config);
+    expect(got.by == PlayerTwo::Nobody && g_mouse_asked == 0, "off: the mouse is player 1's");
+    settings.co_star = true;
+    galaxy::set_runtime_settings(settings);
+    got = sample_of({pad(xbox, 0u, 0.0f), pad(xbox, 1u, 0.0f)}, 0u, config);
+    expect(got.rumble.device.slot == 0u, "on again: player 2 is the controller attached last");
+    nobody_here(config);
+    g_mouse_there = false;
 }
 
 }  // namespace
@@ -56,6 +244,7 @@ int main() {
     galaxy::set_runtime_settings(settings);
     const in::ControlsConfig config = in::default_controls_config();
     const in::ControlScheme scheme = in::ControlScheme::Xbox;
+    route_tests(config);
 
     // Half the stick for about half a second, in steps: the pointer moves as player 1's curve says at the controller's
     // speed (0.3 s + 0.7 s^3: 0.2375 of the speed at half), not the old straight 1.5 units a second (0.75 at half).
@@ -129,7 +318,7 @@ int main() {
     {
         settings.co_star = true;
         galaxy::set_runtime_settings(settings);
-        galaxy::host::controls::update_co_star(std::span<LivePad>(), 0u, config);
+        nobody_here(config);
         galaxy::host::controls::PadArrivals arrivals;
         const auto sony = [](std::uint32_t slot) { return pad(in::ControlScheme::PlayStation, slot, 1.0f); };
         std::vector<LivePad> list = {sony(0u)};
@@ -148,40 +337,35 @@ int main() {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         const float before = pointer_after(list, 1u, config);
         expect(before > 0.0f, "player 2 moves its pointer", before);
-        galaxy::host::controls::rest_co_star();
+        controls::play_co_star({}, config);
         in::PlayerInput none;
-        expect(!galaxy::host::native_game_co_star(&none) && !galaxy::host::co_star_rumble().on, "the window away: player 2 gives nothing");
+        expect(galaxy::host::native_game_co_star(&none) == PlayerTwo::Nobody && !galaxy::host::co_star_rumble().on, "the window away: player 2 gives nothing");
         for (LivePad& each : list) each.sample.axes = {};
         const float back = pointer_after(list, 1u, config);
         expect(back == before && galaxy::host::co_star_rumble().device == in::DeviceKey{scheme, 0u},
                "the window back: the same controller, its pointer where it was", back);
         settings.co_star = false;
         galaxy::set_runtime_settings(settings);
-        galaxy::host::controls::update_co_star(std::span<LivePad>(), 0u, config);
+        nobody_here(config);
         std::vector<LivePad> nobody_here(2u);
         expect(arrivals.newest(nobody_here) == 2u, "no controller: none is the newest");
     }
 
-    // IN3: one controller and a mouse: the mouse is player 2 (its pointer where the cursor is, left button A, right B),
-    // never with the setting off, two controllers, no mouse or a host menu open.
+    // IN3: one controller and a mouse: the mouse is player 2 (its pointer where the cursor is, left button A, right B).
     settings.co_star = true;
     galaxy::set_runtime_settings(settings);
-    const std::vector<LivePad> one = {pad(scheme, 0u, 0.0f)};
-    expect(galaxy::host::controls::co_star_takes_mouse(one, true, false), "IN3: one controller and a mouse: the mouse is player 2");
-    expect(!galaxy::host::controls::co_star_takes_mouse(one, false, false), "IN3: no mouse: no player 2");
-    expect(!galaxy::host::controls::co_star_takes_mouse(one, true, true), "IN3: a host menu open: the mouse is the menu's");
-    expect(!galaxy::host::controls::co_star_takes_mouse(after, true, false), "IN3: two controllers: player 2 is the second controller");
+    const controls::CoStarRoute by_the_mouse{PlayerTwo::Mouse, {}};
     galaxy::host::controls::PointerSample mouse;
     mouse.polled = true;
     mouse.window_focused = true;
     mouse.left_button = true;
     mouse.projected = {0.25f, -0.5f, true};
-    galaxy::host::controls::update_co_star(std::span<LivePad>(), 0u, config);
-    galaxy::host::controls::update_co_star_mouse(mouse);
+    nobody_here(config);
+    controls::play_co_star(by_the_mouse, config, mouse);
     in::PlayerInput by_mouse;
     in::PlayerInput expected;
     in::set_pointer(expected, 0.25f, -0.5f, true);
-    expect(galaxy::host::native_game_co_star(&by_mouse) && by_mouse.pointer_on, "IN3: the mouse's player 2 points");
+    expect(galaxy::host::native_game_co_star(&by_mouse) == PlayerTwo::Mouse && by_mouse.pointer_on, "IN3: the mouse's player 2 points");
     expect(std::fabs(by_mouse.pointer_x - expected.pointer_x) < 1e-6f && std::fabs(by_mouse.pointer_y - expected.pointer_y) < 1e-6f,
            "IN3: player 2's pointer is where the cursor is", by_mouse.pointer_x);
     expect(by_mouse.buttons.a && !by_mouse.buttons.b, "IN3: the left button is A");
@@ -189,12 +373,12 @@ int main() {
     mouse.projected.visible = false;
     mouse.left_button = false;
     mouse.right_button = true;
-    galaxy::host::controls::update_co_star_mouse(mouse);
-    expect(galaxy::host::native_game_co_star(&by_mouse) && !by_mouse.pointer_on && by_mouse.buttons.b,
+    controls::play_co_star(by_the_mouse, config, mouse);
+    expect(galaxy::host::native_game_co_star(&by_mouse) == PlayerTwo::Mouse && !by_mouse.pointer_on && by_mouse.buttons.b,
            "IN3: off the picture no pointer; the right button is B");
     mouse.window_focused = false;
-    galaxy::host::controls::update_co_star_mouse(mouse);
-    expect(galaxy::host::native_game_co_star(&by_mouse) && !by_mouse.buttons.b, "IN3: a window not in front hears no button");
+    controls::play_co_star(by_the_mouse, config, mouse);
+    expect(galaxy::host::native_game_co_star(&by_mouse) == PlayerTwo::Mouse && !by_mouse.buttons.b, "IN3: a window not in front hears no button");
 
     if (g_failures != 0) {
         std::fprintf(stderr, "co-star: %d failed\n", g_failures);

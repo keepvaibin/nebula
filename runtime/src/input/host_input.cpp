@@ -11,6 +11,7 @@
 #include "galaxy/input/co_star.h"
 #include "galaxy/input/controls_engine.h"
 #include "galaxy/input/device_presence.h"
+#include "galaxy/input/extension_devices.h"
 #include "galaxy/input/input_sample_hook.h"
 #include "galaxy/input/live_controls_engine.h"
 #include "galaxy/input/raw_mouse_win32.h"
@@ -146,10 +147,13 @@ void set_touch_controls_settings(const TouchControlsSettings&) noexcept {}
 
 void reset_touch_controls_places() noexcept {}
 
-bool keyboard_or_mouse_attached() noexcept {
-    const auto holds = [](const RAWINPUTDEVICELIST* devices, UINT listed) {
+namespace {
+
+// Whether the system lists an input device of either kind (RIM_TYPEKEYBOARD, RIM_TYPEMOUSE).
+bool raw_input_lists(DWORD kind, DWORD other) noexcept {
+    const auto holds = [kind, other](const RAWINPUTDEVICELIST* devices, UINT listed) {
         for (UINT i = 0; i < listed; ++i) {
-            if (devices[i].dwType == RIM_TYPEKEYBOARD || devices[i].dwType == RIM_TYPEMOUSE) {
+            if (devices[i].dwType == kind || devices[i].dwType == other) {
                 return true;
             }
         }
@@ -174,6 +178,16 @@ bool keyboard_or_mouse_attached() noexcept {
     } catch (...) {
         return true;
     }
+}
+
+}  // namespace
+
+bool keyboard_or_mouse_attached() noexcept {
+    return raw_input_lists(RIM_TYPEKEYBOARD, RIM_TYPEMOUSE);
+}
+
+bool mouse_attached() noexcept {
+    return raw_input_lists(RIM_TYPEMOUSE, RIM_TYPEMOUSE);
 }
 
 void set_input_missing_shown(bool shown) noexcept {
@@ -966,13 +980,15 @@ galaxy::input::NativeMousePointerProjection project_client_mouse_pointer(
 
 class WindowLiveControlsHost final : public LiveControlsHost {
 public:
-    WindowLiveControlsHost(HWND window, bool focused) : window_(window), focused_(focused) {}
+    WindowLiveControlsHost(HWND window, bool focused, const PointerSample* given)
+        : window_(window), focused_(focused), given_(given) {}
     std::uint64_t now_ms() override { return host_pointer_now_ms(); }
     std::uint64_t now_us() override { return controller_hid_now_us(); }
     bool injected(bool button) override { return native_pointer_input_injected(button); }
-    PresentCursor present_cursor() override { return &::galaxy::host::present_cursor; }
+    PresentCursor present_cursor() override { return given_ != nullptr ? nullptr : &::galaxy::host::present_cursor; }
     PresentCursor present_gyro() override { return &::galaxy::host::present_gyro; }
     PointerSample pointer(bool buttons_allowed, bool check_hover) override {
+        if (given_ != nullptr) return *given_;
         const auto provider = g_host_pointer_provider.load(std::memory_order_acquire);
         if (provider == nullptr) return {};
         auto position = provider();
@@ -1018,6 +1034,7 @@ public:
         return sample;
     }
     galaxy::input::NativeMousePointerProjection cursor() override {
+        if (given_ != nullptr) return given_->projected;
         POINT position{};
         HWND window = window_;
         bool active = focused_ && window != nullptr;
@@ -1035,6 +1052,7 @@ public:
 private:
     HWND window_;
     bool focused_;
+    const PointerSample* given_;  // an extension's mouse, in place of the window's; none: null
 };
 
 // A mod's first-person look holds the mouse (LiveControlsResult::mouse_look). The game's thread only says whether the
@@ -1065,6 +1083,8 @@ galaxy::input::PlayerInput build_live_input(
         clear_native_window_key_presses();
     }
     const LiveControls& controls = live_controls();
+    // A test's controllers and mouse, in place of the machine's own (extension_devices.h).
+    ExtensionDevices given = extension_devices(current_frame, controls.config);
     input::KeyboardSnapshot keyboard_sample;
     if (window_focused && !native_keyboard_captured) keyboard_sample = g_keyboard_events.sample();
     if (window_focused) {
@@ -1088,7 +1108,7 @@ galaxy::input::PlayerInput build_live_input(
     const bool controller_mode_polls =
         (input_mode == galaxy::RuntimeInputMode::Controller ||
          input_mode == galaxy::RuntimeInputMode::Auto) &&
-        window_focused;
+        (window_focused || given.given);
     const bool poll_controller =
         controller_mode_polls || (capturing && capture_scheme == galaxy::input::ControlScheme::Xbox);
     const galaxy::input::SchemeTuning& xbox_tuning =
@@ -1096,7 +1116,7 @@ galaxy::input::PlayerInput build_live_input(
     // Every XInput pad is read; the right stick arrives raw and the pointer
     // takes a radial dead zone.
     std::array<NativeHidControllerState, XUSER_MAX_COUNT> xinput_pads{};
-    const std::size_t xinput_count = poll_controller
+    const std::size_t xinput_count = poll_controller && !given.given
         ? poll_native_xinput_pads({xbox_tuning.stick_deadzone, xbox_tuning.stick_outer, xbox_tuning.stick_curve}, xinput_pads)
         : 0u;
     const float xinput_pointer_deadzone_fraction =
@@ -1112,7 +1132,8 @@ galaxy::input::PlayerInput build_live_input(
     }
     // The worker keeps the presses made since the last read; those made while the game did not listen are nobody's.
     static bool hid_was_read = false;
-    const bool read_hid = controller_mode_polls || (capturing && galaxy::input::scheme_uses_hid(capture_scheme));
+    const bool read_hid =
+        !given.given && (controller_mode_polls || (capturing && galaxy::input::scheme_uses_hid(capture_scheme)));
     if (read_hid) {
         ensure_controller_hid_started();
         static std::vector<LivePad> hid_pads;
@@ -1120,17 +1141,20 @@ galaxy::input::PlayerInput build_live_input(
         pads.insert(pads.end(), hid_pads.begin(), hid_pads.end());
     }
     hid_was_read = read_hid;
+    if (given.given) pads.assign(given.live().begin(), given.live().end());
     const std::span<LivePad> live_pads(pads.data(), pads.size());
     // A binding row takes its press from any controller, player 2's too, so before player 2 takes its own away.
     const bool capture_finished = service_binding_capture(live_pads);
-    // Player 2 (co-star mode): the controller attached last. The list's own order says nothing (XInput's users, then the
-    // HID slots, and a slot let go is used again).
+    // Player 2 (co-star mode): the controller attached last, or the mouse beside one controller. The list's own order says
+    // nothing (XInput's users, then the HID slots, and a slot let go is used again).
+    CoStarRoute co_star;
     if (controller_mode_polls && !capturing) {
         static PadArrivals arrivals;
-        update_co_star(live_pads, arrivals.newest(live_pads), controls.config);
-    } else {
-        rest_co_star();
+        const bool menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
+        const bool allowed = (host_window_input_enabled || given.given) && !menu;
+        co_star = take_co_star(live_pads, arrivals.newest(live_pads), {allowed, given.given ? &extension_mouse_attached : &mouse_attached});
     }
+    const bool mouse_for_co_star = co_star.by == PlayerTwo::Mouse;
     // Before the overlay takes the pads: the controller the player is using, for the CONTROLS page. A gyro counts at a
     // hand's turn (gyro_takes_icons: 1 rad/s), not a resting pad's drift; its motion is summed since the last read.
     static std::uint64_t last_icon_read_us = 0u;
@@ -1168,16 +1192,18 @@ galaxy::input::PlayerInput build_live_input(
         if (!keyboard_sample.positions_available)
             keyboard_levels = input::project_key_positions(keyboard_levels, input::KeyPositionMap{});
     }
+    if (given.given) {
+        keyboard_levels = {};
+        keyboard_levels.mouse = given.mouse_buttons;
+    }
     if (keyboard_levels.key(VK_MBUTTON)) keyboard_levels.mouse |= 1u << 2u;
     if (keyboard_levels.key(VK_XBUTTON1)) keyboard_levels.mouse |= 1u << 3u;
     if (keyboard_levels.key(VK_XBUTTON2)) keyboard_levels.mouse |= 1u << 4u;
-    // IN3: co-star mode with one controller and a mouse: the mouse is player 2's, out of player 1's controls.
+    // IN3: player 2's mouse is out of player 1's controls.
     const bool host_menu = galaxy::render::native_settings_overlay_visible() || galaxy::render::home_menu_visible();
-    const bool mouse_for_co_star =
-        host_window_input_enabled && co_star_takes_mouse(live_pads, keyboard_or_mouse_attached(), host_menu);
     if (mouse_for_co_star) keyboard_levels.mouse = 0u;
     const bool allow_absolute_pointer =
-        host_window_input_enabled && use_keyboard && !mouse_for_co_star &&
+        (host_window_input_enabled || given.mouse) && use_keyboard && !mouse_for_co_star &&
         !galaxy::is_wii_remote_mode(input_mode);
 
     LiveControlsFrame frame{controls.config};
@@ -1186,7 +1212,7 @@ galaxy::input::PlayerInput build_live_input(
     frame.script = script;
     frame.game_frame = current_frame;
     frame.script_pointer_grace_ms = 250u;
-    frame.window_focused = window_focused;
+    frame.window_focused = window_focused || given.given;
     frame.use_keyboard = use_keyboard;
     frame.use_pads = use_pads;
     frame.allow_absolute_pointer = allow_absolute_pointer;
@@ -1195,9 +1221,9 @@ galaxy::input::PlayerInput build_live_input(
     frame.host_menu = host_menu;
     frame.tilt_section = tilt_section;
     static LiveControlsEngine engine;
-    WindowLiveControlsHost host(focused_window, window_focused);
+    WindowLiveControlsHost host(focused_window, window_focused, given.given ? &given.pointer : nullptr);
     auto result = engine.sample(frame, host);
-    if (mouse_for_co_star) update_co_star_mouse(host.pointer(true, false));
+    play_co_star(co_star, controls.config, mouse_for_co_star ? host.pointer(true, false) : PointerSample{});
     g_gestures_by_motion.store(result.gestures_by_motion, std::memory_order_relaxed);
     hold_mouse_for_look(focused_window, result.mouse_look && window_focused);
     g_rumble_host = {};
