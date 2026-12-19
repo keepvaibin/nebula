@@ -92,7 +92,13 @@ def benchmark(bins, pak, work, env):
         return 0, "no result (exit %d): %s" % (code, run / "run.log")
     if code != 0 or result.get("status") != "complete":
         return 0, "exit %d, status %s: %s" % (code, result.get("status"), run / "run.log")
-    return sum(len(r.get("scenes") or []) for r in result.get("runs") or []), ""
+    # Of the steps the benchmark says it has, each one played: the result's scenes hold several steps of one stage.
+    log_text = (run / "run.log").read_text(encoding="utf-8", errors="replace")
+    asked = re.search(r"^\[benchmark\] (\d+) steps", log_text, re.M)
+    played = {int(n) for n in re.findall(r"^\[benchmark\] (\d+)/\d+ ", log_text, re.M)}
+    if asked is None or len(played) != int(asked.group(1)):
+        return 0, "%d of %s steps played: %s" % (len(played), asked.group(1) if asked else "?", run / "run.log")
+    return len(played), ""
 
 
 def make(a):
