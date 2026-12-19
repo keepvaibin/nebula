@@ -23,6 +23,16 @@ function(native_test name)
     endif()
     add_test(NAME ${name} COMMAND ${name})
     add_dependencies(native_tests ${name})
+    # A new profile builds a test's own files again, as it does the game's (native/CMakeLists.txt): an object of the old
+    # profile beside new ones stops the ThinLTO link ("ProfileSummary: IDs have conflicting values").
+    if(NEBULA_PGO)
+        foreach(source IN LISTS arg_SOURCES ITEMS "${CMAKE_CURRENT_LIST_DIR}/test_support.c")
+            get_property(needs SOURCE "${source}" PROPERTY OBJECT_DEPENDS)
+            if(NOT game_profile IN_LIST needs)
+                set_property(SOURCE "${source}" APPEND PROPERTY OBJECT_DEPENDS "${game_profile}")
+            endif()
+        endforeach()
+    endif()
 endfunction()
 
 set(game_src "${petari}/src/Game")
