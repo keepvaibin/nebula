@@ -1240,7 +1240,9 @@ void RenderCore::rt_prepare_ahead() {
     }
     // Once the raster's own are made: begun beside them on a cold driver cache, its 36 compiles held the start's set
     // back from 0.7 to 6.2 s and a stage's first draws missed their pipelines (rtp-fix-plain, 12-18). Out of play still
-    // (a title, a menu, a load): a load waits for them (RenderCore::pipeline_progress).
+    // (a title, a menu, a load): a load waits for them (RenderCore::pipeline_progress), loads from the pipeline cache
+    // alone (rt_prepare): with the look not ray traced nothing is compiled, and a pass the cache lacks is made once the
+    // player asks for ray tracing (TO-PEER 49).
     const galaxy::render::PipelineProgress progress = pipeline_progress();  // registered, not queued yet: left
     if (progress.done == 0u || progress.left != 0u || progress.later != 0u) {
         return;

@@ -635,6 +635,23 @@ bool a_settled_light_keeps_its_detail() {
                   "rt_lights_space.hlsl: a settled pixel (its noise at most a small share of its light) keeps its value before any tap");
 }
 
+// With ray tracing off nothing of it is compiled (TO-PEER 49): rt_backend_d3d12.cpp's passes made ahead are loaded from
+// the pipeline cache alone (make_pass's last argument, cached_only, true), a pass not yet begun is not loaded once the set
+// is let go, and the cold-pass diagnostic loads none ahead. Compiling them held a cold driver's boot 20.2 s (NEB-N05).
+bool ray_tracing_off_compiles_nothing() {
+    std::ifstream in(g_root + "/runtime/src/render/rt/rt_backend_d3d12.cpp", std::ios::binary);
+    std::ostringstream read;
+    read << in.rdbuf();
+    const std::string text = body(read.str(), "bool rt_prepare(gpu::Device* device) {");
+    const size_t cold = text.find("kRtDiagnoseColdPipelines"), begin = text.find("p.maker.begin("),
+                 cancelled = text.find("if (!p.cancelled.load(std::memory_order_acquire)) {", begin),
+                 load = text.find("D3D12_PIPELINE_STATE_FLAG_NONE, index, p.pipelines[index], true);", begin);
+    return expect(cold != std::string::npos && cold < begin && begin != std::string::npos && cancelled != std::string::npos &&
+                      load != std::string::npos && cancelled < load &&
+                      text.find("p.pipelines[index], false)") == std::string::npos,
+                  "rt_backend_d3d12.cpp: rt_prepare loads its passes from the cache alone, none once let go, none for the cold diagnostic");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -654,6 +671,7 @@ int main(int argc, char** argv) {
     ok &= maps_are_read_at_their_footprint();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
+    ok &= ray_tracing_off_compiles_nothing();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
