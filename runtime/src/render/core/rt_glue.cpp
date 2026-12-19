@@ -1004,11 +1004,8 @@ std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, con
     if (live != nullptr && look.program_at != 0u && material.material != NEBULA_MODEL_NONE) {
         const core::GpuModel& model = registries.model(material.model);
         const std::size_t first = look.program_at >= model.programs_from ? (look.program_at - model.programs_from) / 4u : model.programs.size();
-        float was[4], is[4];
-        if (first < model.programs.size() &&
-            core::rt_program_evaluate(model.programs.data() + first, model.programs.size() - first, look.environment, 0.0f, nullptr, was) &&
-            core::rt_program_evaluate(model.programs.data() + first, model.programs.size() - first, look.environment, 0.0f, live, is)) {
-            record = core::rt_record_live(record, was, is);
+        if (first < model.programs.size()) {
+            record = core::rt_record_program(record, model.programs.data() + first, model.programs.size() - first, look.environment, live);
         }
     }
     return pbr::with_maps(record, maps);

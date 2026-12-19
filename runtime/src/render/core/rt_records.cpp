@@ -8,6 +8,7 @@
 
 #include "galaxy/render/rt/rt_stage.h"
 #include "render/core/rt_emitters.h"
+#include "render/core/rt_program_tint.h"
 #include "render/core/rt_stages.h"
 
 namespace galaxy::render::core {
@@ -177,6 +178,126 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
         if (was >= kDark) {
             s.emission = s.emission * std::min(is / was, kMostTimes);
         }
+    }
+    return pbr::pack_surface(s);
+}
+
+pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count, std::uint32_t env,
+                                     const std::uint32_t* live) noexcept {
+    constexpr std::uint32_t kSteps = 16u;  // the map's texels looked at, black to white
+    constexpr float kAlike = 0.5f / 255.0f;
+    constexpr float kShare = 2.0f / 255.0f;  // as near as one share of a colour comes out in the program's eight bits
+    constexpr float kDark = 8.0f / 255.0f;
+    constexpr float kMostTimes = 8.0f;  // as far as a record's gain goes
+    float was[4], is[4];  // at a mid grey of the map
+    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was) || !rt_program_evaluate(words, count, env, 0.0f, live, is)) {
+        return cooked_record;
+    }
+    const pbr::SurfaceNumbers cooked = pbr::unpack_surface(cooked_record);
+    const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
+    const bool based = cooked.base.x != 0.0f || cooked.base.y != 0.0f || cooked.base.z != 0.0f;
+    // The vertex colour on the gain alone or the base alone: the program, run with one grey for it, cannot say which part
+    // of its colour that was. On both (the Toads' caps) it is one share of the whole, which the lift below holds.
+    if (!textured || cooked.metalness > 0.0f || !based || cooked.vertex_on_map != cooked.vertex_on_base) {
+        return rt_record_live(cooked_record, was, is);
+    }
+    // A fade or a tint takes one share of each channel at a mid grey and at white alike, and rt_record_live keeps the
+    // cook's own gain and base through it. Only a change that does not is fitted.
+    float was_white[4], is_white[4];
+    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was_white, 1.0f) ||
+        !rt_program_evaluate(words, count, env, 0.0f, live, is_white, 1.0f)) {
+        return cooked_record;
+    }
+    float from[3], to[3];  // each channel's file and live colour, at whichever of the two the file shows more of it
+    bool unchanged = true, shared = true;
+    for (int c = 0; c < 3; ++c) {
+        const bool at_white = was_white[c] > was[c];
+        from[c] = at_white ? was_white[c] : was[c];
+        to[c] = at_white ? is_white[c] : is[c];
+        const float other_was = at_white ? was[c] : was_white[c], other_is = at_white ? is[c] : is_white[c];
+        // Too dark in both to say a share: what was added is the same at both.
+        const float expected = from[c] >= kDark ? other_was * std::max(to[c] / from[c], 0.0f) : other_was + to[c] - from[c];
+        unchanged = unchanged && std::fabs(is[c] - was[c]) < kAlike && std::fabs(is_white[c] - was_white[c]) < kAlike;
+        shared = shared && std::fabs(other_is - expected) <= kShare;
+    }
+    if (unchanged) {
+        return cooked_record;
+    }
+    if (shared) {
+        return rt_record_live(cooked_record, from, to);
+    }
+    // The program's colour with its map the grey of step `n`, as the screen holds it, in the art's encoding.
+    const auto colour_at = [&](std::uint32_t n, const std::uint32_t* block, float out[3]) {
+        float c[4] = {};
+        rt_program_evaluate(words, count, env, 0.0f, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
+        for (int k = 0; k < 3; ++k) {
+            out[k] = std::clamp(c[k], 0.0f, 1.0f);
+        }
+    };
+    // The fit's texels: where a channel of the file's own colours is between its stops, a step past at each end. A grey
+    // under them or over them says nothing of the blend, and over black to white a line lies far flatter than the cook's.
+    float file[kSteps + 1u][3];
+    std::uint32_t first = kSteps + 1u, last = 0u;
+    for (std::uint32_t n = 0; n <= kSteps; ++n) {
+        colour_at(n, nullptr, file[n]);
+        for (const float v : file[n]) {
+            if (v > kAlike && v < 1.0f - kAlike) {
+                first = std::min(first, n);
+                last = std::max(last, n);
+            }
+        }
+    }
+    const std::uint32_t lo = first > last ? 0u : first - std::min(first, 1u);
+    const std::uint32_t hi = first > last ? kSteps : std::min(last + 1u, kSteps);
+    float now[kSteps + 1u][3];
+    bool unseen = true;  // a change only at greys the art does not use
+    for (std::uint32_t n = lo; n <= hi; ++n) {
+        colour_at(n, live, now[n]);
+        for (int c = 0; c < 3; ++c) {
+            unseen = unseen && std::fabs(now[n][c] - file[n][c]) < kAlike;
+        }
+    }
+    if (unseen) {
+        return cooked_record;
+    }
+    // The cook's lift: the record's white texel over the program's, by the least of the channels the program has at its
+    // brightest there (a fitted line runs a little past the others).
+    const float white[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
+    const float top = std::max({file[kSteps][0], file[kSteps][1], file[kSteps][2]});
+    if (top < kDark) {
+        return rt_record_live(cooked_record, from, to);
+    }
+    float lift = kMostTimes;
+    for (int c = 0; c < 3; ++c) {
+        if (file[kSteps][c] >= top - kAlike) {
+            lift = std::min(lift, white[c] / top);
+        }
+    }
+    lift = std::clamp(lift, 0.25f, 4.0f);
+    // What rt_record_live does to a light that follows the colour stays; the gain and the base are the fit's.
+    pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, from, to));
+    // Least squares, a channel at a time, over what the record shows of each texel (pbr_art_texel), the trapezoid's way:
+    // each end counts half, standing for half a step. Counted whole, the top one flattens the line and dims a cap.
+    const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
+    const auto weight = [&](std::uint32_t n) { return n == lo || n == hi ? 0.5f : 1.0f; };
+    const float points = static_cast<float>(hi - lo);  // their weights' sum
+    float mean = 0.0f;
+    for (std::uint32_t n = lo; n <= hi; ++n) {
+        mean += weight(n) * shown(n) / points;
+    }
+    float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
+    float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
+    for (int c = 0; c < 3; ++c) {
+        float level = 0.0f, spread = 0.0f, along = 0.0f;
+        for (std::uint32_t n = lo; n <= hi; ++n) {
+            const float off = shown(n) - mean;
+            level += weight(n) * lift * now[n][c] / points;
+            spread += weight(n) * off * off;
+            along += weight(n) * off * lift * now[n][c];
+        }
+        const float slope = spread > 1e-6f ? std::clamp(along / spread, -kMostTimes, kMostTimes) : 0.0f;
+        *gain[c] = slope;
+        *base[c] = std::clamp(level - slope * mean, -kMostTimes, kMostTimes);
     }
     return pbr::pack_surface(s);
 }

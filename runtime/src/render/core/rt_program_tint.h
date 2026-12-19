@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "galaxy/render/pbr/surface_record.h"
+
 namespace galaxy::render::core {
 
 inline constexpr std::uint32_t kRtProgramHeadWords = 28u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES / 4
@@ -56,12 +58,12 @@ inline constexpr float kFraction[8] = {1.0f, 223.0f / 255.0f, 191.0f / 255.0f, 1
 }  // namespace program_tint
 
 // The program at `words` (`count` words: its head and stages, rt_measure.rs program) evaluated as the cook does with
-// the map numbered `env` at `env_value` (white 1, black 0), every other map mid grey and each colour channel as the
-// rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs raster_colour). `live`: the
-// draw's block (rt_glue.cpp rt_program_live: word 0 its mask, words 1-14 head words 5-18), or null. False where the
-// words are not a program.
+// the map numbered `env` at `env_value` (white 1, black 0), every other map the grey `texel` (mid grey unless given) and
+// each colour channel as the rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs
+// raster_colour). `live`: the draw's block (rt_glue.cpp rt_program_live: word 0 its mask, words 1-14 head words 5-18),
+// or null. False where the words are not a program.
 inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, std::uint32_t env, float env_value, const std::uint32_t* live,
-                                float out[4]) {
+                                float out[4], float texel = 0.5f) {
     using namespace program_tint;
     if (words == nullptr || count < kRtProgramHeadWords) {
         return false;
@@ -103,6 +105,7 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
     const Rgba ambient[2] = {rgba8(head[17]), rgba8(head[18])};
     const std::uint32_t bits = head[19];
     const Rgba grey{{0.5f, 0.5f, 0.5f, 1.0f}};
+    const Rgba mapped{{texel, texel, texel, 1.0f}};
     // The rasteriser's colour `code` under full light (rt_common.hlsli rt_program_raster, the lights' alpha whole).
     const auto raster = [&](std::uint32_t code) -> Rgba {
         const std::uint32_t n = (code == 0u || code == 4u) ? 0u : (code == 1u || code == 5u) ? 1u : 2u;
@@ -132,7 +135,7 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
         const std::uint32_t map_n = sx & 255u;
         Rgba t{{0.0f, 0.0f, 0.0f, 0.0f}};
         if (map_n != 255u) {
-            const Rgba read = map_n == env ? Rgba{{env_value, env_value, env_value, 1.0f}} : grey;
+            const Rgba read = map_n == env ? Rgba{{env_value, env_value, env_value, 1.0f}} : mapped;
             t = swapped(read, swaps[sx >> 20u & 3u]);
         }
         const Rgba ras = swapped(raster(sx >> 8u & 255u), swaps[sx >> 16u & 3u]);
@@ -249,5 +252,13 @@ inline bool rt_program_env_tint(const std::uint32_t* words, std::size_t count, s
     }
     return true;
 }
+
+// The record in the colours the program has at this draw, `live`'s values over the file's (rt_records.cpp). A textured
+// surface whose art has a base is a blend of two colours by its map (every Toad's cap: clamp(2 (C0 + map^2)), C0 its
+// brother's own), and no share of the old colours makes the new: its gain and base are fitted anew to the program over
+// its map's texels, at the brightness the cook lifted the record to. Every other record goes by rt_record_live, and so
+// does one whose change is one share of each channel (a fade), or whose vertex colour is on the gain or the base alone.
+[[nodiscard]] pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count,
+                                                   std::uint32_t env, const std::uint32_t* live) noexcept;
 
 }  // namespace galaxy::render::core

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The pak's surfaces as the tracer takes them (core/rt_records.h), on the importer's own golden section: a material finds
 // its record and its maps, one whose colour's map is another has none, a damaged section gives nothing, a stage has the
-// one sun its record has, a colour the game changes changes the record and no other number of it, and a frame writes
-// each record once, on 64 bytes.
+// one sun its record has, a colour the game changes changes the record and no other number of it, a blend of two colours
+// is fitted anew (the Toads' caps), and a frame writes each record once, on 64 bytes.
 #include "render/core/rt_records.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -12,7 +13,9 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <vector>
 
+#include "render/core/rt_program_tint.h"
 #include "render/core/rt_stages.h"
 
 namespace {
@@ -184,6 +187,172 @@ void the_live_colour() {
     expect(std::fabs(pulsed.emission.x - 50.0f) < 0.5f, "a light that follows the colour is dimmed with it");
 }
 
+// The Toads' cap (Kinopio.bdl Clothes_v): its first stage, clamp(2 (C0 + map^2)) over map 0, C0 by ColorChange.brk. The
+// record is the cook's of the red one, the vertex colour on its gain and its base as the cook has it.
+void the_two_colour_blend() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    struct Toad {
+        const char* name;
+        int c0[3];
+        float spot_low[3], spot_high[3];  // what its spots show, within
+    };
+    const Toad toads[5] = {
+        {"blue", {-74, -46, 0}, {0.0f, 0.35f, 0.95f}, {0.25f, 0.65f, 1.0f}},
+        {"green", {-103, 0, -103}, {0.0f, 0.95f, 0.0f}, {0.05f, 1.0f, 0.05f}},
+        {"purple", {68, -98, 0}, {0.95f, 0.0f, 0.65f}, {1.0f, 0.05f, 1.0f}},
+        {"red", {211, -103, -107}, {0.95f, 0.0f, 0.0f}, {1.0f, 0.1f, 0.1f}},
+        {"yellow", {244, 49, -88}, {0.95f, 0.95f, 0.0f}, {1.0f, 1.0f, 0.1f}},
+    };
+    const Toad& red = toads[3];
+    std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+    program[0] = 1u;  // one stage, no colour channel
+    for (int t = 1; t <= 4; ++t) {
+        program[t] = 0x03020100u;  // each swap table as it is
+    }
+    program[5] = halves(red.c0[0], red.c0[1]);
+    program[6] = halves(red.c0[2], 0);
+    std::uint32_t* const stage = program.data() + kRtProgramHeadWords;
+    stage[1] = 15u | 8u << 8u | 8u << 16u | 2u << 24u;  // zero, the map, the map, C0
+    stage[2] = 1u << 12u | 1u << 16u;                   // added, doubled, clamped
+    stage[3] = 0x07070707u;                             // no alpha
+    stage[4] = 1u << 16u;
+    const auto live_of = [&](int r, int g, int b) {
+        std::array<std::uint32_t, 15> block{};
+        block[0] = 1u;  // C0
+        block[1] = halves(r, g);
+        block[2] = halves(b, 0);
+        return block;
+    };
+
+    float mid[4], same[4], cap[4];
+    expect(rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, mid) &&
+               rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, same, 0.5f) &&
+               rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, cap, 0.95f),
+           "the cap's stage evaluates");
+    expect(std::equal(mid, mid + 4, same), "no texel given is mid grey");
+    expect(mid[0] == 1.0f && mid[1] == 0.0f && std::fabs(cap[1] - 2.0f * (-103.0f / 255.0f + 0.9025f)) < 0.001f, "at the texel given");
+
+    pbr::SurfaceNumbers s;
+    s.gain = {0.0f, 4.93f, 4.81f};
+    s.base = {1.91f, -2.83f, -2.79f};
+    s.roughness = 0.4f;
+    s.texture[0] = 5u;
+    s.texture[3] = 5u;
+    s.vertex_on_map = true;
+    s.vertex_on_base = true;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    // The record's colour at a texel as the shader has it (surface_closure.hlsli pbr_art: past white it comes down whole).
+    const auto art = [](const pbr::SurfaceRecord& record, float texel) {
+        const pbr::SurfaceNumbers n = pbr::unpack_surface(record);
+        std::array<float, 3> c = {std::max(n.gain.x * texel + n.base.x, 0.0f), std::max(n.gain.y * texel + n.base.y, 0.0f),
+                                  std::max(n.gain.z * texel + n.base.z, 0.0f)};
+        const float over = std::max({c[0], c[1], c[2], 1.0f});
+        for (float& v : c) {
+            v /= over;
+        }
+        return c;
+    };
+    const auto lifted = [](const pbr::SurfaceRecord& record, float texel) {
+        const pbr::SurfaceNumbers n = pbr::unpack_surface(record);
+        return std::min({n.gain.x * texel + n.base.x, n.gain.y * texel + n.base.y, n.gain.z * texel + n.base.z});
+    };
+    const float captain = lifted(cooked, 0.95f);
+    expect(captain > 1.7f, "the captain's cap is lifted past white");
+
+    const auto at_file = live_of(red.c0[0], red.c0[1], red.c0[2]);
+    expect(rt_record_program(cooked, program.data(), program.size(), 7u, at_file.data()) == cooked, "the file's own C0: the record as it is");
+
+    for (const Toad& toad : toads) {
+        const auto block = live_of(toad.c0[0], toad.c0[1], toad.c0[2]);
+        const pbr::SurfaceRecord turned = rt_record_program(cooked, program.data(), program.size(), 7u, block.data());
+        const std::string name = toad.name;
+        const std::array<float, 3> top = art(turned, 0.95f), spot = art(turned, 0.6f);
+        expect(std::min({top[0], top[1], top[2]}) > 0.9f, name + " Toad: a white cap");
+        // Past white the shader shows white, so the captain's lift is the floor: a fit dimmer than it greys the cap.
+        expect(lifted(turned, 0.95f) > captain - 0.15f, name + " Toad: lifted as the captain's, " + std::to_string(lifted(turned, 0.95f)));
+        for (int c = 0; c < 3; ++c) {
+            expect(spot[c] >= toad.spot_low[c] && spot[c] <= toad.spot_high[c],
+                   name + " Toad: its spots' channel " + std::to_string(c) + " is " + std::to_string(spot[c]));
+        }
+        bool rest = turned.words[10] == cooked.words[10];
+        for (int k = 2; k < 16; ++k) {
+            rest = rest && (k == 11 || turned.words[k] == cooked.words[k]);
+        }
+        expect(rest && (turned.words[11] & ~(3u << 28)) == (cooked.words[11] & ~(3u << 28)), name + " Toad: the gain and base alone");
+        if (name == "green") {
+            // Its red and blue run the curve the cook fitted for the red one's green (C0 -103): the fit is the cook's.
+            const pbr::SurfaceNumbers n = pbr::unpack_surface(turned);
+            for (const float texel : {0.6f, 0.95f}) {
+                const float cooks = std::max(s.gain.y * texel + s.base.y, 0.0f);
+                for (const float fitted : {n.gain.x * texel + n.base.x, n.gain.z * texel + n.base.z}) {
+                    expect(std::fabs(std::max(fitted, 0.0f) - cooks) < 0.15f,
+                           "the fit of the cap's curve is the cook's, " + std::to_string(fitted) + " at " + std::to_string(texel));
+                }
+            }
+        }
+    }
+
+    // A fade is one share of each channel: the cook's gain and base keep their shape through it. A second stage times C1,
+    // white in the file and half that now; at a mid grey the red one's green and blue are dark, at white they are not.
+    std::vector<std::uint32_t> faded = program;
+    faded.resize(program.size() + kRtProgramStageWords, 0u);
+    faded[0] = 2u;
+    faded[7] = halves(255, 255);
+    faded[8] = halves(255, 0);
+    std::uint32_t* const times = faded.data() + kRtProgramHeadWords + kRtProgramStageWords;
+    times[1] = 15u | 0u << 8u | 4u << 16u | 15u << 24u;  // zero to the last colour, by C1
+    times[2] = 1u << 16u;
+    times[3] = 0x07070707u;
+    times[4] = 1u << 16u;
+    auto half = at_file;
+    half[0] = 3u;  // C0 as the file has it, and C1
+    half[3] = halves(128, 128);
+    half[4] = halves(128, 0);
+    const pbr::SurfaceNumbers dimmed = pbr::unpack_surface(rt_record_program(cooked, faded.data(), faded.size(), 7u, half.data()));
+    const pbr::SurfaceNumbers kept = pbr::unpack_surface(cooked);
+    const float share = 128.0f / 255.0f;
+    const auto shares = [share](pbr::float3 now, pbr::float3 was) {
+        return std::fabs(now.x - share * was.x) < 0.02f && std::fabs(now.y - share * was.y) < 0.02f && std::fabs(now.z - share * was.z) < 0.02f;
+    };
+    expect(shares(dimmed.gain, kept.gain) && shares(dimmed.base, kept.base),
+           "a half fade: every gain and base half the cook's, " + std::to_string(dimmed.gain.y) + " " + std::to_string(dimmed.base.y));
+
+    // A record of no blend goes by its share of the colours, as rt_record_live has it: no base, no map, or a metal.
+    const auto blue = live_of(toads[0].c0[0], toads[0].c0[1], toads[0].c0[2]);
+    float was[4], is[4];
+    expect(rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, was) &&
+               rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, blue.data(), is),
+           "the blue one's C0 evaluates");
+    pbr::SurfaceNumbers plain = s, bare = s, metal = s;
+    plain.base = {0.0f, 0.0f, 0.0f};
+    bare.texture[0] = pbr::kNoTexture;
+    metal.metalness = 1.0f;
+    metal.f0_from_art = true;
+    for (const pbr::SurfaceNumbers& other : {plain, bare, metal}) {
+        const pbr::SurfaceRecord record = pbr::pack_surface(other);
+        expect(rt_record_program(record, program.data(), program.size(), 7u, blue.data()) == rt_record_live(record, was, is),
+               "no blend: its share of the colours");
+    }
+    // The vertex colour on the gain alone or the base alone: not fitted. On neither, as on both, it is.
+    pbr::SurfaceNumbers on_map = s, on_base = s, on_neither = s;
+    on_map.vertex_on_base = false;
+    on_base.vertex_on_map = false;
+    on_neither.vertex_on_map = false;
+    on_neither.vertex_on_base = false;
+    for (const pbr::SurfaceNumbers& other : {on_map, on_base}) {
+        const pbr::SurfaceRecord record = pbr::pack_surface(other);
+        expect(rt_record_program(record, program.data(), program.size(), 7u, blue.data()) == rt_record_live(record, was, is),
+               "a vertex colour on one of the two: its share of the colours");
+    }
+    const pbr::SurfaceRecord neither = pbr::pack_surface(on_neither);
+    expect(!(rt_record_program(neither, program.data(), program.size(), 7u, blue.data()) == rt_record_live(neither, was, is)),
+           "no vertex colour: fitted");
+    expect(rt_record_program(cooked, program.data(), kRtProgramHeadWords - 1u, 7u, blue.data()) == cooked,
+           "planted: words that are no program change nothing");
+}
+
 // One surface, one roughness and metal, whichever word a pass reads.
 void the_look_of_a_record() {
     pbr::SurfaceNumbers s;
@@ -226,6 +395,7 @@ int main(int count, char** arguments) {
     the_pak(section_of(arguments[1]));
     the_stage_light();
     the_live_colour();
+    the_two_colour_blend();
     the_look_of_a_record();
     the_list();
     if (g_failed == 0) {
