@@ -23,7 +23,8 @@ class Units(unittest.TestCase):
         listed = json.loads(suite.read_text(encoding="utf-8"))["tests"]
         self.assertEqual(sorted(t for u in units for t in u), sorted(listed), "every test once")
         self.assertIn(["save-files", "save-files-again"], units)
-        self.assertEqual(len(units), len(listed) - 2)
+        self.assertIn(["rt-on-in-play-cold", "rt-on-in-play-again", "rt-toggled-in-play"], units)
+        self.assertEqual(len(units), len(listed) - 4)
         self.assertEqual(list(starts.suite_tests(suite, ["boot", "save-newer"])), ["boot", "save-newer"])
 
 

@@ -1,0 +1,53 @@
+{
+  "harness": 1,
+  "name": "rt-toggled-cold",
+  "about": "Ray Traced turned off and on every 90 frames while its passes compile, every one of them cold (--diagnostics rt-cold-pipelines): turning it off never waits for a pass the driver is compiling, and on again takes the same passes up where they are. Once the wait held the picture for the rest of the compile, 28 s. A card that cannot trace says so.",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 400,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=ray_traced",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 1450,
+      "end": true
+    }
+  ],
+  "diagnostics": [
+    "rt-toggle",
+    "rt-cold-pipelines"
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] passes: off while they are being made: those begun go on behind|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "\\[rt\\] passes: on again while they are being made: the same ones go on|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "a Present in play waited [0-9]{5,} us"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ]
+}

@@ -79,6 +79,7 @@
     "rt-on-in-play-again",
     "rt-on-in-play-cancelled",
     "rt-toggled-in-play",
+    "rt-toggled-cold",
     "rt-device-lost-twice",
     "rt-water-rings",
     "hdr-arrival"

@@ -1,9 +1,10 @@
 {
   "harness": 1,
   "name": "rt-on-in-play-cancelled",
-  "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache, then the Original look before the tracer has started: the raster is shown throughout, nothing is compiled in play and the waiting start is cancelled. A card that cannot trace says so.",
+  "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache, then the Original look before the tracer has started: the raster is shown throughout, nothing is compiled in play and the waiting start is cancelled. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone.",
   "renderers": [
-    "d3d12"
+    "d3d12",
+    "vulkan"
   ],
   "save": {
     "spin": true
@@ -66,7 +67,7 @@
       "log": "ray tracing asked for; the raster is shown until|\\[rt\\] caps .*: ray-queries=0 "
     },
     {
-      "log": "\\[rt\\] ray tracing is off \\(its start had not finished: cancelled\\)|\\[rt\\] caps .*: ray-queries=0 "
+      "log": "\\[rt\\] ray tracing is off \\(its start had not finished: cancelled\\)|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
     },
     {
       "no_log": "compiled, not loaded from a cache"

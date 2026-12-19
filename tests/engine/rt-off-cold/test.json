@@ -1,9 +1,10 @@
 {
   "harness": 1,
   "name": "rt-off-cold",
-  "about": "A start with ray tracing off on a card that traces, at the game's own speed and with the run's own empty pipeline cache: what the tracer would need is loaded from the cache alone and none of it is compiled. Compiled then, the tracer's passes and its 17,000 visibility forms held a cold start for 10 to 20 s (NEB-N05). A card that cannot trace says so.",
+  "about": "A start with ray tracing off on a card that traces, at the game's own speed and with the run's own empty pipeline cache: what the tracer would need is loaded from the cache alone and none of it is compiled. Compiled then, the tracer's passes and its 17,000 visibility forms held a cold start for 10 to 20 s (NEB-N05). A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone.",
   "renderers": [
-    "d3d12"
+    "d3d12",
+    "vulkan"
   ],
   "save": {
     "spin": true
@@ -27,7 +28,7 @@
   ],
   "expect": [
     {
-      "log": "\\[rt\\] passes ahead: [0-9]+ loaded from the cache, [0-9]+ not in it|\\[rt\\] caps .*: ray-queries=0 "
+      "log": "\\[rt\\] passes ahead: [0-9]+ loaded from the cache, [0-9]+ not in it|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
     },
     {
       "no_log": "compiled, not loaded from a cache"
@@ -48,7 +49,7 @@
       "no_log": "NEB-N0"
     },
     {
-      "log": "visibility forms ahead: [0-9]+ loaded from the cache, [1-9][0-9]+ not in it|\\[rt\\] caps .*: ray-queries=0 "
+      "log": "visibility forms ahead: [0-9]+ loaded from the cache, [1-9][0-9]+ not in it|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
     },
     {
       "no_log": "draining for"

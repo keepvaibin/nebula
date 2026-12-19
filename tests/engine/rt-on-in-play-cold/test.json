@@ -1,9 +1,10 @@
 {
   "harness": 1,
   "name": "rt-on-in-play-cold",
-  "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache: nothing more than a few forms is compiled in play, the raster is shown, and the tracer starts after the next scene load. A card that cannot trace says so.",
+  "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache: nothing more than a few forms is compiled in play, the raster is shown, and the tracer starts after the next scene load. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone. The run ends once that load is through: it waits for every pass, 15 to 45 s on a driver that has none of them, and the cache then holds them all for rt-on-in-play-again and rt-toggled-in-play.",
   "renderers": [
-    "d3d12"
+    "d3d12",
+    "vulkan"
   ],
   "save": {
     "spin": true
@@ -12,7 +13,7 @@
     "name": "EggStarGalaxy",
     "scenario": 1
   },
-  "limit_seconds": 300,
+  "limit_seconds": 420,
   "time": "real",
   "settings": [
     "GALAXY_LOOK=original",
@@ -53,6 +54,16 @@
     },
     {
       "at": 2600,
+      "wait": true
+    },
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "AstroGalaxy"
+        }
+      },
+      "timeout": 5400,
       "end": true
     }
   ],
@@ -73,7 +84,7 @@
       "no_log": "NEB-N0"
     },
     {
-      "log": "makes what the cache does not hold|\\[rt\\] caps .*: ray-queries=0 "
+      "log": "makes what the cache does not hold|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
     },
     {
       "log": "ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
