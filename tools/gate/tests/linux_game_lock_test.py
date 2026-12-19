@@ -42,7 +42,7 @@ def store(form, word=b""):
 def version_files(folder, seen, name, form, slow, shared):
     script(folder / "nebula", '#!/bin/sh\necho "game %s" >> "%s"\n' % (name, seen.as_posix()))
     script(folder / "nebula-game.sh", shared)
-    script(folder / "nebula-import", '#!/bin/sh\necho "import $$" >> "%s"\nmkdir "$4" || exit 7\nfor n in 1 2 3 4 5 6 7 8; do\n    printf "%%s\\n" "$$" > "$4/part$n" || exit 6\n'
+    script(folder / "nebula-import", '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\necho "import $$" >> "%s"\nmkdir "$4" || exit 7\nfor n in 1 2 3 4 5 6 7 8; do\n    printf "%%s\\n" "$$" > "$4/part$n" || exit 6\n'
            '    sleep %s\ndone\nprintf "NEBSTORE\\%03o\\000\\000\\000\\000\\000\\000\\000" > "$4/game.pak"\n' % (seen.as_posix(), "0.25" if slow else "0", form))
     (folder / "STORE_VERSION").write_text("%d\n" % form, encoding="utf-8")
 

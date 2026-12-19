@@ -58,7 +58,7 @@ def plant_package(top):
     write_script(top / "files" / "nebula", '#!/bin/sh\necho "game: $*"\n')
     write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n'
+                 '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\n[ "$1" = import ] || exit 9\n'
                  'echo "STEP 1/2 Validating the game"\n'
                  'case $2 in *bad.iso) echo "Error: not a Super Mario Galaxy disc" >&2; exit 1 ;; esac\n'
                  'echo "STEP 2/2 Packing the game files"\n'

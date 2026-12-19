@@ -61,7 +61,7 @@ def plant_package(top, support=True):
     # The importer writes the game as the real one does: <output>/game.pak.
     write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak"\n')
+                 '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\nmkdir -p "$4" && printf pak > "$4/game.pak"\n')
     if support:
         write_script(top / "support" / "nebula-launch", (LINUX / "nebula-launch").read_text(encoding="utf-8"))
         write_script(top / "support" / "uninstall.sh", (LINUX / "uninstall.sh").read_text(encoding="utf-8"))
@@ -76,7 +76,7 @@ def plant_strict_importer(top):
     refuses one that is, lib.rs write_content); a disc named bad.iso fails half way: the output half written, then removed, as
     the real one does."""
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n[ -e "$4" ] && exit 7\n'
+                 '#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n[ -e "$4" ] && exit 7\n'
                  'mkdir -p "$4" && printf "%s" "$(basename "$2")" > "$4/game.pak"\n'
                  'case $2 in *bad.iso) rm -rf "$4"; exit 3 ;; esac\n')
 
@@ -170,6 +170,35 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
     done = run(top, "--disc", str(disc), "--portable", str(portable), xdg=xdg)
     check(done.returncode == 0 and (portable / "portable.txt").is_file() and "Portable Nebula" in read(top / "nebula-message.txt"),
           "portable: installed, and the file says so: %r" % read(top / "nebula-message.txt"))
+    # Its whole life (GitHub 20, 100): played, moved to another folder, played, updated there, removed; nothing outside its folder.
+    def play(where):
+        return subprocess.run([bash(), str(where / "nebula-launch")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "HOME": (xdg.parent / "home").as_posix(), "XDG_DATA_HOME": xdg.as_posix()})
+    played = play(portable)
+    (portable / "data" / "saves").mkdir(parents=True, exist_ok=True)
+    (portable / "data" / "saves" / "GameData.bin").write_bytes(b"one star")
+    (portable / "my notes.txt").write_text("mine", encoding="utf-8")
+    moved = xdg.parent / "another drive" / "Nebula"
+    moved.parent.mkdir()
+    portable.rename(moved)
+    again = play(moved)
+    logs = [read(p) for p in moved.rglob("game.log")]
+    check(played.returncode == 0 and again.returncode == 0 and any(str(moved) in log for log in logs) and
+          not any((str(portable) + "/") in log for log in logs),
+          "portable: it starts from the folder it was moved to, with that folder's game: %r %r %r" % (played.returncode, again.returncode, logs))
+    (top / "support" / "VERSION").write_text("2.0.1\n", encoding="utf-8")
+    done = run(top, "--portable", str(moved), xdg=xdg)
+    check(done.returncode == 0 and '2.0.1' in read(moved / "current.json") and (moved / "versions" / "2.0.1" / "nebula").is_file() and
+          read(moved / "content" / "game.pak") == "pak" and play(moved).returncode == 0,
+          "portable: updated where it was moved to, the game kept, no disc asked: %r %r" % (done.returncode, read(top / "nebula-message.txt")))
+    check(read(moved / "data" / "saves" / "GameData.bin") == "one star", "portable: the saves are as they were after the move and the update")
+    gone = subprocess.run([bash(), str(moved / "uninstall.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "HOME": (xdg.parent / "home").as_posix(), "XDG_DATA_HOME": xdg.as_posix(), "NEBULA_TERMINAL": "1"})
+    check(gone.returncode == 0 and not (moved / "versions").exists() and not (moved / "nebula-launch").exists() and
+          read(moved / "data" / "saves" / "GameData.bin") == "one star" and read(moved / "my notes.txt") == "mine",
+          "portable: removed, the saves and the player's own file kept: %r" % gone.stdout)
+    check(not xdg.exists() and [p.name for p in (xdg.parent / "home").iterdir()] == [], "portable: nothing was written outside its folder: %r" % (
+        [str(p) for p in xdg.parent.rglob("*") if moved not in p.parents][:8],))
 
     # No terminal, a screen and zenity: it asks through zenity, installs, answers in a window.
     top, xdg = fresh("e")

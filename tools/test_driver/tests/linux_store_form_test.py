@@ -29,7 +29,7 @@ TREE = HERE.parents[2]
 LINUX = TREE / "installer" / "linux"
 MACHINE = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
 failures = []
-IMPORTER = ('#!/bin/sh\nprintf \'%%s\\n\' "$*" >> "%s"\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n'
+IMPORTER = ('#!/bin/sh\n[ "$1" = room ] && { echo 1; exit 0; }\nprintf \'%%s\\n\' "$*" >> "%s"\n[ "$1" = import ] || exit 9\n[ -e "$2" ] || exit 8\n'
             'mkdir -p "$4" && printf \'NEBSTORE\\075\\000\\000\\000\\000\\000\\000\\000\' > "$4/game.pak"\n')
 
 
