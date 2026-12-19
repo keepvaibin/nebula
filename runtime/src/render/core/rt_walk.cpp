@@ -355,7 +355,7 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     }
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
-    pc.pass[1] = in.scene.wide ? 1u : 0u;
+    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -379,8 +379,11 @@ bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides
     backend_.begin(in.commands, in.frame_slot, in.descriptors);
     rt::PassBinds binds{};
     binds.textures[0] = scene.picture;
+    const bool traced = traced_frame_ == in.frame_index && traced_[0] != rt::kNoImage;  // the tracer's part of the picture
+    binds.reads[0] = traced_[0];
+    binds.reads[1] = traced_[1];
     binds.writes[0] = light_images_[0].image;
-    const bool done = light_pass(in, false, binds, scene.width, scene.height);
+    const bool done = traced && light_pass(in, false, binds, scene.width, scene.height);
     if (done) {
         guides.light = backend_.image_to_sample(light_images_[0].image);
         guides.light_out = backend_.image_to_write(light_images_[1].image);
@@ -777,6 +780,7 @@ void RtWalk::stop() noexcept {
     alias_plan_ = {};
     images_width_ = images_height_ = 0u;
     light_images_[0] = light_images_[1] = {};
+    traced_[0] = traced_[1] = rt::kNoImage;
     sharc_hash_ = sharc_data_ = rt::kNoBuffer;
     instance_buffer_ = rt::kNoBuffer;
     instance_capacity_ = 0u;
@@ -2640,6 +2644,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (report.factor && (clear_timed || written[static_cast<std::size_t>(RtRes::Clear)] != 0u)) {
         report.clear_texture = backend_.image_to_sample(image(clear_timed ? RtRes::ClearAverage : RtRes::Clear));
     }
+    traced_frame_ = in.frame_index;
+    traced_[0] = report.added_texture != nullptr ? image(RtRes::Added) : rt::kNoImage;
+    traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearAverage : RtRes::Clear) : rt::kNoImage;
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;
