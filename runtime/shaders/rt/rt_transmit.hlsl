@@ -32,9 +32,7 @@
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
 // bit 0 the opaque layer's I is there to read (t16), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
-// Its hits' thin sheets keep their near side's light (rt_shade.hlsli rt_rear_light): the cache's read at each hit's
-// shading put the pass over the start's DXIL bound, for leaves seen through water or glass.
-#define RT_REAR_NEAR 1
+#define RT_SHARC_SMALL 1  // rt_sharc.hlsli: held to kRtStartPassBytesMost of DXIL, as a pass made at the start
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #if !RT_TRANSMIT_REFERENCE && RT_TRANSMIT_PIXELS != 2
 // The walk's looks read the shape of what they meet; the hit a walk shades is read whole by one
@@ -314,19 +312,19 @@ float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float
     const float mu = dot(rt_sun_about(up), up);
     return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water);
 }
-float3 bed_light(inout TransmitLook k, float3 up, float way, float3 sun_v) {
-    if (!k.l.hit) {
-        return float3(0.0f, 0.0f, 0.0f);
-    }
-    const float3 ns = k.l.h.ns;
-    const float rise = dot(ns, up);
+// The bed's normal as the water's light meets it (kBedLean). For the bed's shading alone: where a ray leaves the bed and which of the
+// radiance cache's cells is its own go by the bed's own normal. Put in its place before those, the lean read the cache for
+// another face and let the lamps' rays leave along it.
+float3 bed_leaned(float3 ns, float3 up) {
     const float3 leaned = ns + up * kBedLean;
-    if (dot(leaned, leaned) > 1e-6f) {
-        k.l.h.ns = normalize(leaned);
-    }
+    return dot(leaned, leaned) > 1e-6f ? normalize(leaned) : ns;
+}
+float3 bed_light(RtHit h, float3 up, float way, float3 sun_v) {
+    const float3 ns = h.ns;
+    const float rise = dot(ns, up);
     const float mu = saturate(dot(rt_sun_about(up), up));
     const float3 down = g_sun_light.rgb * sun_v * (mu * water_entry(mu)) * rt_water_absorb(way);  // the sun's light on the floor
-    return rt_lin(saturate(k.l.h.base)) * down * (0.5f * saturate(1.0f - rise) / 3.14159265f);  // RtHit::base is encoded
+    return rt_lin(saturate(h.base)) * down * (0.5f * saturate(1.0f - rise) / 3.14159265f);  // RtHit::base is encoded
 }
 #endif
 
@@ -1398,7 +1396,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 const float bed_depth = way * saturate(-dot(dir, n));
                 uint options = kRtShadeLightRay | kRtShadeLightWhole;
                 if (bed) {
-                    const float3 fill = under_fill(way, sun_v) + bed_light(last, n, way, sun_v);
+                    const float3 fill = under_fill(way, sun_v) + bed_light(last.l.h, n, way, sun_v);
                     o = max(rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill)), fill);
                     toward = water_sun(n);
                     sun_ray = rt_sun_traced() && dot(toward, toward) != 0.0f;
@@ -1446,6 +1444,9 @@ void transmit_pixel(uint3 id, bool lone) {
                                           sea_water(rt_item_ring(at), g_items.Load(at + 60u), bed_depth))
                                 : rt_hit_sun_blended(sun_from, toward, through);
                     }
+                }
+                if (bed) {
+                    last.l.h.ns = bed_leaned(last.l.h.ns, n);  // every ray and read by its own normal is behind it
                 }
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
                 if (bed) {

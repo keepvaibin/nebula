@@ -693,8 +693,44 @@ bool a_silvered_pane_passes_what_it_does_not_mirror() {
 // held in the display's encoding (rt_shade.hlsli), and read as it stands a mid grey sent back two and a half times its light.
 bool a_beds_fill_is_by_its_linear_colour() {
     const std::string bed = body(shader("rt_transmit.hlsl"), "float3 bed_light(");
-    return expect(holds(bed, "return rt_lin(saturate(k.l.h.base)) * down") && holds(shader("rt_shade.hlsli"), "h.base = rt_enc(saturate(m.s.albedo));"),
+    return expect(holds(bed, "return rt_lin(saturate(h.base)) * down") && holds(shader("rt_shade.hlsli"), "h.base = rt_enc(saturate(m.s.albedo));"),
                   "rt_transmit.hlsl bed_light: a bed's encoded colour is decoded before light is sent by it");
+}
+
+// A bed under water is shaded by a normal that leans toward the surface (bed_leaned): put in the hit only once the radiance cache and
+// the lamps' rays have gone by the bed's own. As it was, bed_light turned the hit's normal itself, before both.
+bool a_beds_rays_leave_by_its_own_normal() {
+    const std::string text = shader("rt_transmit.hlsl");
+    const std::size_t cache = text.find("rt_sharc_find_smooth(last.l.h.at, last.l.h.ns"), lamps = text.find("rt_grid_whole_begin(last.l.h.at, last.l.h.ns"),
+                      lean = text.find("last.l.h.ns = bed_leaned(last.l.h.ns, n);"), shade = text.find("rt_hit_radiance_sun_d(last.l.h,");
+    bool ok = expect(cache != std::string::npos && lamps != std::string::npos && lean != std::string::npos && shade != std::string::npos && cache < lamps &&
+                         lamps < lean && lean < shade,
+                     "rt_transmit.hlsl: the lean comes after the cache's read and the lamps' rays, before the shading");
+    ok &= expect(!holds(body(text, "float3 bed_light("), ".ns = ") && !holds(text, "float3 bed_light(inout"), "rt_transmit.hlsl bed_light changes nothing of the hit");
+    ok &= expect(!holds(text, "RT_REAR_NEAR") && !holds(shader("rt_shade.hlsli"), "RT_REAR_NEAR"), "a leaf seen through water or glass takes its far side's own light");
+    return ok;
+}
+
+// The eye's ray for the water's rings (rt_water_vis.hlsli water_vis_reach) ends past all water the clear layer may show
+// (rt_transmit.hlsl: drawn_z + slack * 1.001) and no farther than that needs; over nothing drawn it has the whole reach.
+// Ended at the drawn surface itself, the planted fault, it loses the sheet that runs on under a shore's sand.
+bool the_waters_ray_ends_past_what_is_shown() {
+    const std::string water = shader("rt_water_vis.hlsli"), vis = shader("rt_primary_vis.hlsl"), transmit = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(water, "return drawn_z > 0.0f ? min(drawn_z + 2.0f * max(kClearSlack * drawn_z, 1.0f), kWaterVisReach) : kWaterVisReach;") &&
+                         holds(water, "ray.TMax = reach;") && holds(vis, "water_vis_reach(-place_at(int2(id.xy)).z)"),
+                     "rt_water_vis.hlsli: the ray ends by the drawn depth");
+    ok &= expect(holds(transmit, "const float slack = max(kClearSlack * drawn_z, 1.0f);") && holds(transmit, "-s.at.z > drawn_z + slack * 1.001f"),
+                 "rt_transmit.hlsl: the last distance water is shown at is the one the ray's end is set by");
+    const double slack = constant(shader("rt_common.hlsli"), "kClearSlack");
+    ok &= expect(slack > 0.0, "kClearSlack is read");
+    bool planted = false;
+    for (float z = 1.0f; z < 3.9e6f; z *= 1.37f) {
+        const float gap = std::max(static_cast<float>(slack) * z, 1.0f), shown = z + gap * 1.001f, reach = std::min(z + 2.0f * gap, 4000000.0f);
+        ok &= expect(reach > shown || reach == 4000000.0f, "no water the clear layer shows is past the ray's end");
+        ok &= expect(reach <= z * 1.011f + 2.0f, "and the ray goes no farther than a hundredth past the drawn surface");
+        planted = planted || z < shown;
+    }
+    return ok && expect(planted, "ended at the drawn surface, it would lose the sheet at a shore's edge");
 }
 
 // Ultra's two sun rays (rt_sun.hlsl): their V's mean and the nearer of the two distances, a blended thing's as a solid's, the
@@ -864,6 +900,8 @@ int main(int argc, char** argv) {
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
+    ok &= a_beds_rays_leave_by_its_own_normal();
+    ok &= the_waters_ray_ends_past_what_is_shown();
     ok &= two_sun_rays_are_one_whichever_is_first();
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     ok &= a_reliefs_shadow_is_on_its_highlight();

@@ -1201,11 +1201,10 @@ float rt_hit_sun_soft(RtHit h, float3 toward) {
 // shares), `n` its normal toward the eye: the radiance cache's cell for the far side's normal (rt_sharc.hlsli keeps the
 // two sides of a thin wall apart), else `front`, the near side's, where the cache holds no cell for it or the pass reads
 // no cache. By the near side's light the sheet passed its own face's light through to itself, the face lit twice:
-// leaves and wings washed toward white (W5 thin-sheet o.behind). A pass that defines RT_REAR_NEAR (rt_transmit.hlsl,
-// held to kRtStartPassBytesMost of DXIL as a pass made at the start) keeps the near side's for its hits.
+// leaves and wings washed toward white (W5 thin-sheet o.behind).
 float3 rt_rear_light(float3 at, float3 n, float3 front, inout uint seed) {
     float3 rear = front;
-#if defined(NEBULA_RT_SHARC) && !defined(RT_REAR_NEAR)
+#if defined(NEBULA_RT_SHARC)
     float3 found;
     if (rt_sharc_find(at, -n, seed, found)) {
         rear = found;

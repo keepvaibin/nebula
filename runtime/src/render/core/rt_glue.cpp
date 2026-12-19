@@ -275,8 +275,11 @@ bool rt_sea_block(std::uint32_t shader, const float (*rows)[4], std::uint32_t co
         row(3u, rows[3]);
         row(4u, rows[1]);
         row(5u, rows[2]);
-        shift(6u, 0.0f, 0.0f);
-        shift(8u, 0.0f, 0.0f);
+        // Its two scrolls: a fifth row where its material has one, else they are in the vertices' own coordinates.
+        const float still[4]{};
+        const float* const scroll = count >= 5u ? rows[4] : still;
+        shift(6u, scroll[0], scroll[1]);
+        shift(8u, scroll[2], scroll[3]);
     } else if (shader == NEBULA_SHADER_OCEAN_BOWL) {
         if (count < 8u) {
             return false;
@@ -2562,7 +2565,14 @@ void RenderCore::rt_review_hidden() {
                     continue;
                 }
             }
-            if (!blended || (state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u) {
+            const bool tested = (state & kRtDepthTest) != 0u, coloured = (state & kRtColourWrite) != 0u;
+            const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
+            const std::uint32_t site = (vertex & NEBULA_PROGRAM_SITE) != 0u ? rt_site_shader(vertex) : 0u;
+            if (core::rt_held_over(site, blended, tested, coloured, false)) {
+                held.push_back(i);  // fur's shells: their mesh is the skin's own, whose look says nothing of them
+                continue;
+            }
+            if (!core::rt_held_over(site, blended, tested, coloured, true)) {
                 continue;
             }
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
@@ -3898,7 +3908,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
     };
     // The shapes the game draws fur over (FurCtrl::drawFur's shells: NEBULA_SHADER_FUR, the shape in their part): the
-    // shells stay the raster's, drawn over the traced picture; the skin under them is lit as strands (rt_fur.hlsli).
+    // shells stay the raster's, drawn over the traced picture (core::rt_held_over); the skin between them is lit as the
+    // strands about it are (rt_fur.hlsli).
     for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE) {

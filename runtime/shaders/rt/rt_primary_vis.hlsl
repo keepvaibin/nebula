@@ -77,7 +77,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         uint ring_item;
         float ring_t;
-        if (water_rings_seen(centre, table_items(), ring_item, ring_t) &&
+        if (water_rings_seen(centre, water_vis_reach(-place_at(int2(id.xy)).z), table_items(), ring_item, ring_t) &&
             (!named || ring_t < water_vis_drawn_t(centre, item, primitive))) {
             word = uint2(ring_item + 1u, kVisRingHit | asuint(ring_t));
         }

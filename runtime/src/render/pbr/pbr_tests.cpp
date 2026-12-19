@@ -756,8 +756,8 @@ void the_fur(const std::string& folder) {
     std::ifstream in(folder + "/../../../shaders/rt/rt_apply.hlsl", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     expect(text.find("#include \"rt_fur.hlsli\"") != std::string::npos && text.find("& kLookFur) != 0u") != std::string::npos &&
-              text.find("furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way)") != std::string::npos,
-          "fur: rt_apply.hlsl lights a furred skin as strands");
+              text.find("furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way))") != std::string::npos && text.find("rt_fur_shine(") == std::string::npos,
+          "fur: rt_apply.hlsl lights a furred skin as strands, and leaves their highlight to the shells drawn over it");
     // W5 thin-sheet o.behind: a thin sheet's far side takes its own side's light (rt_rear_light: the radiance cache's cell
     // for the far side's normal), never its near side's passed through to itself, on the screen and at a ray's hit.
     {
@@ -875,6 +875,34 @@ void the_bubble_film(const std::string& folder) {
            worst_series, worst_mean, leads, most_chroma, film_chroma);
 }
 
+// A highlight widened by its surface's turn (pbr_lit_on) says its two widths by a roughness and an anisotropy past 1 (up to 1 / 0.9,
+// in no record: a record's is -1 to 1). pbr_alphas gives the two widths back over the whole of it; held to 1, the planted
+// fault, the narrow way is widened.
+void a_turned_lobe_keeps_both_widths() {
+    float worst = 0.0f, most = 0.0f, planted = 0.0f;
+    for (const float rough : {0.0f, 0.03f, 0.1f, 0.3f, 0.6f, 1.0f}) {
+        for (const float turn : {0.0f, 1e-6f, 1e-3f, 0.02f, 0.36f, 4.0f}) {
+            for (const bool across : {false, true}) {
+                PbrSurface s{};
+                s.roughness = rough;
+                const float2 by = across ? float2(0.0f, turn) : float2(turn, 0.0f);
+                const PbrSurface lit = pbr_lit_on(s, 0.0f, by);
+                const float even = std::max(rough * rough, kPbrAlphaLeast);
+                const auto wide = [&](float t) { return std::min(std::sqrt(even * even + std::min(kPbrTurnShare * t, kPbrTurnMost)), 1.0f); };
+                const float2 a = pbr_alphas(lit.roughness, lit.anisotropy), held = pbr_alphas(lit.roughness, std::clamp(lit.anisotropy, -1.0f, 1.0f));
+                const float x = wide(by.x), y = wide(by.y);
+                worst = std::max({worst, std::fabs(a.x / x - 1.0f), std::fabs(a.y / y - 1.0f)});
+                planted = std::max({planted, std::fabs(held.x / x - 1.0f), std::fabs(held.y / y - 1.0f)});
+                most = std::max(most, std::fabs(lit.anisotropy));
+                expect(std::isfinite(a.x) && std::isfinite(a.y), "a turned lobe's widths are numbers");
+            }
+        }
+    }
+    expect(worst < 2e-3f, "a turned lobe gives both its widths back: " + std::to_string(worst));
+    expect(most > 1.0f && most < 1.0f / 0.9f && planted > 0.1f, "held to 1 its narrow width would be lost: " + std::to_string(planted));
+    std::printf("a turned lobe: widths within %.5f at an anisotropy up to %.4f; held to 1, %.2f off\n", worst, most, planted);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -898,6 +926,7 @@ int main(int argc, char** argv) {
     the_bloom_keeps_the_light();
     the_cooked_section(folder);
     the_last_steps();
+    a_turned_lobe_keeps_both_widths();
     the_sites_reach_hdr(folder);
     the_fur_is_lit_as_strands(folder);
     the_bubble_film(folder);

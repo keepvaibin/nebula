@@ -2283,6 +2283,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                          : node.shader == RtShader::Apply && !node.reference ? (near_ran ? 1u : 0u) | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
                                                                                    (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u) |
                                                                                    (scatter_ran ? 16u : 0u) | (sun_ran ? 32u : 0u)
+                         // The reference's has the sun's V alone, its samples' mean. Not told so, it showed every surface unshadowed.
+                         : node.shader == RtShader::Apply ? 32u
                          : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
                                  node.volume
                              ? shade_at

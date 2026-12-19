@@ -1736,7 +1736,26 @@ bool the_reference_traces_every_sample() {
     ++world.frame_index;
     RtFrameInput in = world.input();
     in.reference = true;
+    // The last pass's constants of a frame: the apply's, whose word 3 says which images it may read (bit 5 the sun's V).
+    struct Given {
+        std::uint8_t* cpu = nullptr;
+        std::size_t bytes = 0u;
+    };
+    std::vector<Given> given;
+    const auto allocate = in.allocate;
+    in.allocate = [&](std::size_t bytes, std::size_t align) {
+        const RtUpload upload = allocate(bytes, align);
+        if (upload.cpu != nullptr && bytes == 256u) {
+            given.push_back({static_cast<std::uint8_t*>(static_cast<void*>(upload.cpu)), bytes});
+        }
+        return upload;
+    };
     const RtFrameReport reference = walk.frame(in);
+    RtPassConstants last{};
+    if (!given.empty()) {
+        std::memcpy(&last, given.back().cpu, sizeof(last));
+    }
+    ok &= expect(!given.empty() && last.pass[3] == 32u, "the reference's last pass is told that the sun's mean is there, and nothing else");
     ok &= expect(reference.recorded == 2u + 2u * kRtReferenceSamples + 1u && reference.refused == 0u && reference.factor,
                  "the visibility buffer, the surfaces, the sun and its mean for every sample, and the factor");
     ok &= expect(walk.image(RtRes::MeanA) != rt::kNoImage && walk.image(RtRes::MeanB) != rt::kNoImage &&
@@ -3755,6 +3774,13 @@ bool the_fur_shells_name_their_skin() {
     ok &= expect(rt_fur_key(7u, 3u) != rt_fur_key(3u, 7u) && rt_fur_key(7u, 3u) == (std::uint64_t{7u} << 32u | 3u), "fur: a key per object and shape");
     ok &= expect((kRtLookFur & (kRtLookShowsItself | kRtLookHotHue | kRtLookEnvAdded | (255u << 12u) | (255u << 20u) | 255u)) == 0u,
                  "fur: its bit is none of word 15's others");
+    // The shells are drawn before the tracer's point: not held, the traced picture covers them. The skin itself and any other
+    // blended draw before the point is as it was.
+    ok &= expect(rt_held_over(NEBULA_SHADER_FUR, true, true, true, false), "fur: its shells are laid over the traced picture");
+    ok &= expect(!rt_held_over(NEBULA_SHADER_FUR, false, true, true, false) && !rt_held_over(NEBULA_SHADER_FUR, true, true, false, false) &&
+                     !rt_held_over(NEBULA_SHADER_WATER_PLANT, true, true, true, false) && !rt_held_over(0u, true, true, true, false) &&
+                     rt_held_over(0u, true, true, true, true),
+                 "fur: nothing else is held for it, and an overlay left to the raster still is");
     return ok;
 }
 

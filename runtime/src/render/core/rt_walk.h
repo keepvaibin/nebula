@@ -853,6 +853,12 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
 //            it), and the tracer's other rays meet it (kMaskSolid: shadows, the bounce, reflections).
 //   None:    any other code-drawn mesh.
 enum class RtSiteProp : unsigned { None, Shadow, Lit };
+// Whether a blended draw made before the tracer's point is held and drawn over the traced picture: an overlay the review leaves to
+// the raster (RtLook::raster), and fur's shells. The shells were not held: the traced picture covered them wherever it shaded
+// a pixel, and of the Queen Bee's fur only the fringe past her outline was seen, over the sky.
+[[nodiscard]] constexpr bool rt_held_over(std::uint32_t site_shader, bool blended, bool depth_tested, bool coloured, bool left_to_raster) noexcept {
+    return blended && depth_tested && coloured && (left_to_raster || site_shader == NEBULA_SHADER_FUR);
+}
 [[nodiscard]] constexpr RtSiteProp rt_site_prop(std::uint32_t shader, bool depth_written, bool before_point) noexcept {
     const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT;
     if (!modulated && shader != NEBULA_SHADER_SPIDER_THREAD) {

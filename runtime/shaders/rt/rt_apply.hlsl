@@ -364,7 +364,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float turned = dot(smooth_, rt_sun_about(smooth_));
     const uint own_item = g_item_map.Load(pixel).x;
     // A furred skin (item word 15 bit 31, kLookFur: FurCtrl's shapes, rt_glue.cpp): the sun as its strands and the skin
-    // between them take it, by the strands' cover of the eye's view (rt_fur.hlsli), and the strands' highlight below.
+    // between them take it, by the strands' cover of the eye's view (rt_fur.hlsli).
     const bool furred = own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 60u) & kLookFur) != 0u;
     const float3 eye_place = place_at(pixel.xy);
     const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
@@ -450,9 +450,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float3 shaded = pbr_gather(made, shares, around, rear, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), rear,
                                sun_shown * pbr_flesh_light(square * cue, made.scatter)) + mirrored;
-    if (furred) {
-        shaded += square * (rt_fur_shine(smooth_, rt_sun_about(smooth_), eye_way) * cue);
-    }
+    // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
     shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);
     {

@@ -259,6 +259,14 @@ bool rt_sharc_find(float3 eye_at, float3 eye_n, inout uint seed, out float3 ligh
 
 #if !defined(NEBULA_RT_SHARC_WRITE)
 
+// The eight cells' walk: laid out whole, but for a pass the start's DXIL bound holds (rt_transmit.hlsl, which reads the cache so in
+// three places), where it is one body run eight times.
+#if defined(RT_SHARC_SMALL)
+#define RT_SHARC_EIGHT [loop]
+#else
+#define RT_SHARC_EIGHT [unroll]
+#endif
+
 // The cache's light about a point on one level: the eight cells about it, each by its trilinear weight (the point's
 // place between their middles), those it holds alone; `weight` the share they hold (0..1), the rest left to the caller.
 float3 rt_sharc_smooth_level(float3 w, uint level, uint side, out float weight) {
@@ -268,7 +276,7 @@ float3 rt_sharc_smooth_level(float3 w, uint level, uint side, out float weight) 
     const float3 g = w / rt_sharc_size(level);
     const float3 low = floor(g - 0.5f);
     const float3 f = g - 0.5f - low;
-    [unroll] for (uint k = 0u; k < 8u; ++k) {
+    RT_SHARC_EIGHT for (uint k = 0u; k < 8u; ++k) {
         const int3 cell = int3(low) + int3(int(k & 1u), int(k >> 1u & 1u), int(k >> 2u));
         const float wk = ((k & 1u) != 0u ? f.x : 1.0f - f.x) * ((k & 2u) != 0u ? f.y : 1.0f - f.y) * ((k & 4u) != 0u ? f.z : 1.0f - f.z);
         float3 held;
