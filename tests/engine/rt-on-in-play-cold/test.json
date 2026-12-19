@@ -1,0 +1,82 @@
+{
+  "harness": 1,
+  "name": "rt-on-in-play-cold",
+  "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache: nothing more than a few forms is compiled in play, the raster is shown, and the tracer starts after the next scene load. A card that cannot trace says so.",
+  "renderers": [
+    "d3d12"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 800,
+      "settings": "graphics"
+    },
+    {
+      "at": 830,
+      "row": "LOOK"
+    },
+    {
+      "at": 860,
+      "key": "right"
+    },
+    {
+      "at": 875,
+      "key": "right"
+    },
+    {
+      "at": 890,
+      "key": "enter"
+    },
+    {
+      "at": 980,
+      "key": "esc"
+    },
+    {
+      "at": 1100,
+      "stage": {
+        "name": "AstroGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 2600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "ray tracing asked for; the raster is shown until|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "a Present in play waited [0-9]{5,} us"
+    },
+    {
+      "no_log": "NEB-N0"
+    },
+    {
+      "log": "makes what the cache does not hold|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
+    }
+  ]
+}
