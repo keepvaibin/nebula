@@ -58,6 +58,9 @@ Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibili
 Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (rt_surface.hlsl g_base: a the game's alpha)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_sun_soft : register(u1);  // V at the surface as filtered here, for rt_clear.hlsl
+#endif
+#if !RT_TRANSMIT_REFERENCE
 // The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_shade): its guide and its I,
 // as rt_reflect.hlsl reads them for its hits.
 Texture2D<float4> g_screen_guide : register(t15);
@@ -902,6 +905,9 @@ void transmit_pixel(uint3 id, bool lone) {
     // The sun's visibility at the surface for the water's own light (g_more.z bit 0: the sun traced; else all of it,
     // as the light pass takes a stage without one).
     const float3 sun_v = (g_more.z & 1u) != 0u ? saturate(rt_sun_soft(g_sun_seen, g_guide, int2(id.xy))) : float3(1.0f, 1.0f, 1.0f);
+#if !RT_TRANSMIT_REFERENCE
+    g_sun_soft[id.xy] = float4(sun_v, 1.0f);
+#endif
     // rt_dev transmit_why (g_more.z bit 16): water's way shown in place of T, by how its walk ended: green the bed met
     // (darker by the way under water, e^(-way / the stage's water clear)), blue out through the body's own far face onto
     // something, red out through it onto nothing (deep), yellow no face but the open sheet's own (deep), magenta no T.

@@ -42,6 +42,7 @@ Texture2D<float4> g_through : register(t12);  // T (rt_transmit.hlsl): rgb in li
 Texture2D<float4> g_sun_seen : register(t13); // the sun's visibility on it (rt_sun.hlsl's second layer)
 Texture2D<float4> g_material : register(t14);  // its material (r the roughness: water's the waves' filtered slope)
 Texture2D<float4> g_layer_base : register(t15);  // its colour (rt_surface.hlsl g_base, display values)
+Texture2D<float4> g_sun_soft : register(t16);  // V as rt_transmit.hlsl filtered it at the pixels it traced, where g_pass.z bit 2
 Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.hlsl, rt_air_seen), where g_pass.z bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
@@ -383,7 +384,15 @@ void clear_pixel(uint3 id, bool lone) {
     const ShadeMaterial m = shade_material(float3(0.0f, 0.0f, 0.0f), rough, 0.0f, seen_ior < 1.0f ? 1.0f / seen_ior : seen_ior,
                                            float3(0.0f, 0.0f, 0.0f), 0u);
     const ShadeLobes lobes = shade_lobes(m, max(c, kShadeNvLeast));
-    const float3 v = sun_traced ? saturate(rt_sun_soft(g_sun_seen, g_guide, int2(id.xy))) : float3(1.0f, 1.0f, 1.0f);
+    float3 v = float3(1.0f, 1.0f, 1.0f);
+    if (sun_traced) {
+        // The same filter of the same three images at the same pixel: transmit's own, where it ran (25 to 74 taps once, not twice).
+        [branch] if ((g_pass.z & 4u) != 0u) {
+            v = g_sun_soft.Load(here).rgb;
+        } else {
+            v = saturate(rt_sun_soft(g_sun_seen, g_guide, int2(id.xy)));
+        }
+    }
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
     const float water_f = paths.fresnel;
     const RtOptics optics = rt_optics(at);
