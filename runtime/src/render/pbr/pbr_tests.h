@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// What the files of galaxy_pbr_tests and galaxy_enhanced_pbr_tests share (pbr_test_tools.cpp).
+// What the files of galaxy_pbr_tests share (pbr_test_tools.cpp).
 #pragma once
 
 #include <cmath>
@@ -46,9 +46,6 @@ struct Bytes {
 Bytes bytes_of(const std::string& path);
 
 void the_cooked_section(const std::string& folder);  // pbr_pak_tests.cpp
-void the_last_steps();                               // hdr_post_tests.cpp
-
 void the_exact_hit();                                // surface_hit_tests.cpp
-void the_baked_light(const std::string& folder);     // irradiance_probe_tests.cpp
 
 }  // namespace pbr_tests

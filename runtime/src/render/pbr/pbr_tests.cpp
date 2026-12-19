@@ -6,9 +6,8 @@
 //            (C-15) sums the same shares (surface_furnace_golden.txt), and the lobes add up to them.
 //   V-09     a standard display and an HDR one show the same below mid grey, to 4 hundredths of a ten-bit code; a 2.2
 //            power left in one chain is refused.
-//   V-10     the bloom keeps the frame's light and grows with its lamp; a hard threshold is refused.
-// The section the importer cooks, a stage's one sun and its sky are pbr_pak_tests.cpp's, the picture's last steps
-// hdr_post_tests.cpp's.
+// The section the importer cooks, a stage's one sun and its sky are pbr_pak_tests.cpp's, the exact hit and the relief
+// surface_hit_tests.cpp's.
 // Run with the folder of the golden files.
 #include "pbr_tests.h"
 
@@ -24,9 +23,9 @@
 #include <string>
 #include <vector>
 
-#include "galaxy/render/pbr/bloom.h"
 #include "galaxy/render/pbr/display_transform.h"
 #include "galaxy/render/pbr/surface_closure.h"
+#include "galaxy/render/pbr/surface_decal.h"
 #include "galaxy/render/pbr/surface_record.h"
 #include "galaxy/render/pbr/shader_words.h"
 
@@ -548,68 +547,50 @@ void a_picture_goes_through_light_unchanged() {
     expect(boxed_worst > 40.0f, "planted: light brought into the display's box before the denoiser is refused");
 }
 
-// V-10.
-void the_bloom_keeps_the_light() {
-    constexpr int kWide = 320, kHigh = 180;
-    // A round lamp of so many pixels in a dim frame, its luminance over reference white.
-    const auto frame = [](int x0, int y0, float radius, float lamp) {
-        BloomPicture p(kWide, kHigh);
-        for (int y = 0; y < kHigh; ++y) {
-            for (int x = 0; x < kWide; ++x) {
-                const auto dx = static_cast<float>(x - x0), dy = static_cast<float>(y - y0);
-                p.at(x, y) = dx * dx + dy * dy <= radius * radius ? float3(lamp, 0.8f * lamp, 0.5f * lamp) : float3(0.02f, 0.02f, 0.03f);
-            }
-        }
-        return p;
+// ---- A print pressed into the ground (W4d, surface_decal_core.hlsli): a box in the eye's space about a place of a level
+// floor 50 under the eye, 200 before it, across the eye's x and along its -z, out of the floor along y.
+void the_decals() {
+    PbrDecal d{};
+    d.to_box[0] = {1.0f / 20.0f, 0.0f, 0.0f, 0.0f};
+    d.to_box[1] = {0.0f, 0.0f, -1.0f / 25.0f, -200.0f / 25.0f};
+    d.to_box[2] = {0.0f, 1.0f / 12.0f, 0.0f, 50.0f / 12.0f};
+    d.look = {0.3f, -0.35f, 3.0f, 1.0f};
+    PbrDecalSurface s;
+    s.albedo = {0.5f, 0.4f, 0.3f};
+    s.roughness = 0.8f;
+    s.n = {0.0f, 1.0f, 0.0f};
+    const auto at = [](float qx, float qy) { return float3(qx * 20.0f, -50.0f, -200.0f - qy * 25.0f); };
+    const auto same = [](const PbrDecalSurface& a, const PbrDecalSurface& b) {
+        return a.albedo.x == b.albedo.x && a.albedo.y == b.albedo.y && a.albedo.z == b.albedo.z && a.roughness == b.roughness && a.n.x == b.n.x && a.n.y == b.n.y && a.n.z == b.n.z;
     };
-    const auto lit = [](float3 c) { return pbr_luminance(c); };
-    float worst = 0.0f;
-    for (const float lamp : {0.5f, 2.0f, 5.0f, 20.0f, 300.0f}) {
-        for (const float radius : {0.5f, 1.5f, 5.0f, 20.0f}) {
-            const BloomPicture scene = frame(160, 90, radius, lamp);
-            const float off = std::fabs(lit(bloom(scene, {}).sum()) / lit(scene.sum()) - 1.0f);
-            worst = max(worst, off);
-            char text[120];
-            std::snprintf(text, sizeof text, "a lamp of %.1f pixels at %.0f cd/m2: the frame's light changes by %.4f", radius, lamp * 100.0f, off);
-            expect(off < 0.01f, text);
-        }
-    }
-    // The lamp fades up from nothing to 2,000 cd/m2 in steps of a tenth: the halo 24 pixels off grows with it, each step
-    // by no more than the lamp itself.
-    const auto halo = [&](float lamp, float threshold) {
-        BloomPicture scene = frame(160, 90, 5.0f, lamp);
-        if (threshold > 0.0f) {
-            for (float3& c : scene.light) {
-                c = lit(c) > threshold ? c : float3();
-            }
-        }
-        return lit(bloom(scene, {}).at(184, 90));
-    };
-    const auto grows = [&](float threshold, float& quickest) {
-        const float none = halo(0.02f, threshold);
-        bool smooth = true;
-        float last = 0.0f;
-        quickest = 0.0f;
-        for (float lamp = 0.05f; lamp < 20.0f; lamp *= 1.1f) {
-            const float now = halo(lamp, threshold) - none;
-            if (last > 0.0f) {
-                quickest = max(quickest, now / last);
-            }
-            // The lamp over the frame about it grows by a sixth in the first step, by a tenth in the last.
-            smooth = smooth && now > last && (last <= 0.0f ? lamp < 0.06f : now / last < 1.2f);
-            last = now;
-        }
-        return smooth;
-    };
-    float quickest = 0.0f, planted = 0.0f;
-    expect(grows(0.0f, quickest), "the halo grows with its lamp, smoothly");
-    expect(!grows(1.0f, planted), "planted: a hard threshold is refused");
-    std::printf("V-10: the frame's light changes by at most %.5f; a lamp a tenth brighter has a halo at most %.3f times as bright\n", worst, quickest);
-    // An even picture is left as it is.
-    BloomPicture even(kWide, kHigh);
-    std::fill(even.light.begin(), even.light.end(), float3(0.5f, 0.4f, 3.0f));
-    const BloomPicture after = bloom(even, {});
-    expect(near(after.at(3, 3), {0.5f, 0.4f, 3.0f}, 1e-4f) && near(after.at(160, 90), {0.5f, 0.4f, 3.0f}, 1e-4f), "an even picture stays as it is");
+    // The toe's middle: the print's floor, level: darker by its share, smoother by its step, its normal the ground's.
+    const PbrDecalSurface floor = pbr_decal_apply(d, at(0.0f, 0.34f), s);
+    expect(std::fabs(floor.albedo.x - 0.35f) < 1e-5f && std::fabs(floor.albedo.z - 0.21f) < 1e-5f && std::fabs(floor.roughness - 0.45f) < 1e-5f &&
+               floor.n.y > 0.9999f,
+           "a print's floor is darker and smoother, and level: " + std::to_string(floor.albedo.x) + " " + std::to_string(floor.roughness) + " " + std::to_string(floor.n.y));
+    // Its walls lean toward its middle: the toe's right wall to the left, its far wall (the toe's tip) back toward the heel.
+    const PbrDecalSurface right = pbr_decal_apply(d, at(0.56f, 0.34f), s), tip = pbr_decal_apply(d, at(0.0f, 0.88f), s);
+    const PbrDecalSurface left = pbr_decal_apply(d, at(-0.56f, 0.34f), s);
+    expect(right.n.x < -0.2f && left.n.x > 0.2f && std::fabs(right.n.x + left.n.x) < 1e-5f && tip.n.z > 0.2f && std::fabs(dot(right.n, right.n) - 1.0f) < 1e-5f,
+           "a print's walls lean toward its middle: " + std::to_string(right.n.x) + " " + std::to_string(left.n.x) + " " + std::to_string(tip.n.z));
+    // The heel and the toe are one print; the arch between them is shallower than either.
+    const float heel = pbr_decal_print(float2(0.0f, -0.56f)), arch = pbr_decal_print(float2(0.0f, -0.12f)), beside = pbr_decal_print(float2(0.9f, -0.75f));
+    expect(heel > 0.999f && arch > 0.0f && beside == 0.0f, "a sole's heel and toe, joined: " + std::to_string(heel) + " " + std::to_string(arch) + " " + std::to_string(beside));
+    // What it leaves alone: outside its box, a wall the box reaches over, a print of no strength, one of no look.
+    PbrDecalSurface wall = s;
+    wall.n = {1.0f, 0.0f, 0.0f};
+    PbrDecal faded = d, nothing = d;
+    faded.look.w = 0.0f;
+    nothing.look = {0.0f, 0.0f, 0.0f, 1.0f};
+    expect(same(pbr_decal_apply(d, at(1.2f, 0.34f), s), s) && same(pbr_decal_apply(d, float3(0.0f, -50.0f + 13.0f, -208.5f), s), s) &&
+               same(pbr_decal_apply(d, at(0.0f, 0.34f), wall), wall) && same(pbr_decal_apply(faded, at(0.0f, 0.34f), s), s) && same(pbr_decal_apply(nothing, at(0.0f, 0.34f), s), s),
+           "a print leaves alone what lies outside its box, a wall it reaches over, and itself when faded or of no look");
+    // Half its strength, half its change; and a melting print fades toward the ground's own.
+    PbrDecal half = d;
+    half.look.w = 0.5f;
+    const PbrDecalSurface halved = pbr_decal_apply(half, at(0.0f, 0.34f), s);
+    expect(std::fabs(halved.albedo.x - 0.425f) < 1e-5f && std::fabs(halved.roughness - 0.625f) < 1e-5f, "half a print's strength makes half its change");
+    std::printf("the decals: the floor %.3f %.3f, the walls lean %.3f %.3f, the tip %.3f, the arch %.3f\n", floor.albedo.x, floor.roughness, right.n.x, left.n.x, tip.n.z, arch);
 }
 
 // Every written site material ends in native_ps (materials/native_material.hlsli): its light reaches a wide target
@@ -895,9 +876,9 @@ int main(int argc, char** argv) {
     an_opaque_medium_shows_its_colour(folder);
     the_displays_agree();
     a_picture_goes_through_light_unchanged();
-    the_bloom_keeps_the_light();
     the_cooked_section(folder);
-    the_last_steps();
+    the_exact_hit();
+    the_decals();
     the_sites_reach_hdr(folder);
     the_fur_is_lit_as_strands(folder);
     the_bubble_film(folder);

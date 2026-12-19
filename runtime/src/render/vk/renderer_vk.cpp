@@ -683,8 +683,7 @@ bool RendererVk::create_layouts() {
             const VkDescriptorSetLayoutBinding binding{
                 0, images ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLER,
                 bindless_ ? (images ? texture_array_limit_ : vk::kBindlessSamplerSlots) : vk::kBoundTableSlots,
-                // The tracer's passes read the image array as their set 1 (rt_vk_backend.cpp), and so does the enhanced
-                // picture on a device that does not trace (pbr/sky_post_vk.h).
+                // The tracer's passes read the image array as their set 1 (rt_vk_backend.cpp).
                 images && bindless_ ? VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT}
                                     : VkShaderStageFlags{VK_SHADER_STAGE_FRAGMENT_BIT},
                 nullptr};
@@ -1992,10 +1991,6 @@ void RendererVk::shutdown() {
         ao_.shutdown();
         scene_camera_.shutdown();
         compose_.shutdown();
-        if (sky_post_) {
-            sky_post_->stop();
-            sky_post_.reset();
-        }
         if (vendor_latency::vendor() == galaxy::math::LatencyVendor::AntiLag2) {
             galaxy::input::install_input_sampled(nullptr);
         }

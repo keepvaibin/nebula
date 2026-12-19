@@ -8,9 +8,6 @@ galaxy_benchmark_panel_tests	native/petari/include/Game/Screen/NebulaUi.hpp
 galaxy_benchmark_panel_tests	native/petari/src/Game/Screen/NebulaSettingsMenu.cpp
 galaxy_colour_assist_tests	runtime/src/render/post_process.hlsl
 galaxy_diag_report_tests	tools/telemetry/testdata/benchmark.json
-galaxy_enhanced_pbr_tests	runtime/src/render/pbr/gpu_binds_golden.txt
-galaxy_enhanced_pbr_tests	runtime/src/render/pbr/probes_golden.npro
-galaxy_enhanced_pbr_tests	runtime/src/render/pbr/probes_golden.txt
 galaxy_frame_schedule_tests	runtime/src/render/materials/fade_pattern.hlsl
 galaxy_hdr_frame_generation_tests	runtime/src/render/fsr_frame_generation_core.inl
 galaxy_hdr_frame_generation_tests	runtime/src/render/mtl/renderer_mtl.mm
@@ -50,9 +47,6 @@ galaxy_mods_tests	tests/hostile/m143-zip-cut/Cut.zip
 galaxy_mods_tests	tests/hostile/m143-zip-escape/Escape.zip
 galaxy_mods_tests	tests/hostile/m143-zip-ratio/Ratio.zip
 galaxy_mods_tests	tests/hostile/m143-zip-twice/Twice.zip
-galaxy_movie_upscale_shader_dxil	runtime/shaders/movie/movie_upscale.hlsl
-galaxy_movie_upscale_shader_spirv	runtime/shaders/movie/movie_upscale.hlsl
-galaxy_movie_upscale_tests	runtime/shaders/movie/movie_upscale.hlsl
 galaxy_native_settings_mods_tests	runtime/tests/pack-fixture.lumas
 galaxy_pbr_tests	runtime/shaders/rt/rt_apply.hlsl
 galaxy_pbr_tests	runtime/src/render/materials/big_bubble.hlsl
@@ -161,7 +155,6 @@ galaxy_rt_shader_rules_tests	runtime/shaders/water/waterfall_ribbon.hlsl
 galaxy_rt_shader_rules_tests	runtime/src/render/core/rt_glue.cpp
 galaxy_rt_shader_rules_tests	runtime/src/render/core/rt_record.h
 galaxy_rt_shader_rules_tests	runtime/src/render/core/rt_walk.h
-galaxy_rt_shader_rules_tests	runtime/src/render/pbr/gpu_scene.cpp
 galaxy_rt_walk_tests	runtime/src/render/materials/program.hlsli
 galaxy_settings_refused_allowed_tests	native/include/nebula_mod_api.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/atomic_file.h

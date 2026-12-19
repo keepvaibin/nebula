@@ -12,7 +12,12 @@
 #include <optional>
 
 #include "galaxy/render/pbr/pbr_pak.h"
-#include "galaxy/render/pbr/sky_cube.h"
+#include "galaxy/render/pbr/surface_closure.h"
+
+namespace galaxy::pbr {
+#include "../../../shaders/pbr/sky_core.hlsli"
+static_assert(kPakStarCells == kSkyStarCells);
+}  // namespace galaxy::pbr
 
 using namespace galaxy::pbr;
 
@@ -69,51 +74,20 @@ void what_it_holds(const PbrPak& pak) {
     expect((pak.resolved(1, std::span(slots).first(1)).words[11] & kNoTexture) == kNoTexture, "a map past the slots is none");
 }
 
-void the_sky(const PbrPak& pak, const Bytes& stream) {
-    std::string why;
+void the_sky(const PbrPak& pak) {
     const PakSky& row = pak.skies()[0];
-    const std::optional<SkyCube> sky = SkyCube::attach(pak, row, stream.span(), why);
-    expect(sky.has_value(), "the sky's texels are its own: " + why);
-    if (!sky) {
-        return;
-    }
-    expect(sky->side == 8 && sky->mips.size() == 4 && sky->cells.size() == 6 * 64 * 64 && sky->texels.data() == reinterpret_cast<const std::uint32_t*>(stream.span().data()),
-           "read where it lies");
-    expect(sky->face(0, 5).size() == 64 && sky->face(3, 5).size() == 1 && sky->face(3, 5).data() == sky->texels.data() + 504 + 5, "a face of a level");
-    // The importer's sky: texel n is (n % 7) / 7, 3 (n % 5) / 5, 1/4.
-    for (const std::uint32_t n : {0u, 13u, 64u, 200u, 383u}) {
-        const SkyPlace place{n / 64, (static_cast<float>(n % 8) + 0.5f) / 8.0f, (static_cast<float>(n % 64 / 8) + 0.5f) / 8.0f};
-        const auto part = [n](std::uint32_t by) { return static_cast<float>(n % by) / static_cast<float>(by); };
-        expect(near(sky->at(sky_cube_direction(place), 0), {part(7), 3.0f * part(5), 0.25f}, 0.004f), "a texel by its direction");
-    }
-    // Each level has the light of the one before.
-    const auto mean = [&](std::uint32_t level) {
-        float3 sum;
-        std::uint32_t count = 0;
-        for (std::uint32_t f = 0; f < 6; ++f) {
-            for (const std::uint32_t w : sky->face(level, f)) {
-                sum = sum + record_detail::from_shared_exponent(w);
-                ++count;
-            }
-        }
-        return sum / static_cast<float>(count);
-    };
-    for (std::uint32_t level = 1; level < 4; ++level) {
-        expect(near(mean(level), mean(0), 0.12f) && near(mean(level).z, 0.25f, 0.002f), "a level's light is the sky's");
-    }
+    const std::span<const PakStar> stars = pak.stars(row);
+    const std::span<const PakCell> cells = pak.cells(row);
+    expect(row.side == 8 && pak.mips(row).size() == 4 && cells.size() == 6 * 64 * 64 && !stars.empty(), "an older pak's sky is read: its levels, cells and stars");
     // Every star is in the cell a shader looks in for it.
-    for (const PakStar& s : sky->stars) {
-        const PakCell& c = sky->cells[sky_star_cell(s.toward)];
+    for (const PakStar& s : stars) {
+        const PakCell& c = cells[sky_star_cell(s.toward)];
         bool there = false;
         for (std::uint32_t n = c.first; n < c.first + c.count; ++n) {
-            there = there || near(sky->stars[n].toward, s.toward, 0.0f);
+            there = there || near(stars[n].toward, s.toward, 0.0f);
         }
         expect(there, "a star is in its own cell");
     }
-    Bytes bad = stream;
-    bad.data()[77] ^= std::byte{4};
-    expect(!SkyCube::attach(pak, row, bad.span(), why) && why.find("damaged") != std::string::npos, "refused: a texel changed");
-    expect(!SkyCube::attach(pak, row, stream.first(stream.size - 16), why), "refused: a sky cut short");
 }
 
 // The directions of the cube and of the tracer's picture, there and back, and the two against the faces D3D and Vulkan
@@ -357,7 +331,7 @@ void the_cooked_section(const std::string& folder) {
     std::memcpy(&sum, section.span().data() + 24, 8);
     expect(sum == pak_sum(section.span().subspan(64)) && pak->skies()[0].sum == pak_sum(stream.span()), "the sums are the importer's");
     what_it_holds(*pak);
-    the_sky(*pak, stream);
+    the_sky(*pak);
     one_sun(*pak);
     a_damaged_section(section);
 }

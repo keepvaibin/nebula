@@ -1036,8 +1036,8 @@ void RenderCore::rt_follow_setting() {
     // inner wall under the trace, and the traced surface met it just under the water: Bonefin's ball a milky shell with
     // Kingfin and the sunken ship gone, where the game shows them through the water.
     // And what the picture takes from the list (P0-5, picture_takes): the tracer puts the footprints' decals on its
-    // surfaces (rt_surface.hlsl); a picture without it gets the game's own quads. The occlusion too (P0-4). The screen effects' record no live picture takes
-    // (hdr_lens.hlsl runs in the enhanced deferred list alone, sky_post_gpu.cpp): the game draws its own effects.
+    // surfaces (rt_surface.hlsl); a picture without it gets the game's own quads. The occlusion too (P0-4). The screen effects' record no picture takes:
+    // the game draws its own effects.
     const auto tell_game = [this] {
         const bool tracing = rt_ != nullptr && rt_ready_ && rt::rt_active();
         galaxy::rt_game_set_tracing(tracing);

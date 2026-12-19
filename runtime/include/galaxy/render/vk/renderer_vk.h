@@ -17,7 +17,6 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
-#include "galaxy/render/pbr/sky_post_seat_vk.h"
 #include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/gpu_pass_times.h"
@@ -242,9 +241,6 @@ public:
     // (Backend::async_semaphore at its value: Vulkan alone orders a wait only inside the submission that names it).
     [[nodiscard]] void* rt_async_queue(std::uint32_t& family) const noexcept;
     void rt_wait_async(void* semaphore, std::uint64_t value) noexcept;
-    // The enhanced picture's list (renderer_d3d12.h sky_post): null, with why, also where the textures are not one
-    // array (bindless) or the device lacks what the passes use.
-    [[nodiscard]] pbr::SkyPostSeatVk* sky_post(std::string& why);
     // The game's bloom (game_bloom_vk.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -819,7 +815,6 @@ private:
     // Presentation post-processing: SMAA or FXAA of the scene, FSR 1 or the box resample, RCAS.
     vk::PostProcessorVk post_;
     vk::GameBloomVk bloom_;
-    std::unique_ptr<pbr::SkyPostSeatVk> sky_post_;  // sky_post; none until asked for
     vk::AmbientOcclusionVk ao_;
     SceneView scene_ao_view_{};
     std::vector<ao::ObjectOccluder> scene_ao_objects_;

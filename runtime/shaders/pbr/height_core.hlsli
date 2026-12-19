@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The parallax hit on a height field and the field's own shadow (rt/height_pom.hlsli, rt/height_displace.h: the same
-// search, the same numbers, which enhanced_pbr_tests.cpp holds this to), one text for both renderers' shaders and C++,
+// search, the same numbers, which surface_hit_tests.cpp holds this to), one text for both renderers' shaders and C++,
 // over any field that answers `depth(uv, lod)`: 0 at its top, 1 at its floor. One way out of each function (the Vulkan
 // compiler makes an OpSwitch of an early return); with no strength no step is taken and the field is not read.
 #ifndef NEBULA_PBR_HEIGHT_CORE_HLSLI

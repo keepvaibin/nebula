@@ -208,8 +208,6 @@ public:
     [[nodiscard]] bool pipeline_statistics() const noexcept { return pipeline_statistics_; }
     [[nodiscard]] bool inherited_queries() const noexcept { return inherited_queries_; }
     [[nodiscard]] bool depth_clamp() const noexcept { return depth_clamp_; }
-    // Whether a compute program may write an image without naming its format (shaderStorageImageWriteWithoutFormat).
-    [[nodiscard]] bool storage_any_format() const noexcept { return storage_any_format_; }
     // VK_EXT_depth_clip_enable: clamping without giving up clipping (D3D's rasterizer).
     [[nodiscard]] bool depth_clip_enable() const noexcept { return depth_clip_enable_; }
     // What FSR 3's compute passes need, enabled (temporal_upscaler_vk.cpp).
@@ -461,7 +459,6 @@ private:
     bool loss_was_simulated_ = false;          // the last loss was a simulated one: no fault to ask the driver for
     PFN_vkCmdPipelineBarrier2 pipeline_barrier2_ = nullptr;
     bool depth_clamp_ = false;
-    bool storage_any_format_ = false;
     bool depth_clip_enable_ = false;
     bool temporal_upscaling_ = false;
     bool bindless_ = false;

@@ -23,7 +23,6 @@
 
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
-#include "galaxy/render/pbr/sky_post_seat_d3d12.h"
 #include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/fsr_frame_generation.h"
 #include "galaxy/render/utility_shaders.h"
@@ -494,10 +493,6 @@ public:
         return nullptr;
     }
     void rt_wait_async(void*, std::uint64_t) noexcept {}  // the back end's wait_async waits on the queue itself
-    // The enhanced picture's list (pbr/sky_post_gpu.h) over this renderer's rings, its pipelines made here when first asked
-    // for; null, with why, where this build or this device cannot. Between rt_commands_begin and rt_commands_end the caller
-    // begins it and records each step of the renderer's that `next` hands back.
-    [[nodiscard]] pbr::SkyPostSeatD3D12* sky_post(std::string& why);
     // The game's bloom (game_bloom.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return game_bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -1298,7 +1293,6 @@ private:
     PostProcessor post_process_;
     AmbientOcclusion ambient_occlusion_;
     GameBloom game_bloom_;
-    std::unique_ptr<pbr::SkyPostSeatD3D12> sky_post_;  // sky_post; none until asked for
     unsigned scene_jitter_index_ = 0u, scene_jitter_phases_ = 0u;
     // A scene colour that could not take the scene's place, kept until the GPU is done with it.
     struct OldSceneTarget {

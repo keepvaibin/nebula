@@ -533,10 +533,6 @@ bool the_cooks_cutout_states_answer_first() {
     bool ok = expect(!common.empty() && !frame.empty() && !walk.empty(), "rt_common.hlsli, rt_frame.hlsli and rt_walk.h are read");
     ok &= expect(constant(frame, "kItemBytes") == 128.0 && holds(walk, "inline constexpr std::size_t kRtItemWords = 32u;"),
                  "an item is 32 words, 128 bytes, on both sides");
-    std::ifstream scene_in(g_root + "/runtime/src/render/pbr/gpu_scene.cpp", std::ios::binary);
-    std::ostringstream scene_text;
-    scene_text << scene_in.rdbuf();
-    ok &= expect(holds(scene_text.str(), "constexpr std::uint32_t kItemWords = 32;"), "the graphics card tests' scene writes items of that size");
     const std::string there = body(common, "bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye)");
     const std::size_t asks = there.find("const uint state = cutout_state(arena, base + states, triangle_, where_);");
     const std::size_t reads = there.find(".SampleLevel(");

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The movie pass at the output's resolution (audit 01 section 8.3), and when each movie frame is shown.
+// A movie frame's colour at the output's resolution (audit 01 section 8.3), and when each movie frame is shown.
 // - MV1: a movie's YCbCr (BT.601, BT.709 or BT.2020, full or studio range) to R'G'B' and on to linear light through the
 //   source's transfer (the game's JPEG frames are sRGB-encoded pictures; a BT.709 video is BT.1886; an HDR10 movie is PQ
 //   in BT.2020), in BT.709's primaries with the picture's white at 1 (HDR10's: 203 nits, BT.2408), lights above it kept.
 // - MV2: each plane upscaled straight to the output by a separable Lanczos-3 (six taps each way, the chroma at its own
 //   siting), every result held inside the four nearest source texels' range (anti-ringing: an edge never overshoots), and
 //   the output quantised with a 64x64 blue-noise threshold map for 8- or 10-bit SDR and 10-bit HDR (PQ).
-//   runtime/shaders/movie/movie_upscale.hlsl is the pass (a compute shader, cs_6_6, DXIL and SPIR-V); the functions
-//   here are its reference, the same arithmetic in C++, and make its constants.
+//   This is the reference the written movie material (materials/movie.hlsl) is held to; its GPU pass was never drawn
+//   and is gone.
 // - MV3-MV5: the frame each picture shows chosen at its present time from a phase locked to the movie's sound clock
 //   (the game's own frame numbers, which follow the sound): a 29.97, 30 or 60 fps movie on 60, 120, 144 or 240 Hz keeps
 //   the even cadence the rates allow (at 144 Hz a 30 fps movie shows 5, 5, 5, 5, 4 refreshes), never strays a frame from
@@ -83,7 +83,7 @@ inline constexpr std::uint32_t kBlueNoiseSize = 64u;
 // HDR10 (PQ, the picture's white at paper_white_nits), each quantised with the blue noise.
 enum class MovieOutput : std::uint32_t { LinearFloat = 0, Sdr8 = 1, Sdr10 = 2, Hdr10 = 3 };
 
-// The pass's constant buffer (b0), as movie_upscale.hlsl declares it: 16-byte rows.
+// What the reference is given.
 struct MovieUpscaleConstants {
     float decode_row0[4];  // matrix row 0, offset 0
     float decode_row1[4];
@@ -126,8 +126,6 @@ struct MovieSource {
                                                          std::uint32_t output_height, MovieOutput output,
                                                          float paper_white_nits, std::uint32_t frame,
                                                          bool anti_ringing = true) noexcept;
-// The pass's thread groups (8 x 8 threads, a pixel each) for an output.
-[[nodiscard]] std::array<std::uint32_t, 3> movie_dispatch(std::uint32_t output_width, std::uint32_t output_height) noexcept;
 
 // The pass's output pixel (x, y), in C++: its reference. y_plane, cb_plane, cr_plane hold codes / 255. Returns RGBA as
 // written to the target (a UNORM target's value for the quantised outputs).

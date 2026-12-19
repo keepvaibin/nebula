@@ -939,16 +939,12 @@ def check_lock(args, plan) -> str:
 def check_drawn(args, plan) -> str:
     """Which of the overhaul's parts this tree's game draws in a frame. What it does not draw yet is said here and not refused:
     the checks that look for it fail in a live run."""
-    asks = re.compile(r"(?<![:\w])sky_post\((?!std::string)")      # a call, not the function itself or its declaration
-    callers, counted = set(), set()
+    counted = set()
     for path, text in _texts(TREE / "runtime" / "src", kinds=(".cpp", ".h", ".inc")):
         if not path.stem.endswith("_tests"):
-            callers |= {path.name} if asks.search(text) else set()
             counted |= {path.name} if "native-draws(vis-only/classic-opaque)=" in text else set()      # the line judge_milestones.py reads
-    drawn = [f"the sky's last pass (SkyPost) with its HDR lens, asked for by {', '.join(sorted(callers))}" if callers
-             else "NOT DRAWN YET: the sky's last pass (SkyPost) and its HDR lens, which nothing asks for in a frame"]
-    drawn += [f"the console's solid draws, told by {', '.join(sorted(counted))}" if counted
-              else "NOT TOLD YET: native-draws (classic_opaque_draws), so effects.classic_draws fails in a live run"]
+    drawn = [f"the console's solid draws, told by {', '.join(sorted(counted))}" if counted
+             else "NOT TOLD YET: native-draws (classic_opaque_draws), so effects.classic_draws fails in a live run"]
     return "; ".join(drawn)
 
 

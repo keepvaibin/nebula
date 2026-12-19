@@ -7,7 +7,6 @@
 #include <cstring>
 #include <type_traits>
 
-#include "galaxy/render/pbr/sky_cube.h"
 
 namespace galaxy::pbr {
 namespace {
@@ -17,7 +16,7 @@ static_assert(std::endian::native == std::endian::little, "the section is read w
 constexpr std::uint32_t kVersion = 1;
 constexpr std::size_t kHeader = 64, kSection = 32, kSections = 9;
 constexpr std::size_t kHead = kHeader + kSection * kSections;
-constexpr std::uint32_t kCellsOfSky = 6 * SkyCube::kStarCells * SkyCube::kStarCells;
+constexpr std::uint32_t kCellsOfSky = 6 * kPakStarCells * kPakStarCells;
 constexpr std::uint32_t kSharedExponent = 1;
 // The most rows a section may have: what no cook comes near, and no faulty count passes.
 constexpr std::uint64_t kMost[kSections] = {1u << 20, 1u << 20, 1u << 20, 1u << 19, 4096, 4096, 4096 * 13, std::uint64_t{4096} * kCellsOfSky, 1u << 26};
@@ -194,7 +193,7 @@ const char* PbrPak::fault() const {
         if (!named(s.name) || (n > 0 && name_of(skies_[n - 1].name) >= name_of(s.name))) {
             return "a sky has no name, or is out of its order";
         }
-        if (s.form != kSharedExponent || s.spare != 0 || !std::has_single_bit(s.side) || s.side > SkyCube::kSideMost || !light(s.fill)) {
+        if (s.form != kSharedExponent || s.spare != 0 || !std::has_single_bit(s.side) || s.side > kPakSkySideMost || !light(s.fill)) {
             return "a sky of no size, or of an unknown form";
         }
         if (s.mip_first != mips || s.mip_count != static_cast<std::uint32_t>(std::countr_zero(s.side)) + 1 || mips + s.mip_count > mips_.size()) {

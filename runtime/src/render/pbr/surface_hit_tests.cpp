@@ -8,10 +8,15 @@
 #include <cmath>
 #include <random>
 
-#include "galaxy/render/pbr/enhanced_pbr.h"
+#include "galaxy/render/pbr/shader_words.h"
 #include "galaxy/render/rt/height_displace.h"
 #include "galaxy/render/rt/vis_buffer.h"
 #undef near  // the visibility buffer's header brings Windows' own
+
+namespace galaxy::pbr {
+#include "../../../shaders/pbr/exact_hit.hlsli"
+#include "../../../shaders/pbr/height_core.hlsli"
+}  // namespace galaxy::pbr
 
 using namespace galaxy::pbr;
 namespace rt = galaxy::render::rt;
