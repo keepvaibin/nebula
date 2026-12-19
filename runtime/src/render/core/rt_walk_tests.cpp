@@ -3213,12 +3213,28 @@ bool every_mix_of_parts_plans_a_whole_graph() {
         std::array<bool, kRtResCount> written{};
         bool whole = plan.count > 0u && kRtNodes[plan.nodes[plan.count - 1u]].shader == RtShader::Apply;
         bool sun = false, lights = false, indirect = false, reflect = false, clear = false, volume = false, cache = false;
+        bool quiet = true;
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             for (const RtRes res : node.reads) {
                 if (res != RtRes::None && rt_res_base(res) == res && !rt_optional_read(node, res) && !written[static_cast<std::size_t>(res)]) {
                     std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " no pass wrote\n";
                     whole = false;
+                }
+            }
+            for (const RtRes res : node.reads) {
+                const bool filtered =
+                    res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime
+                    : res == RtRes::NearRaw ? node.shader == RtShader::NearTime
+                    : res == RtRes::LightsRaw || res == RtRes::IndirectRaw ? node.shader == RtShader::LightsTime
+                    : res == RtRes::LightsSpec ? node.shader == RtShader::LightsTime ||
+                          !written[static_cast<std::size_t>(res)] || written[static_cast<std::size_t>(RtRes::LightsSpecAverage)]
+                    : res == RtRes::ReflectRaw ? node.shader == RtShader::ReflectTime
+                    : res == RtRes::Clear ? node.shader == RtShader::ClearTime
+                                          : true;
+                if (!filtered) {
+                    std::cerr << "  mix " << mix << ": " << node.name << " reads " << rt_res_info(res).name << " as traced\n";
+                    quiet = false;
                 }
             }
             for (const RtRes res : node.writes) {
@@ -3233,6 +3249,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
             cache = cache || node.shader == RtShader::SharcUpdate;
         }
         ok &= expect(whole, "a mix of parts plans a graph with every input written");
+        ok &= expect(quiet, "in no mix of parts does a signal reach the picture as traced: its own filter reads it first");
         ok &= expect(sun == in.sun && lights == in.lamps && indirect == in.indirect && reflect == in.reflect && clear == in.clear &&
                          volume == in.volume && cache == (in.indirect || in.reflect || in.clear),
                      "each part's passes are planned with it alone; the cache with any part that reads it");

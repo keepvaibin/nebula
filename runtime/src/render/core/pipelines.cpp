@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -148,9 +150,37 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     std::fprintf(stderr, "[pipelines] %u workers (%u logical processors, %llu MB of memory free)\n", count, cores,
                  static_cast<unsigned long long>(available >> 20u));
     workers_ = count;
+    worker_raised_ = std::make_unique<std::atomic<bool>[]>(count);
+    const std::lock_guard raising(raise_lock_);
     for (unsigned i = 0; i < count; ++i) {
-        threads_.emplace_back([this] { worker(); });
+        threads_.emplace_back([this, i] { worker(worker_raised_[i]); });
     }
+}
+
+// Someone waits for the workers (a draw, a load, the start): every one runs at the normal priority, the job it is in too.
+// Raised only at their next job, beside busy threads of the normal priority those at the lowest stood in their builds, or
+// waited idle to be run at all, until Windows lifted them seconds later: a start waited 14 s for its last 27 pipelines, and
+// 62 draws waiting one after another held the picture after a second device loss for 10 s (DUO1/F-003). What is waited for
+// is told first (draws_waiting_, hurried_): a worker that lowers itself meanwhile reads it after and raises itself again.
+void Pipelines::raise_workers() {
+    const std::lock_guard raising(raise_lock_);
+    if (stopping_.load(std::memory_order_seq_cst)) {
+        return;  // a stop has raised them higher
+    }
+    for (std::size_t i = 0; i < threads_.size(); ++i) {
+        if (!worker_raised_[i].exchange(true, std::memory_order_seq_cst)) {
+            galaxy::host::raise_waited_thread(threads_[i]);
+        }
+    }
+}
+
+Pipelines::DrawWaits::DrawWaits(Pipelines& pipelines) : pipelines_(pipelines) {
+    pipelines_.draws_waiting_.fetch_add(1u, std::memory_order_seq_cst);
+    pipelines_.raise_workers();
+}
+
+Pipelines::DrawWaits::~DrawWaits() {
+    pipelines_.draws_waiting_.fetch_sub(1u, std::memory_order_seq_cst);
 }
 
 void Pipelines::shutdown() noexcept {
@@ -165,11 +195,14 @@ void Pipelines::shutdown() noexcept {
     stopping_.store(true, std::memory_order_seq_cst);
     last_stop_ = StopTimes{};
     last_stop_.in_jobs = in_jobs_.load(std::memory_order_seq_cst);
-    for (std::thread& thread : threads_) {
-        galaxy::host::raise_waited_thread(thread);
+    {
+        const std::lock_guard raising(raise_lock_);
+        for (std::thread& thread : threads_) {
+            galaxy::host::raise_waited_thread(thread);
 #if defined(_WIN32)
-        (void)SetThreadPriority(static_cast<HANDLE>(thread.native_handle()), THREAD_PRIORITY_ABOVE_NORMAL);
+            (void)SetThreadPriority(static_cast<HANDLE>(thread.native_handle()), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
+        }
     }
     {
         std::lock_guard guard(lock_);
@@ -184,8 +217,11 @@ void Pipelines::shutdown() noexcept {
     for (std::thread& thread : threads_) {
         thread.join();
     }
-    threads_.clear();
-    stopping_.store(false, std::memory_order_relaxed);
+    {
+        const std::lock_guard raising(raise_lock_);
+        threads_.clear();
+        stopping_.store(false, std::memory_order_relaxed);
+    }
     const auto joined = std::chrono::steady_clock::now();
     last_stop_.joins_ms = std::chrono::duration_cast<std::chrono::milliseconds>(joined - stop_began).count();
     // The forms stored before the cache's last write are the ones it holds.
@@ -350,6 +386,13 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
     if (gpu::Pipeline* existing = at->load(std::memory_order_acquire); existing != nullptr) {
         return existing;
     }
+    // Fixed steps, and before play (no picture with a scene yet: the start's set is being made and the start waits for it
+    // anyway): the draw waits for its urgent job (made by a worker, not here), whatever it ends in.
+    const bool waits = wait_for_missing_.load(std::memory_order_relaxed) || !scene_shown_.load(std::memory_order_relaxed);
+    std::optional<DrawWaits> waiting;
+    if (waits) {
+        waiting.emplace(*this);  // before the queue's lock is asked for: a lowered worker stopped inside it would hold it
+    }
     const std::uint32_t key = key_of(variant, aux);
     const std::uint64_t form = std::uint64_t{id} << 9u | key;
     std::atomic<std::uint32_t>& missed = page_of(id)->missed[id & kPageMask][key >> 5u];
@@ -381,11 +424,9 @@ gpu::Pipeline* Pipelines::missing(std::uint64_t id, const PipelineEntry& entry, 
             note_missed(id, entry, variant, aux, form, *at);
         }
     }
-    if (!wait_for_missing_.load(std::memory_order_relaxed) && scene_shown_.load(std::memory_order_relaxed)) {
+    if (!waits) {
         return at->load(std::memory_order_acquire);
     }
-    // Fixed steps, and before play (no picture with a scene yet: the start's set is being made and the start waits for it
-    // anyway): the draw waits for its urgent job (made by a worker, not here), whatever it ends in.
     std::unique_lock guard(lock_);
     made_.wait(guard, [&] { return quit_ || at->load(std::memory_order_acquire) != nullptr || urgent_.count(form) == 0u; });
     return at->load(std::memory_order_acquire);
@@ -444,13 +485,14 @@ void Pipelines::note_missed(std::uint64_t id, const PipelineEntry& entry, unsign
 }
 
 void Pipelines::set_hurried(bool hurried) noexcept {
-    if (hurried_.exchange(hurried, std::memory_order_relaxed) == hurried) {
+    if (hurried_.exchange(hurried, std::memory_order_seq_cst) == hurried) {
         return;
     }
     // A Present that waits for a creation while a load waits for its pipelines is the load's, not play's.
     gPresentGate.set_in_play(!hurried && scene_shown_.load(std::memory_order_relaxed));
     if (hurried) {
         try {
+            raise_workers();  // those in a build too, and before the queue's lock is asked for (shutdown)
             { std::lock_guard guard(lock_); }  // a worker between its wait's test and its sleep sees the flag
             wake_.notify_all();
         } catch (...) {
@@ -573,11 +615,29 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
     wake_.notify_all();
 }
 
-void Pipelines::worker() {
+// The calling worker's priority: the normal one while someone waits for it, else the lowest; above both once a stop began
+// (shutdown). Who waits is read again after it is set: a raise from outside may have come just before and been undone here.
+// At a worker's start too: one a busy CPU had not yet run when the next stop raised it lowered itself after that, and the
+// second of two device losses four frames apart waited 11 s for workers with no job (DUO1/F-003). True where raised.
+bool Pipelines::set_worker_priority(bool waited) noexcept {
+    galaxy::host::set_current_thread_waited_for(waited);
+    if (!waited && (stopping_.load(std::memory_order_seq_cst) || hurried_.load(std::memory_order_seq_cst) ||
+                    draws_waiting_.load(std::memory_order_seq_cst) != 0u)) {
+        galaxy::host::set_current_thread_waited_for(true);
+        waited = true;
+    }
+#if defined(_WIN32)
+    if (stopping_.load(std::memory_order_seq_cst)) {
+        (void)SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+#endif
+    return waited;
+}
+
+void Pipelines::worker(std::atomic<bool>& raised_outside) {
     // Below the frame's threads on every platform (windows_power.h); on Windows, started on battery, it also asks for
     // efficiency, and on Apple what the compiler does in the system's service for this thread runs at the same class.
-    galaxy::host::lower_current_thread_priority();
-    bool raised = false;
+    bool raised = set_worker_priority(false);
     for (;;) {
         Job job;
         {
@@ -608,19 +668,14 @@ void Pipelines::worker() {
             std::atomic<std::uint32_t>& count;
             ~JobEnd() { count.fetch_sub(1u, std::memory_order_seq_cst); }
         } job_end{in_jobs_};
-        // A job someone waits for (a draw's, or any while the load waits) at the normal priority; else the lowest again. A
-        // Present that waited for this thread's last creation raised it (present_gate.h). A stop raises every worker: one
-        // that lowered itself before reading stopping_ is raised again here, else the stop's raise came after (P-333).
-        if (take_present_raise()) {
-            raised = true;
-        }
-        if (const bool waited = job.urgent || hurried_.load(std::memory_order_relaxed); waited != raised) {
-            galaxy::host::set_current_thread_waited_for(waited);
-            raised = waited;
-            if (!waited && stopping_.load(std::memory_order_seq_cst)) {
-                galaxy::host::set_current_thread_waited_for(true);
-                raised = true;
-            }
+        // A job someone waits for (a draw's, or any while the load waits) at the normal priority; else the lowest again.
+        // Raised from outside since its last job (a Present that waited for its creation, present_gate.h; raise_workers), its
+        // priority is not known here (it may have lowered itself after): set anew.
+        const bool present_raised = take_present_raise();
+        const bool unknown = raised_outside.exchange(false, std::memory_order_seq_cst) || present_raised;
+        if (const bool waited = job.urgent || hurried_.load(std::memory_order_relaxed) || draws_waiting_.load(std::memory_order_seq_cst) != 0u;
+            unknown || waited != raised) {
+            raised = set_worker_priority(waited);
         }
         if (!warm_decided_.load(std::memory_order_acquire)) {
             decide_warm();

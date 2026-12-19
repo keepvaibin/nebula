@@ -295,7 +295,7 @@ private:
     // A lost card, with `error` from the render loop: true when the game goes on with a new one.
     [[nodiscard]] bool bear_device_loss(std::exception_ptr error);
     [[nodiscard]] bool restart_device();
-    [[nodiscard]] bool restart_renderer(const FrameMap& frame, bool same_card);
+    [[nodiscard]] bool restart_renderer(const FrameMap& frame, bool same_card, std::int64_t& ended_qpc);  // ended_qpc: the lost one gone
     void drop_device_state();
     void render_frame_on_thread(FrameChunk& chunk);
     // Presents black, a named picture (`slot`) or the newest.

@@ -1657,9 +1657,10 @@ void RenderCore::give_up_released_lists() {
     released_lists_.clear();
 }
 
-bool RenderCore::restart_renderer(const FrameMap& frame, bool same_card) {
+bool RenderCore::restart_renderer(const FrameMap& frame, bool same_card, std::int64_t& ended_qpc) {
     Renderer::Kept kept = renderer_.take_apart_lost_device();
     std::destroy_at(&renderer_);
+    ended_qpc = galaxy::qpc_now();
 #if !defined(NEBULA_GPU_VULKAN) && !defined(NEBULA_GPU_METAL) && !defined(NEBULA_GPU_D3D11)
     Renderer::list_live_objects(kept);
 #endif
@@ -1680,7 +1681,7 @@ bool RenderCore::restart_device() {
     const std::int64_t started = galaxy::qpc_now();
     g_device_rebuilding.store(true, std::memory_order_release);
     struct Steps {
-        std::int64_t waited = 0, pipelines = 0, textures = 0, rest = 0, device = 0, starts = 0;
+        std::int64_t waited = 0, pipelines = 0, textures = 0, rest = 0, device = 0, ended = 0, starts = 0;
     } steps;
     struct RebuildMark {
         ~RebuildMark() { g_device_rebuilding.store(false, std::memory_order_release); }
@@ -1717,11 +1718,16 @@ bool RenderCore::restart_device() {
         // The driver takes a moment to come back.
         constexpr unsigned kTries = 5u;
         bool back = false;
+        const std::int64_t device_began = mark;
         for (unsigned attempt = 0u; attempt < kTries && !back; ++attempt) {
             if (attempt != 0u) {
                 std::this_thread::sleep_for(std::chrono::seconds(2));
             }
-            back = restart_renderer(frame, attempt + 1u != kTries);
+            std::int64_t ended = 0;
+            back = restart_renderer(frame, attempt + 1u != kTries, ended);
+            if (attempt == 0u) {
+                steps.ended = (ended - device_began) * 1000 / galaxy::qpc_frequency();
+            }
         }
         lap(steps.device);
         if (!back || !display_pictures_.initialize(renderer_.device(), frame)) {
@@ -1749,7 +1755,7 @@ bool RenderCore::restart_device() {
               << " ms (the gate " << steps.waited << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
               << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
-              << " in a build, cache " << stop.cache_ms << ")\n";
+              << " in a build, cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;

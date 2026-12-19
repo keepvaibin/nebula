@@ -8,6 +8,7 @@
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/windows_power.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <initializer_list>
@@ -18,6 +19,9 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#if defined(_WIN32)
+#include <tlhelp32.h>
+#endif
 
 namespace {
 bool expect(bool value, const char* reason) {
@@ -306,6 +310,76 @@ int main() {
             passed &= expect(waited && returned.load() && starting.failures() == 0u,
                              "before play a draw waits for its missing pipeline's worker, and is let go when the workers stop");
         }
+#if defined(_WIN32)
+        {
+            // DUO1/F-003: the workers start at the lowest priority, and a draw that waits for its pipeline raises every one to
+            // the normal priority: beside a busy machine's threads none was free, or run at all, to take the draw's job.
+            const auto threads = [] {
+                std::vector<DWORD> ids;
+                const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0u);
+                THREADENTRY32 entry{};
+                entry.dwSize = sizeof(entry);
+                for (BOOL more = Thread32First(all, &entry); more != FALSE; more = Thread32Next(all, &entry)) {
+                    if (entry.th32OwnerProcessID == GetCurrentProcessId()) ids.push_back(entry.th32ThreadID);
+                }
+                (void)CloseHandle(all);
+                return ids;
+            };
+            // True when every worker stands at the lowest priority until `wait` waits for them, and at the normal one then.
+            const auto raised_by = [&threads](const auto& wait) {
+                const std::vector<DWORD> before = threads();
+                core::Pipelines pipelines;
+                pipelines.initialize(nullptr, {}, nullptr);
+                std::vector<DWORD> workers;
+                for (const DWORD id : threads()) {
+                    if (std::find(before.begin(), before.end(), id) == before.end()) workers.push_back(id);
+                }
+                const auto all_at = [&workers](int priority) {
+                    return std::all_of(workers.begin(), workers.end(), [priority](DWORD id) {
+                        const HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+                        const int now = thread != nullptr ? GetThreadPriority(thread) : THREAD_PRIORITY_ERROR_RETURN;
+                        if (thread != nullptr) (void)CloseHandle(thread);
+                        return now == priority;
+                    });
+                };
+                bool lowest = false;
+                for (int i = 0; i < 2000 && !lowest; ++i) {
+                    lowest = all_at(THREAD_PRIORITY_LOWEST);
+                    if (!lowest) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                const bool waited = wait(pipelines);
+                const bool raised = all_at(THREAD_PRIORITY_NORMAL);
+                pipelines.shutdown();
+                return !workers.empty() && lowest && waited && raised;
+            };
+            passed &= expect(raised_by([&](core::Pipelines& of) { return of.get(narrow, missing, 0, 0) == nullptr && of.misses() == 1u; }),
+                             "a draw that waits for its pipeline raises every worker from the lowest priority to the normal one");
+            passed &= expect(raised_by([](core::Pipelines& of) {
+                                 of.set_hurried(true);
+                                 return true;
+                             }),
+                             "a load or a start that waits for the pipelines raises every worker at once, not at its next job");
+            // Raised before the workers have begun to run: none may lower itself after that and stay there.
+            bool kept = true;
+            for (int round = 0; round < 12 && kept; ++round) {
+                const std::vector<DWORD> before = threads();
+                core::Pipelines starting;
+                starting.initialize(nullptr, {}, nullptr);
+                starting.set_hurried(true);
+                std::this_thread::sleep_for(std::chrono::milliseconds(60));  // each has begun by then
+                for (const DWORD id : threads()) {
+                    const HANDLE thread = std::find(before.begin(), before.end(), id) == before.end()
+                                              ? OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id) : nullptr;
+                    if (thread != nullptr) {
+                        kept = kept && GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL;
+                        (void)CloseHandle(thread);
+                    }
+                }
+                starting.shutdown();
+            }
+            passed &= expect(kept, "a worker raised before it has begun to run does not lower itself after");
+        }
+#endif
         core::Pipelines pipelines;
         pipelines.scene_drawn();
         pipelines.picture_shown();

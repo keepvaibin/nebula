@@ -229,7 +229,20 @@ private:
     // Per backend: the hash of the data the cache file now holds (0 when none), kept after destroy_all.
     std::uint64_t cache_file_hash() noexcept;
     void drained() noexcept;
-    void worker();
+    void raise_workers();  // to the normal priority, now, for whoever waits for them (pipelines.cpp)
+    // Held by a draw while it waits for a pipeline: the workers run at the normal priority.
+    class DrawWaits {
+    public:
+        explicit DrawWaits(Pipelines& pipelines);
+        ~DrawWaits();
+        DrawWaits(const DrawWaits&) = delete;
+        DrawWaits& operator=(const DrawWaits&) = delete;
+
+    private:
+        Pipelines& pipelines_;
+    };
+    void worker(std::atomic<bool>& raised_outside);
+    bool set_worker_priority(bool waited) noexcept;  // the calling worker's (pipelines.cpp)
 
     // The texture targets' forms (target_form). Every one prepared and published is in the driver cache, which a later run
     // loads; a form no target pass has drawn is then left out of the start's set and made while a load waits
@@ -295,6 +308,9 @@ private:
     std::atomic<std::int64_t> memory_wait_until_{0};
     std::atomic<std::uint64_t> memory_failures_{0u};
     std::vector<std::thread> threads_;
+    std::mutex raise_lock_;  // threads_ and their priorities, from outside: raise_workers and a stop
+    std::unique_ptr<std::atomic<bool>[]> worker_raised_;  // one a worker: raise_workers raised it since its last job began
+    std::atomic<std::uint32_t> draws_waiting_{0u};
     std::vector<gpu::PipelineRef> owned_;
     std::atomic<std::uint32_t> pending_{0u};
     std::atomic<std::uint64_t> created_{0u}, failures_{0u};

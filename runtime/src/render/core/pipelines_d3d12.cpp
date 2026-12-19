@@ -589,7 +589,7 @@ std::size_t Pipelines::save_cache() noexcept {
 }
 
 bool Pipelines::cache_file_state(std::filesystem::path& file, std::uint64_t& accepted) {
-    if (driver_cache(device_) == nullptr) {
+    if (device_ == nullptr || driver_cache(device_) == nullptr) {
         return false;
     }
     std::lock_guard guard(gCache.lock);
