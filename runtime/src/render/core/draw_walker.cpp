@@ -2746,13 +2746,19 @@ void RenderCore::follow_vis_forms() {
     pipelines_.set_vis_spare(!want && renderer_.draws_vis() && rt_spare_vis_forms());
     if (want != pipelines_.vis_forms()) {
         pipelines_.set_vis_forms(want);
+        if (vis_forms_lost_) {
+            rt_forms_wait_ = want;  // a new device after a loss: nothing is queued yet, all of it is after this
+        }
         if (pipelines_queued_.exchange(0u, std::memory_order_relaxed) != 0u) {  // all queued again with them (or without)
             std::fprintf(stderr, "[pipelines] the visibility forms %s: every pipeline is queued again\n", want ? "on" : "off");
             pipelines_settle_.begin();
             rt_forms_wait_ = want;  // a start waits for them (rt_ready_told)
         }
     }
-    pipelines_.set_vis_start_waits(rt_forms_wait_);
+    // After a loss the whole picture's pipelines are made again in play, so a form the cache lacks is made with them, not
+    // left for the next load: the tracer was running and comes back by itself.
+    vis_forms_lost_ = vis_forms_lost_ && rt_forms_wait_;
+    pipelines_.set_vis_start_waits(rt_forms_wait_ && !vis_forms_lost_);
 }
 
 void RenderCore::walk_scene_end() {

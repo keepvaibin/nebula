@@ -1739,6 +1739,11 @@ bool RenderCore::restart_device() {
         registries_.restart(renderer_.device());
         instance_blocks_.initialize(renderer_.device());
         pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
+        // The raster's visibility forms went with the device: off until the next scene queues them again, and a tracer's
+        // start waits for them (follow_vis_forms). Left on, the tracer started on its own passes while they were still
+        // being made, and its first pictures lacked the draws that miss theirs (DUO1/F-030).
+        pipelines_.set_vis_forms(false);
+        vis_forms_lost_ = true;
         cap_texture_packs();
         lap(steps.starts);
         device_gate_.end_rebuild(rebuilding);

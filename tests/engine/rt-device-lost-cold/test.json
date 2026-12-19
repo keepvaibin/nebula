@@ -1,0 +1,53 @@
+{
+  "harness": 1,
+  "name": "rt-device-lost-cold",
+  "about": "Ray Traced in real time with every pass cold, the graphics device lost twice in play: the tracer waits for the raster's visibility forms on each new device, so no draw is left out, and comes back by itself with no scene load. Three starts in all. Once it started on its own passes alone and 116 draws lacked their pipelines. The picture stands for the restore and once more while the driver makes the forms it lacks (0.2 s measured); that hold is not judged here.",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "settings": [
+    "GALAXY_LOOK=ray_traced"
+  ],
+  "steps": [
+    {
+      "at": 300,
+      "lose_device": true
+    },
+    {
+      "at": 600,
+      "lose_device": true
+    },
+    {
+      "at": 960,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[rt\\] ray tracing started",
+      "times": 3
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ],
+  "time": "real",
+  "diagnostics": [
+    "rt-cold-pipelines"
+  ]
+}

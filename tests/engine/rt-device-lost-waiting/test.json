@@ -1,0 +1,98 @@
+{
+  "harness": 1,
+  "name": "rt-device-lost-waiting",
+  "about": "Ray Traced chosen in play with an empty pipeline cache, then the graphics device lost while its start still waits for the next scene load: what was left for that load goes with the device, and the tracer starts on the new one. Once the count of what was left stayed, and no later start ever ended its wait. A card that cannot trace says so. The picture may stand after the loss while the driver makes the forms it lacks; that hold is not judged here.",
+  "renderers": [
+    "d3d12",
+    "vulkan"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 420,
+  "time": "real",
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_MAX_FPS=unlimited",
+    "GALAXY_VSYNC_INTERVAL=0"
+  ],
+  "steps": [
+    {
+      "at": 800,
+      "settings": "graphics"
+    },
+    {
+      "at": 830,
+      "row": "LOOK"
+    },
+    {
+      "at": 860,
+      "key": "right"
+    },
+    {
+      "at": 875,
+      "key": "right"
+    },
+    {
+      "at": 890,
+      "key": "enter"
+    },
+    {
+      "at": 980,
+      "key": "esc"
+    },
+    {
+      "at": 1060,
+      "lose_device": true
+    },
+    {
+      "at": 1400,
+      "stage": {
+        "name": "AstroGalaxy",
+        "scenario": 1
+      }
+    },
+    {
+      "at": 2900,
+      "wait": true
+    },
+    {
+      "after": {
+        "fact": "stage.ready",
+        "has": {
+          "name": "AstroGalaxy"
+        }
+      },
+      "timeout": 5400,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "ray tracing asked for; the raster is shown until|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "NEB-N0"
+    },
+    {
+      "log": "makes what the cache does not hold|\\[rt\\] caps .*: ray-queries=0 |\\[rt\\] caps (vulkan|metal): "
+    },
+    {
+      "log": "ray tracing started|\\[rt\\] caps .*: ray-queries=0 "
+    },
+    {
+      "log": "a new device in",
+      "times": 1
+    }
+  ]
+}

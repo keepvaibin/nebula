@@ -137,6 +137,9 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     scene_shown_.store(false, std::memory_order_relaxed);
     gPresentGate.set_in_play(false);
     later_.store(0u, std::memory_order_relaxed);
+    // A stop drops the jobs left for a load: none of the last device's counts as left, or no start would ever end its wait.
+    vis_left_.store(0u, std::memory_order_relaxed);
+    vis_cold_queued_.store(0u, std::memory_order_relaxed);
     // Workers at the lowest priority (worker()): the list is prepared by whatever the game and render threads leave idle,
     // and no frame waits for it. A stage's load waits for its pipelines with the workers raised (set_hurried); a draw whose
     // pipeline is not made yet is left out in play (before play it waits) and its job moved to the queue's front (missing),

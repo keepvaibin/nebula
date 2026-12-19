@@ -342,6 +342,7 @@ private:
     // The visibility forms were queued again for a start (follow_vis_forms): the start is shown once they are made, so the
     // first traced picture finds every draw's form (no draw waits for a worker, PipelineSettle) (rt_ready_told).
     bool rt_forms_wait_ = false;
+    bool vis_forms_lost_ = false;  // gone with a lost device, until those queued again are made (restart_device)
     bool rt_request_refusal_told_ = false;  // a request no menu offers, named once (rt_requested_parts)
     std::uint32_t rt_waiting_told_ = 0u;  // the RtWait bits last named in the log while a start waits (rt_ready_told)
     bool rt_curved_ = false;      // the meshes' structures are of their curved form (curved_refine_ when they were wanted)
