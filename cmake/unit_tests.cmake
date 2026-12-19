@@ -60,6 +60,11 @@ galaxy_test(galaxy_perf_hint_tests SOURCES ${rt}/perf_hint_tests.cpp ${rt}/perf_
 galaxy_test(galaxy_work_cpu_tests SOURCES ${rt}/work_cpu_tests.cpp ${rt}/perf_hint.cpp)
 # The frame timeline (--diagnostics timeline): its clock, threads and file on every platform.
 galaxy_test(galaxy_frame_timeline_tests SOURCES ${rt}/frame_timeline_tests.cpp)
+# One game per settings folder, and what a second start hands to the running one (one_game.h): real processes by fork, so
+# Linux and the Mac (one_game_posix.cpp is both's; until 12-18 the Mac ran no test of it). Windows has its own in the host.
+if(NOT WIN32 AND NOT ANDROID)
+    galaxy_test(galaxy_one_game_tests SOURCES ${rt}/one_game_tests.cpp ${rt}/one_game_posix.cpp LIBS galaxy_atomic_file)
+endif()
 # A frame thread's work as wall time between its marks (P-069), on every platform.
 galaxy_test(galaxy_busy_window_tests SOURCES ${rt}/busy_window_tests.cpp)
 
