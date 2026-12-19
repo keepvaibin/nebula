@@ -451,9 +451,9 @@ void clear_pixel(uint3 id, bool lone) {
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
         // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.
     }
-    if (plunge > 0.0f) {
-        under = lerp(under, kPlungeAlbedo * (sun * v + sky), plunge);
-    }
+    // White water over a share of a pool's pixel: that share of it whole, beside the liquid, whose mirror takes from the
+    // liquid's own light alone (below). Mixed into what shows under the mirror, the froth was dimmed by it too.
+    const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;
     // Water's traced mirror whole, by its Fresnel share (the owner, 12-08: "more reflective"; RT-AAA spec, Subsystem
     // 4.1: the sky, the clouds, the islands, the piers and Mario mirrored over shallow and deep water alike); a fall's
     // over all but its white water (fall_matte: aerated water scatters, it mirrors nothing crisp).
@@ -469,8 +469,10 @@ void clear_pixel(uint3 id, bool lone) {
     // share taken already (rt_transmit.hlsl fall_water_light: (1 - F) of the light into the sheet), its air gaps and white
     // water none: by taking the share of the whole of T here too, the gaps and the froth were dimmed by a mirror they do
     // not have and the clear water twice (TO-PEER Batch A).
-    const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - mirror_rgb;
-    float3 colour = view == 2u ? keep_rgb * under : view == 5u ? mirrored + glint : mirrored + glint + keep_rgb * under;
+    // A pool's white water leaves the liquid 1 - plunge of the pixel: that share of its mirror (mirror_rgb) and of the rest.
+    const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;
+    const float3 below = keep_rgb * under + froth;
+    float3 colour = view == 2u ? below : view == 5u ? mirrored + glint : mirrored + glint + below;
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
