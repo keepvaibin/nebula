@@ -8,6 +8,7 @@
 #include "galaxy/render/mtl/command_buffer_failure.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <cwchar>
 #include <iostream>
@@ -102,19 +103,32 @@ void shared_text() {
     char tiny[4];
     expect(stage.read(tiny, sizeof(tiny)) && std::strcmp(tiny, "xxx") == 0, "a short buffer is cut and ended");
     // One thread writes two texts by turns, the other reads: every read is one of them whole. Counted, not timed: the
-    // reader reads until it has seen each text many times.
+    // reader reads until it has seen each text many times. The writer writes 15 at a run, then waits for one whole read,
+    // so the text it rests on is the other each time (a writer that never rested left a Mac's reader 225 reads of one text
+    // in 4 million, and none in another run, 12-18). A reader that meets a write lets the writer's thread run: one stopped
+    // mid-write by the system is met millions of times in 20 ms. The minute only ends a run that would never end.
     const std::string a(SharedText::kSize - 1u, 'a'), b(SharedText::kSize - 1u, 'b');
     stage.write(a);
     std::atomic<bool> stop{false};
+    std::atomic<unsigned> whole{0u};
     std::thread writer([&] {
-        for (unsigned n = 0; !stop.load(std::memory_order_relaxed); ++n) stage.write((n & 1u) != 0u ? b : a);
+        for (unsigned n = 1u; !stop.load(std::memory_order_relaxed); ++n) {
+            stage.write((n & 1u) != 0u ? b : a);
+            if (n % 15u == 0u) {
+                const unsigned before = whole.load(std::memory_order_relaxed);
+                while (whole.load(std::memory_order_relaxed) == before && !stop.load(std::memory_order_relaxed)) std::this_thread::yield();
+            }
+        }
     });
     unsigned seen_a = 0, seen_b = 0, torn = 0, busy = 0;
-    for (unsigned n = 0; n < 4'000'000u && (seen_a < 20000u || seen_b < 20000u); ++n) {
+    const auto last = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while ((seen_a < 20000u || seen_b < 20000u) && std::chrono::steady_clock::now() < last) {
         if (!stage.read(out, sizeof(out), 4u)) {
             ++busy;
+            std::this_thread::yield();
             continue;
         }
+        whole.fetch_add(1u, std::memory_order_relaxed);
         if (a == out) {
             ++seen_a;
         } else if (b == out) {
@@ -127,7 +141,7 @@ void shared_text() {
     writer.join();
     std::cout << "shared text: " << seen_a << " + " << seen_b << " whole reads, " << torn << " torn, " << busy << " met a write\n";
     expect(torn == 0u, "no read is torn");
-    expect(seen_a > 0u && seen_b > 0u, "both texts were read while the writer ran");
+    expect(seen_a >= 20000u && seen_b >= 20000u, "both texts were read many times while the writer ran");
 }
 
 // ST5: a player's dump never holds the process's private memory unless they asked, and never the modules' folders.
