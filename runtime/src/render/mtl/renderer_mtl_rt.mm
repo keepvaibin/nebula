@@ -84,9 +84,17 @@ bool RendererMtl::rt_over_ready() const noexcept {
     return live_->color && live_->samples <= 1u;
 }
 
-// In the middle of the scene pass (draw_walker.cpp: at the clear layer's first draw, the draws made at once on pass_).
+// In the middle of the scene pass (draw_walker.cpp: at the clear layer's first draw, the draws made at once on pass_), or at
+// the scene's end, its pass perhaps closed by a copy or a compute pass: opened again then, as on Vulkan.
 void RendererMtl::rt_over(void* picture, unsigned width, unsigned height) {
-    if (picture == nullptr || !rt_over_ready() || !scene_pass_open_ || pass_ == nullptr || width == 0u || height == 0u) {
+    if (picture == nullptr || !rt_over_ready() || width == 0u || height == 0u) {
+        return;
+    }
+    if (!scene_pass_open_) {
+        begin_scene_pass();
+        reset_draw_bindings();
+    }
+    if (pass_ == nullptr) {
         return;
     }
     rt_draw_over(*static_cast<const mtl::Texture*>(picture), UtilityBlend::Over, width, height);
