@@ -6,6 +6,8 @@
    log says nothing, and this fails.
 2. pgo.py check: a log that is not a profile build's fails; a fresh one passes; more than the limit out of date fails;
    a file the profile does not know fails; "has" and "have" are both read.
+3. pgo.py make counts the starts in the profile itself, not its count files: two modules' starts are told apart, a helper
+   whose name holds nebula_game_main's is not counted, and a profile without it has none.
 Needs clang and llvm-profdata (C:/Program Files/LLVM/bin, or NEBULA_LLVM/bin).
 """
 import os
@@ -88,6 +90,18 @@ def main():
         check(judged(some, 3.0) == 1, "4 of 101 is over 3 %")
         check(judged(marker + 'warning: no profile data available for file "C:\\src\\new.cpp" [-Wprofile-instr-unprofiled]\n')
               == 1, "a file the profile does not know fails")
+
+        def profile(name, counts):
+            text = "".join("%s\n# Func Hash:\n%d\n# Num Counters:\n1\n# Counter Values:\n%d\n\n" % row for row in counts)
+            (t / (name + ".proftext")).write_text(text, encoding="utf-8")
+            subprocess.run([profdata, "merge", "-o", str(t / name), str(t / (name + ".proftext"))], capture_output=True)
+            return pgo.starts(profdata, t / name)
+
+        helper = ("game.cpp:lambda<nebula_game_main>", 9, 7)
+        got = profile("two.profdata", [helper, ("nebula_game_main", 11, 1), ("nebula_game_main", 12, 102)])
+        check(got == [102, 1], "the starts of two modules: %s" % got)
+        got = profile("none.profdata", [helper])
+        check(got == [], "no start counted: %s" % got)
 
     if failures:
         print("pgo_test.py: FAILED:\n  " + "\n  ".join(failures))

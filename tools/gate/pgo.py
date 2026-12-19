@@ -101,6 +101,13 @@ def benchmark(bins, pak, work, env):
     return len(played), ""
 
 
+def starts(profdata, profile):
+    """How often each module of a profile was started, most first: the counts of nebula_game_main, which runs once a start. The count
+    files do not say it: Windows gives a process id again, and LLVM then adds that start's counts to the file there is."""
+    shown = subprocess.run([str(profdata), "show", "--function=nebula_game_main", str(profile)], capture_output=True, text=True).stdout
+    return sorted((int(n) for n in re.findall(r"^  nebula_game_main:\n(?:    .*\n)*?    Function count: (\d+)$", shown, re.M)), reverse=True)
+
+
 def make(a):
     work = pathlib.Path(a.work).resolve()
     llvm = pathlib.Path(a.llvm)
@@ -149,7 +156,7 @@ def make(a):
     if not profraws:
         print("pgo make: the tour wrote no counts (exit %d): %s" % (code, work / "tour.log"))
         return 1
-    summary = [l.strip() for l in tour_text.splitlines() if re.match(r"^\d+ of \d+ ", l.strip())]
+    summary = [l.strip() for l in tour_text.splitlines() if l.startswith("summary: ")]
     if code != 0:
         print("pgo make: a tour stop failed (exit %d, %s): %s" % (code, summary[-1] if summary else "?", work / "tour.log"))
         return 1
@@ -159,20 +166,26 @@ def make(a):
         return 1
     profraws = sorted(raw.glob("*.profraw"))
     target = TREE / "native" / "pgo" / "game.profdata"
-    merged = subprocess.run([str(llvm / "llvm-profdata.exe"), "merge", "-o", str(target)] + [str(p) for p in profraws],
+    new = work / "game.profdata"
+    merged = subprocess.run([str(llvm / "llvm-profdata.exe"), "merge", "-o", str(new)] + [str(p) for p in profraws],
                             capture_output=True, text=True)
     if merged.returncode != 0:
         print("pgo make: llvm-profdata merge failed: %s" % merged.stderr.strip()[-400:])
         return 1
+    counted, played = starts(llvm / "llvm-profdata.exe", new), len(json.loads(suite.read_text(encoding="utf-8"))["tests"])
+    if counted != [played, 1]:
+        print("pgo make: starts counted %s, wanted %d of the tour's module and 1 of the benchmark's: %s" % (counted, played, new))
+        return 1
+    shutil.copyfile(new, target)
     version = subprocess.run([str(llvm / "clang.exe"), "--version"], capture_output=True, text=True).stdout.splitlines()[0]
     commit = subprocess.run(["git", "-C", str(TREE), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     (target.parent / "game.profdata.txt").write_text(
         "The game's profile (tools/gate/pgo.py make): the tour's stops on Direct3D 12, fixed steps, with the rows module (smg_game);\n"
         "merged with the counts of the plain module (smg_game_plain, the players' start) over the in-game benchmark.\n"
-        "commit: %s\nmade: %s\nllvm: %s\nprocesses: %d\ntour: %s; benchmark: %d stages (complete)\ntree: %s\nbuild: %s\n" % (
-            commit, datetime.date.today().isoformat(), version, len(profraws), summary[-1] if summary else "?", stages,
+        "commit: %s\nmade: %s\nllvm: %s\nstarts counted: %d\ntour: %s; benchmark: %d stages (complete)\ntree: %s\nbuild: %s\n" % (
+            commit, datetime.date.today().isoformat(), version, sum(counted), summary[-1] if summary else "?", stages,
             TREE.as_posix(), build.as_posix()), encoding="utf-8", newline="\n")
-    print("pgo make: %s from %d processes (tour exit %d)" % (target, len(profraws), code))
+    print("pgo make: %s from %d starts (tour exit %d)" % (target, sum(counted), code))
     return 0 if code == 0 else 1
 
 
