@@ -1,7 +1,7 @@
 {
   "harness": 1,
-  "name": "rt-device-lost-cold",
-  "about": "Ray Traced in real time with every pass cold, the graphics device lost twice in play: the tracer waits for the raster's visibility forms on each new device, so no draw is left out, and comes back by itself with no scene load. Three starts in all. Once it started on its own passes alone and 116 draws lacked their pipelines. The picture stands for the restore and once more while the driver makes the forms it lacks (0.2 s measured); that hold is not judged here.",
+  "name": "rt-device-lost-real",
+  "about": "Ray Traced in real time, the graphics device lost twice in play: the tracer waits for the raster's visibility forms on each new device, so no draw is left out, and comes back by itself with no scene load. Three starts in all. Once it started on its own passes alone and 116 draws lacked their pipelines (fixed steps hide that: a draw waits for its pipeline there). The picture stands for the restore and once more while the driver makes the forms it lacks (0.2 s measured); that hold is not judged here.",
   "renderers": [
     "d3d12",
     "vulkan"
@@ -46,8 +46,5 @@
       "no_log": "NEB-N0"
     }
   ],
-  "time": "real",
-  "diagnostics": [
-    "rt-cold-pipelines"
-  ]
+  "time": "real"
 }

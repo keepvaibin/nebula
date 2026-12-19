@@ -81,7 +81,7 @@
     "rt-toggled-in-play",
     "rt-toggled-cold",
     "rt-device-lost-twice",
-    "rt-device-lost-cold",
+    "rt-device-lost-real",
     "rt-device-lost-waiting",
     "rt-water-rings",
     "hdr-arrival"
