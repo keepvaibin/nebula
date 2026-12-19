@@ -1005,7 +1005,7 @@ fn furnace(tables: &Tables, v: &mut Verdict) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::debake::Posed;
     use super::super::debake_map::Picture;
     use super::super::model_ir::{ChannelIr, CoordIr, CoordMatrixIr, MaterialIr, ModelIr, ShapeIr, StageIr};
@@ -1017,18 +1017,18 @@ mod tests {
 
     /// A thing of the small game the rules are tried on: a ball with one map and one painted light, and its row.
     #[derive(Clone)]
-    struct Asset {
-        model: &'static str,
+    pub(in crate::cook) struct Asset {
+        pub(in crate::cook) model: &'static str,
         /// The map's two colours, in checks (sRGB bytes).
-        map: [[u8; 3]; 2],
+        pub(in crate::cook) map: [[u8; 3]; 2],
         /// What is painted on the vertices, by the normal (as stored, 0 to 1).
-        paint: fn(V3) -> f64,
+        pub(in crate::cook) paint: fn(V3) -> f64,
         /// Its map is read by the view and not by the mesh: a painted reflection and nothing else.
-        seen: bool,
+        pub(in crate::cook) seen: bool,
         /// Substance, settings, reason; no substance: no row.
-        row: (&'static str, &'static str, &'static str),
+        pub(in crate::cook) row: (&'static str, &'static str, &'static str),
         /// The row is for this model alone.
-        only: bool,
+        pub(in crate::cook) only: bool,
     }
 
     fn even(_: V3) -> f64 {
@@ -1043,7 +1043,7 @@ mod tests {
         if n[1] > 0.0 { 1.0 } else { 0.004 }
     }
 
-    const fn asset(model: &'static str, map: [[u8; 3]; 2], paint: fn(V3) -> f64, substance: &'static str, set: &'static str) -> Asset {
+    pub(in crate::cook) const fn asset(model: &'static str, map: [[u8; 3]; 2], paint: fn(V3) -> f64, substance: &'static str, set: &'static str) -> Asset {
         Asset { model, map, paint, seen: false, row: (substance, set, ""), only: false }
     }
 
@@ -1061,7 +1061,7 @@ mod tests {
     }
 
     /// The ball unwrapped over one tile, its stage the map times the vertex colour.
-    fn ball(a: &Asset) -> (ModelIr, Vec<Option<Picture>>, MeshStreams, Posed) {
+    pub(in crate::cook) fn ball(a: &Asset) -> (ModelIr, Vec<Option<Picture>>, MeshStreams, Posed) {
         let (rings, around) = (24usize, 48usize);
         let mut s = MeshStreams { attributes: MESH_NORMAL | MESH_COLOR0, coordinates: vec![true], ..Default::default() };
         let mut posed = Posed { positions: Vec::new(), normals: Vec::new(), indices: Vec::new() };

@@ -98,7 +98,12 @@ bool pbr_wet_mask(PbrRecord r) { return (r.b.z >> 31u) != 0u; }
 uint pbr_texture_index(uint word) { return word & kPbrNoTexture; }
 uint pbr_texture_coordinate(uint word) { return (word >> 20u) & 7u; }
 uint2 pbr_texture_wraps(uint word) { return uint2((word >> 23u) & 3u, (word >> 25u) & 3u); }
-uint4 pbr_textures(PbrRecord r) { return uint4(r.c.w & kPbrSlotBits, r.d.x, r.d.y, r.d.z); }
+uint4 pbr_textures(PbrRecord r) { return uint4(r.c.w & kPbrSlotBits, r.d.x, r.d.y & kPbrSlotBits, r.d.z); }
+// The art's map as faintly as the record shows it (ArtColour::detail): white at 0, the map as it is at 1.
+float pbr_art_detail(PbrRecord r) { return 1.0f - float(r.d.y >> 27u) / 31.0f; }
+float3 pbr_art_texel(float detail, float3 texel) {
+    return float3(1.0f, 1.0f, 1.0f) + (texel - float3(1.0f, 1.0f, 1.0f)) * detail;
+}
 // The emission is times the art's colour: its map is the albedo's, or neither has one.
 bool pbr_light_is_art(PbrRecord r) { return (r.c.w & kPbrSlotBits) == r.d.z; }
 // A height map, where a pack brought one: its slot, its scale in units, the level on the mesh, its mode.

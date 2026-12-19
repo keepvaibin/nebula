@@ -198,11 +198,14 @@ pub struct ArtColour {
     pub base: [f32; 3],
     pub vertex_on_map: bool,
     pub vertex_on_base: bool,
+    /// How much of its map's own light and dark it shows, 0 (white wherever the map is read) to 1 (the map as it is): a
+    /// faint pattern the game lays over a painted mesh.
+    pub detail: f32,
 }
 
 impl ArtColour {
     /// The map alone.
-    pub const MAP: ArtColour = ArtColour { gain: [1.0; 3], base: [0.0; 3], vertex_on_map: false, vertex_on_base: false };
+    pub const MAP: ArtColour = ArtColour { gain: [1.0; 3], base: [0.0; 3], vertex_on_map: false, vertex_on_base: false, detail: 1.0 };
 
     /// One colour (linear) and no map.
     pub fn even(colour: [f32; 3]) -> ArtColour {
@@ -230,6 +233,7 @@ impl ArtColour {
 
     fn mixed(&self, texel: [f64; 3], vertex: [f64; 3]) -> [f64; 3] {
         let on = |flag: bool, k: usize| if flag { vertex[k] } else { 1.0 };
+        let texel = texel.map(|t| 1.0 + (t - 1.0) * f64::from(self.detail));
         [0, 1, 2].map(|k| f64::from(self.gain[k]) * texel[k] * on(self.vertex_on_map, k) + f64::from(self.base[k]) * on(self.vertex_on_base, k))
     }
 }
@@ -313,6 +317,9 @@ pub const ART_MOST: f32 = 8.0;
 
 /// The bits of a texture's word that name it.
 pub const SLOT_BITS: u32 = (1 << 27) - 1;
+/// The steps `ArtColour::detail` is held in: what it lacks of 1, in the normal map's word over its slot's bits, so a record
+/// that says nothing shows its map whole.
+pub const DETAIL_STEPS: u32 = 31;
 
 /// A texture as the record names it: its place in the heap (20 bits), the mesh's coordinate (3) and its wraps (2 each).
 pub fn texture_slot(index: u32, coordinate: u8, wrap: [u8; 2]) -> u32 {
@@ -436,6 +443,7 @@ impl SurfaceRecord {
         w[10] = shared_exponent(s.emission);
         w[11..15].copy_from_slice(&s.texture);
         w[11] = w[11] & SLOT_BITS | bit(s.art.vertex_on_map, 27) | step << 28 | bit(s.art.vertex_on_base, 30);
+        w[13] = w[13] & SLOT_BITS | unorm(1.0 - s.art.detail, 5) << 27;
         w[15] = u32::from(s.height.slot)
             | unorm((s.height.scale.max(0.0) / 64.0).sqrt(), 8) << 16
             | unorm(s.height.mid, 6) << 24
@@ -454,6 +462,7 @@ impl SurfaceRecord {
                 base: if own_metal { [0.0; 3] } else { opened(w[11], w[1]) },
                 vertex_on_map: bit(11, 27),
                 vertex_on_base: bit(11, 30),
+                detail: 1.0 - from_unorm(w[13] >> 27, 5),
             },
             transport: [Transport::Opaque, Transport::Thin, Transport::Solid, Transport::Medium][(w[0] >> 30) as usize],
             f0: if own_metal { from_colour10(w[1]) } else { [0.0; 3] },
@@ -482,7 +491,7 @@ impl SurfaceRecord {
             film_nm: (w[8] >> 16) as f32 / 16.0,
             scatter: from_shared_exponent(w[9]),
             emission: from_shared_exponent(w[10]),
-            texture: [w[11] & SLOT_BITS, w[12], w[13], w[14]],
+            texture: [w[11] & SLOT_BITS, w[12], w[13] & SLOT_BITS, w[14]],
             height: Height {
                 slot: w[15] as u16,
                 scale: from_unorm(w[15] >> 16, 8).powi(2) * 64.0,
@@ -1040,7 +1049,7 @@ mod tests {
             return Surface { emission: [x.emission[1]; 3], ..x.surface };
         }
         Surface {
-            art: ArtColour { gain: [0.4, -2.0, 3.6], base: [0.25, 1.5, -0.5], vertex_on_map: true, vertex_on_base: true },
+            art: ArtColour { gain: [0.4, -2.0, 3.6], base: [0.25, 1.5, -0.5], vertex_on_map: true, vertex_on_base: true, detail: 1.0 },
             roughness: 0.3,
             metalness: 1.0,
             ior: 1.66,
@@ -1077,12 +1086,16 @@ mod tests {
     #[test]
     fn an_arts_colour_is_held_to_its_steps() {
         for (gain, base, step) in [([1.0, 0.5, -1.0], [0.0, 0.3, 1.0], 1.0f32), ([1.6, 0.2, 0.0], [-0.502, 0.1, 0.0], 2.0), ([2.0, 4.0, 1.0], [0.5; 3], 4.0), ([8.0, 1.0, 9.0], [-7.0, 0.0, 0.0], 8.0)] {
-            let s = Surface { art: ArtColour { gain, base, vertex_on_map: step == 2.0, vertex_on_base: step == 4.0 }, ..Surface::default() };
+            let s = Surface { art: ArtColour { gain, base, vertex_on_map: step == 2.0, vertex_on_base: step == 4.0, detail: if step == 8.0 { 5.0 / 31.0 } else { 1.0 } }, ..Surface::default() };
             let back = SurfaceRecord::pack(&s).unpack();
             for (want, got) in gain.iter().chain(&base).zip(back.art.gain.iter().chain(&back.art.base)) {
                 assert!((want.clamp(-8.0, 8.0) - got).abs() <= step * 0.5 / 511.0 + 1e-6, "{want} is held as {got}");
             }
             assert_eq!((back.art.vertex_on_map, back.art.vertex_on_base, back.f0), (step == 2.0, step == 4.0, [0.0; 3]));
+            // The map's strength is beside the normal map's slot, 0 where it is whole (pbr_tests.cpp holds the same word).
+            let word = SurfaceRecord::pack(&s).words[13];
+            assert_eq!((word, back.texture), (if step == 8.0 { 0xD00F_FFFF } else { NO_TEXTURE }, [NO_TEXTURE; 4]));
+            assert!((back.art.detail - s.art.detail).abs() < 1e-6);
         }
         let gold = Surface { metalness: 1.0, f0: [1.0, 0.78, 0.34], art: ArtColour { base: [0.5; 3], ..ArtColour::MAP }, ..Surface::default() };
         let back = SurfaceRecord::pack(&gold).unpack();

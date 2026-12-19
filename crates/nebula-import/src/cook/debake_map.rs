@@ -290,6 +290,16 @@ impl Picture {
         let n = texels.len().max(1) as f64;
         Picture { width, height, mean: sum.map(|s| s / n), hash: texture::texels_hash(width as u32, height as u32, &texels), texels }
     }
+    /// Whether it is a picture: one colour throughout is none (a dummy the game binds where a stage wants a map).
+    pub fn varies(&self) -> bool {
+        let (mut low, mut high) = ([255u8; 3], [0u8; 3]);
+        for t in &self.texels {
+            for k in 0..3 {
+                (low[k], high[k]) = (low[k].min(t[k]), high[k].max(t[k]));
+            }
+        }
+        (0..3).any(|k| high[k] > low[k].saturating_add(2))
+    }
     /// The texel at a coordinate, wrapped as the texture is (0 clamp, 1 repeat, 2 mirror).
     pub fn at(&self, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
         let place = |v: f64, n: usize, mode: u8| -> usize {

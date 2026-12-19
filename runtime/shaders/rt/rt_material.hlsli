@@ -38,6 +38,7 @@ static const float kRtSceneNits = 100.0f;  // the scene's 1.0, cd/m2
 
 struct RtMaterial {
     PbrSurface s;         // its emission in the scene's light
+    float detail;         // how much of its colour map shows (pbr_art_texel)
     uint4 maps;           // albedo, mask (roughness, metalness or wetness, cavity), normal, emission
     PbrArt art;           // its colour, and the colour its emission is times
     PbrArt light;
@@ -85,6 +86,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.s = pbr_open(r);
         m.maps = pbr_textures(r);
         m.art = pbr_open_art(r);
+        m.detail = pbr_art_detail(r);
         m.light = rt_plain_art(float3(1.0f, 1.0f, 1.0f), 0.0f);
         if (pbr_light_is_art(r)) {
             m.light = m.art;
@@ -148,6 +150,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.s.emission = float3(lit, lit, lit);
         const uint map = w2.x == 0xFFFFFFFFu ? kPbrNoTexture : (w2.x & kPbrNoTexture) | 1u << 23u | 1u << 25u;
         m.maps = uint4(map, kPbrNoTexture, kPbrNoTexture, map);
+        m.detail = 1.0f;
         m.art_f0 = true;
         m.kind_hue = rt_grey_metal_hue(class_ == kClassMetal ? ior_bits : 0u);
         m.wet = false;

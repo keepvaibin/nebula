@@ -549,7 +549,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f), taps);
     const float4 glow = rt_map(m.maps.w, uv, steps, 0.0f, one, taps);
     const float3 clean = max(m.art.vertex_on_map, m.art.vertex_on_base) > 0.0f ? face.clean : one.rgb;
-    const float3 look = pbr_srgb_decode(pbr_art(m.art, art.rgb, face.vertex)) * clean;
+    const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * clean;
     const float wetness = m.wet ? mask.g : 0.0f;
     p.alpha = art.a;
     p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
@@ -561,7 +561,7 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float3 f0 = pbr_within(rt_metal_f0(m, m.art_f0 ? look : m.s.f0), 1.0f);
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
-    p.emission = m.s.emission * pbr_srgb_decode(pbr_art_light(m.light, glow.rgb, face.vertex)) * clean_light;
+    p.emission = m.s.emission * pbr_srgb_decode(pbr_art_light(m.light, pbr_art_texel(m.detail, glow.rgb), face.vertex)) * clean_light;
     // The relief along the map's two directions; the third channel from the two.
     const float2 slope = relief.rg * 2.0f - 1.0f;
     const float3 t = rt_safe_normalize(face.along_u - face.ns * dot(face.along_u, face.ns), float3(0.0f, 0.0f, 0.0f));
