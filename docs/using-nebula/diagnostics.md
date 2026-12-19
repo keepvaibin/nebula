@@ -9,7 +9,7 @@ contentType: reference
 
 You do not need diagnostics for normal play. To capture diagnostic data, launch Nebula with `--diagnostics` followed by one or more comma-separated recorder names from the tables below (for example, `--diagnostics frames,gpu`).
 
-Recorded files are written to the `diagnostics` directory inside Nebula's data directory and tagged with the process ID. Text summaries are written to the log. For data directory paths, see [Command-line arguments](command-line-arguments.md).
+Recorded files are written to the `diagnostics` directory inside Nebula's data directory and tagged with the process ID. Text summaries are written to the log. Without any recorder, Nebula keeps only the last 16,384 frame pipeline events in memory. It writes them to `slow-frame-PROCESS-ID-N.bin` when a frame takes over a second during play or the game stops responding, and keeps the newest eight of these files. For data directory paths, see [Command-line arguments](command-line-arguments.md).
 
 ## Recordings
 
@@ -55,7 +55,7 @@ Recorded files are written to the `diagnostics` directory inside Nebula's data d
 | `telemetry` | Publishes per-second frame counts to shared memory for `tools/telemetry`. |
 | `timing-every` | Android pacing test flag (records nothing): queries OS present-timing history after every frame instead of every fourth frame. |
 | `thread-cpu` | Logs per-thread CPU time and context switches every second. |
-| `timeline` | Writes frame pipeline events on exit to `timeline-PROCESS-ID.bin` (or the path passed to `--timeline`), readable by `tools/perf/timeline_digest.py`. |
+| `timeline` | Writes frame pipeline events on exit to `timeline-PROCESS-ID.bin` (or the path passed to `--timeline`), readable by `tools/perf/timeline_digest.py`, as are the `slow-frame` files. |
 | `vote-always` | Android pacing test flag (records nothing): requests immediate display refresh-rate switches at 60 Hz and below even when visible mode switching occurs. |
 | `vote-default` | Android pacing test flag (records nothing): submits refresh-rate hints as default game content rather than fixed-rate video content for A/B testing. |
 | `vote-late` | Android pacing test flag: delays the refresh-rate request until 3 seconds after startup to verify tablet checks catch late mode votes. |

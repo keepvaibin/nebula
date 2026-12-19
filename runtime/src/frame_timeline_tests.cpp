@@ -8,6 +8,7 @@
 #include "galaxy/platform_paths.h"
 #include "galaxy/platform_time.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -32,7 +33,84 @@ int main() {
         tl::initialize();
         check(!tl::enabled(), "no timeline without --diagnostics timeline");
         tl::record(tl::Event::GameFrame, 1u);
-        check(tl::g_state.next.load() == 0u, "a timeline that is off records nothing");
+        check(tl::g_state.next.load() == 0u, "a timeline that is off records nothing in it");
+
+        // The rolling trace: on without the timeline, the last kRollingRecords events, written oldest first.
+        check(tl::recording() && tl::g_rolling.next.load() == 1u, "the rolling trace keeps the event instead");
+        for (std::uint64_t i = 0u; i < 20000u; ++i) {
+            tl::record(tl::Event::GameFrame, i);
+        }
+        const std::filesystem::path folder =
+            std::filesystem::temp_directory_path() / ("frame_timeline_tests-" + std::to_string(galaxy::current_process_id()));
+        std::filesystem::create_directories(folder);
+        tl::g_rolling.folder = folder;
+        // A Present in play 2 s after the one before: a slow frame, the trace written.
+        tl::note_present(true);
+        tl::g_last_present_in_play.store(tl::now() - 2u * static_cast<std::uint64_t>(galaxy::qpc_frequency()));
+        tl::note_present(true);
+        const std::filesystem::path rolled = folder / ("slow-frame-" + std::to_string(galaxy::current_process_id()) + "-1.bin");
+        std::FILE* roll = galaxy::open_path(rolled, "rb");
+        check(roll != nullptr, "a slow frame in play writes the rolling trace");
+        std::uint64_t roll_header[8]{};
+        std::vector<tl::Record> rolled_records(tl::kRollingRecords + 1u);
+        const bool roll_header_read = std::fread(roll_header, sizeof(roll_header), 1u, roll) == 1u;
+        const std::size_t rolled_read = std::fread(rolled_records.data(), sizeof(tl::Record), rolled_records.size(), roll);
+        std::fclose(roll);
+        const std::uint64_t written = 1u + 20000u + 1u;  // the first event, the 20,000, the slow frame
+        check(roll_header_read && roll_header[1] == 2u && roll_header[3] == tl::kRollingRecords && roll_header[4] == written &&
+                  rolled_read == tl::kRollingRecords,
+              "version 2, the last 16,384 of the events written");
+        const tl::Record& last = rolled_records[tl::kRollingRecords - 1u];
+        check(rolled_records[0].a == written - tl::kRollingRecords - 1u && rolled_records[0].valid == 1u &&
+                  rolled_records[tl::kRollingRecords - 2u].a == 19999u,
+              "oldest first, none lost between");
+        check(last.event == static_cast<std::uint16_t>(tl::Event::SlowFrame) && last.a >= 1'900'000u && last.a <= 2'100'000u,
+              "the slow frame is the last event, its gap in microseconds");
+        tl::note_present(false);
+        tl::note_present(true);
+        check(tl::g_rolling.next.load() == written, "out of play, and the first Present back in play, count no gap");
+        for (unsigned d = 0u; d < tl::kRollingDumps + 2u; ++d) {
+            (void)tl::dump_rolling("a test");
+        }
+        unsigned files = 0u;
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            files += entry.path().filename().string().rfind("slow-frame-", 0u) == 0u ? 1u : 0u;
+        }
+        check(files == tl::kRollingDumps, "at most four dumps a run");
+        // A run of slow frames leaves the last for the watchdog: what led to a hang is always written.
+        tl::g_rolling.dumps.store(0u);
+        for (unsigned d = 0u; d < tl::kRollingDumps + 2u; ++d) {
+            tl::g_last_present_in_play.store(tl::now() - 2u * static_cast<std::uint64_t>(galaxy::qpc_frequency()));
+            tl::note_present(true);
+        }
+        check(tl::g_rolling.dumps.load() == tl::kRollingDumps - 1u, "slow frames leave one of a run's dumps");
+        check(tl::dump_rolling("the watchdog") && !tl::dump_rolling("the watchdog"), "which the watchdog takes");
+        // Earlier runs' files: the folder keeps the newest, and nothing that is not its own goes.
+        const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+        for (unsigned d = 0u; d < tl::kRollingKept + 3u; ++d) {
+            const std::filesystem::path earlier = folder / ("slow-frame-1-" + std::to_string(d) + ".bin");
+            std::FILE* const made = galaxy::open_path(earlier, "wb");
+            check(made != nullptr && std::fclose(made) == 0, "an earlier run's file");
+            std::filesystem::last_write_time(earlier, old - std::chrono::minutes(d));
+        }
+        std::FILE* const other = galaxy::open_path(folder / "timeline-1.bin", "wb");
+        check(other != nullptr && std::fclose(other) == 0, "a file of another kind");
+        std::filesystem::last_write_time(folder / "timeline-1.bin", old - std::chrono::hours(9));
+        for (unsigned d = 1u; d <= tl::kRollingDumps; ++d) {  // this run's go: the next takes the first one's name
+            std::filesystem::remove(folder / ("slow-frame-" + std::to_string(galaxy::current_process_id()) + "-" + std::to_string(d) + ".bin"));
+        }
+        tl::g_rolling.dumps.store(0u);
+        check(tl::dump_rolling("a test"), "a later run's dump");
+        unsigned kept = 0u;
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            kept += entry.path().filename().string().rfind("slow-frame-", 0u) == 0u ? 1u : 0u;
+        }
+        check(kept == tl::kRollingKept, "the folder keeps the newest eight");
+        check(std::filesystem::exists(rolled) && std::filesystem::exists(folder / "slow-frame-1-6.bin") &&
+                  !std::filesystem::exists(folder / "slow-frame-1-7.bin") && std::filesystem::exists(folder / "timeline-1.bin"),
+              "the oldest go, and only its own");
+        std::error_code removed;
+        std::filesystem::remove_all(folder, removed);
 
         galaxy::g_launch_args.diagnostics = galaxy::kDiagnoseTimeline;
         galaxy::g_launch_args.timeline = file;

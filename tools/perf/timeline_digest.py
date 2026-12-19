@@ -1,4 +1,5 @@
-"""Digest of a Nebula frame timeline (--diagnostics timeline, runtime/include/galaxy/frame_timeline.h).
+"""Digest of a Nebula frame timeline (--diagnostics timeline, runtime/include/galaxy/frame_timeline.h) or of a rolling trace
+(slow-frame-PROCESS-ID-N.bin: the last events before a slow frame or a hang, kept in every run; format version 2).
 
 Usage: python timeline_digest.py <timeline.bin> [--skip-seconds N]
 
@@ -9,7 +10,8 @@ Every timestamp in the file is QPC. The report covers:
   present    Present call cadence and duration, display picture cadence (picture number changes), and
              DXGI frame statistics: how many display refreshes each present
              stayed on screen and how many presents never reached the screen
-  render     frame-slot (GPU fence) waits
+  wait       the frame slot, swap image, present gate, render queue, history fence, and an upload ring made in a frame
+  slow       frames over a second in play, each with the last events before it (a rolling trace)
 """
 import argparse
 import struct
@@ -21,8 +23,10 @@ EVENTS = {
     15: 'PresentEnd', 16: 'DisplayStats', 21: 'DisplayCopy', 22: 'SlotWaitBegin', 23: 'SlotWaitEnd', 24: 'VBlank',
     25: 'DisplayPresented', 26: 'GameFrame', 27: 'ListOpsBegin', 28: 'ListOpsEnd', 29: 'WalkBegin', 30: 'WalkEnd',
     31: 'StepWaitBegin', 32: 'StepWaitEnd', 33: 'ContentTime', 34: 'AcquireBegin', 35: 'AcquireEnd',
-    36: 'GateWaitBegin', 37: 'GateWaitEnd', 38: 'PipelineMissed', 39: 'DisplayModel',
+    36: 'GateWaitBegin', 37: 'GateWaitEnd', 38: 'PipelineMissed', 39: 'DisplayModel', 40: 'QueueWaitBegin',
+    41: 'QueueWaitEnd', 42: 'HistoryWaitBegin', 43: 'HistoryWaitEnd', 44: 'RingMakeBegin', 45: 'RingMakeEnd', 46: 'SlowFrame',
 }
+VERSIONS = (1, 2)  # the whole timeline, the rolling trace
 
 
 def load(path):
@@ -31,7 +35,11 @@ def load(path):
         if header[:8] != b'NBTL0001':
             sys.exit('not a Nebula timeline file')
         version, freq, count, written, pid = struct.unpack_from('<5Q', header, 8)
+        if version not in VERSIONS:
+            sys.exit(f'timeline format version {version}: this reads {", ".join(map(str, VERSIONS))}')
         data = f.read(count * 32)
+        if len(data) != count * 32:
+            sys.exit(f'the file is cut short: {len(data)} of {count * 32} bytes of events')
     records = []
     for qpc, a, b, thread, event, valid in struct.iter_unpack('<QQQIHH', data):
         if valid:
@@ -138,8 +146,26 @@ def main():
 
     # The render thread's waits: a frame slot's last frame (every renderer), a swap image (Vulkan, Metal), the
     # Direct3D 12 present gate's pipeline creations in flight (core/present_gate.h).
-    for name, begin_ev, end_ev in (('slot', 22, 23), ('acquire', 34, 35), ('present-gate', 36, 37)):
+    for name, begin_ev, end_ev in (('slot', 22, 23), ('acquire', 34, 35), ('present-gate', 36, 37), ('render-queue', 40, 41),
+                                   ('history', 42, 43), ('ring-made', 44, 45)):
         print(f'[timeline-wait] {name} ms {stats(paired(begin_ev, end_ev))}')
+    # A wait begun and never ended is what a hang was in: a pair's end is missing only there and at the file's last moment.
+    ends = {1: 2, 4: 6, 14: 15, 22: 23, 27: 28, 29: 30, 31: 32, 34: 35, 36: 37, 40: 41, 42: 43, 44: 45}
+    begun = {}
+    for qpc, ev, a, b, th in records:
+        if ev in ends:
+            begun[(th, ev)] = qpc
+        else:
+            for begin_ev, end_ev in ends.items():
+                if ev == end_ev:
+                    begun.pop((th, begin_ev), None)
+    for (th, ev), qpc in sorted(begun.items(), key=lambda kv: kv[1]):
+        print(f'[timeline-open] {EVENTS[ev]} thread={th} for-ms={(records[-1][0] - qpc) * ms:.3f}')
+    for qpc, ev, a, b, th in records:
+        if ev == 46:
+            before = [r for r in records if r[0] <= qpc and r[1] != 46][-6:]
+            print(f'[timeline-slow] gap-ms={a / 1000:.1f} last: ' +
+                  ' '.join(f'{EVENTS.get(r[1], r[1])}@{(r[0] - qpc) * ms:.1f}' for r in before))
 
     # DXGI frame statistics: per displayed present, refreshes on screen.
     ds = [r for r in records if r[1] == 16]
