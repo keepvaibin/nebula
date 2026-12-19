@@ -177,6 +177,9 @@ bool ray_reconstruction_takes_linear_light() {
                  "for an outside denoiser the display's encoding, its box open");
     const std::string boundary = body(shader("rt_light_boundary.hlsl"), "void main(uint3 id");
     ok &= expect(holds(boundary, "wide ? pbr_rec709_to_rec2020(pow(max(c, 0.0f), 2.2f)) : pbr_scene_2020(c, 1.0f)"), "the whole target to light");
+    ok &= expect(holds(boundary, "c = min(c, max(traced, 1.0f));") && holds(boundary, "traced = lerp(traced, clear.rgb, saturate(clear.a));") &&
+                     holds(boundary, "float3 traced = g_added.Load(int3(id.xy, 0)).rgb;"),
+                 "what effects add ends at white, the tracer's own light past it is kept");
     ok &= expect(holds(boundary, "wide ? pow(max(pbr_rec2020_to_rec709(light), 0.0f), 1.0f / 2.2f) : pbr_encode_sdr(pbr_display_2020(light, 1.0f))"),
                  "the denoiser's answer shown once");
     const auto source = [](const char* file) {

@@ -509,6 +509,12 @@ void a_picture_goes_through_light_unchanged() {
                 count, worst, sum / count, over_two, seen, missed);
     expect(seen < 1.0f && sum / count < 0.2 && over_two * 500 < count, "a code the raster drew comes back as it was");
     expect(missed > 40.0f, "planted: the display's values taken for light are refused");
+    // A blue glow added over a blue sky passes white in the blue alone. The display's target stops at white; so does an
+    // effect's way to light (rt_light_boundary.hlsl). Planted: without that the glow's red more than doubles.
+    const float3 glow(66.0f / 255.0f, 213.0f / 255.0f, 1.1f), held(glow.x, glow.y, 1.0f);
+    const float3 clipped = shown(in_half(pbr_scene_2020(in_half(held), 1.0f))), past = shown(in_half(pbr_scene_2020(in_half(glow), 1.0f)));
+    expect(near(clipped, held, 1.5f / 255.0f), "a glow keeps its colour through light");
+    expect(past.x * 255.0f > 120.0f, "planted: a glow let past white turns pale");
     // The tracer's light: in the box the target holds the display's own code; past it, the light comes back.
     worst = 0.0f;
     for (float r = 0.004f; r < 40.0f; r *= 1.9f) {
