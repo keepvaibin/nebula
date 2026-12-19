@@ -1,0 +1,58 @@
+{
+  "harness": 1,
+  "name": "gesture-picture-after-key",
+  "about": "The pictures in the game's text after a key press (DUO1/F-015, 77e0365657): Ice Mario's window, opened after the harness presses Left on the keyboard, draws the spin's Q key in its line and SPACE as its button, on every system (the SDL and Mac hosts took the keyboard's only after a key; Windows from the start). The boxes are the two pictures; the window is translucent, so 25 leaves room for the scenery behind it.",
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 60,
+      "key": "left"
+    },
+    {
+      "at": 120,
+      "call": "MR::explainIceMarioIfAtFirst",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 240,
+      "picture": "ice"
+    },
+    {
+      "at": 260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "picture": "ice",
+      "like": "refs/{renderer}/ice.png",
+      "box": [
+        360,
+        158,
+        56,
+        56
+      ],
+      "within": {
+        "rmse": 25.0
+      }
+    },
+    {
+      "picture": "ice",
+      "like": "refs/{renderer}/ice.png",
+      "box": [
+        1004,
+        224,
+        62,
+        48
+      ],
+      "within": {
+        "rmse": 25.0
+      }
+    }
+  ]
+}

@@ -460,6 +460,22 @@ enum class ButtonIconStyle : std::uint8_t { Game, Xbox, Nintendo, PlayStation, K
     }
     return ButtonIconStyle::Game;
 }
+// What gave player 1 input last, as the Auto icon style takes it: nothing yet (or the controller that did has gone), a
+// key or mouse button, the touch controls, a controller.
+enum class LastInput : std::uint8_t { None, Keyboard, Touch, Pad };
+// The Auto icon style, every host's rule: the keyboard's after a key or mouse button, and with nothing yet where a
+// keyboard is at hand (a desktop; a phone or tablet with one attached); always in the keyboard and mouse input mode,
+// never in the controller one. Else the family of the controller in use (or remembered while attached), else the
+// game's own pictures (the touch controls; the controller mode before a controller is used). A real Wii Remote's own
+// pictures are the host's to choose before this.
+[[nodiscard]] constexpr ButtonIconStyle auto_icon_style(LastInput last, std::optional<ControlScheme> pad, bool keyboard_at_hand,
+                                                        bool keyboard_mode, bool controller_mode) noexcept {
+    const bool keyboard_last = last == LastInput::Keyboard || (last == LastInput::None && keyboard_at_hand);
+    if (keyboard_mode || (!controller_mode && keyboard_last)) {
+        return ButtonIconStyle::Keyboard;
+    }
+    return pad.has_value() ? button_icon_style(*pad) : ButtonIconStyle::Game;
+}
 // A model whose buttons are not its family's (ControllerInfo::icons): the DualShock 3's Select and Start, the GameCube
 // pad's face buttons, analog L and R, ZL and Z shoulders and Start, the Steam controllers' Steam button, quick access,
 // back buttons and trackpads (Xbox style), the DualSense Edge's back paddles and Fn buttons (PlayStation style).

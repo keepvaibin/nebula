@@ -2388,15 +2388,11 @@ input::ButtonIconSpec button_icons(bool menu) noexcept {
         last >= galaxy::sdl::kLastPad ? std::optional<ControlScheme>(static_cast<ControlScheme>(last - galaxy::sdl::kLastPad))
                                       : std::nullopt;
     const RuntimeInputMode mode = get_runtime_settings().input_mode;
-    const bool keyboard = mode == RuntimeInputMode::KeyboardMouse ||
-                          (mode != RuntimeInputMode::Controller &&
-                           (last == galaxy::sdl::kLastKeyboard || last == galaxy::sdl::kLastNone));
-    ButtonIconStyle style = ButtonIconStyle::Game;
-    if (keyboard) {
-        style = ButtonIconStyle::Keyboard;
-    } else if (pad.has_value()) {
-        style = input::button_icon_style(*pad);
-    }
+    const input::LastInput kind = last == galaxy::sdl::kLastKeyboard ? input::LastInput::Keyboard
+                                  : pad.has_value()                  ? input::LastInput::Pad
+                                                                     : input::LastInput::None;
+    ButtonIconStyle style = input::auto_icon_style(kind, pad, true, mode == RuntimeInputMode::KeyboardMouse,
+                                                   mode == RuntimeInputMode::Controller);
     g_auto_icon_style.store(style, std::memory_order_relaxed);
     switch (get_runtime_settings().button_icons) {
     case ButtonIcons::Auto: break;
