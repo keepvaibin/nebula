@@ -1148,6 +1148,72 @@ fn a_star_bit_shines_to_both_records() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// 13b. The tracer's record and the surface's agree on what a ray does at a named body (RC11 4.1 to 4.8): the class of its
+/// review row (rt_materials.tsv) tells the walk, the transport of its own row of materials.tsv the light. Each named use
+/// has a row of its own there, so a signature it shares with ice, water or a pane is not changed for the others.
+#[test]
+fn what_is_drawn_opaque_is_opaque_to_both_records() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let tables = super::super::census_invariants::shipped().unwrap();
+    let mut own: BTreeMap<String, Vec<(&materials_table::Row, materials_table::Surface)>> = BTreeMap::new();
+    for row in tables.materials.iter().filter(|r| r.only.contains('/')) {
+        let substance = tables.substances.get(&row.substance).unwrap();
+        own.entry(row.only.clone()).or_default().push((row, materials_table::surface(row, substance, materials_table::ArtColour::MAP)));
+    }
+    let mut faults = Vec::new();
+    let mut opaque = |model: &str, material: &str, class: Option<Class>| {
+        let use_ = format!("{model}/{material}");
+        match own.get(&use_).map(Vec::as_slice) {
+            Some([(_, s)]) if s.transport == materials_table::Transport::Opaque && s.metalness == 0.0 => {}
+            rows => faults.push(format!("{use_}: {:?}, no opaque row of its own", rows.map(|r| r.iter().map(|(r, s)| (&r.substance, s.transport)).collect::<Vec<_>>()))),
+        }
+        let row = review.merged(model, material);
+        if row.as_ref().and_then(|r| r.class) != class || row.is_some_and(|r| r.traced_hidden == Some(true)) {
+            faults.push(format!("{use_}: not reviewed as {class:?}"));
+        }
+    };
+    let backed = in_family(&families, &BACKED_WINDOWS);
+    assert_eq!(backed.len(), 10);
+    for &(model, material) in backed.iter().filter(|w| **w != ("astrodomebedroom", "DomeMat_v")) {
+        opaque(model, material, Some(Class::Gloss));
+    }
+    opaque("icemountainplanet", "Hyouga03_v", Some(Class::Gloss));
+    opaque("icemountainplanet", "marb02L_v", Some(Class::Gloss));
+    opaque("icewaterupdownplanet", "Amarb01L_v", Some(Class::Gloss));
+    opaque("icewaterupdownplanet", "Surface_093_C_v", Some(Class::Gloss));
+    opaque("icewaterupdownplanet", "Rock_015_C_v", Some(Class::Dielectric));
+    // Its own reading tells the rays (painted, drawn opaque): a review row here was the rock's most common class, and the
+    // eleven pieces it breaks into took its polish.
+    opaque("rock", "IndTex_v", None);
+    for pipe in ["EarthenPipeMat_v", "EarthenPipeMat_v(2)"] {
+        opaque("earthenpipestream", pipe, None);
+    }
+    // The bedroom's dome, one surface of its signature, is matte paint by that signature's row.
+    assert_eq!(review.merged("astrodomebedroom", "DomeMat_v").unwrap().class, Some(Class::Gloss));
+    // What only its name or a wildcard called crystal or ice (RC11 4.5), and the gems beside it that stay gems.
+    for (model, material, class) in [
+        ("crystalswitch", "lambert4", Some(Class::Metal)),
+        ("crystalswitch", "lambert2", Some(Class::Glass)),
+        ("crystalswitch", "lambert3", Some(Class::Glass)),
+        ("assemblyblockplanet", "CryA_v", Some(Class::Glass)),
+        ("tshapeplanetlow", "MaterialCode:Ice_v", Some(Class::Gloss)),
+        ("tshapeplanet", "crystal_v", Some(Class::Glass)),
+        ("icemeramerakingshock", "Beam_v", Some(Class::Translucent)),
+        ("icemerameraking", "BodyMat_v", Some(Class::Glass)),
+        ("wormeatenhill", "lambert5_v", Some(Class::Gloss)),
+        ("wormeatenplanetd", "lambert2_v(4)", Some(Class::Gloss)),
+        ("wormeatenplanetd", "lambert2_v(8)", Some(Class::Gloss)),
+    ] {
+        assert!(families.contains_key(&(model.to_string(), material.to_string())), "{model}/{material} is the game's");
+        let got = review.merged(model, material).and_then(|r| r.class);
+        if got != class {
+            faults.push(format!("{model}/{material}: {got:?}, not {class:?}"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
 /// 13c. Seam 5, lights: no crystal shell is a lamp (every crystal cage and box, whole and breaking, 0 by its own row; no
 /// crystal shell or sheen layer lit); the Star Bits in a cage a glint (STAR_BITS_IN_CAGE candela); the shell's search
 /// light a headlight (SEARCH_LIGHT); no mark, emote, counter, cursor, speed line, dust, smoke, water, debris or shadow

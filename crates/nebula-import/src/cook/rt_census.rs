@@ -117,18 +117,18 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 33] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 27] = [
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
     ("crystalbox*", "IndTex*"),
     ("starduststartplanet", "CryA_v"),
     ("assemblyblockplanet", "CryA_v"),
-    ("assemblyblockplanet", "CryB_v"),
     ("assemblyblockparts?", "crystal_v"),
     ("assemblyblockpartstimera", "crystal_v"),
     ("tshapeplanet", "crystal_v"),
-    ("crystalswitch", "lambert*"),
+    ("crystalswitch", "lambert2"),
+    ("crystalswitch", "lambert3"),
     ("astrobasecenter*", "jewelry*"),
     ("astrodomeentrance*", "jewelry*"),
     ("ministardustgalaxy", "*crystal_v"),
@@ -145,16 +145,10 @@ pub const CRYSTAL_BODIES: [(&str, &str); 33] = [
     ("bosskameck", "StarEmptyMat"),
     ("superspindriverempty", "lambert2_v*"),
     ("starwand", "WandHead_v"),
-    ("wormeatenhill", "lambert5_v"),
-    ("wormeatenplanetd", "lambert2_v(4)"),
-    ("wormeatenplanetd", "lambert2_v(5)"),
-    ("wormeatenplanetd", "lambert2_v(6)"),
-    ("wormeatenplanetd", "lambert2_v(7)"),
-    ("wormeatenplanetd", "lambert2_v(8)"),
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
-pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
+pub const CRYSTAL_SHELLS: [(&str, &str); 10] = [
     ("crystalcage*", "DustMat*"),
     ("capsulecage", "CrystalFaceMat*"),
     ("heavensdoorinsidecage", "CrystalFaceMat*"),
@@ -164,6 +158,7 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
     ("astrodecoratepartsgeara", "CrystalFaceMat*"),
     ("bosskameck", "StickJewelHiLightMat_v"),
     ("starduststartplanet", "CryB_v"),
+    ("assemblyblockplanet", "CryB_v"),
 ];
 /// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, left out while tracing
 /// (traced hidden, AAA 12-10: no row is left to the game's raster). The solid crystal's own traced Fresnel mirror and
@@ -179,7 +174,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// the ice beings are not floors.
 /// The spec (AAA 12-10): roughness 0.025, 0.25 of its tint, a 0.22 frost body.
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
-pub const ICE_FLOORS: [(&str, &str); 13] = [
+pub const ICE_FLOORS: [(&str, &str); 12] = [
     ("iceringiceplanet", "BackFaceMat"),
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
@@ -191,7 +186,6 @@ pub const ICE_FLOORS: [(&str, &str); 13] = [
     ("icestep", "IceStep01_Mat"),
     ("icestepnoslip", "IceStepNoSlip_Mat"),
     ("assemblyblockpartsice?", "IceFaceMat_v"),
-    ("tshapeplanetlow", "MaterialCode:Ice_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
 /// Ice blocks (m17 audit): clear ice by the ICE recipe, thickness by their solid; each one's painted sheen layer left out

@@ -88,6 +88,7 @@ signature	only	substance	set	state	reason	seen on
 040051cd3824aeab		wood		verified		darknessroomdoora/lambert4_v +21
 0423615f2df4d314		skin		verified		beemario/EyeLid_v
 04261f49d18a0072		glass-pane		verified		phantomshipa/shipwindow_v +2
+04261f49d18a0072	teardropplanet/shipwindow_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 042fa1c84277d15d		earth		verified		dandelionhillplanet/ana_v
 04324e08ce6c8948		painted-metal		verified		questionboxmovestepb/Blue01_v +1
 043f3ed4e63e7314		wood		verified		koopashipe/tesuri_parts_mat_v +1
@@ -449,6 +450,7 @@ signature	only	substance	set	state	reason	seen on
 2107f8120eb7a6ed		leaf		verified		springflower/Leaf_v
 214369b25bd97eed		cream		verified		choconveyormovechocoa/Choco00_v
 21443c5e03fa1ae3		glass		verified		electricbazookaplanetlow/bottleLow_v
+21443c5e03fa1ae3	electricbazookaplanetlow/bottleLow_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 217ab71b7eb6f7b9		brick		verified		astrodomekitchen/plstr03L02_v
 21900f1c8a5196da		painted-metal		verified		electricbazooka/Mat_Mat_v
 21a3f96bb99e30ef		plastic		verified		challengeballplanet/lambert22_v +1
@@ -1033,6 +1035,12 @@ signature	only	substance	set	state	reason	seen on
 4bb12c896e455c82		membrane		verified		bossstinkbugwing/lambert3_v_x +1
 4bb5e2601da1965c		ice		verified		icelavaislandicemovablestepa/Hyouga_v +13
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
+4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
+4bb5e2601da1965c	icemountainplanet/marb01L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
+4bb5e2601da1965c	icemountainplanet/marb02L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
+4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
+4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock		verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice
+4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
 4bb5e2601da1965c	yoshiheadplanet/Rock_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
 4bf8a96ee3213f80		skin-smooth		verified		fishc/body_v
 4c5b40cd7075c0ca		gold		verified		astrodomeentrancebedroom/golddoorwalu_v +3
@@ -1349,6 +1357,8 @@ signature	only	substance	set	state	reason	seen on
 617bbe0f63c3605b		rock		verified		gravestonea/Rock_v
 61976782d934c968		petal		verified		dharmasamboparts/FlowerMat_v
 61b09ce98f80e8c1		glass-pane		verified		beamgoroundplanet/beamglass_v +1
+61b09ce98f80e8c1	beamgoroundplanet/beamglass_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
+61b09ce98f80e8c1	beamgoroundplanet/beamglass_v(2)	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 61be4858f60465a4		painted-metal		verified		dorayakifortressplanet/NoizeMat_v +1
 61bfa41653089dfa		plastic		verified		jumpbeamerroomplanet/whitepla_v
 61d30f049f3b8e5a		brick		verified		minicosmosgardengalaxy/StoneWallMat_v
@@ -1750,6 +1760,8 @@ signature	only	substance	set	state	reason	seen on
 7e9515b6e770fa38		wood		verified		picketswitch/PicketSwitchN_Mat_v +1
 7ee7089ef08465d7		steel		verified		minibreakdownplanetgalaxy/NutMat_v
 7ef43e3c0fe4892c		water		verified		earthenpipestream/EarthenPipeMat_v +1
+7ef43e3c0fe4892c	earthenpipestream/EarthenPipeMat_v	lacquer		verified	a pipe's painted stream, drawn opaque in its own blue: no body of water
+7ef43e3c0fe4892c	earthenpipestream/EarthenPipeMat_v(2)	lacquer		verified	a pipe's painted stream, drawn opaque in its own blue: no body of water
 7efa681bd6f3d967		eye		verified		peachlow/EyeballLMat_v +3
 7f2c64856721aa9b		not-drawn		verified		koopashockwaveshadow/Beam
 7f55587fc493b4a6		cotton		verified		peach/PeachClothe2Mat_v
@@ -1767,6 +1779,7 @@ signature	only	substance	set	state	reason	seen on
 80641b91376e1bd9		rock		verified		demoletter/MoonMat_v
 809650904da7de9a		petal		verified		trialballplanet/whiteflower_v
 8099a105d2f8bc0f		glass-pane		verified		oceanringplanet/window_v
+8099a105d2f8bc0f	oceanringplanet/window_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 80ab52edc8c2aaf8		rock		verified		poleunizoplanet/Unizo00_v +1
 80ac53adc4acb336		brick		verified		heavensdoormysteriousplanet/Yane_g_v +1
 80b20c5b1f565d43		brick		verified		mirrormodelpeachcastle/BlockKiwa_v
@@ -1850,6 +1863,7 @@ signature	only	substance	set	state	reason	seen on
 85c2e0be109b4543		eye		verified		penguinmaster/PenguinMstEye_Mat_v
 85d6be909c489a8c		painted-metal		verified		moguhole/MoguHoleMat_v +7
 85de3e8637f4c507		glass-pane		verified		koopabattlemapplanetvs2/GlassMat
+85de3e8637f4c507	koopabattlemapplanetvs2/GlassMat	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 85df70c62e0dc0ff		chitin		verified		koura/body_v
 85e48d8d9981a577		chitin		verified		stringspiderarmor/ArmorMat_v
 861041c72b62a1e4		steel		verified		assemblyblockpartstimera/nutMat_v
@@ -3004,8 +3018,8 @@ d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain
 d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	star	emission=90	verified	a Star Bit: an opaque body shining in its own live colour; one plain colour on many models
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
-d4b568f3ae87454b	ufokinokolandingastro/lambert4_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
-d4b568f3ae87454b	ufokinokolow/lambert4_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
+d4b568f3ae87454b	ufokinokolandingastro/lambert4_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
+d4b568f3ae87454b	ufokinokolow/lambert4_v	lacquer		verified	C-03: the far Starshroom has no cabin behind its window, as the near one has: a clear coat over its pale pane (rt_census.rs BACKED_WINDOWS)
 d4b568f3ae87454b	yellowchip/lambert60	lacquer	albedo=0.8,0.55,0.04	verified	a yellow chip: its colour was in its painted reflection; one plain colour on many models; on this one it is lacquer
 d4c029a203e98d26		rock		verified		astrodomedemohomeplanet/lambert8_v
 d4dd8db6d41f01ba		painted-metal		verified		questionboxplanete/Purple01_v
@@ -3400,7 +3414,7 @@ ec7cfb84370b273c	mariofreezeice/Break_IndTex(7)	ice	through=0.6,0.85,0.95	verifi
 ec7cfb84370b273c	mariofreezeice/Break_IndTex(8)	ice	through=0.6,0.85,0.95	verified	the ice about the player: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
 ec7cfb84370b273c	mariofreezeice/IndTex	ice	through=0.6,0.85,0.95	verified	the ice about the player: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
 ec7cfb84370b273c	reversekingdomplanetindirect/FallBackFaceMat_v	water		verified	one plain colour on many models; on this one it is water
-ec7cfb84370b273c	rock/IndTex_v	ice	through=0.6,0.85,0.95	verified	clear ice: the copy of the frame it bent is out; one plain colour on many models; on this one it is ice
+ec7cfb84370b273c	rock/IndTex_v	lacquer	albedo=0.16,0.02,0.02	verified	the rolling rock's red weak spot, drawn opaque: the copy of the frame it tinted red is out, a red gloss stands for it
 ec7cfb84370b273c	shimmerboard/ShimmerMat_v	not-drawn		verified	one plain colour on many models; on this one it is not drawn
 ec7cfb84370b273c	stardustrollingstepa/Juhi_v	wood	albedo=0.12,0.07,0.04	verified	bark seen through a bent copy of the frame; one plain colour on many models; on this one it is wood
 ec7cfb84370b273c	starduststartplanet/CryB_v	paint-matte	albedo=0.03,0.03,0.035	verified	the dark bed under a crystal floor; the dark bed under a crystal floor; one plain colour on many models; on this one it is paint matte
@@ -3480,6 +3494,7 @@ f0b2f3332bc01d6d		wood		verified		phantomshipa/main_body_wood_mat_v +2
 f0c4ff47441f5106		panel	emission=45	verified		koopavs1partsreversegroad/wall02_v +2
 f0f2f682edbe486a		steel		verified		pole/PoleMat_v +1
 f1029c816c76db00		glass-pane		verified		astrodomekitchen/Window01_v
+f1029c816c76db00	astrodomekitchen/Window01_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 f102a755c0244967		paint-matte		verified		neostarmanfort/Yellow_v
 f12c6075a49bbce5		brick		verified		diskgardenplanet/StoneWall2Mat_v
 f132526a097ae05b		painted-metal		verified		metbo/MetMat_v
