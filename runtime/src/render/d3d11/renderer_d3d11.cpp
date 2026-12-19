@@ -822,7 +822,7 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
         const std::int64_t held = hold ? held_period(paced_fps, galaxy::qpc_frequency()) : 0;
         // The display's own signal that a frame may be queued, awaited asleep and bounded (renderer_d3d12.cpp); it holds a
         // picture drawn early for its refresh until the one before it is shown.
-        const bool timeline_present = galaxy::timeline::enabled();
+        const bool timeline_present = galaxy::timeline::recording();
         DxgiPresent model_present{std::exchange(present_moment_, 0), galaxy::qpc_now(), 0};
         if (frame_latency_waitable_ != nullptr && vsync != 0u) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);

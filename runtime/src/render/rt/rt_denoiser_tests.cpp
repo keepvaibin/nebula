@@ -343,7 +343,7 @@ bool the_backend_runs_micromaps_with_the_69_table(const std::string& base) {
     ok &= expect(text.find("const RtShaderBytes code = micromaps ? shader_69(index) : rt_shader(static_cast<RtShader>(index));") !=
                      std::string::npos,
                  "the micromaps' passes are the 6.9 table's");
-    ok &= expect(text.find("state->micromaps = why_off == nullptr;") != std::string::npos, "micromaps on only with nothing missing");
+    ok &= expect(text.find("state->set->micromaps = why_off == nullptr;") != std::string::npos, "micromaps on only with nothing missing");
     ok &= expect(text.find("PRE_SM69_SHADERS;") == std::string::npos && text.find("= D3D12_PIPELINE_STATE_FLAG_RAYQUERY") == std::string::npos,
                  "the preview runtime's opt-in flag is never set");
     return ok;

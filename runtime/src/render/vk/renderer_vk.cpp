@@ -10,6 +10,7 @@
 #include "galaxy/frame_timeline.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/whole_lines.h"
+#include "render/core/present_gate.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/present_clock.h"
@@ -2264,7 +2265,7 @@ void RendererVk::begin_frame() {
     std::int64_t slot_wait_ns = 0;
     if (frame.fence != 0u) {
         // --diagnostics timeline: a wait for the slot's last frame, as Direct3D 12 records it (a = its fence value).
-        const bool timeline_slot_wait = galaxy::timeline::enabled() && completed_fence_value() < frame.fence;
+        const bool timeline_slot_wait = galaxy::timeline::recording() && completed_fence_value() < frame.fence;
         if (timeline_slot_wait) {
             galaxy::timeline::record(galaxy::timeline::Event::SlotWaitBegin, frame.fence);
         }
@@ -2915,7 +2916,7 @@ void RendererVk::present_swapchain_image() {
     vk::streamline_vk::mark_present_start();
     // --diagnostics timeline: the present's call, as Direct3D 12 records it (a = the present's ordinal).
     static std::uint64_t timeline_present_ordinal = 0u;
-    const bool timeline_present = galaxy::timeline::enabled();
+    const bool timeline_present = galaxy::timeline::recording();
     if (timeline_present) {
         galaxy::timeline::record(galaxy::timeline::Event::PresentBegin, ++timeline_present_ordinal, 0u);
     }
@@ -2941,6 +2942,7 @@ void RendererVk::present_swapchain_image() {
     if (timeline_present) {
         galaxy::timeline::record(galaxy::timeline::Event::PresentEnd, timeline_present_ordinal);
     }
+    galaxy::timeline::note_present(galaxy::render::core::gPresentGate.in_play());  // a gap in play past 1 s writes the rolling trace
     vk::streamline_vk::mark_present_end();
     const bool queued = ids && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR);
     // The pacing recorder: the present's id where its moment on the display will be reported (present timing's, or

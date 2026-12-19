@@ -685,6 +685,7 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
         const std::size_t stalled_depth_limit =
             std::max(queue_depth_limit, kStalledRenderQueueDepth);
         const GameWaitTimer game_wait{game_wait_qpc_};
+        bool queue_waited = false;  // a timeline event pair around the wait for room (QueueWaitBegin/End)
         for (;;) {
             if (stop_render_thread_ || render_thread_error_ != nullptr) {
                 break;
@@ -696,9 +697,16 @@ void RenderCore::render_frame(bool present_swap_chain, bool black, bool list_sho
             if (place.take) {
                 break;
             }
+            if (!queue_waited && galaxy::timeline::recording()) {
+                queue_waited = true;
+                galaxy::timeline::record(galaxy::timeline::Event::QueueWaitBegin, queued_render_chunks(), queue_depth_limit);
+            }
             // ST1: never an unbounded wait: a render thread that stopped without a word is seen at the next slice
             // (the loop's first check), and a moment already past (a slow wake) is no huge unsigned wait.
             queue_space_cv_.wait_for(lock, std::chrono::nanoseconds(queue_wait_ns(place.until_ns, now, kQueueWaitSliceNs)));
+        }
+        if (queue_waited) {
+            galaxy::timeline::record(galaxy::timeline::Event::QueueWaitEnd);
         }
         if (render_thread_error_ != nullptr) {
             // Rethrow the render thread's failure here rather than leave a frozen display.

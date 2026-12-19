@@ -6,6 +6,8 @@
 #include "galaxy/render/rt/rt_caps.h"
 #include "galaxy/render/program_table.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -214,12 +216,63 @@ bool the_start_runs_before_the_clear_layer() {
     return ok;
 }
 
+// Ray tracing turned off while its passes are being made (RtMaking::let_go, TO-PEER 55): nobody waits, the compiles begun go
+// on and the rest are left out; on again, each pass is made once and the making ends made.
+bool a_start_let_go_is_taken_up_again() {
+    using galaxy::render::RtShader;
+    bool ok = true;
+    constexpr unsigned kMany = static_cast<unsigned>(RtShader::Count);
+    std::vector<unsigned> passes;
+    for (unsigned p = 0; p < kMany; ++p) {
+        passes.push_back(p);
+    }
+    std::atomic<bool> release{false};
+    std::atomic<unsigned> begun{0u};
+    std::array<std::atomic<unsigned>, kMany> made{};
+    const auto until = [](auto done) {
+        const auto start = std::chrono::steady_clock::now();
+        while (!done() && std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
+            std::this_thread::yield();
+        }
+        return done();
+    };
+    const unsigned processors = std::thread::hardware_concurrency();
+    const unsigned workers = std::min(kMany, processors > 2u ? processors - 2u : 1u);
+    galaxy::render::RtMaking making;
+    making.begin(passes, [&](unsigned p) {
+        begun.fetch_add(1u);
+        until([&] { return release.load(); });  // a compile that takes its time
+        made[p].fetch_add(1u);
+        return true;
+    });
+    ok &= expect(until([&] { return begun.load() == workers; }), "each thread has a compile");
+    const auto off = std::chrono::steady_clock::now();
+    making.let_go();
+    ok &= expect(!making.resume() && making.busy() && making.result() == 0, "let go while compiles go on: not made, and none begun");
+    ok &= expect(std::chrono::steady_clock::now() - off < std::chrono::seconds(1), "letting go waits for no compile");
+    release.store(true);
+    ok &= expect(until([&] { return !making.busy(); }), "the compiles begun end");
+    ok &= expect(begun.load() == workers && !making.resume(), "nothing more is begun while it is let go");
+    ok &= expect(workers == kMany ? making.result() == 1 : making.result() == 0 && !making.core_made(), "what was left out is neither made nor refused");
+    ok &= expect(galaxy::render::g_rt_pipelines_making.load() == 0u, "and no load waits for it");
+    making.take_up();
+    (void)making.resume();
+    making.wait();
+    bool once = true;
+    for (const std::atomic<unsigned>& count : made) {
+        once &= count.load() == 1u;
+    }
+    ok &= expect(once && making.result() == 1 && making.core_made(), "on again: every pass made, each once");
+    return ok;
+}
+
 int main() {
     bool ok = each_missing_piece_refuses();
     ok &= unified_memory_and_micromaps_refuse_nothing();
     ok &= the_record_reads_back();
     ok &= the_build_holds_the_shaders();
     ok &= the_start_runs_before_the_clear_layer();
+    ok &= a_start_let_go_is_taken_up_again();
     if (ok) {
         std::cout << "rt caps tests passed\n";
     }

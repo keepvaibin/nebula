@@ -1056,8 +1056,9 @@ void RenderCore::rt_follow_setting() {
     if (rt_ != nullptr) {
         rt_ready_told();
         if (!wanted || rt_->gave_up()) {
-            // A start still waiting is cancelled here as well: its passes in play are loads from the cache alone (no
-            // compile to wait out), and those left for later are no longer waited for (Backend::stop).
+            // A start still waiting is let go here as well: the pass the driver compiles is not waited for (in play it held
+            // the picture for the rest of the compile, 28 s measured), and a later start takes the passes up where they are
+            // (RtMaking::let_go, Backend::stop).
             std::fprintf(stderr, "[rt] ray tracing is off%s%s\n", wanted ? " until the setting is turned on again (the tracer gave up)" : "",
                          rt_ready_ ? "" : " (its start had not finished: cancelled)");
             renderer_.rt_wait_idle();  // nothing the GPU still reads goes before it has finished

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -163,8 +164,11 @@ template <typename Make>
 // where a cold driver cache held the game 19 to 21 s at the tracer's first frame; the raster draws until they are all
 // made. `result`: 1 every one made (or none asked), -1 one refused, 0 still making. `core_made`: every pass asked but
 // the clear layer's (rt_shader_clear_layer) made, those begun first, so the tracer runs while they are still being made.
-// `wait`: until the thread is done, before anything it writes goes (the back end's stop) or where a start waits for it
-// (a test's).
+// `wait`: until the thread is done, before anything it writes goes or where a start waits for it (a test's).
+// `let_go`: ray tracing turned off while passes are being made. A compile cannot be cut short, so those begun go on and the
+// rest are left out, neither made nor refused; nobody waits (waiting held the render thread 28 s for transmit, TO-PEER 55).
+// What the passes are written into lives until `busy` is false. `take_up`, then `resume` each frame: on again, and the ones
+// left out are begun once the thread is done.
 class RtMaking {
 public:
     RtMaking() = default;
@@ -173,38 +177,28 @@ public:
     ~RtMaking() { wait(); }
     template <typename Make>
     void begin(std::vector<unsigned> passes, Make make) {
-        wait();
-        result_.store(0, std::memory_order_relaxed);
-        for (unsigned p = 0; p < kPasses; ++p) {
-            asked_[p].store(false, std::memory_order_relaxed);
-            made_[p].store(false, std::memory_order_relaxed);
+        join();
+        make_ = std::move(make);
+        refused_ = false;
+        run(std::move(passes));
+    }
+    void let_go() noexcept { let_go_.store(true, std::memory_order_release); }
+    void take_up() noexcept { let_go_.store(false, std::memory_order_release); }
+    [[nodiscard]] bool busy() const noexcept { return busy_.load(std::memory_order_acquire); }
+    // Begins the passes left out while let go; false: none, still let go, or the thread is not done.
+    bool resume() {
+        if (busy() || let_go_.load(std::memory_order_acquire) || left_out_.load(std::memory_order_acquire) == 0u) {
+            return false;
         }
-        for (const unsigned p : passes) {
-            if (p < kPasses) {
-                asked_[p].store(true, std::memory_order_relaxed);
+        join();
+        std::vector<unsigned> passes;
+        for (unsigned p = 0; p < kPasses; ++p) {
+            if (out_[p].load(std::memory_order_relaxed)) {
+                passes.push_back(p);
             }
         }
-        // The clear layer's first: the slowest begin at once, beside the rest.
-        std::stable_partition(passes.begin(), passes.end(),
-                              [](unsigned p) { return p < kPasses && rt_shader_clear_layer(static_cast<RtShader>(p)); });
-        const auto asked = static_cast<std::uint32_t>(passes.size());
-        g_rt_pipelines_making.fetch_add(asked, std::memory_order_release);
-        thread_ = std::thread([this, passes = std::move(passes), make, asked]() mutable {
-            std::atomic<std::uint32_t> finished{0u};
-            const bool all = rt_make_each(passes, [this, &make, &finished](unsigned p) {
-                const bool made = make(p);
-                if (made && p < kPasses) {
-                    made_[p].store(true, std::memory_order_release);
-                    g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
-                }
-                finished.fetch_add(1u, std::memory_order_relaxed);
-                g_rt_pipelines_making.fetch_sub(1u, std::memory_order_release);
-                return made;
-            });
-            // Each pass is asked of make once (rt_make_each); any it never reached is no longer waited for either.
-            g_rt_pipelines_making.fetch_sub(asked - std::min(asked, finished.load()), std::memory_order_release);
-            result_.store(all ? 1 : -1, std::memory_order_release);
-        });
+        run(std::move(passes));
+        return true;
     }
     [[nodiscard]] int result() const noexcept { return result_.load(std::memory_order_acquire); }
     [[nodiscard]] bool core_made() const noexcept {
@@ -220,17 +214,71 @@ public:
         return true;
     }
     void wait() noexcept {
-        if (thread_.joinable()) {
-            thread_.join();
-        }
+        do {
+            join();
+        } while (resume());
     }
 
 private:
     static constexpr unsigned kPasses = static_cast<unsigned>(RtShader::Count);
+    void join() noexcept {
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+    void run(std::vector<unsigned> passes) {
+        result_.store(0, std::memory_order_relaxed);
+        busy_.store(true, std::memory_order_relaxed);
+        left_out_.store(0u, std::memory_order_relaxed);
+        for (unsigned p = 0; p < kPasses; ++p) {
+            asked_[p].store(false, std::memory_order_relaxed);
+            out_[p].store(false, std::memory_order_relaxed);
+            made_[p].store(false, std::memory_order_relaxed);
+        }
+        for (const unsigned p : passes) {
+            if (p < kPasses) {
+                asked_[p].store(true, std::memory_order_relaxed);
+            }
+        }
+        // The clear layer's first: the slowest begin at once, beside the rest.
+        std::stable_partition(passes.begin(), passes.end(),
+                              [](unsigned p) { return p < kPasses && rt_shader_clear_layer(static_cast<RtShader>(p)); });
+        const auto asked = static_cast<std::uint32_t>(passes.size());
+        g_rt_pipelines_making.fetch_add(asked, std::memory_order_release);
+        thread_ = std::thread([this, passes = std::move(passes), asked] {
+            std::atomic<std::uint32_t> finished{0u};
+            const bool all = rt_make_each(passes, [this, &finished](unsigned p) {
+                const bool out = p < kPasses && let_go_.load(std::memory_order_acquire);
+                const bool made = out || make_(p);
+                if (out) {
+                    out_[p].store(true, std::memory_order_relaxed);
+                    left_out_.fetch_add(1u, std::memory_order_acq_rel);
+                } else if (made && p < kPasses) {
+                    made_[p].store(true, std::memory_order_release);
+                    g_rt_pipelines_made.fetch_add(1u, std::memory_order_release);
+                }
+                finished.fetch_add(1u, std::memory_order_relaxed);
+                g_rt_pipelines_making.fetch_sub(1u, std::memory_order_release);
+                return made;
+            });
+            // Each pass is asked of make once (rt_make_each); any it never reached is no longer waited for either.
+            g_rt_pipelines_making.fetch_sub(asked - std::min(asked, finished.load()), std::memory_order_release);
+            refused_ = refused_ || !all;
+            if (refused_ || left_out_.load(std::memory_order_acquire) == 0u) {
+                result_.store(refused_ ? -1 : 1, std::memory_order_release);
+            }
+            busy_.store(false, std::memory_order_release);
+        });
+    }
+    std::function<bool(unsigned)> make_;
+    bool refused_ = false;  // by any of its runs; the thread's alone while one runs
+    std::atomic<bool> let_go_{false}, busy_{false};
+    std::atomic<unsigned> left_out_{0u};
     std::thread thread_;
     std::atomic<int> result_{1};
     std::array<std::atomic<bool>, kPasses> asked_{};
     std::array<std::atomic<bool>, kPasses> made_{};
+    std::array<std::atomic<bool>, kPasses> out_{};  // left out by the last run
 };
 
 struct RtShaderBytes {

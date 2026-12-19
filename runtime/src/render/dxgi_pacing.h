@@ -51,7 +51,7 @@ inline void report_dxgi_present(IDXGISwapChain* chain, bool ours, std::int64_t p
     galaxy::pacing::presented(count);
     model.presented(count, present.slot, present.ready, present.call);
     refresh.presented(count, present.call, held);
-    if (present.slot != 0 && galaxy::timeline::enabled()) {
+    if (present.slot != 0 && galaxy::timeline::recording()) {
         galaxy::timeline::record_at(galaxy::timeline::Event::DisplayModel, static_cast<std::uint64_t>(present.slot),
                                     count, static_cast<std::uint64_t>(present.ready));
     }
