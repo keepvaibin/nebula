@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // UploadRing, and gpu::create_upload_memory for D3D12.
+#include "galaxy/frame_timeline.h"
 #include "galaxy/render/gpu_upload_ring.h"
 
 #include "galaxy/launch_args.h"
@@ -491,7 +492,11 @@ bool remake_upload_rings(gpu::Device* device, std::span<const UploadRingSlot> ri
         const std::size_t asked = ring.requested();
         ring.release_into(old);
         made = true;
-        if (ring.initialize(device, slot.name, UploadRing::budget(capacity, slot.segments), slot.segments, capacity, slot.chunks)) {
+        galaxy::timeline::record(galaxy::timeline::Event::RingMakeBegin, 0u, capacity);
+        const bool remade =
+            ring.initialize(device, slot.name, UploadRing::budget(capacity, slot.segments), slot.segments, capacity, slot.chunks);
+        galaxy::timeline::record(galaxy::timeline::Event::RingMakeEnd, 0u, capacity);
+        if (remade) {
             ring.require_frame_bytes(asked);
             continue;
         }

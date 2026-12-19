@@ -776,7 +776,7 @@ void RendererMtl::begin_frame_in_pool() {
     mtl::Context& context = mtl::Context::get();
     if (frame.fence != 0u) {
         // --diagnostics timeline: a wait for the slot's last frame, as Direct3D 12 records it (a = its fence value).
-        const bool timeline_slot_wait = galaxy::timeline::enabled() && completed_fence_value() < frame.fence;
+        const bool timeline_slot_wait = galaxy::timeline::recording() && completed_fence_value() < frame.fence;
         if (timeline_slot_wait) {
             galaxy::timeline::record(galaxy::timeline::Event::SlotWaitBegin, frame.fence);
         }

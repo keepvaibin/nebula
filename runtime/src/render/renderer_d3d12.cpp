@@ -3724,7 +3724,7 @@ void RendererD3D12::begin_frame() {
     const std::uint64_t wait_val = fence_values_[frame_slot_];
     if (wait_val != 0u) {
         const bool timeline_slot_wait =
-            galaxy::timeline::enabled() && completed_fence_value() < wait_val;
+            galaxy::timeline::recording() && completed_fence_value() < wait_val;
         if (timeline_slot_wait) {
             galaxy::timeline::record(galaxy::timeline::Event::SlotWaitBegin, wait_val);
         }
@@ -3745,7 +3745,7 @@ void RendererD3D12::begin_frame() {
             const auto* timestamps =
                 reinterpret_cast<const std::uint64_t*>(
                     static_cast<const std::byte*>(mapped) + offset);
-            if (galaxy::timeline::enabled() && timestamps[1] >= timestamps[0]) {
+            if (galaxy::timeline::recording() && timestamps[1] >= timestamps[0]) {
                 // GPU ticks map onto QPC through a calibration pair refreshed
                 // every 60 frames; the two clocks drift by parts per million.
                 static std::uint64_t calibration_gpu = 0u;
@@ -3876,8 +3876,15 @@ void RendererD3D12::begin_frame() {
     // A frame that wrote neither keeps appending, so the last walk's stay readable across present-only frames.
     if (history_used_) {
         history_segment_ = (history_segment_ + 1u) % kRingSegments;
-        if (history_segment_fence_[history_segment_] != 0u) {
-            wait_for_fence_value(history_segment_fence_[history_segment_]);
+        if (const std::uint64_t fence = history_segment_fence_[history_segment_]; fence != 0u) {
+            const bool timed = galaxy::timeline::recording() && completed_fence_value() < fence;
+            if (timed) {
+                galaxy::timeline::record(galaxy::timeline::Event::HistoryWaitBegin, fence);
+            }
+            wait_for_fence_value(fence);
+            if (timed) {
+                galaxy::timeline::record(galaxy::timeline::Event::HistoryWaitEnd, fence);
+            }
         }
         vertex_ring_.begin_frame(history_segment_);
         matrix_ring_.begin_frame(history_segment_);
@@ -4278,7 +4285,7 @@ void RendererD3D12::present_to_swap_chain() {
         QueryPerformanceCounter(&present_start);
     }
     static std::uint64_t timeline_present_ordinal = 0u;
-    const bool timeline_present = galaxy::timeline::enabled();
+    const bool timeline_present = galaxy::timeline::recording();
     if (timeline_present) {
         galaxy::timeline::record(galaxy::timeline::Event::PresentBegin,
                              ++timeline_present_ordinal, vsync);
@@ -4338,6 +4345,7 @@ void RendererD3D12::present_to_swap_chain() {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
         present_hr = swap_chain_->Present(vsync, present_flags);
         core::gPresentGate.end_present();
+        galaxy::timeline::note_present(core::gPresentGate.in_play());
     }
     if (generating && collect_present_telemetry) {
         // What frame generation sends to the display per frame here, every ten seconds.
