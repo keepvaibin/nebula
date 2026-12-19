@@ -202,21 +202,12 @@ void main(uint3 id : SV_DispatchThreadID) {
             float roughness;
             float3 lobe_weight;
             mirror_choose(made, shares, shares.coat > 0.0f ? rt_random(seed) : 0.0f, roughness, lobe_weight);
-            // A direction of the lobe the surface can send light along: over both the smooth and the geometric surface. One
-            // under either carries no light of this lobe (its G1 is 0); with one ray a pixel the estimate is the lobe's mean,
-            // so such a draw is drawn again (white noise from the seed), not turned up: a direction mirrored about the
-            // geometric normal is one the lobe does not hold. After kLobeDraws, the mirror's own direction.
+            // A direction of the lobe, as often as the surface sends light along it (rt_ggx_way): with one ray a pixel the
+            // estimate is the lobe's mean.
             float3 dir = reflect(look, n);
             if (roughness >= 0.03f) {
-                float2 u = ray_ == 0u ? rt_sample(px, g_more.y, kSampleReflect) : rt_random2(seed);
-                for (uint draw = 0u; draw < kLobeDraws; ++draw) {
-                    const float3 l = rt_ggx_reflect(n, -look, roughness * roughness, u);
-                    if (dot(l, n) > 0.0f && dot(l, s.normal) > 0.0f) {
-                        dir = l;
-                        break;
-                    }
-                    u = rt_random2(seed);
-                }
+                const float2 u = ray_ == 0u ? rt_sample(px, g_more.y, kSampleReflect) : rt_random2(seed);
+                dir = rt_ggx_way(n, -look, s.normal, roughness * roughness, kLobeDraws, u, seed);
             }
             if (dot(dir, s.normal) <= kReflectLift) {
                 // The mirror's own under the geometric surface (a smooth normal far off it): laid along the face, lifted

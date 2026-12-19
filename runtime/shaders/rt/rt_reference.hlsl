@@ -173,7 +173,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float lobe;
             float3 share;
             mirror_choose(made, on_mirror, rt_random(seed), lobe, share);
-            const float3 dir0 = lobe < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, lobe * lobe, rt_random2(seed));
+            const float3 dir0 = lobe < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_way_random(mirror_n, -look_along, s.normal, lobe * lobe, kRefLobeDraws, seed);
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
             r_sum += share * ref_path(s.at + mirror_n * s.skin, dir, lobe, false, 1.0f - shade_lamp_share(true, lobe), seed) +
                      lamp.mirrors / mirror_albedo;

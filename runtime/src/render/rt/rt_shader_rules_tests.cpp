@@ -733,6 +733,17 @@ bool the_waters_ray_ends_past_what_is_shown() {
     return ok && expect(planted, "ended at the drawn surface, it would lose the sheet at a shore's edge");
 }
 
+// One draw of a rough mirror's way (rt_sampling.hlsli rt_ggx_way; rt_reference_tests.cpp holds it to the lobe's integral): the
+// reflections and every path of the reference take it, so neither can drift from the closure, or from the other.
+bool a_lobes_way_is_drawn_once_for_all() {
+    bool ok = true;
+    for (const char* const name : {"rt_reflect.hlsl", "rt_reference.hlsl", "rt_reference_paths.hlsli"}) {
+        const std::string text = shader(name);
+        ok &= expect(holds(text, "rt_ggx_way") && !holds(text, "rt_ggx_reflect("), (std::string(name) + ": the lobe's way is rt_ggx_way's").c_str());
+    }
+    return ok;
+}
+
 // Ultra's two sun rays (rt_sun.hlsl): their V's mean and the nearer of the two distances, a blended thing's as a solid's, the
 // same whichever of the two was drawn first; a miss (kNoOccluder, past every distance) never hides the other's.
 bool two_sun_rays_are_one_whichever_is_first() {
@@ -902,6 +913,7 @@ int main(int argc, char** argv) {
     ok &= a_beds_fill_is_by_its_linear_colour();
     ok &= a_beds_rays_leave_by_its_own_normal();
     ok &= the_waters_ray_ends_past_what_is_shown();
+    ok &= a_lobes_way_is_drawn_once_for_all();
     ok &= two_sun_rays_are_one_whichever_is_first();
     ok &= a_soap_bubble_sends_back_no_more_than_it_meets();
     ok &= a_reliefs_shadow_is_on_its_highlight();

@@ -11,6 +11,7 @@
 #include "rt_sampling.hlsli"
 
 static const float kRefReach = 4000000.0f;
+static const uint kRefLobeDraws = 16u;  // rt_ggx_way: past these the mirror's own way, under one path in ten thousand
 // The most bounces a path takes: Russian roulette ends it, unbiased (its weight 1 / keep); this is the loop's bound.
 // A bounce keeps at most kShadeBaseMost (0.85) of what it takes, so what lies past 64 bounces is under 0.85^64 = 0.003 %
 // of the whole series.
@@ -130,7 +131,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
             if (rt_random(seed) < f) {
                 const float3 n = dot(h.ns, dir) < 0.0f ? h.ns : -h.ns;
                 const float3 ng = dot(h.ng, dir) < 0.0f ? h.ng : -h.ng;
-                dir = h.roughness < 0.03f ? reflect(dir, n) : rt_ggx_reflect(n, -dir, h.roughness * h.roughness, rt_random2(seed));
+                dir = h.roughness < 0.03f ? reflect(dir, n) : rt_ggx_way_random(n, -dir, ng, h.roughness * h.roughness, kRefLobeDraws, seed);
                 if (dot(dir, ng) <= 0.0f) {
                     dir = reflect(dir, ng);
                 }
@@ -177,7 +178,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         weight *= on;
         from = rt_off(h.at, h.ng);
         if (way == kRefMirror || way == kRefCoat) {
-            dir = rough < 0.03f ? reflect(-h.view, h.ns) : rt_ggx_reflect(h.ns, h.view, rough * rough, rt_random2(seed));
+            dir = rough < 0.03f ? reflect(-h.view, h.ns) : rt_ggx_way_random(h.ns, h.view, h.ng, rough * rough, kRefLobeDraws, seed);
             if (dot(dir, h.ng) <= 0.0f) {
                 dir = reflect(dir, h.ng);
             }
