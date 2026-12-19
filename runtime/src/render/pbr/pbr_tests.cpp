@@ -384,6 +384,37 @@ void a_backlit_sheet_keeps_its_colour(const std::map<std::string, SurfaceRecord>
                 "straight light by its art within %.7f\n", worst_law, hue_off, most, pane_off);
 }
 
+// A swamp and a jar of honey drawn opaque are of their art's colour though no model says how thick they are; blended ones keep
+// their way through. By the record's own word alone (the fault) the light went straight through a body of no thickness.
+void an_opaque_medium_shows_its_colour(const std::string& folder) {
+    PbrSurface s{};
+    s.albedo = {0.06f, 0.02f, 0.03f};
+    s.roughness = 0.08f;
+    s.ior = 1.4f;
+    s.coat_ior = 1.5f;
+    s.edge_tint = {1.0f, 1.0f, 1.0f};
+    s.through = {0.4f, 0.5f, 0.3f};
+    s.depth = 25.0f;
+    s.scatter = {6.0f, 6.0f, 6.0f};
+    for (const float nv : {0.1f, 0.5f, 1.0f}) {
+        s.transport = kPbrMedium;
+        const PbrLook fault = pbr_look(s, nv, 0.0f, 1e6f);
+        expect(most_of(fault.diffuse) == 0.0f && fault.straight.x > 0.4f, "a medium of no thickness passes all its light");
+        for (const unsigned cover : {0u, 1u}) {
+            s.transport = pbr_drawn_transport(kPbrMedium, cover);
+            const PbrLook o = pbr_look(s, nv, 0.0f, 1e6f);
+            expect(most_of(o.straight + o.behind) == 0.0f && near(o.diffuse, s.albedo * fault.straight, 1e-6f),
+                   "drawn opaque, all that enters it comes back by its own colour");
+        }
+    }
+    expect(pbr_drawn_transport(kPbrMedium, 2u) == kPbrMedium && pbr_drawn_transport(kPbrMedium, 3u) == kPbrMedium, "a blended cloud keeps its way through");
+    expect(pbr_drawn_transport(kPbrThin, 0u) == kPbrThin && pbr_drawn_transport(kPbrThin, 1u) == kPbrThin && pbr_drawn_transport(kPbrSolid, 0u) == kPbrSolid,
+           "a leaf and a glass body too");
+    std::string opened;
+    for (const std::string& line : lines_of(folder + "/../../../shaders/pbr/surface_record.hlsli")) { opened += line; }
+    expect(opened.find("s.transport = pbr_drawn_transport(") != std::string::npos, "a record is opened by it");
+}
+
 void the_displays_agree() {
     const auto srgb = [](float3 c) { return pbr_srgb_decode(c); };
     const auto power = [](float3 c) { return pow(c, float3(2.2f, 2.2f, 2.2f)); };
@@ -855,6 +886,7 @@ int main(int argc, char** argv) {
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
     a_backlit_sheet_keeps_its_colour(golden);
+    an_opaque_medium_shows_its_colour(folder);
     the_displays_agree();
     a_picture_goes_through_light_unchanged();
     the_bloom_keeps_the_light();
