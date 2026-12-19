@@ -3348,6 +3348,8 @@ def preset_asked(test):
         return None   # 2.0.0's own levels: Custom or not as the old keys settle it
     if any(s["action"] in ("settings", "row", "key", "text") for s in test["steps"]) or "rt-toggle" in str(test.get("diagnostics")):
         return None
+    if test.get("continue_from") and not {"GALAXY_RT_PRESET", "GALAXY_RAY_TRACING_QUALITY"} & set(given):
+        return None   # the player of the test before plays on with the settings they left: that test's steps say which
     if "GALAXY_RT_PRESET" in given:
         value = given["GALAXY_RT_PRESET"]
         if value.isdigit() and int(value) < NAMED_PRESETS:

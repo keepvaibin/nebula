@@ -17,6 +17,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import measure_wait  # noqa: E402
 import selftest_guard  # noqa: E402
 
+# What a job's lease puts into its environment (tools/fleet/fleet.py run): the self-tests ask for leases and locks of their own making, and
+# one started inside a job would read that job's as theirs ("this run already holds build").
+LEASE_ENV = ("NEBULA_FLEET_TOKEN", "NEBULA_FLEET_ATTEMPT", "NEBULA_FLEET_RESOURCES", "WAVE7_LOCK_AGENT", "W7_RUN_LOCK")
 WAITED_ENV = "NEBULA_MEASURE_WAITED"      # this process has waited: what the self-test starts through here does not look again
 
 if len(sys.argv) < 2:
@@ -30,6 +33,8 @@ if not os.environ.get(WAITED_ENV):
         print("guarded.py: the speed measure still runs: nothing is started; run the command again when it has ended", flush=True)
         raise SystemExit(3)
     os.environ[WAITED_ENV] = "1"
+for name in LEASE_ENV:
+    os.environ.pop(name, None)
 selftest_guard.install_if_asked()
 sys.path.remove(str(pathlib.Path(__file__).resolve().parent.parent))
 runpy.run_path(script, run_name="__main__")

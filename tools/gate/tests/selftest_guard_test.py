@@ -14,6 +14,7 @@ guard before anything is read or written; the hook cannot be removed in a proces
   nothing_without_the_variable          install_if_asked installs only for NEBULA_SELF_TEST=1
   a_child_tool_is_guarded               a repository tool started as a child process with the variable is guarded (it writes under the live
                                         folder: refused, logged, non-zero exit)
+  no_job_lease_reaches_a_self_test      guarded.py takes out every variable tools/fleet/fleet.py gives a job, and leaves the others
   every_tool_a_test_starts_asks         each tool a self-test starts as a child process calls install_if_asked() first in its main()
   check_fails_a_script_with_a_log       gate.scripts: a script that exits 0 but whose log is not empty fails, the detail names the script and
                                         the first path; a clean script passes; one that exits 1 fails; the variables are in its environment
@@ -120,6 +121,18 @@ class Guard(unittest.TestCase):
                             "selftest_guard.install_if_asked()\nprint(selftest_guard._STATE['installed'])" % str(GATE)],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.stdout.strip(), "False", "only 1 installs it")
+
+    def test_no_job_lease_reaches_a_self_test(self):
+        given = re.search(r"env = dict\(os\.environ, (.*?)\)\n", (TREE / "tools" / "fleet" / "fleet.py").read_text(encoding="utf-8"), re.S).group(1)
+        names = re.findall(r"\b([A-Z][A-Z0-9_]+)=", given)
+        self.assertIn("NEBULA_FLEET_RESOURCES", names)
+        script = self.tmp / "seen_test.py"
+        script.write_text("import os\nprint(sorted(k for k in os.environ if k in %r or k == 'NEBULA_PROBE'))\n" % (names,), encoding="utf-8")
+        env = dict(os.environ, NEBULA_SELF_TEST="1", NEBULA_SELF_TEST_LOG=str(self.log), NEBULA_MEASURE_WAITED="1", NEBULA_PROBE="1",
+                   **{n: "of-the-job" for n in names})
+        r = subprocess.run([sys.executable, "-X", "utf8", "-I", str(HERE / "guarded.py"), str(script)], capture_output=True, text=True, env=env,
+                           timeout=60)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "['NEBULA_PROBE']"), r.stderr)
 
     def test_a_child_tool_is_guarded(self):
         tool = TREE / "tools" / "modding" / "events_list.py"
