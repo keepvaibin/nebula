@@ -1,0 +1,168 @@
+{
+  "harness": 1,
+  "name": "co-star-cutscene",
+  "about": "Co-Star in a cutscene: player 2's button gives no jump help while it plays, and does again after it.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 60,
+      "call": "MR::tryStartDemo",
+      "signature": "bool(LiveActor *, const char *)",
+      "args": [
+        "player",
+        "co-star-test"
+      ],
+      "fact": "began"
+    },
+    {
+      "at": 64,
+      "call": "MR::isDemoActive",
+      "signature": "bool()",
+      "args": [],
+      "fact": "playing"
+    },
+    {
+      "at": 80,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 90,
+      "picture": "cutscene"
+    },
+    {
+      "at": 94,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "still"
+    },
+    {
+      "at": 110,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "LB"
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 112,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two"
+    },
+    {
+      "at": 140,
+      "call": "MR::endDemo",
+      "signature": "void(NameObj *, const char *)",
+      "args": [
+        "player",
+        "co-star-test"
+      ]
+    },
+    {
+      "at": 150,
+      "call": "MR::isDemoActive",
+      "signature": "bool()",
+      "args": [],
+      "fact": "over"
+    },
+    {
+      "at": 180,
+      "picture": "after"
+    },
+    {
+      "at": 190,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 20
+      }
+    },
+    {
+      "at": 210,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump"
+    },
+    {
+      "at": 240,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "playing",
+      "is": true
+    },
+    {
+      "fact": "still",
+      "near": [
+        -3304.5,
+        -13081.8,
+        -15353.9
+      ],
+      "within": 3.0
+    },
+    {
+      "fact": "two",
+      "is": true
+    },
+    {
+      "fact": "over",
+      "is": false
+    },
+    {
+      "fact": "jump",
+      "near": [
+        -3304.5,
+        -12837.8,
+        -15353.9
+      ],
+      "within": 15.0
+    }
+  ]
+}
