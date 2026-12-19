@@ -2080,7 +2080,7 @@ void test_shader_guard() {
     // the medium's light (water_glow) not added again, no fixed tint or glow by its deep colour.
     check(foam_branch.find("constfloatmirror=meniscus_fresnel(saturate(-dot(n_eye,look)),ior,1.0e4f);") != std::string::npos &&
               t.find("constfloat3water_=(1.0f-mirror)*fall_sheet(seen,sheet,light);") != std::string::npos &&
-              c.find("constfloat3keep_rgb=foam?float3(1.0f,1.0f,1.0f):1.0f-mirror_rgb;") != std::string::npos &&
+              c.find("constfloat3keep_rgb=foam?float3(1.0f,1.0f,1.0f):1.0f-plunge-mirror_rgb;") != std::string::npos &&
               c.find("paths.fresnel=water||foam?meniscus_fresnel(c,seen_ior,water?waterline_seen(int2(id.xy),guide.r):1.0e4f):f;") != std::string::npos,
           "shader guard: a fall's mirror and its sheet share its clear water once (energy kept)");
     const std::string sheet_fn = squash(function_body(transmit, "float3 fall_sheet("));
@@ -2113,11 +2113,14 @@ void test_shader_guard() {
     check(t.find("constfloat3shape=rt_unoct(g_shape.Load(here));") != std::string::npos && t.find("rt_unpack_normal(guide.a)") == std::string::npos,
           "shader guard: a fall's shape is its smooth normal whole, not the guide's packed one");
     // Where a fall strikes the water below, its plunge's white water lies on that water, lit in T, with no mirror: the
-    // receiving surface no longer meets the sheet at a hard line (Honeyhive's diagonal cut at its foot).
+    // receiving surface no longer meets the sheet at a hard line (Honeyhive's diagonal cut at its foot). It is its own share
+    // of the pixel, whole, beside the liquid's: never mixed into what the mirror dims.
     {
         const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
         check(t.find("fall_plunge(") == std::string::npos &&
-                  clear_t.find("under=lerp(under,kPlungeAlbedo*(sun*v+sky),plunge);") != std::string::npos &&
+                  clear_t.find("constfloat3froth=kPlungeAlbedo*(sun*v+sky)*plunge;") != std::string::npos &&
+                  clear_t.find("constfloat3below=keep_rgb*under+froth;") != std::string::npos &&
+                  clear_t.find("under=lerp(under,kPlungeAlbedo") == std::string::npos &&
                   clear_t.find("constfloatplunge=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
                   clear_t.find("constfloatmatte_share=foam?fall_matte:plunge;") != std::string::npos,
               "shader guard: a fall's plunge is white water on the water it strikes, mirrorless");
