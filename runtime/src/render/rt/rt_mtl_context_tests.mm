@@ -379,8 +379,20 @@ void start_with_the_setting_on(id<MTLDevice> device) {
     expect(held == static_cast<std::uint32_t>(RtShader::Count), "every shader of the table is in the build");
     {
         rt::Backend backend;
+        const auto start_from = std::chrono::steady_clock::now();
         expect(backend.start(nullptr, nullptr), "the Metal back end starts on a device that traces");
-        expect(backend.started() && backend.poll() && !backend.failed(), "its passes' pipelines are all made at the start");
+        const double start_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_from).count();
+        std::printf("the start held its thread %.1f ms\n", start_ms);
+        expect(start_ms < 100.0, "the start makes no pass on the thread that draws the frame");
+        // Off before they are made: nobody waits, and the start after it takes the same passes up.
+        const auto stop_from = std::chrono::steady_clock::now();
+        backend.stop();
+        const double stop_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stop_from).count();
+        std::printf("a stop while they are made held it %.1f ms\n", stop_ms);
+        expect(stop_ms < 100.0 && !backend.started() && !rt::rt_active(), "a stop does not wait for passes being made");
+        expect(backend.start(nullptr, nullptr), "on again");
+        backend.wait();
+        expect(backend.started() && backend.poll() && backend.clear_ready() && !backend.failed(), "its passes' pipelines are all made");
         expect(rt::rt_active(), "and the gate is open");
         const std::uint32_t missing = backend.make_every_pass();
         std::printf("tracer passes: %u refused\n", missing);

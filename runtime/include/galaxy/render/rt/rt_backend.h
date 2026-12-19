@@ -307,8 +307,8 @@ public:
     [[nodiscard]] bool start(gpu::Device* device, void* texture_layout = nullptr);
     void stop() noexcept;
     [[nodiscard]] bool started() const noexcept;
-    // The tracer can no longer run (Vulkan: a pass the driver refused when begin brought another texture layout): the
-    // caller stops it. False on the other APIs, whose passes are all made at the start.
+    // The tracer can no longer run (a pass the driver refused; Vulkan: also when begin brought another texture layout): the
+    // caller stops it.
     [[nodiscard]] bool failed() const noexcept;
     // The start's pipelines all made: from then (and only then) the tracer counts as started (rt_active.h) and its
     // passes run. False while they are being made, or when one was refused (`failed`). `wait`: until they are made or

@@ -5,6 +5,7 @@
 // compiled as C++, every method is a refusal the core links against. With it, as Objective-C++: structures in
 // placement heaps, bottom- and top-level builds, refits, compaction, and the passes: the tracer's shaders as MSL
 // (platform/apple/tools/rt_shaders_msl.cpp; their argument indices: rt_mtl_indices.h), one compute pipeline each, images, counters.
+#include "galaxy/launch_args.h"
 #include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_denoiser.h"
 #include "galaxy/render/rt/rt_backend.h"
@@ -33,6 +34,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstring>
@@ -40,6 +42,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #endif
 
@@ -267,6 +270,91 @@ void release_later(id object) {
     }
 }
 
+#if defined(GALAXY_RT_MSL)
+constexpr unsigned kWaterCount = static_cast<unsigned>(sizeof(kRtWaterPrograms) / sizeof(kRtWaterPrograms[0]));
+#else
+constexpr unsigned kWaterCount = 0u;
+#endif
+
+// The passes' pipelines and the water programs', and who makes them: threads of their own while the frames go on, as Vulkan's
+// and Direct3D 12's (RtMaking). Made one after another on the render thread, ray tracing turned on in play stood the picture
+// still for 16 s, and the water's programs, made at the warming, for 47 ms in one frame. Numbered for the maker: the passes by
+// RtShader, then the water's programs in the header's order.
+struct PassSet {
+    id<MTLDevice> device = nil;
+    Pipeline pipelines[kShaderCount];
+    std::array<Pipeline, kWaterCount == 0u ? 1u : kWaterCount> water;
+    std::array<std::atomic<bool>, kWaterCount == 0u ? 1u : kWaterCount> water_made{};
+    std::atomic<unsigned> water_left{kWaterCount};  // not yet made, refused or left out: the tracer starts at 0
+    std::atomic<bool> leaving{false};               // let go: a water program not begun is left to make_program
+    std::chrono::steady_clock::time_point making_since{};
+    unsigned making_count = 0u, making_later = 0u;
+    RtMaking maker;  // last: its end waits for its threads, which write the rest
+    PassSet() = default;
+    PassSet(const PassSet&) = delete;
+    PassSet& operator=(const PassSet&) = delete;
+    ~PassSet() {
+        leaving.store(true, std::memory_order_release);
+        maker.wait();
+        for (Pipeline& pipeline : pipelines) {
+            release_later(pipeline.state);
+        }
+        for (Pipeline& pipeline : water) {
+            release_later(pipeline.state);
+        }
+    }
+    // One of the maker's, or a pass at its first dispatch. False: the device refused it, said here.
+    bool make(unsigned index) {
+        const char* why = nullptr;
+        if (@available(macOS 14.0, iOS 17.0, *)) {
+            if (index < kShaderCount) {
+                pipelines[index] = make_pipeline(device, index, why);
+                if (pipelines[index].state != nil) {
+                    return true;
+                }
+                std::fprintf(stderr, "[rt] metal: shader %u: %s\n", index, why != nullptr ? why : "refused");
+                return false;
+            }
+#if defined(GALAXY_RT_MSL)
+            const unsigned at = index - kShaderCount;
+            if (!leaving.load(std::memory_order_acquire)) {
+                water[at] = make_compute(device, kRtWaterPrograms[at].data, kRtWaterPrograms[at].size, kRtWaterPrograms[at].threads,
+                                         kRtWaterPrograms[at].name, why);
+                water_made[at].store(water[at].state != nil, std::memory_order_release);
+            }
+            water_left.fetch_sub(1u, std::memory_order_acq_rel);
+            return true;  // (a refused one is make_program's to tell: the tracer runs without the water)
+#endif
+        }
+        return false;
+    }
+    void begin() {
+        std::vector<unsigned> passes;
+        const bool reference_drawn = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference | ::galaxy::kRtDiagnosePaths);
+        for (unsigned index = 0; index < kShaderCount; ++index) {
+            // The probe is shaders_load's, and Metal has no opacity micromaps: never a pass here (make_every_pass).
+            if (index == static_cast<unsigned>(RtShader::Probe) || index == static_cast<unsigned>(RtShader::Omm)) {
+                continue;
+            }
+            if (!rt_shader_made_at_start(static_cast<RtShader>(index), reference_drawn)) {
+                ++making_later;
+                continue;
+            }
+            passes.push_back(index);
+        }
+        for (unsigned at = 0; at < kWaterCount; ++at) {
+            passes.push_back(kShaderCount + at);
+        }
+        making_since = std::chrono::steady_clock::now();
+        making_count = static_cast<unsigned>(passes.size());
+        maker.begin(std::move(passes), [this](unsigned index) { return make(index); });
+    }
+};
+// The passes of a start turned off while they were being made (Backend::stop): one set, the render thread's. A start on the same
+// device takes it up, so nothing is compiled twice; else that start frees it. Metal hands out one device object for a GPU, so
+// it outlives a lost device too.
+PassSet* g_left = nullptr;
+
 }  // namespace
 
 struct Backend::State {
@@ -305,7 +393,9 @@ struct Backend::State {
     id<MTLSamplerState> program_samplers[2]{};  // linear, every mip: clamped, wrapped (ProgramSampler)
     id<MTLSamplerState> wrap = nil;             // the table's s0 (rt_bindings.hlsli): linear, repeating, every mip
     Live live_now{};
-    Pipeline pipelines[kShaderCount];
+    std::unique_ptr<PassSet> set;  // its passes and who makes them; kept past a stop while busy
+    bool running = false;          // every pass but the clear layer's made: the tracer runs (poll)
+    bool all_made = false;         // the clear layer's too (clear_ready)
     id<MTLCommandBuffer> commands = nil;
     id<MTLAccelerationStructureCommandEncoder> builds = nil;
     id<MTLComputeCommandEncoder> passes = nil;
@@ -643,15 +733,6 @@ bool Backend::start(gpu::Device*, void*) {
         }
         auto state = std::make_unique<State>();
         state->device = device;
-        // Every shader's pipeline now, as Direct3D 12 makes its own at the start: a pass that cannot run means no tracer.
-        for (unsigned index = 0; index < kShaderCount; ++index) {
-            const char* why = nullptr;
-            state->pipelines[index] = make_pipeline(device, index, why);
-            if (state->pipelines[index].state == nil) {
-                std::fprintf(stderr, "[rt] metal: shader %u: %s\n", index, why != nullptr ? why : "refused");
-                return false;
-            }
-        }
         for (unsigned slot = 0; slot < kFramesInFlight; ++slot) {
             state->sizes[slot] = [device newBufferWithLength:kSizeSlots * sizeof(std::uint64_t) options:MTLResourceStorageModeShared];
             state->counters[slot] = [device newBufferWithLength:kCountersBytes options:MTLResourceStorageModeShared];
@@ -706,10 +787,23 @@ bool Backend::start(gpu::Device*, void*) {
             std::fprintf(stderr, "[rt] metal: no GPU times: the device samples no counters at stage boundaries\n");
         }
         state->calibrate();
+        if (state->samples != nil) {
+            std::fprintf(stderr, "[rt] metal: GPU times at the encoders' boundaries\n");
+        }
+        // On again while the passes of the start before were being made: the same ones go on.
+        if (g_left != nullptr && g_left->device == device && g_left->maker.result() >= 0) {
+            state->set.reset(std::exchange(g_left, nullptr));
+            state->set->leaving.store(false, std::memory_order_release);
+            state->set->maker.take_up();
+            std::fprintf(stderr, "[rt] passes: on again while they are being made: the same ones go on\n");
+        } else {
+            delete std::exchange(g_left, nullptr);
+            state->set = std::make_unique<PassSet>();
+            state->set->device = device;
+            state->set->begin();
+        }
         state_ = state.release();
-        note_backend_started();
-        std::fprintf(stderr, "[rt] metal: %u pipelines made%s\n", kShaderCount, state_->samples != nil ? ", GPU times at the encoders' boundaries" : "");
-        return true;
+        return true;  // counted when poll finds the pipelines made
     }
     return refuse("ray tracing here needs macOS 14 or iOS 17");
 }
@@ -758,7 +852,9 @@ void Backend::stop() noexcept {
             release_later(buffer);
         }
     }
-    note_backend_stopped();
+    if (s.running) {
+        note_backend_stopped();
+    }
     release_later(s.null_buffer);
     release_later(s.null_2d);
     release_later(s.null_2d_uint);
@@ -768,25 +864,68 @@ void Backend::stop() noexcept {
     release_later(s.null_array_uint);
     release_later(s.null_cube);
     release_later(s.null_cube_uint);
-    for (Pipeline& pipeline : s.pipelines) {
-        release_later(pipeline.state);
+    // Passes still being made are never waited for: the render thread goes on (a compile cannot be cut short).
+    s.set->leaving.store(true, std::memory_order_release);
+    s.set->maker.let_go();
+    if (s.set->maker.busy()) {
+        std::fprintf(stderr, "[rt] passes: off while they are being made: those begun go on behind, the rest are left out\n");
+        delete std::exchange(g_left, s.set.release());  // (none was there: each start takes or frees the one left)
     }
     delete state_;  // images: mtl::Texture lets its texture go the same way
     state_ = nullptr;
 }
 
 bool Backend::started() const noexcept { return state_ != nullptr; }
-bool Backend::failed() const noexcept { return false; }
-bool Backend::poll() noexcept { return started(); }  // (its start makes every pass at once)
-bool Backend::clear_ready() noexcept { return started(); }  // (the clear layer's passes with the rest)
+bool Backend::failed() const noexcept { return state_ != nullptr && state_->set->maker.result() < 0; }
+bool Backend::poll() noexcept {
+    if (state_ == nullptr || state_->running) {
+        return state_ != nullptr;
+    }
+    PassSet& set = *state_->set;
+    (void)set.maker.resume();  // those left out while ray tracing was off
+    if (set.maker.result() > 0) {
+        return clear_ready();  // every one made
+    }
+    if (!set.maker.core_made() || set.water_left.load(std::memory_order_acquire) != 0u) {
+        return false;  // still making, or refused (failed)
+    }
+    std::fprintf(stderr, "[rt] passes: the start's made in %.1f ms but the clear layer's: the tracer runs, water, glass and crystals "
+                 "the raster's until they are made\n",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - set.making_since).count());
+    state_->running = true;
+    note_backend_started();
+    return true;
+}
+bool Backend::clear_ready() noexcept {
+    if (state_ == nullptr || state_->all_made) {
+        return state_ != nullptr;
+    }
+    PassSet& set = *state_->set;
+    (void)set.maker.resume();
+    if (set.maker.result() <= 0) {
+        return false;  // still making, or refused (failed)
+    }
+    set.maker.wait();
+    std::fprintf(stderr, "[rt] passes: %u pipelines made after the start in %.1f ms, %u at their first use\n", set.making_count,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - set.making_since).count(), set.making_later);
+    state_->all_made = true;
+    if (!state_->running) {
+        note_backend_started();
+    }
+    state_->running = true;
+    return true;
+}
 // Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
 bool rt_prepares_ahead() noexcept { return false; }
 bool rt_prepare(gpu::Device*) { return false; }
-void rt_release_prepared() noexcept {}
+void rt_release_prepared() noexcept {}  // (g_left outlives a lost device: above)
 unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
-void Backend::wait() noexcept {}
-// Its start makes every pass at once and refuses to start without all of them: none is missing once started; without
-// a start every pass of the table is (the probe is shaders_load's; Metal builds no opacity micromaps: Metal has none.
+void Backend::wait() noexcept {
+    if (state_ != nullptr) {
+        state_->set->maker.wait();
+    }
+}
+// Without a start every pass of the table is missing (the probe is shaders_load's; Metal builds no opacity micromaps: Metal has none.
 // A cutout's rays read the cook's micromap states from the mesh's own memory instead, before its alpha map, and skip
 // the map wherever the cook decided the micro-triangle: rt_common.hlsli cutout_state, E2E P1-4).
 std::uint32_t Backend::make_every_pass() {
@@ -795,7 +934,12 @@ std::uint32_t Backend::make_every_pass() {
         if (index == static_cast<unsigned>(RtShader::Probe) || index == static_cast<unsigned>(RtShader::Omm)) {
             continue;
         }
-        missing += state_ == nullptr || state_->pipelines[index].state == nil ? 1u : 0u;
+        if (state_ == nullptr) {
+            ++missing;
+            continue;
+        }
+        state_->set->maker.wait();
+        missing += state_->set->pipelines[index].state == nil && !state_->set->make(index) ? 1u : 0u;
     }
     return missing;
 }
@@ -1345,11 +1489,14 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t gr
     }
     State& s = *state_;
     const auto index = static_cast<unsigned>(shader);
-    if (index >= kShaderCount || groups_x == 0u || groups_y == 0u || s.pipelines[index].state == nil) {
+    if (index >= kShaderCount || groups_x == 0u || groups_y == 0u || !s.running || (rt_shader_clear_layer(shader) && !s.all_made)) {
+        return false;  // (the maker's threads may be writing it)
+    }
+    if (s.set->pipelines[index].state == nil && (!rt_shader_made_on_first_use(shader) || !s.set->make(index))) {
         return false;
     }
 #if defined(GALAXY_RT_MSL)
-    const Pipeline& pipeline = s.pipelines[index];
+    const Pipeline& pipeline = s.set->pipelines[index];
     if ((pipeline.buffers & (1u << mtl_index::kBufferTextureArray)) != 0u && s.table == nil) {
         return false;  // a pass that reads the texture table, in a begin that carried none
     }
@@ -1730,7 +1877,7 @@ std::uint32_t Backend::make_filled_image(ImageFormat format, std::uint32_t width
 // Programs of their own layout: the water's (shaders.tsv's water_* rows, kRtWaterPrograms in the header). Each binding
 // of the layout is found in the program's binding table by its register (class, number, space), which names its kind
 // and index in Metal's tables (translate_rt_shaders_msl.py place_water); a binding the MSL does not declare there, or
-// declares as another kind or count, refuses the program. The pipeline is made now, as Vulkan's and Direct3D 12's are.
+// declares as another kind or count, refuses the program. The pipeline is the start's (PassSet), or made now if it has none.
 std::uint32_t Backend::make_program(std::string_view name, std::span<const ProgramBinding> layout) {
     if (state_ == nullptr) {
         return kNoProgram;
@@ -1775,7 +1922,9 @@ std::uint32_t Backend::make_program(std::string_view name, std::span<const Progr
         program.index.push_back(place->index);
     }
     const char* why = nullptr;
-    if (@available(macOS 14.0, iOS 17.0, *)) {
+    if (s.set->water_made[at].load(std::memory_order_acquire)) {
+        program.pipeline = s.set->water[at];  // the start's threads made it
+    } else if (@available(macOS 14.0, iOS 17.0, *)) {
         program.pipeline = make_compute(s.device, kRtWaterPrograms[at].data, kRtWaterPrograms[at].size, kRtWaterPrograms[at].threads,
                                         kRtWaterPrograms[at].name, why);
     }
