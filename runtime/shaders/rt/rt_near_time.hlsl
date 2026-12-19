@@ -45,6 +45,7 @@ RtShort short_open(float mean) {
 // picture's edge clamped as the taps are), each neighbour's object, normal and raw read and its normal unpacked once for
 // the group, not by each of the 25 pixels whose taps it is. The same values summed in the same order: the direct reads'
 // result bit for bit.
+static const float kYoungFrames = 4.0f;  // at 60 a second
 static const int kTile = 12;
 groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
 groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
@@ -165,6 +166,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float light_moved, open_moved;  // how sure each is another than it was
     const RtShort light_about = rt_short(lum_first, lum_square, taps, was, short_most, light_moved);
     const RtShort open_about = rt_short(first, square, taps, short_open(known ? light_sum.a / weight : 0.0f), short_most, open_moved);
+    // A young pixel's frame is for the most part its surface's mean about it (as the sun's and the highlights': no pass over space
+    // comes after), less of it as its frames come, none from kYoungFrames.
+    const float young = taps >= 3.0f ? 0.75f * saturate(1.0f - behind * saturate(weight * 2.0f) / (kYoungFrames * rt_history_scale())) : 0.0f;
+    raw = lerp(raw, first / max(taps, 1.0f), young);
+    raw_light = lerp(raw_light, light_first / max(taps, 1.0f), young);
     if (!known) {
         g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), light_about.mean, light_about.spread));
         g_light[id.xy] = rt_finite(float4(raw_light, taps > 0.0f ? open_about.mean : raw));

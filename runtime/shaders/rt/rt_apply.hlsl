@@ -88,6 +88,7 @@ static const uint kLensesMost = 4u;          // g_lens: rt_glue.cpp kRtLensesMos
 static const float kLensReach = 3.0f;        // of R: where the game's warp ends (rt_glue.cpp kRtLensWarpReach)
 static const float kLensRimSheen = 0.12f;    // the photon ring's lift of what is seen
 static const float kLensRimWidth = 0.12f;    // of R
+static const uint kLensDraws = 2u;
 bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float share) {
     seen = float3(0.0f, 0.0f, 0.0f);
     share = 0.0f;
@@ -116,9 +117,14 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         const float source_b = b - (r * r / b) * ease;  // at or past 0 for b at or past R
         const float3 source = lens.xyz - (off / b) * source_b;  // on the hole's plane, where the light seen comes from
         const float3 bent = normalize(source);
-        uint seed = rt_seed(pixel, g_more.y, 71u);
-        // From the hole's plane on (its core and dust are out of the tracer's scene): what stands behind it.
-        const float3 behind = rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed);
+        // From the hole's plane on (its core and dust are out of the tracer's scene): what stands behind it. No filter comes after,
+        // so its sun's point and lamps are two fixed draws, the same at every pixel and frame: drawn anew each time, the
+        // whole bent picture boiled. Two, so that a soft shadow has a step between.
+        float3 behind = float3(0.0f, 0.0f, 0.0f);
+        [loop] for (uint k = 0u; k < kLensDraws; ++k) {
+            uint seed = rt_seed(uint2(0u, 0u), k, 71u);
+            behind += rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
+        }
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
         share = ease;

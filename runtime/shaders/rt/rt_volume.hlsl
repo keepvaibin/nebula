@@ -15,7 +15,8 @@
 // a V (the light shafts' sun, 15.4). Beside it (VolumeLights, Rgba16f 3D) the parts the light in the air takes apart
 // (rt_scatter.hlsl): rgb the local lights' share alone, a s. Averaged over frames, both by one weight and one test: the
 // froxel's centre is found in the frame before's volumes (the camera's move undone), and the new values take 0.1 of the
-// sum; out of those volumes, or with no frame before, the new values alone.
+// sum; out of those volumes, or with no frame before, the new values alone. What
+// the lamps' part held of lamps no longer there is let go (air_lights `most`), and a spike meets the limit of every signal.
 // Binds: t4 the shading frame (rt_shade.hlsli), t9 the frame before's volume, t10 its lights' part, u0 this frame's
 // volume, u1 its lights' part. Pass constants:
 // g_pass.y the preset (0 Medium, 1 High, 2 Low), g_pass.z bit 0 a frame before to read, g_pass.w the shading frame's
@@ -23,6 +24,7 @@
 #include "rt_shade.hlsli"
 #include "rt_air.hlsli"
 #include "rt_sample.hlsli"
+#include "rt_history.hlsli"
 #if defined(RT_VOLUME_REFERENCE)
 #include "rt_reference_paths.hlsli"
 // The reference's paths at a froxel's point each walk, and what of the sum over walks stays each walk (about 60 walks).
@@ -65,11 +67,14 @@ float3 lamp_knee(float3 light) {
     return light / (1.0f + rt_lum(light) / kLampAirMost);
 }
 
-// The local lights in the air: 4 candidates of the grid's cell by RIS, one kept. Under water each candidate by its
+// The local lights in the air: 4 candidates of the grid's cell by RIS (a cell of up to 4 lists each of them once, none by
+// chance), one kept. `most`: what all of them would bring with nothing in their way (its luminance), where each was looked at; below 0
+// where they were drawn by chance. Under water each candidate by its
 // beam's cone (emitter_light: a beam lights only ahead of its disc) and the one kept by its shadow ray on every preset:
 // a lamp's light reaches the water behind what holds it only round it (the shell's searchlight shines ahead of the
 // shell, never back through Mario onto the water between him and the eye).
-float3 air_lights(float3 at, bool shadowed, inout uint seed) {
+float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
+    most = 0.0f;
     shadowed = shadowed || rt_eye_under();
     if (g_shade.grid.z == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
@@ -87,8 +92,10 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed) {
     float3 kept = float3(0.0f, 0.0f, 0.0f);
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint kept_slot = 0u;
-    for (uint k = 0u; k < 4u; ++k) {
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint(rt_random(seed) * float(run.y)), run.y - 1u)) * 4u);
+    const bool each = run.y <= 4u;
+    const uint looks = min(run.y, 4u);
+    for (uint k = 0u; k < looks; ++k) {
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + (each ? k : min(uint(rt_random(seed) * float(run.y)), run.y - 1u))) * 4u);
         const uint emitter = g_glow.x + (entry & 0xFFFFu) * 48u;
         // Facing the light: all of it. emitter_light takes a unit facing (its n.l); the way itself was the distance
         // times n.l, every lamp in the air as many times too bright as it was units away.
@@ -109,7 +116,7 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed) {
         if (!(target > 0.0f)) {
             continue;
         }
-        const float weight = target * float(run.y);
+        const float weight = target * (each ? float(looks) : float(run.y));
         sum += weight;
         if (rt_random(seed) * sum < weight) {
             kept = light;
@@ -118,10 +125,11 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed) {
             kept_slot = slot;
         }
     }
+    most = each ? sum / float(looks) : -1.0f;
     if (!(kept_target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float3 estimate = kept * (sum / (4.0f * kept_target));
+    float3 estimate = kept * (sum / (float(looks) * kept_target));
     if (shadowed) {
         float reach;
         const float3 toward = rt_toward_light(kept_place, at, rt_random2(seed), reach);
@@ -207,12 +215,14 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // The emitters alone (--diagnostics rt-added, g_more.z bit 7): no sun, no sky in the air either. Else the
     // stage's light's share in linear light, the model's under the relight.
     const float3 share = (g_more.z & 128u) != 0u ? float3(0.0f, 0.0f, 0.0f) : rt_air_share(s, v);
-    float3 lamps = g_pass.y != 2u ? air_lights(at, high, seed) : float3(0.0f, 0.0f, 0.0f);  // Low: the sun and the sky alone
+    float lamps_most = 0.0f;
+    float3 lamps = g_pass.y != 2u ? air_lights(at, high, seed, lamps_most) : float3(0.0f, 0.0f, 0.0f);  // Low: the sun and the sky alone
     if (rt_eye_under()) {
         lamps = lamp_knee(lamps);
     }
     float4 now = float4(share + lamps, (v.r + v.g + v.b) * (1.0f / 3.0f));
     float4 now_lamps = float4(lamps, s);
+    const float3 lamps_traced = lamps;
 #if defined(RT_VOLUME_REFERENCE)
     // The reference's air (rt_volume_ref.hlsl): the light that reaches the point every way, by the path tracer's paths
     // drawn uniformly over the sphere (ref_path: the sky as the lighting sky shows it where a path leaves, every surface
@@ -244,9 +254,27 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
             const float3 cell = float3((pixel - g_viewport.xy) / g_viewport.zw * float2(kAirCells.xy), air_depth_slice(away));
             if (all(cell >= 0.0f) && all(cell <= float3(kAirCells))) {
                 const float3 inner = clamp(cell, 0.5f, float3(kAirCells) - 0.5f) / float3(kAirCells);
-                const float4 kept = g_before_volume.SampleLevel(g_wrap, inner, 0.0f);
-                const float4 kept_lamps = g_before_lights.SampleLevel(g_wrap, inner, 0.0f);
+                float4 kept = g_before_volume.SampleLevel(g_wrap, inner, 0.0f);
+                float4 kept_lamps = g_before_lights.SampleLevel(g_wrap, inner, 0.0f);
                 if (all(kept == kept) && all(kept_lamps == kept_lamps)) {
+#if !defined(RT_VOLUME_REFERENCE)
+                    // A point of the froxel a hand from a lamp brings hundreds of times its air's light: held to what a ray
+                    // brings there (rt_history.hlsli rt_outlier, every signal's limit), in the open as under water.
+                    const float lum_kept = rt_lum(kept_lamps.rgb), lum_now = rt_lum(lamps_traced);
+                    const float limit = rt_outlier(lum_kept);
+                    if (lum_now > limit) {
+                        const float3 cut = lamps_traced * (1.0f - limit / lum_now);
+                        now.rgb -= cut;
+                        now_lamps.rgb -= cut;
+                    }
+                    // What the froxel held of lamps that are gone or have moved off goes at once: it holds no more than twice what
+                    // the lamps there now would bring with nothing in their way.
+                    if (lamps_most >= 0.0f && lum_kept > 2.0f * lamps_most + 0.02f) {
+                        const float3 gone = kept_lamps.rgb * (1.0f - (2.0f * lamps_most + 0.02f) / lum_kept);
+                        kept.rgb = max(kept.rgb - gone, 0.0f);
+                        kept_lamps.rgb -= gone;
+                    }
+#endif
                     // Where V moved (a caster passed, the sun turned) the history gives way: kKeep to a move of 0.25,
                     // 0.6 from 0.5 on. The lights' part by the same weight: the two stay one light.
                     const float keep = lerp(kKeep, 0.6f, saturate((abs(now.a - kept.a) - 0.25f) / 0.25f));

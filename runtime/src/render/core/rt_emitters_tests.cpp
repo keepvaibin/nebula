@@ -694,6 +694,32 @@ void test_lamps_keep_their_names() {
     }
     std::sort(names.begin(), names.end());
     expect(std::adjacent_find(names.begin(), names.end()) == names.end(), "lamps: 16384 near names, all apart");
+    // An effect's draws: every slot, generation and part of it a name of its own. As they were named, slot * 31 + part, many are one.
+    std::vector<std::uint64_t> draws, planted;
+    for (std::uint32_t slot = 0; slot < 64u; ++slot) {
+        for (std::uint32_t generation = 0; generation < 4u; ++generation) {
+            for (std::uint32_t part = 0; part < 48u; ++part) {
+                draws.push_back(galaxy::render::core::rt_lamp_id(slot, generation, 0xBEEFu, 0x10000000u + part));
+                planted.push_back(std::uint64_t{0xBEEFu} << 32u | (std::uint64_t{slot} * 31u + part));
+            }
+        }
+    }
+    const auto apart = [](std::vector<std::uint64_t> v) {
+        std::sort(v.begin(), v.end());
+        return std::adjacent_find(v.begin(), v.end()) == v.end();
+    };
+    expect(apart(draws) && !apart(planted), "lamps: an effect's draws are all apart; slot * 31 + part planted, they are not");
+    // Two lamps given one name keep each its own history.
+    RtEmitterList twins;
+    for (unsigned frame = 0; frame < 2u; ++frame) {
+        twins.begin();
+        for (const float x : {-400.0f, 400.0f}) {
+            twins.add_lamp(lamp_at(5u, x, 0.0f, -2000.0f, 50.0f, 20.0f, 0u), kIdentityEye);
+        }
+        twins.finish(100.0f);
+        twins.link(true);
+    }
+    expect(twins.remap().size() == 2u && twins.remap()[0] == 0u && twins.remap()[1] == 1u, "lamps: two of one name are told apart by their order");
 }
 
 int main() {

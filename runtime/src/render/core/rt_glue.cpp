@@ -2812,7 +2812,7 @@ void RenderCore::rt_light_volumes() {
                 lamp.direction[r] = way[r] / length;
                 lamp.colour[r] = std::clamp(colour[r], 0.0f, 1.0f);
             }
-            lamp.id = std::uint64_t{3} << 62u | std::uint64_t{item.mesh & 0x3FFFFFFFu} << 32u | item.slot;
+            lamp.id = core::rt_lamp_id(item.slot, item.generation, item.mesh, 0x20000000u);
             lamp.kind = core::kRtEmitterBeam;
             lamp.radius = radius;
             lamp.reach = 2.0f * length;
@@ -3244,7 +3244,8 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                 spread += face * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             }
             core::RtLamp lamp;
-            lamp.id = std::uint64_t{item.source_hash} << 32u | (std::uint64_t{item.slot} * 31u + item.part);
+            // (slot * 31 + part named two draws of one effect alike: slot 1 part 31 and slot 2 part 0)
+            lamp.id = core::rt_lamp_id(item.slot, item.generation, item.source_hash, 0x10000000u + item.part);
             double most = 0.0;
             for (unsigned c = 0; c < 3u; ++c) {
                 lamp.position[c] = static_cast<float>(centre[c]);
