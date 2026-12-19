@@ -25,6 +25,8 @@
 //   An empty bloom. A bloom's hold and the normal bloom after it with nothing drawn between them are dropped together
 //   (empty_bloom): the hold leaves the frame black over the scene it keeps aside, and the bloom of black puts the kept
 //   scene back as it was. The game draws the bloom's objects there, and in many scenes none (P-319).
+//   A bloom at no strength (the setting at 0 %). It is dropped with the objects drawn for it alone, as they are seen only in
+//   the bloom, and so is a simple bloom (GitHub 93: on a slow card they cost their time with nothing to show).
 //   Depth needs (plan_depth_needs). What the frame's depth and stencil are to each pass in the order drawn: used, their
 //   contents needed later, dead from there on. A renderer whose pass ends write its attachments out stores them only
 //   while needed (P-006).
@@ -168,14 +170,24 @@ inline bool draws_nothing(const NebulaFramePass& pass) noexcept {
            pass.over_frame_depth == 0u;
 }
 
-// The passes [hold, end) are a bloom's hold, passes that draw nothing, and the normal bloom that ends it: 0 when pass
-// `hold` does not begin one.
-inline std::uint32_t empty_bloom(const NebulaFrameList& list, std::uint32_t hold) noexcept {
-    if (hold >= list.pass_count || list.passes[hold].kind != NEBULA_PASS_BLOOM_HOLD) {
+// A draw pass over the scene as it stands: not a target's start, and no copy of the frame with it.
+inline bool draws_on_scene(const NebulaFramePass& pass) noexcept {
+    return pass.kind == NEBULA_PASS_DRAW && pass.layer == NEBULA_LAYER_SCENE && pass.load == 0u && pass.over_frame_texture == 0u &&
+           pass.over_frame_depth == 0u;
+}
+
+// The passes [bloom, end) make a bloom that adds nothing: a hold, passes that draw nothing and the normal bloom that ends it,
+// or with `bloom_off` (no strength) a hold, its objects and the normal bloom, or a simple bloom alone. 0 when pass `bloom`
+// does not begin one.
+inline std::uint32_t empty_bloom(const NebulaFrameList& list, std::uint32_t bloom, bool bloom_off) noexcept {
+    if (bloom < list.pass_count && bloom_off && list.passes[bloom].kind == NEBULA_PASS_BLOOM_SIMPLE) {
+        return bloom + 1u;
+    }
+    if (bloom >= list.pass_count || list.passes[bloom].kind != NEBULA_PASS_BLOOM_HOLD) {
         return 0u;
     }
-    std::uint32_t p = hold + 1u;
-    while (p < list.pass_count && draws_nothing(list.passes[p])) {
+    std::uint32_t p = bloom + 1u;
+    while (p < list.pass_count && (draws_nothing(list.passes[p]) || (bloom_off && draws_on_scene(list.passes[p])))) {
         ++p;
     }
     return p < list.pass_count && list.passes[p].kind == NEBULA_PASS_BLOOM_NORMAL ? p + 1u : 0u;
@@ -237,8 +249,8 @@ inline void list_runs(const NebulaFrameList& list, std::vector<PlannedRun>& out)
     }
 }
 
-// The runs drawn, in the order drawn, into `out`; the count of passes dropped.
-inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<PlannedRun>& out) {
+// The runs drawn, in the order drawn, into `out`; the count of passes dropped. `bloom_off`: the bloom's setting is 0 %.
+inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<PlannedRun>& out, bool bloom_off = false) {
     out.clear();
     std::uint32_t dropped = 0u;
     std::vector<PlannedRun> runs;
@@ -252,9 +264,9 @@ inline std::uint32_t plan_frame(const NebulaFrameList& list, std::vector<Planned
     // Dropping, from the list's end: a key's version is needed while a kept run after it reads it, or it is the last
     // and carried.
     std::vector<std::uint8_t> kept(n, 1u);
-    // Each empty bloom's runs (each of its passes is a run alone) before anything else: nothing reads what they write.
+    // Each bloom's runs that adds nothing (each of its passes is a run alone) before anything else: nothing reads what they write.
     for (std::size_t r = 0; r < n;) {
-        const std::uint32_t end = empty_bloom(list, runs[r].first);
+        const std::uint32_t end = empty_bloom(list, runs[r].first, bloom_off);
         if (end == 0u) {
             ++r;
             continue;

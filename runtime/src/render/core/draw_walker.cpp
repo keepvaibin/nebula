@@ -3051,7 +3051,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     if (!now.targets_planned) {
         now.targets_planned = true;
         const PlanLookup lookup{registries_};
-        now.plan_dropped = core::plan_frame(list, now.plan_runs);
+        now.plan_dropped = core::plan_frame(list, now.plan_runs, get_render_config().bloom == 0u);
         core::plan_depth_needs(list, now.plan_runs, now.scene_depth);
         now.color_fresh = core::written_whole_first(list, NEBULA_KEY_FRAME_COLOR);
         now.copies_unmade.clear();

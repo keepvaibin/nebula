@@ -138,9 +138,9 @@ struct Planned {
     }
 };
 
-Planned plan_of(List& l) {
+Planned plan_of(List& l, bool bloom_off = false) {
     Planned out;
-    out.dropped = plan_frame(keyed(l), out.runs);
+    out.dropped = plan_frame(keyed(l), out.runs, bloom_off);
     return out;
 }
 
@@ -811,6 +811,37 @@ void test_empty_bloom() {
         s.pass(NEBULA_PASS_BLOOM_SIMPLE);           // 1
         s.pass(NEBULA_PASS_SHOW);                   // 2
         check(plan_of(s).dropped == 0u, "a simple bloom after a hold: kept");
+    }
+    // The bloom at 0 %: gone with its objects, and a simple one too; what is drawn around it and after it stays.
+    {
+        List l;
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);     // 0
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 1
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);     // 2: a bloom object
+        l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE);  // 3: no items
+        l.draw({{3u, 0u}}, NEBULA_LAYER_SCENE);     // 4: another
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 5
+        l.draw({{4u, 0u}}, NEBULA_LAYER_SCENE);     // 6
+        l.pass(NEBULA_PASS_BLOOM_SIMPLE);           // 7
+        l.draw({{0u, 0u}});                         // 8
+        l.pass(NEBULA_PASS_SHOW);                   // 9
+        const Planned off = plan_of(l, true);
+        check(off.dropped == 6u && off.firsts() == Firsts({0u, 6u, 8u, 9u}), "the bloom at 0 %: both blooms dropped, with the objects of the first");
+        const Planned on = plan_of(l);
+        check(on.dropped == 0u && on.firsts().size() == 10u, "the bloom on: all of it drawn");
+    }
+    for (const bool start : {false, true}) {
+        List l;
+        l.pass(NEBULA_PASS_BLOOM_HOLD);             // 0
+        l.draw({{1u, 0u}}, NEBULA_LAYER_SCENE);     // 1
+        if (start) {
+            l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE).load = 1u;  // 2: a start that clears
+        } else {
+            l.pass(NEBULA_PASS_NATIVE);             // 2
+        }
+        l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 3
+        l.pass(NEBULA_PASS_SHOW);                   // 4
+        check(plan_of(l, true).dropped == 0u, "the bloom at 0 %, a native call or a clear between: the bloom stays");
     }
 }
 
