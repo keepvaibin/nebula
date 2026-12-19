@@ -16,8 +16,9 @@
 //! registry's (rule W4): nothing here reads a name to choose one.
 //!
 //! The depth field (§5.1). A planar body (a bowl, a box, a cylinder, a pool, a river) gets an orthographic map of the
-//! bed beneath its surface, from the collision models (KCL) of everything the stage places: the depth from the surface
-//! down to the highest collision below it, at 25 units a texel, and a coarse level at 8 texels to one (the deepest of
+//! bed beneath its surface, from the collision models (KCL) of what the stage places and leaves where it is: a piece that
+//! moves (a rail, a turning map part) is no bed, nor is one that some scenario with this water leaves out (Scenes). The depth
+//! from the surface down to the highest collision below it, at 25 units a texel, and a coarse level at 8 texels to one (the deepest of
 //! its block). A stage's fields are held under 8 MiB on desktop and 2 MiB on mobile: past that the largest field's
 //! texel doubles until the stage fits. Depths are u16 in quarter units: 0 is no water there (outside the body, or the
 //! bed at or above the surface), 0xFFFF no bed within reach.
@@ -711,6 +712,11 @@ pub struct ObjectData {
 pub trait FluidSource {
     /// StageData/<name>.arc's tables, or None where the disc has no such archive.
     fn stage(&mut self, name: &str) -> Result<Option<Rc<StageTables>>>;
+    /// A stage's scenarios (StageData/<name>Scenario.arc, or <name>/<name>Scenario.arc: ScenarioData.bcsv), a row each; None
+    /// where the disc has none: then every layer counts as there at once.
+    fn scenarios(&mut self, _stage: &str) -> Result<Option<Rc<TableIr>>> {
+        Ok(None)
+    }
     /// ObjectData/<name>.arc, or None where the disc has no such archive.
     fn object(&mut self, name: &str, registry: &Registry) -> Result<Option<Rc<ObjectData>>>;
 }
@@ -899,6 +905,16 @@ impl FluidSource for DiscSource<'_> {
         Ok(out)
     }
 
+    fn scenarios(&mut self, stage: &str) -> Result<Option<Rc<TableIr>>> {
+        for path in [format!("StageData/{stage}/{stage}Scenario.arc"), format!("StageData/{stage}Scenario.arc")] {
+            let Some(members) = self.members(&path)? else { continue };
+            let table = members.iter().find(|m| m.path.trim_start_matches('/').eq_ignore_ascii_case("scenariodata.bcsv"));
+            let Some(table) = table else { bail!("{path} has no ScenarioData.bcsv") };
+            return Ok(TableIr::from_bcsv(&table.bytes).with_context(|| path.clone())?.map(Rc::new));
+        }
+        Ok(None)
+    }
+
     fn object(&mut self, name: &str, registry: &Registry) -> Result<Option<Rc<ObjectData>>> {
         let key = name.to_ascii_lowercase();
         if let Some(o) = self.objects.get(&key) {
@@ -970,6 +986,43 @@ pub fn placed_zones(stage: &str, tables: &StageTables) -> Vec<ZonePlacement> {
     out
 }
 
+/// Which layers are there together: a stage's scenarios, each the layers it sets of every zone (the game's rule,
+/// ScenarioDataParser.cpp getCurrentScenarioLayers: the column of the zone's name, its bit n the layer after Common by n + 1;
+/// Common is always there). With no scenario table, one scenario with every layer.
+pub struct Scenes {
+    /// By scenario, by zone: the zone's layers as bits of `fluid_pack::layer_index`; 0 where the zone itself is not placed.
+    masks: Vec<Vec<u32>>,
+}
+
+impl Scenes {
+    pub fn new(zones: &[ZonePlacement], table: Option<&TableIr>) -> Scenes {
+        let Some(t) = table.filter(|t| !t.rows.is_empty()) else { return Scenes { masks: vec![vec![u32::MAX; zones.len()]] } };
+        let of = |row: usize, name: &str| 1 | (cell_i32(t, row, name).unwrap_or(0) as u32) << 1;
+        let has = |mask: u32, layer: &str| fluid_pack::layer_index(layer).is_some_and(|l| mask >> l & 1 != 0);
+        let masks = (0..t.rows.len().min(64))
+            .map(|row| {
+                let stage = of(row, &zones[0].name);
+                zones.iter().map(|z| if z.is_stage { stage } else if has(stage, &z.layer) { of(row, &z.name) } else { 0 }).collect()
+            })
+            .collect();
+        Scenes { masks }
+    }
+    /// The scenarios that place this layer of this zone, a bit each.
+    pub fn live(&self, zone: usize, layer: &str) -> u64 {
+        let Some(l) = fluid_pack::layer_index(layer) else { return 0 };
+        self.masks.iter().enumerate().fold(0, |m, (i, zones)| m | u64::from(zones[zone] >> l & 1) << i)
+    }
+    fn all(&self) -> u64 {
+        u64::MAX >> (64 - self.masks.len())
+    }
+}
+
+/// A placed object's collision as a bed may take it.
+struct BedPiece {
+    live: u64,
+    triangles: Vec<[V3; 3]>,
+}
+
 /// One placed row of a zone's tables.
 #[derive(Clone, Debug)]
 pub struct Placement {
@@ -983,6 +1036,8 @@ pub struct Placement {
     pub scale: V3,
     pub args: [i32; 8],
     pub path_id: i32,
+    /// It leaves its place: it has a rail, or is a map part that turns (MapPartsInfo's RotateSpeed).
+    pub moves: bool,
 }
 
 /// The dome objects whose model is chosen by Obj_arg0 (AstroMapObjFunction::getModelName): dome 1..6 by its table,
@@ -1051,13 +1106,19 @@ fn code_made(placements: &[Placement], zones: &[ZonePlacement], tables: &[Rc<Sta
                     (m, [1.0; 3])
                 }
             };
-            out.push(Placement { name: model.to_string(), table: "code", mtx, scale, args: [-1; 8], path_id: -1, ..p.clone() });
+            out.push(Placement { name: model.to_string(), table: "code", mtx, scale, args: [-1; 8], path_id: -1, moves: false, ..p.clone() });
         }
     }
     Ok(out)
 }
 
 const OBJECT_TABLES: [(&str, &str); 3] = [("placement", "objinfo"), ("mapparts", "mappartsinfo"), ("childobj", "childobjinfo")];
+
+/// A map part that turns by itself: a speed set and not the tables' "none" (-1).
+fn turns(t: &TableIr, row: usize) -> bool {
+    let speed = cell_f32(t, row, "RotateSpeed").or_else(|| cell_i32(t, row, "RotateSpeed").map(|v| v as f32));
+    speed.is_some_and(|v| v != 0.0 && v != -1.0)
+}
 
 fn placements_of(zone: usize, z: &ZonePlacement, tables: &StageTables) -> Vec<Placement> {
     let mut out = Vec::new();
@@ -1081,6 +1142,7 @@ fn placements_of(zone: usize, z: &ZonePlacement, tables: &StageTables) -> Vec<Pl
                     scale: vec3_of(t, row, "scale_", 1.0),
                     args,
                     path_id: cell_i32(t, row, "CommonPath_ID").unwrap_or(-1),
+                    moves: cell_i32(t, row, "CommonPath_ID").unwrap_or(-1) >= 0 || turns(t, row),
                 });
             }
         }
@@ -1519,7 +1581,8 @@ pub fn cook_stage(source: &mut dyn FluidSource, registry: &Registry, stage: &str
         depth_mobile: Vec::new(),
     };
     let ice_zones: BTreeSet<usize> = placements.iter().filter(|p| p.name == ICE_ITEM).map(|p| p.zone).collect();
-    let mut collision: Vec<[V3; 3]> = Vec::new();
+    let scenes = Scenes::new(&zones, source.scenarios(stage)?.as_deref());
+    let mut collision: Vec<BedPiece> = Vec::new();
     for p in &placements {
         let z = &zones[p.zone];
         if let Some(b) = code_body(p, &zone_tables[p.zone], z, sea)? {
@@ -1560,7 +1623,9 @@ pub fn cook_stage(source: &mut dyn FluidSource, registry: &Registry, stage: &str
         }
         let world = p.mtx.scaled(p.scale);
         if let Some((_, own)) = archives.iter().find(|(s, _)| s.is_empty()) {
-            collision.extend(own.collision.iter().map(|t| t.map(|v| world.point(v))));
+            if !p.moves && !own.collision.is_empty() {
+                collision.push(BedPiece { live: scenes.live(p.zone, &p.layer), triangles: own.collision.iter().map(|t| t.map(|v| world.point(v))).collect() });
+            }
         }
         // This placement's model bodies: (label) -> (kind, class, medium, waves, surface triangles, lod triangles, uvs, model, scroll)
         struct Group {
@@ -1715,7 +1780,7 @@ pub fn cook_stage(source: &mut dyn FluidSource, registry: &Registry, stage: &str
         b.physics = links;
         b.icestep = b.class == FluidClass::Water && b.kind != BodyKind::Fall && ice_zones.contains(&b.zone);
     }
-    let (desktop, mobile) = depth_fields(&out.bodies, &collision)?;
+    let (desktop, mobile) = depth_fields(&out.bodies, &scenes, &collision)?;
     out.depth_desktop = desktop;
     out.depth_mobile = mobile;
     Ok(out)
@@ -1842,7 +1907,7 @@ fn raster(tri: [[f32; 3]; 3], w: u32, h: u32, mut put: impl FnMut(usize, f32)) {
     }
 }
 
-fn bake(b: &Body, f: &Frame, texel: f32, index: usize, collision: &[[V3; 3]]) -> DepthField {
+fn bake(b: &Body, f: &Frame, texel: f32, index: usize, scenes: &Scenes, collision: &[BedPiece]) -> DepthField {
     let (w, h) = (grid(f.size[0], texel), grid(f.size[1], texel));
     let to_grid = |p: V3| -> [f32; 3] {
         let d = sub(p, f.origin);
@@ -1877,7 +1942,9 @@ fn bake(b: &Body, f: &Frame, texel: f32, index: usize, collision: &[[V3; 3]]) ->
         }
     }
     let mut bed = vec![f32::NAN; n];
-    for t in collision {
+    // The scenarios with this water in them (all, for water no scenario places): what is missing from one of them is no bed.
+    let here = Some(scenes.live(b.zone, &b.layer)).filter(|&l| l != 0).unwrap_or(scenes.all());
+    for t in collision.iter().filter(|c| here & !c.live == 0).flat_map(|c| &c.triangles) {
         let g = t.map(to_grid);
         let (lo, hi) = (g[0][2].min(g[1][2]).min(g[2][2]), g[0][2].max(g[1][2]).max(g[2][2]));
         if hi < -f.reach - 1.0 || lo > f.size[0].max(f.size[1]) + f.reach {
@@ -1912,12 +1979,12 @@ fn bake(b: &Body, f: &Frame, texel: f32, index: usize, collision: &[[V3; 3]]) ->
     DepthField { body: index, texel, origin: f.origin, axis_u: f.u, axis_v: f.v, up: f.up, width: w, height: h, fine, coarse_width: cw, coarse_height: ch, coarse }
 }
 
-fn depth_fields(bodies: &[Body], collision: &[[V3; 3]]) -> Result<(Vec<DepthField>, Vec<DepthField>)> {
+fn depth_fields(bodies: &[Body], scenes: &Scenes, collision: &[BedPiece]) -> Result<(Vec<DepthField>, Vec<DepthField>)> {
     let frames: Vec<(usize, Frame)> = bodies.iter().enumerate().filter_map(|(i, b)| frame_of(b).map(|f| (i, f))).collect();
     let only: Vec<Frame> = frames.iter().map(|(_, f)| *f).collect();
     let desktop = texels_under(&only, DESKTOP_DEPTH_BYTES)?;
     let mobile = texels_under(&only, MOBILE_DEPTH_BYTES)?;
-    let make = |texels: &[f32]| -> Vec<DepthField> { frames.iter().zip(texels).map(|((i, f), &t)| bake(&bodies[*i], f, t, *i, collision)).collect() };
+    let make = |texels: &[f32]| -> Vec<DepthField> { frames.iter().zip(texels).map(|((i, f), &t)| bake(&bodies[*i], f, t, *i, scenes, collision)).collect() };
     Ok((make(&desktop), make(&mobile)))
 }
 

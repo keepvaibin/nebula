@@ -17,11 +17,15 @@ use std::rc::Rc;
 struct Fake {
     stages: HashMap<String, Rc<StageTables>>,
     objects: HashMap<String, Rc<ObjectData>>,
+    scenes: Option<Rc<TableIr>>,
 }
 
 impl FluidSource for Fake {
     fn stage(&mut self, name: &str) -> anyhow::Result<Option<Rc<StageTables>>> {
         Ok(self.stages.get(&name.to_ascii_lowercase()).cloned())
+    }
+    fn scenarios(&mut self, _: &str) -> anyhow::Result<Option<Rc<TableIr>>> {
+        Ok(self.scenes.clone())
     }
     fn object(&mut self, name: &str, _: &Registry) -> anyhow::Result<Option<Rc<ObjectData>>> {
         Ok(self.objects.get(&name.to_ascii_lowercase()).cloned())
@@ -533,6 +537,65 @@ fn a_box_field_measures_its_bed_and_marks_dry_land() {
     assert_eq!(file.len(), data_at + (2 * d.fine.len()).div_ceil(16) * 16 + (2 * d.coarse.len()).div_ceil(16) * 16);
     assert_eq!(fluid_pack::read(&file).unwrap(), pack);
     assert_eq!(fluid_pack::write(&fluid_pack::from_stage(&s, fluid_pack::Tier::Desktop).unwrap()).unwrap(), file, "deterministic");
+}
+
+/// A scenario table: ScenarioNo, then a column for each zone with its layer bits (bit 0 LayerA: the game doubles them).
+fn scenario_table(zones: &[&str], rows: &[&[i64]]) -> Rc<TableIr> {
+    let mut columns = json!({ "ScenarioNo": "int" });
+    for z in zones {
+        columns[*z] = json!("int");
+    }
+    let rows: Vec<Value> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, masks)| {
+            let mut o = json!({ "ScenarioNo": i + 1 });
+            for (z, m) in zones.iter().zip(*masks) {
+                o[*z] = json!(m);
+            }
+            o
+        })
+        .collect();
+    Rc::new(TableIr::from_json(json!({ "columns": columns, "rows": rows }).to_string().as_bytes()).unwrap())
+}
+
+/// A bed is what is under the water in every scenario that has it, and stays there (RB-28). Two boxes of water, one in
+/// every scenario and one in scenario 2 alone, over a floor 1600 down; nearer things that are not always there.
+#[test]
+fn a_bed_is_there_in_every_scenario_of_its_water() {
+    let r = Registry::shipped().unwrap();
+    const STAGE: &str = "FishTunnelGalaxy";
+    let cook = |scenes: Option<Rc<TableIr>>, rail: i64| {
+        let mut f = Fake { scenes, ..Fake::default() };
+        let at = |name: &str, x: f64, y: f64| row(name, 1, [x, y, 0.0], [1.0; 3]);
+        let mut lift = at("Slab", 0.0, 1800.0);
+        lift["CommonPath_ID"] = json!(rail);
+        f.stage_tables(
+            STAGE,
+            &[
+                ("jmp/placement/common/areaobjinfo", vec![row("WaterCube", 0, [0.0; 3], [1.0, 2.0, 1.0])]),
+                ("jmp/placement/layerb/areaobjinfo", vec![row("WaterCube", 0, [5000.0, 0.0, 0.0], [1.0, 2.0, 1.0])]),
+                ("jmp/placement/common/objinfo", vec![at("Slab", 0.0, 400.0), at("Slab", 5000.0, 400.0), lift]),
+                ("jmp/placement/layera/objinfo", vec![at("Slab", 5000.0, 1500.0)]),
+                ("jmp/placement/layerb/objinfo", vec![at("Slab", 0.0, 1200.0), at("Slab", 5000.0, 900.0)]),
+            ],
+        );
+        f.add_object("Slab", &[], floor(0.0, 3000.0));
+        let s = cook_stage(&mut f, &r, STAGE).unwrap();
+        // By where each body stands: its field's middle texel, in units.
+        let mut middle: Vec<(f32, f32)> = s.depth_desktop.iter().map(|d| (d.origin[0], f32::from(d.fine[(d.height / 2 * d.width + d.width / 2) as usize]) / 4.0)).collect();
+        middle.sort_by(|a, b| a.0.total_cmp(&b.0));
+        middle.into_iter().map(|m| m.1).collect::<Vec<f32>>()
+    };
+    // Scenario 1 sets LayerA, scenario 2 LayerB.
+    let scenes = || Some(scenario_table(&[STAGE], &[&[1], &[2]]));
+    // The water of every scenario: the floor alone (LayerB's slab is in scenario 2 only). LayerB's water: its own layer's slab.
+    assert_eq!(cook(scenes(), 3), [1600.0, 1100.0]);
+    // Planted: no scenarios known (the old cook), and a slab with no rail, which stays.
+    assert_eq!(cook(None, 3), [800.0, 500.0]);
+    assert_eq!(cook(scenes(), -1), [200.0, 1100.0]);
+    // A layer no scenario of this water has, set for another zone's name, is none of this one's.
+    assert_eq!(cook(Some(scenario_table(&["OtherZone", STAGE], &[&[2, 1], &[1, 2]])), 3), [1600.0, 1100.0]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
