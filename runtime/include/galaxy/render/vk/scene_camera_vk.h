@@ -23,6 +23,11 @@ public:
     bool initialize();
     void shutdown() noexcept;
     [[nodiscard]] bool ready() const noexcept { return ready_; }
+    // Asked before the scene goes into the wide colour: every pipeline that brings it back out is there at this sample count.
+    // Without one the scene would stay in the wide target and the picture be black behind the game's own 2D; so the camera stays
+    // off, as where it has no meter. One the device refused is not asked for again.
+    // `scene`: the scene target's pass at this count; `output`: the same at one sample, where a multisampled scene is resolved.
+    [[nodiscard]] bool can_show(VkRenderPass scene, VkRenderPass output, VkRenderPass wide, unsigned samples_log2);
     // Every pipeline of the pass in the renderer's scene target passes, `passes` and `wide_passes` by samples (log2; null
     // where none), while the renderer starts (P-052): a frame never makes one.
     void prepare_pipelines(const std::array<VkRenderPass, 4>& passes, const std::array<VkRenderPass, 4>& wide_passes);

@@ -186,7 +186,8 @@ bool RendererMtl::ensure_wide_set(SceneSet& set) {
 }
 
 bool RendererMtl::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
-    if (!wanted || live_->wide || !scene_camera_.ready() || !live_->color || output_scene_active_ || target_pass_active_) {
+    if (!wanted || live_->wide || !live_->color || output_scene_active_ || target_pass_active_ ||
+        !scene_camera_.can_show(draw_layout_.scene_color, draw_layout_.wide_color, live_->samples)) {
         return false;
     }
     end_scene_pass();

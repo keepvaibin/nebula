@@ -2564,8 +2564,13 @@ bool RendererVk::ensure_wide_set(SceneSet& set, VkFormat format) {
 
 bool RendererVk::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
     end_layer_2d();  // a scene begins: the 2D layer before it goes back into the float scene
-    if (!wanted || wide_live_ || float_scene_ || !scene_camera_.ready() || !live_->color || output_scene_active_ ||
-        target_pass_active_) {
+    if (!wanted || wide_live_ || float_scene_ || !live_->color || output_scene_active_ || target_pass_active_) {
+        return false;
+    }
+    const unsigned samples = scene_samples_log2();
+    const unsigned hdr = scene_variant() & kSceneVariantHdr;
+    if (!scene_camera_.can_show(draw_layout_.pass_for(samples | hdr, false), draw_layout_.pass_for(hdr, false),
+                                draw_layout_.pass_for(samples | kSceneVariantHdr, false), samples)) {
         return false;
     }
     end_scene_pass();

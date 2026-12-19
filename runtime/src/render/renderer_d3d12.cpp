@@ -6122,8 +6122,8 @@ bool RendererD3D12::ensure_wide_set(SceneTargetSet& set, ComPtr<ID3D12Descriptor
 
 bool RendererD3D12::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
     end_layer_2d();  // a scene begins: the 2D layer before it goes back into the float scene
-    if (!wanted || wide_live_ || float_scene_ || !camera_pass_.ready() || !live_->color || output_scene_active_ ||
-        target_pass_active_) {
+    if (!wanted || wide_live_ || float_scene_ || !live_->color || output_scene_active_ || target_pass_active_ ||
+        !camera_pass_.can_show(live_->msaa.samples)) {
         return false;
     }
     SceneTargetSet& set = hdr_scene_scene_;
