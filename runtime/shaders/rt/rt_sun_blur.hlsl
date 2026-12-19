@@ -9,8 +9,10 @@
 // w = 2 * g_sun.w * d wide: sharp where the caster touches the ground, wide under a high branch (the method of
 // NVIDIA's SIGMA, from its public descriptions). Eight taps on a Poisson disc laid in the surface's own plane (so it
 // does not run off an edge at a grazing look), turned a pixel by the blue noise; a tap counts if it is the same
-// object, within the penumbra's width of the pixel's plane and facing its way. A pixel with under four frames behind
-// it takes a disc twice as wide. Outside the penumbra tiles V is copied through.
+// object, within the penumbra's width of the pixel's plane and facing its way. A pixel with few frames behind it takes a
+// wider disc, up to twice, by the noise they leave (one over the root of their number, against eight frames). No disc is
+// under a pixel wide, or every tap falls back on the pixel itself: the second run's, half the first's, did at every
+// contact, and left its noise whole (a walking Koopa's feet). Outside the penumbra tiles V is copied through.
 #include "rt_bindings.hlsli"
 #include "rt_sample.hlsli"
 
@@ -72,14 +74,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     // a sheet lit from behind by |n.s|).
     const float penumbra = 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(abs(dot(n, g_sun.xyz)), 0.2f);
     float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
-    // a: the frames averaged over rt_sun_time.hlsl's most (16 at 60 a second, times rt_history_scale): four frames are
-    // four samples at any rate (C2: 4/16 was four only at 60, sixteen at 240).
-    if (centre.a < 4.0f / (16.0f * rt_history_scale())) {
-        radius *= 2.0f;
-    }
+    // a: the frames averaged over rt_sun_time.hlsl's most (16 at 60 a second, times rt_history_scale): the samples they are
+    // at any rate.
+    radius *= clamp(sqrt(8.0f / max(centre.a * 16.0f * rt_history_scale(), 1.0f)), 1.0f, 2.0f);
     const bool second = g_pass.y != 0u;
     if (second) {
-        radius *= 0.5f;
+        radius = max(radius * 0.5f, 1.0f);
     }
     // The disc in the surface's plane, turned by the noise (a quarter more on the second run).
     const float3 side = normalize(abs(n.y) < 0.9f ? cross(n, float3(0.0f, 1.0f, 0.0f)) : cross(n, float3(1.0f, 0.0f, 0.0f)));
@@ -95,8 +95,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float2 d = float2(kDisc[k].x * cs.x - kDisc[k].y * cs.y, kDisc[k].x * cs.y + kDisc[k].y * cs.x);
         const float3 q = place + (side * d.x + up * d.y) * (radius * pixel_wide);
         const int2 at = int2(floor(pixel_of(q)));
-        if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
-            continue;
+        if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height) || all(at == pixel)) {
+            continue;  // (the pixel itself counts once)
         }
         const float4 near = g_guide.Load(int3(at, 0));
         if (near.a == 0.0f || near.g != guide.g || near.b != guide.b) {

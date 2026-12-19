@@ -788,6 +788,20 @@ bool the_composite_draws_no_light_by_chance() {
                   "rt_apply.hlsl: a thin sheet's far side is read smoothly, and nothing but a lens is drawn by chance");
 }
 
+// A shadow goes with its caster (rt_sun_time.hlsl): a pixel's own ray never widens what its history is held in (one toss let a
+// walking Koopa's old shadow through in specks), a history that the 25 rays about it leave behind is let go, and the blur
+// after reaches a neighbour at every contact: under a pixel wide, its second run read the pixel itself eight times.
+bool a_shadow_goes_with_its_caster() {
+    const std::string time = shader("rt_sun_time.hlsl"), blur = shader("rt_sun_blur.hlsl"), tiles = shader("rt_sun_tiles.hlsl");
+    const std::string filter = body(time, "void main(uint3 id");
+    bool ok = expect(!filter.empty() && !holds(filter, "min(raw") && !holds(filter, "max(raw"), "rt_sun_time.hlsl: one ray never widens the hold");
+    ok &= expect(holds(filter, "rt_toss_error(") && holds(filter, "rt_toss_moved(was_sum / both, now_sum / both,") && holds(filter, "rt_moved_frames(most_frames(), moved,"),
+                 "rt_sun_time.hlsl: a history left behind is held nearer and made young");
+    ok &= expect(holds(blur, "radius = max(radius * 0.5f, 1.0f);") && holds(blur, "all(at == pixel)"), "rt_sun_blur.hlsl: no run reads only the pixel itself");
+    ok &= expect(holds(tiles, "g_jumps >= kGrainy ? 1.0f"), "rt_sun_tiles.hlsl: a tint that jumps from pixel to pixel is filtered");
+    return ok;
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -816,6 +830,7 @@ int main(int argc, char** argv) {
     ok &= a_reliefs_shadow_is_on_its_highlight();
     ok &= a_pools_froth_is_beside_its_mirror();
     ok &= the_composite_draws_no_light_by_chance();
+    ok &= a_shadow_goes_with_its_caster();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "rt_shader_words.h"
@@ -343,6 +344,89 @@ static void over_time() {
                 static_cast<double>(frames(0.05f, 16.0f)), keeps ? "ok" : "FAIL");
 }
 
+// A shadow's history (rt_sun_time.hlsl): a wall of pixels, one ray each, lit or not, the history held by the 25 rays about it.
+// Where the light stays, its mean is the truth's and its noise under a frame's; where a shadow comes over or leaves, the old
+// light is gone in a few frames. The fault: each pixel's own ray widens the hold, and the age knows nothing of the change.
+struct Shade {
+    double mean = 0.0, noise = 0.0, left = 0.0;  // still: over the truth, the rms about it; moved: of the step, eight frames on
+};
+static Shade shade(float chance, float after) {
+    constexpr int kWide = 96, kFrames = 160, kChange = 100;
+    constexpr float kMost = 16.0f;
+    std::vector<float> raw(kWide * kWide), was(kWide * kWide, chance), now(kWide * kWide), age(kWide * kWide, 1.0f);
+    Shade out;
+    uint seed = 191u;
+    int still = 0;
+    for (int f = 0; f < kFrames; ++f) {
+        const float truth = f < kChange ? chance : after;
+        for (float& v : raw) {
+            v = rt_random(seed) < truth ? 1.0f : 0.0f;
+        }
+        double sum = 0.0, square_off = 0.0;
+        for (int y = 0; y < kWide; ++y) {
+            for (int x = 0; x < kWide; ++x) {
+                const size_t i = static_cast<size_t>(y * kWide + x);
+                float first = 0.0f, square = 0.0f, before = 0.0f;
+                for (int dy = -2; dy <= 2; ++dy) {
+                    for (int dx = -2; dx <= 2; ++dx) {
+                        const size_t j = static_cast<size_t>((y + dy + kWide) % kWide * kWide + (x + dx + kWide) % kWide);
+                        first += raw[j] / 25.0f;
+                        square += raw[j] * raw[j] / 25.0f;
+                        before += was[j] / 25.0f;
+                    }
+                }
+                const float spread = std::sqrt(std::max(square - first * first, 0.0f));
+                float held, moved = 0.0f;
+                if (g_blind) {
+                    held = std::clamp(was[i], std::min(raw[i], first - 1.25f * spread - 0.02f), std::max(raw[i], first + 1.25f * spread + 0.02f));
+                } else {
+                    const float room = 1.25f * std::max(spread, rt_toss_error(first, 25.0f) * 5.0f) + 0.02f;
+                    moved = rt_toss_moved(before, first, 25.0f);
+                    held = std::clamp(was[i], first - room, first + room);
+                    held += (first - held) * 0.5f * moved;
+                }
+                age[i] = std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f));
+                now[i] = held + (raw[i] - held) / age[i];
+                sum += now[i];
+                square_off += (static_cast<double>(now[i]) - truth) * (static_cast<double>(now[i]) - truth);
+            }
+        }
+        was.swap(now);
+        if (f >= 40 && f < kChange) {
+            out.mean += sum / (kWide * kWide);
+            out.noise += std::sqrt(square_off / (kWide * kWide));
+            ++still;
+        }
+        if (f == kChange + 7 && after != chance) {
+            out.left = std::abs(sum / (kWide * kWide) - static_cast<double>(after)) / std::abs(static_cast<double>(after - chance));
+        }
+    }
+    out.mean /= still;
+    out.noise /= still;
+    return out;
+}
+static void shadows() {
+    double off = 0.0, noise = 0.0, left = 0.0;
+    for (const float chance : {0.0f, 0.02f, 0.1f, 0.3f, 0.5f, 0.8f, 0.97f, 1.0f}) {
+        const Shade s = shade(chance, chance);
+        const double toss = std::sqrt(static_cast<double>(chance * (1.0f - chance)));
+        off = std::max(off, std::abs(s.mean - static_cast<double>(chance)));
+        noise = std::max(noise, toss > 0.0 ? s.noise / toss : s.noise);
+    }
+    for (const auto& [before, after] : {std::pair{0.0f, 1.0f}, std::pair{1.0f, 0.0f}, std::pair{0.5f, 1.0f}, std::pair{0.5f, 0.0f}, std::pair{1.0f, 0.3f}}) {
+        left = std::max(left, shade(before, after).left);
+    }
+    const bool good = g_blind ? left > 0.25 : off <= 0.01 && noise <= 0.3 && left <= 0.1;
+    g_ok = g_ok && good;
+    std::printf("a shadow's history: off by %.3f, %.2f of a frame's noise, %.0f %% of an old shadow eight frames on: %s\n", off, noise, left * 100.0,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+    // One ray's miss is never a change: five lit of 25 about a pixel where one in ten is.
+    const bool calm = rt_toss_moved(0.1f, 0.2f, 25.0f) == 0.0f && rt_toss_moved(0.0f, 0.04f, 25.0f) == 0.0f && rt_toss_moved(1.0f, 0.0f, 25.0f) == 1.0f &&
+                      rt_moved_frames(16.0f, 1.0f, 1.0f) == 4.0f && rt_moved_frames(64.0f, 1.0f, 4.0f) == 16.0f && rt_moved_frames(2.0f, 1.0f, 1.0f) == 2.0f;
+    g_ok = g_ok && calm;
+    std::printf("a seldom ray is no change, a shadow gone is one: %s\n", calm ? "ok" : "FAIL");
+}
+
 // A thin shadow three pixels wide while the eye turns (rt_sun_time.hlsl): each frame the average is read between its pixels
 // and held inside this frame's five. By rt_cubic it keeps its depth; the straight mix of two pixels, the fault, loses a third.
 static void thin_shadow() {
@@ -460,6 +544,7 @@ int main() {
             std::printf("planted: the neighbours see what the pixel sees\n");
         }
         over_time();
+        shadows();
         thin_shadow();
         rim();
         lamps(1, 20000);

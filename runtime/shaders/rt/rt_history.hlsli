@@ -63,6 +63,28 @@ float3 rt_hold(float3 history, float3 own, float3 hue, RtShort s) {
     return history;
 }
 
+// ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.
+// The share `mean` of `tosses` that came up lit, off by this much as a rule: never 0, for tosses that all fell one way may
+// still hide a seldom one (the mean drawn toward a half by two more tosses, Agresti and Coull).
+float rt_toss_error(float mean, float tosses) {
+    const float n = max(tosses, 1.0f);
+    const float p = (mean * n + 1.0f) / (n + 2.0f);
+    return sqrt(p * (1.0f - p) / n);
+}
+// How far the history about a pixel (`was`, the mean of its surface's taps) has fallen behind the rays there now (`now`, the
+// same taps' mean of `tosses` rays): 0 while they agree within kRtTossSure of the rays' own errors, 1 from kRtTossGone. One
+// ray's miss never says so, 25 taps together do: a shadow that has moved on.
+static const float kRtTossSure = 2.0f, kRtTossGone = 5.0f;
+float rt_toss_moved(float was, float now, float tosses) {
+    return saturate((abs(was - now) / rt_toss_error(now, tosses) - kRtTossSure) / (kRtTossGone - kRtTossSure));
+}
+// The frames a shadow's history may hold once it has moved so far: `most`, down to kRtMovedFrames (both at any rate:
+// `scale`, rt_history_scale).
+static const float kRtMovedFrames = 4.0f;
+float rt_moved_frames(float most, float moved, float scale) {
+    return lerp(most, min(kRtMovedFrames * scale, most), moved);
+}
+
 // ---- A reflection's history while the eye or the surface moves.
 // The part of a lobe's half angle within which two places of the history show the same blurred image.
 static const float kRtLobePart = 0.25f;

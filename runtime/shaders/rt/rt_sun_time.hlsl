@@ -3,12 +3,17 @@
 // found by where it was (S.motion) and taken only where the pixel there was the same object at the same depth. At
 // most 16 frames: a shadow must follow its moving caster (the lights keep 32). The history is held inside what this
 // frame's rays saw around the pixel (their mean, give or take 1.25 of their spread, over five by five pixels of the
-// same object), so a caster that moves leaves no trail. The occluder's distance is the nearest of the taps that have
-// one (each ray reports its nearest caster: rt_sun.hlsl), so a contact stays sharp where a far caster's penumbra
-// meets it, averaged over time: the blur after takes the penumbra's width from it. Between its pixels the history is read by
-// a cubic (rt_cubic) where all four about the place are the surface's own, inside those four's range, so a thin shadow keeps
-// its edges while the eye moves. Outside the penumbra tiles
-// (rt_sun_tiles) V is copied through.
+// same object; the spread never under what 25 rays leave open, rt_toss_error). The pixel's own ray does not widen that: one
+// toss let any history through in the half of the frames that agreed with it, a caster's trail in specks.
+// A caster that moves: the same 25 places' history against their rays now (rt_toss_moved). As the two part by more than
+// the rays' own error, the history goes half way to the rays' mean and its age falls to four frames, so the blur after widens
+// for it. One ray that misses is a penumbra's, and changes nothing.
+// The occluder's distance is the nearest of the taps that have one (each ray reports its nearest caster: rt_sun.hlsl), so a
+// contact stays sharp where a far caster's penumbra meets it, averaged over time: the blur after takes the penumbra's width
+// from it. It is followed faster as the history parts, and fades where no ray about the pixel meets a caster any more.
+// Between its pixels the history is read by a cubic (rt_cubic) where all four about the place are the surface's own, inside
+// those four's range, so a thin shadow keeps its edges while the eye moves. Outside the penumbra tiles (rt_sun_tiles) V is
+// copied through.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
@@ -57,6 +62,17 @@ static const int kTile = 12;
 groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
 groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
 groupshared float4 s_raw[kTile * kTile];     // g_raw there
+groupshared float s_was[kTile * kTile];      // the history there at the place each point was (its mean of three; -1: none)
+
+// The history's V at a pixel's own place in the frame before (the nearest pixel, the filter's own test), -1 where it has none.
+float was_at(int2 at, float4 near, int2 size) {
+    const float4 motion = g_motion.Load(int3(at, 0));
+    const int2 from = int2(floor(float2(at) + motion.xy + 0.5f));
+    if (motion.z <= 0.0f || any(from < 0) || any(from >= size) || !same_surface(near, g_guide_before.Load(int3(from, 0)), motion.z)) {
+        return -1.0f;
+    }
+    return dot(g_history.Load(int3(from, 0)).rgb, (1.0f / 3.0f).xxx);
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
@@ -70,6 +86,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             s_slot[e] = near.gb;
             s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
             s_raw[e] = g_raw.Load(int3(at, 0));
+            s_was[e] = near.a != 0.0f && rt_history() ? was_at(at, near, int2(width, height)) : -1.0f;
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -88,6 +105,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // This frame's rays around the pixel, on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f), square = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, nearest = kNoOccluder, hits = 0.0f;
+    float was_sum = 0.0f, now_sum = 0.0f, both = 0.0f;  // over the taps that have a history
     const float3 normal = rt_unpack_normal(guide.a);
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
@@ -100,6 +118,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 first += value.rgb;
                 square += value.rgb * value.rgb;
                 taps += 1.0f;
+                if (s_was[e] >= 0.0f) {
+                    was_sum += s_was[e];
+                    now_sum += dot(value.rgb, (1.0f / 3.0f).xxx);
+                    both += 1.0f;
+                }
                 if (value.a < kNoOccluder) {
                     nearest = min(nearest, value.a);
                     hits += 1.0f;
@@ -109,7 +132,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     }
     const float3 mean = first / max(taps, 1.0f);
     const float3 spread = sqrt(max(square / max(taps, 1.0f) - mean * mean, 0.0f));
-    const float3 low = min(raw.rgb, mean - 1.25f * spread - 0.02f), high = max(raw.rgb, mean + 1.25f * spread + 0.02f);
+    const float open_ = rt_toss_error(dot(mean, (1.0f / 3.0f).xxx), max(taps, 1.0f)) * sqrt(max(taps, 1.0f));  // one toss's spread
+    const float3 room = 1.25f * max(spread, open_) + 0.02f;
+    const float3 low = mean - room, high = mean + room;
+    // The rays a tap: Ultra's two (rt_sun.hlsl).
+    const float moved = both >= 9.0f ? rt_toss_moved(was_sum / both, now_sum / both, both * (rt_part_ultra(kPartSun) ? 2.0f : 1.0f)) : 0.0f;
     const float distance_now = hits > 0.0f ? nearest : 0.0f;
     float3 sum = float3(0.0f, 0.0f, 0.0f);
     float frames = 0.0f, weight = 0.0f, distance_was = 0.0f, distance_weight = 0.0f;
@@ -160,7 +187,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     if (weight < 0.01f) {
-        g_out[id.xy] = rt_finite(float4(raw.rgb, 1.0f / most_frames()));
+        // New on the picture: its surface's mean for most of it, until it has frames of its own.
+        g_out[id.xy] = rt_finite(float4(lerp(mean, raw.rgb, 0.25f), 1.0f / most_frames()));
         g_distance[id.xy] = rt_finite(distance_now);
         return;
     }
@@ -168,10 +196,16 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
     // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
     // trails. Half the footprint or more keeps the whole age.
-    const float count = min(frames / weight * most_frames() * saturate(weight * 2.0f) + 1.0f, most_frames());
+    const float count = min(frames / weight * most_frames() * saturate(weight * 2.0f) + 1.0f,
+                            rt_moved_frames(most_frames(), moved, rt_history_scale()));
     const float share = max(1.0f / count, 1.0f / most_frames());
-    const float3 now = lerp(clamp(sum / weight, low, high), raw.rgb, share);
+    const float3 held = clamp(sum / weight, low, high);
+    const float3 now = lerp(lerp(held, mean, 0.5f * moved), raw.rgb, share);
     g_out[id.xy] = rt_finite(float4(now, count / most_frames()));
     const float before = distance_weight > 0.01f ? distance_was / distance_weight : 0.0f;
-    g_distance[id.xy] = rt_finite(before > 0.0f && distance_now > 0.0f ? lerp(before, distance_now, max(share, 0.2f)) : max(before, distance_now));
+    // No caster met by any of the rays about it: gone, as fast as the shadow's own history goes, else slowly (the thin edge of
+    // a wide penumbra has frames like that).
+    const float gone = hits > 0.0f || taps < 9.0f ? 0.0f : max(moved, 0.1f / rt_history_scale());
+    g_distance[id.xy] = rt_finite(before > 0.0f && distance_now > 0.0f ? lerp(before, distance_now, max(max(share, 0.2f), moved))
+                                                                       : max(before * (1.0f - gone), distance_now));
 }
