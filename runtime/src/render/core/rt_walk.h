@@ -119,14 +119,15 @@ enum class RtRes : std::uint8_t {
     // roughness, the reflection ray's length, the bounce ray's length, the reflection's motion.
     RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion,
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
-    // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it, T
+    // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
+    // traced, SunSoft2 as rt_transmit.hlsl filters it), T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
     // its alpha (rt_clear.hlsl: rgb in the display's range, a 1 where it covers; RenderCore::rt_clear_over); that colour
     // over time (rt_clear_time.hlsl: rgb, a this frame's cover), which the renderer draws in its place where it ran. The
     // guide keeps the frame before's for its test of the same surface. Shape2 is the surface's smooth normal whole
     // (octahedral, two halves): the guide's packed one is 1.5 degree steps, and a fall's sheet bent by its ribs against
     // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
-    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, Transmit, Clear,
+    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoft2, Transmit, Clear,
     ClearAverage, ClearAverageBefore,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
@@ -296,14 +297,14 @@ inline constexpr RtNode kRtNodes[] = {
     // this frame: rt_optional_read), as a mirror's hit does.
     {RtShader::Transmit, "transmit",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
-     {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+     {RtRes::Transmit, RtRes::SunSoft2}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
     {RtShader::TransmitReference, "transmit-paths",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::None,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
@@ -363,7 +364,7 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
     return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter ||
                                                res == RtRes::NearAverage || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
-           (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
+           (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
            (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecAverage)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||

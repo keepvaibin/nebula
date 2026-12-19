@@ -21,9 +21,12 @@
 #include <vk_mem_alloc.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <thread>
 #include <type_traits>
 
 namespace {
@@ -395,6 +398,37 @@ bool vsync_off_presents_at_once() {
     return ok;
 }
 
+// A lost device still in the driver's hands (a compile that cannot be cut short) holds nobody (F-027): shutdown() returns, the
+// next device is made beside it, and the old one goes once `finish` is done.
+bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
+    const VkDevice old = context.device();
+    const auto destroy = reinterpret_cast<PFN_vkDestroySampler>(vkGetDeviceProcAddr(old, "vkDestroySampler"));
+    VkSampler sampler = VK_NULL_HANDLE;  // a child of the old device, freed by `finish`
+    VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    bool ok = expect(vkCreateSampler(old, &info, nullptr, &sampler) == VK_SUCCESS, "a sampler of the old device");
+    std::atomic<bool> release{false}, finished{false}, gave_up{false};
+    context.retire_with([&, old, sampler, destroy] {
+        const auto began = std::chrono::steady_clock::now();
+        while (!release.load() && !gave_up.load()) {
+            gave_up.store(std::chrono::steady_clock::now() - began > std::chrono::seconds(20));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        destroy(old, sampler, nullptr);
+        finished.store(true);
+    });
+    ok &= expect(context.retiring(), "the device is to be left behind");
+    context.shutdown();
+    ok &= expect(!finished.load() && !gave_up.load(), "the shutdown did not wait for the compile");
+    ok &= expect(!context.retiring() && context.device() == VK_NULL_HANDLE, "the context holds the old device no more");
+    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device beside the old one");
+    ok &= expect(context.device() != VK_NULL_HANDLE && context.device() != old && !finished.load(), "both devices live");
+    ok &= start_with_the_setting_on(context);  // the tracer starts on the new one
+    release.store(true);
+    context.join_retired();
+    ok &= expect(finished.load() && !gave_up.load(), "the old device went after its compile");
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -415,6 +449,7 @@ int main() {
     ok &= the_ring_buffers_have_the_address(context);
     ok &= start_makes_nothing_while_the_setting_is_off(context);
     ok &= start_with_the_setting_on(context);
+    ok &= a_device_that_still_compiles_is_left_behind(context);
     context.shutdown();
     ok &= expect(!galaxy::render::rt_caps().enabled, "shutting the device down clears the record");
     if (ok) {

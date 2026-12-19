@@ -77,4 +77,13 @@ float rt_frames_moving(float frames, float parallax, float hides, float least) {
     return max(frames / (1.0f + max(parallax - hides, 0.0f) * 0.5f), min(least, frames));
 }
 
+// ---- A history read between its pixels.
+// The shares of the four pixels in a row about a place `t` past the second (Catmull-Rom). Two pixels' straight mix, taken again
+// each frame the picture moves, softens what it holds a little each time: a shadow line three pixels wide kept less than
+// two thirds of its depth in a slow turn of the eye, and came back when the eye stood still.
+float4 rt_cubic(float t) {
+    const float a = t * t, b = a * t;
+    return float4(a - 0.5f * (t + b), 1.0f - 2.5f * a + 1.5f * b, 0.5f * t + 2.0f * a - 1.5f * b, 0.5f * (b - a));
+}
+
 #endif  // NEBULA_RT_HISTORY_HLSLI

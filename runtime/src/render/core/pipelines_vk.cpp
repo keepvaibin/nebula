@@ -776,6 +776,19 @@ gpu::Pipeline* Pipelines::build_vk(const PipelineEntry& entry, unsigned variant,
     return pipeline;
 }
 
+// The cache goes, or to the thread that ends a lost device still compiling with it (Context::retire_with). Under gModules.lock.
+static void drop_driver_cache(VkDevice device) {
+    const VkPipelineCache cache = std::exchange(gModules.cache, VkPipelineCache{VK_NULL_HANDLE});
+    if (cache == VK_NULL_HANDLE) {
+        return;
+    }
+    if (vk::Context::get().retiring()) {
+        vk::Context::get().retire_cache(cache);
+    } else {
+        vkDestroyPipelineCache(device, cache, nullptr);
+    }
+}
+
 void Pipelines::destroy_all() noexcept {
     const VkDevice device = device_;
     // A simulated loss leaves the queue alive; complete its references before destroying pipelines.
@@ -805,10 +818,7 @@ void Pipelines::destroy_all() noexcept {
         vkDestroyShaderModule(device, module, nullptr);
     }
     gModules.modules.clear();
-    if (gModules.cache != VK_NULL_HANDLE) {
-        vkDestroyPipelineCache(device, gModules.cache, nullptr);
-        gModules.cache = VK_NULL_HANDLE;
-    }
+    drop_driver_cache(device);
     gModules.file_read = false;
     std::vector<char>().swap(gModules.initial);
 }
@@ -843,10 +853,7 @@ VkPipelineCache shared_pipeline_cache() {
 void release_shared_pipeline_cache() noexcept {
     (void)core::write_driver_cache();
     std::lock_guard guard(core::gModules.lock);
-    if (core::gModules.cache != VK_NULL_HANDLE) {
-        vkDestroyPipelineCache(core::gModules.device, core::gModules.cache, nullptr);
-        core::gModules.cache = VK_NULL_HANDLE;
-    }
+    core::drop_driver_cache(core::gModules.device);
     core::gModules.file_read = false;
     std::vector<char>().swap(core::gModules.initial);
 }

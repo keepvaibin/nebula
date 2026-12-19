@@ -23,6 +23,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct VmaAllocator_T;
@@ -140,6 +141,15 @@ public:
                     const std::function<VkSurfaceKHR(VkInstance)>& create_surface = {},
                     VkSurfaceKHR* surface = nullptr);
     void shutdown() noexcept;
+    // A lost device whose driver still compiles (the tracer's passes: a compile cannot be cut short, 23 s on a cold driver, F-027):
+    // `finish` waits for that and frees what it used, on a thread of its own. The next shutdown() leaves the device, its
+    // pipeline cache and its instance to that thread, which frees them after `finish`, and returns at once: the new device is
+    // made beside the old one. `finish` calls nothing but functions it holds (volk's pointers are the new device's by then).
+    void retire_with(std::function<void()> finish);
+    [[nodiscard]] bool retiring() const noexcept { return !finish_retired_.empty(); }
+    void retire_cache(VkPipelineCache cache) { retired_caches_.push_back(cache); }  // while retiring()
+    // Waits for every device retired so (the end: nothing may run in the driver when the process goes).
+    void join_retired() noexcept;
     [[nodiscard]] bool bc_textures() const noexcept { return bc_textures_; }
     [[nodiscard]] bool astc_textures() const noexcept { return astc_textures_; }
     [[nodiscard]] bool ready() const noexcept { return device_ != VK_NULL_HANDLE; }
@@ -385,6 +395,9 @@ private:
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;
+    std::vector<std::function<void()>> finish_retired_;  // retire_with's, until shutdown()
+    std::vector<VkPipelineCache> retired_caches_;
+    std::vector<std::thread> retired_;  // the render thread's
     VkQueue queue_ = VK_NULL_HANDLE;
     VkQueue generation_present_queue_ = VK_NULL_HANDLE;
     VkQueue generation_acquire_queue_ = VK_NULL_HANDLE;

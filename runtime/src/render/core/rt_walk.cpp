@@ -120,6 +120,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Layer Item", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Shape", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Sun Soft", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Average", ImageFormat::Rgba16f, RtSize::Full, true},
@@ -2282,7 +2283,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
                 pc.pass[1] = checker;
-                pc.pass[2] = scatter_ran ? 2u : 0u;  // g_pass.z bit 1: the air's scatter is bound (t18)
+                // g_pass.z bit 1: the air's scatter is bound (t18); bit 2: transmit's soft sun is (t16).
+                pc.pass[2] = (scatter_ran ? 2u : 0u) | (written[static_cast<std::size_t>(RtRes::SunSoft2)] != 0u ? 4u : 0u);
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
                 pc.pass[2] = history && volume_before_ && (node.shader == RtShader::Volume || paths_history) ? 1u : 0u;
