@@ -262,26 +262,10 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     return std::max(radius, std::min(size - radius, at));
 }
 
-- (void)layoutControls {
+// Every control at its own place for this screen, u points to the unit.
+- (void)placeAtSize:(CGFloat)u {
     const CGFloat width = self.bounds.size.width;
     const CGFloat height = self.bounds.size.height;
-    if (width <= 0 || height <= 0) {
-        return;
-    }
-    NSString* const key = layout_key(width, height);
-    if (![key isEqualToString:_layoutKey]) {
-        if (_arranging && _layoutKey != nil) {
-            save_layout(_layoutKey, _layout);
-        }
-        _layoutKey = key;
-        _layout = load_layout(key);
-        _selected = -1;
-        _layoutLoaded = true;
-    } else {
-        _layoutLoaded = false;
-    }
-    _scale = std::isnan(_layout.size) ? [self startingSize] : _layout.size;
-    const CGFloat u = _scale;
     const UIEdgeInsets safe = self.safeAreaInsets;
     const CGFloat left = safe.left + 20;
     const CGFloat right = width - safe.right - 20;
@@ -325,6 +309,47 @@ static CGFloat on_screen(CGFloat at, CGFloat radius, CGFloat size) {
     _stickRestY = bottom - _stickRadius;
     _dpadX = left + _dpadRadius;
     _dpadY = height > width ? _stickRestY - _stickRadius - _dpadRadius - 28 * u : top + _dpadRadius + 8 * u;
+}
+
+- (BOOL)placesOverlap {
+    for (int i = 0; i < kItems; ++i) {
+        for (int j = i + 1; j < kItems; ++j) {
+            if (!_layout.moved(i) && !_layout.moved(j) &&
+                std::hypot([self itemX:i] - [self itemX:j], [self itemY:i] - [self itemY:j]) < [self itemRadius:i] + [self itemRadius:j]) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+- (void)layoutControls {
+    const CGFloat width = self.bounds.size.width;
+    const CGFloat height = self.bounds.size.height;
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    NSString* const key = layout_key(width, height);
+    if (![key isEqualToString:_layoutKey]) {
+        if (_arranging && _layoutKey != nil) {
+            save_layout(_layoutKey, _layout);
+        }
+        _layoutKey = key;
+        _layout = load_layout(key);
+        _selected = -1;
+        _layoutLoaded = true;
+    } else {
+        _layoutLoaded = false;
+    }
+    // The size asked for, or as near it as the controls at their own places stand clear of each other (two the player put
+    // on each other are theirs): on a small phone the largest sizes had C over 2, or upright B and Z over the stick.
+    _scale = std::isnan(_layout.size) ? [self startingSize] : _layout.size;
+    [self placeAtSize:_scale];
+    while (_scale > kSizeMin && [self placesOverlap]) {
+        _scale = std::max<CGFloat>(kSizeMin, _scale - 0.02);
+        [self placeAtSize:_scale];
+    }
+    const CGFloat u = _scale;
     _stickZoneRight = width * 0.46;
     _stickZoneTop = _dpadY + _dpadRadius + 12 * u;
 
@@ -1144,7 +1169,10 @@ static UIBezierPath* home_path(CGFloat r) {
             continue;
         }
         UIAccessibilityElement* const element = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:self];
-        const CGFloat x = [self itemX:i], y = [self itemY:i], r = [self itemRadius:i];
+        const CGFloat x = [self itemX:i], y = [self itemY:i], drawn = [self itemRadius:i];
+        // 44 points across at least, as the small buttons of the corners are drawn under it: a finger beside one takes it
+        // already, to 1.25 of its radius.
+        const CGFloat r = std::max(drawn, std::min<CGFloat>(22.0, drawn * 1.25));
         element.accessibilityLabel = [self accessibleName:i];
         element.accessibilityFrameInContainerSpace = CGRectMake(x - r, y - r, 2 * r, 2 * r);
         element.accessibilityTraits = (i < kButtons ? UIAccessibilityTraitButton : UIAccessibilityTraitNone)
