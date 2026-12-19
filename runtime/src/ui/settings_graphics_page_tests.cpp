@@ -262,7 +262,7 @@ void dlss_part_downloads() {
     host.rr_download = true;
     RenderConfig config = config_of(UpscalerChoice::Dlss, Look::RayTraced);
     check(value_of(host, config, "  DENOISER") == "AUTO (BUILT-IN)", "AUTO with DLSS upscaling says the built-in denoiser runs");
-    check(help_of(host, config, "  DENOISER").find(". RAY RECONSTRUCTION NEEDS ITS DLSS FILES: CHOOSE IT TO DOWNLOAD THEM") !=
+    check(help_of(host, config, "  DENOISER").find(". RAY RECONSTRUCTION NEEDS ITS DLSS FILES. CHOOSE IT TO DOWNLOAD THEM") !=
               std::string::npos,
           "and how to get Ray Reconstruction");
     check(help_of(host, config, "  DENOISER").rfind("REMOVES NOISE FROM RAY TRACING", 0) == 0u, "after what the row is for");

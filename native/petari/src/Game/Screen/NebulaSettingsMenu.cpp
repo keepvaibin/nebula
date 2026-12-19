@@ -946,10 +946,24 @@ namespace {
         }
     }
 
+    // A piece's own full stop (an entry that is a whole sentence) before a join that brings its own: "{0}. {1}" and
+    // "{0}: {1}" never read "files.. Choose" or "files.: Choose".
+    void dropStop(char16_t* pText) {
+        u32 length = 0;
+        while (pText[length] != 0) {
+            length++;
+        }
+        if (length > 1 && (pText[length - 1] == u'.' || pText[length - 1] == u'\u3002')) {
+            pText[length - 1] = 0;
+        }
+    }
+
     // A host text in the played language: its entry, or else piece by piece, each piece the same way: the words before
     // a closing "(...)" and those inside it, then its sentences, the words before ": " and after it, a list's items
-    // ("8X (OFF WITH DLSS / FSR 3)", "RIIVOLUTION, FILES. TEXT: ENGLISH"), joined as the language joins them. A name
-    // only whole (the keyboard's "Keyboard and mouse"); words the table does not have as the host gives them.
+    // ("8X (OFF WITH DLSS / FSR 3)", "RIIVOLUTION, FILES. TEXT: ENGLISH"), joined as the language joins them. Sentences
+    // part after the longest run from the start that has an entry of its own, so a row's help with a sentence added
+    // after it (the preset row's readiness, the denoiser's missing files) keeps its translated help. A name only whole
+    // (the keyboard's "Keyboard and mouse"); words the table does not have as the host gives them.
     __attribute__((noinline)) void translate(MR::Text16& rDst, const char* pText, bool name) {
         rDst.room(1);
         if (pText == nullptr || pText[0] == 0 || lookUp(rDst, pText)) {
@@ -971,6 +985,15 @@ namespace {
                 secondEnd = textLength - 1;
             } else {
                 pAt = strstr(pText, cSeparators[i]);
+                if (i == 1 && pAt != nullptr) {
+                    for (const char* p = pAt; p != nullptr; p = strstr(p + 2, ". ")) {
+                        const MR::FormattedName run("%.*s", static_cast< int >(p - pText), pText);
+                        MR::Text16 probe;
+                        if (lookUp(probe, run.c_str())) {
+                            pAt = p;
+                        }
+                    }
+                }
             }
             if (pAt == nullptr) {
                 continue;
@@ -989,6 +1012,9 @@ namespace {
             if (i == 1) {
                 capitalize(firstText.data());
                 capitalize(secondText.data());
+            }
+            if (i == 1 || i == 2) {
+                dropStop(firstText.data());
             }
             const char16_t* const args[] = {firstText.c_str(), secondText.c_str()};
             getExpanded(rDst, cJoins[i], args, 2);
