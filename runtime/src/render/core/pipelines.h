@@ -6,6 +6,7 @@
 
 #include "galaxy/render/program_table.h"
 #include "render/core/frame_core.h"
+#include "render/core/pipeline_crew.h"
 
 #include <array>
 #include <atomic>
@@ -35,11 +36,12 @@ public:
     // set (the tracer's passes, a scene's late forms). Any thread, the workers still running; bytes written, 0 when nothing new.
     std::size_t save_at_exit() noexcept;
     // The last stop's parts (DUO1/F-003): the joins, the workers that were in a job as it began (a build in the driver,
-    // which the stop waits out: the driver call holds the device), and the cache's write with the pipelines' release.
+    // which the stop waits out, on Vulkan for kStopPatience at the most), and the cache's write with the pipelines' release.
     struct StopTimes {
         std::int64_t joins_ms = 0, cache_ms = 0;
         std::int64_t jobs_ms = 0;  // until the last job under way ended; the joins' rest is the threads' own end
         std::uint32_t in_jobs = 0u;
+        std::uint32_t left = 0u;  // of them, those the stop went on without (pipeline_crew.h)
     };
     [[nodiscard]] StopTimes last_stop() const noexcept { return last_stop_; }
 
@@ -221,7 +223,7 @@ private:
 #if defined(NEBULA_GPU_VULKAN)
     gpu::Pipeline* build_vk(const PipelineEntry& entry, unsigned variant, unsigned aux, bool fast);
 #endif
-    void destroy_all() noexcept;  // per backend
+    void destroy_all() noexcept;  // per backend; Vulkan's hands left_threads_ on (Context::retire_with)
     std::size_t save_cache() noexcept;  // per backend: the driver's pipelines to disk when they changed; bytes written
     // Per backend: the driver cache's file, opening the cache if it is not yet, and the hash of the data the driver took from
     // it at the start (0: none, refused, or no file of the renderer's own). False where the renderer keeps no file (Metal: the
@@ -309,6 +311,8 @@ private:
     std::atomic<std::int64_t> memory_wait_until_{0};
     std::atomic<std::uint64_t> memory_failures_{0u};
     std::vector<std::thread> threads_;
+    std::shared_ptr<PipelineCrew> crew_;      // this device's workers, as a stop sees them
+    std::vector<std::thread> left_threads_;  // a stop's workers still in the driver: destroy_all hands them on with the device
     std::mutex raise_lock_;  // threads_ and their priorities, from outside: raise_workers and a stop
     std::unique_ptr<std::atomic<bool>[]> worker_raised_;  // one a worker: raise_workers raised it since its last job began
     std::atomic<std::uint32_t> draws_waiting_{0u};

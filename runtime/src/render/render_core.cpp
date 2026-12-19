@@ -1761,7 +1761,7 @@ bool RenderCore::restart_device() {
               << " ms (the gate " << steps.waited << ", the tracer stopped " << steps.tracer << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
               << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
-              << " in a build, the last of them done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
+              << " in a build, " << stop.left << " left in the driver, the last of the others done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;

@@ -69,6 +69,11 @@ std::uint64_t available_physical_bytes() noexcept {
 thread_local bool tl_out_of_memory = false;
 thread_local bool tl_cached_only = false, tl_not_cached = false;
 thread_local bool tl_device_lost = false;
+thread_local PipelineSeat tl_seat;
+
+// How long a stop waits for a creation in the driver before it goes on without its worker (pipeline_crew.h). Most end within
+// 20 ms once the workers are raised; those that did not took seconds.
+constexpr std::chrono::milliseconds kStopPatience{100};
 
 std::int64_t steady_ticks() noexcept {
     return std::chrono::steady_clock::now().time_since_epoch().count();
@@ -107,6 +112,10 @@ std::string record_hex(const PipelineEntry& entry) {
 
 }  // namespace
 
+PipelineSeat& pipeline_seat() noexcept {
+    return tl_seat;
+}
+
 bool pipeline_from_cache_only() noexcept {
     return tl_cached_only;
 }
@@ -137,6 +146,8 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     scene_shown_.store(false, std::memory_order_relaxed);
     gPresentGate.set_in_play(false);
     later_.store(0u, std::memory_order_relaxed);
+    pending_.store(0u, std::memory_order_relaxed);  // the jobs a stop dropped were counted: kept, this device's set never drained
+    in_jobs_.store(0u, std::memory_order_seq_cst);  // a worker the last stop left behind never counts itself out
     // A stop drops the jobs left for a load: none of the last device's counts as left, or no start would ever end its wait.
     vis_left_.store(0u, std::memory_order_relaxed);
     vis_cold_queued_.store(0u, std::memory_order_relaxed);
@@ -154,9 +165,14 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
                  static_cast<unsigned long long>(available >> 20u));
     workers_ = count;
     worker_raised_ = std::make_unique<std::atomic<bool>[]>(count);
+    crew_ = std::make_shared<PipelineCrew>(count);
     const std::lock_guard raising(raise_lock_);
     for (unsigned i = 0; i < count; ++i) {
-        threads_.emplace_back([this, i] { worker(worker_raised_[i]); });
+        threads_.emplace_back([this, i, crew = crew_] {
+            pipeline_seat() = PipelineSeat{crew.get(), i};
+            worker(worker_raised_[i]);
+            crew->ended(i);
+        });
     }
 }
 
@@ -218,9 +234,20 @@ void Pipelines::shutdown() noexcept {
     }
     wake_.notify_all();
     made_.notify_all();
-    for (std::thread& thread : threads_) {
-        thread.join();
+    // On Vulkan a worker still in the driver after a moment is left to it (DUO1/F-003: raised as they are, the second of two
+    // losses beside a busy CPU still waited 5 to 6 s for one call). Its thread goes with the lost device (destroy_all).
+    const std::vector<std::size_t> left = crew_ != nullptr ? crew_->stop(kStopPatience) : std::vector<std::size_t>{};
+    for (std::size_t i = 0u, next = 0u; i < threads_.size(); ++i) {
+        if (next < left.size() && left[next] == i) {
+            ++next;
+            // No more than any other thread now, but no less: it may hold a lock of the driver's that the new device needs.
+            galaxy::host::raise_waited_thread(threads_[i]);
+            left_threads_.push_back(std::move(threads_[i]));
+        } else {
+            threads_[i].join();
+        }
     }
+    last_stop_.left = static_cast<std::uint32_t>(left.size());
     {
         const std::lock_guard raising(raise_lock_);
         threads_.clear();
@@ -674,7 +701,11 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
         }
         struct JobEnd {
             Pipelines& of;
+            bool left = false;  // the stop went on without this worker: nothing here is its own any more
             ~JobEnd() {
+                if (left) {
+                    return;
+                }
                 of.in_jobs_.fetch_sub(1u, std::memory_order_seq_cst);
                 if (of.stopping_.load(std::memory_order_relaxed)) {
                     of.last_job_end_.store(steady_ticks(), std::memory_order_relaxed);
@@ -743,6 +774,9 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
                     }
                 }
             }
+        } catch (const PipelineWorkerLeft&) {
+            job_end.left = true;
+            return;
         } catch (const std::bad_alloc&) {
             // Out of memory in our own code around the build: as the driver's (pipeline_workers.h).
             try {

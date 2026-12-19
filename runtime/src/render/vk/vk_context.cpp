@@ -34,9 +34,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <utility>
 #include <vector>
 #include <cstdio>
@@ -47,6 +49,7 @@
 #include <set>
 
 #include <string>
+#include <thread>
 
 #if !defined(_WIN32)
 #include <time.h>
@@ -1830,16 +1833,22 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     return true;
 }
 
-void Context::shutdown() noexcept {
+void Context::shutdown(bool lost) noexcept {
+    const auto began = std::chrono::steady_clock::now();
+    const auto since = [](std::chrono::steady_clock::time_point then) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - then).count();
+    };
     rt_caps_ = RtCaps{};
     set_rt_caps(rt_caps_);
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         release_shared_pipeline_cache();
     }
+    const double idle_ms = since(began);
 #if defined(_WIN32)
     streamline_vk::shutdown();
 #endif
+    const double streamline_ms = since(began) - idle_ms;
     release_wait();  // what collect() gave the release worker, before the allocator and the device go
     {
         std::lock_guard<std::mutex> lock(deferred_mutex_);
@@ -1884,14 +1893,24 @@ void Context::shutdown() noexcept {
         vmaDestroyAllocator(allocator_);
         allocator_ = nullptr;
     }
-    if (device_ != VK_NULL_HANDLE && retiring()) {
+    const double memory_ms = since(began) - idle_ms - streamline_ms;
+    if (device_ != VK_NULL_HANDLE && (retiring() || lost)) {
+        const bool compiles = retiring();
+        struct End {
+            std::mutex lock;
+            std::condition_variable changed;
+            bool done = false;
+        };
+        const auto end = std::make_shared<End>();
         // The old device's own functions: volk's are the new device's once it is made.
         const auto destroy_cache = reinterpret_cast<PFN_vkDestroyPipelineCache>(vkGetDeviceProcAddr(device_, "vkDestroyPipelineCache"));
         const auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device_, "vkDestroyDevice"));
-        std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made beside it\n");
+        if (compiles) {
+            std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made beside it\n");
+        }
         retired_.emplace_back([finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
                                instance = instance_, messenger = messenger_, destroy_cache, destroy_device,
-                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance] {
+                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance, end] {
             const auto began = std::chrono::steady_clock::now();
             for (const std::function<void()>& step : finish) {
                 step();
@@ -1904,9 +1923,22 @@ void Context::shutdown() noexcept {
                 destroy_messenger(instance, messenger, nullptr);
             }
             destroy_instance(instance, nullptr);
-            std::fprintf(stderr, "[vulkan] the lost device is gone, %.1f s after the new one's start\n",
+            std::fprintf(stderr, "[vulkan] the lost device is gone, %.1f s after its end began\n",
                          std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+            {
+                const std::lock_guard<std::mutex> lock(end->lock);
+                end->done = true;
+            }
+            end->changed.notify_all();
         });
+        if (!compiles) {
+            // Most devices go within this: the new one is then made after the old one, as ever.
+            constexpr std::chrono::milliseconds kDevicePatience{100};
+            std::unique_lock<std::mutex> lock(end->lock);
+            (void)end->changed.wait_for(lock, kDevicePatience, [&] { return end->done; });
+        }
+        std::fprintf(stderr, "[vulkan] the lost device's end: idle and cache %.0f ms, Streamline %.0f, its memory %.0f, the device %.0f\n",
+                     idle_ms, streamline_ms, memory_ms, since(began) - idle_ms - streamline_ms - memory_ms);
         device_ = VK_NULL_HANDLE;
         instance_ = VK_NULL_HANDLE;
         messenger_ = VK_NULL_HANDLE;

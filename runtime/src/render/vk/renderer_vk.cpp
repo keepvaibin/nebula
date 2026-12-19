@@ -2110,18 +2110,33 @@ void RendererVk::shutdown() {
         for (VkRenderPass pass : {present_pass_, hudless_pass_, color_pass_, color_pass_wide_, rgba8_pass_, depth_copy_pass_, depth_alone_pass_}) {
             if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
         }
-        // The scene passes (draw_layout_'s among them).
+        // The scene passes (draw_layout_'s among them) and the draws' layout. A pipeline worker left behind in the driver
+        // (Pipelines::destroy_all) still compiles over them: they go with the lost device then, after it.
+        std::vector<VkRenderPass> scene_passes;
         for (const auto& [key, pass] : scene_render_passes_) {
-            vkDestroyRenderPass(device, pass, nullptr);
+            scene_passes.push_back(pass);
         }
         scene_render_passes_.clear();
         wide_base_sampled_ = false;
         for (auto* group : {&draw_layout_.aux_passes, &draw_layout_.aux_passes_clear})
         for (auto& passes : *group) {
             for (VkRenderPass& pass : passes) {
-                if (pass != VK_NULL_HANDLE) vkDestroyRenderPass(device, pass, nullptr);
+                if (pass != VK_NULL_HANDLE) scene_passes.push_back(pass);
                 pass = VK_NULL_HANDLE;
             }
+        }
+        const auto drop_draw_objects = [device, scene_passes = std::move(scene_passes), layout = draw_layout_.layout,
+                                        destroy_pass = vkDestroyRenderPass, destroy_layout = vkDestroyPipelineLayout] {
+            for (const VkRenderPass pass : scene_passes) {
+                destroy_pass(device, pass, nullptr);
+            }
+            if (layout != VK_NULL_HANDLE) destroy_layout(device, layout, nullptr);
+        };
+        draw_layout_.layout = VK_NULL_HANDLE;
+        if (context.retiring()) {
+            context.retire_with(drop_draw_objects);
+        } else {
+            drop_draw_objects();
         }
         temporal_pending_ = {};
         temporal_.reset();
@@ -2133,10 +2148,10 @@ void RendererVk::shutdown() {
         present_pass_ = hudless_pass_ = color_pass_ = color_pass_wide_ = rgba8_pass_ = depth_copy_pass_ = depth_alone_pass_ = draw_layout_.target_pass =
             draw_layout_.target_pass_clear =
             draw_layout_.scene_pass = draw_layout_.scene_pass_clear = VK_NULL_HANDLE;
-        for (VkPipelineLayout layout : {draw_layout_.layout, utility_layout_, layer2d_layout_}) {
+        for (VkPipelineLayout layout : {utility_layout_, layer2d_layout_}) {
             if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout, nullptr);
         }
-        draw_layout_.layout = utility_layout_ = layer2d_layout_ = VK_NULL_HANDLE;
+        utility_layout_ = layer2d_layout_ = VK_NULL_HANDLE;
         for (VkDescriptorSetLayout layout : {draw_layout_.sets[0], draw_layout_.sets[1], draw_layout_.sets[2],
                                              utility_set_layout_, layer2d_set_layout_}) {
             if (layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, layout, nullptr);
@@ -2151,7 +2166,7 @@ void RendererVk::shutdown() {
         vkDestroySurfaceKHR(context.instance(), surface_, nullptr);
     }
     surface_ = VK_NULL_HANDLE;
-    context.shutdown();
+    context.shutdown(keep_window_);  // a lost device's window is kept for the next one
     present_pacer_.reset();
     if (!keep_window_) {
         context.join_retired();  // the end, no lost device: nothing is left in the driver

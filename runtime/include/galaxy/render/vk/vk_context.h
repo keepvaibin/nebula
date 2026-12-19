@@ -140,7 +140,9 @@ public:
                     std::vector<const char*> instance_extensions,
                     const std::function<VkSurfaceKHR(VkInstance)>& create_surface = {},
                     VkSurfaceKHR* surface = nullptr);
-    void shutdown() noexcept;
+    // `lost`: a new device is wanted at once. The old one's own end (seconds, where the driver's threads wait for a busy CPU)
+    // is waited for only a moment, then goes on beside the new device's start as a retired one's does.
+    void shutdown(bool lost = false) noexcept;
     // A lost device whose driver still compiles (the tracer's passes: a compile cannot be cut short, 23 s on a cold driver, F-027):
     // `finish` waits for that and frees what it used, on a thread of its own. The next shutdown() leaves the device, its
     // pipeline cache and its instance to that thread, which frees them after `finish`, and returns at once: the new device is
