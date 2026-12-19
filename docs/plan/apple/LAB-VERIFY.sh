@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# The Apple track's lab check on an Apple silicon Mac, about 20 minutes once the tools are built: everything GitHub's
+# The Apple track's lab check on an Apple silicon Mac, about 23 minutes once the tools are built: everything GitHub's
 # Mac runners cannot show (a real display, the GPU's own times, pacing, the water at Beach Bowl). No sudo.
 #
 #   sh docs/plan/apple/LAB-VERIFY.sh [-t <tools>] [-w <work>] [-o <output>] [-p <game.pak>] [-s <saves>] [-B]
@@ -224,25 +224,36 @@ else
     verdict benchmark-gpu-times $? "$(grep -m1 'GPU times for' "$out/benchmark.log")"
     ! gpu_errors "$out/benchmark.log" > /dev/null
     verdict benchmark-no-gpu-errors $? ""
-    # P-302: the probe's cases load one stage again and again. The process's own memory at the end of each
-    # (benchmark.json probe.runs[].process_mb: Apple's physical footprint, own_memory.h), judged as the soak judges a run:
-    # the lowest of the last quarter (three at least) less the lowest of the first, at most 32 MB. Not the resident size
-    # (process_peak_mb), which grows by the mapped pak's pages as stages read them: 4.0 to 9.3 GB in the first visit.
-    # This run has no validation layer, whose own records grew with it then.
+    # P-302: one stage loaded twelve times with the same settings (a benchmark.tsv beside a link to the pak). The process's
+    # own memory at the end of each load (benchmark.json process_mb: Apple's physical footprint, own_memory.h), judged as the
+    # soak judges a run: the lowest of the last three less the lowest of the first three, at most 32 MB, the very first load
+    # not counted (what the game keeps from a stage is not there yet). The benchmark's own probe is no measure of this: each
+    # of its loads has other settings (MSAA, SMAA, the enhanced picture), whose own memory rose or fell by 70 MB and more
+    # between runs of one build. Not the resident size (process_peak_mb), which grows by the mapped pak's pages.
+    mkdir -p "$out/runs/memory-pak" "$out/runs/memory-saves"
+    { ln "$pak" "$out/runs/memory-pak/game.pak" || ln -s "$pak" "$out/runs/memory-pak/game.pak"; } 2> /dev/null
+    {
+        load=0
+        while [ "$load" -lt 12 ]; do
+            printf 'BattleShipGalaxy\t1\tstage\t8\n'
+            load=$((load + 1))
+        done
+        printf 'BattleShipGalaxy\t1\tprobe\t1\n'
+    } > "$out/runs/memory-pak/benchmark.tsv"
+    run memory 900 'display_mode=borderless\n' -- --pak "$out/runs/memory-pak/game.pak" --saves "$out/runs/memory-saves" \
+        --benchmark 1 --benchmark-out "$out/memory.json"
+    rm -f "$out/runs/memory-pak/game.pak"
     memory=$(/usr/bin/python3 -I -c '
 import json, sys
-runs = (json.load(open(sys.argv[1])).get("probe") or {}).get("runs") or []
-own = [r.get("process_mb") for r in runs if isinstance(r.get("process_mb"), int) and r["process_mb"] > 0]
-peak = max([s.get("process_peak_mb", 0) for p in json.load(open(sys.argv[1])).get("runs") or [] for s in p.get("scenes") or []] or [0])
-if len(own) < 6:
-    print("none %d cases with their own memory" % len(own))
+own = [s.get("process_mb") for r in json.load(open(sys.argv[1])).get("runs") or [] for s in r.get("scenes") or []]
+if len(own) != 12 or not all(isinstance(m, int) and m > 0 for m in own):
+    print("none %d loads, own memory %s: twelve wanted" % (len(own), own))
 else:
-    k = max(3, len(own) // 4)
-    print("%d rose %d MB over %d loads of the stage (own memory %s MB; resident high-water %d MB)" %
-          (min(own[-k:]) - min(own[:k]), min(own[-k:]) - min(own[:k]), len(own), " ".join(map(str, own)), peak))
-' "$out/benchmark.json" 2> /dev/null)
+    rose = min(own[-3:]) - min(own[1:4])
+    print("%d rose %d MB over loads 2 to 12 of one stage, the settings the same (own memory %s MB)" % (rose, rose, " ".join(map(str, own))))
+' "$out/memory.json" 2> /dev/null)
     case "$memory" in
-        none*|'') say FAIL memory-stages "${memory:-benchmark.json not read}" ;;
+        none*|'') say FAIL memory-stages "${memory:-memory.json not read}" ;;
         *) [ "${memory%% *}" -le 32 ]; verdict memory-stages $? "${memory#* }" ;;
     esac
     awk '/^\[benchmark\] [0-9]+\/[0-9]+ / { beach = /HeavenlyBeachGalaxy/ }
