@@ -7850,7 +7850,7 @@ NativeSettingsView build_native_settings_view() {
             }
             if (row == view.selected) {
                 switch (info.kind) {
-                case ControlsRow::CoStar: view.help = "A SECOND CONTROLLER AIMS A SECOND POINTER THAT COLLECTS STAR BITS"; break;
+                case ControlsRow::CoStar: view.help = "A SECOND PLAYER HELPS WITH A CONTROLLER OR A MOUSE"; break;
                 case ControlsRow::TouchSize:
                     view.help = "SAVED FOR EACH SCREEN SIZE AND ORIENTATION. AUTO SIZES THE BUTTONS FOR THIS SCREEN";
                     break;

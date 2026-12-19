@@ -1,0 +1,293 @@
+{
+  "harness": 1,
+  "name": "co-star-two-controllers",
+  "about": "Co-Star with two controllers and a mouse: player 2 keeps the controller, player 1 the mouse; each shoots their own Star Bits, and player 2's press lifts Mario's jump early in it and spins him later.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 40,
+      "call": "MR::addStarPiece",
+      "signature": "void(int)",
+      "args": [
+        20
+      ]
+    },
+    {
+      "at": 60,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two"
+    },
+    {
+      "at": 62,
+      "picture": "start"
+    },
+    {
+      "at": 70,
+      "call": "MR::getStarPieceNum",
+      "signature": "s32()",
+      "args": [],
+      "fact": "bits_start"
+    },
+    {
+      "at": 80,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "LB"
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 100,
+      "call": "MR::getStarPieceNum",
+      "signature": "s32()",
+      "args": [],
+      "fact": "bits_after_two"
+    },
+    {
+      "at": 120,
+      "controller": {
+        "number": 1,
+        "hold": [
+          "LB"
+        ],
+        "frames": 4
+      }
+    },
+    {
+      "at": 140,
+      "call": "MR::getStarPieceNum",
+      "signature": "s32()",
+      "args": [],
+      "fact": "bits_after_one"
+    },
+    {
+      "at": 200,
+      "controller": {
+        "number": 1,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 224,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump_alone"
+    },
+    {
+      "at": 300,
+      "controller": {
+        "number": 1,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 304,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 340,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump_timed"
+    },
+    {
+      "at": 400,
+      "controller": {
+        "number": 1,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 30
+      }
+    },
+    {
+      "at": 416,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 10
+      }
+    },
+    {
+      "at": 420,
+      "picture": "spin"
+    },
+    {
+      "at": 444,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "jump_spin"
+    },
+    {
+      "at": 520,
+      "mouse": {
+        "at": [
+          0.1,
+          0.9
+        ],
+        "hold": [
+          "LEFT"
+        ],
+        "frames": 10
+      }
+    },
+    {
+      "at": 538,
+      "call": "MR::getPlayerPos",
+      "signature": "Vec3f *()",
+      "args": [],
+      "fact": "mouse_is_player_one"
+    },
+    {
+      "at": 560,
+      "mouse": {
+        "unplug": true
+      }
+    },
+    {
+      "at": 580,
+      "call": "MR::isConnectedInput",
+      "signature": "bool(s32)",
+      "args": [
+        1
+      ],
+      "fact": "two_without_mouse"
+    },
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "two",
+      "is": true
+    },
+    {
+      "fact": "bits_start",
+      "is": 20
+    },
+    {
+      "fact": "bits_after_two",
+      "is": 19
+    },
+    {
+      "fact": "bits_after_one",
+      "is": 18
+    },
+    {
+      "fact": "jump_alone",
+      "near": [
+        -3304.5,
+        -12801.8,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "jump_timed",
+      "near": [
+        -3304.5,
+        -12400.7,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "jump_spin",
+      "near": [
+        -3304.5,
+        -12589.0,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "mouse_is_player_one",
+      "near": [
+        -3304.5,
+        -12850.1,
+        -15353.9
+      ],
+      "within": 15.0
+    },
+    {
+      "fact": "two_without_mouse",
+      "is": true
+    },
+    {
+      "log": "input: player 2 plays with a controller",
+      "times": 1
+    },
+    {
+      "log": "input: player 2 plays with the mouse",
+      "times": 0
+    },
+    {
+      "log": "input: nobody plays player 2",
+      "times": 0
+    },
+    {
+      "fact": "input.motor2",
+      "matching": {
+        "controller": 2
+      },
+      "field": "strength",
+      "more": 0,
+      "when": "any"
+    }
+  ]
+}

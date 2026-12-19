@@ -1,0 +1,130 @@
+{
+  "harness": 1,
+  "name": "co-star-enemy",
+  "about": "Co-Star: player 2's button holds a Goomba where it stands for as long as it is pressed, and lets it go.",
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "settings": [
+    "GALAXY_CO_STAR=1"
+  ],
+  "limit_seconds": 240,
+  "steps": [
+    {
+      "at": 0,
+      "controller": {
+        "number": 1,
+        "plug": "xbox"
+      }
+    },
+    {
+      "at": 1,
+      "controller": {
+        "number": 2,
+        "plug": "playstation"
+      }
+    },
+    {
+      "at": 1,
+      "mouse": {
+        "plug": true
+      }
+    },
+    {
+      "at": 260,
+      "call": "MR::resetPosition",
+      "signature": "void(LiveActor *, const Vec3f &)",
+      "args": [
+        "object:クリボー#0",
+        [
+          -4449.0,
+          -12800.0,
+          -16532.0
+        ]
+      ]
+    },
+    {
+      "at": 270,
+      "controller": {
+        "number": 2,
+        "right": [
+          0,
+          1
+        ],
+        "frames": 11
+      }
+    },
+    {
+      "at": 290,
+      "controller": {
+        "number": 2,
+        "hold": [
+          "SOUTH"
+        ],
+        "frames": 270
+      }
+    },
+    {
+      "at": 320,
+      "read": "LiveActor.mPosition",
+      "of": "object:クリボー#0",
+      "type": "Vec3f",
+      "fact": "held_at"
+    },
+    {
+      "at": 550,
+      "read": "LiveActor.mPosition",
+      "of": "object:クリボー#0",
+      "type": "Vec3f",
+      "fact": "still_held"
+    },
+    {
+      "at": 552,
+      "picture": "held"
+    },
+    {
+      "at": 760,
+      "read": "LiveActor.mPosition",
+      "of": "object:クリボー#0",
+      "type": "Vec3f",
+      "fact": "let_go"
+    },
+    {
+      "at": 780,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "held_at",
+      "near": [
+        -4447.9,
+        -12958.6,
+        -16533.5
+      ],
+      "within": 3.0
+    },
+    {
+      "fact": "still_held",
+      "near": [
+        -4447.9,
+        -12958.6,
+        -16533.5
+      ],
+      "within": 3.0
+    },
+    {
+      "fact": "let_go",
+      "far": [
+        -4447.9,
+        -12958.6,
+        -16533.5
+      ],
+      "beyond": 20.0
+    }
+  ]
+}
