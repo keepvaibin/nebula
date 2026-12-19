@@ -131,7 +131,7 @@ On top of keyboard and mouse, Xbox, and Switch Pro controllers from v1:
 - **Generic controllers** of pretty much any kind.
 - **Gyro pointing** on any controller with motion sensors.
 - **A real Wii Remote**, with the Nunchuk and MotionPlus, on Windows and Android.
-- **Co-Star mode**, where a second controller gets its own pointer to collect Star Bits.
+- **Co-Star mode**, where a second player gets their own pointer, with a controller or a mouse. They collect and shoot Star Bits, hold enemies in place, and boost Mario's jumps.
 - **Native button icons** for each controller type including keyboard/mouse, with an HD texture pack releasing for it on release day for v2.
 
 ### Quality of life
