@@ -143,12 +143,13 @@ OutputHdr read_output_hdr(HWND window) {
     }
     for (UINT adapter_index = 0u;; ++adapter_index) {
         Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-        if (factory->EnumAdapters1(adapter_index, &adapter) == DXGI_ERROR_NOT_FOUND) {
+        if (FAILED(factory->EnumAdapters1(adapter_index, &adapter))) {
             break;
         }
         for (UINT output_index = 0u;; ++output_index) {
             Microsoft::WRL::ComPtr<IDXGIOutput> output;
-            if (adapter->EnumOutputs(output_index, &output) == DXGI_ERROR_NOT_FOUND) {
+            // Past the last output, or none to give at all: outside the player's session DXGI says "not currently available".
+            if (FAILED(adapter->EnumOutputs(output_index, &output))) {
                 break;
             }
             Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
