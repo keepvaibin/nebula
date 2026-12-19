@@ -308,6 +308,8 @@ public:
     // process's whole use, the driver's own memory too, which the allocator's figures leave out), as
     // "h<heap> <local|host> <used MB>/<budget MB>" joined by " | ". Empty without the extension.
     [[nodiscard]] std::string driver_heaps() const;
+    // The driver's usage figure of the largest device-local heap, asked now (no ten reads a second): 0 where it gives none.
+    [[nodiscard]] std::uint64_t driver_usage_now() const;
 
     // Submits command buffers in order (waiting on `wait_semaphore` at `wait_stage` and signalling `signal_semaphore`
     // when given; `transfer_wait`, when not 0, also waits for the transfer queue to pass that value before the fragment

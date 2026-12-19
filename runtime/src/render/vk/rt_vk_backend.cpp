@@ -24,6 +24,7 @@
 #include <utility>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace galaxy::render::rt {
@@ -765,8 +766,24 @@ bool PassSet::make_pipeline(unsigned index) {
         info.stage.module = module;
         info.stage.pName = "main";
         info.layout = layout;
+        // --diagnostics memory: what the driver takes for itself with each pass, which no allocation of ours names (its shaders'
+        // working memory). One pass at a time then, so that a step is one pass's.
+        const bool weighed = ::galaxy::diagnosing(::galaxy::kDiagnoseMemory);
+        static std::mutex one_at_a_time;
+        std::unique_lock<std::mutex> alone(one_at_a_time, std::defer_lock);
+        std::uint64_t before = 0u;
+        if (weighed) {
+            alone.lock();
+            before = vk::Context::get().driver_usage_now();
+        }
         const auto began = std::chrono::steady_clock::now();
         made = create_pipelines(device, cold ? VK_NULL_HANDLE : cache, 1u, &info, nullptr, &pipelines[index]) == VK_SUCCESS;
+        if (weighed) {
+            const std::uint64_t after = vk::Context::get().driver_usage_now();
+            std::fprintf(stderr, "[vram] pass %s: the driver's usage %.1f -> %.1f MB\n", kRtShaderNames[index],
+                         static_cast<double>(before) / 1048576.0, static_cast<double>(after) / 1048576.0);
+            alone.unlock();
+        }
         destroy_module(device, module, nullptr);
         if (made) {
             rt_note_slow_pass(index, began);

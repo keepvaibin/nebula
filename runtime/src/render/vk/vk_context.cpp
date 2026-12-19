@@ -2648,6 +2648,25 @@ std::string Context::driver_heaps() const {
     return out;
 }
 
+std::uint64_t Context::driver_usage_now() const {
+    if (!memory_budget_ || physical_ == VK_NULL_HANDLE) {
+        return 0u;
+    }
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT extension{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 memory2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    memory2.pNext = &extension;
+    vkGetPhysicalDeviceMemoryProperties2(physical_, &memory2);
+    std::uint64_t used = 0u, largest = 0u;
+    for (std::uint32_t i = 0; i < memory2.memoryProperties.memoryHeapCount; ++i) {
+        const VkMemoryHeap& heap = memory2.memoryProperties.memoryHeaps[i];
+        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u && heap.size > largest) {
+            largest = heap.size;
+            used = extension.heapUsage[i];
+        }
+    }
+    return used;
+}
+
 std::string Context::memory_type_stats() const {
     if (allocator_ == nullptr) {
         return {};
