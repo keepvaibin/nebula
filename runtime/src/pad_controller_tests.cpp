@@ -459,6 +459,89 @@ void test_output_reports() {
            "full-range rumble needs firmware 2.24, the Edge, or an unknown version");
 }
 
+// GH/101: what a pad is sent, by its link and its maker, is SDL 3.4.18's report byte for byte (SDL_hidapi_ps4.c and
+// SDL_hidapi_ps5.c, InternalSendJoystickEffect); ours differ where the comment says so.
+void test_reports_as_sdl() {
+    ps::Effects e;
+    e.rumble_left = 0x80;
+    e.rumble_right = 0x40;
+    e.led = {1, 2, 3};
+    e.apply_rumble = e.apply_led = true;
+    const auto sealed = [](Bytes r) {
+        const std::uint32_t crc = ps::report_crc(0xa2, std::span<const std::uint8_t>(r.data(), r.size() - 4u));
+        put32(r, r.size() - 4u, crc);
+        return r;
+    };
+    const auto is = [](const Bytes& out, std::size_t size, const Bytes& want) {
+        return size == want.size() && std::equal(want.begin(), want.end(), out.begin());
+    };
+    const ps::Capabilities sony;
+    ps::Capabilities licensed;
+    licensed.official = false;
+    Bytes out(600, 0xee);
+
+    Bytes want(32, 0);
+    want[0] = 0x05; want[1] = 0x03; want[4] = 0x40; want[5] = 0x80; want[6] = 1; want[7] = 2; want[8] = 3;
+    expect(is(out, ps::build_pad_report(ps::Model::DualShock4, ps::Transport::Usb, sony, e, out), want), "SDL: DualShock 4, USB");
+    want[1] = 0x07;
+    expect(is(out, ps::build_pad_report(ps::Model::DualShock4, ps::Transport::Usb, licensed, e, out), want),
+           "SDL: a licensed DualShock 4 takes every flag at once");
+    expect(is(out, ps::build_pad_report(ps::Model::DualShock4, ps::Transport::Bluetooth, licensed, e, out), sealed(want)),
+           "SDL: a licensed DualShock 4 over Bluetooth takes the USB report with a check at its end");
+    want.assign(78, 0);
+    want[0] = 0x11; want[1] = 0xc4; want[3] = 0x03; want[6] = 0x40; want[7] = 0x80; want[8] = 1; want[9] = 2; want[10] = 3;
+    expect(is(out, ps::build_pad_report(ps::Model::DualShock4, ps::Transport::Bluetooth, sony, e, out), sealed(want)),
+           "SDL: DualShock 4, Bluetooth");
+
+    want.assign(48, 0);
+    want[0] = 0x02; want[1] = 0x02; want[2] = 0x04; want[3] = 0x40; want[4] = 0x80; want[39] = 0x04; want[45] = 1; want[46] = 2; want[47] = 3;
+    for (const ps::Model model : {ps::Model::DualSense, ps::Model::DualSenseEdge}) {
+        expect(is(out, ps::build_pad_report(model, ps::Transport::Usb, sony, e, out), want), "SDL: DualSense and Edge, USB");
+    }
+    Bytes bluetooth(78, 0);
+    bluetooth[0] = 0x31;
+    bluetooth[1] = 0x50;  // ours numbers its reports (the kernel's driver does); SDL leaves them 0
+    bluetooth[2] = 0x10;
+    std::copy(want.begin() + 1, want.end(), bluetooth.begin() + 3);
+    e.sequence = 5;
+    for (const ps::Model model : {ps::Model::DualSense, ps::Model::DualSenseEdge}) {
+        expect(is(out, ps::build_pad_report(model, ps::Transport::Bluetooth, sony, e, out), sealed(bluetooth)),
+               "SDL: DualSense and Edge, Bluetooth");
+    }
+    expect(ps::build_pad_report(ps::Model::DualShock4, ps::Transport::Usb, licensed, e, std::span(out).first(31)) == 0u,
+           "a short buffer is refused for a licensed pad too");
+}
+
+// GH/101: the link is read from what the pad sends, not only from its path's name.
+void test_transport() {
+    using T = ps::Transport;
+    expect(ps::transport_of(0x054c, false, 64) == T::Usb && ps::transport_of(0x054c, false, 0) == T::Usb, "USB reads 64 bytes");
+    expect(ps::transport_of(0x054c, true, 547) == T::Bluetooth && ps::transport_of(0x054c, true, 0) == T::Bluetooth,
+           "a Bluetooth path is Bluetooth");
+    expect(ps::transport_of(0x054c, false, 547) == T::Bluetooth && ps::transport_of(0x054c, false, 78) == T::Bluetooth,
+           "a Sony pad that reads Bluetooth's lengths is on Bluetooth whatever its path says");
+    expect(ps::transport_of(0x0f0d, false, 547) == T::Usb, "another maker's lengths say nothing");
+
+    Bytes r(78, 0);
+    for (int id = 0; id < 256; ++id) {
+        r[0] = static_cast<std::uint8_t>(id);
+        put32(r, 74, ps::report_crc(0xa1, std::span<const std::uint8_t>(r.data(), 74)));
+        expect(ps::is_bluetooth_report(ps::Model::DualShock4, r) == (id >= 0x11 && id <= 0x19), "DualShock 4: 0x11 to 0x19");
+        expect(ps::is_bluetooth_report(ps::Model::DualSense, r) == (id == 0x31) &&
+                   ps::is_bluetooth_report(ps::Model::DualSenseEdge, r) == (id == 0x31),
+               "DualSense: 0x31");
+    }
+    r[0] = 0x31;
+    expect(!ps::is_bluetooth_report(ps::Model::DualSense, r), "a bad check says nothing of the link");
+    Bytes padded(547, 0);  // as Windows gives it: the handle's length, zero after the report
+    padded[0] = 0x11;
+    put32(padded, 74, ps::report_crc(0xa1, std::span<const std::uint8_t>(padded.data(), 74)));
+    expect(ps::is_bluetooth_report(ps::Model::DualShock4, padded), "the handle's padding is not part of the report");
+    expect(!ps::is_bluetooth_report(ps::Model::DualShock4, {}) &&
+               !ps::is_bluetooth_report(ps::Model::DualShock4, std::span<const std::uint8_t>(padded).first(77)),
+           "a short report");
+}
+
 void test_products() {
     expect(ps::model_for_product(0x054c, 0x05c4) == ps::Model::DualShock4, "DualShock 4");
     expect(ps::model_for_product(0x054c, 0x09cc) == ps::Model::DualShock4, "DualShock 4 (2016)");
@@ -1612,6 +1695,8 @@ int main() {
     test_dualsense();
     test_calibration();
     test_output_reports();
+    test_reports_as_sdl();
+    test_transport();
     test_products();
     test_steam();
     test_steam_deck();

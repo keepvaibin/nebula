@@ -142,6 +142,8 @@ galaxy_test(galaxy_wiimote_speaker_tests SOURCES ${rt}/wiimote_speaker_tests.cpp
 galaxy_test(galaxy_wiimote_setup_tests SOURCES ${rt}/wiimote_setup_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_wiimote_hid_tests SOURCES ${rt}/wiimote_hid_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_switch_controller_tests SOURCES ${rt}/switch_controller_tests.cpp LIBS galaxy_native_input)
+# What waits to be written to a HID controller: refused, replaced, lost and sent again (hid_output_queue.h, GH/101).
+galaxy_test(galaxy_hid_output_queue_tests SOURCES ${rt}/hid_output_queue_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp LIBS galaxy_native_input)
 galaxy_test(galaxy_co_star_tests SOURCES ${rt}/input/co_star_tests.cpp ${rt}/input/co_star.cpp
     LIBS galaxy_runtime_settings galaxy_native_input)

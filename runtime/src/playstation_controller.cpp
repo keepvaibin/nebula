@@ -363,6 +363,14 @@ bool decode_report(Model model, Transport transport, std::span<const std::uint8_
     return true;
 }
 
+namespace {
+// The check a Bluetooth output report ends with.
+void seal_output(std::span<std::uint8_t> report) noexcept {
+    const std::uint32_t crc = report_crc(0xa2, report.first(report.size() - 4u));
+    for (std::size_t i = 0; i < 4; ++i) report[report.size() - 4u + i] = static_cast<std::uint8_t>(crc >> (8 * i));
+}
+}  // namespace
+
 std::size_t output_report_bytes(Model model, Transport transport) noexcept {
     if (transport == Transport::Bluetooth) return kBluetoothReportBytes;
     return model == Model::DualShock4 ? 32u : 48u;
@@ -427,11 +435,30 @@ std::size_t build_output_report(Model model, Transport transport, const Effects&
             effects[46] = e.led[2];
         }
     }
-    if (bluetooth) {
-        const std::uint32_t crc = report_crc(0xa2, std::span<const std::uint8_t>(out.data(), size - 4));
-        for (std::size_t i = 0; i < 4; ++i) out[size - 4 + i] = static_cast<std::uint8_t>(crc >> (8 * i));
-    }
+    if (bluetooth) seal_output(out.first(size));
     return size;
+}
+
+std::size_t build_pad_report(Model model, Transport transport, const Capabilities& caps, const Effects& e,
+                             std::span<std::uint8_t> out) noexcept {
+    if (caps.official || model != Model::DualShock4) return build_output_report(model, transport, e, out);
+    const std::size_t size = build_output_report(model, Transport::Usb, e, out);
+    if (size == 0u) return 0;
+    out[1] = 0x07;  // the motors, the light and its blinking (none)
+    if (transport == Transport::Bluetooth) seal_output(out.first(size));
+    return size;
+}
+
+Transport transport_of(std::uint16_t vendor, bool bluetooth_path, std::size_t input_bytes) noexcept {
+    const bool bluetooth = bluetooth_path || (vendor == kSonyVendorId && input_bytes >= kBluetoothReportBytes);
+    return bluetooth ? Transport::Bluetooth : Transport::Usb;
+}
+
+bool is_bluetooth_report(Model model, std::span<const std::uint8_t> report) noexcept {
+    if (report.empty()) return false;
+    const bool state = model != Model::DualShock4 ? report[0] == kDualSenseBluetooth
+                                                  : report[0] >= kDualShock4BluetoothFirst && report[0] <= kDualShock4BluetoothLast;
+    return state && bluetooth_crc_valid(report);
 }
 
 std::uint16_t dualsense_firmware(std::span<const std::uint8_t> f) noexcept {
