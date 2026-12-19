@@ -99,6 +99,16 @@ struct PassSet {
     VkPipeline pipelines[static_cast<unsigned>(RtShader::Count)]{};
     bool refused[static_cast<unsigned>(RtShader::Count)]{};
     [[nodiscard]] bool make_pipeline(unsigned index);  // false: refused (remembered), or no layout yet
+    // What its threads and its end call, and the cache they compile with, as they were at its making: a set can outlive its
+    // device's place in the Context (rt_release_prepared), whose volk pointers and cache are the next device's by then.
+    PFN_vkCreateShaderModule create_module = vkCreateShaderModule;
+    PFN_vkDestroyShaderModule destroy_module = vkDestroyShaderModule;
+    PFN_vkCreateComputePipelines create_pipelines = vkCreateComputePipelines;
+    PFN_vkDestroyPipeline destroy_pipeline = vkDestroyPipeline;
+    PFN_vkDestroyPipelineLayout destroy_layout = vkDestroyPipelineLayout;
+    PFN_vkDestroySampler destroy_sampler = vkDestroySampler;
+    PFN_vkDestroyDescriptorSetLayout destroy_set_layout = vkDestroyDescriptorSetLayout;
+    VkPipelineCache cache = VK_NULL_HANDLE;
     std::chrono::steady_clock::time_point making_since{};
     unsigned making_count = 0u, making_later = 0u;
     RtMaking maker;
@@ -109,17 +119,17 @@ struct PassSet {
         maker.wait();  // nothing its threads use goes before they are done
         for (const VkPipeline pipeline : pipelines) {
             if (pipeline != VK_NULL_HANDLE) {
-                vkDestroyPipeline(device, pipeline, nullptr);
+                destroy_pipeline(device, pipeline, nullptr);
             }
         }
         if (layout != VK_NULL_HANDLE) {
-            vkDestroyPipelineLayout(device, layout, nullptr);
+            destroy_layout(device, layout, nullptr);
         }
         if (sampler != VK_NULL_HANDLE) {
-            vkDestroySampler(device, sampler, nullptr);
+            destroy_sampler(device, sampler, nullptr);
         }
         if (set_layout != VK_NULL_HANDLE) {
-            vkDestroyDescriptorSetLayout(device, set_layout, nullptr);
+            destroy_set_layout(device, set_layout, nullptr);
         }
     }
 };
@@ -457,6 +467,9 @@ bool Backend::State::make_passes() {
     if (!taken) {
         set = std::make_unique<PassSet>();
         set->device = device;
+        // The renderer's pipeline cache (written to its file): a later start, or ray tracing turned on again, loads a pass from
+        // it instead of compiling it, whatever the driver's own disk cache holds.
+        set->cache = vk::shared_pipeline_cache();
     }
     // The pass slots in their order (rt_vk_backend.h), then the fixed sampler.
     VkDescriptorSetLayoutBinding bindings[vk_pass::kSlotCount + 1u]{};
@@ -661,7 +674,16 @@ bool Backend::clear_ready() noexcept {
 // Made beside the frames, no pass ahead (rt_backend.h rt_prepares_ahead: Direct3D 12's gate alone needs them).
 bool rt_prepares_ahead() noexcept { return false; }
 bool rt_prepare(gpu::Device*) { return false; }
-void rt_release_prepared() noexcept { delete std::exchange(g_left, nullptr); }  // waited for: the device goes
+// The device goes, lost: a pass still in the driver is not waited for (23 s of a cold compile held the game, F-027). Its set,
+// and the device under it, go behind the new device's start.
+void rt_release_prepared() noexcept {
+    PassSet* const left = std::exchange(g_left, nullptr);
+    if (left != nullptr && left->maker.busy()) {
+        vk::Context::get().retire_with([left] { delete left; });  // (its end waits for its threads)
+    } else {
+        delete left;
+    }
+}
 unsigned Backend::passes_left_for_later() const noexcept { return 0u; }
 void Backend::wait() noexcept {
     if (state_ != nullptr) {
@@ -696,7 +718,7 @@ bool PassSet::make_pipeline(unsigned index) {
     VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     module_info.codeSize = code.size;
     module_info.pCode = static_cast<const std::uint32_t*>(code.data);
-    bool made = code.size != 0u && vkCreateShaderModule(device, &module_info, nullptr, &module) == VK_SUCCESS;
+    bool made = code.size != 0u && create_module(device, &module_info, nullptr, &module) == VK_SUCCESS;
     if (made) {
         VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
@@ -704,13 +726,10 @@ bool PassSet::make_pipeline(unsigned index) {
         info.stage.module = module;
         info.stage.pName = "main";
         info.layout = layout;
-        // With the renderer's pipeline cache (written to its file): a later start, or ray tracing turned on again, loads
-        // the pass from it instead of compiling it, whatever the driver's own disk cache holds.
         const auto began = std::chrono::steady_clock::now();
         const bool cold = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines);  // and the driver's: vk_context.cpp
-        const VkPipelineCache cache = cold ? VK_NULL_HANDLE : vk::shared_pipeline_cache();
-        made = vkCreateComputePipelines(device, cache, 1u, &info, nullptr, &pipelines[index]) == VK_SUCCESS;
-        vkDestroyShaderModule(device, module, nullptr);
+        made = create_pipelines(device, cold ? VK_NULL_HANDLE : cache, 1u, &info, nullptr, &pipelines[index]) == VK_SUCCESS;
+        destroy_module(device, module, nullptr);
         if (made) {
             rt_note_slow_pass(index, began);
             ::galaxy::bench::note_pipeline(kRtShaderNames[index], ::galaxy::bench::PipelineSet::Tracer, began, !cold);

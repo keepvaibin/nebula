@@ -2154,6 +2154,7 @@ void RendererVk::shutdown() {
     context.shutdown();
     present_pacer_.reset();
     if (!keep_window_) {
+        context.join_retired();  // the end, no lost device: nothing is left in the driver
         host_window::close_game_window(*window_owner_);
         window_ = nullptr;
         window_shown_ = false;

@@ -1884,6 +1884,34 @@ void Context::shutdown() noexcept {
         vmaDestroyAllocator(allocator_);
         allocator_ = nullptr;
     }
+    if (device_ != VK_NULL_HANDLE && retiring()) {
+        // The old device's own functions: volk's are the new device's once it is made.
+        const auto destroy_cache = reinterpret_cast<PFN_vkDestroyPipelineCache>(vkGetDeviceProcAddr(device_, "vkDestroyPipelineCache"));
+        const auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device_, "vkDestroyDevice"));
+        std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made beside it\n");
+        retired_.emplace_back([finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
+                               instance = instance_, messenger = messenger_, destroy_cache, destroy_device,
+                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance] {
+            const auto began = std::chrono::steady_clock::now();
+            for (const std::function<void()>& step : finish) {
+                step();
+            }
+            for (const VkPipelineCache cache : caches) {
+                destroy_cache(device, cache, nullptr);
+            }
+            destroy_device(device, nullptr);
+            if (messenger != VK_NULL_HANDLE) {
+                destroy_messenger(instance, messenger, nullptr);
+            }
+            destroy_instance(instance, nullptr);
+            std::fprintf(stderr, "[vulkan] the lost device is gone, %.1f s after the new one's start\n",
+                         std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+        });
+        device_ = VK_NULL_HANDLE;
+        instance_ = VK_NULL_HANDLE;
+        messenger_ = VK_NULL_HANDLE;
+        pipeline_barrier2_ = nullptr;
+    }
     if (device_ != VK_NULL_HANDLE) {
         vkDestroyDevice(device_, nullptr);
         device_ = VK_NULL_HANDLE;
@@ -1902,6 +1930,15 @@ void Context::shutdown() noexcept {
     async_queue_ = VK_NULL_HANDLE;
     async_wait_ = VK_NULL_HANDLE;
     async_wait_value_ = 0u;
+}
+
+void Context::retire_with(std::function<void()> finish) { finish_retired_.push_back(std::move(finish)); }
+
+void Context::join_retired() noexcept {
+    for (std::thread& thread : retired_) {
+        thread.join();
+    }
+    retired_.clear();
 }
 
 void Context::wait_next_submit(VkSemaphore timeline, std::uint64_t value) noexcept {
