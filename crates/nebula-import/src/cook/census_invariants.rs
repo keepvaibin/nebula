@@ -293,7 +293,7 @@ pub(super) fn stem(file: &str) -> String {
 }
 
 /// Every surface of a model, read by the tables.
-fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Vec<Fact> {
+pub(super) fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Vec<Fact> {
     let ir = laid.ir;
     let splits: Vec<Result<Split, String>> = ir.materials.iter().map(art_split::split).collect();
     let kept: Vec<Option<Split>> = splits.iter().map(|s| s.as_ref().ok().cloned()).collect();
