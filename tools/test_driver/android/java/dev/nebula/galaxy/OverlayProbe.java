@@ -181,6 +181,7 @@ final class OverlayProbe extends Thread {
         say(line.toString());
         capture("idle");
         touchEvery(places);
+        readers(places);
         onUi(() -> {
             controls.startArranging();
             return null;
@@ -238,6 +239,50 @@ final class OverlayProbe extends Thread {
         expect("A let go of two", 0, 0, push);
         f.up(0);
         expect("all let go", 0, 0, 0);
+    }
+
+    // What a screen reader gets (C-35): a named node for every control, each name once, its bounds around the control as drawn; a
+    // double tap (ACTION_CLICK) presses a button and lets it go, and the stick and the D-pad take none.
+    private void readers(float[] p) {
+        final android.view.accessibility.AccessibilityNodeProvider nodes = onUi(controls::getAccessibilityNodeProvider);
+        final android.view.accessibility.AccessibilityNodeInfo host =
+                onUi(() -> nodes.createAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeProvider.HOST_VIEW_ID));
+        check(host != null && host.getChildCount() == p.length / 3, "reader: one node for each control");
+        final java.util.Set<String> names = new java.util.HashSet<>();
+        for (int i = 0; i < p.length / 3; ++i) {
+            final int id = i;
+            final String name = i < NAMES.length ? NAMES[i] : i == NAMES.length ? "DPAD" : "STICK";
+            // places() gives the ten buttons, the D-pad and the stick; the nodes go by the place in a saved layout.
+            final int node = i < NAMES.length ? i : i == NAMES.length ? TouchControlsView.ITEM_DPAD : TouchControlsView.ITEM_STICK;
+            final android.view.accessibility.AccessibilityNodeInfo info = onUi(() -> nodes.createAccessibilityNodeInfo(node));
+            if (info == null) {
+                check(false, "reader: " + name + " has a node");
+                continue;
+            }
+            final CharSequence said = info.getContentDescription();
+            check(said != null && said.length() > 0 && names.add(said.toString()), "reader: " + name + " has a name of its own: " + said);
+            final android.graphics.Rect at = new android.graphics.Rect();
+            info.getBoundsInScreen(at);
+            check(Math.abs(at.exactCenterX() - originX - p[id * 3]) <= 1.5f && Math.abs(at.exactCenterY() - originY - p[id * 3 + 1]) <= 1.5f
+                    && at.width() >= 2 * p[id * 3 + 2] - 2 && at.width() <= 2 * p[id * 3 + 2] + 4, "reader: " + name + " is where it is drawn: " + at);
+            final boolean button = i < NAMES.length;
+            final boolean pressed = onUi(() -> nodes.performAction(node, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null));
+            check(pressed == button && info.isClickable() == button, "reader: " + name + (button ? " can be pressed" : " takes no press"));
+            if (button) {
+                expect("reader: " + name + " pressed", buttonBit(i), 0, 0);
+                SystemClock.sleep(250);
+            }
+            expect("reader: " + name + " let go", 0, 0, 0);
+        }
+    }
+
+    private void check(boolean ok, String what) {
+        ++checks;
+        if (ok) {
+            ++right;
+        } else {
+            say("shape " + shape + " wrong: " + what);
+        }
     }
 
     private int buttonBit(int index) {

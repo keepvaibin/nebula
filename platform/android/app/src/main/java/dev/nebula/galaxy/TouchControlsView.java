@@ -73,8 +73,8 @@ final class TouchControlsView extends View {
     private static final int HOME_BUTTON = 6;
     private static final int TWO_BUTTON = 9;
     // Places in a saved layout: the buttons', then these.
-    private static final int ITEM_STICK = 10;
-    private static final int ITEM_DPAD = 11;
+    static final int ITEM_STICK = 10;
+    static final int ITEM_DPAD = 11;
     private static final float SIZE_MIN = 0.4f;
     private static final float SIZE_MAX = 2.0f;
 
