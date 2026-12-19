@@ -27,7 +27,7 @@ namespace galaxy::apple {
 
 namespace {
 
-// The game's data (game.pak, 3.7 GB, made again from the disc at any time) is kept out of iCloud and iTunes backups and
+// The game's data (game.pak, 4.2 GB, made again from the disc at any time) is kept out of iCloud and iTunes backups and
 // out of Time Machine (NSURLIsExcludedFromBackupKey on its folder): a backup of a phone holds only what cannot be made
 // again (App Store Review Guideline 2.23). The saves beside it are backed up.
 void exclude_from_backup(const std::filesystem::path& folder) {

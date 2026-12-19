@@ -20,7 +20,7 @@
 #   -c       the identity codesign signs with (default "-": an ad-hoc signature, which the Simulator runs; a device needs
 #            an Apple Development identity and -e).
 #   -e       the provisioning profile (embedded.mobileprovision) a device build carries; its entitlements are the
-#            signature's. Give its App ID Extended Virtual Addressing: game.pak (3.7 GB) is mapped whole.
+#            signature's. Give its App ID Extended Virtual Addressing: game.pak (4.2 GB) is mapped whole.
 #   -n       an app with no mod support (CMake NEBULA_MODS=OFF; the environment variable NEBULA_MODS=OFF does the same):
 #            only the plain game module, no .luma type or nebula: link in the Info.plist and no usage text.
 #   -R       the tracer's SPIR-V at its Metal places (build_macos.sh -R's folder): the app's tracer MSL, made with the Mac
