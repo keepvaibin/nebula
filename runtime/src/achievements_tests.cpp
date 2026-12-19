@@ -166,7 +166,12 @@ void planted_faults(const std::filesystem::path& path) {
 
 int main() {
     namespace ach = galaxy::achievements;
-    const std::filesystem::path path = galaxy::test_temp_path("nebula_achievements_test.ini");
+    // A folder of its own: the state file and the handed-over import have one name each, beside the file. Two runs of this test
+    // side by side (the two builds' sets) shared them in the temporary folder and wrote over each other's, 12-19.
+    const std::filesystem::path folder = galaxy::test_temp_path("nebula_achievements_test");
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "achievements.ini";
     std::filesystem::remove(path);
     std::filesystem::remove(backup_of(path));
     ach::set_path_for_tests(path);
@@ -216,6 +221,8 @@ int main() {
     expect(ach::unlocked("no_miss_120") && ach::unlocked("coins999"), "read back after the batch");
 
     // An entry whose day cannot be read is unlocked all the same.
+    // The store is closed first (here and below): what it still has to write would go over the file made by hand.
+    ach::set_path_for_tests({});
     {
         std::ofstream out(path, std::ios::trunc);
         out << "comets=yesterday\n";
@@ -237,6 +244,7 @@ int main() {
     expect(!ach::unlocked("mod:example/second"), "another of the mod's is still locked");
 
     // Save export and import (P-119): another install's unlocks merged in, the earlier time kept.
+    ach::set_path_for_tests({});
     {
         std::ofstream out(path, std::ios::trunc);
         out << "comets=2026-03-01T00:00:00Z\n";
@@ -253,6 +261,7 @@ int main() {
     expect(ach::unlocked("coins999") && ach::unlocked_date("comets") != 0, "written to the file");
 
     // Handed over by another process: merged at the first read, then its file removed.
+    ach::set_path_for_tests({});
     {
         std::ofstream out(path.parent_path() / std::string(ach::kImportFileName), std::ios::trunc);
         out << "gateway=2026-06-06T00:00:00Z\n";
@@ -315,8 +324,9 @@ int main() {
     expect(ach::unlocked("gateway") && !ach::unlocked("luigi_play"), "after load the unlocks are read from memory");
 
     planted_faults(path);
-    std::filesystem::remove(path);
-    std::filesystem::remove(backup_of(path));
+    ach::set_path_for_tests({});
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
     if (s_failures == 0) std::printf("achievements: all passed\n");
     return s_failures == 0 ? 0 : 1;
 }
