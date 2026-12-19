@@ -92,8 +92,9 @@ def test_for(index, stage, scenario, disc=None, window=None, paths=None):
             "save": dict({"spin": True}, **stops_with_save()[index][2]), "stage": {"name": stage, "scenario": scenario},
             "limit_seconds": 240, "steps": steps, "expect": []}
     if (stage, scenario) in BLACK_AFTER:
-        test["expect"].append({"picture": "after", "box": [0, 0] + [int(v) for v in window or (1280, 720)],
-                               "mean_rgb": [0, 0, 0], "within": 0, "one_colour": True})
+        # The box lies where a tablet draws no touch control, in a window of any of the tour's sizes.
+        test["expect"].append({"picture": "after", "box": [560, 280, 160, 160], "mean_rgb": [0, 0, 0], "within": 0,
+                               "one_colour": True})
     if disc:
         test["disc"] = disc
     if window:
