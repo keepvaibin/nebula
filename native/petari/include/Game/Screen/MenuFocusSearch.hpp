@@ -24,8 +24,12 @@ namespace MenuFocusSearch {
         return best;
     }
 
-    // The nearest place in the direction from place `from`: the distance along it and one and three quarter times the
-    // distance across it, so one straight ahead wins over a closer one off to the side. None ahead: `from`.
+    // The nearest place in the direction from place `from`: the distance along it and 1.9 times the distance across it,
+    // so one straight ahead wins over a closer one off to the side. None ahead: `from`. Two layouts hold the number: up
+    // from the star select's Back is the star over it (under 2, where the one above that ties), and LumaKit's rows in the
+    // pause menu go across to each other, not up to Quit (over 1.81).
+    constexpr f32 kAcrossWeight = 1.9f;
+
     inline s32 next(const Vec2f* pPlaces, s32 count, s32 from, f32 dx, f32 dy) {
         s32 best = from;
         f32 bestScore = 0.0f;
@@ -37,7 +41,7 @@ namespace MenuFocusSearch {
                 continue;
             }
             const f32 side = x * dy - y * dx;
-            const f32 score = along + 1.75f * (side < 0.0f ? -side : side);
+            const f32 score = along + kAcrossWeight * (side < 0.0f ? -side : side);
             if (best == from || score < bestScore) {
                 best = i;
                 bestScore = score;

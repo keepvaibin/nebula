@@ -64,6 +64,16 @@ int main() {
     expect(next(map, 3, 0, 1.0f, 0.0f) == 2, "straight ahead wins", next(map, 3, 0, 1.0f, 0.0f));
     expect(next(map, 3, 0, 0.0f, 1.0f) == 1, "up: the one above");
 
+    // The pause menu with a mod's four entries, as LumaKit's kit.menu places them: Back and Quit moved up, two rows of two,
+    // Settings. The fourth entry is disabled, so it is no place.
+    const Vec2f pause[] = {Vec2f(0.0f, 48.0f),     Vec2f(0.0f, -12.0f),     Vec2f(-105.0f, -70.0f),
+                           Vec2f(105.0f, -70.0f), Vec2f(-105.0f, -115.0f), Vec2f(0.0f, -161.0f)};
+    expect(next(pause, 6, 2, 1.0f, 0.0f) == 3, "right from a mod's entry: the one beside it, not Quit", next(pause, 6, 2, 1.0f, 0.0f));
+    expect(next(pause, 6, 3, -1.0f, 0.0f) == 2, "and left back", next(pause, 6, 3, -1.0f, 0.0f));
+    expect(next(pause, 6, 1, -1.0f, 0.0f) == 2, "left from Quit: the first entry", next(pause, 6, 1, -1.0f, 0.0f));
+    expect(next(pause, 6, 3, 0.0f, -1.0f) == 5, "down past the disabled entry: Settings", next(pause, 6, 3, 0.0f, -1.0f));
+    expect(next(pause, 6, 5, -1.0f, 0.0f) == 4, "left from Settings: the entry over it", next(pause, 6, 5, -1.0f, 0.0f));
+
     std::printf(sFailures == 0 ? "menu focus: all passed\n" : "menu focus: %d failed\n", sFailures);
     return sFailures == 0 ? 0 : 1;
 }
