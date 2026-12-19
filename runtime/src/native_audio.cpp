@@ -105,7 +105,10 @@ std::unique_ptr<AudioDevice> open_null_audio_device(std::uint32_t rate) {
 }
 
 struct NativeGameAudio::State {
-    std::unique_ptr<AudioDevice> device;
+    // The device, set once at the setup and never cleared: its render calls go on until its destructor returns, and by then
+    // `owned` holds nothing (a unique_ptr's reset clears it before it deletes).
+    AudioDevice* device{};
+    std::unique_ptr<AudioDevice> owned;
     std::unique_ptr<galaxy::audio::AudioMixer> mixer;
     float master{1.0f};
     bool master_started{};
@@ -123,8 +126,6 @@ struct NativeGameAudio::State {
     bool started{};
     std::uint64_t output_changes_told{};  // the output's report last said (take_output_note)
 
-    // The device first: its render calls read everything here, and its destructor returns only when none runs.
-    ~State() { device.reset(); }
 
     void render(float* out, std::uint32_t frames, std::uint32_t rate) {
         const std::span<const Speaker> speakers = device->speakers();
@@ -157,7 +158,9 @@ struct NativeGameAudio::State {
 };
 
 NativeGameAudio::NativeGameAudio() : state_(std::make_unique<State>()) {}
-NativeGameAudio::~NativeGameAudio() = default;
+// The device first, while state_ is still held: its render calls read everything there and make the game's frames through
+// this object, and its destructor returns only when none runs.
+NativeGameAudio::~NativeGameAudio() { state_->owned.reset(); }
 
 void NativeGameAudio::setup(NebulaVoice* voices, std::uint32_t count, const NebulaEffectLine* effects,
                             bool device) {
@@ -165,8 +168,9 @@ void NativeGameAudio::setup(NebulaVoice* voices, std::uint32_t count, const Nebu
     std::uint32_t rate = 48000u;
     if (device) {
         // An extension's NEBULA_EXT_NO_SOUND_DEVICE: the clock pulls, nothing reaches a device.
-        s.device = (galaxy::extensions::flags() & NEBULA_EXT_NO_SOUND_DEVICE) != 0u ? open_null_audio_device(rate)
-                                                                                    : open_audio_device();
+        s.owned = (galaxy::extensions::flags() & NEBULA_EXT_NO_SOUND_DEVICE) != 0u ? open_null_audio_device(rate)
+                                                                                   : open_audio_device();
+        s.device = s.owned.get();
         rate = s.device->rate();
     }
     if (s.device != nullptr) {

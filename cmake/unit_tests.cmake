@@ -155,6 +155,8 @@ galaxy_test(galaxy_audio_mixer_tests SOURCES ${rt}/audio_mixer_tests.cpp LIBS ga
 galaxy_test(galaxy_speaker_law_tests SOURCES ${rt}/speaker_law_tests.cpp LIBS galaxy_audio_mixer)
 # GH/84: the sound made ahead of a device that may ask for 64 frames at a time (ahead_output.h): stalls, bursts, drift.
 galaxy_test(galaxy_ahead_output_tests SOURCES ${rt}/ahead_output_tests.cpp)
+# The game's output ends while its device still asks for sound: every call reaches the device it runs on (native_audio.cpp).
+galaxy_test(galaxy_native_audio_tests SOURCES ${rt}/native_audio_tests.cpp ${rt}/native_audio.cpp LIBS galaxy_audio_mixer)
 # AD2/AU7: the output's true-peak limiter (audio_limiter.h): under -1 dBTP, never clipped.
 galaxy_test(galaxy_audio_limiter_tests SOURCES ${rt}/audio_limiter_tests.cpp)
 if(WIN32)
