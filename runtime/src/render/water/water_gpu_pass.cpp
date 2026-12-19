@@ -358,13 +358,23 @@ WaterHandle WaterGpuPass::resource(WaterResource r, std::uint32_t buffer) const 
 }
 
 bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stage) {
-    end_stage(device);
-    if (!stage.loaded()) {
-        return false;
-    }
-    stage_ = &stage;
-    for (auto& pair : resources_) {
-        pair = {kNoWaterHandle, kNoWaterHandle};
+    beginning_ = {};
+    return begin_stage_some(device, stage, nullptr) == Begun::Ready;
+}
+
+WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const WaterGpuStage& stage,
+                                                   const std::chrono::steady_clock::time_point* until) {
+    if (beginning_.stage != &stage) {
+        end_stage(device);
+        if (!stage.loaded()) {
+            return Begun::Refused;
+        }
+        for (auto& pair : resources_) {
+            pair = {kNoWaterHandle, kNoWaterHandle};
+        }
+        bodies_.assign(stage.data().bodies().size(), Body{});
+        beginning_.stage = &stage;
+        beginning_.enhanced.assign(bodies_.size(), EnhancedBodyC{});
     }
     bool ok = true;
     const auto image = [&](WaterImageDesc desc) {
@@ -373,162 +383,194 @@ bool WaterGpuPass::begin_stage(WaterGpuDevice& device, const WaterGpuStage& stag
         return h;
     };
     const WaterStageData& data = stage.data();
+    const auto bodies = static_cast<std::uint32_t>(bodies_.size());
+    auto& beds = beginning_.beds;
+    auto& enhanced = beginning_.enhanced;
 
-    // The stand-ins for a field and a shadow map the stage has none of.
-    {
-        const std::uint16_t deep = 0xFFFFu;  // water_common.hlsli kDepthDeep
-        WaterImageDesc d;
-        d.format = WaterFormat::R16ui;
-        d.width = d.height = 1u;
-        d.name = "Nebula Water No Field";
-        no_depth_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(&deep), sizeof deep));
-        const float far_away[2]{0.0f, 0.0f};
-        d.format = WaterFormat::Rg32f;
-        d.name = "Nebula Water No Shadow Map";
-        no_sun_depth_ =
-            device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(far_away), sizeof far_away));
-        ok = ok && no_depth_ != kNoWaterHandle && no_sun_depth_ != kNoWaterHandle;
-    }
-
-    // The falls' table: the clear layer's t8.
-    if (stage.falls() > 0u) {
-        WaterImageDesc d;
-        d.format = WaterFormat::Rgba32f;
-        d.width = static_cast<std::uint32_t>(kRtFallTexels);
-        d.height = stage.falls();
-        d.name = "Nebula Water Falls";
-        falls_ = device.make_filled_image(d, stage.falls_texels());
-        ok = ok && falls_ != kNoWaterHandle;
-    }
-
-    // The bodies: their frames, media, depth fields and falls.
-    bodies_.assign(data.bodies().size(), Body{});
-    std::uint32_t falls = 0u;
-    std::vector<std::uint16_t> beds;
-    std::vector<EnhancedBodyC> enhanced(bodies_.size());
-    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        Body& b = bodies_[i];
-        const NfldBody& raw = data.bodies()[i];
-        b.desc = data.body_desc(i);
-        b.fall = (raw.flags & kNfldBodyFall) != 0u;
-        if (b.fall) {
-            b.ribbon = data.fall_desc(i);
-            b.fall_slot = falls++;
+    // One thing a turn, in this order: the stand-ins, the falls' table, each body, what they gathered, the waves' spectrum, the
+    // images it turns into, the simulation's five pairs by halves, the falls' detail.
+    const std::uint32_t after_bodies = 2u + bodies;
+    const std::uint32_t pairs_from = after_bodies + 4u, detail_at = pairs_from + 10u;
+    for (bool any = false; beginning_.next <= detail_at && ok; ++beginning_.next, any = true) {
+        if (any && until != nullptr && std::chrono::steady_clock::now() >= *until) {
+            return Begun::More;
         }
-        const DepthFieldView field = data.field_of(raw);
-        if (field.header != nullptr && !field.fine.empty()) {
-            const Vec3 o{field.header->origin[0], field.header->origin[1], field.header->origin[2]};
-            b.depth.origin[0] = dot(o - b.desc.origin, b.desc.side);
-            b.depth.origin[1] = dot(o - b.desc.origin, b.desc.front);
-            b.depth.texel = field.header->texel;
-            b.depth.size = pack_size(field.header->width, field.header->height);
-            WaterImageDesc d;
-            d.format = WaterFormat::R16ui;
-            d.width = field.header->width;
-            d.height = field.header->height;
-            d.name = "Nebula Water Depth Field";
-            b.depth_image = device.make_filled_image(
-                d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(field.fine.data()), field.fine.size_bytes()));
-            ok = ok && b.depth_image != kNoWaterHandle;
-            b.bed_first = static_cast<std::uint32_t>(beds.size());
-            beds.insert(beds.end(), field.fine.begin(), field.fine.end());
-        }
-        EnhancedBodyC& e = enhanced[i];
-        put3(e.sigma_a, b.desc.medium.sigma_a);
-        e.g = b.desc.medium.g;
-        put3(e.sigma_s, b.desc.medium.sigma_s);
-        e.ior = b.desc.medium.ior;
-        put3(e.origin, body_surface(b.desc));
-        e.waves = b.desc.waves;
-        put3(e.up, b.desc.up);
-        e.roughness = 0.0f;
-        put3(e.side, b.desc.side);
-        e.fall = b.fall ? 1u + b.fall_slot : 0u;
-        put3(e.front, b.desc.front);
-        e.aeration_length = b.fall ? b.ribbon.aeration_length : 0.0f;
-        e.fluid_class = static_cast<std::uint32_t>(b.desc.medium.fluid_class);
-        e.depth = b.depth;
-    }
-    falls_count_ = falls;
-    {
-        WaterImageDesc d;
-        d.format = WaterFormat::R16ui;
-        d.width = kSeaBedsAcross;
-        d.height = std::max<std::uint32_t>(static_cast<std::uint32_t>((beds.size() + kSeaBedsAcross - 1u) / kSeaBedsAcross), 1u);
-        d.name = "Nebula Water Beds";
-        beds.resize(std::size_t{d.height} * kSeaBedsAcross, std::uint16_t{0xFFFFu});  // water_common.hlsli kDepthDeep
-        beds_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(beds.data()), beds.size() * 2u));
-        ok = ok && beds_ != kNoWaterHandle;
-    }
-    if (!enhanced.empty()) {
-        enhanced_bodies_ = device.make_filled_buffer(
-            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(enhanced.data()), enhanced.size() * sizeof(EnhancedBodyC)),
-            "Nebula Water Bodies");
-        ok = ok && enhanced_bodies_ != kNoWaterHandle;
-    }
+        const std::uint32_t turn = beginning_.next;
+        if (turn == 0u) {
+            // The stand-ins for a field and a shadow map the stage has none of.
+            {
+                const std::uint16_t deep = 0xFFFFu;  // water_common.hlsli kDepthDeep
+                WaterImageDesc d;
+                d.format = WaterFormat::R16ui;
+                d.width = d.height = 1u;
+                d.name = "Nebula Water No Field";
+                no_depth_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(&deep), sizeof deep));
+                const float far_away[2]{0.0f, 0.0f};
+                d.format = WaterFormat::Rg32f;
+                d.name = "Nebula Water No Shadow Map";
+                no_sun_depth_ =
+                    device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(far_away), sizeof far_away));
+                ok = ok && no_depth_ != kNoWaterHandle && no_sun_depth_ != kNoWaterHandle;
+            }
 
-    const WaterWaves& waves = stage.waves();
-    choppiness_ = waves.choppiness;
-    for (std::uint32_t c = 0; c < kCascades; ++c) {
-        tiles_[c] = waves.cascades[c].tile;
-        k_mean_[c] = waves.cascades[c].k_mean;
-        lost_[c] = waves.cascades[c].filtered_slope_variance;
-    }
-    {
-        WaterImageDesc d;
-        d.format = WaterFormat::Rgba32f;
-        d.dim = WaterDim::Tex2DArray;
-        d.width = d.height = kFftSize;
-        d.layers = kCascades;
-        d.name = "Nebula Water Spectrum";
-        h0_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(waves.texels.data()),
-                                                                         waves.texels.size() * sizeof(float)));
-        ok = ok && h0_ != kNoWaterHandle;
-    }
-    rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, 1u, "Nebula Water FFT Rows"});
-    spd_ = device.make_buffer(16u * kCascades, "Nebula Water Mip Counters");
-    ok = ok && spd_ != kNoWaterHandle;
-    for (std::uint32_t p = 0; p < 2u; ++p) {
-        auto& r = resources_;
-        r[static_cast<std::size_t>(WaterResource::Cascades)][p] =
-            image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, kFftMips, "Nebula Water Cascades"});
-        cascade_slopes_[p] =
-            image({WaterFormat::Rg16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, kFftMips, "Nebula Water Cascade Slopes"});
-        r[static_cast<std::size_t>(WaterResource::RippleState)][p] =
-            image({WaterFormat::Rg32f, WaterDim::Tex2DArray, kRippleSize, kRippleSize, 2u, 1u, 1u, "Nebula Water Ripple State"});
-        r[static_cast<std::size_t>(WaterResource::RippleShade)][p] =
-            image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kRippleSize, kRippleSize, 2u, 1u, 1u, "Nebula Water Ripple Shade"});
-        const WaterHandle splashes = device.make_buffer(std::uint64_t{kSplashCapacity} * 32u, "Nebula Water Splashes");
-        ok = ok && splashes != kNoWaterHandle;
-        r[static_cast<std::size_t>(WaterResource::Splashes)][p] = splashes;
-    }
-    // The falls' detail normals: a tiling field of crossing sine ridges (its slopes, RG32F), wrapped by the sampler.
-    if (falls > 0u) {
-        std::vector<float> n(static_cast<std::size_t>(kRibbonDetailSize) * kRibbonDetailSize * 2u);
-        const float k = 2.0f * 3.14159265358979f / static_cast<float>(kRibbonDetailSize);
-        for (std::uint32_t y = 0; y < kRibbonDetailSize; ++y) {
-            for (std::uint32_t x = 0; x < kRibbonDetailSize; ++x) {
-                const float fx = static_cast<float>(x) * k, fy = static_cast<float>(y) * k;
-                float* t = &n[(static_cast<std::size_t>(y) * kRibbonDetailSize + x) * 2u];
-                t[0] = 0.35f * std::cos(3.0f * fx + 2.0f * fy) + 0.2f * std::cos(7.0f * fx - 5.0f * fy);
-                t[1] = 0.25f * std::cos(3.0f * fx + 2.0f * fy) - 0.15f * std::cos(7.0f * fx - 5.0f * fy);
+        } else if (turn == 1u) {
+            // The falls' table: the clear layer's t8.
+            if (stage.falls() > 0u) {
+                WaterImageDesc d;
+                d.format = WaterFormat::Rgba32f;
+                d.width = static_cast<std::uint32_t>(kRtFallTexels);
+                d.height = stage.falls();
+                d.name = "Nebula Water Falls";
+                falls_ = device.make_filled_image(d, stage.falls_texels());
+                ok = ok && falls_ != kNoWaterHandle;
+            }
+
+        } else if (turn < after_bodies) {
+            // The bodies: their frames, media, depth fields and falls.
+            const std::uint32_t i = turn - 2u;
+            Body& b = bodies_[i];
+            const NfldBody& raw = data.bodies()[i];
+            b.desc = data.body_desc(i);
+            b.fall = (raw.flags & kNfldBodyFall) != 0u;
+            if (b.fall) {
+                b.ribbon = data.fall_desc(i);
+                b.fall_slot = beginning_.falls++;
+            }
+            const DepthFieldView field = data.field_of(raw);
+            if (field.header != nullptr && !field.fine.empty()) {
+                const Vec3 o{field.header->origin[0], field.header->origin[1], field.header->origin[2]};
+                b.depth.origin[0] = dot(o - b.desc.origin, b.desc.side);
+                b.depth.origin[1] = dot(o - b.desc.origin, b.desc.front);
+                b.depth.texel = field.header->texel;
+                b.depth.size = pack_size(field.header->width, field.header->height);
+                WaterImageDesc d;
+                d.format = WaterFormat::R16ui;
+                d.width = field.header->width;
+                d.height = field.header->height;
+                d.name = "Nebula Water Depth Field";
+                b.depth_image = device.make_filled_image(
+                    d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(field.fine.data()), field.fine.size_bytes()));
+                ok = ok && b.depth_image != kNoWaterHandle;
+                b.bed_first = static_cast<std::uint32_t>(beginning_.beds.size());
+                beginning_.beds.insert(beginning_.beds.end(), field.fine.begin(), field.fine.end());
+            }
+            EnhancedBodyC& e = beginning_.enhanced[i];
+            put3(e.sigma_a, b.desc.medium.sigma_a);
+            e.g = b.desc.medium.g;
+            put3(e.sigma_s, b.desc.medium.sigma_s);
+            e.ior = b.desc.medium.ior;
+            put3(e.origin, body_surface(b.desc));
+            e.waves = b.desc.waves;
+            put3(e.up, b.desc.up);
+            e.roughness = 0.0f;
+            put3(e.side, b.desc.side);
+            e.fall = b.fall ? 1u + b.fall_slot : 0u;
+            put3(e.front, b.desc.front);
+            e.aeration_length = b.fall ? b.ribbon.aeration_length : 0.0f;
+            e.fluid_class = static_cast<std::uint32_t>(b.desc.medium.fluid_class);
+            e.depth = b.depth;
+        } else if (turn == after_bodies) {
+            falls_count_ = beginning_.falls;
+            {
+                WaterImageDesc d;
+                d.format = WaterFormat::R16ui;
+                d.width = kSeaBedsAcross;
+                d.height = std::max<std::uint32_t>(static_cast<std::uint32_t>((beds.size() + kSeaBedsAcross - 1u) / kSeaBedsAcross), 1u);
+                d.name = "Nebula Water Beds";
+                beds.resize(std::size_t{d.height} * kSeaBedsAcross, std::uint16_t{0xFFFFu});  // water_common.hlsli kDepthDeep
+                beds_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(beds.data()), beds.size() * 2u));
+                ok = ok && beds_ != kNoWaterHandle;
+            }
+        } else if (turn == after_bodies + 1u) {
+            if (!enhanced.empty()) {
+                enhanced_bodies_ = device.make_filled_buffer(
+                    std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(enhanced.data()), enhanced.size() * sizeof(EnhancedBodyC)),
+                    "Nebula Water Bodies");
+                ok = ok && enhanced_bodies_ != kNoWaterHandle;
+            }
+
+        } else if (turn == after_bodies + 2u) {
+            const WaterWaves& waves = stage.waves();
+            choppiness_ = waves.choppiness;
+            for (std::uint32_t c = 0; c < kCascades; ++c) {
+                tiles_[c] = waves.cascades[c].tile;
+                k_mean_[c] = waves.cascades[c].k_mean;
+                lost_[c] = waves.cascades[c].filtered_slope_variance;
+            }
+            {
+                WaterImageDesc d;
+                d.format = WaterFormat::Rgba32f;
+                d.dim = WaterDim::Tex2DArray;
+                d.width = d.height = kFftSize;
+                d.layers = kCascades;
+                d.name = "Nebula Water Spectrum";
+                h0_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(waves.texels.data()),
+                                                                                 waves.texels.size() * sizeof(float)));
+                ok = ok && h0_ != kNoWaterHandle;
+            }
+        } else if (turn == after_bodies + 3u) {
+            rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, 1u, "Nebula Water FFT Rows"});
+            spd_ = device.make_buffer(16u * kCascades, "Nebula Water Mip Counters");
+            ok = ok && spd_ != kNoWaterHandle;
+        } else if (turn < detail_at) {
+            const std::uint32_t p = (turn - pairs_from) / 5u;
+            auto& r = resources_;
+            switch ((turn - pairs_from) % 5u) {
+                case 0u:
+                    r[static_cast<std::size_t>(WaterResource::Cascades)][p] =
+                        image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, kFftMips, "Nebula Water Cascades"});
+                    break;
+                case 1u:
+                    cascade_slopes_[p] =
+                        image({WaterFormat::Rg16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, kFftMips, "Nebula Water Cascade Slopes"});
+                    break;
+                case 2u:
+                    r[static_cast<std::size_t>(WaterResource::RippleState)][p] =
+                        image({WaterFormat::Rg32f, WaterDim::Tex2DArray, kRippleSize, kRippleSize, 2u, 1u, 1u, "Nebula Water Ripple State"});
+                    break;
+                case 3u:
+                    r[static_cast<std::size_t>(WaterResource::RippleShade)][p] =
+                        image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kRippleSize, kRippleSize, 2u, 1u, 1u, "Nebula Water Ripple Shade"});
+                    break;
+                default: {
+                    const WaterHandle splashes = device.make_buffer(std::uint64_t{kSplashCapacity} * 32u, "Nebula Water Splashes");
+                    ok = splashes != kNoWaterHandle;
+                    r[static_cast<std::size_t>(WaterResource::Splashes)][p] = splashes;
+                }
+            }
+        } else {
+            // The falls' detail normals: a tiling field of crossing sine ridges (its slopes, RG32F), wrapped by the sampler.
+            if (beginning_.falls > 0u) {
+                std::vector<float> n(static_cast<std::size_t>(kRibbonDetailSize) * kRibbonDetailSize * 2u);
+                const float k = 2.0f * 3.14159265358979f / static_cast<float>(kRibbonDetailSize);
+                for (std::uint32_t y = 0; y < kRibbonDetailSize; ++y) {
+                    for (std::uint32_t x = 0; x < kRibbonDetailSize; ++x) {
+                        const float fx = static_cast<float>(x) * k, fy = static_cast<float>(y) * k;
+                        float* t = &n[(static_cast<std::size_t>(y) * kRibbonDetailSize + x) * 2u];
+                        t[0] = 0.35f * std::cos(3.0f * fx + 2.0f * fy) + 0.2f * std::cos(7.0f * fx - 5.0f * fy);
+                        t[1] = 0.25f * std::cos(3.0f * fx + 2.0f * fy) - 0.15f * std::cos(7.0f * fx - 5.0f * fy);
+                    }
+                }
+                WaterImageDesc d;
+                d.format = WaterFormat::Rg32f;
+                d.width = d.height = kRibbonDetailSize;
+                d.name = "Nebula Water Fall Detail";
+                detail_normals_ =
+                    device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(n.data()), n.size() * sizeof(float)));
+                ok = ok && detail_normals_ != kNoWaterHandle;
             }
         }
-        WaterImageDesc d;
-        d.format = WaterFormat::Rg32f;
-        d.width = d.height = kRibbonDetailSize;
-        d.name = "Nebula Water Fall Detail";
-        detail_normals_ =
-            device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(n.data()), n.size() * sizeof(float)));
-        ok = ok && detail_normals_ != kNoWaterHandle;
+    }
+    if (!ok) {
+        end_stage(device);
+        return Begun::Refused;
     }
     ripple_valid_ = false;
     ripple_body_ = ComputeDispatch::kNoBody;
     copies_ = {};
-    if (!ok) {
-        end_stage(device);
-    }
-    return ok;
+    stage_ = &stage;
+    beginning_ = {};
+    return Begun::Ready;
 }
 
 void WaterGpuPass::retire(WaterHandle handle) {
@@ -582,6 +624,7 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
     refits_.clear();
     traced_.clear();
     stage_ = nullptr;
+    beginning_ = {};
     atlas_across_ = atlas_along_ = 0u;
     froxel_w_ = froxel_h_ = froxel_d_ = 0u;
 }

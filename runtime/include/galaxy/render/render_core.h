@@ -336,6 +336,8 @@ private:
     // scheduled (spec row 14).
     core::RtWalk* rt_ = nullptr;
     bool rt_ready_ = false;       // the tracer's start's pipelines all made: it runs (told once a start)
+    std::chrono::steady_clock::time_point rt_chunk_from_{};  // this render chunk began, and the interval before it (the warming's share)
+    double rt_chunk_interval_ms_ = 0.0;
     bool rt_hold_start_ = false;  // a hidden start waits for them once its walk has queued the raster's (rt_hold_for_start)
     bool rt_gave_up_ = false;     // the tracer could not start or go on: off until the flag is turned off and on again
     bool rt_prepared_ = false;    // its passes made ahead for this device (rt_prepare_ahead; Direct3D 12 alone)
@@ -392,6 +394,7 @@ private:
     // What the picture takes from the frame list (rt_game_set_picture_takes's bits), the tracer drawing or not.
     [[nodiscard]] std::uint32_t picture_takes(bool tracing) const;
     void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
+    void rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height);  // a frame of the warming (core/rt_warming.h)
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
     // Out of play, the setting off on a device that traces: the tracer's passes made ahead (rt_backend.h rt_prepare), so
     // ray tracing turned on in play makes none on Direct3D 12 (core/present_gate.h).

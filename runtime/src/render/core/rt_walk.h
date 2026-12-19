@@ -56,6 +56,7 @@
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
+#include "rt_warming.h"
 
 #include <nebula_frame_list.h>
 #include <nebula_game_api.h>
@@ -857,6 +858,27 @@ struct RtReactiveInput {
     RtAllocate allocate;
 };
 
+// One frame of the warming (RtWalk::warm), in the raster's frame: what the first traced frame will be asked for.
+struct RtWarmInput {
+    void* commands = nullptr;
+    void* descriptors = nullptr;
+    void* graphics_queue = nullptr;
+    unsigned frame_slot = 0u;
+    std::uint64_t frame_index = 0u;
+    std::uint64_t device = 0u;  // the device's generation
+    unsigned width = 0u, height = 0u;
+    std::uint32_t parts = 0u;
+    bool guides = false;
+    rt::GuideForm guide_form{};
+    bool lamps = true;   // the frame has emitters: the lights' images
+    bool air = false;    // the stage has air, or the camera is under water: the light volume's images
+    bool clear = false;  // the list draws water or glass: the clear layer's images (the stage's traced water asks for them too)
+    bool water = false;  // the stage's water is traced
+    std::uint64_t budget_triangles = 0u;
+    double share_ms = kRtWarmMsMost;
+    RtAllocate allocate;
+};
+
 // The light boundary's calls (RtWalk::light_to_denoiser and light_to_scene), around an outside denoiser that takes light.
 struct RtLightInput {
     void* commands = nullptr;
@@ -1193,6 +1215,13 @@ public:
     // RenderCore's: a change decides every mesh's again).
     std::uint64_t micromap_pack_key = 0u;
 
+    // Ray tracing turned on in play (rt_warming.h): begun once the back end's passes are made, then once a frame while the raster
+    // draws, in place of frame(); true once the next frame can be traced. cancel_warming: the setting went off.
+    void begin_warming() noexcept { warming_.begin(); }
+    void cancel_warming() noexcept { warming_.cancel(); }
+    [[nodiscard]] const RtWarming& warming() const noexcept { return warming_; }
+    bool warm(const RtWarmInput& in);
+
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
     RtFrameReport frame(const RtFrameInput& in);
@@ -1473,7 +1502,12 @@ public:
 private:
     // The images the plan's nodes name, at this size: those it does not name go (freed once nothing recorded reads
     // them), those it names and lacks are made. False when one could not be made.
-    bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index);
+    bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
+                                     const std::chrono::steady_clock::time_point* until = nullptr);
+    bool images_left_ = false;  // ensure_images stopped at its `until`: some are still to make
+    [[nodiscard]] bool follow_water_stage();
+    RtWarming warming_;
+    bool first_told_ = false;   // the first traced frame's parts, told once a start
     // The radiance cache's buffers while a planned pass reads them (made again, and cleared, when a part needs them
     // back); retired when none does.
     bool ensure_cache(bool wanted, std::uint64_t frame_index);

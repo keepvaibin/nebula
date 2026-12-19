@@ -473,7 +473,9 @@ void Geometry::keep_under_ceiling() {
     }
 }
 
-void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_index, std::uint64_t budget_triangles) {
+void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_index, std::uint64_t budget_triangles,
+                     const std::chrono::steady_clock::time_point* until) {
+    const auto past = [until] { return until != nullptr && std::chrono::steady_clock::now() >= *until; };
     frame_index_ = frame_index;
     stats_.built_triangles = 0u;
     stats_.builds = stats_.compactions = 0u;
@@ -514,7 +516,7 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
         }
         Entry& entry = found->second;
         const std::uint64_t triangles = entry.input.triangles();
-        if (budget_triangles != 0u && any && used + triangles > budget_triangles) {
+        if (any && (past() || (budget_triangles != 0u && used + triangles > budget_triangles))) {
             break;
         }
         if (!build(entry, false)) {
@@ -540,7 +542,7 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
         }
         Entry& entry = found->second;
         const std::uint64_t triangles = entry.input.triangles();
-        if (budget_triangles != 0u && any && used + triangles > budget_triangles) {
+        if (any && (past() || (budget_triangles != 0u && used + triangles > budget_triangles))) {
             break;
         }
         if (!build_with_micromap(entry)) {

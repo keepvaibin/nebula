@@ -103,6 +103,21 @@ bool the_gate_follows_the_start_the_setting_and_the_stop() {
     return ok;
 }
 
+// Turned on in play: the back end is started and the gate stays down while it warms (core/rt_warming.h), so no renderer takes a
+// frame for a traced one; then one call puts it up.
+bool the_gate_waits_for_the_warming() {
+    bool ok = true;
+    const fake::ScopedRtOn on;
+    set_rt_warming(true);
+    ok &= expect(!rt_warming(), "not warming before the back end is started");
+    Backend backend;
+    ok &= expect(backend.start(nullptr) && backend.started(), "the back end starts");
+    ok &= expect(rt_warming() && !rt_active() && rt_will_trace(), "started and warming: not active, and known to come");
+    set_rt_warming(false);
+    ok &= expect(!rt_warming() && rt_active(), "warmed: active");
+    return ok;
+}
+
 // Two back ends (a measuring run beside the renderer's): active until the last one stops, and a start that fails counts nothing.
 bool two_back_ends_count() {
     bool ok = true;
@@ -131,6 +146,7 @@ int main() {
     ok &= the_setting_off_allocates_nothing();
     ok &= a_device_that_cannot_trace_allocates_nothing();
     ok &= the_gate_follows_the_start_the_setting_and_the_stop();
+    ok &= the_gate_waits_for_the_warming();
     ok &= two_back_ends_count();
     if (ok) {
         std::cout << "rt active tests passed\n";

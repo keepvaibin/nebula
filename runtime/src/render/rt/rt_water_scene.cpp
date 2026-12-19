@@ -251,6 +251,21 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
     }
 }
 
+bool RtWaterScene::warm(WaterGpuDevice& device, const std::chrono::steady_clock::time_point* until) {
+    if (!loaded() || refused_ || begun_) {
+        return true;
+    }
+    switch (pass_.begin_stage_some(device, *stage_, until)) {
+        case WaterGpuPass::Begun::More: return false;
+        case WaterGpuPass::Begun::Ready:
+            begun_ = true;
+            zones_stamp_.reset();
+            return true;
+        case WaterGpuPass::Begun::Refused: break;
+    }
+    return true;  // the first record asks again, and says why
+}
+
 std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWaterView& view) {
     rebuilt_ = 0u;
     if (!loaded() || refused_ || (bodies_.empty() && !view.water_drawn)) {
@@ -258,7 +273,8 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
         return {};
     }
     if (!begun_) {
-        if (!pass_.begin_stage(device, *stage_)) {
+        // Whatever warm() has not yet made of it, at once.
+        if (pass_.begin_stage_some(device, *stage_, nullptr) != WaterGpuPass::Begun::Ready) {
             pass_.end_stage(device);
             refused_ = true;   // asked once a stage: made again every frame, a refusal cost every frame its making
             return {"the stage's water resources were refused: it keeps its drawn water"};

@@ -80,19 +80,22 @@ std::vector<ProgramBinding> rt_water_layout(const water::WaterLayout& layout) {
     return out;
 }
 
-bool RtWaterDevice::make_programs() {
+bool RtWaterDevice::make_programs(const std::chrono::steady_clock::time_point* until) {
     if (programs_made_) {
         return true;
     }
-    bool all = true;
-    for (std::uint32_t p = 0; p < water::kWaterPrograms; ++p) {
+    for (bool any = false; programs_next_ < water::kWaterPrograms; any = true) {
+        if (any && until != nullptr && std::chrono::steady_clock::now() >= *until) {
+            return programs_whole_;
+        }
+        const std::uint32_t p = programs_next_++;
         const auto program = static_cast<water::WaterProgram>(p);
         const std::vector<ProgramBinding> layout = rt_water_layout(water::water_layout_of(program));
         programs_[p] = backend_.make_program(water::water_program(program).table_name, layout);
-        all = all && programs_[p] != kNoProgram;
+        programs_whole_ = programs_whole_ && programs_[p] != kNoProgram;
     }
     programs_made_ = true;
-    return all;
+    return programs_whole_;
 }
 
 void RtWaterDevice::begin_frame(const RtWaterFrame& frame) {

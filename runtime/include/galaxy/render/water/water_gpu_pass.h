@@ -35,6 +35,7 @@
 
 #include <array>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -582,6 +583,11 @@ public:
     // The stage's resources on `device`: its falls' table, its bodies, its depth fields, its spectra, and the
     // simulation's double-buffered images and buffers. False (and nothing held) when the device has no memory.
     [[nodiscard]] bool begin_stage(WaterGpuDevice& device, const WaterGpuStage& stage);
+    // The same over several frames (ray tracing's warming, core/rt_warming.h): one thing at least a call, none begun past `until`
+    // (null: no limit). More: called again with the same stage; another stage, or end_stage, begins it anew. The stage's water is
+    // recorded only once this said Ready.
+    enum class Begun : std::uint8_t { More, Ready, Refused };
+    [[nodiscard]] Begun begin_stage_some(WaterGpuDevice& device, const WaterGpuStage& stage, const std::chrono::steady_clock::time_point* until);
     void end_stage(WaterGpuDevice& device) noexcept;
 
     // The falls' table (the clear layer's t8 view: core/rt_walk.h RtFrameInput falls), null without falls.
@@ -677,6 +683,14 @@ private:
     std::uint32_t atlas_across_ = 0u, atlas_along_ = 0u;
     std::uint32_t falls_count_ = 0u;
 
+    // A stage being begun (begin_stage_some): the next thing to make, and what the bodies before it gathered.
+    struct Beginning {
+        const WaterGpuStage* stage = nullptr;  // null: none
+        std::uint32_t next = 0u;
+        std::uint32_t falls = 0u;
+        std::vector<std::uint16_t> beds;
+        std::vector<EnhancedBodyC> enhanced;
+    } beginning_;
     const WaterGpuStage* stage_ = nullptr;
     std::vector<Body> bodies_;
     WaterHandle falls_ = kNoWaterHandle;
@@ -695,7 +709,11 @@ private:
     WaterHandle froxels_inject_ = kNoWaterHandle;
     WaterHandle froxels_[2]{kNoWaterHandle, kNoWaterHandle};
     WaterHandle enhanced_bodies_ = kNoWaterHandle;
-    std::array<std::array<WaterHandle, 2>, kWaterResources> resources_{};
+    std::array<std::array<WaterHandle, 2>, kWaterResources> resources_ = [] {
+        std::array<std::array<WaterHandle, 2>, kWaterResources> none{};
+        none.fill({kNoWaterHandle, kNoWaterHandle});  // a zero is a handle: the first stage's begin freed another's
+        return none;
+    }();
     std::array<float, 3> tiles_{};
     float choppiness_ = 0.8f;
     std::array<float, 3> k_mean_{};

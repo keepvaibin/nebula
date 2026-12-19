@@ -482,6 +482,9 @@ public:
     void rt_wait_idle() { wait_for_gpu(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
+    // Whether a denoiser outside the tracer will take its light once the tracer draws, by the settings and the device: the warming
+    // makes that denoiser's guides ahead (core/rt_warming.h).
+    [[nodiscard]] bool rt_denoiser_ahead() const;
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's image array layout; none here
     // The tracer's async compute queue (rt_backend.h use_async_queue) and its family, null where the back end makes its
     // own (Direct3D 12) or the device has none; the next frame submission's wait for the async queue's timeline

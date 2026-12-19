@@ -1169,10 +1169,12 @@ const char* RendererVk::rt_denoiser_refusal() const {
 #endif
 }
 
-bool RendererVk::denoiser_takes_light() const {
+bool RendererVk::denoiser_takes_light() const { return rt::rt_active() && rt_denoiser_ahead(); }
+
+bool RendererVk::rt_denoiser_ahead() const {
 #if defined(NEBULA_RT_HOST) && defined(_WIN32)
     const RenderConfig cfg = get_render_config();
-    return cfg.upscaler == 3u && streamline::dlss_supported() && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+    return cfg.upscaler == 3u && streamline::dlss_supported() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
 #else
     return false;
 #endif
@@ -1367,7 +1369,7 @@ void RendererVk::trim_idle_effect_targets() {
         retire_vis_targets();
     }
     // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
-    if (motion_.vis && !rt::rt_active() && !vis_scene_) {
+    if (motion_.vis && !rt::rt_active() && !rt::rt_warming() && !vis_scene_) {
         retire_vis_targets();
     }
     // The output set and the wide set are the live scene target while a swap holds them; between scenes they are idle
@@ -1513,6 +1515,13 @@ bool RendererVk::begin_motion_scene() {
     // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs on a device that draws it
     // the scene has one, with a temporal upscaler or without (the motion target then drawn for the tracer alone).
     const bool vis = rt::rt_active() && draw_layout_.vis_passes && live_->samples <= 1u;
+    if (rt::rt_warming() && draw_layout_.vis_passes && live_->samples <= 1u) {
+        // The tracer starts soon: what its first frame draws into is made in the frames before, one part a frame.
+        const bool motion_made = motion_.motion && motion_.map == *live_extent_;
+        if (ensure_motion_targets() && motion_made) {
+            (void)ensure_vis_targets();
+        }
+    }
     if ((!scene_motion_ && !vis) || !ensure_motion_targets()) {
         return false;
     }

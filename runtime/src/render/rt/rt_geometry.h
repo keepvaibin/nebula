@@ -7,6 +7,7 @@
 
 #include "galaxy/render/rt/rt_backend.h"
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -117,8 +118,10 @@ public:
 
     // Once a frame, before anything names a structure: the builds and compactions the budget allows, into `commands`,
     // ending with a barrier, so a structure built here can be named in this frame. `budget_triangles`: 0 for no limit
-    // (nothing is on screen); else at least one build happens however large.
-    void frame(void* commands, unsigned frame_slot, std::uint64_t frame_index, std::uint64_t budget_triangles);
+    // (nothing is on screen); else at least one build happens however large. `until`: no build is begun past it but the first
+    // (hundreds of small meshes fit one frame's triangles and held the processor 73 to 95 ms, F-025).
+    void frame(void* commands, unsigned frame_slot, std::uint64_t frame_index, std::uint64_t budget_triangles,
+               const std::chrono::steady_clock::time_point* until = nullptr);
 
     // What an instance names the mesh by, or 0 while it has no structure.
     [[nodiscard]] std::uint64_t name(std::uint64_t key) const noexcept;

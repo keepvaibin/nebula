@@ -2989,6 +2989,48 @@ const RecordedOp* first_dispatch(const std::vector<RecordedOp>& ops, WaterProgra
     return nullptr;
 }
 
+// The stage begun over many frames (begin_stage_some) makes what begin_stage makes at once, in the same order, one thing a call
+// where there is no time; another stage, or the end, starts it anew and leaves nothing held.
+void test_stage_begun_in_parts() {
+    GpuScene s, other;
+    gpu_scene(s, 2, true);
+    gpu_scene(other, 2, true);
+    RecordingDevice whole, parts, dropped;
+    WaterGpuPass at_once, spread, left;
+    check(at_once.begin_stage(whole, s.stage), "in parts: the stage begun at once");
+    const auto over = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    unsigned calls = 0u;
+    std::size_t most = 0u, held = 0u;
+    WaterGpuPass::Begun begun = WaterGpuPass::Begun::More;
+    while (begun == WaterGpuPass::Begun::More && calls < 1000u) {
+        begun = spread.begin_stage_some(parts, s.stage, &over);
+        const std::size_t now = parts.images.size() + parts.buffers.size();
+        most = std::max(most, now - held);
+        held = now;
+        ++calls;
+        check(begun == WaterGpuPass::Begun::Ready || !spread.sea_made(), "in parts: no sea before it is ready");
+    }
+    check(begun == WaterGpuPass::Begun::Ready && calls > 12u && most <= 4u, "in parts: ready after many calls, few things a call");
+    bool same = parts.images.size() == whole.images.size() && parts.buffers == whole.buffers && parts.filled == whole.filled;
+    for (const auto& [handle, desc] : whole.images) {
+        const auto found = parts.images.find(handle);
+        same = same && found != parts.images.end() && found->second.format == desc.format && found->second.dim == desc.dim &&
+               found->second.width == desc.width && found->second.height == desc.height && found->second.layers == desc.layers && found->second.depth == desc.depth &&
+               found->second.mips == desc.mips;
+    }
+    check(same, "in parts: the same images and buffers with the same contents as at once");
+    const WaterComputePlan plan = plan_water_compute(s.frame, s.bodies, s.input);
+    check(spread.record_async(parts, plan, s.bodies, s.input, s.geometry, s.state).empty(), "in parts: its first frame is recorded");
+    // Half begun, then another stage.
+    for (unsigned n = 0; n < 6u; ++n) {
+        check(left.begin_stage_some(dropped, s.stage, &over) == WaterGpuPass::Begun::More, "in parts: half begun");
+    }
+    const std::size_t before = dropped.images.size() + dropped.buffers.size();
+    check(left.begin_stage_some(dropped, other.stage, nullptr) == WaterGpuPass::Begun::Ready, "in parts: another stage begins anew");
+    left.end_stage(dropped);
+    check(before != 0u && dropped.freed.size() == dropped.images.size() + dropped.buffers.size(), "in parts: what was half made is freed too");
+}
+
 void test_gpu_recording() {
     GpuScene s;
     gpu_scene(s, 2, true);
@@ -4158,6 +4200,7 @@ int main() {
     test_falls_slot();
     test_program_table();
     test_constant_layouts();
+    test_stage_begun_in_parts();
     test_gpu_recording();
 #if defined(GALAXY_WATER_RT_DEVICE_TESTS)
     test_rt_device();

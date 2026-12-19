@@ -1028,6 +1028,9 @@ std::uint32_t RenderCore::picture_takes(bool tracing) const {
 // The flag is read at the start of every render chunk: a change in config.ini, or the device gone and come back, starts or
 // stops the tracer here, between frames.
 void RenderCore::rt_follow_setting() {
+    const auto chunk_from = std::chrono::steady_clock::now();
+    rt_chunk_interval_ms_ = std::chrono::duration<double, std::milli>(chunk_from - rt_chunk_from_).count();
+    rt_chunk_from_ = chunk_from;
     // The game told, as each chunk starts, whether the tracer draws (rt_game_bridge.h): its draw code leaves out what the
     // tracer shows itself (the ocean sphere's inner wall, Mario's drawn shadow). Untold, the game drew the water ball's
     // inner wall under the trace, and the traced surface met it just under the water: Bonefin's ball a milky shell with
@@ -1127,6 +1130,9 @@ void RenderCore::rt_start() {
     // time, a cold Vulkan cache held rt-arrival's start 14.1 s at frame 9, read as NEB-N05 (TO-PEER 33).
     rt_ready_ = false;
     rt_hold_start_ = ::galaxy::launch_args().started_hidden && (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
+    // Turned on in play, it warms before it draws (rt_warming.h): said before its back end is first polled, which starts it. A run
+    // of fixed steps does not (its pictures are by the frame), nor a start out of play, whose first traced frame is a load's.
+    rt::set_rt_warming(!rt_hold_start_ && core::gPresentGate.in_play());
     rt_ready_told();
     if (!rt_ready_) {
         std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");
@@ -1203,6 +1209,25 @@ void RenderCore::rt_ready_told() {
         waiting |= rt::kRtWaitPasses;
     }
     if (made && waiting == 0u) {
+        if (rt::rt_warming()) {
+            const core::RtWarming& warming = rt_->warming();
+            if (warming.state() == core::RtWarming::State::Off) {
+                rt_->begin_warming();
+                rt_waiting_told_ = 0u;
+                std::fprintf(stderr, "[rt] the tracer's passes are made: its structures, images and water are made ahead, the raster drawing\n");
+                return;
+            }
+            if (warming.running()) {
+                return;
+            }
+            rt::set_rt_warming(false);
+            using Step = core::RtWarmStep;
+            std::fprintf(stderr, "[rt] warmed over %u frames: %.1f ms, the longest %.1f (programs %.1f, images %.1f, water %.1f, structures %.1f); "
+                         "begun again %u times%s\n",
+                         warming.frames(), warming.total_ms(), warming.longest_ms(), warming.step_ms(Step::Programs), warming.step_ms(Step::Images),
+                         warming.step_ms(Step::Water), warming.step_ms(Step::Structures), warming.restarts(),
+                         warming.gave_up() ? "; some is left for the first traced frame" : "");
+        }
         rt_ready_ = true;
         rt_waiting_told_ = 0u;
         std::fprintf(stderr, "[rt] ray tracing started\n");
@@ -1265,6 +1290,7 @@ bool RenderCore::rt_spare_vis_forms() const noexcept {
 }
 
 void RenderCore::rt_stop() noexcept {
+    rt::set_rt_warming(false);
     rt_hold_start_ = false;
     if (rt_ != nullptr) {
         rt_->stop();
@@ -1342,11 +1368,50 @@ void RenderCore::rt_meshes(const core::RegistryOps& ops) {
     }
 }
 
+// A frame of the warming, in the raster's: what the first traced frame would be asked for with the settings as they are.
+void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height) {
+    core::RtWarmInput in;
+    in.commands = commands.commands;
+    in.descriptors = commands.descriptors;
+    in.graphics_queue = commands.queue;
+    in.frame_slot = renderer_.frame_slot();
+    in.frame_index = frame_index_;
+    in.device = device_losses_;
+    in.width = width;
+    in.height = height;
+    in.parts = rt_requested_parts();
+    if (!rt_->clear_ready()) {
+        in.parts = core::rt_parts_without(in.parts, 4u);
+    }
+    in.guides = renderer_.rt_denoiser_ahead();
+#if defined(__APPLE__)
+    in.guide_form.roughness_apart = in.guides;  // MetalFX's
+#endif
+    // The images of the parts this picture needs, as the first traced frame finds them: another set would be laid out anew.
+    const NebulaFrameList& list = *walk_.now->list;
+    in.air = core::rt_stage_row(core::rt_stage_now()).air > 0.0f || (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
+    for (std::uint32_t i = 0; i < list.item_count && !in.clear; ++i) {
+        const NebulaFrameItem& item = list.items[i];
+        in.clear = (item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) == 0u && item.mesh < registries_.mesh_count() &&
+                   rt_class_clear(registries_.mesh(item.mesh).look.look & 255u);
+    }
+    in.water = true;
+    in.budget_triangles = kRtBuildBudget;
+    in.allocate = [this](std::size_t bytes, std::size_t alignment) {
+        const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
+        return core::RtUpload{at.cpu, at.gpu};
+    };
+    const double work_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_chunk_from_).count();
+    in.share_ms = core::rt_warm_share(rt_chunk_interval_ms_, work_ms);
+    (void)rt_->warm(in);
+}
+
 // The frame at the scene's opaque end, where its depth is final: the structures' builds, the scene, the passes, then the
 // factor the passes made over the scene's colour. With the tracer started but without what the passes read (see
 // RtFrameReport::why) it still builds structures ahead and records no pass.
 void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
-    if (rt_ == nullptr || !rt::rt_active() || !scene_phase_ || pass.scene_view == NEBULA_NONE32 || pass.scene_camera == NEBULA_NONE32) {
+    const bool warms = rt_ != nullptr && rt::rt_warming() && rt_->warming().running();
+    if (rt_ == nullptr || (!rt::rt_active() && !warms) || !scene_phase_ || pass.scene_view == NEBULA_NONE32 || pass.scene_camera == NEBULA_NONE32) {
         return;
     }
     const NebulaFrameList& list = *walk_.now->list;
@@ -1368,11 +1433,19 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_curved_ = curved_refine_;
         registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     }
-    rt_sky_capture(pass);
+    if (!warms) {
+        rt_sky_capture(pass);
+    }
     const Renderer::RtCommands commands = renderer_.rt_commands_begin();
     rt::TextureView depth{};
     unsigned width = 0u, height = 0u;
     if (!renderer_.rt_depth_begin(depth, width, height)) {
+        renderer_.rt_commands_end();
+        return;
+    }
+    if (warms) {
+        renderer_.rt_depth_end();
+        rt_warm_frame(commands, width, height);
         renderer_.rt_commands_end();
         return;
     }

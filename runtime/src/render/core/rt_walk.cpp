@@ -415,7 +415,7 @@ bool RtWalk::light_to_scene(const RtLightInput& in) {
 
 RtPlan rt_plan(const RtPlanInput& in) noexcept {
     RtPlan plan;
-    if (!rt::rt_active()) {
+    if (!rt::rt_active() && !rt::rt_warming()) {  // the warming asks for the first traced frame's plan before it is active
         plan.why = "ray tracing is not active";
         return plan;
     }
@@ -754,6 +754,8 @@ void RtWalk::stop() noexcept {
     if (!backend_.started()) {
         return;
     }
+    warming_.cancel();
+    first_told_ = false;
     scene_.clear();
     micromaps_.clear();
     water_scene_.clear(water_device_);
@@ -895,7 +897,10 @@ void RtWalk::free_images(std::uint64_t frame_index) noexcept {
 // The images the plan's nodes name, at this size, and the noise: what a part no longer names goes (retired, freed once
 // no recorded frame reads it), what it names and lacks is made, so a part off holds no memory and one turned on makes
 // its own. A frame that made any image reads no history (the new images hold none). The noise is filled once made.
-bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index) {
+// `until`: no image is made past it but the first (the warming); images_left_ then says some are still to make.
+bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
+                           const std::chrono::steady_clock::time_point* until) {
+    images_left_ = false;
     std::array<bool, kRtResCount> need{};
     need[static_cast<std::size_t>(RtRes::BlueNoise)] = true;
     for (std::uint32_t n = 0; n < plan.count; ++n) {
@@ -971,6 +976,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                 for (const rt::HeapPlacement& placed : alias_plan_.placed) {
                     aliased_[placed.image] = true;
                 }
+                made = made || until != nullptr;  // the heap is a frame's share of its own
                 for (const rt::AliasBarrier& barrier : alias_plan_.barriers) {
                     alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.image)});
                 }
@@ -1002,6 +1008,10 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         if (images_[0][r] != rt::kNoImage) {
             continue;
         }
+        if (made && until != nullptr && std::chrono::steady_clock::now() >= *until) {
+            images_left_ = true;
+            break;
+        }
         made = true;
         if (static_cast<RtRes>(r) == RtRes::BlueNoise) {
             noise_filled_ = false;
@@ -1031,6 +1041,11 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     }
     if (made) {
         history_ = false;
+    }
+    if (images_left_) {
+        images_width_ = width;  // those made stay for the next call
+        images_height_ = height;
+        return true;
     }
     if (made || width != images_width_ || height != images_height_) {
         // The scene-sized images' bytes for the renderers' memory fit (rt_shaders.h g_rt_scaled_bytes): each made one by
@@ -1644,6 +1659,108 @@ bool RtWalk::fill_noise(const RtFrameInput& in, const rt::PassBinds& common) {
     return backend_.dispatch(RtShader::NoiseFill, binds, kRtBlueNoiseSize / 8u, kRtBlueNoiseSize / 8u);
 }
 
+// Another stage: the stage before's water goes at once (its resources freed once no frame in flight reads them), and its water is
+// taken once the preload worker has it ready (rt_fluid_stage.h): the render thread never reads a pak, and a frame before it
+// is read draws the stage with no traced water. True while it is not read yet.
+bool RtWalk::follow_water_stage() {
+    std::string stage;
+    const std::uint64_t change = rt::rt_fluid_stage(stage);
+    if (change == water_changes_) {
+        return false;
+    }
+    if (water_scene_.loaded()) {
+        water_scene_.clear(water_device_);
+    }
+    rt::RtFluidStage ready;
+    if (!rt::rt_fluid_ready(change, ready)) {
+        return true;
+    }
+    water_changes_ = change;
+    if (ready.error != water::PakError::None) {
+        std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
+                     water::pak_error_name(ready.error));
+    }
+    water_scene_.load(water_device_, std::move(ready.water));
+    return false;
+}
+
+// What the first traced frame would make, some of it (rt_warming.h). Every step asks the same makers that frame does, so what is
+// made here is what it finds; what it wants besides, it makes itself.
+bool RtWalk::warm(const RtWarmInput& in) {
+    if (!backend_.started() || in.commands == nullptr || in.width == 0u || in.height == 0u || !in.allocate) {
+        return warming_.state() == RtWarming::State::Finished;
+    }
+    struct Work final : RtWarmWork {
+        RtWalk& walk;
+        const RtWarmInput& in;
+        RtPlan plan;
+        bool stage_waits = false;
+        Work(RtWalk& w, const RtWarmInput& i) : walk(w), in(i) {}
+        RtWarmResult warm(RtWarmStep step, const RtWarmUntil& until) override {
+            switch (step) {
+                case RtWarmStep::Programs:
+                    if (!in.water || !walk.water_scene_.loaded()) {
+                        return RtWarmResult::Done;
+                    }
+                    if (const bool whole = walk.water_device_.make_programs(&until.at); walk.water_device_.programs_left()) {
+                        return RtWarmResult::More;
+                    } else {
+                        return whole ? RtWarmResult::Done : RtWarmResult::Refused;
+                    }
+                case RtWarmStep::Images:
+                    if (!walk.ensure_cache(plan.cache, in.frame_index) ||
+                        !walk.ensure_images(in.width, in.height, plan, in.frame_index, &until.at)) {
+                        return RtWarmResult::Refused;
+                    }
+                    return walk.images_left_ ? RtWarmResult::More : RtWarmResult::Done;
+                case RtWarmStep::Water: {
+                    if (!in.water || stage_waits) {
+                        return stage_waits ? RtWarmResult::More : RtWarmResult::Done;
+                    }
+                    if (!walk.water_scene_.loaded()) {
+                        return RtWarmResult::Done;
+                    }
+                    walk.water_device_.begin_frame(rt::RtWaterFrame{in.commands, in.frame_slot, in.descriptors, in.graphics_queue, in.frame_index,
+                                                                    [this](std::size_t bytes, std::size_t alignment) {
+                                                                        const RtUpload at = in.allocate(bytes, alignment);
+                                                                        return rt::RtWaterUpload{at.cpu, at.gpu};
+                                                                    },
+                                                                    {}});
+                    const bool made = walk.water_scene_.warm(walk.water_device_, &until.at);
+                    walk.water_device_.end_frame();
+                    return made ? RtWarmResult::Done : RtWarmResult::More;
+                }
+                case RtWarmStep::Structures:
+                    walk.geometry_.frame(in.commands, in.frame_slot, in.frame_index, in.budget_triangles, &until.at);
+                    walk.backend_.begin(in.commands, in.frame_slot, in.descriptors);
+                    return walk.geometry_.stats().waiting != 0u ? RtWarmResult::More : RtWarmResult::Done;
+                case RtWarmStep::Count: break;
+            }
+            return RtWarmResult::Done;
+        }
+    } work{*this, in};
+    RtPlanInput plan_in;
+    plan_in.scene = plan_in.depth = plan_in.rows = true;
+    plan_in.guides = in.guides;
+    plan_in.roughness_apart = in.guide_form.roughness_apart;
+    plan_in.lamps = in.lamps && lights_level(in.parts) != 0u;
+    plan_in.sun = sun_level(in.parts) != 0u;
+    plan_in.indirect = indirect_level(in.parts) != 0u;
+    plan_in.reflect = reflect_level(in.parts) != 0u;
+    plan_in.volume = in.air && volume_level(in.parts) != 0u;
+    release_retired(in.frame_index);
+    last_frame_ = in.frame_index;
+    backend_.frame(in.frame_slot);
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    work.stage_waits = in.water && follow_water_stage();
+    plan_in.clear = (in.clear || (in.water && water_scene_.loaded())) && transmit_level(in.parts) != 0u;
+    work.plan = rt_plan(plan_in);
+    const RtWarmKey key{in.device, water_changes_, in.width, in.height, in.parts, in.guides};
+    const bool finished = warming_.frame(key, in.share_ms, work);
+    backend_.end();
+    return finished;
+}
+
 RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     RtFrameReport report;
     if (!rt::rt_active() || !backend_.started()) {
@@ -1673,6 +1790,17 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     backend_.frame(slot);
     // The pass times (rt-pass-times, and a benchmark's windows): the real-time graph's alone (the references run a pass
     // many times a frame); the slot's last finished frame's times into the window first.
+    // The first traced frame's time by its parts, told once a start: what it still had to make itself (F-025, rt_warming.h).
+    const bool first = !first_told_;
+    std::array<double, 6> first_ms{};
+    auto first_last = std::chrono::steady_clock::now();
+    const auto first_mark = [&](std::size_t part) {
+        if (first) {
+            const auto now = std::chrono::steady_clock::now();
+            first_ms[part] += std::chrono::duration<double, std::milli>(now - first_last).count();
+            first_last = now;
+        }
+    };
     timing_ = (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) || ::galaxy::bench::tracer_timed()) && !in.reference && !in.paths;
     if (timing_) {
         cpu_parts_.start();
@@ -1686,6 +1814,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
     // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
+    first_mark(0u);
     if (timing_) {
         cpu_parts_.mark(0u);
     }
@@ -1695,6 +1824,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
     pose_skins(in, report);
+    first_mark(1u);
     if (timing_) {
         cpu_parts_.mark(1u);
     }
@@ -1703,22 +1833,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // medium for the clear layer below.
     falls_now_ = in.falls;
     std::memcpy(water_medium_now_, in.water_medium, sizeof(water_medium_now_));
-    if (std::string stage; in.water && rt::rt_fluid_stage(stage) != water_changes_) {
-        // Another stage: the stage before's water goes at once (its resources freed once no frame in flight reads them),
-        // and its water is taken once the preload worker has it ready (rt_fluid_stage.h): the render thread never reads a pak,
-        // and a frame before it is read draws the stage with no traced water.
-        const std::uint64_t change = rt::rt_fluid_stage(stage);
-        if (water_scene_.loaded()) {
-            water_scene_.clear(water_device_);
-        }
-        if (rt::RtFluidStage ready; rt::rt_fluid_ready(change, ready)) {
-            water_changes_ = change;
-            if (ready.error != water::PakError::None) {
-                std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
-                             water::pak_error_name(ready.error));
-            }
-            water_scene_.load(water_device_, std::move(ready.water));
-        }
+    if (in.water) {
+        (void)follow_water_stage();
     }
     if (in.water && water_scene_.loaded()) {
         if (!water_programs_) {
@@ -1758,6 +1874,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
+    first_mark(2u);
     if (timing_) {
         cpu_parts_.mark(2u);
     }
@@ -1885,6 +2002,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // beam's cone shines (its own dust lit in a stage with no air).
     plan_in.volume = ((in.air > 0.0f && std::isfinite(in.air)) || in.under_water || in.beams) && volume_level(in.parts) != 0u;
     const RtPlan plan = rt_plan(plan_in);
+    first_mark(3u);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
         finish();
@@ -1896,6 +2014,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         finish();
         return report;
     }
+    first_mark(4u);
     image_failures_ = 0u;
     parity_ = static_cast<std::uint32_t>(in.frame_index & 1u);
     const bool history = history_ && !in.cut && !in.no_history && last_frame_ + 1u == in.frame_index;
@@ -2715,6 +2834,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");
     } else {
         told_ = nullptr;
+    }
+    first_mark(5u);
+    if (first && report.recorded != 0u) {
+        first_told_ = true;
+        std::fprintf(stderr, "[rt] the first traced frame: structures %.1f ms, skins %.1f, water %.1f, scene %.1f, images %.1f, passes %.1f\n",
+                     first_ms[0], first_ms[1], first_ms[2], first_ms[3], first_ms[4], first_ms[5]);
     }
     if (timing_) {
         cpu_parts_.mark(5u);

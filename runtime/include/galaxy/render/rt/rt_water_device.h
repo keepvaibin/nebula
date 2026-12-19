@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -63,7 +64,9 @@ public:
 
     // Every program's pipeline, before the stage's first frame (so none is made in a frame); false when one is refused
     // (a build without the water's shaders, a driver that refuses one), told by the back end.
-    bool make_programs();
+    // With `until`, no program is begun past it but the first: programs_left() then says whether some are.
+    bool make_programs(const std::chrono::steady_clock::time_point* until = nullptr);
+    [[nodiscard]] bool programs_left() const noexcept { return !programs_made_; }
     // A frame's recording begins and ends: the handles freed kFramesInFlight + 1 frames ago go; an async recording still
     // open at the end (a plan with no signal) is submitted, and the frame's commands begun again.
     void begin_frame(const RtWaterFrame& frame);
@@ -114,6 +117,8 @@ private:
     bool async_open_ = false;
     std::array<std::uint32_t, water::kWaterPrograms> programs_{};
     bool programs_made_ = false;
+    bool programs_whole_ = true;          // none refused so far
+    std::uint32_t programs_next_ = 0u;    // the next to make
     // A pass value signalled, and the back end's fence value it became (the waits name the pass's).
     std::vector<std::pair<std::uint64_t, std::uint64_t>> signalled_;
     std::vector<water::WaterHandle> held_;

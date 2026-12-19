@@ -883,7 +883,7 @@ void RendererMtl::trim_idle_effect_targets() {
         retire_vis_targets();
     }
     // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
-    if (motion_.vis && !rt::rt_active() && !vis_scene_) {
+    if (motion_.vis && !rt::rt_active() && !rt::rt_warming() && !vis_scene_) {
         retire_vis_targets();
     }
     // The output set and the wide set are the live scene target while a swap holds them; between scenes they are idle
@@ -963,6 +963,13 @@ bool RendererMtl::begin_motion_scene() {
     // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs the scene has one, with a
     // temporal upscaler or without (the motion target then drawn for the tracer alone).
     const bool vis = rt::rt_active() && live_->samples <= 1u;
+    if (rt::rt_warming() && live_->samples <= 1u) {
+        // The tracer starts soon: what its first frame draws into is made in the frames before, one part a frame.
+        const bool motion_made = motion_.motion && motion_.map == *live_extent_;
+        if (ensure_motion_targets() && motion_made) {
+            (void)ensure_vis_targets();
+        }
+    }
     if ((!scene_motion_ && !vis) || !ensure_motion_targets()) {
         return false;
     }

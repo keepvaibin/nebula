@@ -1065,6 +1065,68 @@ bool active_runs_the_graph() {
     return ok;
 }
 
+// Ray tracing turned on in play (rt_warming.h): the images and structures are made over the frames before, no pass recorded, and the
+// first traced frame finds them all; the same frame without the warming makes them itself.
+bool the_first_traced_frame_finds_its_things_made() {
+    bool ok = true;
+    const rt::fake::Log& log = rt::fake::log();
+    const auto first_frame = [&](bool warmed) {
+        rt::fake::ScopedRtOn on;
+        rt::fake::reset_log();
+        World world;
+        RtWalk walk;
+        rt::set_rt_warming(warmed);
+        ok &= expect(walk.start(nullptr, nullptr), "warming: the walk starts");
+        for (std::uint64_t key = 1u; key <= 40u; ++key) {
+            walk.want(key, triangle_mesh(0x10000u * key));
+        }
+        unsigned frames = 0u;
+        if (warmed) {
+            walk.begin_warming();
+            std::uint32_t images = 0u, builds = 0u;
+            bool finished = false;
+            while (!finished && frames < 2000u) {
+                ++world.frame_index;
+                const RtFrameInput in = world.input();
+                RtWarmInput warm;
+                warm.commands = in.commands;
+                warm.descriptors = in.descriptors;
+                warm.frame_slot = in.frame_slot;
+                warm.frame_index = in.frame_index;
+                warm.width = in.width;
+                warm.height = in.height;
+                warm.parts = in.parts;
+                warm.budget_triangles = 32000u;
+                warm.share_ms = 0.0;  // no time to spare: one thing a step
+                warm.lamps = in.emitters != nullptr && !in.emitters->emitters().empty();
+                warm.air = in.air > 0.0f;
+                warm.clear = in.clear;
+                warm.allocate = in.allocate;
+                finished = walk.warm(warm);
+                ok &= expect(log.images <= images + 2u && log.builds <= builds + 1u, "warming: a frame with no time makes one thing a step");
+                images = log.images;
+                builds = log.builds;
+                ++frames;
+            }
+            ok &= expect(finished && frames > 40u && log.passes == 0u && log.faults == 0u, "warming: over many frames, no pass recorded");
+            ok &= expect(walk.warming().restarts() == 0u && !walk.warming().gave_up(), "warming: once, to its end");
+            rt::set_rt_warming(false);
+        }
+        const std::uint32_t images = log.images, builds = log.builds;
+        ++world.frame_index;
+        const RtFrameReport first = walk.frame(world.input());
+        ok &= expect(first.scene && first.factor && first.refused == 0u && log.faults == 0u, "the first traced frame is whole");
+        return std::pair<std::uint32_t, std::uint32_t>{log.images - images, log.builds - builds};
+    };
+    const auto cold = first_frame(false), warm = first_frame(true);
+    ok &= expect(cold.first > 20u && cold.second == 40u, "without the warming it makes every image and structure itself");
+    ok &= expect(warm.first <= 1u && warm.second == 0u, "with it, the noise at most");
+    if (!ok) {
+        std::cerr << "  cold " << cold.first << " images " << cold.second << " builds, warm " << warm.first << ' ' << warm.second << '\n';
+    }
+    return ok;
+}
+
 // The stage's water traced (RtWalk refit_water, find_water_items, place_water): the golden fluid pak's bowl, its rings
 // refitted from the streams its async work wrote (rt::Geometry::move_refitted, once built only refitted), placed at their
 // snapped translations (rt::kPlaceFromViewAt), and the ring channel's sweep by its index list, each under the item of
@@ -3799,6 +3861,7 @@ int main(int argc, char** argv) {
     ok &= the_transient_images_share_memory_by_their_lives();
     ok &= the_queues_spans_are_told_while_timed();
     ok &= the_timed_passes_tile_the_walk();
+    ok &= the_first_traced_frame_finds_its_things_made();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();

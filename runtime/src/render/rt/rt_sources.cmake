@@ -205,6 +205,8 @@ galaxy_test(galaxy_rt_reuse_tests SOURCES "${galaxy_rt_dir}/rt_reuse_tests.cpp" 
 galaxy_test(galaxy_rt_rr_motion_tests SOURCES "${galaxy_rt_dir}/rt_rr_motion_tests.cpp" LIBS galaxy_pbr)
 # The HDR target's colour into light and back round a denoiser, the shader's own text.
 galaxy_test(galaxy_rt_light_wide_tests SOURCES "${galaxy_rt_dir}/rt_light_wide_tests.cpp" LIBS galaxy_pbr)
+# Ray tracing turned on in play: its work spread over frames, started over, cancelled, always ended (rt_warming.h).
+galaxy_test(galaxy_rt_warming_tests SOURCES "${galaxy_rt_dir}/../core/rt_warming_tests.cpp")
 # The denoiser's tiers, the built-in denoiser's passes and shot rule, the retired tier gone from the sources (the tree's
 # root its argument).
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"

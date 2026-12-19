@@ -4807,7 +4807,7 @@ void RendererD3D12::trim_idle_effect_targets() {
         retire_vis_targets();
     }
     // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
-    if (vis_target_ && !rt::rt_active() && !vis_scene_) {
+    if (vis_target_ && !rt::rt_active() && !rt::rt_warming() && !vis_scene_) {
         retire_vis_targets();
     }
     // The output scene target and the wide set are the live scene target while a swap holds them; between scenes they
@@ -4977,6 +4977,13 @@ bool RendererD3D12::begin_motion_scene() {
     // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs the scene has one, with a
     // temporal upscaler or without (the motion target then drawn for the tracer alone).
     const bool vis = rt::rt_active() && rt_capable(rt_caps()) && live_->msaa.samples <= 1u;
+    if (rt::rt_warming() && rt_capable(rt_caps()) && live_->msaa.samples <= 1u) {
+        // The tracer starts soon: what its first frame draws into is made in the frames before, one part a frame.
+        const bool motion_made = motion_target_ && motion_target_map_ == live_->extent;
+        if (ensure_motion_target() && motion_made) {
+            (void)ensure_vis_targets();
+        }
+    }
     if ((!scene_motion_ && !vis) || !ensure_motion_target()) {
         return false;
     }
@@ -5358,10 +5365,12 @@ const char* RendererD3D12::rt_denoiser_refusal() const {
 #endif
 }
 
-bool RendererD3D12::denoiser_takes_light() const {
+bool RendererD3D12::denoiser_takes_light() const { return rt::rt_active() && rt_denoiser_ahead(); }
+
+bool RendererD3D12::rt_denoiser_ahead() const {
 #if defined(NEBULA_RT_HOST)
     const RenderConfig cfg = get_render_config();
-    return temporal_upscaler_here(cfg.upscaler) == 3u && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+    return temporal_upscaler_here(cfg.upscaler) == 3u && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
 #else
     return false;
 #endif

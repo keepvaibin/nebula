@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -137,6 +138,10 @@ public:
     // filled into its commands). Empty when sound (or no stage); else why the frame's water was refused (nothing of it
     // recorded: the walk then traces last frame's water).
     [[nodiscard]] std::vector<std::string> record(water::WaterGpuDevice& device, const RtWaterView& view);
+
+    // The stage's resources made ahead, some a call (WaterGpuPass::begin_stage_some), within the device's frame. True once the first
+    // record finds them all made, or they were refused (that record then says so), or there is no stage.
+    [[nodiscard]] bool warm(water::WaterGpuDevice& device, const std::chrono::steady_clock::time_point* until);
 
     // The walk's inputs: the medium (zero without a stage: the calibrated water), the falls' view (null without falls),
     // the refits the last record asked for.
