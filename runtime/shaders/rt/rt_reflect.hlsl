@@ -15,11 +15,11 @@
 // rt_reflect_out.hlsl), a the ray's length (0: the pixel does not reflect), which the filter over time reprojects the
 // mirror image by (the in-lobe hit distance a reflection denoiser reprojects by). The local lights' highlights (rt_lights.hlsl LightsSpec) ride along
 // over the specular albedo, so the filter takes their noise out with the rest.
-// Pass constants: g_pass.y 3 Ultra (High, two rays a pixel), 2 High (every reflecting class, the lights shadowed at
-// hits), 1 below High (Medium and Low, by the part's level: their roughness, traced_rough); g_pass.z bit 0 the
-// sky and bounce light's I is there to read, bit 1 the walk before's local lights (LampsSeen, t16), bit 2 the local
-// lights' highlights (t14), bit 3 the walk before's blended guide (t17) is bound (rt_screen_lights); g_pass.w the
-// shading frame's first byte in t4.
+// Pass constants: g_pass.y 3 Ultra (High, a second ray where the history wants it: second_ray_wanted), 2 High (every
+// reflecting class, the lights shadowed at hits), 1 below High (Medium and Low, by the part's level: their roughness,
+// traced_rough); g_pass.z bit 0 the sky and bounce light's I is there to read, bit 1 the walk before's local lights
+// (LampsSeen, t16: rt_screen_lights), bit 2 the local lights' highlights (t14), bit 4 the walk before's guide and frames
+// (t18, t19) are reflect-time's own history; g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
@@ -34,7 +34,6 @@ Texture2D<float4> g_indirect : register(t13);  // this frame's I (rt_indirect_up
 Texture2D<float4> g_lights_spec : register(t14);  // the local lights' highlights (rt_lights.hlsl), with their albedo
 Texture2D<float4> g_base : register(t15);
 Texture2D<float4> g_added_before : register(t16);    // the walk before's D out: the screen's own lamps at hits
-Texture2D<float4> g_blended_before : register(t17);  // the walk before's blended guide (rt_screen_lights)
 Texture2D<float4> g_guide_before : register(t18);    // the walk before's guide (Ultra's second ray: below)
 Texture2D<float4> g_frames_before : register(t19);   // the walk before's n (rt_reflect_time.hlsl g_frames)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);
@@ -255,7 +254,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                         o = known;
                     }
                     d_known = (g_pass.z & 2u) != 0u &&
-                              rt_screen_lights(g_guide, g_added_before, g_blended_before, (g_pass.z & 8u) != 0u, look_.h, d_seen);
+                              rt_screen_lights(g_guide, g_added_before, look_.h, d_seen);
                 }
                 // A smooth metal met: what it reflects is one more mirror ray's light (metal in metal). The surface that ray
                 // meets is shaded first, by the same call as the metal after it (one shading in the shader, not two): its
