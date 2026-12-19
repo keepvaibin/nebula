@@ -345,14 +345,22 @@ pub const OWN_ROW_RULES: [&str; 4] =
 /// (OWN_ROW_RULES). Its colour, maps and emission stay its own. A material the near model has no material of its name
 /// for takes the near model's most common class only where that is not a clear one (glass, water, translucent) over an
 /// opaque reading of its own: Good Egg's far capsule model holds its tower's blocks too, and by the near model's most
-/// common class, the capsule's ice, every block of the tower was traced as ice glass (RTQA-005).
-pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
+/// common class, the capsule's ice, every block of the tower was traced as ice glass (RTQA-005). Nor where that class is
+/// metal and the far material is reviewed as no metal (`own_metal` Some(false): its row of materials.tsv names a substance
+/// that is none): the grass, rock and earth of holeplanetlow (its near model's parts are iron) and the eyes of the gold
+/// Chomp's breaking model were bare metal to both the tracer's record and the surface's (RC11 4.2). One no row names
+/// (`own_metal` None: a mod's) follows its near model as before. `own_metal` is asked only where it settles something.
+pub fn follow_twin(stem: &str, material: &str, r: &mut Reading, own_metal: &dyn Fn() -> Option<bool>) {
     if OWN_ROW_RULES.contains(&r.rule) {
         return;
     }
     let Some((_, near_name, near)) = twin_of(stem, material, false) else { return };
     let clear = |c: Class| matches!(c, Class::Glass | Class::Water | Class::WaterFoam | Class::Translucent);
-    if near_name != material.to_ascii_lowercase() && clear(near.class) && !clear(r.class) {
+    let named = near_name == material.to_ascii_lowercase();
+    if !named && clear(near.class) && !clear(r.class) {
+        return;
+    }
+    if !named && near.class == Class::Metal && own_metal() == Some(false) {
         return;
     }
     r.class = near.class;
@@ -2976,23 +2984,23 @@ lake	Body	painted				0.24 0.51 0.68
         twins.bloom.insert("testtwin".into(), ["grass_v".to_string()].into_iter().collect());
         *TWINS.write().unwrap() = Some(twins);
         let mut far = read(&painted());
-        follow_twin("testtwinlow", "Road_v", &mut far);
+        follow_twin("testtwinlow", "Road_v", &mut far, &|| None);
         assert!(far.class == Class::Gloss && far.roughness == 0.1 && far.rule == "its near twin's");
         assert_eq!((far.twin_backface, far.wave_scale), (true, 0.3), "a far twin's water is its near model's: no pop");
         let mut other = read(&painted());
         other.class = Class::Metal;
-        follow_twin("testtwinmiddle", "Lod_v", &mut other);
+        follow_twin("testtwinmiddle", "Lod_v", &mut other, &|| None);
         assert_eq!(other.class, plain.class, "the near model's most common class");
         let mut none = read(&painted());
         none.class = Class::Metal;
-        follow_twin("othermodellow", "Road_v", &mut none);
+        follow_twin("othermodellow", "Road_v", &mut none, &|| None);
         assert_eq!(none.class, Class::Metal);
         // A far twin's own water row or lava name keeps its class over the near model's most common one.
         for (rule, class) in [("water (rt_water.tsv)", Class::Water), ("falling water or foam (rt_water.tsv)", Class::WaterFoam),
                               ("lava or a sun (rt_marks.tsv)", Class::Emissive)] {
             let mut own = read(&painted());
             (own.class, own.rule) = (class, rule);
-            follow_twin("testtwinlow", "Water_low_v", &mut own);
+            follow_twin("testtwinlow", "Water_low_v", &mut own, &|| None);
             assert!(own.class == class && own.rule == rule, "{rule}: {:?}", own.class);
         }
         assert_eq!(glow_with_rule("testtwin", "Grass_v", &plain).1, GLOW_BLOOM);
@@ -3007,15 +3015,31 @@ lake	Body	painted				0.24 0.51 0.68
         let mut block = read(&painted());
         block.class = Class::Dielectric;
         let own_rule = block.rule;
-        follow_twin("testcapsulelow", "lambert2_v", &mut block);
+        follow_twin("testcapsulelow", "lambert2_v", &mut block, &|| None);
         assert!(block.class == Class::Dielectric && block.rule == own_rule, "an opaque block stays opaque: {:?}", block.class);
         let mut named = read(&painted());
-        follow_twin("testcapsulelow", "IceMat_v", &mut named);
+        follow_twin("testcapsulelow", "IceMat_v", &mut named, &|| None);
         assert!(named.class == Class::Glass && named.ior == 1.31, "the same name takes the near ice");
         let mut clear_own = read(&painted());
         clear_own.class = Class::Translucent;
-        follow_twin("testcapsulelow", "Shell_v", &mut clear_own);
+        follow_twin("testcapsulelow", "Shell_v", &mut clear_own, &|| None);
         assert_eq!(clear_own.class, Class::Glass, "a clear far material takes the near model's clear class");
+        // A near model mostly metal (holeplanet's iron): a far material of another name that is reviewed as no metal keeps
+        // its own reading, whatever it was read as; one reviewed as metal, one no row names, and one of the same name
+        // take the near metal.
+        let mut iron = read(&painted());
+        (iron.class, iron.metal, iron.roughness) = (Class::Metal, 1.0, 0.45);
+        TWINS.write().unwrap().as_mut().unwrap().near.insert("testiron".into(),
+            vec![("iron01_v".into(), iron.clone()), ("iron02_v".into(), iron.clone()), ("paint_v".into(), gloss.clone())]);
+        for (name, own_metal, metal) in [("lambert153_v", Some(false), false), ("Body_v", Some(true), true), ("ModPart", None, true), ("Iron01_v", Some(false), true)] {
+            let mut far = read(&painted());
+            (far.class, far.metal) = (Class::Dielectric, 0.0);
+            follow_twin("testironlow", name, &mut far, &|| own_metal);
+            assert_eq!((far.class == Class::Metal, far.metal == 1.0), (metal, metal), "{name}, reviewed as metal {own_metal:?}");
+        }
+        let asked = std::cell::Cell::new(0);
+        follow_twin("testtwinlow", "Other_v", &mut read(&painted()), &|| { asked.set(asked.get() + 1); Some(false) });
+        assert_eq!(asked.get(), 0, "asked only where the near class is metal");
         twins_clear();
     }
 

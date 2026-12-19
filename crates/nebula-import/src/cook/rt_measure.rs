@@ -218,6 +218,20 @@ fn pbr_means(ir: &ModelIr, m: &MaterialIr, p: &PbrMaterial) -> hit_record::PbrMe
     means
 }
 
+/// Whether a material is reviewed as a metal: the family of the substance its row of materials.tsv names (by its
+/// signature, as the surface record is made: pbr_pack.rs made_of). None: no row is its (a mod's model).
+fn reviewed_metal(ir: &ModelIr, stem: &str, material: usize) -> Option<bool> {
+    use super::materials_table::{shipped, Family, Shipped};
+    static SHIPPED: std::sync::OnceLock<Option<Shipped>> = std::sync::OnceLock::new();
+    let tables = SHIPPED.get_or_init(|| shipped().ok()).as_ref()?;
+    let m = ir.materials.get(material)?;
+    let split = super::art_split::split(m).ok()?;
+    let signature = super::debake_map::Laid::new(ir).ok()?.signature(m, &split).0;
+    let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let row = tables.materials.row(signature, &model, &m.name)?;
+    Some(tables.substances.get(&row.substance)?.family == Family::Metal)
+}
+
 /// A reading as the cook finishes it (hit_record::finish, then the art's numbers): the painted reflection's map gives
 /// its colour and, for metal and gloss, the roughness.
 pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32, vertex: [f32; 3], r: &mut Reading) {
@@ -261,7 +275,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     let was_metal = r.class == Class::Metal;
     hit_record::finish_with(stem, &m.name, thickness, ray, r);
     // A far twin looks as its near model does.
-    hit_record::follow_twin(stem, &m.name, r);
+    hit_record::follow_twin(stem, &m.name, r, &|| reviewed_metal(ir, stem, material));
     // A glTF material is read from its own numbers (pbr_reading): no painted sheen, face rule or metal kind by name;
     // a metal kind its `ray` names is applied as for the game's metals.
     if !ir.pbr.is_empty() {
