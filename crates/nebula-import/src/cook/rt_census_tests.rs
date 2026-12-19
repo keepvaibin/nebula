@@ -3,6 +3,7 @@
 //! from (ignored: they need a cooked pak).
 
 use super::super::hit_record::{self, Class, ReviewTable, WaterTable};
+use super::super::materials_table;
 use super::super::rt_data::{self, Table};
 use super::super::rt_measure;
 use super::*;
@@ -498,7 +499,8 @@ fn every_ice_floor_is_one_clear_ice() {
     let block_sheens = in_family(&families, &ICE_BLOCK_SHEENS);
     assert_eq!(block_sheens.len(), ICE_BLOCK_SHEENS.len(), "each ice block's sheen a material of the game");
     faults.extend(hidden(review, &block_sheens, "ice block's sheen"));
-    assert!(count + faces + sheets >= 22 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
+    // 20: the Beacon's turning ring (astrorotatestepa/b Ice_v) left for a silvered pane (BEACON_RINGS, the owner 12-18).
+    assert!(count + faces + sheets >= 20 && faces >= 2 && sheets >= 1, "the ice floors: {count}, faces {faces}, sheets {sheets}");
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");
@@ -747,6 +749,18 @@ const NAMED_METAL_WORDS: [&str; 9] = ["gold", "silver", "platinum", "iron", "met
 /// metal downgraded (NAMED_METAL_WORDS). Tier C (TIER_C_MEMBERS): a bright coat of kind art, self-lit, a light; the coins
 /// and stars gleaming gold (GOLD_COLLECTIBLES, TIER_C_PROGRAM: metal GOLD_METAL), the purple coin anodized (PURPLE_METAL).
 /// No Launch Star, Koopa shell, Luma or Polari a metal.
+/// The painted-metal law reads metals alone: a glass row's metal is its back silvering, never paint over metal.
+#[test]
+fn a_silvered_pane_is_no_painted_metal() {
+    use super::super::hit_record::Class;
+    assert!(under_painted_metal_law(Class::Metal, 0.0));
+    assert!(under_painted_metal_law(Class::Metal, 1.0));
+    assert!(under_painted_metal_law(Class::Gloss, 0.5));
+    assert!(!under_painted_metal_law(Class::Gloss, 0.4));
+    assert!(!under_painted_metal_law(Class::Glass, BEACON_RING_METAL));
+    assert!(!under_painted_metal_law(Class::Glass, MIRROR_FLOOR_METAL));
+}
+
 #[test]
 fn metals_are_bare_painted_or_collectible() {
     let (families, _) = census();
@@ -1026,6 +1040,18 @@ fn no_raster_crutch_and_no_clear_stone() {
             faults.push(format!("mirror floor {model} {material}: not a back-silvered pane ({:?})", row.map(|r| (r.class, r.metal, r.roughness))));
         }
     }
+    let rings = in_family(&families, &BEACON_RINGS);
+    assert_eq!(rings.len(), 2, "the Beacon's ring, both of its models");
+    for (model, material) in rings {
+        let row = review.merged(model, material);
+        let ok = row.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Glass) && r.metal == Some(BEACON_RING_METAL) && r.roughness == Some(0.02) && r.ior == Some(1.5)
+                && r.tint_keep == Some(BEACON_RING_TINT_KEEP) && r.body.is_none_or(|b| b == 0.0) && !r.traced_raster && r.traced_hidden != Some(true)
+        });
+        if !ok {
+            faults.push(format!("the Beacon's ring {model} {material}: not a silvered pane ({:?})", row.map(|r| (r.class, r.metal, r.roughness, r.tint_keep, r.body))));
+        }
+    }
     // No row gives a magenta colour (MAGENTA_HUE at a saturation over MAGENTA_SATURATION): the RTAAA-019 guard on
     // every colour cell of the table.
     for (model, material) in families.keys() {
@@ -1084,6 +1110,139 @@ fn no_raster_crutch_and_no_clear_stone() {
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 13b. Every Star Bit is an opaque body that shines in its own live colour, to the tracer's record and the surface's (RC11 3.1).
+#[test]
+fn a_star_bit_shines_to_both_records() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let tables = super::super::census_invariants::shipped().unwrap();
+    let mut faults = Vec::new();
+    // Every Star Bit: an opaque body that shines, its light its own colour's; the clear shell round a cluster and the layer
+    // the game does not draw give none.
+    for (model, material) in families.keys().filter(|(model, material)| material.starts_with("StarPiece1_v") && model != "foo") {
+        let row = review.merged(model, material);
+        if row.and_then(|r| r.class) != Some(Class::Emissive) {
+            faults.push(format!("{model}/{material}: a Star Bit that does not shine"));
+        }
+    }
+    let bits: Vec<_> = tables.materials.iter().filter(|r| r.substance == "star" && r.set.emission == Some(STAR_BIT_LIGHT)).map(|r| (r.signature, r.only.as_str())).collect();
+    assert_eq!(
+        bits,
+        [
+            (0x1722_54c1_ad5c_6bb6, ""),
+            (0xd4b5_68f3_ae87_454b, "demopeachcastlegate/StarPiece1_v"),
+            (0xd4b5_68f3_ae87_454b, "ticofatgoodsstarpiece/StarPiece1_v"),
+            (0xe9b3_78ba_db14_4bee, "starpiececluster/StarPieceClusterMat_v"),
+        ]
+    );
+    for shell in [0xf759_bc6d_af7b_f19d_u64, 0x1654_494e_52a4_6ab9] {
+        for row in tables.materials.iter().filter(|r| r.signature == shell) {
+            let s = materials_table::surface(row, tables.substances.get(&row.substance).unwrap(), materials_table::ArtColour::MAP);
+            if s.emission != [0.0; 3] {
+                faults.push(format!("{shell:016x}: a Star Bit cluster's shell that gives light"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 13b. The tracer's record and the surface's agree on what a ray does at a named body (RC11 4.1 to 4.8): the class of its
+/// review row (rt_materials.tsv) tells the walk, the transport of its own row of materials.tsv the light. Each named use
+/// has a row of its own there, so a signature it shares with ice, water or a pane is not changed for the others.
+#[test]
+fn what_is_drawn_opaque_is_opaque_to_both_records() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let tables = super::super::census_invariants::shipped().unwrap();
+    let mut own: BTreeMap<String, Vec<(&materials_table::Row, materials_table::Surface)>> = BTreeMap::new();
+    for row in tables.materials.iter().filter(|r| r.only.contains('/')) {
+        let substance = tables.substances.get(&row.substance).unwrap();
+        own.entry(row.only.clone()).or_default().push((row, materials_table::surface(row, substance, materials_table::ArtColour::MAP)));
+    }
+    let mut faults = Vec::new();
+    let mut opaque = |model: &str, material: &str, class: Option<Class>| {
+        let use_ = format!("{model}/{material}");
+        match own.get(&use_).map(Vec::as_slice) {
+            Some([(_, s)]) if s.transport == materials_table::Transport::Opaque && s.metalness == 0.0 => {}
+            rows => faults.push(format!("{use_}: {:?}, no opaque row of its own", rows.map(|r| r.iter().map(|(r, s)| (&r.substance, s.transport)).collect::<Vec<_>>()))),
+        }
+        let row = review.merged(model, material);
+        if row.as_ref().and_then(|r| r.class) != class || row.is_some_and(|r| r.traced_hidden == Some(true)) {
+            faults.push(format!("{use_}: not reviewed as {class:?}"));
+        }
+    };
+    let backed = in_family(&families, &BACKED_WINDOWS);
+    assert_eq!(backed.len(), 10);
+    for &(model, material) in backed.iter().filter(|w| **w != ("astrodomebedroom", "DomeMat_v")) {
+        opaque(model, material, Some(Class::Gloss));
+    }
+    opaque("icemountainplanet", "Hyouga03_v", Some(Class::Gloss));
+    opaque("icemountainplanet", "marb02L_v", Some(Class::Gloss));
+    opaque("icewaterupdownplanet", "Amarb01L_v", Some(Class::Gloss));
+    opaque("icewaterupdownplanet", "Surface_093_C_v", Some(Class::Gloss));
+    opaque("icewaterupdownplanet", "Rock_015_C_v", Some(Class::Dielectric));
+    // Its own reading tells the rays (painted, drawn opaque): a review row here was the rock's most common class, and the
+    // eleven pieces it breaks into took its polish.
+    opaque("rock", "IndTex_v", None);
+    for pipe in ["EarthenPipeMat_v", "EarthenPipeMat_v(2)"] {
+        opaque("earthenpipestream", pipe, None);
+    }
+    // The bedroom's dome, one surface of its signature, is matte paint by that signature's row.
+    assert_eq!(review.merged("astrodomebedroom", "DomeMat_v").unwrap().class, Some(Class::Gloss));
+    // What only its name or a wildcard called crystal or ice (RC11 4.5), and the gems beside it that stay gems.
+    for (model, material, class) in [
+        ("crystalswitch", "lambert4", Some(Class::Metal)),
+        ("crystalswitch", "lambert2", Some(Class::Glass)),
+        ("crystalswitch", "lambert3", Some(Class::Glass)),
+        ("assemblyblockplanet", "CryA_v", Some(Class::Glass)),
+        ("tshapeplanetlow", "MaterialCode:Ice_v", Some(Class::Gloss)),
+        ("tshapeplanet", "crystal_v", Some(Class::Glass)),
+        ("icemeramerakingshock", "Beam_v", Some(Class::Translucent)),
+        ("icemerameraking", "BodyMat_v", Some(Class::Glass)),
+        ("wormeatenhill", "lambert5_v", Some(Class::Gloss)),
+        ("wormeatenplanetd", "lambert2_v(4)", Some(Class::Gloss)),
+        ("wormeatenplanetd", "lambert2_v(8)", Some(Class::Gloss)),
+    ] {
+        assert!(families.contains_key(&(model.to_string(), material.to_string())), "{model}/{material} is the game's");
+        let got = review.merged(model, material).and_then(|r| r.class);
+        if got != class {
+            faults.push(format!("{model}/{material}: {got:?}, not {class:?}"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 13b. What is a closed body of leaves, grass, spikes or paper lets no light through (RC11 4.8; measured on the meshes: no
+/// edge of it open, or a skin on the ground); tufts, leaf cards, petals and pages still do.
+#[test]
+fn only_what_is_thin_lets_light_through() {
+    let tables = super::super::census_invariants::shipped().unwrap();
+    let transport = |signature: u64, only: &str| {
+        let row = tables.materials.iter().find(|r| r.signature == signature && r.only == only).unwrap_or_else(|| panic!("{signature:016x} {only}: no row"));
+        materials_table::surface(row, tables.substances.get(&row.substance).unwrap(), materials_table::ArtColour::MAP).transport
+    };
+    for (signature, only) in [
+        (0x27e7_4465_c288_7edd_u64, ""),     // lavamazecubeplanet/LeefMat_v: the hedges
+        (0x6493_d2e4_9aee_71af, ""),         // lavamazecubeplanetlow/LeefMat_v
+        (0x31ce_2aa1_0d6f_410e, ""),         // CactusSpikeMat_v: three-sided spikes, their feet in the cactus
+        (0x9b3c_187b_81ee_f041, ""),         // palmisland/LawnMat_v: the island's ground
+        (0xbe8f_4928_4ab5_ac69, ""),         // the race planets' karekusa_v: patches of dead grass on the ground
+        (0x24d7_0a90_fd8f_3fd8, "twinpeanutsplanetalow/kokedama_low_v"),
+        (0x77cb_726f_9f03_2c55, ""),         // astrolibrary/BookShelfMat_v
+        (0x2049_f481_2d4c_9629, ""),         // astroroomlibrary/Book_v
+        (0x3802_683d_1c24_085f, ""),         // the mansion's Book_A_v and naka_08_v
+        (0xd528_ea0a_c7aa_bb16, ""),         // the mansion's Book_B_v
+    ] {
+        assert_eq!(transport(signature, only), materials_table::Transport::Opaque, "{signature:016x} {only}");
+    }
+    for signature in [
+        0x24d7_0a90_fd8f_3fd8_u64,  // twinpeanutsplaneta/Grasses_v: tufts of fourteen triangles
+        0xfbda_bd2f_aeb0_16cf,      // teresamansiongateplanet/Grass1_v: tufts of five
+    ] {
+        assert_eq!(transport(signature, ""), materials_table::Transport::Thin, "{signature:016x}");
+    }
 }
 
 /// 13c. Seam 5, lights: no crystal shell is a lamp (every crystal cage and box, whole and breaking, 0 by its own row; no

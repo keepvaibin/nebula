@@ -274,11 +274,22 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
     o.straight = float3(0.0f, 0.0f, 0.0f);
     if (s.transport == kPbrOpaque) {
         o.diffuse = left * s.albedo;
+    } else if (thin && s.thin_spread > 0.0f) {
+        // A pigmented sheet (a leaf, a petal, paper, a wing: light spreads behind it) passes light through its own
+        // pigment: what comes through, spread or straight, is of its colour (`through` the share that passes, its hue the
+        // art's). What it sends back is its colour less what passes of it, albedo (1 - through albedo): the sum
+        // albedo (1 + through (1 - albedo)) stays within what reaches the body for every albedo (whole at albedo 1, the
+        // white room's), and a bright channel keeps its colour in front. As (1 - through) albedo in front and through
+        // alone behind, a backlit flower showed grey-white and a petal lost 60 % of its colour face on.
+        const float3 passed = left * s.through * s.albedo;
+        o.diffuse = left * s.albedo * (one - s.through * s.albedo);
+        o.behind = passed * s.thin_spread;
+        o.straight = passed * (1.0f - s.thin_spread);
     } else if (thin) {
-        // What does not pass the sheet meets its own colour.
+        // A clear sheet (spread 0: a pane, a bubble) passes light as its `through` leaves it; what does not pass meets its
+        // own colour.
         o.diffuse = left * (one - s.through) * s.albedo;
-        o.behind = left * s.through * s.thin_spread;
-        o.straight = left * s.through * (1.0f - s.thin_spread);
+        o.straight = left * s.through;
     } else {
         const float3 kept = pow(saturate(s.through), one * (max(thickness, 0.0f) / max(s.depth, 1e-3f)));
         o.straight = left * kept;

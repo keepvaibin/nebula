@@ -1124,6 +1124,105 @@ mod tests {
         assert_eq!(ball(0.01, [9.0; 3], Transport::Opaque), 0xFF_FFFF, "no more than its byte holds, and no word of another's");
     }
 
+    /// The share of each material's edges that no second triangle of the whole posed model meets (corners welded by place,
+    /// a hundredth of a unit): near 0, a skin over a body; near 1, cards.
+    fn open_edges(laid: &Laid) -> Vec<f32> {
+        let key = |p: [f64; 3]| p.map(|v| (v * 100.0).round() as i64);
+        let each = |visit: &mut dyn FnMut(usize, ([i64; 3], [i64; 3]))| {
+            for (shape, posed) in laid.ir.shapes.iter().zip(&laid.posed) {
+                for t in posed.indices.chunks_exact(3) {
+                    let c = [t[0], t[1], t[2]].map(|i| key(posed.positions[i as usize]));
+                    if c[0] == c[1] || c[1] == c[2] || c[2] == c[0] {
+                        continue;
+                    }
+                    (0..3).for_each(|k| visit(shape.material as usize, (c[k].min(c[(k + 1) % 3]), c[k].max(c[(k + 1) % 3]))));
+                }
+            }
+        };
+        let mut met = std::collections::HashMap::<_, u32>::new();
+        each(&mut |_, edge| *met.entry(edge).or_default() += 1);
+        let mut of = vec![(0u32, 0u32); laid.ir.materials.len()];
+        each(&mut |material, edge| {
+            of[material].0 += u32::from(met[&edge] == 1);
+            of[material].1 += 1;
+        });
+        of.iter().map(|&(open, all)| open as f32 / all.max(1) as f32).collect()
+    }
+
+    /// Every material of a folder of the game's models (NEBULA_MODELS: `<model>.bdl`) as both writers take it, the
+    /// tracer's record and the surface's, a line each to NEBULA_USES: what a change of the tables changes is the two
+    /// files' difference, with no cook of the disc. No clip is read (a pulse is not told), and a far twin follows its near
+    /// model by the files' names, the near one's the shorter and so the first. With NEBULA_RULES set, what breaks the
+    /// census's rules of a surface (census_invariants.rs C-02 to C-11) goes to the file's name with `.rules` after it (it
+    /// reads every model's pictures a second time: twice as long).
+    #[test]
+    #[ignore = "NEBULA_MODELS and NEBULA_USES name the models' folder and the file it writes"]
+    fn every_use_of_the_models_is_listed() {
+        use super::super::hit_record;
+        let (Some(folder), Some(out)) = (std::env::var_os("NEBULA_MODELS"), std::env::var_os("NEBULA_USES")) else { panic!("NEBULA_MODELS and NEBULA_USES") };
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl")).collect();
+        files.sort_by_key(|p| p.file_stem().unwrap().to_ascii_lowercase());
+        assert!(files.len() > 1000, "the game has some 1750 models: {}", files.len());
+        hit_record::twins_begin();
+        let models: Vec<(String, ModelIr)> = files
+            .iter()
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.to_ascii_lowercase(), hit_record::twins_read(&std::fs::read(p).ok()?)?)))
+            .collect();
+        models.iter().for_each(|(name, ir)| hit_record::twins_put(name, ir));
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let (next, lines) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(BTreeMap::<String, Vec<String>>::new()));
+        let (facts, judged) = (std::sync::Mutex::new(BTreeMap::new()), std::env::var_os("NEBULA_RULES").is_some());
+        std::thread::scope(|scope| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(4).max(1)) {
+                scope.spawn(|| while let Some((model, ir)) = models.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let laid = Laid::new(ir).unwrap();
+                    let made = match made_of(model, &laid, &tables, &Written::default()) {
+                        Ok((made, _)) => made,
+                        Err(why) => {
+                            lines.lock().unwrap().insert(model.clone(), vec![format!("{model}\tUNREAD {why}")]);
+                            continue;
+                        }
+                    };
+                    if judged {
+                        let found = super::super::census_invariants::laid_facts(model, &laid, &tables, &Written::default());
+                        facts.lock().unwrap().insert(model.clone(), found);
+                    }
+                    let (vertex, open) = (rt_measure::vertex_means(ir, &laid.meshes), open_edges(&laid));
+                    let three = |v: [f32; 3]| v.map(|v| format!("{:.3}", v + 0.0)).join(",");
+                    let rows = made.iter().map(|one| {
+                        let (i, s) = (one.material as usize, &one.surface);
+                        let m = &ir.materials[i];
+                        let r = rt_measure::reading_of(ir, model, i, &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
+                        let glow = hit_record::glow_with_rule(model, &m.name, &r).0;
+                        format!(
+                            "{model}/{}\t{i}\t{:016x}\t{}\t{:?}\t{:.2}\t{:.3}\t{}\t{}\t{:?}\t{:.2}\t{:.3}\t{:.2}\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{},{:.1}\t{}\t{:.3}",
+                            m.name, one.signature, tables.materials.row(one.signature, model, &m.name).unwrap().substance,
+                            r.class, r.metal, r.roughness, r.traced_hidden, r.rule,
+                            s.transport, s.metalness, s.roughness, s.coat, u8::from(one.maps[0].is_some()), three(s.art.gain),
+                            if s.metalness > 0.0 && !s.f0_from_art { format!("F0={}", three(s.f0)) } else { three(s.art.base) },
+                            three(s.through), s.thin_spread, s.cover, three(s.emission), three([glow[0], glow[1], glow[2]]), glow[3], u8::from(s.two_sided), open[i]
+                        )
+                    });
+                    let rows = rows.collect();
+                    lines.lock().unwrap().insert(model.clone(), rows);
+                });
+            }
+        });
+        hit_record::twins_clear();
+        let head = "use\tindex\tsignature\tsubstance\tclass\thit_metal\thit_rough\thidden\trule\ttransport\tmetal\trough\tcoat\tmap\tgain\tbase\tthrough\tspread\tcover\temission\tglow\ttwo_sided\topen_edges\n";
+        let lines = lines.into_inner().unwrap();
+        if judged {
+            let corpus = super::super::census_invariants::Corpus { surfaces: facts.into_inner().unwrap().into_values().flatten().collect(), ..Default::default() };
+            let verdicts = super::super::census_invariants::judge(&corpus, &tables, &[]);
+            let broken: Vec<String> = verdicts.iter().take(11).flat_map(|v| v.failures.iter().map(move |f| format!("{}\t{f}", v.id))).collect();
+            let mut rules = out.clone();
+            rules.push(".rules");
+            std::fs::write(rules, broken.join("\n") + "\n").unwrap();
+        }
+        std::fs::write(out, format!("{head}{}\n", lines.values().flatten().cloned().collect::<Vec<_>>().join("\n"))).unwrap();
+        assert!(!lines.values().flatten().any(|l| l.contains("\tUNREAD ")), "a model the tables do not know");
+    }
+
     const HEAD_ROW: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tnote\n";
 
     /// Three surfaces of two signatures, two stages and one sky of eight texels a side with four stars: every section

@@ -117,18 +117,18 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 33] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 27] = [
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
     ("crystalbox*", "IndTex*"),
     ("starduststartplanet", "CryA_v"),
     ("assemblyblockplanet", "CryA_v"),
-    ("assemblyblockplanet", "CryB_v"),
     ("assemblyblockparts?", "crystal_v"),
     ("assemblyblockpartstimera", "crystal_v"),
     ("tshapeplanet", "crystal_v"),
-    ("crystalswitch", "lambert*"),
+    ("crystalswitch", "lambert2"),
+    ("crystalswitch", "lambert3"),
     ("astrobasecenter*", "jewelry*"),
     ("astrodomeentrance*", "jewelry*"),
     ("ministardustgalaxy", "*crystal_v"),
@@ -145,16 +145,10 @@ pub const CRYSTAL_BODIES: [(&str, &str); 33] = [
     ("bosskameck", "StarEmptyMat"),
     ("superspindriverempty", "lambert2_v*"),
     ("starwand", "WandHead_v"),
-    ("wormeatenhill", "lambert5_v"),
-    ("wormeatenplanetd", "lambert2_v(4)"),
-    ("wormeatenplanetd", "lambert2_v(5)"),
-    ("wormeatenplanetd", "lambert2_v(6)"),
-    ("wormeatenplanetd", "lambert2_v(7)"),
-    ("wormeatenplanetd", "lambert2_v(8)"),
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
-pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
+pub const CRYSTAL_SHELLS: [(&str, &str); 10] = [
     ("crystalcage*", "DustMat*"),
     ("capsulecage", "CrystalFaceMat*"),
     ("heavensdoorinsidecage", "CrystalFaceMat*"),
@@ -164,6 +158,7 @@ pub const CRYSTAL_SHELLS: [(&str, &str); 9] = [
     ("astrodecoratepartsgeara", "CrystalFaceMat*"),
     ("bosskameck", "StickJewelHiLightMat_v"),
     ("starduststartplanet", "CryB_v"),
+    ("assemblyblockplanet", "CryB_v"),
 ];
 /// The coin cages' and Star Bit boxes' painted sheen: the cyan the game adds over the crystal, left out while tracing
 /// (traced hidden, AAA 12-10: no row is left to the game's raster). The solid crystal's own traced Fresnel mirror and
@@ -179,7 +174,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// the ice beings are not floors.
 /// The spec (AAA 12-10): roughness 0.025, 0.25 of its tint, a 0.22 frost body.
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
-pub const ICE_FLOORS: [(&str, &str); 14] = [
+pub const ICE_FLOORS: [(&str, &str); 12] = [
     ("iceringiceplanet", "BackFaceMat"),
     ("icemountainplanet", "AIceBack01_v"),
     ("icemountainplanet", "Ice01_v"),
@@ -190,9 +185,7 @@ pub const ICE_FLOORS: [(&str, &str); 14] = [
     ("icelavaislandicemovablestepa", "Ice01_v"),
     ("icestep", "IceStep01_Mat"),
     ("icestepnoslip", "IceStepNoSlip_Mat"),
-    ("astrorotatestep?", "Ice_v"),
     ("assemblyblockpartsice?", "IceFaceMat_v"),
-    ("tshapeplanetlow", "MaterialCode:Ice_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
 ];
 /// Ice blocks (m17 audit): clear ice by the ICE recipe, thickness by their solid; each one's painted sheen layer left out
@@ -235,9 +228,17 @@ pub const STONE_SATURATION_MOST: f32 = 0.35;
 pub const MAGENTA_HUE: (f32, f32) = (285.0, 345.0);
 pub const MAGENTA_SATURATION: f32 = 0.25;
 /// The Observatory's mirror floors: glass, metal MIRROR_FLOOR_METAL (rt_clear.hlsl reads a glass row's metal as a back
-/// silvering: Mario and Rosalina in the traced mirror whole, no painted-sheen glare), roughness 0.02, ior 1.5.
+/// silvering: Mario, Rosalina and the core mirrored, no painted-sheen glare), roughness 0.02, ior 1.5. 0.3 (the owner
+/// 12-18): at 0.7 the starry sky overhead drowned the star inlays under the glass.
 pub const MIRROR_FLOORS: [(&str, &str); 2] = [("astrobasea", "glass_v_x"), ("astrobaseb", "glass_v_x")];
-pub const MIRROR_FLOOR_METAL: f32 = 0.7;
+pub const MIRROR_FLOOR_METAL: f32 = 0.3;
+/// The Beacon's turning ring (the owner 12-18): named Ice and drawn blended (the clear layer's), but a solid ring, crisp
+/// and mirrored about the core: a back-silvered pane as MIRROR_FLOORS, silvered BEACON_RING_METAL (1 - 0.92 x 0.85 of
+/// what lies behind it through), that light keeping BEACON_RING_TINT_KEEP of its own green or gold (a solid clear body's most); roughness 0.02, ior
+/// 1.5, no frosted body. As clear ice (ICE) it read cloudy and see-through.
+pub const BEACON_RINGS: [(&str, &str); 1] = [("astrorotatestep?", "Ice_v")];
+pub const BEACON_RING_METAL: f32 = 0.85;
+pub const BEACON_RING_TINT_KEEP: f32 = 0.15;
 pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_v")];
 /// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
 /// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
@@ -600,6 +601,11 @@ pub const HIDDEN_FILLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat"
 /// cage from within as a lamp); the shell's search light under water a headlight (600, a searchlight's, bleached Mario
 /// white-mint at L-MTL-shell, 2.11x RT off).
 pub const STAR_BITS_IN_CAGE: (f32, f32) = (25.0, 35.0);
+/// What a Star Bit's own surface gives, cd/m2 at the brightest of its colour (its rows of materials.tsv: an opaque body, a
+/// `star`): about white paper's in the game's light, so its live colour shows as the game sets it in shade and in a
+/// mirror, and its lit side stays a body. The lamp its glow row lists is what lights others; a ray that lights something
+/// takes the light there alone (rt_shade.hlsli rt_hit_emission).
+pub const STAR_BIT_LIGHT: f32 = 90.0;
 /// Each crystal cage's and box's body (CAGE_BODIES) an explicit 0 row of its own in rt_glow.tsv, by material:
 /// a model's row (any strength) makes the cook stop reading its emissive layers as sheens (hit_record.rs sheen_layer),
 /// so the coin cages keep no model row (their HiLightMat stays a drawn sheen over its body, the m9 bar lk-ice-cage).
@@ -658,9 +664,7 @@ pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
 /// The bare metals the m8 to m10 rows held as a satin or worn coat to match RT-off, restored (AAA 12-10): class metal,
 /// metal 1 (Tier A), each at the spec's roughness, never again a gloss (the invariant NAMED_METAL_WORDS too).
-pub const BARE_METALS: [(&str, &str); 37] = [
-    ("starduststartplanet", "whitenut_v"),
-    ("assemblyblockplanet", "whitenut_v"),
+pub const BARE_METALS: [(&str, &str); 32] = [
     ("floaterlandplanet", "redtekkotu_v"),
     ("floaterlandplanet", "whiteneji_v"),
     ("floaterlandplanet", "KillerGunnerMat_v"),
@@ -693,15 +697,13 @@ pub const BARE_METALS: [(&str, &str); 37] = [
     ("kameckshiplv1", "k_tetu_S_v*"),
     ("koopajrshipcannon*", "CannonShell_v"),
     ("reversegravitytowerinside", "RefIron_v"),
-    ("astrodomeentrance*", "whitemetal_v"),
-    ("beamgoroundplanet", "whitemetal_v*"),
-    ("seabottomtriplepropeller*", "whitemetal_v*"),
 ];
 /// Painted metal under a crisp clearcoat (AAA 12-10): gloss, metal 0, roughness in CLEARCOAT_ROUGHNESS, its paint's
 /// colour: the warp pipes, the Koopa shells, the Starshroom's hull, Flip-Swap's spiked blocks, Bowser's painted panels.
 pub const CLEARCOAT: Recipe = Recipe { class: "gloss", roughness: None, ior: None, tint_keep: None, body: None };
 pub const CLEARCOAT_ROUGHNESS: (f32, f32) = (0.12, 0.22);
-pub const CLEARCOAT_MEMBERS: [(&str, &str); 11] = [
+pub const CLEARCOAT_MEMBERS: [(&str, &str); 16] = [
+    ("astrodomeentrance*", "whitemetal_v"),  // the Observatory domes' white shells: white enamel (the owner 12-18)
     ("earthenpipe", "EarthenPipeMat_v"),
     ("waterroadcaveplanet", "dokan1_v"),
     ("koura", "koura_1_v"),
@@ -713,6 +715,11 @@ pub const CLEARCOAT_MEMBERS: [(&str, &str); 11] = [
     ("sidespikemovestepa", "lambert3_v"),
     ("koopavs1partsrotatemovestep?", "iron_v"),
     ("teardropplanet", "lambert7_v"),
+    // Painted, by their maps (the owner 12-18): yellow, riveted cream and white paint, no bare metal.
+    ("beamgoroundplanet", "whitemetal_v*"),
+    ("seabottomtriplepropeller*", "whitemetal_v*"),
+    ("starduststartplanet", "whitenut_v"),
+    ("assemblyblockplanet", "whitenut_v"),
 ];
 /// Painted metal, never bare (the owner's m16 order 12-11 and m17 brief, a law of physics, no list): real bare iron,
 /// steel and chrome are a low-chroma grey or silver; only gold, brass and copper are warm (hue within WARM_METAL_HUE,
@@ -752,6 +759,14 @@ pub fn painted_not_bare(paint: [f32; 3]) -> bool {
     !(WARM_METAL_HUE.0..=WARM_METAL_HUE.1).contains(&hue)
 }
 
+/// Whether a record is a metal the painted-metal law reads (painted_not_bare): class metal, or a metal share of half or
+/// more on any class but glass, whose metal cell is its back silvering (rt_clear.hlsl: a mirror floor, the Beacon's
+/// ring), a pane over silver and never paint over metal. Read as metal, the green ring's silver became a satin gloss.
+pub fn under_painted_metal_law(class: super::hit_record::Class, metal: f32) -> bool {
+    use super::hit_record::Class;
+    class == Class::Metal || (class != Class::Glass && metal >= 0.5)
+}
+
 /// Whether a metal stands whatever its paint: of a kind its review row names (METAL_KINDS: 1 to 7; the caller passes
 /// the review's kind, never the cook's guess), one of the owner's Tier A, a live program's (LIVE_PROGRAMS: what it wears is
 /// one moment of a colour the game sets live, so the star plates read as metal in two domes and as paint in four, by the hue
@@ -764,7 +779,10 @@ pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool
         || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
-pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [
+pub const PAINTED_OVER_METAL: [(&str, &str, &str); 12] = [
+    ("astrodomeentrance*", "whitemetal_v", "the Observatory domes' shells: glossy white enamel over metal, a clearcoat (the owner 12-18: as bare mirror metal they were blotchy chrome, dark space and the seams in them)"),
+    ("beamgoroundplanet", "whitemetal_v*", "yellow paint over brushed metal (its map yellowMetalBase): a clearcoat"),
+    ("seabottomtriplepropeller*", "whitemetal_v*", "riveted cream paint over metal (its map): a clearcoat"),
     ("hatchwaterplanet*", "orangemetal_v*", "orange paint over metal: a clearcoat, as Buoy Base's hatch planet's near twin"),
     ("hatchwaterplanet*", "redmetal*", "red paint over metal: a clearcoat"),
     ("minioceanfloaterlandgalaxy", "*metal*", "the Observatory's Buoy Base miniature's orange and red paint: a clearcoat"),
@@ -776,7 +794,9 @@ pub const PAINTED_OVER_METAL: [(&str, &str, &str); 9] = [
     ("koopaplatecoin", "MetalMat_v*", "a gold collectible: gloss of metal 0.95 (GOLD_COLLECTIBLES)"),
 ];
 /// Tier B's satin: walls, concrete, marble, a lens, an apple, machine bodies, painted (never bare) metal.
-pub const TIER_B_MEMBERS: [(&str, &str); 27] = [
+pub const TIER_B_MEMBERS: [(&str, &str); 28] = [
+    // Yellow plastic, as its red, green and blue sisters the painted-metal law finds.
+    ("mechakoopapartscaterpillar", "lambert40_v"),
     // Megaleg's maroon plating and pipes (m17 audit): painted metal, a satin coat, never the fallback matte.
     ("tripodboss*", "FixMainBody*"),
     ("tripodboss*", "FixPipeA*"),

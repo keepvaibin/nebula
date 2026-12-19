@@ -575,14 +575,25 @@ bool Backend::State::resume_later() {
 namespace {
 
 // The passes made ahead (rt_prepare): out of play, while the setting is off on a device that traces, so a start in play
-// takes them and makes nothing (Backend::start). One set, for one device; made on threads of their own that a scene's load
-// waits for (RtMaking counts them in g_rt_pipelines_making), so play begins with none in flight (present_gate.h).
+// takes them and makes nothing (Backend::start). One set, for one device; loaded on threads of their own that a scene's
+// load waits for (RtMaking counts them in g_rt_pipelines_making), so play begins with none in flight (present_gate.h).
+// Loaded from the pipeline cache alone: a look not asked for never compiles. A pass the cache does not hold is left (cold)
+// for the start, made when the player asks for ray tracing: out of play by that start, in play at the next scene load
+// (make_pipeline: Later). Compiling them here held a cold driver's boot 20.2 s with ray tracing off, its load waiting for
+// 36 compiles, read as NEB-N05 (TO-PEER 49); not counting them instead would let those compiles run into play, where
+// each Present waits for every creation in flight (RC8b's freeze).
 struct PreparedPasses {
     std::mutex lock;
     ComPtr<ID3D12Device5> device;
     ComPtr<ID3D12RootSignature> root;
     bool micromaps = false;
     ComPtr<ID3D12PipelineState> pipelines[static_cast<unsigned>(RtShader::Count)];
+    // Each pass asked for ends loaded, cold (not in the cache) or refused; `asked` of them, told once all are.
+    unsigned asked = 0u;
+    std::atomic<unsigned> loaded{0u}, cold{0u}, refused{0u}, finished{0u};
+    // Let go (rt_release_prepared: a new device, the end): a pass not yet begun is not loaded.
+    std::atomic<bool> cancelled{false};
+    std::chrono::steady_clock::time_point since{};
     RtMaking maker;
 };
 // Made at the first rt_prepare and let go by rt_release_prepared: never a static's destructor at exit, after the device.
@@ -626,6 +637,9 @@ bool rt_prepare(gpu::Device* device) {
     if (device == nullptr || core::gPresentGate.in_play()) {
         return false;  // out of play only
     }
+    if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseColdPipelines)) {
+        return false;  // the start compiles every pass, timed (a pass loaded ahead would hide it)
+    }
     ComPtr<ID3D12Device5> device5;
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device5)))) {
         return false;
@@ -660,11 +674,29 @@ bool rt_prepare(gpu::Device* device) {
         }
         passes.push_back(index);
     }
-    std::fprintf(stderr, "[rt] passes: %zu made ahead while ray tracing is off (out of play: a load waits for them), so turning "
-                 "it on in play makes none\n", passes.size());
+    std::fprintf(stderr, "[rt] passes: %zu loaded ahead from the pipeline cache while ray tracing is off (out of play; one it "
+                 "does not hold is compiled only once ray tracing is asked for)\n", passes.size());
+    p.asked = static_cast<unsigned>(passes.size());
+    p.loaded.store(0u, std::memory_order_relaxed);
+    p.cold.store(0u, std::memory_order_relaxed);
+    p.refused.store(0u, std::memory_order_relaxed);
+    p.finished.store(0u, std::memory_order_relaxed);
+    p.cancelled.store(false, std::memory_order_relaxed);
+    p.since = std::chrono::steady_clock::now();
     p.maker.begin(std::move(passes), [&p](unsigned index) {
-        return make_pass(p.device.Get(), p.root.Get(), p.micromaps, D3D12_PIPELINE_STATE_FLAG_NONE, index, p.pipelines[index],
-                         false) == PassMade::Made;
+        PassMade made = PassMade::Later;
+        if (!p.cancelled.load(std::memory_order_acquire)) {
+            made = make_pass(p.device.Get(), p.root.Get(), p.micromaps, D3D12_PIPELINE_STATE_FLAG_NONE, index, p.pipelines[index], true);
+        }
+        std::atomic<unsigned>& count = made == PassMade::Made ? p.loaded : made == PassMade::Refused ? p.refused : p.cold;
+        count.fetch_add(1u, std::memory_order_acq_rel);
+        if (p.finished.fetch_add(1u, std::memory_order_acq_rel) + 1u == p.asked) {
+            std::fprintf(stderr, "[rt] passes ahead: %u loaded from the cache, %u not in it (made once ray tracing is asked for), "
+                         "%u refused, in %.1f ms%s\n", p.loaded.load(), p.cold.load(), p.refused.load(),
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - p.since).count(),
+                         p.cancelled.load() ? " (let go)" : "");
+        }
+        return made == PassMade::Made;
     });
     return true;
 }
@@ -672,6 +704,7 @@ bool rt_prepare(gpu::Device* device) {
 void rt_release_prepared() noexcept {
     const std::lock_guard held(g_prepared_lock);
     if (g_prepared != nullptr) {
+        g_prepared->cancelled.store(true, std::memory_order_release);
         g_prepared->maker.wait();
         delete g_prepared;
         g_prepared = nullptr;

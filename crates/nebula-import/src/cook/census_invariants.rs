@@ -293,7 +293,7 @@ pub(super) fn stem(file: &str) -> String {
 }
 
 /// Every surface of a model, read by the tables.
-fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Vec<Fact> {
+pub(super) fn laid_facts(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Vec<Fact> {
     let ir = laid.ir;
     let splits: Vec<Result<Split, String>> = ir.materials.iter().map(art_split::split).collect();
     let kept: Vec<Option<Split>> = splits.iter().map(|s| s.as_ref().ok().cloned()).collect();
@@ -940,6 +940,9 @@ pub fn furnace_sum(s: &Surface, nv: f32, thickness: f32, floor: f32) -> [f32; 3]
         left = (left - mirror) * (1.0 - s.metalness);
         let body = match s.transport {
             Transport::Opaque => left * albedo[k],
+            // A pigmented sheet passes and sends back its own colour (surface_closure.hlsli): albedo (1 - through albedo)
+            // in front, through albedo past it; a clear one (spread 0) passes what its `through` leaves.
+            Transport::Thin if s.thin_spread > 0.0 => left * albedo[k] * (1.0 - through * albedo[k]) + left * through * albedo[k],
             Transport::Thin => left * (1.0 - through) * albedo[k] + left * through,
             Transport::Solid | Transport::Medium => {
                 let kept = through.clamp(0.0, 1.0).powf(thickness.max(0.0) / s.depth.max(1e-3));

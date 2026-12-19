@@ -622,6 +622,36 @@ bool every_surface_takes_the_sun_it_faces() {
 
 }  // namespace
 
+// A settled pixel keeps its own value in the lamps' light over space: rt_lights_space.hlsl answers it before any tap
+// is read (its noise at the step's reach at most kSettled of its light, a small share), and the raw-signals copy before
+// that; no blur is laid on light the average over time already holds.
+bool a_settled_light_keeps_its_detail() {
+    const std::string text = body(shader("rt_lights_space.hlsl"), "void main(uint3 id");
+    const size_t settled = text.find("if (unsure <= kSettled * bright) {"), taps = text.find("for (int y = -2; y <= 2; ++y)"),
+                 raw = text.find("(g_more.z & 2048u) != 0u");
+    const double share = constant(shader("rt_lights_space.hlsl"), "kSettled");
+    return expect(settled != std::string::npos && taps != std::string::npos && raw != std::string::npos && raw < settled && settled < taps &&
+                      share > 0.0 && share <= 0.05,
+                  "rt_lights_space.hlsl: a settled pixel (its noise at most a small share of its light) keeps its value before any tap");
+}
+
+// With ray tracing off nothing of it is compiled (TO-PEER 49): rt_backend_d3d12.cpp's passes made ahead are loaded from
+// the pipeline cache alone (make_pass's last argument, cached_only, true), a pass not yet begun is not loaded once the set
+// is let go, and the cold-pass diagnostic loads none ahead. Compiling them held a cold driver's boot 20.2 s (NEB-N05).
+bool ray_tracing_off_compiles_nothing() {
+    std::ifstream in(g_root + "/runtime/src/render/rt/rt_backend_d3d12.cpp", std::ios::binary);
+    std::ostringstream read;
+    read << in.rdbuf();
+    const std::string text = body(read.str(), "bool rt_prepare(gpu::Device* device) {");
+    const size_t cold = text.find("kRtDiagnoseColdPipelines"), begin = text.find("p.maker.begin("),
+                 cancelled = text.find("if (!p.cancelled.load(std::memory_order_acquire)) {", begin),
+                 load = text.find("D3D12_PIPELINE_STATE_FLAG_NONE, index, p.pipelines[index], true);", begin);
+    return expect(cold != std::string::npos && cold < begin && begin != std::string::npos && cancelled != std::string::npos &&
+                      load != std::string::npos && cancelled < load &&
+                      text.find("p.pipelines[index], false)") == std::string::npos,
+                  "rt_backend_d3d12.cpp: rt_prepare loads its passes from the cache alone, none once let go, none for the cold diagnostic");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -640,6 +670,8 @@ int main(int argc, char** argv) {
     ok &= the_cooks_cutout_states_answer_first();
     ok &= maps_are_read_at_their_footprint();
     ok &= every_surface_takes_the_sun_it_faces();
+    ok &= a_settled_light_keeps_its_detail();
+    ok &= ray_tracing_off_compiles_nothing();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }

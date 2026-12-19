@@ -284,9 +284,11 @@ using ProgramBufferIs = bool (*)(const void* context, std::uint32_t handle);
 // rt_follow_setting), so a start in play makes none: Backend::start takes them. Direct3D 12 alone (rt_prepares_ahead): its
 // pipeline creations hold every Present (core/present_gate.h), and a start in play compiles nothing there (the passes the
 // cache does not hold are left for the next time out of play: Backend::passes_left_for_later). The other back ends make
-// their passes beside the frames (no gate) and make none ahead. rt_prepare: false where none are made (in play, a diagnostic
-// of cold passes, a device that cannot trace); true once begun or made for this device. rt_release_prepared: before the
-// device goes.
+// their passes beside the frames (no gate) and make none ahead. Made ahead means loaded from the pipeline cache alone: a look
+// not asked for compiles nothing, and a pass the cache does not hold is made by the start once ray tracing is asked for
+// (TO-PEER 49). rt_prepare: false where none are loaded (in play, a diagnostic of cold passes, a device that cannot
+// trace); true once begun or done for this device. rt_release_prepared: before the device goes (a pass not yet begun is
+// then not loaded).
 [[nodiscard]] bool rt_prepares_ahead() noexcept;
 bool rt_prepare(gpu::Device* device);
 void rt_release_prepared() noexcept;
