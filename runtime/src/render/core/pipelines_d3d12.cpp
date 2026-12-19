@@ -133,6 +133,7 @@ ID3D12PipelineLibrary* driver_cache(gpu::Device* device) {
 std::size_t write_driver_cache() noexcept {
     static std::mutex writing;
     std::lock_guard one(writing);
+    const auto began = std::chrono::steady_clock::now();
     std::vector<char> bytes;
     std::filesystem::path file;
     {
@@ -151,7 +152,14 @@ std::size_t write_driver_cache() noexcept {
         gCache.changed = false;
         file = gCache.file;
     }
-    if (!replace_file(file, bytes.data(), bytes.size())) {
+    const auto taken = std::chrono::steady_clock::now();
+    const bool replaced = replace_file(file, bytes.data(), bytes.size());
+    const auto ms = [](auto from, auto to) { return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count()); };
+    if (const auto done = std::chrono::steady_clock::now(); done - began > std::chrono::milliseconds(250)) {
+        std::fprintf(stderr, "[pipelines] the cache took %lld ms out of the driver and %lld ms to the disk (%zu bytes)\n", ms(began, taken), ms(taken, done),
+                     bytes.size());
+    }
+    if (!replaced) {
         std::lock_guard guard(gCache.lock);
         gCache.changed = true;
         gCache.stale = true;

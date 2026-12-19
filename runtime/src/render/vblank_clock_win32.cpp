@@ -92,9 +92,10 @@ ComPtr<IDXGIOutput> find_output(HMONITOR monitor) {
         return {};
     }
     ComPtr<IDXGIAdapter1> adapter;
-    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+    for (UINT a = 0; SUCCEEDED(factory->EnumAdapters1(a, &adapter)); ++a) {
         ComPtr<IDXGIOutput> output;
-        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+        // Until an error, of any kind: outside the player's session it is "not currently available", never "not found".
+        for (UINT o = 0; SUCCEEDED(adapter->EnumOutputs(o, &output)); ++o) {
             DXGI_OUTPUT_DESC desc{};
             if (SUCCEEDED(output->GetDesc(&desc)) && desc.Monitor == monitor) {
                 return output;

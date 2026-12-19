@@ -195,6 +195,7 @@ void Pipelines::shutdown() noexcept {
     stopping_.store(true, std::memory_order_seq_cst);
     last_stop_ = StopTimes{};
     last_stop_.in_jobs = in_jobs_.load(std::memory_order_seq_cst);
+    last_job_end_.store(0, std::memory_order_relaxed);
     {
         const std::lock_guard raising(raise_lock_);
         for (std::thread& thread : threads_) {
@@ -224,6 +225,10 @@ void Pipelines::shutdown() noexcept {
     }
     const auto joined = std::chrono::steady_clock::now();
     last_stop_.joins_ms = std::chrono::duration_cast<std::chrono::milliseconds>(joined - stop_began).count();
+    if (const std::int64_t ended = last_job_end_.load(std::memory_order_relaxed); ended != 0) {
+        const auto at = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ended));
+        last_stop_.jobs_ms = std::chrono::duration_cast<std::chrono::milliseconds>(at - stop_began).count();
+    }
     // The forms stored before the cache's last write are the ones it holds.
     std::vector<std::uint64_t> stored;
     try {
@@ -665,9 +670,14 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
             in_jobs_.fetch_add(1u, std::memory_order_seq_cst);
         }
         struct JobEnd {
-            std::atomic<std::uint32_t>& count;
-            ~JobEnd() { count.fetch_sub(1u, std::memory_order_seq_cst); }
-        } job_end{in_jobs_};
+            Pipelines& of;
+            ~JobEnd() {
+                of.in_jobs_.fetch_sub(1u, std::memory_order_seq_cst);
+                if (of.stopping_.load(std::memory_order_relaxed)) {
+                    of.last_job_end_.store(steady_ticks(), std::memory_order_relaxed);
+                }
+            }
+        } job_end{*this};
         // A job someone waits for (a draw's, or any while the load waits) at the normal priority; else the lowest again.
         // Raised from outside since its last job (a Present that waited for its creation, present_gate.h; raise_workers), its
         // priority is not known here (it may have lowered itself after): set anew.

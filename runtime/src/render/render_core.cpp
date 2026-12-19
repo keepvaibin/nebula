@@ -1681,7 +1681,7 @@ bool RenderCore::restart_device() {
     const std::int64_t started = galaxy::qpc_now();
     g_device_rebuilding.store(true, std::memory_order_release);
     struct Steps {
-        std::int64_t waited = 0, pipelines = 0, textures = 0, rest = 0, device = 0, ended = 0, starts = 0;
+        std::int64_t waited = 0, tracer = 0, pipelines = 0, textures = 0, rest = 0, device = 0, ended = 0, starts = 0;
     } steps;
     struct RebuildMark {
         ~RebuildMark() { g_device_rebuilding.store(false, std::memory_order_release); }
@@ -1702,6 +1702,7 @@ bool RenderCore::restart_device() {
         rt_stop();  // the device's memory goes: nothing recorded runs any more, so no wait (it starts again at the next chunk)
         rt_forget_prepared();  // made for this device: the new one makes its own, out of play
         rt_gave_up_ = false;
+        lap(steps.tracer);
         pipelines_.shutdown();
         lap(steps.pipelines);
         movie_playback_.shutdown();
@@ -1752,10 +1753,10 @@ bool RenderCore::restart_device() {
     // Each step's time, so a slow restore names the step that took it (N-1072), the pipeline stop's in its parts (F-003).
     const core::Pipelines::StopTimes stop = pipelines_.last_stop();
     std::cerr << "[render] a new device in " << (galaxy::qpc_now() - started) * 1000 / galaxy::qpc_frequency()
-              << " ms (the gate " << steps.waited << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
+              << " ms (the gate " << steps.waited << ", the tracer stopped " << steps.tracer << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
               << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
-              << " in a build, cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
+              << " in a build, the last of them done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;
