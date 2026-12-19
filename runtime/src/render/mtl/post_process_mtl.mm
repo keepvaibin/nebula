@@ -6,6 +6,7 @@
 
 #include "galaxy/platform_time.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/mtl/utility_msl.h"
 
 #include "AreaTex.h"
@@ -560,6 +561,7 @@ PostProcessor::PresentStep PostProcessor::prepare_present(Object commands, const
     // MetalFX's spatial scaler in EASU's place: the enlarged picture, then RCAS of it or its plain copy into the target.
     if (plan.easu && settings_.upscaler == PostProcessSettings::Upscaler::kMetalFx &&
         record_spatial(commands, source, source_width, source_height, target_width, target_height)) {
+        note_spatial_upscale(6u, source_height, target_height);
         step.input = spatial_output_.texture->texture;
         step.constants = {};
         set_post_input_size(step.constants, target_width, target_height);
@@ -583,6 +585,7 @@ PostProcessor::PresentStep PostProcessor::prepare_present(Object commands, const
     }
     const gpu::Rect window = gpu::rect(0, 0, static_cast<std::int32_t>(target_width), static_cast<std::int32_t>(target_height));
     if (plan.easu) {
+        note_spatial_upscale(1u, source_height, target_height);
         set_fsr_easu_constants(step.constants, static_cast<float>(source_width), static_cast<float>(source_height),
                                static_cast<float>(target_width), static_cast<float>(target_height));
         if (!plan.rcas) {

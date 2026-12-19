@@ -311,7 +311,7 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
                                  (node.shader == RtShader::RrGuides &&
                                   (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
-                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
+                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                                  (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
@@ -2342,6 +2342,24 @@ bool the_guides_are_made_when_asked() {
         all = all && texture != nullptr;
     }
     ok &= expect(asked.factor && all && walk.image(RtRes::RrSpecularMotion) != rt::kNoImage, "asked: the six guides handed over");
+    ok &= expect(asked.guide_roughness == nullptr && walk.image(RtRes::RrRoughness) == rt::kNoImage, "with the roughness in the normal's a, none apart");
+    // MetalFX's form: the roughness apart and no reflection's motion; the fifth image is the mask of what it leaves alone.
+    ++world.frame_index;
+    in = world.input();
+    in.guides = true;
+    in.guide_form.roughness_apart = true;
+    const RtFrameReport apart = walk.frame(in);
+    bool four = apart.guides && apart.guide_roughness != nullptr;
+    for (int g = 0; g < 6; ++g) {
+        four = four && (apart.guide_textures[g] != nullptr) == (g < 5);
+    }
+    ok &= expect(apart.factor && four && walk.image(RtRes::RrRoughness) != rt::kNoImage, "the roughness apart: five guides and the mask handed over");
+    ok &= expect(walk.image(RtRes::RrSpecularMotion) == rt::kNoImage, "and no image for what such a denoiser does not take");
+    ++world.frame_index;
+    in = world.input();
+    in.guides = true;
+    const RtFrameReport again = walk.frame(in);
+    ok &= expect(again.guides && again.guide_textures[5] != nullptr && again.guide_roughness == nullptr, "and back to the six");
     ++world.frame_index;
     const RtFrameReport after = walk.frame(world.input());
     ok &= expect(!after.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "no longer asked: its images go");
@@ -2384,6 +2402,37 @@ bool the_signals_go_raw_only_with_the_guides() {
     ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: the built-in filters run");
     ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: the signals go raw");
     ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: filtered again");
+    // The clear layer's filter: copied through as the others for a denoiser that takes every pixel, running for one that leaves
+    // that layer alone (rt::GuideForm::clear_apart); the others' signals go raw either way.
+    const auto raw_to = [&](RtShader shader, bool guides, bool apart) -> bool {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = guides;
+        in.clear = true;
+        in.guide_form.roughness_apart = in.guide_form.clear_apart = apart;
+        std::vector<std::pair<std::uint64_t, const RtFrameConstants*>> given;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (bytes == kRtFrameConstantBytes) {
+                given.emplace_back(up.gpu, static_cast<const RtFrameConstants*>(up.cpu));
+            }
+            return up;
+        };
+        ok &= expect(walk.frame(in).factor, "a frame with a clear layer");
+        const std::uint64_t at = rt::fake::log().shader_constants[static_cast<unsigned>(shader)];
+        for (const auto& [gpu, constants] : given) {
+            if (gpu == at) {
+                return (constants->more[2] & kRtRawSignals) != 0u;
+            }
+        }
+        ok &= expect(false, "the pass ran on constants of its frame");
+        return false;
+    };
+    ok &= expect(!raw_to(RtShader::ClearTime, false, false), "no denoiser: the water's filter runs");
+    ok &= expect(raw_to(RtShader::ClearTime, true, false), "one that takes every pixel: the water goes raw");
+    ok &= expect(!raw_to(RtShader::ClearTime, true, true), "one that leaves the water alone: its filter runs");
+    ok &= expect(raw_to(RtShader::ReflectTime, true, true), "and the opaque picture's signals still go raw");
     // The sun both ways (rt_frame.hlsli rt_sun_about): the frame says so only of a sun it traces.
     ok &= expect((flags(false) & kRtSunBothWays) == 0u, "one sun: one way");
     ok &= expect((flags(false, true, true) & (kRtSunBothWays | kRtSunTraced)) == (kRtSunBothWays | kRtSunTraced), "two across from each other: both");

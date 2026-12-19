@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Where a reflection moves, as the denoiser's guides tell it (rt_rr_motion.hlsli, its own text): a scene of one flat mirror and
+// one thing it shows, both frames worked out whole beside it. In each frame the eye finds its point on the mirror by following
+// the light (the thing's image across the mirror, where the eye's ray to it crosses the mirror), so the true motion of what the
+// mirror shows is known without any of the shader's reasoning. Then the shader's text is asked, from what the surface pass
+// would have left it.
+// The text it replaced put the image past the mirror's point on the ray to that point, which moves as the mirror does: it is
+// kept here and must be refused wherever the two differ.
+#include <cmath>
+#include <cstdio>
+
+#include "rt_shader_words.h"
+
+namespace galaxy::pbr {
+
+#include "../../../shaders/rt/rt_rr_motion.hlsli"
+
+namespace {
+
+bool expect(bool ok, const char* what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAILED: %s\n", what);
+    }
+    return ok;
+}
+
+// An eye in the world: where it stands and its axes (x right, y up, z back, as the eye's space has them).
+struct Eye {
+    float3 at;
+    float3 x, y, z;
+    float3 from_world(float3 p) const {
+        const float3 d = p - at;
+        return {dot(d, x), dot(d, y), dot(d, z)};
+    }
+    float3 to_world(float3 e) const { return at + x * e.x + y * e.y + z * e.z; }
+};
+
+float3 turned(float3 v, float3 axis, float angle) {  // Rodrigues
+    const float c = std::cos(angle), s = std::sin(angle);
+    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
+}
+
+Eye eye_at(float3 at, float3 to) {
+    Eye e;
+    e.at = at;
+    e.z = normalize(at - to);
+    e.x = normalize(cross(float3(0.0f, 1.0f, 0.0f), e.z));
+    e.y = cross(e.z, e.x);
+    return e;
+}
+
+// 1920 x 1080, 50 degrees high: rt_eye_ray's terms.
+constexpr float kWide = 1920.0f, kHigh = 1080.0f;
+float4 ray_terms() {
+    const float half = std::tan(25.0f * 3.14159265f / 180.0f);
+    return {2.0f * half * kWide / kHigh / kWide, -half * kWide / kHigh, -2.0f * half / kHigh, half};
+}
+float2 pixel_of(float3 e) {
+    const float4 r = ray_terms();
+    return {(e.x / -e.z - r.y) / r.x, (e.y / -e.z - r.w) / r.z};
+}
+
+// This frame's eye space to the frame before's: rt_frame.hlsli g_before's rows.
+struct Before {
+    float4 row[3];
+};
+Before before_of(const Eye& now, const Eye& then) {
+    Before b;
+    const float3 axes[3] = {then.x, then.y, then.z};
+    const float3 step = now.at - then.at;
+    for (int i = 0; i < 3; ++i) {
+        b.row[i] = {dot(axes[i], now.x), dot(axes[i], now.y), dot(axes[i], now.z), dot(axes[i], step)};
+    }
+    return b;
+}
+
+struct Plate {  // a flat mirror: a corner, two sides
+    float3 corner, u, v;
+    float3 normal() const { return normalize(cross(u, v)); }
+    Plate moved(float3 by) const { return {corner + by, u, v}; }
+    Plate turned_about(float3 pivot, float3 axis, float angle) const {
+        return {pivot + turned(corner - pivot, axis, angle), turned(u, axis, angle), turned(v, axis, angle)};
+    }
+};
+
+float apart(float2 a, float2 b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
+
+struct Case {
+    Eye now, then;
+    Plate mirror, mirror_then;
+    float3 thing, thing_then;
+};
+
+struct Answer {
+    float2 truth, text, old, surface;
+    float length = 0.0f;
+    bool seen = false;
+};
+
+// The thing's image across a plate, in the world.
+float3 image_of(const Plate& plate, float3 thing) {
+    const float3 n = plate.normal();
+    return thing - n * (2.0f * dot(thing - plate.corner, n));
+}
+
+Answer ask(const Case& c) {
+    Answer a;
+    const float4 terms = ray_terms();
+    const Before b = before_of(c.now, c.then);
+    // The truth: the image in each frame, seen by that frame's eye.
+    const float3 image = image_of(c.mirror, c.thing), image_then = image_of(c.mirror_then, c.thing_then);
+    const float2 here = pixel_of(c.now.from_world(image));
+    a.truth = pixel_of(c.then.from_world(image_then)) - here;
+    // What the surface pass leaves: the eye's point on the mirror, its distance, its normal, where that point was.
+    const float3 n = c.mirror.normal();
+    const float3 way = normalize(image - c.now.at);
+    const float t = dot(c.mirror.corner - c.now.at, n) / dot(way, n);
+    const float3 on = c.now.at + way * t;
+    a.length = length(c.thing - on);
+    const float3 local = on - c.mirror.corner;
+    const float s1 = dot(local, c.mirror.u) / dot(c.mirror.u, c.mirror.u), s2 = dot(local, c.mirror.v) / dot(c.mirror.v, c.mirror.v);
+    const float3 on_then = c.mirror_then.corner + c.mirror_then.u * s1 + c.mirror_then.v * s2;  // the sides stand square
+    const float3 at = c.now.from_world(on), at_then = c.then.from_world(on_then);
+    a.surface = pixel_of(at_then) - here;
+    const float3 look = normalize(at);
+    const float3 eye_normal = {dot(n, c.now.x), dot(n, c.now.y), dot(n, c.now.z)};
+    // The shader's text, in the order rt_rr_guides.hlsl rr_mirror_motion asks it, the plate's triangle for the pixel's.
+    const float3 now_[3] = {c.now.from_world(c.mirror.corner), c.now.from_world(c.mirror.corner + c.mirror.u),
+                            c.now.from_world(c.mirror.corner + c.mirror.v)};
+    const float3 then_[3] = {c.then.from_world(c.mirror_then.corner), c.then.from_world(c.mirror_then.corner + c.mirror_then.u),
+                             c.then.from_world(c.mirror_then.corner + c.mirror_then.v)};
+    const float3 seen = rr_before(b.row[0], b.row[1], b.row[2], at + reflect(look, eye_normal) * a.length);
+    float2 was;
+    a.seen = rr_seen_before(terms, rr_image_before(now_[0], now_[1], now_[2], then_[0], then_[1], then_[2], at, eye_normal, seen), was);
+    a.text = was - here;
+    // The text it replaced (RC11): past the point, on the frame before's ray to it.
+    const float3 ray_before = at_then / -at_then.z;
+    const float3 old = at_then + normalize(ray_before) * a.length;
+    a.old = pixel_of(old) - here;
+    return a;
+}
+
+const Plate kFloor = {{-400.0f, 0.0f, -900.0f}, {0.0f, 0.0f, 800.0f}, {800.0f, 0.0f, 0.0f}};  // faces up
+const float3 kThing = {60.0f, 260.0f, -800.0f};
+
+// The twin of rr_mirror_motion's other way: a mirror at rest, by the camera's rows alone.
+float2 at_rest(const Case& c, float length_, float3 thing) {
+    const Before b = before_of(c.now, c.then);
+    const float3 image = image_of(c.mirror, thing);
+    const float3 at_image = c.now.from_world(image);
+    (void)length_;
+    float2 was;
+    rr_seen_before(ray_terms(), rr_before(b.row[0], b.row[1], b.row[2], at_image), was);
+    return was - pixel_of(at_image);
+}
+
+bool an_eye_that_steps() {
+    // The eye steps sideways past a floor that shows a thing over it: the picture in the floor slides over the floor.
+    Case c{eye_at({40.0f, 200.0f, 300.0f}, {40.0f, 0.0f, -400.0f}), eye_at({0.0f, 200.0f, 300.0f}, {0.0f, 0.0f, -400.0f}), kFloor, kFloor, kThing, kThing};
+    const Answer a = ask(c);
+    bool ok = expect(a.seen && apart(a.text, a.truth) < 0.02f, "an eye that steps past a still mirror: the picture's own motion");
+    ok &= expect(apart(at_rest(c, a.length, c.thing), a.truth) < 0.02f, "the camera's rows alone say the same of a mirror at rest");
+    ok &= expect(apart(a.truth, a.surface) > 5.0f, "the picture and the floor move differently there (the case tells them apart)");
+    ok &= expect(apart(a.old, a.surface) < 0.05f && apart(a.old, a.truth) > 5.0f, "the old text moved it as the floor: refused");
+    // A step forward and a turn together.
+    c.then = eye_at({-20.0f, 215.0f, 340.0f}, {-60.0f, 20.0f, -400.0f});
+    const Answer f = ask(c);
+    ok &= expect(f.seen && apart(f.text, f.truth) < 0.02f && apart(f.old, f.truth) > 1.0f, "a step and a turn together");
+    // The twin: an eye that only turns sees mirror and picture move alike, and both texts are right.
+    c.then = c.now;
+    c.then.x = turned(c.now.x, c.now.y, 0.02f);
+    c.then.z = turned(c.now.z, c.now.y, 0.02f);
+    const Answer t = ask(c);
+    ok &= expect(t.seen && apart(t.text, t.truth) < 0.02f && apart(t.old, t.truth) < 0.02f, "an eye that only turns: no slide to find");
+    return ok;
+}
+
+bool a_mirror_that_moves() {
+    const Eye eye = eye_at({40.0f, 200.0f, 300.0f}, {40.0f, 0.0f, -400.0f});
+    const Eye stepped = eye_at({10.0f, 205.0f, 310.0f}, {0.0f, 0.0f, -400.0f});
+    const float3 up = {0.0f, 1.0f, 0.0f}, middle = {0.0f, 0.0f, -500.0f};
+    bool ok = true;
+    for (const Eye& then : {eye, stepped}) {
+        // A platform rising 12 units a frame: the picture moves twice as far as the plane does.
+        const Answer rise = ask({eye, then, kFloor, kFloor.moved({0.0f, -12.0f, 0.0f}), kThing, kThing});
+        ok &= expect(rise.seen && apart(rise.text, rise.truth) < 0.05f && apart(rise.old, rise.truth) > 3.0f, "a rising platform");
+        // One sliding in its own plane shows the same picture: only the eye moves it.
+        const Answer slide = ask({eye, then, kFloor, kFloor.moved({30.0f, 0.0f, 0.0f}), kThing, kThing});
+        ok &= expect(slide.seen && apart(slide.text, slide.truth) < 0.05f, "a platform sliding along its own plane");
+        ok &= expect(apart(slide.truth, slide.surface) > 5.0f && apart(slide.old, slide.truth) > 5.0f, "its picture does not slide with it");
+        // A saucer turning about its own axis, as the last.
+        const Answer spin = ask({eye, then, kFloor, kFloor.turned_about(middle, up, 0.08f), kThing, kThing});
+        ok &= expect(spin.seen && apart(spin.text, spin.truth) < 0.05f && apart(spin.old, spin.truth) > 3.0f, "a turning saucer");
+        // A plate that tilts: the picture swings by twice the angle.
+        const Answer tilt = ask({eye, then, kFloor, kFloor.turned_about(middle, {1.0f, 0.0f, 0.0f}, 0.03f), kThing, kThing});
+        ok &= expect(tilt.seen && apart(tilt.text, tilt.truth) < 0.05f && apart(tilt.old, tilt.truth) > 3.0f, "a tilting plate");
+    }
+    return ok;
+}
+
+bool the_open_sky() {
+    // A ray that met nothing: its image far off moves with the eye's turn, and a step leaves it.
+    const Eye now = eye_at({40.0f, 200.0f, 300.0f}, {40.0f, 0.0f, -400.0f});
+    Eye then = now;
+    then.at = now.at + float3(40.0f, 0.0f, 0.0f);
+    const float3 look = normalize(float3(0.1f, -0.2f, -1.0f));
+    const float3 far_ = look * kRrFarImage;
+    const auto moved = [&](const Eye& was_) {
+        const Before b = before_of(now, was_);
+        float2 was;
+        rr_seen_before(ray_terms(), rr_before(b.row[0], b.row[1], b.row[2], far_), was);
+        return was - pixel_of(far_);
+    };
+    const float2 stepped = moved(then);
+    bool ok = expect(apart(stepped, {0.0f, 0.0f}) < 0.6f, "a step of 40 units leaves the sky's picture where it is");
+    then.x = turned(now.x, now.y, 0.02f);
+    then.z = turned(now.z, now.y, 0.02f);
+    ok &= expect(apart(moved(then), {0.0f, 0.0f}) > 15.0f, "a turn moves it: never a motion of 0");
+    return ok;
+}
+
+bool the_lobe_widens() {
+    bool ok = expect(rr_mirror_share(0.0f) == 1.0f && rr_mirror_share(1.0f) == 0.0f, "a mirror's picture is all its own, chalk's the face's");
+    float last = 1.0f;
+    for (int i = 1; i <= 20; ++i) {
+        const float share = rr_mirror_share(static_cast<float>(i) / 20.0f);
+        ok &= expect(share <= last && share >= 0.0f, "wider lobes stay more with the face");
+        last = share;
+    }
+    return ok;
+}
+
+bool what_cannot_be_seen() {
+    float2 was = {7.0f, 7.0f};
+    bool ok = expect(!rr_seen_before(ray_terms(), {0.0f, 0.0f, 5.0f}, was) && was.x == 0.0f && was.y == 0.0f, "nothing is seen behind the eye");
+    const float3 zero = {0.0f, 0.0f, 0.0f}, way = {0.0f, 1.0f, 0.0f};
+    const float3 kept = rr_carried(zero, zero, zero, zero, zero, zero, way);
+    ok &= expect(kept.x == way.x && kept.y == way.y && kept.z == way.z, "a triangle of no area carries nothing");
+    return ok;
+}
+
+}  // namespace
+}  // namespace galaxy::pbr
+
+int main() {
+    using namespace galaxy::pbr;
+    const bool steps = an_eye_that_steps(), moves = a_mirror_that_moves(), sky = the_open_sky(), lobe = the_lobe_widens(),
+               unseen = what_cannot_be_seen();
+    const bool ok = steps && moves && sky && lobe && unseen;
+    std::puts(ok ? "reflection motion tests passed" : "reflection motion tests FAILED");
+    return ok ? 0 : 1;
+}

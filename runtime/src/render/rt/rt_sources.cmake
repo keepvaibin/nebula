@@ -200,6 +200,11 @@ galaxy_test(galaxy_rt_reference_tests SOURCES "${galaxy_rt_dir}/rt_reference_tes
 # How reservoirs are shared, the shaders' own text: bounce light round a wall and lamps past a plate, frame after frame, against
 # their light worked out whole; refused when what a neighbour sees is left out.
 galaxy_test(galaxy_rt_reuse_tests SOURCES "${galaxy_rt_dir}/rt_reuse_tests.cpp" LIBS galaxy_pbr)
+# Where a reflection moves, the denoiser's guides' own text: a mirror and what it shows worked out whole in both frames, the eye
+# stepping and turning, the mirror rising, sliding, turning and tilting; the text it replaced is refused.
+galaxy_test(galaxy_rt_rr_motion_tests SOURCES "${galaxy_rt_dir}/rt_rr_motion_tests.cpp" LIBS galaxy_pbr)
+# The HDR target's colour into light and back round a denoiser, the shader's own text.
+galaxy_test(galaxy_rt_light_wide_tests SOURCES "${galaxy_rt_dir}/rt_light_wide_tests.cpp" LIBS galaxy_pbr)
 # The denoiser's tiers, the built-in denoiser's passes and shot rule, the retired tier gone from the sources (the tree's
 # root its argument).
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"

@@ -1437,16 +1437,24 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.paths_held = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePathsHeld);
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
+        in.guide_form = in.guides ? outside->guide_form() : rt::GuideForm{};
         // The denoiser that draws the traced light, named in the log when it changes (a capture says which drew it).
         // A Ray Reconstruction asked for that does not run is named with its reason (never a silent fallback).
         const char* const refusal = in.guides ? nullptr : renderer_.rt_denoiser_refusal();
         const int denoiser_now = in.guides ? 1 : refusal != nullptr ? 2 : 0;
         if (denoiser_now != rt_->denoiser_told) {
             rt_->denoiser_told = denoiser_now;
-            std::fprintf(stderr, "[rt] denoiser: %s%s%s\n",
-                         in.guides ? "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)"
-                                   : "the tracer's own filters (space and time, per signal)",
-                         refusal != nullptr ? "; DLSS Ray Reconstruction was asked for: " : "", refusal != nullptr ? refusal : "");
+#if defined(__APPLE__)
+            constexpr bool metalfx = true;  // Metal's one outside denoiser (rt_denoiser.h)
+#else
+            constexpr bool metalfx = false;
+#endif
+            std::fprintf(stderr, "[rt] denoiser: %s%s%s%s\n",
+                         !in.guides ? "the tracer's own filters (space and time, per signal)"
+                         : metalfx  ? "MetalFX's denoised scaler (the signals raw, five guides, the reactive mask)"
+                                    : "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)",
+                         refusal == nullptr ? "" : metalfx ? "; MetalFX's denoised scaler was asked for" : "; DLSS Ray Reconstruction was asked for",
+                         refusal != nullptr ? ": " : "", refusal != nullptr ? refusal : "");
         }
         in.no_history = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoHistory);
         in.budget_triangles = kRtBuildBudget;
@@ -2087,8 +2095,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<unsigned long long>(frame_index_), rt_->frame_cutout_states, rt_->frame_cutouts,
                          counts ? counted[63] : 0u, counts ? counted[21] : 0u);
         }
-        // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed): this frame's
-        // guides where the graph made them; none, and it evaluates as DLSS alone.
+        // The renderer's outside denoiser (DLSS Ray Reconstruction, with its plug-in installed; MetalFX's denoised scaler):
+        // this frame's guides where the graph made them; none, and it evaluates as the upscaler alone.
         if (rt::Denoiser* denoiser = renderer_.rt_denoiser(); denoiser != nullptr) {
             rt::DenoiseGuides guides{};
             if (report.guides) {
@@ -2096,8 +2104,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 guides.specular_albedo = report.guide_textures[1];
                 guides.normal_roughness = report.guide_textures[2];
                 guides.hit_distance = report.guide_textures[3];
-                guides.diffuse_hit_distance = report.guide_textures[4];
+                // The fifth image is the bounce ray's length, or with the roughness apart what the denoiser leaves alone.
+                (report.guide_roughness != nullptr ? guides.left_alone : guides.diffuse_hit_distance) = report.guide_textures[4];
                 guides.specular_motion = report.guide_textures[5];
+                guides.roughness = report.guide_roughness;
                 // The absolute view, as Streamline's camera is given (streamline_common.h cameraPos): in.eye_from_world
                 // is the radiance cache's anchored world, and each snap of its anchor (15,360 units) moved the guides'
                 // world against the camera's (C3).
@@ -2921,6 +2931,7 @@ void RenderCore::rt_light_to_denoiser() {
     core::RtLightInput in;
     in.frame_slot = renderer_.frame_slot();
     in.frame_index = frame_index_;
+    in.rec709 = denoiser->guide_form().rec709;
     in.allocate = [this](std::size_t bytes, std::size_t alignment) {
         const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
         return core::RtUpload{at.cpu, at.gpu};

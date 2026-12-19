@@ -1297,6 +1297,9 @@ std::uint32_t Backend::make_image(ImageFormat format, std::uint32_t width, std::
     descriptor.depth = depth;
     descriptor.mipmapLevelCount = 1u;
     descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    if (format == ImageFormat::Rgba16f && depth == 1u) {
+        descriptor.usage |= MTLTextureUsageRenderTarget;  // MetalFX's denoised scaler asks it of the picture it writes
+    }
     descriptor.storageMode = MTLStorageModePrivate;
     id<MTLTexture> made = [s.device newTextureWithDescriptor:descriptor];  // nil past the device's sizes or memory
     if (made == nil) {
@@ -2159,9 +2162,9 @@ bool shaders_load(gpu::Device*) {
 #endif
 }
 
-// The Metal denoiser hook (rt_denoiser.h, tier 3): Metal 4's neural denoiser and upscaler, macOS 16 and later and only
+// The Metal denoiser hook (rt_denoiser.h, tier 3): Metal 4's neural denoiser and upscaler, macOS 26 and later and only
 // on a device whose descriptor says it takes it (the device's answer, mtl_context.mm caps_of: asked by name at run time,
-// so a build made with an older SDK still links). On macOS 14 and 15, on an Intel Mac and on any device the descriptor
+// so a build made with an older SDK still links). On an earlier macOS, on an Intel Mac and on any device the descriptor
 // refuses, the answer is false and the tracer's spatiotemporal filters feed the plain temporal scaler (kMetalFallbackName).
 bool metalfx_denoised_scaler_available() noexcept {
 #if defined(GALAXY_RT_METAL)

@@ -110,6 +110,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Guide Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Diffuse Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Specular Motion", ImageFormat::Rg16f, RtSize::Guides, false},
+    {"Nebula RT Guide Roughness", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Clear Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, true},
     {"clear-guide-before", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -312,6 +313,7 @@ bool RtWalk::reactive(const RtReactiveInput& in) {
     }
     RtPassConstants pc{};
     pc.pass[3] = reactive_bits_;
+    pc.value[0][0] = reactive_clear_;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
     rt::PassBinds binds = reactive_binds_;
     binds.pass_constants = {pass.gpu, 256u};
@@ -355,7 +357,7 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     }
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
-    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u);
+    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -451,6 +453,7 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.sun = in.sun || in.reference;
     plan.cache = plan.indirect || plan.reflect || plan.clear;
     plan.guides = in.guides && !in.reference;
+    plan.roughness_apart = plan.guides && in.roughness_apart;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
             continue;
@@ -547,7 +550,7 @@ bool rt_res_read_after_walk(RtRes res) noexcept {
     case RtRes::ItemMap: case RtRes::ItemMap2:  // every later pass binds them at t6, the reactive pass too
     case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearAverage:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
-    case RtRes::RrSpecularMotion:
+    case RtRes::RrSpecularMotion: case RtRes::RrRoughness:
     case RtRes::Moments: case RtRes::ReflectMoved:  // the reactive pass (reactive())
         return true;
     default:
@@ -903,7 +906,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
             }
         }
         for (const RtRes res : node.writes) {
-            if (res != RtRes::None) {
+            if (res != RtRes::None && rt_guide_made(res, plan.roughness_apart)) {
                 need[static_cast<std::size_t>(rt_res_base(res))] = true;
             }
         }
@@ -1587,7 +1590,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
     }
 }
 
-bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
+bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_apart) const {
     for (unsigned i = 0; i < rt::kPassReads; ++i) {
         if (node.reads[i] == RtRes::None) {
             continue;
@@ -1599,7 +1602,7 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
         binds.reads[i] = image_name;
     }
     for (unsigned i = 0; i < rt::kPassWrites; ++i) {
-        if (node.writes[i] == RtRes::None) {
+        if (node.writes[i] == RtRes::None || !rt_guide_made(node.writes[i], roughness_apart)) {
             continue;
         }
         const std::uint32_t image_name = image(node.writes[i]);
@@ -1868,6 +1871,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.reference = in.reference;
     plan_in.paths = in.paths;
     plan_in.guides = in.guides;
+    plan_in.roughness_apart = in.guide_form.roughness_apart;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     if (timing_) {
@@ -2228,7 +2232,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                    node.shader == RtShader::TransmitReference) {
             binds.textures[3] = falls_now_;  // t8: the stage's falls (rt_waves.hlsli g_falls); none: a null view, its height 0
         }
-        ready = ready && bind_node(node, binds);
+        ready = ready && bind_node(node, binds, plan.roughness_apart);
         if (ready && node.cache != RtCache::None) {
             const int want = node.cache == RtCache::Read ? 1 : 0;
             if (cache_use != want) {
@@ -2333,11 +2337,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
             } else if (node.shader == RtShader::RrGuides) {
                 // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
-                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18); the values' rows the world's turn
-                // from the eye's.
+                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18, t20), 4 the albedos in Rec.709, 5 the
+                // clear layer left alone (filtered by its own pass); the values' rows the world's turn from the eye's.
                 pc.pass[3] = (written[static_cast<std::size_t>(RtRes::ReflectRaw)] != 0u ? 1u : 0u) | 2u |
                              (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::Guide2)] != 0u ? 8u : 0u);
+                             (written[static_cast<std::size_t>(RtRes::Guide2)] != 0u ? 8u : 0u) | (in.guide_form.rec709 ? 16u : 0u) |
+                             (in.guide_form.clear_apart ? 32u : 0u);
                 for (int row = 0; row < 3; ++row) {
                     for (int col = 0; col < 3; ++col) {
                         pc.value[row][col] = in.world_from_eye[row][col];
@@ -2451,7 +2456,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             report.ran[node_index] = 1u;
             ++report.recorded;
             for (const RtRes res : node.writes) {
-                if (res != RtRes::None) {
+                if (res != RtRes::None && rt_guide_made(res, plan.roughness_apart)) {
                     written[static_cast<std::size_t>(res)] = 1u;
                 }
             }
@@ -2506,6 +2511,23 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             lamp_constants = {fresh.gpu, kRtFrameConstantBytes};
         }
     }
+    // The clear layer's filter runs where the outside denoiser leaves that layer alone (rt::GuideForm::clear_apart).
+    auto clear_constants = common.constants;
+    if (plan.guides && plan.roughness_apart && in.guide_form.clear_apart && plan.clear) {
+        const RtUpload filtered = in.allocate(kRtFrameConstantBytes, 256u);
+        if (filtered.cpu != nullptr) {
+            RtFrameConstants clear_fc = fc;
+            clear_fc.more[2] &= ~kRtRawSignals;
+            std::memcpy(filtered.cpu, &clear_fc, sizeof(clear_fc));
+            clear_constants = {filtered.gpu, kRtFrameConstantBytes};
+        }
+    }
+    const auto constants_of = [&](const RtNode& node, bool half_size) -> const auto& {
+        return node.shader == RtShader::ClearTime ? clear_constants
+               : for_lamps(node)                  ? lamp_constants
+               : half_size                        ? half_constants
+                                                  : common.constants;
+    };
     bool reference_whole = true;  // every sample of the reference went into its mean
     // The real-time graph by levels (rt_schedule): each level staged, its images prepared in one batch of barriers,
     // then its passes recorded back to back. The radiance cache's clear only where it is due, tried again next frame
@@ -2534,8 +2556,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     clear_tried = true;
                 }
                 const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
-                const Staged one = stage(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants,
-                                         level_binds[count]);
+                const Staged one = stage(node_index, node.step, constants_of(node, half_size), level_binds[count]);
                 if (!one.ready) {
                     record(one, level_binds[count]);  // refused: counted, nothing recorded
                     continue;
@@ -2582,7 +2603,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 continue;
             }
             const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
-            run(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants);
+            run(node_index, node.step, constants_of(node, half_size));
             continue;
         }
         // The reference picture: the sun pass once for each sample, the frame's constants with that sample's number
@@ -2635,8 +2656,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                                  RtRes::RrHit,     RtRes::RrDiffuseHit,   RtRes::RrSpecularMotion};
         report.guides = true;
         for (int g = 0; g < 6; ++g) {
-            report.guide_textures[g] = backend_.image_to_sample(image(guides[g]));
-            report.guides = report.guides && report.guide_textures[g] != nullptr;
+            if (rt_guide_made(guides[g], plan.roughness_apart)) {
+                report.guide_textures[g] = backend_.image_to_sample(image(guides[g]));
+                report.guides = report.guides && report.guide_textures[g] != nullptr;
+            }
+        }
+        if (plan.roughness_apart) {
+            report.guide_roughness = backend_.image_to_sample(image(RtRes::RrRoughness));
+            report.guides = report.guides && report.guide_roughness != nullptr;
         }
     }
     // The clear layer's colour over time where its filter ran, else as traced (the path-traced reference's).
@@ -2674,6 +2701,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (written[static_cast<std::size_t>(RtRes::ItemMap2)] != 0u && clear_items.texture != nullptr) {
             reactive_binds_.textures[1] = clear_items;
             reactive_bits_ |= 2u;
+            reactive_clear_ = plan.guides && in.guide_form.clear_apart ? std::clamp(in.guide_form.clear_reactive, 0.0f, 1.0f) : 0.0f;
+            reactive_bits_ |= reactive_clear_ > 0.0f ? 8u : 0u;
         }
         if (reactive_bits_ != 0u) {
             reactive_frame_ = in.frame_index;

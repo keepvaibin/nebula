@@ -1790,7 +1790,8 @@ vk::TemporalUpscaleInputs RendererVk::temporal_inputs(const vk::Texture& color, 
     in.depth = image(depth, depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     in.depth.barrier_aspects = depth_aspects(depth_format_);
     in.motion = image(motion, VK_FORMAT_R16G16_SFLOAT, kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    in.reactive = image(reactive, vk::kReactiveFormat, kColor);
+    // The usage the mask was made with (ensure_motion_targets): Streamline is told what the image is, not less.
+    in.reactive = image(reactive, vk::kReactiveFormat, kColor | (reactive_storable_ ? VK_IMAGE_USAGE_STORAGE_BIT : 0u));
     in.output = image(output, output.format, kColor | VK_IMAGE_USAGE_STORAGE_BIT);
     in.output.view = output.target_view;
     in.camera_near = scene_lens_[0];

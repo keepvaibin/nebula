@@ -116,8 +116,9 @@ enum class RtRes : std::uint8_t {
     PathT, PathTBefore,  // the clear layer's T, the path tracer's (rt_transmit_ref.hlsl): rgb the mean, a its paths
     // The guides of an outside denoiser that takes the composited picture (DLSS Ray Reconstruction: rt_rr_guides.hlsl),
     // made only while one asks (RtFrameInput::guides): the diffuse and specular albedos, the world normal and
-    // roughness, the reflection ray's length, the bounce ray's length, the reflection's motion.
-    RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion,
+    // roughness, the reflection ray's length, the bounce ray's length, the reflection's motion; the roughness apart, for a
+    // denoiser that takes it so and neither of the two before it (rt_guide_made).
+    RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion, RrRoughness,
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
     // traced, SunSoft2 as rt_transmit.hlsl filters it), T
@@ -318,8 +319,9 @@ inline constexpr RtNode kRtNodes[] = {
     // this frame (rt_optional_read): rt_rr_guides.hlsl.
     {RtShader::RrGuides, "rr-guides",
      {RtRes::Material, RtRes::Base, RtRes::Guide, RtRes::ReflectRaw, RtRes::Normals, RtRes::IndirectRaw, RtRes::Guide2, RtRes::Normals2,
-      RtRes::Material2, RtRes::LayerItem, RtRes::Motion},
-     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion},
+      RtRes::Material2, RtRes::LayerItem, RtRes::Motion, RtRes::Motion2},
+     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion,
+      RtRes::RrRoughness},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
     // and the specular picture (t17) are read where they were written this frame (rt_optional_read).
@@ -369,7 +371,13 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecAverage)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
-                                                  res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem));
+                                                  res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem ||
+                                                  res == RtRes::Motion2));
+}
+// Whether the guides pass writes this image in the form asked for (rt::GuideForm::roughness_apart); every other image: yes.
+// RrDiffuseHit holds the bounce ray's length, or in that form the mask of what the denoiser leaves alone (u4 in both).
+[[nodiscard]] constexpr bool rt_guide_made(RtRes res, bool roughness_apart) noexcept {
+    return res == RtRes::RrRoughness ? roughness_apart : res != RtRes::RrSpecularMotion || !roughness_apart;
 }
 // The reference picture's samples a pixel (even: the last mean is in MeanB).
 inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
@@ -856,6 +864,7 @@ struct RtLightInput {
     unsigned frame_slot = 0u;
     std::uint64_t frame_index = 0u;
     rt::ScenePicture scene{};
+    bool rec709 = false;  // the light in Rec.709 (rt::GuideForm::rec709)
     RtAllocate allocate;
 };
 
@@ -951,6 +960,7 @@ struct RtFrameInput {
     bool paths = false;                    // the path-traced reference (--diagnostics rt-paths): every signal traced
     bool paths_held = false;               // with it, kRtPathsEach only while the world is held (--diagnostics rt-paths-held)
     bool guides = false;                   // an outside denoiser asks for its guides (rt_denoiser.h: DLSS Ray Reconstruction)
+    rt::GuideForm guide_form{};            // and in what form
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
@@ -1088,7 +1098,8 @@ struct RtFrameReport {
     // With `guides`: an outside denoiser's guides (RtRes::RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit,
     // RrSpecularMotion), in the use the draws' programs sample (rt_denoiser.h DenoiseGuides).
     bool guides = false;
-    void* guide_textures[6]{};
+    void* guide_textures[6]{};  // with the roughness apart: [4] what the denoiser leaves alone, [5] null
+    void* guide_roughness = nullptr;
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
@@ -1490,7 +1501,7 @@ private:
     void free_images(std::uint64_t frame_index) noexcept;
     void retire_heap(std::uint64_t frame_index) noexcept;  // the transient heap and its placed images, as retired
     void release_retired(std::uint64_t frame_index) noexcept;
-    bool bind_node(const RtNode& node, rt::PassBinds& binds) const;
+    bool bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_apart) const;
     bool fill_noise(const RtFrameInput& in, const rt::PassBinds& common);
 
     rt::Backend backend_;
@@ -1578,6 +1589,7 @@ private:
     rt::PassBinds reactive_binds_{};
     std::uint64_t reactive_frame_ = ~std::uint64_t{0};
     std::uint32_t reactive_bits_ = 0u;
+    float reactive_clear_ = 0.0f;  // rt::GuideForm::clear_reactive, this frame's
     unsigned reactive_size_[2]{};
     bool reactive_told_ = false;  // the log has said once what the reactive pass takes
     // The light boundary's images (rt_light_boundary.hlsl), kept while an outside denoiser takes light: 0 what it takes, 1 what
@@ -1645,6 +1657,7 @@ struct RtPlanInput {
     bool reference = false;
     bool paths = false;  // the path-traced reference (over `reference`)
     bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
+    bool roughness_apart = false;  // rt::GuideForm::roughness_apart
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights passes and the apply that adds their light
     bool indirect = false;  // the sky and bounce light's part is on: the gather, its filters, I
     bool reflect = false;   // the reflections' part is on: R traced and filtered
@@ -1661,6 +1674,7 @@ struct RtPlan {
     bool reference = false;
     bool paths = false;
     bool guides = false;
+    bool roughness_apart = false;
     bool lamps = false;
     bool indirect = false;
     bool reflect = false;

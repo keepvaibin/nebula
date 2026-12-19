@@ -715,7 +715,45 @@ bool RendererMtl::motion_pass_only() const {
     return upscaler == kUpscalerMetalFx && temporal_ && temporal_kind_ == kUpscalerMetalFx && !temporal_->reads_reactive();
 }
 
+bool RendererMtl::denoiser_takes_light() const { return rt::rt_active() && rt_denoiser_ahead(); }
+
+bool RendererMtl::rt_denoiser_ahead() const {
+    const RenderConfig cfg = get_render_config();
+    rt::DenoiserCaps caps;
+    caps.api = rt::DenoiserApi::Metal;
+    caps.metalfx_denoised = rt::metalfx_denoised_scaler_available() && !denoised_refused_;
+    caps.player_chose_metalfx = cfg.upscaler == kUpscalerMetalFx;
+    caps.choice = static_cast<std::uint8_t>(cfg.ray_tracing_denoiser);
+    return rt::select_denoiser_tier(rt_caps(), caps) == rt::DenoiserTier::MetalFxDenoised;
+}
+
+const char* RendererMtl::rt_denoiser_refusal() const {
+    const RenderConfig cfg = get_render_config();
+    if (!rt::rt_active() || cfg.upscaler != kUpscalerMetalFx || !cfg.ray_tracing_denoiser_allows_rr()) {
+        return nullptr;
+    }
+    if (!rt::metalfx_denoised_scaler_available()) {
+        return "this system or this GPU has none (macOS 26, iOS 26)";
+    }
+    if (denoised_refused_) {
+        return "it takes no picture of these sizes";
+    }
+    if (temporal_pending_.valid()) {
+        return "it is being made";
+    }
+    return temporal_ && temporal_->denoiser() != nullptr ? nullptr : "MetalFX upscaling is not running yet";
+}
+
 void RendererMtl::prepare_temporal_upscaler() {
+    const auto made_by_now = [](const std::future<std::unique_ptr<mtl::TemporalUpscaler>>& made) {
+        return made.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    };
+    std::erase_if(temporal_dropped_, made_by_now);
+    const auto drop_pending = [this] {
+        if (temporal_pending_.valid()) {
+            temporal_dropped_.push_back(std::move(temporal_pending_));
+        }
+    };
     // The scaler's largest render size: the scene targets' (dynamic resolution's steps are within it).
     const FrameMap render_map = scene_extent_;
     const FrameMap output_map = upscale_output_;
@@ -724,6 +762,8 @@ void RendererMtl::prepare_temporal_upscaler() {
         if (temporal_) {
             retire_ring_.retire(frame_slot_, std::move(temporal_));
         }
+        drop_pending();
+        temporal_denoises_ = false;
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
@@ -737,10 +777,26 @@ void RendererMtl::prepare_temporal_upscaler() {
     const unsigned kind = cfg.upscaler;
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // A failed creation is not retried until its sizes or mode change.
-    if (rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ && oh == temporal_output_h_ &&
-        kind == temporal_kind_) {
+    const bool same_sizes = rw == temporal_render_w_ && rh == temporal_render_h_ && ow == temporal_output_w_ && oh == temporal_output_h_;
+    if (!same_sizes) {
+        denoised_refused_ = false;
+    }
+    const bool denoises = denoiser_takes_light();
+    // The scene's own format: a denoiser that takes light has it in half floats (apply_window_size, before this).
+    const mtl::Format color = light_scene_ ? draw_layout_.wide_color : draw_layout_.scene_color;
+    if (same_sizes && kind == temporal_kind_ && denoises == temporal_denoises_ && color == temporal_color_) {
+        if (temporal_pending_.valid() && made_by_now(temporal_pending_)) {
+            std::unique_ptr<mtl::TemporalUpscaler> made = temporal_pending_.get();
+            denoised_refused_ = made == nullptr;  // the next frame's denoiser_takes_light: the plain scaler goes on alone
+            if (made) {
+                made->take_plain(std::move(temporal_));
+                temporal_ = std::move(made);
+                std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh << "\n";
+            }
+        }
         return;
     }
+    drop_pending();
     if (temporal_) {
         retire_ring_.retire(frame_slot_, std::move(temporal_));
     }
@@ -751,13 +807,38 @@ void RendererMtl::prepare_temporal_upscaler() {
     temporal_output_h_ = oh;
     temporal_kind_ = kind;
     temporal_quality_ = quality;
+    temporal_denoises_ = denoises;
+    temporal_color_ = color;
     temporal_ = kind == kUpscalerSgsr2
         ? mtl::create_sgsr2_upscaler(rw, rh, ow, oh, draw_layout_.scene_color)
-        : mtl::create_metalfx_upscaler(rw, rh, ow, oh, draw_layout_.scene_color, draw_layout_.scene_color);
+        : mtl::create_metalfx_upscaler(rw, rh, ow, oh, color, draw_layout_.scene_color);
     if (temporal_) {
         std::cout << "[Renderer] " << temporal_->name() << " " << rw << "x" << rh << " -> " << ow << "x" << oh
                   << " reactive=" << (temporal_->reads_reactive() ? 1 : 0) << "\n";
     }
+    if (denoises) {
+        temporal_pending_ = std::async(std::launch::async, [rw, rh, ow, oh] { return mtl::create_metalfx_denoised_upscaler(rw, rh, ow, oh); });
+    }
+}
+
+void RendererMtl::report_upscaler() {
+    const RenderConfig cfg = get_render_config();
+    const bool sized = !upscale_output_.empty();
+    upscaler_report_.frame(cfg.upscaler, temporal_mode() ? cfg.upscaler : 0u, temporal_ != nullptr, false || !sized,
+                           !sized || scene_extent_.width <= upscale_output_.width);
+    if (!rt::rt_active()) {
+        scene_denoised_ = false;
+        upscaler_report_.denoiser(TracedDenoiser::None, TracedDenoiser::None, UpscalerReason::None);
+        return;
+    }
+    const bool refused = rt_denoiser_refusal() != nullptr;
+    const TracedDenoiser wanted = refused || denoiser_takes_light() ? TracedDenoiser::MetalFx : TracedDenoiser::Own;
+    const bool seen = upscaler_status().state == UpscalerState::Running;
+    const TracedDenoiser ran = !seen && !refused ? TracedDenoiser::None : scene_denoised_ ? TracedDenoiser::MetalFx : TracedDenoiser::Own;
+    upscaler_report_.denoiser(ran, wanted, temporal_pending_.valid() ? UpscalerReason::BeingMade
+                                           : denoised_refused_       ? UpscalerReason::NotMade
+                                           : refused                 ? UpscalerReason::NotHere
+                                                                     : UpscalerReason::None);
 }
 
 bool RendererMtl::scene_temporal_begin(float& jitter_x, float& jitter_y) {
@@ -819,7 +900,8 @@ void RendererMtl::trim_idle_effect_targets() {
 
 bool RendererMtl::ensure_motion_targets() {
     motion_used_step_ = idle_clock();
-    if (motion_.motion && motion_.map == *live_extent_) {
+    const bool traced = rt::rt_active();  // the tracer's pass adds to the reactive mask (rt_reactive_begin)
+    if (motion_.motion && motion_.map == *live_extent_ && (!traced || (motion_.reactive->use & mtl::kUseWrite) != 0u)) {
         return true;
     }
     retire(std::move(motion_.motion));
@@ -834,7 +916,8 @@ bool RendererMtl::ensure_motion_targets() {
     const std::uint32_t height = live_->color->height;
     const std::uint32_t use = mtl::kUseTarget | mtl::kUseSample;
     gpu::TextureRef motion = context.create_texture(width, height, 1u, draw_layout_.motion, use, mtl::Storage::Private, "motion vectors");
-    gpu::TextureRef reactive = context.create_texture(width, height, 1u, draw_layout_.reactive, use, mtl::Storage::Private, "reactive mask");
+    gpu::TextureRef reactive = context.create_texture(width, height, 1u, draw_layout_.reactive, use | (traced ? mtl::kUseWrite : 0u),
+                                                      mtl::Storage::Private, "reactive mask");
     if (!motion || !reactive) {
         std::cerr << "[Renderer] motion targets " << width << 'x' << height << " allocation failed\n";
         return false;
@@ -1055,6 +1138,7 @@ bool RendererMtl::ensure_output_set(const FrameMap& output, bool storage) {
 }
 
 bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
+    const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     end_scene_pass();
     const GpuPassScope scope{*this, GpuPass::Upscale};
     // The scene's rectangle within the scaler's render size (dynamic resolution's step: the upscale names the size it
@@ -1090,9 +1174,20 @@ bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
     in.frame_ms = temporal_last_upscale_us_ != 0 ? static_cast<float>(now_us - temporal_last_upscale_us_) * 0.001f : 0.0f;
     temporal_last_upscale_us_ = now_us;
     in.reset = !temporal_history_valid_;
-    const bool recorded = temporal_->evaluate(in);
+    bool recorded = temporal_->evaluate(in);
+    if (recorded && light_back) {
+        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
+        rt::ScenePicture scene{};
+        scene.picture = {alt_scene_.color->texture, 0u};
+        scene.width = scene.image_width = scene.output_width = output.width;
+        scene.height = scene.image_height = scene.output_height = output.height;
+        const RtCommands commands = rt_commands_begin();
+        recorded = light_back(commands.commands, commands.descriptors, scene);
+    }
     reset_draw_bindings();
     temporal_history_valid_ = recorded;
+    scene_denoised_ = recorded && light_back;
+    upscaler_report_.scene(recorded, in.render_height, in.output_height);
     return recorded;
 }
 

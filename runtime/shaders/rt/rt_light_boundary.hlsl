@@ -3,18 +3,21 @@
 // upscales linear HDR alone: Streamline's DLSS-RR guide). The scene's target holds one encoding (rt_tone.hlsli), the traced
 // picture's and the raster's: all of it becomes light at once here, right before the denoiser, and its answer takes that
 // encoding once, right after. The picture without the denoiser goes through no pass of these and shows the same.
-// Light goes through in Rec.2020 (display_transform.hlsli), as the albedo guides do (rt_rr_guides.hlsl).
+// Light goes through in Rec.2020 (display_transform.hlsli), as the albedo guides do (rt_rr_guides.hlsl). A denoiser that asks
+// for Rec.709 (rt_denoiser.h GuideForm) gets both so; light outside it gives up saturation (rt_light_wide.hlsli).
 // g_pass.x: 0 the target to light (u0), 1 the light to the output target (u7). g_pass.y: bit 0 the targets hold the wide
-// encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10). g_pass.zw: the part drawn, in
-// pixels from the corner.
+// encoding (HDR output), else the display's; bit 1 the clear layer's picture is bound (t10); bit 2 the light is in Rec.709.
+// g_pass.zw: the part drawn, in pixels from the corner.
 // What the raster's effects add ends at the display's white, as in the display's own target: a blue glow over a blue sky, 1.1
 // in the blue, took a red of 137 of 255 for its 66 on the way through light. The tracer's own light keeps what it has past
 // white (t9 what it put in the picture, t10 the clear layer's over it): its noise averages to its own colour only so
-// (display_transform.hlsli).
+// (display_transform.hlsli). The wide target has no white to end at: what is added stays, as without the denoiser
+// (rt_light_wide.hlsli).
 // Dispatched around the upscaler (core/rt_walk.h RtWalk::light_to_denoiser, light_to_scene).
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "../pbr/display_transform.hlsli"
+#include "rt_light_wide.hlsli"
 
 Texture2D<float4> g_from : register(t5);
 Texture2D<float4> g_added : register(t9);   // to light: the traced picture (rt_apply.hlsl), 0 where the scene's colour stayed
@@ -29,6 +32,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float3 c = g_from.Load(int3(id.xy, 0)).rgb;
     const bool wide = (g_pass.y & 1u) != 0u;
+    const bool rec709 = (g_pass.y & 4u) != 0u;
     if (g_pass.x == 0u) {
         if (!wide) {
             float3 traced = g_added.Load(int3(id.xy, 0)).rgb;
@@ -38,11 +42,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             c = min(c, max(traced, 1.0f));
         }
-        const float3 light = wide ? pbr_rec709_to_rec2020(pow(max(c, 0.0f), 2.2f)) : pbr_scene_2020(c, 1.0f);
-        g_light[id.xy] = rt_finite(float4(light, 1.0f));
+        const float3 light = wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f);
+        g_light[id.xy] = rt_finite(float4(rec709 ? rt_light_to_709(light) : light, 1.0f));
         return;
     }
-    const float3 light = max(c, 0.0f);
-    const float3 shown = wide ? pow(max(pbr_rec2020_to_rec709(light), 0.0f), 1.0f / 2.2f) : pbr_encode_sdr(pbr_display_2020(light, 1.0f));
+    const float3 light = rec709 ? pbr_rec709_to_rec2020(max(c, 0.0f)) : max(c, 0.0f);
+    const float3 shown = wide ? rt_light_to_wide(light) : pbr_encode_sdr(pbr_display_2020(light, 1.0f));
     g_shown[id.xy] = rt_finite(float4(shown, 1.0f));
 }

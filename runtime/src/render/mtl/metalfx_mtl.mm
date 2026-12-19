@@ -7,6 +7,9 @@
 // header asks for: motion in render pixels pointing to where each pixel was in the frame before
 // (motionVectorScale 1), the jitter as the offset that returns to the unjittered frame (the projection's offset, as
 // sgsr2.hlsl adds it), and a reversed depth.
+//
+// The denoised scaler (OS 26) takes the whole picture as light with the tracer's guides (rt_denoiser.h DenoiseGuides) and
+// gives it denoised at the output size.
 #import <Metal/Metal.h>
 // The iOS Simulator's SDK has no MetalFX: there the makers below give none, and the renderer takes FSR 1 and its own
 // temporal upscalers, as on a device whose GPU has no MetalFX (DeviceCaps::metalfx_spatial, metalfx_temporal false).
@@ -26,6 +29,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 namespace galaxy::render::mtl {
 
@@ -37,6 +41,17 @@ namespace {
 }
 [[nodiscard]] id<MTLTexture> metal(const Texture& texture) noexcept {
     return (__bridge id<MTLTexture>)texture.texture;
+}
+
+// As FSR's sequence: eight phases at native size, more the larger the enlargement.
+[[nodiscard]] unsigned jitter_phases(unsigned render_width, unsigned output_width) noexcept {
+    const float ratio = render_width != 0u ? static_cast<float>(output_width) / static_cast<float>(render_width) : 1.0f;
+    return static_cast<unsigned>(std::clamp(std::lround(8.0f * ratio * ratio), 8l, 64l));
+}
+void jitter_at(unsigned index, unsigned phase_count, float& x, float& y) noexcept {
+    const unsigned i = phase_count != 0u ? index % phase_count + 1u : index + 1u;
+    x = halton(i, 2u) - 0.5f;
+    y = halton(i, 3u) - 0.5f;
 }
 
 API_AVAILABLE(macos(13.0), ios(16.0))
@@ -95,6 +110,7 @@ public:
         render_height_ = render_height;
         output_width_ = output_width;
         output_height_ = output_height;
+        color_format_ = color_format;
         // Dynamic resolution: the scene may be drawn in a smaller part of the input textures each frame (the scaler's
         // inputContentWidth and inputContentHeight), at scale factors (output over input content) between the one at the
         // whole render size and the device's largest. The device's range is known from macOS 14 and iOS 17; before
@@ -123,10 +139,8 @@ public:
                 descriptor.depthTextureFormat = direct_depth ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatDepth32Float;
                 descriptor.motionTextureFormat = MTLPixelFormatRG16Float;
                 descriptor.outputTextureFormat = static_cast<MTLPixelFormat>(output_format);
-                // The scene is display values: nothing to expose. HDR output's float scene carries light past white,
-                // which the scaler takes with its own exposure (FSR 3's auto exposure and HDR mode do the same).
-                descriptor.autoExposureEnabled =
-                    static_cast<MTLPixelFormat>(color_format) == MTLPixelFormatRGBA16Float ? YES : NO;
+                // The scene is display values, in half floats too (the scene drawn for the denoised scaler): nothing to expose.
+                descriptor.autoExposureEnabled = NO;
                 descriptor.inputContentPropertiesEnabled = dynamic ? YES : NO;
                 if (dynamic) {
                     descriptor.inputContentMinScale = whole_scale;
@@ -194,7 +208,7 @@ public:
                                             in.render_height <= render_height_
                                       : in.render_width == render_width_ && in.render_height == render_height_;
         if (in.commands == nullptr || in.color == nullptr || in.depth == nullptr || in.motion == nullptr || in.output == nullptr ||
-            !part_ok || in.output_width != output_width_ || in.output_height != output_height_) {
+            in.color->format != color_format_ || !part_ok || in.output_width != output_width_ || in.output_height != output_height_) {
             return false;
         }
         id<MTLCommandBuffer> const commands = (__bridge id<MTLCommandBuffer>)in.commands;
@@ -249,16 +263,10 @@ public:
         return true;
     }
 
-    // As FSR's sequence: eight phases at native size, more the larger the enlargement.
     unsigned jitter_phase_count(unsigned render_width, unsigned output_width) const override {
-        const float ratio = render_width != 0u ? static_cast<float>(output_width) / static_cast<float>(render_width) : 1.0f;
-        return static_cast<unsigned>(std::clamp(std::lround(8.0f * ratio * ratio), 8l, 64l));
+        return jitter_phases(render_width, output_width);
     }
-    void jitter_offset(unsigned index, unsigned phase_count, float& x, float& y) const override {
-        const unsigned i = phase_count != 0u ? index % phase_count + 1u : index + 1u;
-        x = halton(i, 2u) - 0.5f;
-        y = halton(i, 3u) - 0.5f;
-    }
+    void jitter_offset(unsigned index, unsigned phase_count, float& x, float& y) const override { jitter_at(index, phase_count, x, y); }
     const char* name() const noexcept override { return "MetalFX temporal"; }
     bool writes_output() const noexcept override { return true; }
     [[nodiscard]] std::uint32_t output_use() const noexcept { return static_cast<std::uint32_t>(scaler_.outputTextureUsage); }
@@ -293,12 +301,210 @@ private:
     bool direct_depth_ = true;
     bool dynamic_ = false;            // inputContentPropertiesEnabled: each frame's content may be a part of the inputs
     bool reactive_ = false;           // reactiveMaskTextureEnabled: evaluate reads the reactive mask
+    Format color_format_ = Format::None;
     unsigned smallest_width_ = 0u;    // the narrowest content the scaler takes (dynamic resolution's floor)
     std::shared_ptr<Texture> depth_copy_;
     id<MTLRenderPipelineState> depth_pipeline_ = nil;
     id<MTLDepthStencilState> depth_write_ = nil;
     unsigned render_width_ = 0u, render_height_ = 0u, output_width_ = 0u, output_height_ = 0u;
 };
+
+// The SDK has the denoised scaler from 26 on. A build with an older one has none, as on an older system.
+#if (defined(__MAC_26_0) && defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_26_0) || \
+    (defined(__IPHONE_26_0) && defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_26_0)
+#define NEBULA_METALFX_DENOISED 1
+
+API_AVAILABLE(macos(26.0), ios(26.0))
+class MetalFxDenoised final : public TemporalUpscaler, public rt::Denoiser {
+public:
+    ~MetalFxDenoised() override {
+        std::fprintf(stderr, "[metalfx] the denoised scaler ends: %llu frames denoised, %llu by the plain one, %llu refused\n",
+                     static_cast<unsigned long long>(denoised_), static_cast<unsigned long long>(plain_frames_),
+                     static_cast<unsigned long long>(refused_));
+    }
+
+    bool create(unsigned render_width, unsigned render_height, unsigned output_width, unsigned output_height) {
+        render_width_ = render_width;
+        render_height_ = render_height;
+        output_width_ = output_width;
+        output_height_ = output_height;
+        @autoreleasepool {
+            MTLFXTemporalDenoisedScalerDescriptor* const descriptor = [MTLFXTemporalDenoisedScalerDescriptor new];
+            descriptor.inputWidth = render_width;
+            descriptor.inputHeight = render_height;
+            descriptor.outputWidth = output_width;
+            descriptor.outputHeight = output_height;
+            // The picture as light (rt_light_boundary.hlsl) and the guides, in the formats the tracer writes (rt_walk.cpp kInfo).
+            descriptor.colorTextureFormat = MTLPixelFormatRGBA16Float;
+            descriptor.outputTextureFormat = MTLPixelFormatRGBA16Float;
+            descriptor.depthTextureFormat = MTLPixelFormatDepth32Float_Stencil8;
+            descriptor.motionTextureFormat = MTLPixelFormatRG16Float;
+            descriptor.diffuseAlbedoTextureFormat = MTLPixelFormatRGBA16Float;
+            descriptor.specularAlbedoTextureFormat = MTLPixelFormatRGBA16Float;
+            descriptor.normalTextureFormat = MTLPixelFormatRGBA16Float;
+            descriptor.roughnessTextureFormat = MTLPixelFormatR16Float;
+            descriptor.specularHitDistanceTextureEnabled = YES;
+            descriptor.specularHitDistanceTextureFormat = MTLPixelFormatR16Float;
+            descriptor.reactiveMaskTextureEnabled = YES;
+            descriptor.reactiveMaskTextureFormat = MTLPixelFormatR8Unorm;
+            // Water and glass, which the tracer's own filter takes: their waves have no motion to give (GuideForm::clear_apart).
+            descriptor.denoiseStrengthMaskTextureEnabled = YES;
+            descriptor.denoiseStrengthMaskTextureFormat = MTLPixelFormatR16Float;
+            // 1 is reference white in the light given (display_transform.hlsli): no exposure to find.
+            descriptor.autoExposureEnabled = NO;
+            descriptor.requiresSynchronousInitialization = YES;  // whole from its first frame: it is made on a worker
+            scaler_ = [descriptor newTemporalDenoisedScalerWithDevice:device()];
+            if (scaler_ == nil) {
+                return false;
+            }
+            // What each texture was made with covers what the scaler asks of it, or it is not used.
+            constexpr MTLTextureUsage kGuide = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            constexpr MTLTextureUsage kDrawn = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+            const MTLTextureUsage guides = scaler_.colorTextureUsage | scaler_.diffuseAlbedoTextureUsage | scaler_.specularAlbedoTextureUsage |
+                                           scaler_.normalTextureUsage | scaler_.roughnessTextureUsage | scaler_.specularHitDistanceTextureUsage |
+                                           scaler_.denoiseStrengthMaskTextureUsage;
+            const MTLTextureUsage drawn = scaler_.depthTextureUsage | scaler_.motionTextureUsage | scaler_.reactiveTextureUsage;
+            const MTLTextureUsage beyond = (guides & ~kGuide) | (drawn & ~kDrawn) | (scaler_.outputTextureUsage & ~(kGuide | kDrawn));
+            if (beyond != 0u) {
+                std::fprintf(stderr, "[metalfx] the denoised scaler wants usage 0x%lx of a texture that has it not\n",
+                             static_cast<unsigned long>(beyond));
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // rt::Denoiser: every signal raw, the roughness apart.
+    [[nodiscard]] std::uint32_t raw_signals() const noexcept override { return rt::kSignalAll; }
+    [[nodiscard]] rt::GuideForm guide_form() const noexcept override {
+        rt::GuideForm form;
+        form.roughness_apart = true;
+        form.clear_apart = true;
+        // Waves have no motion vectors: without a floor the scaler's own history smoothed the water's ripples away. Measured on an M6
+        // at 1920x928 to 3840x1856, Beach Bowl: at 0.3 and 0.6 the shallows stayed smooth, at 0.9 they match the tracer's own filters'.
+        form.clear_reactive = 0.9f;
+        return form;
+    }
+    void guides(const rt::DenoiseGuides& guides) noexcept override { guides_ = guides; }
+    [[nodiscard]] rt::DenoiseGuides pending_guides() const noexcept override { return guides_; }
+
+    [[nodiscard]] rt::Denoiser* denoiser() noexcept override { return this; }
+    void take_plain(std::unique_ptr<TemporalUpscaler> plain) override { plain_ = std::move(plain); }
+    // It has no content size of its own: the whole render size each frame.
+    [[nodiscard]] unsigned smallest_render_width() const noexcept override { return render_width_; }
+    [[nodiscard]] bool reads_reactive() const noexcept override { return true; }
+    [[nodiscard]] const char* name() const noexcept override { return "MetalFX denoised"; }
+    [[nodiscard]] bool writes_output() const noexcept override { return true; }
+    [[nodiscard]] unsigned jitter_phase_count(unsigned render_width, unsigned output_width) const override {
+        return jitter_phases(render_width, output_width);
+    }
+    void jitter_offset(unsigned index, unsigned phase_count, float& x, float& y) const override { jitter_at(index, phase_count, x, y); }
+
+    bool evaluate(const TemporalUpscaleInputs& in) override {
+        const rt::DenoiseGuides guides = std::exchange(guides_, rt::DenoiseGuides{});
+        // A frame without guides or without its light (the title, a menu: no traced picture) goes through the plain scaler. Each
+        // of the two starts over after the other's frames: its history is of the pictures before them.
+        if (!guides.valid || guides.light == nullptr || guides.light_out == nullptr) {
+            TemporalUpscaleInputs plain = in;
+            plain.reset = in.reset || last_ != Last::Plain;
+            last_ = Last::Plain;
+            ++plain_frames_;
+            return plain_ != nullptr && plain_->evaluate(plain);
+        }
+        const Texture* const taken[] = {static_cast<const Texture*>(guides.light), static_cast<const Texture*>(guides.diffuse_albedo),
+                                        static_cast<const Texture*>(guides.specular_albedo), static_cast<const Texture*>(guides.normal_roughness),
+                                        static_cast<const Texture*>(guides.roughness), static_cast<const Texture*>(guides.hit_distance),
+                                        static_cast<const Texture*>(guides.left_alone),
+                                        in.depth, in.motion, in.reactive};
+        bool whole = in.commands != nullptr && in.render_width == render_width_ && in.render_height == render_height_ &&
+                     in.output_width == output_width_ && in.output_height == output_height_;
+        for (const Texture* texture : taken) {
+            whole = whole && texture != nullptr && texture->width == render_width_ && texture->height == render_height_;
+        }
+        const auto* const out = static_cast<const Texture*>(guides.light_out);
+        if (!whole || out->width != output_width_ || out->height != output_height_) {
+            last_ = Last::None;
+            if (refused_++ == 0u) {
+                std::fprintf(stderr, "[metalfx] a frame the denoised scaler does not take (%ux%u of %ux%u, its light %ux%u): not upscaled\n",
+                             in.render_width, in.render_height, render_width_, render_height_, out->width, out->height);
+            }
+            return false;
+        }
+        @autoreleasepool {
+            scaler_.colorTexture = metal(*taken[0]);
+            scaler_.diffuseAlbedoTexture = metal(*taken[1]);
+            scaler_.specularAlbedoTexture = metal(*taken[2]);
+            scaler_.normalTexture = metal(*taken[3]);
+            scaler_.roughnessTexture = metal(*taken[4]);
+            scaler_.specularHitDistanceTexture = metal(*taken[5]);
+            scaler_.denoiseStrengthMaskTexture = metal(*taken[6]);
+            scaler_.depthTexture = metal(*in.depth);
+            scaler_.motionTexture = metal(*in.motion);
+            scaler_.reactiveMaskTexture = metal(*in.reactive);
+            scaler_.outputTexture = metal(*out);
+            scaler_.jitterOffsetX = in.jitter_x;
+            scaler_.jitterOffsetY = in.jitter_y;
+            scaler_.motionVectorScaleX = 1.0f;
+            scaler_.motionVectorScaleY = 1.0f;
+            scaler_.depthReversed = YES;
+            scaler_.preExposure = 1.0f;
+            scaler_.shouldResetHistory = in.reset || last_ != Last::Denoised ? YES : NO;
+            scaler_.worldToViewMatrix = view_of(guides.world_to_view);
+            scaler_.viewToClipMatrix = clip_of(in);
+            [scaler_ encodeToCommandBuffer:(__bridge id<MTLCommandBuffer>)in.commands];
+            // The command buffer holds them until it completes; let go here, so a resize frees them.
+            scaler_.colorTexture = nil;
+            scaler_.diffuseAlbedoTexture = nil;
+            scaler_.specularAlbedoTexture = nil;
+            scaler_.normalTexture = nil;
+            scaler_.roughnessTexture = nil;
+            scaler_.specularHitDistanceTexture = nil;
+            scaler_.denoiseStrengthMaskTexture = nil;
+            scaler_.depthTexture = nil;
+            scaler_.motionTexture = nil;
+            scaler_.reactiveMaskTexture = nil;
+            scaler_.outputTexture = nil;
+        }
+        last_ = Last::Denoised;
+        ++denoised_;
+        return true;
+    }
+
+private:
+    enum class Last : std::uint8_t { None, Plain, Denoised };
+
+    // The rows of a 3x4 matrix (the eye looks down -z) as Metal's columns.
+    static simd_float4x4 view_of(const float (&rows)[12]) noexcept {
+        simd_float4x4 m = matrix_identity_float4x4;
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                m.columns[column][row] = rows[row * 4 + column];
+            }
+        }
+        return m;
+    }
+    // The projection without its jitter: 1 at the near plane, 0 at the far one.
+    static simd_float4x4 clip_of(const TemporalUpscaleInputs& in) noexcept {
+        const float down = 1.0f / std::tan(0.5f * in.fov_y);
+        const float aspect = static_cast<float>(in.output_width) / static_cast<float>(std::max(in.output_height, 1u));
+        const float room = std::max(in.camera_far - in.camera_near, 1e-6f);
+        simd_float4x4 m{};
+        m.columns[0][0] = down / aspect;
+        m.columns[1][1] = down;
+        m.columns[2][2] = in.camera_near / room;
+        m.columns[2][3] = -1.0f;
+        m.columns[3][2] = in.camera_near * in.camera_far / room;
+        return m;
+    }
+
+    id<MTLFXTemporalDenoisedScaler> scaler_ = nil;
+    std::unique_ptr<TemporalUpscaler> plain_;
+    rt::DenoiseGuides guides_{};
+    Last last_ = Last::None;
+    unsigned render_width_ = 0u, render_height_ = 0u, output_width_ = 0u, output_height_ = 0u;
+    std::uint64_t denoised_ = 0u, plain_frames_ = 0u, refused_ = 0u;
+};
+#endif
 
 }  // namespace
 #endif
@@ -339,6 +545,26 @@ std::unique_ptr<TemporalUpscaler> create_metalfx_upscaler(unsigned render_width,
     }
 #else
     (void)render_width, (void)render_height, (void)output_width, (void)output_height, (void)color_format, (void)output_format;
+#endif
+    return nullptr;
+}
+
+std::unique_ptr<TemporalUpscaler> create_metalfx_denoised_upscaler(unsigned render_width, unsigned render_height, unsigned output_width,
+                                                                   unsigned output_height) {
+#if defined(NEBULA_METALFX_DENOISED)
+    if (!Context::get().caps().metalfx_denoised) {
+        return nullptr;
+    }
+    if (@available(macOS 26.0, iOS 26.0, *)) {
+        auto scaler = std::make_unique<MetalFxDenoised>();
+        if (scaler->create(render_width, render_height, output_width, output_height)) {
+            return scaler;
+        }
+        std::fprintf(stderr, "[metalfx] no denoised scaler for %ux%u -> %ux%u\n", render_width, render_height, output_width,
+                     output_height);
+    }
+#else
+    (void)render_width, (void)render_height, (void)output_width, (void)output_height;
 #endif
     return nullptr;
 }

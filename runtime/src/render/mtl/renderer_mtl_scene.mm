@@ -179,7 +179,7 @@ mtl::Object RendererMtl::scene_pass_pipeline(mtl::UtilityShader fragment, std::u
     UtilityKey key;
     key.vertex = mtl::UtilityShader::BlitVs;
     key.fragment = fragment;
-    key.colors[0] = target_pass_active_ ? draw_layout_.target_color : live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color;
+    key.colors[0] = target_pass_active_ ? draw_layout_.target_color : live_->half ? draw_layout_.wide_color : draw_layout_.scene_color;
     key.color_count = 1u;
     const unsigned aux = scene_pass_aux_;
     if (aux == 1u || aux_vis(aux) || aux == kAuxFirstInterface) {
@@ -283,8 +283,11 @@ bool RendererMtl::create_scene_set(SceneSet& set, const FrameMap& map, unsigned 
     mtl::Context& context = mtl::Context::get();
     const auto width = static_cast<std::uint32_t>(std::lround(static_cast<double>(set_width) * map.sx));
     const auto height = static_cast<std::uint32_t>(std::lround(static_cast<double>(set_height) * map.sy));
+    // The scene's own in half floats for a denoiser that takes light (light_scene), the output set's not.
+    const bool half = !target && light_scene_ && &set != &alt_scene_;
+    const mtl::Format scene_color = half ? draw_layout_.wide_color : draw_layout_.scene_color;
     gpu::TextureRef color = context.create_texture(
-        width, height, 1u, target ? draw_layout_.target_color : draw_layout_.scene_color,
+        width, height, 1u, target ? draw_layout_.target_color : scene_color,
         mtl::kUseTarget | mtl::kUseSample | (scene_set_storage_ ? mtl::kUseWrite : 0u), mtl::Storage::Private,
         "scene target color");
     gpu::TextureRef depth = context.create_texture(width, height, 1u, draw_layout_.depth, mtl::kUseTarget | mtl::kUseSample,
@@ -296,7 +299,7 @@ bool RendererMtl::create_scene_set(SceneSet& set, const FrameMap& map, unsigned 
     gpu::TextureRef ms_color;
     gpu::TextureRef ms_depth;
     if (samples > 1u) {
-        ms_color = context.create_texture(width, height, 1u, draw_layout_.scene_color, mtl::kUseTarget, mtl::Storage::Private,
+        ms_color = context.create_texture(width, height, 1u, scene_color, mtl::kUseTarget, mtl::Storage::Private,
                                           "scene target color MSAA", samples);
         ms_depth = context.create_texture(width, height, 1u, draw_layout_.depth, mtl::kUseTarget | mtl::kUseSample,
                                           mtl::Storage::Private, "scene target depth MSAA", samples);
@@ -315,6 +318,7 @@ bool RendererMtl::create_scene_set(SceneSet& set, const FrameMap& map, unsigned 
     set.depth_dirty = false;
     set.depth_serial = ++scene_depth_serial_;
     set.wide = false;
+    set.half = half;
     return true;
 }
 
@@ -423,8 +427,9 @@ void RendererMtl::apply_window_size() {
         host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
     wanted = FrameMap(render_width, render_height);
     const unsigned samples = wanted_msaa_samples();
+    const bool light_wanted = denoiser_takes_light() && !scene_wide(config);  // RendererVk::apply_window_size
     // Not while the output scene target holds the scene target's place (its scale is the window's).
-    if ((wanted == scene_extent_ && samples == live_->samples) || !live_->color || output_scene_active_) {
+    if ((wanted == scene_extent_ && samples == live_->samples && light_wanted == light_scene_) || !live_->color || output_scene_active_) {
         return;
     }
     if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
@@ -442,7 +447,9 @@ void RendererMtl::apply_window_size() {
     }
     frame_pass_targets_.clear();
     const FrameMap previous = scene_extent_;
+    const bool light_before = std::exchange(light_scene_, light_wanted);
     if (!create_scene_targets(wanted, samples)) {
+        light_scene_ = light_before;
         return;
     }
     reset_draw_bindings();

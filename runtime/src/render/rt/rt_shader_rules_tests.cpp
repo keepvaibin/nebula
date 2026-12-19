@@ -176,11 +176,11 @@ bool ray_reconstruction_takes_linear_light() {
     ok &= expect(holds(curve, "(g_more.z & kRtToneOpen) != 0u ? pbr_encode_open(light, 1.0f) : pbr_encode_sdr(pbr_display(light, 1.0f))"),
                  "for an outside denoiser the display's encoding, its box open");
     const std::string boundary = body(shader("rt_light_boundary.hlsl"), "void main(uint3 id");
-    ok &= expect(holds(boundary, "wide ? pbr_rec709_to_rec2020(pow(max(c, 0.0f), 2.2f)) : pbr_scene_2020(c, 1.0f)"), "the whole target to light");
+    ok &= expect(holds(boundary, "wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f)"), "the whole target to light");
     ok &= expect(holds(boundary, "c = min(c, max(traced, 1.0f));") && holds(boundary, "traced = lerp(traced, clear.rgb, saturate(clear.a));") &&
                      holds(boundary, "float3 traced = g_added.Load(int3(id.xy, 0)).rgb;"),
                  "what effects add ends at white, the tracer's own light past it is kept");
-    ok &= expect(holds(boundary, "wide ? pow(max(pbr_rec2020_to_rec709(light), 0.0f), 1.0f / 2.2f) : pbr_encode_sdr(pbr_display_2020(light, 1.0f))"),
+    ok &= expect(holds(boundary, "wide ? rt_light_to_wide(light) : pbr_encode_sdr(pbr_display_2020(light, 1.0f))"),
                  "the denoiser's answer shown once");
     const auto source = [](const char* file) {
         std::ifstream in(g_root + file, std::ios::binary);
@@ -198,7 +198,22 @@ bool ray_reconstruction_takes_linear_light() {
                      holds(guides, "RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);"),
                  "the albedo guides are half floats (R6)");
     ok &= expect(!holds(body(guides, "void main(uint3 id"), "rt_tone("), "no guide is tone-mapped");
+    // The albedos and the light in one set of primaries, whichever a denoiser asks for; Metal's own program in MetalFX's form.
+    ok &= expect(holds(guides, "const bool rec709 = (g_pass.w & 16u) != 0u;") &&
+                     holds(guides, "rec709 ? specular : pbr_rec709_to_rec2020(specular)") &&
+                     holds(shader("rt_light_boundary.hlsl"), "const bool rec709 = (g_pass.y & 4u) != 0u;"),
+                 "the guides and the light change primaries together (GuideForm::rec709)");
+    ok &= expect(holds(guides, "#if defined(NEBULA_METAL) && !defined(RT_GUIDES_METALFX)\n#define RT_GUIDES_METALFX 1"),
+                 "Metal's guides are MetalFX's: the roughness apart");
+    ok &= expect(holds(guides, "RT_FORMAT(r16f) RWTexture2D<float> g_left_alone : register(u4);") &&
+                     holds(guides, "g_left_alone[id.xy] = layer && (g_pass.w & 32u) != 0u ? 1.0f : 0.0f;"),
+                 "MetalFX's form marks the clear layer its denoiser leaves alone, where it is asked to");
     ok &= expect(holds(guides, "image_at = hit >= kNoOccluder ? kRrFarImage : hit;"), "a sky miss's image is far off, never motionless (R2)");
+    ok &= expect(holds(guides, "const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) : 0.0f;") &&
+                     holds(guides, "specular_motion = rr_surface_motion(motion, at, centre);"),
+                 "no ray or one of no length: the surface's own motion, never 0 (R3)");
+    ok &= expect(holds(guides, "rr_surface_motion(g_motion2.Load(here), at2, centre)") && !holds(guides, "g_specular_motion[id.xy] = float2(0.0f, 0.0f);"),
+                 "the clear layer's guides take its own motion, the sky's the camera's");
     return ok;
 }
 
