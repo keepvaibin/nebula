@@ -1592,6 +1592,19 @@ def suite_layout(suite):
     return suite.name, None
 
 
+def made_for(suite, names, renderer):
+    """Those of a suite's tests that run on `renderer`: a test that lists its renderers runs on no other (mod_tests.py's rule too)."""
+    out = []
+    for name in names:
+        try:
+            listed = json.loads((pathlib.Path(suite).parent / name / "test.json").read_text(encoding="utf-8")).get("renderers")
+        except (OSError, ValueError, AttributeError):
+            listed = None       # the runner says what is wrong with it
+        if not listed or renderer in listed:
+            out.append(name)
+    return out
+
+
 # What defines a test that is not in the repository (a tour is written into the run's folder from these).
 GENERATED_TESTS = ("tools/gate/gate_tour.py", "tools/verify/tours", "tools/verify/step_hash.py")
 
@@ -1605,6 +1618,10 @@ class HarnessSource:
         self.check = check or getattr(getattr(g, "local", None), "check", "") or "%s/%s" % (label, renderer)
         self.device, self.bin_dir, self.env = device, bin_dir, env
         self.suite_dir, self.listed = suite_layout(suite)
+        whole = self.listed
+        if whole is not None:
+            self.listed = made_for(suite, whole, renderer)
+        self.part = self.listed if self.listed != whole else None   # named to the runner where the suite holds others
         self.tag = "%s-%s" % (label, renderer)
         self.second = None
         # A lane's own judgement of each test after its run (validate_judge, stress_judge): judge(source, work, results) -> results.
@@ -1641,6 +1658,7 @@ class HarnessSource:
         tests is a runner of its own in the one queue of every suite (starts.py), and each game takes its own place; else, and on a
         device, one runner plays them in turn. `confirm`: a test that fails is played again at once (self.confirm)."""
         g = self.g
+        names = self.part if names is None else names
         pool = None if self.device else getattr(g, "pool", None)
         if pool is None or self.listed is None:
             return self.play(work, bin_dir, names, log, lock, confirm)
