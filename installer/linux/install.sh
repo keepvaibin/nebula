@@ -277,9 +277,13 @@ saved=$root
 [ -z "$previous" ] || [ "$previous" = "$version" ] || game_keep_player_data "$saved" "$previous"
 
 # Room on the drive first (C-32): the program's copy beside the one there, and with a disc the prepared game beside
-# the one there (about 5.3 GB), with 512 MB to spare. df -P's fourth column is what an ordinary user may still write.
-need_kb=$(( $(du -sk "$here/files" | cut -f1) + 524288 ))
-[ -z "$disc" ] || need_kb=$(( need_kb + 5300000 ))
+# the one there (what the importer says it needs), with 256 MB to spare. df -P's fourth column is what an ordinary user
+# may still write.
+need_kb=$(( $(du -sk "$here/files" | cut -f1) + 262144 ))
+if [ -n "$disc" ]; then
+    room=$("$here/files/nebula-import" room) || fail "The importer in this package does not start; download it again."
+    need_kb=$(( need_kb + room / 1024 ))
+fi
 free_kb=$(df -Pk "$root" 2>/dev/null | awk 'NR == 2 { print $4 }')
 if [ -n "$free_kb" ] && [ "$free_kb" -lt "$need_kb" ]; then
     fail "$root has $(( free_kb / 1024 )) MB free; Nebula needs $(( need_kb / 1024 )) MB there. Free some room, or choose another folder, and run install.sh again."

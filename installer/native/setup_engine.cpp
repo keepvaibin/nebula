@@ -56,6 +56,15 @@ void Extract(const wstring& name, const wstring& path) {
     Archive()->ExtractTo(*entry, path, true);
 }
 
+unsigned long long TreeBytes(const wstring& prefix) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    const std::string start = Narrow(prefix);
+    unsigned long long bytes = 0;
+    for (const auto& entry : Archive()->Entries())
+        if (!entry.directory && entry.name.compare(0, start.size(), start) == 0) bytes += entry.size;
+    return bytes;
+}
+
 size_t ExtractTree(const wstring& prefix, const wstring& folder, const CancelToken& cancel) {
     std::lock_guard<std::mutex> guard(g_lock);
     const std::string start = Narrow(prefix);
@@ -157,7 +166,12 @@ wstring FileSystemName(const wstring& path) {
 
 }  // namespace
 
-std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot) {
+long long InstallEngine::RequiredFreeBytes(bool packs) {
+    constexpr long long kToSpare = 256LL << 20;  // kRoomNeeded has its own
+    return static_cast<long long>(payload::TreeBytes(L"app/")) + (packs ? build::kRoomNeeded : kToSpare);
+}
+
+std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot, bool packs) {
     std::vector<wstring> problems;
     if (!IsWindows7SP1OrGreater()) problems.push_back(Of(L"Nebula needs Windows 7 SP1 or later."));
     // The lowest CPU level the package is built for, x86-64-v2 (SSE4.2): without it the game would stop at its first
@@ -174,8 +188,8 @@ std::vector<wstring> InstallEngine::CheckRequirements(const wstring& installRoot
         wstring fs = FileSystemName(installRoot);
         if (!IEquals(fs, L"NTFS") && !IEquals(fs, L"ReFS") && !IEquals(fs, L"exFAT"))
             problems.push_back(Of(L"The install folder must be on an NTFS, ReFS or exFAT drive. This drive uses {0}.", {fs}));
-        long long free = FreeBytes(installRoot);
-        if (free < kRequiredFreeBytes) problems.push_back(Of(L"Setup needs {0} of free space. The drive has {1}.", {FormatBytes(kRequiredFreeBytes), FormatBytes(free)}));
+        const long long free = FreeBytes(installRoot), needed = RequiredFreeBytes(packs);
+        if (free < needed) problems.push_back(Of(L"Setup needs {0} of free space. The drive has {1}.", {FormatBytes(needed), FormatBytes(free)}));
     } catch (const std::exception& error) {
         problems.push_back(Of(L"Could not read the install folder: {0}", {ErrorText(error)}));
     }
@@ -278,6 +292,10 @@ bool StoreOpens(const wstring& content) {
 // This version's content, set aside by a rollback; none when there is none.
 std::optional<wstring> KeptCurrentContent(const InstallLayout& layout) { return Engine::KeptContent(layout, Engine::CurrentContent()); }
 
+bool Packs(const InstallLayout& layout, const std::optional<wstring>& gameInput) {
+    return gameInput || (!ContentValid(layout) && !KeptCurrentContent(layout));
+}
+
 // A packed game Setup made: its named files, or the whole folder of a 1.x install's (format 1, the game's files as the disc has them).
 // True when the folder is gone; a file Setup does not know stays in it.
 bool RemovePacked(const wstring& content) {
@@ -345,6 +363,8 @@ std::optional<wstring> RememberedSource(const InstallLayout& layout) {
 }
 
 }  // namespace
+
+bool InstallEngine::PacksTheGame(const InstallLayout& layout, const std::optional<wstring>& gameInput) { return Packs(layout, gameInput); }
 
 bool InstallEngine::RetainedGameValid(const InstallLayout& layout) {
     return ContentValid(layout) || KeptCurrentContent(layout) || CookSource(layout) || RememberedSource(layout);

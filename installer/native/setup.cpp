@@ -301,7 +301,7 @@ void SetupForm::BuildChoosePage() {
     }
 
     Add(choose_, Label(form, Of(L"Requires Windows 7 SP1 or later (64-bit), 4 GB of RAM and {0} of free space.",
-                                {FormatBytes(InstallEngine::kRequiredFreeBytes)}),
+                                {FormatBytes(InstallEngine::RequiredFreeBytes(true))}),
                        20, y, 720, std::max(40, 590 - y)));
     start_ = Add(choose_, Button(form, Of(L"Install"), 530, 596, 100, 32, [this] { OnStart(); }));
     Add(choose_, Button(form, Of(L"Close"), 640, 596, 100, 32, [this] { Close(); }));
@@ -410,7 +410,8 @@ void SetupForm::StartWork(InstallMode mode) {
         return;
     }
     // The drive is checked where the folder will be: its parent when the folder does not exist yet.
-    auto problems = InstallEngine::CheckRequirements(layout_.root.size() > 3 && !DirName(layout_.root).empty() ? DirName(layout_.root) : layout_.root);
+    auto problems = InstallEngine::CheckRequirements(layout_.root.size() > 3 && !DirName(layout_.root).empty() ? DirName(layout_.root) : layout_.root,
+                                                     InstallEngine::PacksTheGame(layout_, game));
     if (!problems.empty()) {
         Warn(Join(problems, L"\r\n"));
         return;

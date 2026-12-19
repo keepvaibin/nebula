@@ -971,12 +971,14 @@ impl Partition {
     }
 }
 
-/// The largest game.pak a release makes, in bytes: the four differ by some 15 MB. Measured again when store::VERSION changes
+/// The largest game.pak a release makes, in bytes, with a little to grow: 4,236,919,320 measured (Europe's, store 67; the releases
+/// differ by some 15 MB). An import holds this much and no more: one file beside the game.pak it takes the place of, nothing in
+/// the system's temporary folder. Measured again when store::VERSION changes
 /// (cook/store.rs), by the disc tests and by every import that is larger (write_cooked_pak says so).
-pub const COOKED_GAME: u64 = 5_260_000_000;
+pub const COOKED_GAME: u64 = 4_300_000_000;
 
-/// The free room an import is asked to have, in bytes: every shell asks this one number (c_api.rs, jni.rs) before it starts, and
-/// the importer itself before it writes.
+/// The free room an import is asked to have, in bytes: every shell asks this one number (c_api.rs, jni.rs, `nebula-import
+/// room`, Setup's build_info.h) before it starts, and the importer itself before it writes.
 pub const ROOM_NEEDED: u64 = COOKED_GAME + (256 << 20);
 
 /// The room asked for a disc whose files are `files` bytes: ROOM_NEEDED for a release, whose surfaces, skies and baked light come to

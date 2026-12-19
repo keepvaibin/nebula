@@ -7,6 +7,8 @@
 //!   nebula-import import <disc image or folder> --output <content folder>
 //!       Writes the content folder. Prints `STEP <n>/<count> <text>` before each step and `PROGRESS <done> <total>`
 //!       (bytes) while it copies. The game's files are cooked (nebula_import::cook) as they are packed.
+//!   nebula-import room
+//!       The free room an import needs on the drive of its output, in bytes (ROOM_NEEDED).
 //!   nebula-import cook <content folder> --output <content folder>
 //!       Cooks a content folder packed before cooking (an update's migration, D-07), with the same output lines.
 //!   nebula-import movie <AV1 WebM or IVF> [<WAV, FLAC or Ogg Vorbis>] <name>.nmov
@@ -45,6 +47,7 @@ const USAGE: &str = "\
 Usage: nebula-import COMMAND
   identify IMAGE                          names the disc image and whether Nebula plays it (JSON)
   import IMAGE --output FOLDER            packs the disc image's files as game.pak in FOLDER
+  room                                    prints the free room an import needs, in bytes
   cook FOLDER --output FOLDER             cooks a game.pak's files for Nebula
   overlay PLAN --output FILE              cooks the mods a start's plan lists
   movie VIDEO [SOUND] NAME.nmov           an AV1 WebM or IVF video (and its sound) as a Nebula movie
@@ -111,6 +114,10 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             })?;
             say_left_out(&stats);
             println!("game.pak: {size} bytes");
+            Ok(ExitCode::SUCCESS)
+        }
+        [command] if command == "room" => {
+            println!("{}", nebula_import::ROOM_NEEDED);
             Ok(ExitCode::SUCCESS)
         }
         [command, plan, option, output] if command == "overlay" && option == "--output" => {

@@ -49,7 +49,7 @@ def plant_package(top):
     write_script(top / "files" / "nebula", '#!/bin/sh\nfor a in "$@"; do printf "arg:%s\\n" "$a"; done\n')
     write_script(top / "files" / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
     write_script(top / "files" / "nebula-import",
-                 '#!/bin/sh\n[ "$1" = import ] || exit 9\n[ -f "$2" ] || [ -d "$2" ] || exit 8\n'
+                 '#!/bin/sh\n[ "$1" != room ] || { echo "${NEBULA_TEST_ROOM:-1048576}"; exit 0; }\n[ "$1" = import ] || exit 9\n[ -f "$2" ] || [ -d "$2" ] || exit 8\n'
                  'mkdir -p "$4" && printf pak > "$4/game.pak"\n')
     write_script(top / "support" / "nebula-launch", (LINUX / "nebula-launch").read_text(encoding="utf-8"))
     write_script(top / "support" / "uninstall.sh", (LINUX / "uninstall.sh").read_text(encoding="utf-8"))
@@ -178,6 +178,12 @@ def case(base, name):
     env = environment(home, xdg)
     percent = "%" in name
     where = " (%r)" % name
+
+    # The room is the importer's number and the programs': more than the drive has is refused before anything is copied.
+    tight = dict(env, NEBULA_TEST_ROOM=str(1 << 60))
+    done = run([shell, str(top / "install.sh"), "--disc", str(disc), "--yes"], tight, cwd=str(top))
+    check(done.returncode != 0 and "MB free; Nebula needs" in done.stderr + done.stdout and not (xdg / "Nebula" / "versions").exists(),
+          "too little room is said before anything is written%s (%d: %s)" % (where, done.returncode, done.stderr.strip()[-300:]))
 
     done = run([shell, str(top / "install.sh"), "--disc", str(disc), "--yes"], env, cwd=str(top))
     check(done.returncode == 0, "install.sh for the account ends with 0%s (%d: %s)" % (where, done.returncode, done.stderr.strip()[-300:]))

@@ -37,6 +37,7 @@ inline constexpr const wchar_t kCommit[] = L"test";
 inline constexpr const wchar_t kRepository[] = L"keepvaibin/nebula";
 inline constexpr const wchar_t kReleasePublicKeyXml[] = L"$key";
 inline constexpr unsigned kStoreVersion = $store;
+inline constexpr long long kRoomNeeded = 1;
 }
 "@, $utf8)
     $rows = [IO.File]::ReadAllLines((Join-Path $repo 'localization\NebulaText.tsv'), $utf8)

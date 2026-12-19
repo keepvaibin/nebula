@@ -734,6 +734,7 @@ inline constexpr const wchar_t kCommit[] = L"test";
 inline constexpr const wchar_t kRepository[] = L"test/test";
 inline constexpr const wchar_t kReleasePublicKeyXml[] = L"";
 inline constexpr unsigned kStoreVersion = 0;
+inline constexpr long long kRoomNeeded = 1;
 }
 ]=])
 add_library(nebula_setup_test_miniz STATIC third_party/miniz/miniz.c)
@@ -762,6 +763,12 @@ if(MSVC)
         string(REPLACE " " ";" setup_package "${setup_package}")
         list(GET setup_package 0 setup_version)
         list(GET setup_package 1 setup_store)
+        # 2.1.0 asks for more room than any drive has: its check refuses exactly where it would pack the game.
+        if(setup_version STREQUAL "2.1.0")
+            set(setup_room 1152921504606846976)
+        else()
+            set(setup_room 300000000)
+        endif()
         string(REPLACE "." "_" setup_tag "${setup_version}")
         set(setup_gen "${setup_test_gen}/${setup_tag}")
         file(CONFIGURE OUTPUT "${setup_gen}/build_info.h" @ONLY CONTENT [=[
@@ -773,6 +780,7 @@ inline constexpr const wchar_t kCommit[] = L"test";
 inline constexpr const wchar_t kRepository[] = L"test/test";
 inline constexpr const wchar_t kReleasePublicKeyXml[] = L"";
 inline constexpr unsigned kStoreVersion = @setup_store@;
+inline constexpr long long kRoomNeeded = @setup_room@;
 }
 ]=])
         foreach(setup_name IN LISTS setup_package_names)

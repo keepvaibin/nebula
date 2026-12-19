@@ -225,6 +225,12 @@ try {
     $publicKey = (Get-Content -LiteralPath (Join-Path $installer 'release-public-key.xml') -Raw).Trim()
     # The store version the importer writes and the game reads (one file for all of them).
     $storeVersion = [uint32](Get-Content -LiteralPath (Join-Path $repo 'runtime\include\galaxy\store_version.inc') -Raw).Trim()
+    # The free room an import needs: COOKED_GAME and its 256 MiB to spare (ROOM_NEEDED), as the importer asks it.
+    $importer = Get-Content -LiteralPath (Join-Path $repo 'crates\nebula-import\src\lib.rs') -Raw
+    if ($importer -notmatch 'pub const COOKED_GAME: u64 = ([0-9_]+);') { throw 'nebula-import names no COOKED_GAME' }
+    $roomNeeded = [long]$Matches[1].Replace('_', '')
+    if ($importer -notmatch 'pub const ROOM_NEEDED: u64 = COOKED_GAME \+ \(256 << 20\);') { throw 'ROOM_NEEDED is not COOKED_GAME and 256 MiB' }
+    $roomNeeded += 256MB
     [IO.File]::WriteAllText((Join-Path $gen 'build_info.h'), @"
 #pragma once
 namespace nebula::build {
@@ -234,6 +240,7 @@ inline constexpr const wchar_t kCommit[] = $(Wide $commit);
 inline constexpr const wchar_t kRepository[] = $(Wide $Repository);
 inline constexpr const wchar_t kReleasePublicKeyXml[] = $(Wide $publicKey);
 inline constexpr unsigned kStoreVersion = $storeVersion;
+inline constexpr long long kRoomNeeded = $roomNeeded;
 }
 "@, $utf8)
 

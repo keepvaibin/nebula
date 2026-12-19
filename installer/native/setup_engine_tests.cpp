@@ -37,7 +37,7 @@ public:
     std::string log;
 };
 
-// install ROOT [GAME], rollback ROOT, uninstall ROOT: 0 done, 1 refused (the reason is printed).
+// install ROOT [GAME], check ROOT [GAME], rollback ROOT, uninstall ROOT: 0 done, 1 refused (the reason is printed).
 int Act(const wstring& command, const wstring& root, const wstring& game) {
     const InstallLayout layout(root);
     Quiet progress;
@@ -51,6 +51,10 @@ int Act(const wstring& command, const wstring& root, const wstring& game) {
             if (!game.empty()) request.GameInput = game;
             InstallEngine engine(request, progress, cancel);
             engine.Run();
+        } else if (command == L"check") {
+            const bool packs = InstallEngine::PacksTheGame(layout, game.empty() ? std::nullopt : std::optional<wstring>(game));
+            const auto problems = InstallEngine::CheckRequirements(root, packs);
+            if (!problems.empty()) Fail(ErrorKind::InvalidOperation, problems.front());
         } else if (command == L"rollback") {
             integration::Rollback(layout);
         } else if (command == L"uninstall") {
@@ -298,6 +302,24 @@ void OldInstalls(const World& w) {
     expect(w.Run(w.other, L"uninstall", earlier) == 0 && Get(earlier / "mine.txt") == "mine" && !fs::exists(earlier / "versions"), "and uninstalled around the player's file");
 }
 
+// The room asked for: one more packed game only where one is packed, and the programs always.
+void Room(World& w) {
+    at = "the room an install asks for";
+    const long long programs = InstallEngine::RequiredFreeBytes(false) - (256LL << 20);
+    expect(programs > 0 && programs < (64LL << 20), "this package's programs and 256 MiB");
+    expect(InstallEngine::RequiredFreeBytes(true) == programs + build::kRoomNeeded, "and one packed game");
+    const fs::path root = w.Root("room");
+    const InstallLayout layout(root.wstring());
+    expect(InstallEngine::PacksTheGame(layout, w.game.wstring()), "a first install packs the game");
+    expect(w.Run(L"", L"install", root, true) == 0, "installed");
+    expect(!InstallEngine::PacksTheGame(layout, std::nullopt), "the same version again does not");
+    expect(InstallEngine::PacksTheGame(layout, w.game.wstring()), "another disc does");
+    expect(w.Run(w.other, L"check", root) == 1, "a version with another store packs it again: too little room");
+    expect(w.Run(w.other, L"install", root, true) == 0, "installed");
+    expect(w.Run(w.other, L"check", root) == 0, "its repair packs nothing: room enough");
+    expect(w.Run(w.other, L"check", root, true) == 1, "its repair from a disc does: too little room");
+}
+
 }  // namespace
 
 int wmain(int count, wchar_t** arguments) {
@@ -323,7 +345,7 @@ int wmain(int count, wchar_t** arguments) {
         std::puts("setup engine tests FAILED: %LOCALAPPDATA% is the player's own");
         return 1;
     }
-    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls}) {
+    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls, Room}) {
         try {
             test(w);
         } catch (const std::exception& thrown) {

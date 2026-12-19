@@ -60,8 +60,11 @@ public:
     // shapes of the store, which need the disc again.
     static constexpr long long kContentFormatVersion = 6;
     static constexpr long long kCookableContentFormatVersion = 1;
-    // The packed game (3.2 GB) and its staging copy for a first install.
-    static constexpr long long kRequiredFreeBytes = 8LL << 30;
+    // The free room an install needs on its drive, over what is there: this version's programs and, when the game is packed, one
+    // more game.pak (build::kRoomNeeded, measured: nothing else is written). The packed game it replaces stays until the switch.
+    static long long RequiredFreeBytes(bool packs);
+    // Whether an install asked for this way packs the game: one is chosen, or none that is there opens with this version.
+    static bool PacksTheGame(const InstallLayout& layout, const std::optional<wstring>& gameInput);
 
     InstallEngine(InstallRequest request, Progress& progress, CancelToken& cancel);
     ~InstallEngine();
@@ -70,7 +73,7 @@ public:
     wstring LogPath;
     std::optional<wstring> InstalledVersionDir;
 
-    static std::vector<wstring> CheckRequirements(const wstring& installRoot);
+    static std::vector<wstring> CheckRequirements(const wstring& installRoot, bool packs);
     // The packed game an install keeps is intact, kept aside, can be cooked from or packed again from where it came
     // from, so an update or repair needs no game.
     static bool RetainedGameValid(const InstallLayout& layout);
