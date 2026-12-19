@@ -162,7 +162,9 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
     float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
     for (int c = 0; c < 3; ++c) {
         if (cooked[c] >= kDark) {
-            const float times = std::clamp(live[c] / cooked[c], 0.0f, kMostTimes);
+            // The product is held to a record's range, not the share: a red Star Bit's blue, 11 of 255 as cooked, is 18
+            // times that on a blue one.
+            const float times = std::max(live[c] / cooked[c], 0.0f);
             *gain[c] = std::clamp(*gain[c] * times, -kMostTimes, kMostTimes);
             *base[c] = std::clamp(*base[c] * times, -kMostTimes, kMostTimes);
         } else if (!own_metal) {

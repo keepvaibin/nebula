@@ -317,7 +317,7 @@ signature	only	substance	set	state	reason	seen on
 16d939510c945fe7		sky		verified		cometnearorbitsky/CometHalo_v
 16dd06fcc44c7139		satin		verified		rosettamiddle/RosettaClotheMat_v
 17006b620ba73c72		cream		verified		choconveyorplanetclow/side00_v
-172254c1ad5c6bb6		gem		verified		kinopiogoodsstarpiece/StarPiece1_v +14
+172254c1ad5c6bb6		star	emission=90	verified		kinopiogoodsstarpiece/StarPiece1_v +14
 172254c1ad5c6bb6	bluestarcupsuleplanet/RingMat_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
 172254c1ad5c6bb6	capsulecage/MetalEnvMapMat_v	steel		verified	one plain colour on many models; on this one it is steel
 172254c1ad5c6bb6	lavastepalow/MeltMat	lava-crust	emission=75	verified	one plain colour on many models; on this one it is lava crust
@@ -2995,13 +2995,13 @@ d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	gem		verified	one pl
 d4b568f3ae87454b	bluechip/lambert60	lacquer	albedo=0.03,0.12,0.6	verified	a blue chip: its colour was in its painted reflection; one plain colour on many models; on this one it is lacquer
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
-d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	gem		verified	one plain colour on many models; on this one it is gem
+d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	star	emission=90	verified	a Star Bit: an opaque body shining in its own live colour; one plain colour on many models
 d4b568f3ae87454b	gcapturetarget/GCapture	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	gcapturetarget/GCapture(2)	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	heavenlybeachplanetwater/GxCupMat	water		verified	one plain colour on many models; on this one it is water
 d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem		verified	one plain colour on many models; on this one it is gem
 d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
-d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	gem		verified	one plain colour on many models; on this one it is gem
+d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	star	emission=90	verified	a Star Bit: an opaque body shining in its own live colour; one plain colour on many models
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	ufokinokolandingastro/lambert4_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
@@ -3334,7 +3334,7 @@ e9a8849d55e08911		energy	emission=390	verified		heavensdoorinsiderotatepartsa/Sp
 e9b378badb144bee		gold		verified		koopaball/GoldPowderMat +1
 e9b378badb144bee	koopaball/Eye	eye		verified	one plain colour on many models; on this one it is eye
 e9b378badb144bee	miniaturegalaxyunknown/RockMat_v	rock	albedo=0.1,0.08,0.09	verified	its only map was a painted reflection; one plain colour on many models; on this one it is rock
-e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	gem		verified	one plain colour on many models; on this one it is gem
+e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	star	emission=90	verified	a Star Bit cluster's body, as a Star Bit; one plain colour on many models
 e9c6da14e261eccc		lacquer		verified		ballopener/lambert8_v +1
 ea0b1a26268b5d16		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/wall05_v
 ea1811407240d9f1		gold		verified		rosetta/RosettaCrownMat_v +2

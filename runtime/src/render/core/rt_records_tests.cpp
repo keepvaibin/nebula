@@ -164,6 +164,15 @@ void the_live_colour() {
     const auto near = [](float a, float b) { return std::fabs(a - b) < 0.004f; };
     expect(near(n.gain.x, 0.25f) && near(n.gain.y, 0.5f) && near(n.gain.z, 1.0f), "a channel times what it became");
     expect(near(n.base.x, 0.125f) && near(n.base.y, 0.0f) && near(n.base.z, 0.5f), "a dark one by what was added");
+    // A Star Bit: one colour, its light its art's. The file's is red (190 51 11); the game sets each its own.
+    pbr::SurfaceNumbers bit;
+    bit.gain = {190.0f / 255.0f, 51.0f / 255.0f, 11.0f / 255.0f};
+    bit.emission = {90.0f, 90.0f, 90.0f};
+    const float red[3] = {bit.gain.x, bit.gain.y, bit.gain.z}, blue[3] = {20.0f / 255.0f, 90.0f / 255.0f, 230.0f / 255.0f};
+    const pbr::SurfaceNumbers turned_blue = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bit), red, blue));
+    expect(near(turned_blue.gain.x, blue[0]) && near(turned_blue.gain.y, blue[1]) && std::fabs(turned_blue.gain.z - blue[2]) < 0.02f,
+           "a red Star Bit turned blue is the blue the game gave it");
+    expect(std::fabs(turned_blue.emission.x - 90.0f) < 0.5f, "its light keeps its strength, its hue the live colour's");
     bool rest = turned.words[10] == cooked.words[10];
     for (int k = 2; k < 16; ++k) {
         rest = rest && (k == 11 || turned.words[k] == cooked.words[k]);

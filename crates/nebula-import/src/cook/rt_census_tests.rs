@@ -3,6 +3,7 @@
 //! from (ignored: they need a cooked pak).
 
 use super::super::hit_record::{self, Class, ReviewTable, WaterTable};
+use super::super::materials_table;
 use super::super::rt_data::{self, Table};
 use super::super::rt_measure;
 use super::*;
@@ -1106,6 +1107,42 @@ fn no_raster_crutch_and_no_clear_stone() {
             && review.merged(model, material).is_some_and(|r| matches!(r.class, Some(Class::Glass | Class::Translucent)) || r.ior.is_some())
         {
             faults.push(format!("{model} {material}: a stone as a clear thing"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// 13b. Every Star Bit is an opaque body that shines in its own live colour, to the tracer's record and the surface's (RC11 3.1).
+#[test]
+fn a_star_bit_shines_to_both_records() {
+    let (families, _) = census();
+    let review = ReviewTable::shipped();
+    let tables = super::super::census_invariants::shipped().unwrap();
+    let mut faults = Vec::new();
+    // Every Star Bit: an opaque body that shines, its light its own colour's; the clear shell round a cluster and the layer
+    // the game does not draw give none.
+    for (model, material) in families.keys().filter(|(model, material)| material.starts_with("StarPiece1_v") && model != "foo") {
+        let row = review.merged(model, material);
+        if row.and_then(|r| r.class) != Some(Class::Emissive) {
+            faults.push(format!("{model}/{material}: a Star Bit that does not shine"));
+        }
+    }
+    let bits: Vec<_> = tables.materials.iter().filter(|r| r.substance == "star" && r.set.emission == Some(STAR_BIT_LIGHT)).map(|r| (r.signature, r.only.as_str())).collect();
+    assert_eq!(
+        bits,
+        [
+            (0x1722_54c1_ad5c_6bb6, ""),
+            (0xd4b5_68f3_ae87_454b, "demopeachcastlegate/StarPiece1_v"),
+            (0xd4b5_68f3_ae87_454b, "ticofatgoodsstarpiece/StarPiece1_v"),
+            (0xe9b3_78ba_db14_4bee, "starpiececluster/StarPieceClusterMat_v"),
+        ]
+    );
+    for shell in [0xf759_bc6d_af7b_f19d_u64, 0x1654_494e_52a4_6ab9] {
+        for row in tables.materials.iter().filter(|r| r.signature == shell) {
+            let s = materials_table::surface(row, tables.substances.get(&row.substance).unwrap(), materials_table::ArtColour::MAP);
+            if s.emission != [0.0; 3] {
+                faults.push(format!("{shell:016x}: a Star Bit cluster's shell that gives light"));
+            }
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));

@@ -607,6 +607,11 @@ pub const HIDDEN_FILLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat"
 /// cage from within as a lamp); the shell's search light under water a headlight (600, a searchlight's, bleached Mario
 /// white-mint at L-MTL-shell, 2.11x RT off).
 pub const STAR_BITS_IN_CAGE: (f32, f32) = (25.0, 35.0);
+/// What a Star Bit's own surface gives, cd/m2 at the brightest of its colour (its rows of materials.tsv: an opaque body, a
+/// `star`): about white paper's in the game's light, so its live colour shows as the game sets it in shade and in a
+/// mirror, and its lit side stays a body. The lamp its glow row lists is what lights others; a ray that lights something
+/// takes the light there alone (rt_shade.hlsli rt_hit_emission).
+pub const STAR_BIT_LIGHT: f32 = 90.0;
 /// Each crystal cage's and box's body (CAGE_BODIES) an explicit 0 row of its own in rt_glow.tsv, by material:
 /// a model's row (any strength) makes the cook stop reading its emissive layers as sheens (hit_record.rs sheen_layer),
 /// so the coin cages keep no model row (their HiLightMat stays a drawn sheen over its body, the m9 bar lk-ice-cage).
