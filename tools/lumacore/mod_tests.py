@@ -940,6 +940,30 @@ def lumalink_state(cache, pin):
     return mod_prepare.digest_of(*parts) if time.time_ns() - newest > mod_prepare.RACY_NS else None
 
 
+def lumalink_timed_tests(checkout):
+    """The names of LumaLink's own tests that hold a wall-clock time to a limit (`took` from an `Instant`): beside ninety others on every
+    core one in ten runs failed with nothing wrong (8.5 times the time for four times the work; alone 3.8 to 4.3; 12-18)."""
+    names = set()
+    for source in sorted((checkout / "crates").glob("**/*.rs")):
+        if "target" in source.parts:
+            continue
+        for part in re.split(r"(?m)^\s*#\[test\]\s*$", source.read_text(encoding="utf-8"))[1:]:
+            name = re.match(r"(?:\s*#\[[^\n]*\n)*\s*(?:pub )?fn (\w+)", part)
+            if name and re.search(r"assert!\((?:took|t)(?:\[\d\])? < ", part):
+                names.add(name[1])
+    return sorted(names)
+
+
+def lumalink_test_commands(checkout, *cargo):
+    """LumaLink's whole test run as two commands: every test but the timed ones, side by side; then the timed ones, one at a time. libtest's
+    --skip and its filters match alike (a part of the name), so what the first leaves out is what the second runs."""
+    timed = lumalink_timed_tests(checkout)
+    if not timed:
+        raise SystemExit("mod_tests: no timed test found in %s: its tests are written another way now" % checkout)
+    base = ["cargo", "test", "--release", "--locked", "--no-fail-fast", *cargo, "--workspace", "--", "--include-ignored", "--skip", "vscode"]
+    return [base + [a for name in timed for a in ("--skip", name)], base + ["--test-threads=1", *timed]]
+
+
 def pinned_lumalink(cache, trust=False):
     """The lumalink program built from the pinned LumaLink commit in `cache` (fetched there when it is not), and the
     checkout: (program, checkout). The checkout is reset to the pin each time; its target/ stays for the next build. With `trust`, a

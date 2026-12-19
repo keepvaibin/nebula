@@ -1397,8 +1397,9 @@ def lumalink_tests(g):
         import mod_tests  # noqa: E402 - where pinned found it
         kept = mod_tests.cargo_environment()
         env.update({k: None for k in os.environ if k not in kept})
-        code = run(["cargo", "test", "--release", "--locked", "--no-fail-fast", "-j", g.args.jobs, "--workspace", "--",
-                    "--include-ignored", "--skip", "vscode"], log, env=env, cwd=checkout)
+        code = 0
+        for command in mod_tests.lumalink_test_commands(checkout, "-j", g.args.jobs):  # the timed ones by themselves, after the others
+            code = run(command, log, env=env, cwd=checkout) or code
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         passed = sum(int(l.split()[3]) for l in text.splitlines() if l.startswith("test result:"))
         failed = sum(int(l.split()[5]) for l in text.splitlines() if l.startswith("test result:"))
