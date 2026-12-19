@@ -29,7 +29,7 @@
 #define NEBULA_SANITIZER_OWNS_NEW 0
 #endif
 
-// Every allocation this program makes is counted (test_pull_in_pieces: the device's thread makes none).
+// Every allocation this program makes is counted (end_frame makes none after the first frame).
 std::atomic<std::uint64_t> g_allocations{0u};
 
 #if !NEBULA_SANITIZER_OWNS_NEW
@@ -1699,38 +1699,6 @@ void test_gain_ramp() {
            "ramp: falls to nothing in 240 frames and stays", ones[120u * 2u]);
 }
 
-// A device's request is made in pieces no larger than the buffer made before it, with no allocation, the same samples
-// as one render of the whole, and the queue read before each piece (P-037, P-071).
-void test_pull_in_pieces() {
-    std::vector<float> whole(10000u * 2u);
-    std::uint32_t made = 0u;
-    const auto render = [&made](float* out, std::uint32_t frames) {
-        for (std::uint32_t i = 0; i < frames; ++i, ++made) {
-            out[i * 2u] = static_cast<float>(made);
-            out[i * 2u + 1u] = -static_cast<float>(made);
-        }
-    };
-    render(whole.data(), 10000u);
-    std::vector<float> scratch(256u * 2u);
-    std::vector<float> got;
-    got.reserve(whole.size());
-    made = 0u;
-    std::uint32_t befores = 0u;
-    const std::uint64_t allocations = g_allocations.load(std::memory_order_relaxed);
-    galaxy::host::pull_in_pieces(
-        10000u, 2u, scratch.data(), 256u, [&befores] { ++befores; }, render,
-        [&got](const float* out, std::size_t samples) { got.insert(got.end(), out, out + samples); });
-#if NEBULA_SANITIZER_OWNS_NEW
-    (void)allocations;
-    std::printf("pieces: allocations not counted (a sanitizer owns operator new)\n");
-#else
-    const std::uint64_t during = g_allocations.load(std::memory_order_relaxed) - allocations;
-    expect(during == 0u, "pieces: nothing allocated", static_cast<double>(during));
-#endif
-    expect(got == whole, "pieces: the samples of one render", static_cast<double>(got.size()));
-    expect(befores == (10000u + 255u) / 256u, "pieces: the queue read before each", befores);
-}
-
 }  // namespace
 
 int main() {
@@ -1768,7 +1736,6 @@ int main() {
     test_fill_low_latency_buffer();
     test_fill_covers_slow_frames();
     test_gain_ramp();
-    test_pull_in_pieces();
     test_dsp_authored_null();
     test_dsp_native_reverb();
     test_dsp_native_forms();

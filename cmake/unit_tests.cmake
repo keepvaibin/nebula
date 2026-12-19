@@ -153,6 +153,8 @@ galaxy_test(galaxy_host_pointer_events_tests SOURCES ${rt}/host_pointer_events_t
 # Sound, movies and timing.
 galaxy_test(galaxy_audio_mixer_tests SOURCES ${rt}/audio_mixer_tests.cpp LIBS galaxy_audio_mixer)
 galaxy_test(galaxy_speaker_law_tests SOURCES ${rt}/speaker_law_tests.cpp LIBS galaxy_audio_mixer)
+# GH/84: the sound made ahead of a device that may ask for 64 frames at a time (ahead_output.h): stalls, bursts, drift.
+galaxy_test(galaxy_ahead_output_tests SOURCES ${rt}/ahead_output_tests.cpp)
 # AD2/AU7: the output's true-peak limiter (audio_limiter.h): under -1 dBTP, never clipped.
 galaxy_test(galaxy_audio_limiter_tests SOURCES ${rt}/audio_limiter_tests.cpp)
 if(WIN32)

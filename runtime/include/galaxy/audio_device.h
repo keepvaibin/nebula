@@ -22,6 +22,8 @@ struct OutputReport {
     std::uint32_t period_frames = 0u;
     std::uint32_t fill_frames = 0u;
     std::uint64_t underruns = 0u;  // wakes that found the device holding nothing
+    std::uint32_t low_frames = 0u;  // the fewest left made when the device took its own (SDL's output)
+    std::uint64_t refused = 0u;     // writes the system refused (SDL's output)
     std::uint64_t changes = 0u;
     std::uint64_t opens = 0u;      // endpoints opened: a change of the default output opens it again (0: no endpoint)
 };

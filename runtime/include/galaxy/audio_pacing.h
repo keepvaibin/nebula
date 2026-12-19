@@ -1,6 +1,6 @@
 // The sound output's pacing (audio_device.h), kept apart from the devices so its rules are tested on their own: the
-// clock that pulls the game's sound when no device does, the fill a Windows stream keeps ahead of its device, and the
-// pulling of a device's request in pieces no larger than a buffer made before it.
+// clock that pulls the game's sound when no device does, and the fill a Windows stream keeps ahead of its device. (SDL's
+// output has rules of its own: ahead_output.h.)
 #pragma once
 
 #include <algorithm>
@@ -251,20 +251,5 @@ private:
     float target_ = 1.0f;
     float step_ = 1.0f / 240.0f;
 };
-
-// A device's request for `frames` frames of `channels` channels, made by `render` in pieces of at most `room` frames
-// into `scratch` (made before, `room` x `channels` floats), each handed to `put` as it is made: the device's thread
-// allocates nothing however much it asks for. `before` runs ahead of each piece (the device's queue as of that piece).
-template <class Before, class Render, class Put>
-void pull_in_pieces(std::uint32_t frames, std::uint32_t channels, float* scratch, std::uint32_t room, Before&& before,
-                    Render&& render, Put&& put) {
-    while (frames != 0u && room != 0u) {
-        const std::uint32_t piece = std::min(frames, room);
-        before();
-        render(scratch, piece);
-        put(scratch, static_cast<std::size_t>(piece) * channels);
-        frames -= piece;
-    }
-}
 
 }  // namespace galaxy::host

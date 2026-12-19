@@ -371,7 +371,8 @@ std::string NativeGameAudio::stats_line() const {
          << " mix-ms=" << s.mix_ns / 1000000u << " mix-most-us=" << s.mix_most_ns / 1000u << " late-mixes=" << s.late_mixes;
     if (state_->device != nullptr) {
         const OutputReport output = state_->device->report();
-        line << " fill=" << output.fill_frames << " underruns=" << output.underruns;
+        line << " fill=" << output.fill_frames << " underruns=" << output.underruns << " low=" << output.low_frames
+             << " refused=" << output.refused;
     }
     return line.str();
 }
@@ -390,6 +391,9 @@ std::string NativeGameAudio::take_output_note() {
     line << "output " << output.rate << " Hz, " << output.channels << " channels, buffer " << output.buffer_frames
          << ", period " << output.period_frames << ", fill " << output.fill_frames << " frames, under-runs "
          << output.underruns;
+    if (output.refused != 0u) {
+        line << ", writes refused " << output.refused;
+    }
     return line.str();
 }
 
