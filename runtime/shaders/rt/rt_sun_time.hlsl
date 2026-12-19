@@ -5,11 +5,14 @@
 // frame's rays saw around the pixel (their mean, give or take 1.25 of their spread, over five by five pixels of the
 // same object), so a caster that moves leaves no trail. The occluder's distance is the nearest of the taps that have
 // one (each ray reports its nearest caster: rt_sun.hlsl), so a contact stays sharp where a far caster's penumbra
-// meets it, averaged over time: the blur after takes the penumbra's width from it. Outside the penumbra tiles
+// meets it, averaged over time: the blur after takes the penumbra's width from it. Between its pixels the history is read by
+// a cubic (rt_cubic) where all four about the place are the surface's own, inside those four's range, so a thin shadow keeps
+// its edges while the eye moves. Outside the penumbra tiles
 // (rt_sun_tiles) V is copied through.
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);             // rgb V, a the occluder's distance (kNoOccluder: none)
 Texture2D<float4> g_history : register(t10);        // the frame before's averages: rgb V, a frames / 16
@@ -116,6 +119,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float2 at = float2(id.xy) + motion.xy;
             const float2 corner = floor(at);
             const float2 part = at - corner;
+            const float4 across = rt_cubic(part.x), down = rt_cubic(part.y);
+            float3 cubic = float3(0.0f, 0.0f, 0.0f), least = float3(1.0e9f, 1.0e9f, 1.0e9f), most = -least;
+            uint same = 0u;
             for (int tap = 0; tap < 4; ++tap) {
                 const int2 offset = int2(tap & 1, tap >> 1);
                 const int2 from = int2(corner) + offset;
@@ -128,6 +134,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
                 const float4 history = g_history.Load(int3(from, 0));
                 sum += history.rgb * w;
+                cubic += history.rgb * (across[1 + offset.x] * down[1 + offset.y]);
+                least = min(least, history.rgb);
+                most = max(most, history.rgb);
+                ++same;
                 frames += history.a * w;
                 weight += w;
                 const float was = g_distance_before.Load(int3(from, 0));
@@ -135,6 +145,17 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                     distance_was += was * w;
                     distance_weight += w;
                 }
+            }
+            // The eight beside the four (the corners' shares are next to nothing). Whatever they show, the result stays in
+            // the four's own range.
+            if (same == 4u && any(least != most) && any(part > 0.01f)) {
+                for (int side = 0; side < 8; ++side) {
+                    const int along = 1 + (side & 1), end = (side & 2) != 0 ? 3 : 0;
+                    const int2 k = side < 4 ? int2(along, end) : int2(end, along);
+                    cubic += g_history.Load(int3(clamp(int2(corner) + k - 1, int2(0, 0), int2(width, height) - 1), 0)).rgb * (across[k.x] * down[k.y]);
+                }
+                const float ends_x = across[0] + across[3], ends_y = down[0] + down[3];
+                sum = clamp(cubic / (1.0f - ends_x * ends_y), least, most) * weight;
             }
         }
     }

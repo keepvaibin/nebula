@@ -343,6 +343,56 @@ static void over_time() {
                 static_cast<double>(frames(0.05f, 16.0f)), keeps ? "ok" : "FAIL");
 }
 
+// A thin shadow three pixels wide while the eye turns (rt_sun_time.hlsl): each frame the average is read between its pixels
+// and held inside this frame's five. By rt_cubic it keeps its depth; the straight mix of two pixels, the fault, loses a third.
+static void thin_shadow() {
+    for (const bool straight : {false, true}) {
+        double worst = 1.0;
+        for (const float step : {0.3f, 0.5f, 0.7f}) {
+            constexpr int kAcross = 96;
+            std::vector<float> was, now(kAcross), ray(kAcross);
+            for (int frame = 0; frame < 64; ++frame) {
+                const float left = 8.0f + step * static_cast<float>(frame);
+                for (int i = 0; i < kAcross; ++i) {
+                    const float at = static_cast<float>(i) + 0.5f;
+                    ray[static_cast<std::size_t>(i)] = at >= left && at < left + 3.0f ? 0.0f : 1.0f;
+                }
+                const auto of = [](const std::vector<float>& row, int i) { return row[static_cast<std::size_t>(std::clamp(i, 0, kAcross - 1))]; };
+                for (int i = 0; i < kAcross; ++i) {
+                    const float own = of(ray, i);
+                    float& out = now[static_cast<std::size_t>(i)];
+                    if (was.empty()) {
+                        out = own;
+                        continue;
+                    }
+                    const float place = static_cast<float>(i) - step, corner = std::floor(place), part = place - corner;
+                    const int c = static_cast<int>(corner);
+                    const float a = of(was, c), b = of(was, c + 1);
+                    const float4 share = rt_cubic(part);
+                    float held = a + (b - a) * part;
+                    if (!straight) {
+                        held = std::clamp(of(was, c - 1) * share.x + a * share.y + b * share.z + of(was, c + 2) * share.w, std::min(a, b), std::max(a, b));
+                    }
+                    float first = 0.0f, square = 0.0f;
+                    for (int k = -2; k <= 2; ++k) {
+                        first += of(ray, i + k) / 5.0f;
+                        square += of(ray, i + k) * of(ray, i + k) / 5.0f;
+                    }
+                    const float spread = std::sqrt(std::max(square - first * first, 0.0f));
+                    held = std::clamp(held, std::min(own, first - 1.25f * spread - 0.02f), std::max(own, first + 1.25f * spread + 0.02f));
+                    out = held + (own - held) / 16.0f;
+                }
+                was = now;
+            }
+            worst = std::min(worst, 1.0 - static_cast<double>(*std::min_element(was.begin(), was.end())));
+        }
+        const bool right = (worst >= 0.85) != straight;
+        g_ok = g_ok && right;
+        std::printf("a thin shadow in a turn of the eye, %s: %.0f %% of its depth: %s\n", straight ? "two pixels mixed (the fault)" : "the cubic", worst * 100.0,
+                    right ? "ok" : "FAIL");
+    }
+}
+
 // A metal tube a few pixels thick under a small lamp, sliding over the pixels: its highlight is steady, its light within a tenth of the
 // tube's own. `slant`: the tube's way on the screen. The fault: the lobe widened every way round, as the raster's is.
 static void rim() {
@@ -410,6 +460,7 @@ int main() {
             std::printf("planted: the neighbours see what the pixel sees\n");
         }
         over_time();
+        thin_shadow();
         rim();
         lamps(1, 20000);
         lamps(8, 20000);
