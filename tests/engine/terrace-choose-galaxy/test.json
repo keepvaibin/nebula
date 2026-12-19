@@ -1,0 +1,265 @@
+{
+  "harness": 1,
+  "name": "terrace-choose-galaxy",
+  "about": "The Terrace as a player uses it: the Luma's welcome, the blue star grabbed with the pointer, a new galaxy opened on the map, Good Egg chosen, Fly to This Galaxy, its second star picked on the mission screen, and Mario on his way down to it (GitHub 121 reported the game freezing on the choice).",
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2,
+        3
+      ],
+      "HeavensDoorGalaxy": [
+        1
+      ]
+    },
+    "flags": [
+      "PlayHeavensDoorGalaxy1",
+      "PlayEggStarGalaxy1",
+      "PlayEggStarGalaxy2"
+    ]
+  },
+  "stage": {
+    "name": "AstroDome",
+    "scenario": 1,
+    "ready": "loaded"
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 60,
+      "call": "MR::onGameEventFlagEndButlerDomeLecture",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 70,
+      "call": "MR::onGameEventFlagEndButlerGalaxyMoveLecture",
+      "signature": "void()",
+      "args": []
+    },
+    {
+      "at": 400,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 460,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 520,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 580,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 640,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 700,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 760,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 820,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 880,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 940,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1000,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1060,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1120,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1180,
+      "hold": [
+        "A"
+      ],
+      "frames": 4
+    },
+    {
+      "at": 1240,
+      "pointer": [
+        0.53,
+        0.17
+      ],
+      "frames": 200
+    },
+    {
+      "at": 1330,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 1700,
+      "pointer": [
+        0.577,
+        0.47
+      ],
+      "frames": 560
+    },
+    {
+      "at": 1800,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2100,
+      "call": "MR::getCurrentScenarioNo",
+      "signature": "s32()",
+      "args": [],
+      "fact": "terrace.scenario_map"
+    },
+    {
+      "at": 2180,
+      "picture": "map"
+    },
+    {
+      "at": 2200,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 2262,
+      "pointer": [
+        0.577,
+        0.47
+      ],
+      "frames": 60
+    },
+    {
+      "at": 2340,
+      "pointer": [
+        0.748,
+        0.886
+      ],
+      "frames": 160
+    },
+    {
+      "at": 2410,
+      "picture": "fly"
+    },
+    {
+      "at": 2420,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 3120,
+      "pointer": [
+        0.498,
+        0.52
+      ],
+      "frames": 160
+    },
+    {
+      "at": 3210,
+      "picture": "missions"
+    },
+    {
+      "at": 3220,
+      "hold": [
+        "A"
+      ],
+      "frames": 6
+    },
+    {
+      "at": 4200,
+      "call": "MR::getCurrentScenarioNo",
+      "signature": "s32()",
+      "args": [],
+      "fact": "terrace.scenario_after"
+    },
+    {
+      "at": 4260,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "terrace.scenario_map",
+      "is": 1
+    },
+    {
+      "fact": "terrace.scenario_after",
+      "is": 2
+    },
+    {
+      "no_log": "stopped responding"
+    },
+    {
+      "no_log": "made no frame for"
+    },
+    {
+      "no_log": "NEB-N0"
+    }
+  ]
+}
