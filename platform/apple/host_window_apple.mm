@@ -2377,8 +2377,9 @@ JoyConStatus joycon_status() noexcept {
 void set_joycon_pairing(bool) noexcept {}
 
 // The game's button icons (the Windows host's rules): the ButtonIcons setting; Auto's the keyboard's after a key or
-// mouse button (always in the keyboard and mouse input mode, never in the controller one), a controller's family
-// after its input while it stays attached, else the Wii's.
+// mouse button, and from the start while nothing has given input yet (a Mac has its keyboard at hand), always in the
+// keyboard and mouse input mode, never in the controller one; a controller's family after its input while it stays
+// attached.
 input::ButtonIconSpec button_icons(bool menu) noexcept {
     using input::ButtonIconStyle;
     using input::ControlScheme;
@@ -2388,7 +2389,8 @@ input::ButtonIconSpec button_icons(bool menu) noexcept {
                                       : std::nullopt;
     const RuntimeInputMode mode = get_runtime_settings().input_mode;
     const bool keyboard = mode == RuntimeInputMode::KeyboardMouse ||
-                          (mode != RuntimeInputMode::Controller && last == galaxy::sdl::kLastKeyboard);
+                          (mode != RuntimeInputMode::Controller &&
+                           (last == galaxy::sdl::kLastKeyboard || last == galaxy::sdl::kLastNone));
     ButtonIconStyle style = ButtonIconStyle::Game;
     if (keyboard) {
         style = ButtonIconStyle::Keyboard;
