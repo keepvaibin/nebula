@@ -1605,15 +1605,6 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             w.near_plane = projection.near_z > 0.0f ? projection.near_z : 10.0f;
             w.water_drawn = rt_->frame_water_drawn;
             w.focus = rt_->frame_cue_on ? water::Vec3{rt_->frame_cue[0][0], rt_->frame_cue[0][1], rt_->frame_cue[0][2]} : w.eye;
-            if (rt_->sun_traced) {
-                const water::Vec3 toward{
-                    world_from_eye[0] * in.sun[0] + world_from_eye[1] * in.sun[1] + world_from_eye[2] * in.sun[2],
-                    world_from_eye[4] * in.sun[0] + world_from_eye[5] * in.sun[1] + world_from_eye[6] * in.sun[2],
-                    world_from_eye[8] * in.sun[0] + world_from_eye[9] * in.sun[1] + world_from_eye[10] * in.sun[2]};
-                if (water::length(toward) > 1e-6f) {
-                    w.sun = water::normalize(toward);
-                }
-            }
             // A run of fixed steps: the game's own frames, standing while the world is held.
             const bool water_moved = core::rt_water_moves(fixed_steps, in.reference || in.paths, in.stage_seconds, rt_->water_stage_seconds);
             rt_->water_stage_seconds = in.stage_seconds;

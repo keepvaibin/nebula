@@ -103,8 +103,7 @@ struct PathDecision {
 [[nodiscard]] float fresnel_dielectric(float cos_i, float n1, float n2) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
-// The optics' twins (water_optics.hlsli, water_meniscus.hlsli): the tracer's and the raster's water take these from the
-// shader library; water_tests.cpp proves them here and holds the shader's numbers equal to these (its source guard).
+// The optics' twins (water_optics.hlsli, water_meniscus.hlsli): the tracer's water takes these from the shader library; water_tests.cpp proves them here and holds the shader's numbers equal to these (its source guard).
 
 inline constexpr std::uint32_t kPanesLow = 2;    // Low and Medium: the panes a walk crosses
 inline constexpr std::uint32_t kPanesHigh = 4;   // High and Ultra
@@ -173,7 +172,7 @@ inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
     }
     return false;
 }
-// The sea's, which the raster's water (water_enhanced.hlsl, water_froxels.hlsl) and a pak with no stage row take.
+// The sea's, which a pak with no stage row takes.
 inline constexpr Vec3 kClearAbsorbRatio = kWaterOptics[0].absorb;
 inline constexpr float kClearParticleWays = kWaterOptics[0].particle_ways;
 inline constexpr Vec3 kWaterDeepBody = kWaterOptics[0].deep;
@@ -225,8 +224,6 @@ struct WaterFrameInput {
     double frame_dt = 1.0 / 60.0;
     bool game_step = false;    // a game step reached the render thread since the last frame
     std::uint64_t game_step_index = 0;
-    bool bed_seen_last_frame = false;    // O5: last frame's clear tiles saw a bed under water
-    bool sun_lit = true;                 // O5: a celestial body lights the scene
     float player_distance_to_water = 0.0f;  // O4: the ripple simulation stops past 3000 units
     bool waves_wanted = false;           // water no body of the stage's takes is drawn: it needs the sea's waves too
     bool waves_held = true;              // the pass still holds the waves of the last plan that computed them

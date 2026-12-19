@@ -18,7 +18,6 @@
 // And the parts they rest on: the shader's Stockham transform against the DFT, the packed fields against direct sums,
 // the clipmap's crack-free ring joins and fixed ring-local topology (O8), the cube-sphere and the ribbon closed, the
 // fall's speed and thickness, the channel inside its width, O9's gate, O10's culling and the frame plan.
-#include "galaxy/render/pbr/celestial.h"
 #include "galaxy/render/water/water_compute.h"
 #include "galaxy/render/water/water_geometry.h"
 #include "galaxy/render/water/water_gpu_pass.h"
@@ -906,11 +905,10 @@ void test_o9_o10_plan() {
     check(eye_inside(bowl, {100.0f, -50.0f, 200.0f}) && !eye_inside(bowl, {100.0f, 50.0f, 200.0f}),
           "O10: in the bowl means within its radius and below its plane (OceanBowl::isInWater)");
 
-    // The plan over 10 s at 60: the waves at every frame's own time, the ripple once a step, both caustics.
+    // The plan over 10 s at 60: the waves at every frame's own time, the ripple once a step.
     WaterPlanner planner(cascades);
     std::vector<FluidBodyDesc> bodies{bowl, pool};
     std::uint32_t fft_frames = 0;
-    std::uint32_t coarse = 0;
     std::uint32_t wake = 0;
     for (std::uint32_t frame = 0; frame < 600; ++frame) {
         WaterFrameInput in;
@@ -918,16 +916,14 @@ void test_o9_o10_plan() {
         in.frame_dt = 1.0 / 60.0;
         in.game_step = true;
         in.game_step_index = frame;
-        in.bed_seen_last_frame = true;
         in.player_distance_to_water = 0.0f;
         const WaterFramePlan p = planner.plan(in, bodies, beach, {false, false});
         fft_frames += p.waves ? 1u : 0u;
-        coarse += p.caustics_coarse ? 1u : 0u;
         wake += p.wake_substep ? 1u : 0u;
         check(p.overlap == WaterFramePlan::Overlap::VisibilityAndShadows, "O1: beside Pass 2 and the shadow maps");
     }
     check(fft_frames == 600, "the waves are computed at every frame's time");
-    check(coarse == 600 && wake == 300, "O4/O5: both caustics every frame, the wake every 2nd step");
+    check(wake == 300, "O4: the wake every 2nd step");
     {
         WaterFrameInput held;
         held.time = 599.0 / 60.0;
@@ -1293,23 +1289,17 @@ ComputeScene compute_scene(std::uint64_t frame_number, bool async_compute = true
     fall.index = 2;
     fall.desc.kind = FluidBodyKind::Fall;
     fall.fall = true;
-    fall.fall_atlas_across = 64;
-    fall.fall_atlas_along = 256;
     fall.fall_plunge_samples = 128;
     s.bodies = {bowl, sphere, fall};
     s.frame.waves = true;
     s.frame.ripple_step = true;
     s.frame.wake_substep = frame_number % 2 == 0;
-    s.frame.caustics_fine = true;
-    s.frame.caustics_coarse = frame_number % 2 == 0;
     s.frame.bodies = {{0, true, true, true, 3.0f}, {1, true, true, true, 1.0f}, {2, true, false, false, 0.0f}};
     s.input.frame = frame_number;
     s.input.fence_value = 1000 + frame_number;
     s.input.async_compute = async_compute;
     s.input.separate_families = separate;
     s.input.body_eyes = {eye, {}, {}};
-    s.input.focus = {5000.0f, 0.0f, 0.0f};
-    s.input.sun = normalize(Vec3{0.3f, 0.8f, -0.2f});
     return s;
 }
 
@@ -1480,8 +1470,7 @@ void test_compute_plan() {
     the_plunge();
     check(count(WaterPass::DisplaceClipmap) == 6 && count(WaterPass::BlasGather) == 6 && count(WaterPass::BlasRefit) == 7,
           "compute: six rings displaced, gathered and refitted, and the sphere refitted");
-    check(count(WaterPass::CausticsSplat) == 2 && count(WaterPass::RibbonMaterial) == 1 && count(WaterPass::RibbonPlunge) == 1,
-          "compute: both caustics cascades on an even frame; the fall's material and plunge");
+    check(count(WaterPass::RibbonPlunge) == 1, "compute: the fall's plunge");
     check(plan.instances.size() == kClipmapRings, "compute: the bowl's six ring instances");
     check(std::all_of(plan.dispatches.begin(), plan.dispatches.end(),
                       [](const ComputeDispatch& d) {
@@ -1494,7 +1483,7 @@ void test_compute_plan() {
         std::find_if(plan.barriers.begin(), plan.barriers.end(), [](const WaterBarrier& b) { return b.kind == BarrierKind::GraphicsAcquire; });
     check(wait != plan.barriers.end() && wait->fence_value == s.input.fence_value && wait->before == GraphicsPhase::TlasBuild,
           "compute: the graphics queue waits on the frame's fence before the TLAS build");
-    check(acquire != plan.barriers.end() && acquire->resources.size() == 6, "compute: the six outputs the graphics queue reads are acquired");
+    check(acquire != plan.barriers.end() && acquire->resources.size() == 4, "compute: the four outputs the graphics queue reads are acquired");
     {
         ComputeScene one = compute_scene(2, true, false);
         const WaterComputePlan p = plan_water_compute(one.frame, one.bodies, one.input);
@@ -1507,8 +1496,7 @@ void test_compute_plan() {
     ComputeFaults f;
     f.beside_denoiser = true;
     const auto denoiser = faulted(f);
-    check(refused_for(denoiser, "fft_rows runs beside the denoiser") && refused_for(denoiser, "caustics_splat runs beside the denoiser"),
-          "planted: the FFT and the caustics beside the denoiser are refused");
+    check(refused_for(denoiser, "fft_rows runs beside the denoiser"), "planted: the FFT beside the denoiser is refused");
     f = {};
     f.rebuild_blas = true;
     check(refused_for(faulted(f), "a BLAS rebuild requested"), "planted: a BLAS rebuild is refused");
@@ -1527,84 +1515,19 @@ void test_compute_plan() {
         check(refused_for(validate_water_compute(p, s.bodies, s.input), "the topology is fixed"), "planted: a refit of changed topology is refused");
     }
     {
-        WaterComputePlan p = plan;   // the caustics on a light that is not the stage's sun
-        p.caustics->toward = normalize(Vec3{0.0f, 1.0f, 0.0f});
-        check(refused_for(validate_water_compute(p, s.bodies, s.input), "not the stage's sun"), "planted: the caustics on another light are refused");
-    }
-    {
-        // The tracer's frame reads no caustics (rt_water_scene.cpp: it lights them itself): none planned, the plan sound,
-        // nothing about them handed to the graphics queue; planned all the same, refused.
-        WaterComputeInput traced = s.input;
-        traced.caustics_read = false;
-        const WaterComputePlan p = plan_water_compute(s.frame, s.bodies, traced);
-        const bool none = std::none_of(p.dispatches.begin(), p.dispatches.end(), [](const ComputeDispatch& d) {
-            return d.pass == WaterPass::CausticsClear || d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve;
-        });
-        check(none && !p.caustics.has_value() && validate_water_compute(p, s.bodies, traced).empty() &&
-                  p.dispatches.size() + 6u == plan.dispatches.size(),
-              "compute: a frame that reads no caustics plans none (two cascades of clear, splat and resolve fewer)");
-        ComputeFaults unread;
-        unread.unread_caustics = true;
-        check(refused_for(validate_water_compute(plan_water_compute(s.frame, s.bodies, traced, unread), s.bodies, traced),
-                          "caustics_clear runs in a frame that reads no caustics"),
-              "planted: caustics planned for a frame that reads none are refused");
-    }
-    {
-        // RB-08: nor the falls' material atlas (224.5 MB at a stage's falls): the clear layer makes the falls from their
-        // table (rt_waves.hlsli), so the tracer's frame plans no ribbon material and ensure_atlas makes nothing; the
-        // raster path's frame still does. rt_water_scene.cpp says so for every traced frame.
-        WaterComputeInput traced = s.input;
-        traced.falls_read = false;
-        const auto ribbons = [](const WaterComputePlan& p) {
-            return std::count_if(p.dispatches.begin(), p.dispatches.end(), [](const ComputeDispatch& d) { return d.pass == WaterPass::RibbonMaterial; });
+        WaterComputePlan p = plan;   // a fall's splashes after the step that takes them
+        const auto at = [&](WaterPass pass) {
+            return std::find_if(p.dispatches.begin(), p.dispatches.end(), [&](const ComputeDispatch& d) { return d.pass == pass; });
         };
-        const WaterComputePlan p = plan_water_compute(s.frame, s.bodies, traced);
-        check(ribbons(plan) == 1 && ribbons(p) == 0 && validate_water_compute(p, s.bodies, traced).empty(),
-              "compute: a frame that reads no fall atlas plans no ribbon material (the raster frame's one)");
-        const std::string scene = squash(strip_comments(shader_source("../src/render/rt/rt_water_scene.cpp")));
-        check(scene.find("input.falls_read=false;") != std::string::npos && scene.find("input.caustics_read=false;") != std::string::npos,
-              "source guard: the tracer's water input reads neither the fall atlas nor the caustics");
+        std::iter_swap(at(WaterPass::RibbonPlunge), at(WaterPass::RippleFused));
+        check(refused_for(validate_water_compute(p, s.bodies, s.input), "the ripple step before a fall's plunge splashes"),
+              "planted: a fall's splashes written after the ripple step are refused");
     }
     {
         WaterComputePlan p = plan;   // the columns before the rows
         std::swap(p.dispatches[0], p.dispatches[1]);
         check(refused_for(validate_water_compute(p, s.bodies, s.input), "fft_columns before fft_rows"), "planted: the FFT out of order is refused");
     }
-}
-
-// The caustics' sun: the stage's brightest body, in stage space; none indoors. The light space and its snapped
-// cascades follow the focus by whole texels and never turn with it.
-void test_caustics_light() {
-    galaxy::pbr::Celestial stage{};
-    stage.body_count = 2;
-    stage.body[0].toward = {0.0f, 0.6f, 0.8f};
-    stage.body[0].illuminance = {2000.0f, 2000.0f, 2000.0f};   // a moon-like second body
-    stage.body[1].toward = {0.6f, 0.8f, 0.0f};
-    stage.body[1].illuminance = {100000.0f, 98000.0f, 95000.0f};
-    const auto sun = caustics_toward(stage);
-    check(sun.has_value() && sun->x == 0.6f && sun->y == 0.8f, "O5: the caustics take the stage's brightest body");
-    stage.flags = galaxy::pbr::kCelestialInterior;
-    check(!caustics_toward(stage).has_value(), "O5: no caustics sun indoors");
-    stage.flags = 0;
-    stage.body_count = 0;
-    check(!caustics_toward(stage).has_value(), "O5: no caustics sun without a body");
-
-    const Vec3 toward = normalize(Vec3{0.6f, 0.8f, 0.0f});
-    const CausticsLight a = caustics_light(toward, {100.3f, 0.0f, 50.2f});
-    const CausticsLight b = caustics_light(toward, {9100.7f, 40.0f, -7000.1f});
-    check(a.right.x == b.right.x && a.right.y == b.right.y && a.right.z == b.right.z && a.up.x == b.up.x && a.up.z == b.up.z,
-          "O5: the light space is fixed by the sun, not the focus");
-    check(std::fabs(dot(a.right, a.sun_dir)) < 1e-6f && std::fabs(dot(a.up, a.sun_dir)) < 1e-6f && std::fabs(dot(a.right, a.up)) < 1e-6f,
-          "O5: the light space is orthonormal");
-    bool snapped = true;
-    for (const CausticsLight& c : {a, b}) {
-        for (const CausticsCascade& k : c.cascades) {
-            snapped = snapped && std::fmod(k.origin.x, k.texel) == 0.0f && std::fmod(k.origin.y, k.texel) == 0.0f;
-        }
-    }
-    check(snapped, "O5: the cascades' origins are on their texel lattice");
-    const CausticsLight overhead = caustics_light({0.0f, 1.0f, 0.0f}, {});
-    check(length(overhead.right) > 0.99f && length(overhead.up) > 0.99f, "O5: an overhead sun has a light space too");
 }
 
 // O8: the TLAS snap. As the eye glides over the bowl (and far off the origin), every ring's instance translation is its
@@ -2010,8 +1933,7 @@ void test_shader_guard() {
                                    {"rt/rt_transmit_ref.hlsl", {}},    {"rt/rt_transmit_glass.hlsl", {}},
                                    {"rt/rt_clear.hlsl", {}},           {"rt/rt_clear_time.hlsl", {}},
                                    {"rt/rt_waves.hlsli", {}},          {"water/water_optics.hlsli", {}},
-                                   {"water/water_meniscus.hlsli", {}}, {"water/water_enhanced.hlsl", {}},
-                                   {"water/water_froxels.hlsl", {}},   {"rt/rt_surface.hlsl", {}},
+                                   {"water/water_meniscus.hlsli", {}}, {"rt/rt_surface.hlsl", {}},
                                    {"rt/rt_sea.hlsli", {}}};
     for (Source& s : sources) {
         s.code = strip_comments(shader_source(s.path));
@@ -2202,15 +2124,6 @@ void test_shader_guard() {
               place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;f.thick=kFallFreeThick;returnf;}") != std::string::npos &&
               place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos && place.find("f.thick=max(d.z,kFallFreeThick);") != std::string::npos,
           "shader guard: with no falls bound a fall takes a free speed, breakup, drop and sheet; bound, its own fourth texel");
-    const std::string e = squash(code("water/water_enhanced.hlsl"));
-    for (const char* need : {"clear_medium(", "water_light(", "meniscus_fresnel(", "decide_paths(", "bed_with_caustics(",
-                             "wet_bed_factor(", "shore_foam(", "g_fall_normal", "g_planar", "screen_march(",
-                             "refract_dielectric(look,n", "surface_normal(b,mesh_n", "fresnel_dielectric(c,b.ior,1.0f)"}) {
-        if (e.find(need) == std::string::npos) {
-            std::printf("FAIL: shader guard: water_enhanced.hlsl lacks %s\n", need);
-            ++failures;
-        }
-    }
 
     // The optics library's own invariants, in its code.
     const std::string& optics = code("water/water_optics.hlsli");
@@ -2253,7 +2166,7 @@ void test_shader_guard() {
     check(same3(shader_constant(optics, "kClearAbsorbRatio"), kClearAbsorbRatio) &&
               same1(shader_constant(optics, "kClearParticleWays"), kClearParticleWays) &&
               same3(shader_constant(optics, "kWaterDeepBody"), kWaterDeepBody),
-          "shader guard: the raster's water is the sea's (water_plan.h kWaterOptics)");
+          "shader guard: the calibrated water is the sea's (water_plan.h kWaterOptics)");
     // The tracer's water is its stage's kind's, from its frame; with none sent, the sea's own numbers.
     const std::string ratio = squash(function_body(common, "float3 rt_water_ratio("));
     const std::string body = squash(function_body(common, "float3 rt_water_body("));
@@ -2823,14 +2736,13 @@ HlslLayout hlsl_layouts(const std::string& code) {
 void test_constant_layouts() {
     std::string code;
     for (const char* f : {"water/water_common.hlsli", "water/water_fft_batched.hlsl", "water/water_ripple_fused.hlsl", "water/water_displace_clipmap.hlsl",
-                          "water/water_caustics_splat.hlsl", "water/waterfall_ribbon.hlsl", "water/water_froxels.hlsl", "water/water_enhanced.hlsl", "rt/rt_sea.hlsli"}) {
+                          "water/waterfall_ribbon.hlsl", "rt/rt_sea.hlsli"}) {
         code += strip_comments(shader_source(f)) + "\n";
     }
     const HlslLayout l = hlsl_layouts(code);
     std::size_t same = 0, named = 0;
     for (const char* s : {"DepthFieldView", "RippleView", "FftConstants", "RippleGridConstants", "RippleConstants", "DisplaceConstants",
-                          "GatherConstants", "CausticsConstants", "RibbonConstants", "FroxelConstants", "EnhancedConstants", "EnhancedBody",
-                          "SeaField", "SeaBody"}) {
+                          "GatherConstants", "RibbonConstants", "SeaField", "SeaBody"}) {
         ++named;
         const auto it = l.size.find(s);
         const bool ok = it != l.size.end() && it->second == water_constants_size(s);
@@ -2846,20 +2758,18 @@ void test_constant_layouts() {
     };
     check(at("DisplaceConstants", "depth") == offsetof(DisplaceConstantsC, depth) && at("DisplaceConstants", "ripple") == offsetof(DisplaceConstantsC, ripple) &&
               at("DisplaceConstants", "anchor") == offsetof(DisplaceConstantsC, anchor) &&
-              at("CausticsConstants", "tile") == offsetof(CausticsConstantsC, tile) && at("RippleConstants", "splashes") == offsetof(RippleConstantsC, splashes) &&
+              at("RippleConstants", "splashes") == offsetof(RippleConstantsC, splashes) &&
               at("RippleConstants", "time") == offsetof(RippleConstantsC, time) && at("RippleConstants", "contact") == offsetof(RippleConstantsC, contact) &&
               at("RippleConstants", "ice") == offsetof(RippleConstantsC, ice) && at("RibbonConstants", "plunge_to") == offsetof(RibbonConstantsC, plunge_to) &&
               at("RibbonConstants", "plunge_radius") == offsetof(RibbonConstantsC, plunge_radius) &&
-              at("FroxelConstants", "depth") == offsetof(FroxelConstantsC, depth) && at("FroxelConstants", "shadow_up") == offsetof(FroxelConstantsC, shadow_up) &&
-              at("EnhancedConstants", "ripple") == offsetof(EnhancedConstantsC, ripple) &&
-              at("EnhancedConstants", "clear_way") == offsetof(EnhancedConstantsC, clear_way) &&
+              at("RibbonConstants", "splash_first") == offsetof(RibbonConstantsC, splash_first) &&
               at("SeaField", "lost") == offsetof(SeaFieldC, lost) && at("SeaField", "ripple") == offsetof(SeaFieldC, ripple) &&
               at("SeaField", "anchor") == offsetof(SeaFieldC, anchor) && at("SeaField", "open_cap") == offsetof(SeaFieldC, open_cap) &&
               at("SeaBody", "waves") == offsetof(SeaBodyC, waves) && at("SeaBody", "rippled") == offsetof(SeaBodyC, rippled) &&
               at("SeaBody", "swell") == offsetof(SeaBodyC, swell) && at("SeaBody", "bed_size") == offsetof(SeaBodyC, bed_size) &&
               at("SeaBody", "bed_first") == offsetof(SeaBodyC, bed_first) &&
               at("SeaBody", "radius") == offsetof(SeaBodyC, radius) &&
-              at("EnhancedBody", "depth") == offsetof(EnhancedBodyC, depth) && at("GatherConstants", "front") == offsetof(GatherConstantsC, front),
+              at("GatherConstants", "front") == offsetof(GatherConstantsC, front),
           "constants: the members land where HLSL puts them");
 }
 
@@ -2892,8 +2802,6 @@ void gpu_scene(GpuScene& s, std::uint64_t frame, bool async, Vec2 eye_offset = {
         const bool fall = (d.bodies()[i].flags & kNfldBodyFall) != 0u;
         if (fall) {
             b.fall = true;
-            b.fall_atlas_across = 64;
-            b.fall_atlas_along = 256;
             b.fall_plunge_samples = 128;
             s.frame.bodies.push_back({i, true, false, false, 0.0f});
         } else if (b.desc.kind == FluidBodyKind::Bowl) {
@@ -2922,14 +2830,10 @@ void gpu_scene(GpuScene& s, std::uint64_t frame, bool async, Vec2 eye_offset = {
     s.frame.waves = true;
     s.frame.ripple_step = true;
     s.frame.wake_substep = frame % 2 == 0;
-    s.frame.caustics_fine = true;
-    s.frame.caustics_coarse = frame % 2 == 0;
     s.input.frame = frame;
     s.input.fence_value = 500 + frame;
     s.input.async_compute = async;
     s.input.separate_families = true;
-    s.input.focus = {100.0f, 0.0f, 50.0f};
-    s.input.sun = normalize(Vec3{0.3f, 0.8f, -0.2f});
     s.state.time = 1.5f + static_cast<float>(frame) / 60.0f;
     s.state.anchors = {{100.0f, 0.0f, 50.0f}};
     s.state.ripple_body = 0u;
@@ -3084,8 +2988,8 @@ void test_gpu_recording() {
     check(wait < dev.ops.size() && wait > signal && dev.ops[wait].value == s.input.fence_value && dev.ops[wait].before == GraphicsPhase::TlasBuild,
           "gpu pass: the graphics queue waits on that value before the TLAS build");
     check(acquire < dev.ops.size() &&
-              std::count(dev.ops[acquire].handles.begin(), dev.ops[acquire].handles.end(), pass.resource(WaterResource::Caustics, plan.buffer)) == 1,
-          "gpu pass: what the compute family wrote is acquired (the caustics of this frame's buffer among it)");
+              std::count(dev.ops[acquire].handles.begin(), dev.ops[acquire].handles.end(), pass.resource(WaterResource::RippleShade, plan.now.ripples)) == 1,
+          "gpu pass: what the compute family wrote is acquired (the ripples' picture just written among it)");
     check(pass.refits().size() == plan.blas.size() && pass.stats().refits > 0u, "gpu pass: the ring refits are handed to the tracer");
     // The constants a ripple step is given: the window snapped about Mario, two ripple substeps.
     const RecordedOp* ripple = first_dispatch(dev.ops, WaterProgram::RippleFused);
@@ -3232,48 +3136,6 @@ void test_gpu_recording() {
         p.end_stage(serial);
     }
 
-    // The raster path: the shafts injected, integrated, then the composite reading them, on the graphics queue.
-    {
-        dev.ops.clear();
-        WaterFrameState st = s.state;
-        st.width = 1920;
-        st.height = 1080;
-        st.froxel_width = 160;
-        st.froxel_height = 90;
-        st.froxel_slices = 64;
-        st.froxel_near = 10.0f;
-        st.froxel_far = 6000.0f;
-        static int marker[9];
-        WaterGpuPass::RasterViews v;
-        v.scene = WaterRef::view(&marker[0], 1);
-        v.scene_depth = WaterRef::view(&marker[1], 2);
-        v.water_depth = WaterRef::view(&marker[2], 2);
-        v.water_normal = WaterRef::view(&marker[3], 1);
-        v.water_id = WaterRef::view(&marker[4], 3);
-        v.sky = WaterRef::view(&marker[5], 1);
-        v.sun_depth = WaterRef::view(&marker[6], 2);
-        v.out = WaterRef::view(&marker[7], 1);
-        check(pass.record_rt_off(dev, v, st, 10), "gpu pass raster: recorded");
-        std::vector<WaterProgram> order;
-        std::size_t exact_raster = 0;
-        for (const RecordedOp& o : dev.ops) {
-            order.push_back(o.program);
-            exact_raster += o.queue == WaterQueue::Graphics && binds_exactly_uses(o) && binds_match_images(o, dev.images) ? 1u : 0u;
-        }
-        check(order == std::vector<WaterProgram>{WaterProgram::FroxelInject, WaterProgram::FroxelIntegrate, WaterProgram::Enhanced} && exact_raster == 3u,
-              "gpu pass raster: inject, integrate, composite on the graphics queue, each binding what it uses");
-        if (dev.ops.size() == 3u) {
-            const WaterHandle integrated = dev.ops[1].binds.refs[*water_binding(WaterProgram::FroxelIntegrate, "g_integrated")].handle;
-            const WaterHandle shafts = dev.ops[2].binds.refs[*water_binding(WaterProgram::Enhanced, "g_shafts")].handle;
-            const WaterHandle history = dev.ops[0].binds.refs[*water_binding(WaterProgram::FroxelInject, "g_last")].handle;
-            check(integrated == shafts && history != integrated && dev.images[integrated].dim == WaterDim::Tex3D && dev.images[integrated].depth == 64u,
-                  "gpu pass raster: the composite reads the volume just integrated; the injection reads last frame's");
-            check(dev.ops[2].groups == std::array<std::uint32_t, 3>{240u, 135u, 1u} && dev.ops[0].groups == std::array<std::uint32_t, 3>{20u, 12u, 64u},
-                  "gpu pass raster: the grids cover the screen and the volume");
-            check(dev.ops[2].binds.refs[*water_binding(WaterProgram::Enhanced, "g_out")].external == &marker[7],
-                  "gpu pass raster: the composite writes the renderer's target");
-        }
-    }
     pass.end_stage(dev);
     std::size_t live = 0;
     for (const auto& [h, d] : dev.images) {
@@ -3301,7 +3163,7 @@ void test_rt_device() {
     log.async_queue = true;  // after the start, which clears the log
     rt::RtWaterDevice dev(backend);
     check(dev.make_programs() && log.programs == kWaterPrograms && log.program_refusals == 0u,
-          "rt device: the fifteen programs are made over the pass's layouts");
+          "rt device: the eight programs are made over the pass's layouts");
     std::vector<std::uint8_t> arena(1u << 22);
     std::size_t used = 0;
     const auto allocate = [&](std::size_t bytes, std::size_t alignment) {
@@ -3446,63 +3308,24 @@ void test_rt_device() {
     begin(5);
     {
         WaterBinds bad;
-        bad.refs[*water_binding(WaterProgram::CausticsClear, "g_accumulate")] = WaterRef::buffer(pass.resource(WaterResource::Splashes, 0));
+        bad.refs[*water_binding(WaterProgram::FftRows, "g_h0")] = WaterRef::image(pass.resource(WaterResource::Cascades, 0));
+        bad.refs[*water_binding(WaterProgram::FftRows, "g_rows")] = WaterRef::buffer(pass.resource(WaterResource::Splashes, 0));
         const std::uint32_t refused = dev.stats().refused;
-        check(!dev.dispatch(WaterQueue::Graphics, WaterProgram::CausticsClear, bad, {1u, 1u, 1u}) && dev.stats().refused == refused + 1u,
+        check(!dev.dispatch(WaterQueue::Graphics, WaterProgram::FftRows, bad, {1u, 1u, 1u}) && dev.stats().refused == refused + 1u,
               "rt device planted: a buffer where the binding takes an image is refused");
         WaterBinds ok;
-        ok.refs[*water_binding(WaterProgram::CausticsClear, "g_accumulate")] =
-            WaterRef::image(pass.resource(WaterResource::CausticsAccum, 0));
+        ok.refs[*water_binding(WaterProgram::FftRows, "g_h0")] = WaterRef::image(pass.resource(WaterResource::Cascades, 0));
+        ok.refs[*water_binding(WaterProgram::FftRows, "g_rows")] = WaterRef::image(pass.resource(WaterResource::RippleState, 0));
         dev.begin_record(WaterQueue::AsyncCompute);
-        check(!dev.dispatch(WaterQueue::Graphics, WaterProgram::CausticsClear, ok, {1u, 1u, 1u}),
+        check(!dev.dispatch(WaterQueue::Graphics, WaterProgram::FftRows, ok, {1u, 1u, 1u}),
               "rt device planted: graphics work while the async commands are open is refused");
-        check(dev.dispatch(WaterQueue::AsyncCompute, WaterProgram::CausticsClear, ok, {1u, 1u, 1u}), "rt device: the same work on its queue is recorded");
+        check(dev.dispatch(WaterQueue::AsyncCompute, WaterProgram::FftRows, ok, {1u, 1u, 1u}), "rt device: the same work on its queue is recorded");
         const std::uint64_t waited = log.async_wait;
         dev.wait(9999u, GraphicsPhase::TlasBuild);
         check(log.async_wait == waited, "rt device planted: a wait for a value never signalled waits for nothing");
     }
     end();
     check(log.async_submits == 4u && log.faults == 0u, "rt device: an async recording left open is submitted at the frame's end");
-
-    // The raster path on the graphics commands: inject, integrate, composite.
-    begin(6);
-    {
-        WaterFrameState st = s.state;
-        st.width = 1920;
-        st.height = 1080;
-        st.froxel_width = 160;
-        st.froxel_height = 90;
-        st.froxel_slices = 64;
-        st.froxel_near = 10.0f;
-        st.froxel_far = 6000.0f;
-        static int marker[8];
-        WaterGpuPass::RasterViews v;
-        v.scene = WaterRef::view(&marker[0], 1);
-        v.scene_depth = WaterRef::view(&marker[1], 2);
-        v.water_depth = WaterRef::view(&marker[2], 2);
-        v.water_normal = WaterRef::view(&marker[3], 1);
-        v.water_id = WaterRef::view(&marker[4], 3);
-        v.sky = WaterRef::view(&marker[5], 1);
-        v.sun_depth = WaterRef::view(&marker[6], 2);
-        v.out = WaterRef::view(&marker[7], 1);
-        const std::size_t from = log.program_dispatches.size();
-        const bool raster = pass.record_rt_off(dev, v, st, 6);
-        if (!raster) {
-            std::printf("  (raster: %s; the back end: %s)\n", dev.stats().last_refusal != nullptr ? dev.stats().last_refusal : "-",
-                        log.last_dispatch_refusal.c_str());
-        }
-        check(raster, "rt device raster: recorded");
-        std::vector<std::string> names;
-        bool graphics = true;
-        for (std::size_t i = from; i < log.program_dispatches.size(); ++i) {
-            names.push_back(log.program_dispatches[i].name);
-            graphics = graphics && !log.program_dispatches[i].async;
-        }
-        check(names == std::vector<std::string>{"water_froxel_inject", "water_froxel_integrate", "water_enhanced"} && graphics &&
-                  log.dispatch_refusals == 1u && log.program_dispatches.back().groups == std::array<std::uint32_t, 3>{240u, 135u, 1u},
-              "rt device raster: inject, integrate, composite on the graphics commands, the composite over the screen in 8 x 8 groups");
-    }
-    end();
 
     // The stage ends: every handle freed, but only gone once no frame in flight can read it.
     std::uint64_t bytes = 0;
@@ -3621,7 +3444,6 @@ void test_rt_scene() {
         v.viewport_height = 1080.0f;
         v.fov_y = 1.0f;
         v.focus = {eye.x, 0.0f, eye.z - 300.0f};
-        v.sun = normalize(Vec3{0.3f, 0.8f, -0.2f});
         v.time = 2.0 + static_cast<double>(frame) / 60.0;
         v.game_step = true;
         v.game_step_index = frame;
@@ -3702,13 +3524,18 @@ void test_rt_scene() {
     }
     std::uint64_t bytes = 0;
     check(backend.program_images_live(bytes) == 0u, "rt scene: the stage's images go once no frame can read them");
-    // The atlas and the channel's widths.
+    // The points along a fall's foot and the channel's widths.
     WaterfallRibbonDesc fall;
     fall.lip = {{0.0f, 0.0f, 0.0f}, {300.0f, 0.0f, 0.0f}, {300.0f, 0.0f, 100.0f}};
     fall.drop = 20000.0f;
-    const rt::RtFallAtlas atlas = rt::rt_fall_atlas(fall);
-    check(atlas.across == 50u && atlas.along == rt::kRtFallAtlasMost && atlas.plunge == 50u,
-          "rt scene: a fall's atlas is a texel per 8 units across, held within 1024 down a tall drop");
+    check(rt::rt_fall_plunge(fall) == 50u, "rt scene: a fall stirs the water at a point per 8 units of its lip");
+    fall.lip = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+    const std::uint32_t least = rt::rt_fall_plunge(fall);
+    fall.lip = {{0.0f, 0.0f, 0.0f}, {1.0e6f, 0.0f, 0.0f}};
+    const std::uint32_t most = rt::rt_fall_plunge(fall);
+    fall.lip = {{0.0f, 0.0f, 0.0f}, {std::numeric_limits<float>::infinity(), 0.0f, 0.0f}};
+    check(least == rt::kRtFallPlungeLeast && most == rt::kRtFallPlungeMost && rt::rt_fall_plunge(fall) == rt::kRtFallPlungeMost,
+          "rt scene: and never fewer than 8 points nor more than 1024, whatever the lip");
     // A body's still surface for the tracer's hits on its rings (rt_water_rows).
     {
         FluidBodyDesc flat, round, ring;
@@ -4189,7 +4016,6 @@ int main() {
     test_o9_o10_plan();
     test_pak_golden();
     test_compute_plan();
-    test_caustics_light();
     test_tlas_snap();
     test_ring_blas_slots();
     test_shader_guard();

@@ -16,14 +16,6 @@ using namespace water;
 
 namespace {
 
-[[nodiscard]] std::uint32_t texels_over(float units) noexcept {
-    const float t = std::ceil(std::max(units, 0.0f) / kRtFallTexelUnits);
-    if (!std::isfinite(t)) {
-        return kRtFallAtlasMost;
-    }
-    return std::clamp(static_cast<std::uint32_t>(std::min(t, static_cast<float>(kRtFallAtlasMost))), kRtFallAtlasLeast, kRtFallAtlasMost);
-}
-
 [[nodiscard]] bool sphere_kind(FluidBodyKind k) noexcept {
     return k == FluidBodyKind::Sphere || k == FluidBodyKind::Globe || k == FluidBodyKind::AreaSphere;
 }
@@ -58,16 +50,16 @@ std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDe
     return rows;
 }
 
-RtFallAtlas rt_fall_atlas(const WaterfallRibbonDesc& fall) noexcept {
+std::uint32_t rt_fall_plunge(const WaterfallRibbonDesc& fall) noexcept {
     float width = 0.0f;
     for (std::size_t i = 1; i < fall.lip.size(); ++i) {
         width += length(fall.lip[i] - fall.lip[i - 1u]);
     }
-    RtFallAtlas a;
-    a.across = texels_over(width);
-    a.along = texels_over(fall.drop);
-    a.plunge = a.across;
-    return a;
+    const float points = std::ceil(width / kRtFallPlungeEvery);
+    if (!std::isfinite(points)) {
+        return kRtFallPlungeMost;
+    }
+    return std::clamp(static_cast<std::uint32_t>(std::min(points, static_cast<float>(kRtFallPlungeMost))), kRtFallPlungeLeast, kRtFallPlungeMost);
 }
 
 ChannelDesc rt_channel_of(const WaterStageData& stage, std::uint32_t body) {
@@ -178,10 +170,7 @@ void RtWaterScene::prepare_bodies() {
         descs_.push_back(b.compute.desc);
         if ((d.bodies()[i].flags & kNfldBodyFall) != 0u) {
             b.compute.fall = true;
-            const RtFallAtlas a = rt_fall_atlas(d.fall_desc(i));
-            b.compute.fall_atlas_across = a.across;
-            b.compute.fall_atlas_along = a.along;
-            b.compute.fall_plunge_samples = a.plunge;
+            b.compute.fall_plunge_samples = rt_fall_plunge(d.fall_desc(i));
         } else if (clipmap_kind(b.compute.desc.kind)) {
             b.clipmap = true;
             b.boundary = Boundary::of_body(b.compute.desc);
@@ -304,19 +293,13 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     input.async_compute = device.async_compute();
     input.separate_families = device.separate_families();
     input.body_eyes.assign(bodies_.size(), Vec2{});
-    input.focus = view.focus;
-    input.sun = view.sun;
     input.last = pass_.copies();
-    input.falls_read = false;     // nor the falls' material atlas: the clear layer makes its own from the falls' table
-    input.caustics_read = false;  // the tracer lights its water's caustics itself (rt_common.hlsli): none reads the image
 
     WaterFrameInput fi;
     fi.time = view.time;
     fi.frame_dt = view.frame_dt;
     fi.game_step = view.game_step;
     fi.game_step_index = view.game_step_index;
-    fi.bed_seen_last_frame = true;
-    fi.sun_lit = view.sun.has_value();
     fi.player_distance_to_water = std::numeric_limits<float>::max();
     fi.waves_held = pass_.copies().waves_made;
     fi.waves_wanted = view.water_drawn;
@@ -343,12 +326,9 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     const WaterFramePlan frame = planner_->plan(fi, descs_, wv, occluded_);
     plan_ = plan_water_compute(frame, compute_, input);
     if (!told_ && !plan_.dispatches.empty()) {
-        // Once a stage: what the traced frame's water runs, so a log shows it plans no caustics (no traced shader reads them).
+        // Once a stage: how much the traced frame's water runs.
         told_ = true;
-        const auto caustics = std::count_if(plan_.dispatches.begin(), plan_.dispatches.end(), [](const ComputeDispatch& d) {
-            return d.pass == WaterPass::CausticsClear || d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve;
-        });
-        std::cerr << "[water] traced plan: " << plan_.dispatches.size() << " dispatches, " << caustics << " caustics\n";
+        std::cerr << "[water] traced plan: " << plan_.dispatches.size() << " dispatches\n";
     }
 
     WaterFrameState state;

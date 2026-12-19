@@ -1223,7 +1223,6 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         v.eye = eye;
         v.focus = {eye.x, 0.0f, eye.z - 300.0f};
-        v.sun = water::normalize(water::Vec3{0.3f, 0.8f, -0.2f});
         v.time = 2.0 + static_cast<double>(world.frame_index) / 60.0;
         v.game_step = true;
         v.game_step_index = world.frame_index;

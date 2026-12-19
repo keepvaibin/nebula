@@ -3,7 +3,7 @@
 // the Metal renderer makes it (renderer_mtl_rt.mm rt_record_caps); start() makes nothing while the setting is off; with it
 // on, the build holds every shader of the table as MSL and the device makes every pass and every water program, none
 // refused (a refusal, or a build without the tracer's MSL, fails the test on a device that can trace); a water program
-// dispatched on the GPU does its work (caustics_clear zeroes what was filled with ones); the GPU's clock is sampled around
+// dispatched on the GPU does its work (fft_rows over a still sea writes zeros where ones were); the GPU's clock is sampled around
 // it (time_mark), so the stretch has a time and the queues' spans a graphics side. A machine without a Metal device that
 // can trace prints SKIPPED and exits 77, which ctest counts as skipped.
 #import <Metal/Metal.h>
@@ -263,19 +263,20 @@ void a_structure_is_placed_in_any_range_of_the_core(rt::Backend& backend, id<MTL
 }
 
 // A water program run on the GPU through the device the walk uses (rt_water_device.h), between two time marks: the
-// clear zeroes a cascade's three accumulator slices that were filled with ones.
+// waves' row transform of a sea with no waves writes zeros over two slices that were filled with ones.
 void a_water_program_runs_and_is_timed(rt::Backend& backend, id<MTLDevice> device) {
     id<MTLCommandQueue> queue = [device newCommandQueue];
     Uploads uploads;
-    uploads.buffer = mtl::Context::get().create_buffer(1u << 16, mtl::Storage::Shared, "rt test uploads");
+    uploads.buffer = mtl::Context::get().create_buffer(1u << 22, mtl::Storage::Shared, "rt test uploads");
     expect(queue != nil && uploads.buffer != nullptr, "a queue and upload memory for the test");
     if (queue == nil || uploads.buffer == nullptr) {
         return;
     }
-    constexpr std::uint32_t kSize = 64u, kSlices = 3u;
+    constexpr std::uint32_t kSize = 256u, kSlices = 2u;   // a row a group, two packed pairs of fields
+    constexpr std::size_t kTexel = 8u;                    // RGBA16F
     rt::RtWaterDevice water(backend);
     expect(water.make_programs(), "every water program's pipeline is made");
-    id<MTLBuffer> back = [device newBufferWithLength:std::size_t{kSize} * kSize * 4u * kSlices options:MTLResourceStorageModeShared];
+    id<MTLBuffer> back = [device newBufferWithLength:kTexel * kSize * kSize * kSlices options:MTLResourceStorageModeShared];
     std::memset(back.contents, 0xAB, back.length);
     for (unsigned frame = 0; frame < 2u; ++frame) {
         // Two frames on slot 0: the first's times are read when the slot comes round (frame()).
@@ -285,10 +286,10 @@ void a_water_program_runs_and_is_timed(rt::Backend& backend, id<MTLDevice> devic
             const std::uint64_t ticks = backend.timed_ticks(rt::kTimedTracer, 0u);
             rt::QueueTimes spans{};
             const bool spanned = backend.queue_times(0u, nullptr, spans);
-            std::printf("gpu times: %llu ticks, %.6f ms a tick, the clear's stretch %.4f ms\n", static_cast<unsigned long long>(ticks),
+            std::printf("gpu times: %llu ticks, %.6f ms a tick, the transform's stretch %.4f ms\n", static_cast<unsigned long long>(ticks),
                         backend.ms_per_tick(), static_cast<double>(ticks) * backend.ms_per_tick());
             expect(backend.ms_per_tick() > 0.0, "the GPU's ticks have a length in milliseconds");
-            expect(ticks > 0u, "the stretch around the clear has a time on the GPU's clock");
+            expect(ticks > 0u, "the stretch around the transform has a time on the GPU's clock");
             expect(spanned && spans.graphics_end_ms > spans.graphics_begin_ms && !spans.async,
                    "the queues' spans have the tracer's graphics side, and no async side on Metal");
             expect(backend.timed_ticks(rt::kTimedTracer, 0u) == 0u, "reading a stretch's time clears it");
@@ -299,44 +300,49 @@ void a_water_program_runs_and_is_timed(rt::Backend& backend, id<MTLDevice> devic
         water.begin_frame(rt::RtWaterFrame{(__bridge void*)commands, 0u, nullptr, nullptr, 1u,
                                            [&uploads](std::size_t bytes, std::size_t alignment) { return uploads.take(bytes, alignment); }, {}});
         water::WaterImageDesc desc;
-        desc.format = water::WaterFormat::R32ui;
+        desc.format = water::WaterFormat::Rgba16f;
         desc.dim = water::WaterDim::Tex2DArray;
         desc.width = desc.height = kSize;
         desc.layers = kSlices;
-        desc.name = "rt test accumulators";
-        const std::vector<std::uint8_t> ones(std::size_t{kSize} * kSize * 4u * kSlices, 0xFFu);
-        const water::WaterHandle accumulate = water.make_filled_image(desc, ones);
-        expect(accumulate != water::kNoWaterHandle, "a filled R32_UINT array image of the water's is made");
+        desc.name = "rt test rows";
+        const std::vector<std::uint8_t> ones(kTexel * kSize * kSize * kSlices, 0xFFu);
+        const water::WaterHandle rows = water.make_filled_image(desc, ones);
+        desc.format = water::WaterFormat::Rgba32f;
+        desc.layers = 1u;
+        desc.name = "rt test still spectrum";
+        const water::WaterHandle still = water.make_filled_image(desc, std::vector<std::uint8_t>(std::size_t{16} * kSize * kSize, 0u));
+        expect(rows != water::kNoWaterHandle && still != water::kNoWaterHandle, "a filled RGBA16F array image and a still sea's spectrum are made");
         backend.time_mark(rt::kTimedTracer, false);
         water::WaterBinds binds;
-        water::CausticsConstantsC constants{};
-        constants.size = kSize;
-        constants.cascade = 0u;
+        water::FftConstantsC constants{};
+        constants.tile[0] = 1931.0f;
+        constants.running = 1u;
         binds.constants[0].resize(sizeof(constants));
         std::memcpy(binds.constants[0].data(), &constants, sizeof(constants));
-        const auto at = water::water_binding(water::WaterProgram::CausticsClear, "g_accumulate");
-        expect(at.has_value(), "caustics_clear's layout names g_accumulate");
-        if (at.has_value()) {
-            binds.refs[*at] = water::WaterRef::image(accumulate);
+        const auto reads = water::water_binding(water::WaterProgram::FftRows, "g_h0");
+        const auto writes = water::water_binding(water::WaterProgram::FftRows, "g_rows");
+        expect(reads.has_value() && writes.has_value(), "fft_rows' layout names g_h0 and g_rows");
+        if (reads.has_value() && writes.has_value()) {
+            binds.refs[*reads] = water::WaterRef::image(still);
+            binds.refs[*writes] = water::WaterRef::image(rows);
         }
-        const bool ran = water.dispatch(water::WaterQueue::Graphics, water::WaterProgram::CausticsClear, binds,
-                                        {kSize / 16u, kSize / 16u, 1u});
-        expect(ran, "caustics_clear is recorded on the frame's commands");
+        const bool ran = water.dispatch(water::WaterQueue::Graphics, water::WaterProgram::FftRows, binds, {kSize, 1u, 1u});
+        expect(ran, "fft_rows is recorded on the frame's commands");
         backend.time_mark(rt::kTimedTracer, true);
         // What the program wrote, copied where the CPU reads it.
-        const rt::TextureView view = backend.program_image_to_read(accumulate);
+        const rt::TextureView view = backend.program_image_to_read(rows);
         backend.end();
         water.end_frame();
         if (view.texture != nullptr) {
             id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
             [blit copyFromTexture:(__bridge id<MTLTexture>)view.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
                        sourceSize:MTLSizeMake(kSize, kSize, 1) toBuffer:back destinationOffset:0
-                destinationBytesPerRow:kSize * 4u destinationBytesPerImage:std::size_t{kSize} * kSize * 4u];
+                destinationBytesPerRow:kTexel * kSize destinationBytesPerImage:kTexel * kSize * kSize];
             for (std::uint32_t slice = 1; slice < kSlices; ++slice) {
                 [blit copyFromTexture:(__bridge id<MTLTexture>)view.texture sourceSlice:slice sourceLevel:0
                          sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(kSize, kSize, 1) toBuffer:back
-                    destinationOffset:std::size_t{kSize} * kSize * 4u * slice destinationBytesPerRow:kSize * 4u
-                destinationBytesPerImage:std::size_t{kSize} * kSize * 4u];
+                    destinationOffset:kTexel * kSize * kSize * slice destinationBytesPerRow:kTexel * kSize
+                destinationBytesPerImage:kTexel * kSize * kSize];
             }
             [blit endEncoding];
         }
@@ -344,12 +350,13 @@ void a_water_program_runs_and_is_timed(rt::Backend& backend, id<MTLDevice> devic
         [commands waitUntilCompleted];
         expect(commands.status == MTLCommandBufferStatusCompleted && commands.error == nil, "the GPU ran the frame without an error");
         std::uint32_t nonzero = 0u;
-        const auto* words = static_cast<const std::uint32_t*>(back.contents);
-        for (std::size_t i = 0; i < std::size_t{kSize} * kSize * kSlices; ++i) {
-            nonzero += words[i] != 0u ? 1u : 0u;
+        const auto* halves = static_cast<const std::uint16_t*>(back.contents);
+        const std::uint32_t count = kSize * kSize * kSlices * 4u;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            nonzero += (halves[i] & 0x7FFFu) != 0u ? 1u : 0u;   // a zero of either sign
         }
-        std::printf("caustics_clear: %u of %u words left unzeroed\n", nonzero, kSize * kSize * kSlices);
-        expect(view.texture != nullptr && nonzero == 0u, "every word the clear covers is zero on the GPU");
+        std::printf("fft_rows: %u of %u values left that are not zero\n", nonzero, count);
+        expect(view.texture != nullptr && nonzero == 0u, "every value a still sea's transform writes is zero on the GPU");
         // The calibration needs its two clock samples a fifth of a second apart.
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }

@@ -195,8 +195,8 @@ struct PassBinds {
 };
 
 // ---- Programs of their own layout: shaders.tsv's `extra` rows (rt_shaders.h rt_extra_shader), each binding what its
-// HLSL declares rather than rt_bindings.hlsli's registers: the water's simulation, its caustics and the raster path's
-// shafts and composite (render/water/water_gpu_pass.h, through rt/rt_water_device.h).
+// HLSL declares rather than rt_bindings.hlsli's registers: the water's simulation (render/water/water_gpu_pass.h,
+// through rt/rt_water_device.h).
 //
 // A layout is its bindings in order: constants (b, a root CBV / uniform buffer), textures (t, read), buffers (t,
 // structured with `stride` bytes an element, raw with 0), read-write textures (u), read-write buffers (u), samplers (s,

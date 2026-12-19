@@ -46,9 +46,7 @@ MSL_VERSION = "30100"  # MSL 3.1, as make_pipeline compiles it (MTLLanguageVersi
 WATER_PREFIX = "water_"
 # The water's programs (water_gpu_pass.h WaterProgram's table names): every one must have its row and its MSL.
 WATER_PROGRAMS = ("water_fft_rows", "water_fft_columns", "water_fft_mips", "water_ripple_fused", "water_displace_clipmap",
-                  "water_displace_surface", "water_gather_blas", "water_caustics_clear", "water_caustics_splat",
-                  "water_caustics_resolve", "water_ribbon_material", "water_ribbon_plunge", "water_froxel_inject",
-                  "water_froxel_integrate", "water_enhanced")
+                  "water_displace_surface", "water_gather_blas", "water_ribbon_plunge")
 
 DECLARATION = re.compile(r"^\s*(?:\w+\([^)]*\)\s+|\[\[[^\]]*\]\]\s*|\[\[vk::[^\]]*\]\]\s*)*(?:globallycoherent\s+)?([A-Za-z_][\w<>, ]*?)\s+(\w+)\s*(\[\s*(\d*)\s*\])?\s*:\s*register\(\s*([tsub])(\d+)\s*(?:,\s*space(\d+)\s*)?\)",
                          re.M)
@@ -539,7 +537,7 @@ def selftest():
         check(code == 0 and header.count('{"water_') == len(WATER_PROGRAMS), "the short list translates whole (the plants' control)")
         less = os.path.join(tmp, "less.tsv")
         with open(less, "w", encoding="utf-8") as f:
-            f.write("\n".join(l for l in short if not l.startswith("water_froxel_inject\t")) + "\n")
+            f.write("\n".join(l for l in short if not l.startswith("water_gather_blas\t")) + "\n")
         code, header = run(less)
         check(code == 1 and not header, "planted: a water program with no row is refused, no header written")
         code, header = run(tsv, env={"FAKE_DXC_SAY": "warning: something"})
@@ -587,16 +585,16 @@ def selftest():
 
         code, header = run_cross(metal_cmd=[wrap[2]])
         check(code == 0 and header == whole, "cross over bound's work writes the header build writes, byte for byte")
-        code, header = run_cross(env={"FAKE_METAL_WARN": "water_caustics_clear"}, metal_cmd=[wrap[2]])
+        code, header = run_cross(env={"FAKE_METAL_WARN": "water_fft_rows"}, metal_cmd=[wrap[2]])
         check(code == 0 and header == whole, "a warning of Apple's compiler is counted, not refused")
-        code, header = run_cross(env={"FAKE_METAL_ERROR": "water_caustics_clear"}, metal_cmd=[wrap[2]])
+        code, header = run_cross(env={"FAKE_METAL_ERROR": "water_fft_rows"}, metal_cmd=[wrap[2]])
         check(code == 1 and not header, "planted: an error of Apple's compiler is refused, no header written")
         manifest_path = os.path.join(work, "bound.tsv")
         with open(manifest_path, encoding="utf-8") as f:
             manifest = f.read()
         try:
             with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
-                f.write("\n".join(l for l in manifest.splitlines() if not l.startswith("water_caustics_splat\t")) + "\n")
+                f.write("\n".join(l for l in manifest.splitlines() if not l.startswith("water_ripple_fused\t")) + "\n")
             code, header = run_cross()
             check(code == 1 and not header, "planted: a bound.tsv without a water program is refused")
             with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:

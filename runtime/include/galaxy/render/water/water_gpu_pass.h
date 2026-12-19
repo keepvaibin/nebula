@@ -22,8 +22,7 @@
 //   queue (or the graphics queue when the plan is serial), each with its program, its resources (double-buffered by
 //   frame parity) and its constants, then its barriers: the compute queue's signal after its last dispatch, the
 //   graphics queue's wait on that value before the TLAS build, the acquire of what the compute family wrote, or the
-//   serial plan's UAV-to-read barriers. record_rt_off records the raster path's water on the graphics queue: the light
-//   shafts' volume (froxel_inject, froxel_integrate) and the composite (water_enhanced) that reads it.
+//   serial plan's UAV-to-read barriers.
 //
 // The device is WaterGpuDevice; the tracer's back ends give one (render/rt/rt_water_device.h), the tests a recorder.
 
@@ -107,16 +106,9 @@ enum class WaterProgram : std::uint8_t {
     DisplaceClipmap,
     DisplaceSurface,
     GatherBlas,
-    CausticsClear,
-    CausticsSplat,
-    CausticsResolve,
-    RibbonMaterial,
     RibbonPlunge,
-    FroxelInject,
-    FroxelIntegrate,
-    Enhanced,
 };
-inline constexpr std::uint32_t kWaterPrograms = 15u;
+inline constexpr std::uint32_t kWaterPrograms = 8u;
 
 enum class WaterBind : std::uint8_t {
     Constants,   // ConstantBuffer<T> (b)
@@ -273,155 +265,24 @@ struct GatherConstantsC {
     float front[3]{};
     std::uint32_t pad0 = 0u;
 };
-struct CausticsConstantsC {
-    float light_origin[3]{};
-    float texel = 0.0f;
-    float light_right[3]{};
-    std::uint32_t cascade = 0u;
-    float light_up[3]{};
-    float waves = 0.0f;
-    float sun_dir[3]{};
-    float ior = 0.0f;
-    float sigma_t[3]{};
-    float focus_limit = 0.0f;
-    float plane_origin[3]{};
-    std::uint32_t size = 0u;
-    float plane_up[3]{};
-    std::uint32_t photons_per_texel = 0u;
-    float plane_side[3]{};
-    float pad0 = 0.0f;
-    float plane_front[3]{};
-    float pad1 = 0.0f;
-    float tile[4]{};
-    float k_mean[4]{};
-    DepthFieldViewC depth{};
-    RippleViewC ripple[2]{};
-};
 struct RibbonConstantsC {
-    float lip_start[3]{};
-    float drop = 0.0f;
-    float lip_end[3]{};
-    float v0 = 0.0f;
-    float down[3]{};
-    float aeration_length = 0.0f;
-    float scroll_dir[2]{};
-    float width = 0.0f;
-    float time = 0.0f;
-    std::uint32_t atlas_size[2]{};
-    float detail_tile = 0.0f;
-    float flow_period = 0.0f;
-    float water_albedo[3]{};
-    std::uint32_t plunge_samples = 0u;
-    float foam_albedo[3]{};
-    std::uint32_t splash_first = 0u;   // where its records start in g_splashes
+    float plunge_from[2]{};            // the line it falls to, on the ripple window's plane
+    float plunge_to[2]{};
     float plunge_radius = 0.0f;
     float plunge_frequency = 0.0f;
     float plunge_strength = 0.0f;
-    float pad = 0.0f;
-    float plunge_from[2]{};            // the line it falls to, on the ripple window's plane
-    float plunge_to[2]{};
-};
-struct FroxelConstantsC {
-    float clip_to_world[16]{};
-    float world_to_last_clip[16]{};
-    float eye[3]{};
-    float near_ = 0.0f;
-    float to_sun[3]{};
-    float far_ = 0.0f;
-    float sun_light[3]{};
-    std::uint32_t size = 0u;
-    float sky_light[3]{};
-    std::uint32_t slices = 0u;
-    float sigma_a[3]{};
-    float g = 0.0f;
-    float sigma_s[3]{};
-    float ior = 0.0f;
-    float plane_origin[3]{};
-    float jitter = 0.0f;
-    float plane_up[3]{};
-    float history = 0.0f;
-    float plane_side[3]{};
-    std::uint32_t caustics = 0u;
-    float plane_front[3]{};
-    float shadow_texel = 0.0f;
-    float light_origin[3]{};
-    float caustics_texel = 0.0f;
-    float light_right[3]{};
-    std::uint32_t caustics_size = 0u;
-    float light_up[3]{};
-    float coarse_texel = 0.0f;
-    float coarse_origin[3]{};
-    float shadow_bias = 0.0f;
-    float shadow_origin[3]{};
-    std::uint32_t shadow_size = 0u;
-    float shadow_right[3]{};
-    float surface_band = 0.0f;
-    float shadow_up[3]{};
-    float pad0 = 0.0f;
-    DepthFieldViewC depth{};
-};
-struct EnhancedConstantsC {
-    float clip_to_world[16]{};
-    float world_to_clip[16]{};
-    float eye[3]{};
-    std::uint32_t size = 0u;
-    float to_sun[3]{};
-    std::uint32_t bodies = 0u;
-    float sun_light[3]{};
-    float sky_mips = 0.0f;
-    float sky_light[3]{};
-    std::uint32_t planar_body = 0u;
-    float planar_origin[3]{};
-    std::uint32_t flags = 0u;
-    float planar_up[3]{};
-    std::uint32_t ssr_steps = 0u;
-    float tile[4]{};
-    float k_mean[4]{};
-    float light_origin[3]{};
-    float caustics_texel = 0.0f;
-    float light_right[3]{};
-    std::uint32_t caustics_size = 0u;
-    float light_up[3]{};
-    float froxel_near = 0.0f;
-    float froxel_far = 0.0f;
-    std::uint32_t froxel_slices = 0u;
-    float ssr_thickness = 0.0f;
-    float clear_way = 0.0f;
-    RippleViewC ripple[2]{};
-};
-// water_enhanced.hlsl's g_bodies element (a structured buffer: the same offsets under Direct3D 12 and DXC's Vulkan layout).
-struct EnhancedBodyC {
-    float sigma_a[3]{};
-    float g = 0.0f;
-    float sigma_s[3]{};
-    float ior = 0.0f;
-    float origin[3]{};
-    float waves = 0.0f;
-    float up[3]{};
-    float roughness = 0.0f;
-    float side[3]{};
-    std::uint32_t fall = 0u;
-    float front[3]{};
-    float aeration_length = 0.0f;
-    std::uint32_t fluid_class = 0u;
+    std::uint32_t plunge_samples = 0u;
+    std::uint32_t splash_first = 0u;   // where its records start in g_splashes
     std::uint32_t pad[3]{};
-    DepthFieldViewC depth{};
 };
 static_assert(sizeof(SeaFieldC) == 384 && sizeof(SeaBodyC) == 112, "the sea's words are rt_sea.hlsli's");
 static_assert(sizeof(DepthFieldViewC) == 16 && sizeof(RippleViewC) == 32 && sizeof(FftConstantsC) == 64 && sizeof(RippleConstantsC) == 928 &&
-                  sizeof(DisplaceConstantsC) == 368 && sizeof(GatherConstantsC) == 48 && sizeof(CausticsConstantsC) == 256 &&
-                  sizeof(RibbonConstantsC) == 144 && sizeof(FroxelConstantsC) == 416 && sizeof(EnhancedConstantsC) == 384 &&
-                  sizeof(EnhancedBodyC) == 128,
+                  sizeof(DisplaceConstantsC) == 368 && sizeof(GatherConstantsC) == 48 && sizeof(RibbonConstantsC) == 48,
               "the constant blocks are the shaders' (galaxy_water_tests computes each from the HLSL)");
 
 // A constant block's size, by the HLSL struct's name (the table galaxy_water_tests compares with its own layout of the
 // shader's text); 0 for a name it does not hold.
 [[nodiscard]] std::uint32_t water_constants_size(std::string_view hlsl_struct) noexcept;
-
-// Enhanced flags (water_enhanced.hlsl kEyeUnder, kShafts, kCaustics).
-inline constexpr std::uint32_t kEnhancedEyeUnder = 1u << 0;
-inline constexpr std::uint32_t kEnhancedShafts = 1u << 1;
-inline constexpr std::uint32_t kEnhancedCaustics = 1u << 2;
 
 // ---- What the game and the camera give each frame.
 
@@ -444,29 +305,6 @@ struct WaterFrameState {
     std::vector<Vec3> anchors;       // Mario and the floaters (the first eight)
     std::vector<WaterBodyState> bodies;   // by body index
     float open_cap = 0.0f;           // WaveSpectrum amplitude_cap_open (0: the full spectrum)
-    // The raster path's (record_rt_off).
-    std::array<float, 16> clip_to_world{};       // row-major, as the renderer holds it
-    std::array<float, 16> world_to_clip{};
-    std::array<float, 16> world_to_last_clip{};
-    std::uint32_t width = 0u, height = 0u;       // the composite's pixels
-    Vec3 to_sun{0.0f, 1.0f, 0.0f};
-    Vec3 sun_light{};
-    Vec3 sky_light{};
-    float sky_mips = 0.0f;
-    bool eye_under = false;
-    std::uint32_t planar_body = 0xFFFFFFFFu;
-    Vec3 planar_origin{};
-    Vec3 planar_up{0.0f, 1.0f, 0.0f};
-    std::uint32_t ssr_steps = 0u;
-    float ssr_thickness = 0.0f;
-    float clear_way = 0.0f;
-    float froxel_near = 0.0f, froxel_far = 0.0f;
-    std::uint32_t froxel_width = 0u, froxel_height = 0u, froxel_slices = 0u;
-    float froxel_jitter = 0.0f;
-    float froxel_history = 0.0f;
-    float shadow_texel = 0.0f, shadow_bias = 0.0f, surface_band = 0.0f;
-    std::uint32_t shadow_size = 0u;
-    Vec3 shadow_origin{}, shadow_right{1.0f, 0.0f, 0.0f}, shadow_up{0.0f, 0.0f, 1.0f};
 };
 
 // The water geometry the caller builds for its draws and the planner counted (WaterComputeBody's vertex counts): a
@@ -483,18 +321,10 @@ struct WaterBodyGeometry {
     std::uint64_t surface_revision = 0u;
 };
 
-// The pass's own tuning of the falls (waterfall_ribbon.hlsl): the detail normal map's repeat, the flow's phase, the
-// foam's albedo, the splash records a frame holds, and the plunge's ring wave.
-inline constexpr float kRibbonDetailTile = 200.0f;          // units
-inline constexpr float kRibbonFlowPeriod = 1.0f;            // seconds
-inline constexpr float kRibbonFoamAlbedo = 0.85f;
+// The pass's own tuning of the falls (waterfall_ribbon.hlsl): the splash records a frame holds, and the plunge's ring wave.
 inline constexpr std::uint32_t kSplashCapacity = 1024u;
 inline constexpr float kPlungeFrequency = 9.42477796f;      // radians/s (1.5 Hz)
 inline constexpr float kPlungeReach = 300.0f;               // units a fall's foot may stand off the water it falls to
-inline constexpr std::uint32_t kRibbonDetailSize = 128u;    // the detail normal map's texels across
-inline constexpr std::uint32_t kCausticsPhotonsPerTexel = 2u;
-inline constexpr float kCausticsFocusLimit = 64.0f;
-inline constexpr std::uint32_t kCausticsAccumulators = 3u;  // red, green, blue fixed point
 inline constexpr std::uint32_t kFftMips = 9u;               // 256 down to 1
 // A handle the pass replaced is freed this many frames later, when no frame in flight can read it.
 inline constexpr std::uint64_t kWaterHoldFrames = 3u;
@@ -610,13 +440,6 @@ public:
     [[nodiscard]] std::vector<std::string> record_async(WaterGpuDevice& device, const WaterComputePlan& plan,
                                                         const std::vector<WaterComputeBody>& bodies, const WaterComputeInput& input,
                                                         const std::vector<WaterBodyGeometry>& geometry, const WaterFrameState& frame);
-    // The raster path's water on the graphics queue: the shafts' volume, then the composite. `scene`, `scene_depth`,
-    // `water_depth`, `water_normal`, `water_id`, `planar`, `sky`, `sun_depth` and `out` are the renderer's views.
-    struct RasterViews {
-        WaterRef scene, scene_depth, water_depth, water_normal, water_id, planar, sky, sun_depth, out;
-    };
-    [[nodiscard]] bool record_rt_off(WaterGpuDevice& device, const RasterViews& views, const WaterFrameState& frame, std::uint64_t frame_index);
-
     // What the last record_async asked of the tracer: the ring BLAS refits, in order.
     [[nodiscard]] const std::vector<BlasUpdate>& refits() const noexcept { return refits_; }
     // Each refit as the tracer builds it (rt::Geometry::move_refitted): the stream its structure is refitted from in
@@ -667,29 +490,21 @@ private:
         std::uint32_t bed_first = 0u;                // its field's first texel in beds_
         std::array<Stream, kClipmapRings> rings{};   // a surface body's in rings[0]
         bool fall = false;
-        std::uint32_t fall_slot = 0u;                // its atlas layer
         WaterfallRibbonDesc ribbon{};
     };
     [[nodiscard]] bool bind_dispatch(const ComputeDispatch& d, const WaterComputePlan& plan, WaterBinds& binds) const;
     [[nodiscard]] RippleViewC ripple_view(std::uint32_t grid, std::uint32_t body) const noexcept;
-    bool ensure_caustics(WaterGpuDevice& device);
     bool upload_streams(WaterGpuDevice& device, const WaterComputePlan& plan, const std::vector<WaterBodyGeometry>& geometry);
-    bool ensure_atlas(WaterGpuDevice& device, const std::vector<WaterComputeBody>& bodies);
     void retire(WaterHandle handle);
     void free_retired(WaterGpuDevice& device, bool all);
-    [[nodiscard]] std::uint32_t caustics_body() const noexcept;
     std::vector<std::pair<std::uint64_t, WaterHandle>> retired_;
     std::uint64_t frame_ = 0u;
-    std::uint32_t atlas_across_ = 0u, atlas_along_ = 0u;
-    std::uint32_t falls_count_ = 0u;
 
     // A stage being begun (begin_stage_some): the next thing to make, and what the bodies before it gathered.
     struct Beginning {
         const WaterGpuStage* stage = nullptr;  // null: none
         std::uint32_t next = 0u;
-        std::uint32_t falls = 0u;
         std::vector<std::uint16_t> beds;
-        std::vector<EnhancedBodyC> enhanced;
     } beginning_;
     const WaterGpuStage* stage_ = nullptr;
     std::vector<Body> bodies_;
@@ -698,17 +513,10 @@ private:
     WaterHandle cascade_slopes_[2]{kNoWaterHandle, kNoWaterHandle};
     WaterHandle rows_ = kNoWaterHandle;
     WaterHandle spd_ = kNoWaterHandle;
-    WaterHandle detail_normals_ = kNoWaterHandle;
-    // What a program reads where the stage has none (its shaders never sample them: a field's size 0, no shadow map),
-    // each of its binding's own dimension and format class: a 1 x 1 R16ui field holding the cook's "no bed within
-    // reach", and a 1 x 1 float map.
+    // What a program reads for a body with no depth field (its shaders never sample it: the field's size is 0): a 1 x 1
+    // R16ui field holding the cook's "no bed within reach".
     WaterHandle no_depth_ = kNoWaterHandle;
-    WaterHandle no_sun_depth_ = kNoWaterHandle;
     WaterHandle beds_ = kNoWaterHandle;          // every field in one image, for the tracer
-    WaterHandle ribbon_albedo_[2]{kNoWaterHandle, kNoWaterHandle};
-    WaterHandle froxels_inject_ = kNoWaterHandle;
-    WaterHandle froxels_[2]{kNoWaterHandle, kNoWaterHandle};
-    WaterHandle enhanced_bodies_ = kNoWaterHandle;
     std::array<std::array<WaterHandle, 2>, kWaterResources> resources_ = [] {
         std::array<std::array<WaterHandle, 2>, kWaterResources> none{};
         none.fill({kNoWaterHandle, kNoWaterHandle});  // a zero is a handle: the first stage's begin freed another's
@@ -730,7 +538,6 @@ private:
     std::vector<BlasUpdate> refits_;
     std::vector<TracedRing> traced_;
     WaterGpuStats stats_{};
-    std::uint32_t froxel_w_ = 0u, froxel_h_ = 0u, froxel_d_ = 0u;
 };
 
 }  // namespace galaxy::render::water

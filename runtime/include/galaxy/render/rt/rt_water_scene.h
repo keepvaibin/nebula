@@ -3,7 +3,7 @@
 
 // A stage's water, frame by frame, for the tracer: its fluid pak (cook/fluid_embed.rs, NebulaData/Fluid/<stage>/Fluid.nfld)
 // loaded once, the pass's resources begun on the device, and each frame the planner's choices (water_plan.h
-// WaterPlanner: which cascades, the ripple step, the caustics, the bodies seen), the bodies' meshes about the eye (the
+// WaterPlanner: which cascades, the ripple step, the bodies seen), the bodies' meshes about the eye (the
 // clipmap's rings, a sphere's cube-sphere, a channel's sweep; each rebuilt only when what it depends on moved),
 // plan_water_compute's dispatches and their recording (water_gpu_pass.h record_async). What the tracer's walk takes
 // from it: the stage's medium (RtFrameInput::water_medium), the falls' table (RtFrameInput::falls at t8) and the ring
@@ -26,12 +26,10 @@
 
 namespace galaxy::render::rt {
 
-// A fall's ribbon atlas: a texel every kRtFallTexelUnits along the lip and down the sheet (the detail map's repeat is
-// water_gpu_pass.h kRibbonDetailTile, 200 units: 25 texels a repeat), within kRtFallAtlasMost each way; its plunge
-// line sampled once a texel across.
-inline constexpr float kRtFallTexelUnits = 8.0f;
-inline constexpr std::uint32_t kRtFallAtlasLeast = 8u;
-inline constexpr std::uint32_t kRtFallAtlasMost = 1024u;
+// The line a fall's foot strikes the water along: a point of it every kRtFallPlungeEvery units of its lip.
+inline constexpr float kRtFallPlungeEvery = 8.0f;
+inline constexpr std::uint32_t kRtFallPlungeLeast = 8u;
+inline constexpr std::uint32_t kRtFallPlungeMost = 1024u;
 
 // The game's own waves of the ring of water it moves and Mario's ray rides (OceanRing: the ride's height and normal are theirs):
 // its two phases and heights, as its draw lists them (row kRtRingWavesRow of ocean_ring.hlsl's constants). The phases run on
@@ -64,8 +62,7 @@ struct RtWaterView {
     float viewport_height = 1080.0f;        // pixels
     float fov_y = 1.0f;                     // radians
     float near_plane = 10.0f;
-    water::Vec3 focus{};                    // Mario: the ripple grids' centre and the caustics' focus
-    std::optional<water::Vec3> sun;         // toward the stage's sun (none: no caustics)
+    water::Vec3 focus{};                    // Mario: the ripple grids' centre
     double time = 0.0;                      // seconds of display time
     double frame_dt = 1.0 / 60.0;
     bool game_step = false;                 // a game step reached the render thread since the last frame
@@ -96,11 +93,8 @@ bool rt_take_sea_waves(water::FluidBodyKind kind, const float (*rows)[4], std::u
 // phases and heights at its whole rate where they are known; for every other kind, and for waves not known, the still state.
 [[nodiscard]] water::WaterBodyState rt_water_body_state(water::FluidBodyKind kind, const RtSeaWaves& waves, float clock) noexcept;
 
-// A fall's atlas and plunge sampling from its ribbon (kRtFallTexelUnits).
-struct RtFallAtlas {
-    std::uint32_t across = 0u, along = 0u, plunge = 0u;
-};
-[[nodiscard]] RtFallAtlas rt_fall_atlas(const water::WaterfallRibbonDesc& fall) noexcept;
+// The points along a fall's foot that stir the water under it.
+[[nodiscard]] std::uint32_t rt_fall_plunge(const water::WaterfallRibbonDesc& fall) noexcept;
 // A body's rail as the channel builder's (water_geometry.h ChannelDesc): each point's width its first argument where the
 // placement gave one (the game's OceanRing point width), else the body's default width (size.x), else 1200.
 [[nodiscard]] water::ChannelDesc rt_channel_of(const water::WaterStageData& stage, std::uint32_t body);
@@ -220,7 +214,7 @@ private:
     std::optional<std::uint32_t> zones_stamp_;   // the zones the falls' table was last made for (none: every fall's)
     std::uint32_t rebuilt_ = 0u;
     std::uint64_t revision_ = 0u;  // the last revision given a ring or a surface: never given twice
-    bool told_ = false;  // the stage's first plan logged (its dispatches, and that it has no caustics pass)
+    bool told_ = false;  // the stage's first plan logged (its dispatches)
 };
 
 }  // namespace galaxy::render::rt

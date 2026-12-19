@@ -178,8 +178,6 @@ struct WaterFramePlan {
     bool wake_substep = false;            // the wake grid's substep (every 2nd game step)
     bool ripple_decay = false;            // the player is past 3000 units from every body: the grids decay to rest
     bool ripple_reset = false;            // the 3 s of decay are over: the grids are zeroed and the simulation stops
-    bool caustics_fine = false;           // O5
-    bool caustics_coarse = false;
     std::vector<WaterBodyPlan> bodies;
     // The queue order (O1): the compute work is submitted as soon as the game step reaches the render thread, beside
     // Pass 2 (visibility) and the shadow maps; the graphics queue waits on one fence before frame N's TLAS build.

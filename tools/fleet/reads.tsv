@@ -142,12 +142,9 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/shade_dfg.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/shaders.tsv
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/vis_buffer.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/vis_resolve.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/water/water_caustics_splat.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/water/water_common.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/water/water_displace_clipmap.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/water/water_enhanced.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/water/water_fft_batched.hlsl
-galaxy_rt_shader_rules_tests	runtime/shaders/water/water_froxels.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/water/water_meniscus.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/water/water_optics.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/water/water_ripple_fused.hlsl
@@ -257,12 +254,9 @@ galaxy_water_tests	runtime/shaders/rt/rt_transmit_ref.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit_under.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_waves.hlsli
 galaxy_water_tests	runtime/shaders/rt/shaders.tsv
-galaxy_water_tests	runtime/shaders/water/water_caustics_splat.hlsl
 galaxy_water_tests	runtime/shaders/water/water_common.hlsli
 galaxy_water_tests	runtime/shaders/water/water_displace_clipmap.hlsl
-galaxy_water_tests	runtime/shaders/water/water_enhanced.hlsl
 galaxy_water_tests	runtime/shaders/water/water_fft_batched.hlsl
-galaxy_water_tests	runtime/shaders/water/water_froxels.hlsl
 galaxy_water_tests	runtime/shaders/water/water_meniscus.hlsli
 galaxy_water_tests	runtime/shaders/water/water_optics.hlsli
 galaxy_water_tests	runtime/shaders/water/water_ripple_fused.hlsl

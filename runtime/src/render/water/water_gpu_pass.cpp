@@ -140,65 +140,19 @@ constexpr WaterBinding kDisplaceBindings[] = {
     {K::Buffer, 6, 0, 1, "g_displaced", D::None, S::None, 32u},
     {K::RwBuffer, 1, 0, 1, "g_blas_vertices"},
 };
-constexpr WaterBinding kCausticsBindings[] = {
-    {K::Constants, 0, 0, 1, "g_caustics"},
-    {K::Texture, 0, 0, 1, "g_cascade_displacement", D::Tex2DArray},
-    {K::Texture, 1, 0, 1, "g_cascade_slopes", D::Tex2DArray},
-    {K::Texture, 2, 0, 1, "g_depth", D::Tex2D},
-    {K::Texture, 3, 0, 1, "g_ripple_shade", D::Tex2DArray},
-    {K::Sampler, 0, 0, 1, "g_wrap", D::None, S::Wrap},
-    {K::RwTexture, 0, 0, 1, "g_accumulate", D::Tex2DArray},
-    {K::RwTexture, 1, 0, 1, "g_caustics_out", D::Tex2DArray},
-};
 constexpr WaterBinding kRibbonBindings[] = {
     {K::Constants, 0, 0, 1, "g_ribbon"},
-    {K::Texture, 0, 0, 1, "g_detail_normals", D::Tex2D},
-    {K::Sampler, 0, 0, 1, "g_wrap", D::None, S::Wrap},
-    {K::RwTexture, 0, 0, 1, "g_normal_roughness", D::Tex2D},
-    {K::RwTexture, 1, 0, 1, "g_albedo_opacity", D::Tex2D},
-    {K::RwBuffer, 2, 0, 1, "g_splashes", D::None, S::None, 32u},
-};
-constexpr WaterBinding kFroxelBindings[] = {
-    {K::Constants, 0, 0, 1, "g_froxels"},
-    {K::Texture, 0, 0, 1, "g_last", D::Tex3D},
-    {K::Texture, 1, 0, 1, "g_caustics_in", D::Tex2DArray},
-    {K::Texture, 2, 0, 1, "g_depth", D::Tex2D},
-    {K::Texture, 3, 0, 1, "g_sun_depth", D::Tex2D},
-    {K::Sampler, 0, 0, 1, "g_clamp", D::None, S::Clamp},
-    {K::RwTexture, 0, 0, 1, "g_inject", D::Tex3D},
-    {K::RwTexture, 1, 0, 1, "g_integrated", D::Tex3D},
-};
-constexpr WaterBinding kEnhancedBindings[] = {
-    {K::Constants, 0, 0, 1, "g_enhanced"},
-    {K::Texture, 0, 0, 1, "g_scene", D::Tex2D},
-    {K::Texture, 1, 0, 1, "g_scene_depth", D::Tex2D},
-    {K::Texture, 2, 0, 1, "g_water_depth", D::Tex2D},
-    {K::Texture, 3, 0, 1, "g_water_normal", D::Tex2D},
-    {K::Texture, 4, 0, 1, "g_water_id", D::Tex2D},
-    {K::Texture, 5, 0, 1, "g_planar", D::Tex2D},
-    {K::Texture, 6, 0, 1, "g_sky", D::Cube},
-    {K::Texture, 7, 0, 1, "g_caustics", D::Tex2DArray},
-    {K::Texture, 8, 0, 1, "g_ripple_shade", D::Tex2DArray},
-    {K::Texture, 9, 0, 1, "g_cascade_slopes", D::Tex2DArray},
-    {K::Texture, 10, 0, 1, "g_fall_normal", D::Tex2DArray},
-    {K::Texture, 11, 0, 1, "g_fall_albedo", D::Tex2DArray},
-    {K::Buffer, 12, 0, 1, "g_bodies", D::None, S::None, 128u},
-    {K::Texture, 13, 0, 1, "g_depth_field", D::Tex2D},
-    {K::Texture, 14, 0, 1, "g_shafts", D::Tex3D},
-    {K::Sampler, 0, 0, 1, "g_clamp", D::None, S::Clamp},
-    {K::Sampler, 1, 0, 1, "g_wrap", D::None, S::Wrap},
-    {K::RwTexture, 0, 0, 1, "g_out", D::Tex2D},
+    {K::RwBuffer, 0, 0, 1, "g_splashes", D::None, S::None, 32u},
 };
 
-constexpr std::uint32_t kFftLayout = 0, kRippleLayout = 1, kDisplaceLayout = 2, kCausticsLayout = 3, kRibbonLayout = 4, kFroxelLayout = 5,
-                        kEnhancedLayout = 6;
+constexpr std::uint32_t kFftLayout = 0, kRippleLayout = 1, kDisplaceLayout = 2, kRibbonLayout = 3;
 const WaterLayout kLayouts[] = {
-    {"water_fft_batched.hlsl", kFftBindings},     {"water_ripple_fused.hlsl", kRippleBindings},
-    {"water_displace_clipmap.hlsl", kDisplaceBindings}, {"water_caustics_splat.hlsl", kCausticsBindings},
-    {"waterfall_ribbon.hlsl", kRibbonBindings},   {"water_froxels.hlsl", kFroxelBindings},
-    {"water_enhanced.hlsl", kEnhancedBindings},
+    {"water_fft_batched.hlsl", kFftBindings},
+    {"water_ripple_fused.hlsl", kRippleBindings},
+    {"water_displace_clipmap.hlsl", kDisplaceBindings},
+    {"waterfall_ribbon.hlsl", kRibbonBindings},
 };
-static_assert(std::size(kEnhancedBindings) <= kWaterBindingsMost && std::size(kDisplaceBindings) <= kWaterBindingsMost);
+static_assert(std::size(kDisplaceBindings) <= kWaterBindingsMost);
 
 constexpr const char* kUsesFftRows[] = {"g_fft", "g_h0", "g_rows"};
 constexpr const char* kUsesFftColumns[] = {"g_fft", "g_rows", "g_displacement", "g_slopes"};
@@ -209,19 +163,7 @@ constexpr const char* kUsesDisplaceClipmap[] = {"g_displace",     "g_clip",  "g_
 constexpr const char* kUsesDisplaceSurface[] = {"g_displace",       "g_surface", "g_cascade_displacement", "g_cascade_slopes",
                                                 "g_ripple_shade",   "g_wrap",    "g_out"};
 constexpr const char* kUsesGather[] = {"g_gather", "g_slot_corners", "g_displaced", "g_blas_vertices"};
-constexpr const char* kUsesCausticsClear[] = {"g_caustics", "g_accumulate"};
-constexpr const char* kUsesCausticsSplat[] = {"g_caustics", "g_cascade_displacement", "g_cascade_slopes", "g_depth",
-                                              "g_ripple_shade", "g_wrap", "g_accumulate"};
-constexpr const char* kUsesCausticsResolve[] = {"g_caustics", "g_accumulate", "g_caustics_out"};
-constexpr const char* kUsesRibbonMaterial[] = {"g_ribbon", "g_detail_normals", "g_wrap", "g_normal_roughness", "g_albedo_opacity"};
 constexpr const char* kUsesRibbonPlunge[] = {"g_ribbon", "g_splashes"};
-constexpr const char* kUsesFroxelInject[] = {"g_froxels", "g_last", "g_caustics_in", "g_depth", "g_sun_depth", "g_clamp", "g_inject"};
-constexpr const char* kUsesFroxelIntegrate[] = {"g_froxels", "g_inject", "g_integrated"};
-constexpr const char* kUsesEnhanced[] = {"g_enhanced",  "g_scene",       "g_scene_depth",  "g_water_depth", "g_water_normal",
-                                         "g_water_id",  "g_planar",      "g_sky",          "g_caustics",    "g_ripple_shade",
-                                         "g_cascade_slopes", "g_fall_normal", "g_fall_albedo", "g_bodies",      "g_depth_field",
-                                         "g_shafts",    "g_clamp",       "g_wrap",         "g_out"};
-
 const WaterProgramDesc kPrograms[kWaterPrograms] = {
     {WaterProgram::FftRows, kFftLayout, "fft_rows", "water_fft_rows", {64, 1, 1}, kUsesFftRows},
     {WaterProgram::FftColumns, kFftLayout, "fft_columns", "water_fft_columns", {64, 1, 1}, kUsesFftColumns},
@@ -230,28 +172,13 @@ const WaterProgramDesc kPrograms[kWaterPrograms] = {
     {WaterProgram::DisplaceClipmap, kDisplaceLayout, "displace_clipmap", "water_displace_clipmap", {64, 1, 1}, kUsesDisplaceClipmap},
     {WaterProgram::DisplaceSurface, kDisplaceLayout, "displace_surface", "water_displace_surface", {64, 1, 1}, kUsesDisplaceSurface},
     {WaterProgram::GatherBlas, kDisplaceLayout, "gather_blas", "water_gather_blas", {64, 1, 1}, kUsesGather},
-    {WaterProgram::CausticsClear, kCausticsLayout, "caustics_clear", "water_caustics_clear", {16, 16, 1}, kUsesCausticsClear},
-    {WaterProgram::CausticsSplat, kCausticsLayout, "caustics_splat", "water_caustics_splat", {16, 16, 1}, kUsesCausticsSplat},
-    {WaterProgram::CausticsResolve, kCausticsLayout, "caustics_resolve", "water_caustics_resolve", {16, 16, 1}, kUsesCausticsResolve},
-    {WaterProgram::RibbonMaterial, kRibbonLayout, "ribbon_material", "water_ribbon_material", {8, 8, 1}, kUsesRibbonMaterial},
     {WaterProgram::RibbonPlunge, kRibbonLayout, "ribbon_plunge", "water_ribbon_plunge", {64, 1, 1}, kUsesRibbonPlunge},
-    {WaterProgram::FroxelInject, kFroxelLayout, "froxel_inject", "water_froxel_inject", {8, 8, 1}, kUsesFroxelInject},
-    {WaterProgram::FroxelIntegrate, kFroxelLayout, "froxel_integrate", "water_froxel_integrate", {8, 8, 1}, kUsesFroxelIntegrate},
-    {WaterProgram::Enhanced, kEnhancedLayout, "water_enhanced", "water_enhanced", {8, 8, 1}, kUsesEnhanced},
 };
 
 void put3(float (&out)[3], Vec3 v) noexcept {
     out[0] = v.x;
     out[1] = v.y;
     out[2] = v.z;
-}
-// A row-major matrix as HLSL's default (column-major) constant layout holds it.
-void put_matrix(float (&out)[16], const std::array<float, 16>& row_major) noexcept {
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            out[c * 4 + r] = row_major[static_cast<std::size_t>(r * 4 + c)];
-        }
-    }
 }
 template <class T>
 std::vector<std::uint8_t> bytes_of(const T& value) {
@@ -271,10 +198,6 @@ std::int32_t snap_origin(float centre, float texel) noexcept {
     return static_cast<std::int32_t>(std::floor(centre / texel)) - static_cast<std::int32_t>(kRippleSize / 2u);
 }
 // The single-scattering albedo of a medium (near white for clear water).
-Vec3 albedo_of(const FluidMedium& m) noexcept {
-    const auto one = [](float s, float a) { return s + a > 0.0f ? s / (s + a) : 1.0f; };
-    return {one(m.sigma_s.x, m.sigma_a.x), one(m.sigma_s.y, m.sigma_a.y), one(m.sigma_s.z, m.sigma_a.z)};
-}
 
 }  // namespace
 
@@ -307,10 +230,6 @@ std::optional<WaterProgram> water_program_of(WaterPass pass) noexcept {
     case WaterPass::DisplaceSurface: return WaterProgram::DisplaceSurface;
     case WaterPass::BlasGather: return WaterProgram::GatherBlas;
     case WaterPass::BlasRefit: return std::nullopt;
-    case WaterPass::CausticsClear: return WaterProgram::CausticsClear;
-    case WaterPass::CausticsSplat: return WaterProgram::CausticsSplat;
-    case WaterPass::CausticsResolve: return WaterProgram::CausticsResolve;
-    case WaterPass::RibbonMaterial: return WaterProgram::RibbonMaterial;
     case WaterPass::RibbonPlunge: return WaterProgram::RibbonPlunge;
     }
     return std::nullopt;
@@ -325,9 +244,7 @@ std::uint32_t water_constants_size(std::string_view s) noexcept {
         {"DepthFieldView", sizeof(DepthFieldViewC)},   {"RippleView", sizeof(RippleViewC)},
         {"FftConstants", sizeof(FftConstantsC)},       {"RippleGridConstants", sizeof(RippleGridConstantsC)},
         {"RippleConstants", sizeof(RippleConstantsC)}, {"DisplaceConstants", sizeof(DisplaceConstantsC)},
-        {"GatherConstants", sizeof(GatherConstantsC)}, {"CausticsConstants", sizeof(CausticsConstantsC)},
-        {"RibbonConstants", sizeof(RibbonConstantsC)}, {"FroxelConstants", sizeof(FroxelConstantsC)},
-        {"EnhancedConstants", sizeof(EnhancedConstantsC)}, {"EnhancedBody", sizeof(EnhancedBodyC)},
+        {"GatherConstants", sizeof(GatherConstantsC)}, {"RibbonConstants", sizeof(RibbonConstantsC)},
         {"SeaField", sizeof(SeaFieldC)},               {"SeaBody", sizeof(SeaBodyC)},
     };
     for (const Row& r : kRows) {
@@ -374,7 +291,6 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
         }
         bodies_.assign(stage.data().bodies().size(), Body{});
         beginning_.stage = &stage;
-        beginning_.enhanced.assign(bodies_.size(), EnhancedBodyC{});
     }
     bool ok = true;
     const auto image = [&](WaterImageDesc desc) {
@@ -385,19 +301,18 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
     const WaterStageData& data = stage.data();
     const auto bodies = static_cast<std::uint32_t>(bodies_.size());
     auto& beds = beginning_.beds;
-    auto& enhanced = beginning_.enhanced;
 
-    // One thing a turn, in this order: the stand-ins, the falls' table, each body, what they gathered, the waves' spectrum, the
-    // images it turns into, the simulation's five pairs by halves, the falls' detail.
+    // One thing a turn, in this order: the stand-in, the falls' table, each body, the beds they gathered, the waves' spectrum, the
+    // images it turns into, the simulation's five pairs by halves.
     const std::uint32_t after_bodies = 2u + bodies;
-    const std::uint32_t pairs_from = after_bodies + 4u, detail_at = pairs_from + 10u;
-    for (bool any = false; beginning_.next <= detail_at && ok; ++beginning_.next, any = true) {
+    const std::uint32_t pairs_from = after_bodies + 3u, turns = pairs_from + 10u;
+    for (bool any = false; beginning_.next < turns && ok; ++beginning_.next, any = true) {
         if (any && until != nullptr && std::chrono::steady_clock::now() >= *until) {
             return Begun::More;
         }
         const std::uint32_t turn = beginning_.next;
         if (turn == 0u) {
-            // The stand-ins for a field and a shadow map the stage has none of.
+            // The stand-in for a field the stage has none of.
             {
                 const std::uint16_t deep = 0xFFFFu;  // water_common.hlsli kDepthDeep
                 WaterImageDesc d;
@@ -405,12 +320,7 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
                 d.width = d.height = 1u;
                 d.name = "Nebula Water No Field";
                 no_depth_ = device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(&deep), sizeof deep));
-                const float far_away[2]{0.0f, 0.0f};
-                d.format = WaterFormat::Rg32f;
-                d.name = "Nebula Water No Shadow Map";
-                no_sun_depth_ =
-                    device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(far_away), sizeof far_away));
-                ok = ok && no_depth_ != kNoWaterHandle && no_sun_depth_ != kNoWaterHandle;
+                ok = ok && no_depth_ != kNoWaterHandle;
             }
 
         } else if (turn == 1u) {
@@ -434,7 +344,6 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
             b.fall = (raw.flags & kNfldBodyFall) != 0u;
             if (b.fall) {
                 b.ribbon = data.fall_desc(i);
-                b.fall_slot = beginning_.falls++;
             }
             const DepthFieldView field = data.field_of(raw);
             if (field.header != nullptr && !field.fine.empty()) {
@@ -454,23 +363,7 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
                 b.bed_first = static_cast<std::uint32_t>(beginning_.beds.size());
                 beginning_.beds.insert(beginning_.beds.end(), field.fine.begin(), field.fine.end());
             }
-            EnhancedBodyC& e = beginning_.enhanced[i];
-            put3(e.sigma_a, b.desc.medium.sigma_a);
-            e.g = b.desc.medium.g;
-            put3(e.sigma_s, b.desc.medium.sigma_s);
-            e.ior = b.desc.medium.ior;
-            put3(e.origin, body_surface(b.desc));
-            e.waves = b.desc.waves;
-            put3(e.up, b.desc.up);
-            e.roughness = 0.0f;
-            put3(e.side, b.desc.side);
-            e.fall = b.fall ? 1u + b.fall_slot : 0u;
-            put3(e.front, b.desc.front);
-            e.aeration_length = b.fall ? b.ribbon.aeration_length : 0.0f;
-            e.fluid_class = static_cast<std::uint32_t>(b.desc.medium.fluid_class);
-            e.depth = b.depth;
         } else if (turn == after_bodies) {
-            falls_count_ = beginning_.falls;
             {
                 WaterImageDesc d;
                 d.format = WaterFormat::R16ui;
@@ -482,14 +375,6 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
                 ok = ok && beds_ != kNoWaterHandle;
             }
         } else if (turn == after_bodies + 1u) {
-            if (!enhanced.empty()) {
-                enhanced_bodies_ = device.make_filled_buffer(
-                    std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(enhanced.data()), enhanced.size() * sizeof(EnhancedBodyC)),
-                    "Nebula Water Bodies");
-                ok = ok && enhanced_bodies_ != kNoWaterHandle;
-            }
-
-        } else if (turn == after_bodies + 2u) {
             const WaterWaves& waves = stage.waves();
             choppiness_ = waves.choppiness;
             for (std::uint32_t c = 0; c < kCascades; ++c) {
@@ -508,11 +393,11 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
                                                                                  waves.texels.size() * sizeof(float)));
                 ok = ok && h0_ != kNoWaterHandle;
             }
-        } else if (turn == after_bodies + 3u) {
+        } else if (turn == after_bodies + 2u) {
             rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, 1u, "Nebula Water FFT Rows"});
             spd_ = device.make_buffer(16u * kCascades, "Nebula Water Mip Counters");
             ok = ok && spd_ != kNoWaterHandle;
-        } else if (turn < detail_at) {
+        } else {
             const std::uint32_t p = (turn - pairs_from) / 5u;
             auto& r = resources_;
             switch ((turn - pairs_from) % 5u) {
@@ -537,27 +422,6 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
                     ok = splashes != kNoWaterHandle;
                     r[static_cast<std::size_t>(WaterResource::Splashes)][p] = splashes;
                 }
-            }
-        } else {
-            // The falls' detail normals: a tiling field of crossing sine ridges (its slopes, RG32F), wrapped by the sampler.
-            if (beginning_.falls > 0u) {
-                std::vector<float> n(static_cast<std::size_t>(kRibbonDetailSize) * kRibbonDetailSize * 2u);
-                const float k = 2.0f * 3.14159265358979f / static_cast<float>(kRibbonDetailSize);
-                for (std::uint32_t y = 0; y < kRibbonDetailSize; ++y) {
-                    for (std::uint32_t x = 0; x < kRibbonDetailSize; ++x) {
-                        const float fx = static_cast<float>(x) * k, fy = static_cast<float>(y) * k;
-                        float* t = &n[(static_cast<std::size_t>(y) * kRibbonDetailSize + x) * 2u];
-                        t[0] = 0.35f * std::cos(3.0f * fx + 2.0f * fy) + 0.2f * std::cos(7.0f * fx - 5.0f * fy);
-                        t[1] = 0.25f * std::cos(3.0f * fx + 2.0f * fy) - 0.15f * std::cos(7.0f * fx - 5.0f * fy);
-                    }
-                }
-                WaterImageDesc d;
-                d.format = WaterFormat::Rg32f;
-                d.width = d.height = kRibbonDetailSize;
-                d.name = "Nebula Water Fall Detail";
-                detail_normals_ =
-                    device.make_filled_image(d, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(n.data()), n.size() * sizeof(float)));
-                ok = ok && detail_normals_ != kNoWaterHandle;
             }
         }
     }
@@ -615,9 +479,7 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
         drop(pair[0]);
         drop(pair[1]);
     }
-    for (WaterHandle* h : {&falls_, &h0_, &cascade_slopes_[0], &cascade_slopes_[1], &rows_, &spd_,
-                           &detail_normals_, &no_depth_, &no_sun_depth_, &beds_, &ribbon_albedo_[0], &ribbon_albedo_[1], &froxels_inject_, &froxels_[0], &froxels_[1],
-                           &enhanced_bodies_}) {
+    for (WaterHandle* h : {&falls_, &h0_, &cascade_slopes_[0], &cascade_slopes_[1], &rows_, &spd_, &no_depth_, &beds_}) {
         drop(*h);
     }
     free_retired(device, true);
@@ -625,8 +487,6 @@ void WaterGpuPass::end_stage(WaterGpuDevice& device) noexcept {
     traced_.clear();
     stage_ = nullptr;
     beginning_ = {};
-    atlas_across_ = atlas_along_ = 0u;
-    froxel_w_ = froxel_h_ = froxel_d_ = 0u;
 }
 
 bool WaterGpuPass::set_falls(WaterGpuDevice& device, std::span<const std::array<float, 4>> texels) {
@@ -707,25 +567,6 @@ SeaBodyC WaterGpuPass::sea_body(std::uint32_t body) const noexcept {
     return s;
 }
 
-// The caustics' sums and picture, made by the first plan that draws them (the raster path's: no traced shader reads them).
-bool WaterGpuPass::ensure_caustics(WaterGpuDevice& device) {
-    auto& sums = resources_[static_cast<std::size_t>(WaterResource::CausticsAccum)];
-    auto& picture = resources_[static_cast<std::size_t>(WaterResource::Caustics)];
-    bool ok = true;
-    for (std::uint32_t p = 0; p < 2u; ++p) {
-        if (sums[p] == kNoWaterHandle) {
-            sums[p] = device.make_image(
-                {WaterFormat::R32ui, WaterDim::Tex2DArray, kCausticsSize, kCausticsSize, kCausticsAccumulators, 1u, 1u, "Nebula Water Caustics Sums"});
-        }
-        if (picture[p] == kNoWaterHandle) {
-            picture[p] = device.make_image(
-                {WaterFormat::Rgba16f, WaterDim::Tex2DArray, kCausticsSize, kCausticsSize, 2u, 1u, 1u, "Nebula Water Caustics"});
-        }
-        ok = ok && sums[p] != kNoWaterHandle && picture[p] != kNoWaterHandle;
-    }
-    return ok;
-}
-
 // `body`: whose surface it is laid on; the grids lie on one body's plane.
 RippleViewC WaterGpuPass::ripple_view(std::uint32_t grid, std::uint32_t body) const noexcept {
     RippleViewC v;
@@ -735,24 +576,6 @@ RippleViewC WaterGpuPass::ripple_view(std::uint32_t grid, std::uint32_t body) co
     v.valid = ripple_valid_ && body == ripple_body_ ? 1.0f : 0.0f;
     v.slice = grid;
     return v;
-}
-
-std::uint32_t WaterGpuPass::caustics_body() const noexcept {
-    // The largest body of the water class by its surface's footprint (rt_water_medium's choice of the stage's water).
-    std::uint32_t best = 0u;
-    float area = -1.0f;
-    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        const FluidBodyDesc& d = bodies_[i].desc;
-        if (bodies_[i].fall || d.medium.fluid_class != FluidClass::Water) {
-            continue;
-        }
-        const float a = std::fabs(d.size.x) * std::max(std::fabs(d.size.z), std::fabs(d.size.x));
-        if (a > area) {
-            area = a;
-            best = i;
-        }
-    }
-    return best;
 }
 
 // The plunge records a plan's falls write, each fall's after the last's: how many come before `d`'s (null: all of them).
@@ -890,44 +713,6 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         out[1] = bytes_of(c);   // b1 (g_gather)
         break;
     }
-    case WaterPass::CausticsClear:
-    case WaterPass::CausticsSplat:
-    case WaterPass::CausticsResolve: {
-        if (!plan.caustics.has_value() || bodies_.empty()) {
-            break;
-        }
-        const CausticsLight& light = *plan.caustics;
-        const CausticsCascade& cascade = light.cascades[d.cascade & 1u];
-        const Body& b = bodies_[caustics_body()];
-        CausticsConstantsC c;
-        // The cascade's light-space origin carried along the light onto the body's mean surface.
-        const Vec3 q = light.right * cascade.origin.x + light.up * cascade.origin.y;
-        const float facing = dot(light.sun_dir, b.desc.up);
-        const float t = std::fabs(facing) > 1e-4f ? dot(body_surface(b.desc) - q, b.desc.up) / facing : 0.0f;
-        put3(c.light_origin, q + light.sun_dir * t);
-        c.texel = cascade.texel;
-        put3(c.light_right, light.right);
-        c.cascade = d.cascade;
-        put3(c.light_up, light.up);
-        c.waves = b.desc.waves;
-        put3(c.sun_dir, light.sun_dir);
-        c.ior = b.desc.medium.ior;
-        put3(c.sigma_t, b.desc.medium.sigma_a + b.desc.medium.sigma_s);
-        c.focus_limit = kCausticsFocusLimit;
-        put3(c.plane_origin, body_surface(b.desc));
-        c.size = cascade.size;
-        put3(c.plane_up, b.desc.up);
-        c.photons_per_texel = kCausticsPhotonsPerTexel;
-        put3(c.plane_side, b.desc.side);
-        put3(c.plane_front, b.desc.front);
-        tile4(c.tile, c.k_mean);
-        c.depth = b.depth;
-        c.ripple[0] = ripple_view(0u, ComputeDispatch::kNoBody);
-        c.ripple[1] = ripple_view(1u, ComputeDispatch::kNoBody);
-        out[0] = bytes_of(c);
-        break;
-    }
-    case WaterPass::RibbonMaterial:
     case WaterPass::RibbonPlunge: {
         if (body == nullptr || !body->fall || body->ribbon.lip.empty()) {
             break;
@@ -935,41 +720,23 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
         const WaterfallRibbonDesc& r = body->ribbon;
         RibbonConstantsC c;
         bool meets = false;
-        put3(c.lip_start, r.lip.front());
-        c.drop = r.drop;
-        put3(c.lip_end, r.lip.back());
-        c.v0 = r.v0;
-        put3(c.down, r.down);
-        c.aeration_length = r.aeration_length;
-        c.scroll_dir[0] = r.scroll_dir.x;
-        c.scroll_dir[1] = r.scroll_dir.y;
-        c.width = length(r.lip.back() - r.lip.front());
-        c.time = frame.time;
-        c.atlas_size[0] = atlas_across_;
-        c.atlas_size[1] = atlas_along_;
-        c.detail_tile = kRibbonDetailTile;
-        c.flow_period = kRibbonFlowPeriod;
-        put3(c.water_albedo, albedo_of(body->desc.medium));
-        c.plunge_samples = d.pass == WaterPass::RibbonPlunge ? d.groups[0] * 64u : 0u;
-        put3(c.foam_albedo, {kRibbonFoamAlbedo, kRibbonFoamAlbedo, kRibbonFoamAlbedo});
-        if (d.pass == WaterPass::RibbonPlunge) {
-            c.splash_first = plunge_records(plan, &d);
-            c.plunge_samples = std::min(c.plunge_samples, kSplashCapacity - c.splash_first);
-            // Where its foot meets the ripple window's plane; a fall that ends well off that plane falls into another water.
-            if (ripple_body_ < bodies_.size()) {
-                const FluidBodyDesc& on = bodies_[ripple_body_].desc;
-                const Vec3 from = r.lip.front() + r.down * r.drop - on.origin, to = r.lip.back() + r.down * r.drop - on.origin;
-                const Vec2 a{dot(from, on.side), dot(from, on.front)}, b{dot(to, on.side), dot(to, on.front)};
-                c.plunge_from[0] = a.x;
-                c.plunge_from[1] = a.y;
-                c.plunge_to[0] = b.x;
-                c.plunge_to[1] = b.y;
-                meets = std::fabs(dot((from + to) * 0.5f, on.up)) < kPlungeReach;
-            }
+        const float width = length(r.lip.back() - r.lip.front());
+        c.splash_first = plunge_records(plan, &d);
+        c.plunge_samples = std::min(d.groups[0] * 64u, kSplashCapacity - c.splash_first);
+        // Where its foot meets the ripple window's plane; a fall that ends well off that plane falls into another water.
+        if (ripple_body_ < bodies_.size()) {
+            const FluidBodyDesc& on = bodies_[ripple_body_].desc;
+            const Vec3 from = r.lip.front() + r.down * r.drop - on.origin, to = r.lip.back() + r.down * r.drop - on.origin;
+            const Vec2 a{dot(from, on.side), dot(from, on.front)}, b{dot(to, on.side), dot(to, on.front)};
+            c.plunge_from[0] = a.x;
+            c.plunge_from[1] = a.y;
+            c.plunge_to[0] = b.x;
+            c.plunge_to[1] = b.y;
+            meets = std::fabs(dot((from + to) * 0.5f, on.up)) < kPlungeReach;
         }
         c.plunge_radius = 0.5f * WaterfallRibbonDesc::kThicknessBase;
         c.plunge_frequency = kPlungeFrequency;
-        c.plunge_strength = meets ? plunge_strength(r.v0, r.drop, c.width, c.plunge_samples, c.plunge_radius, kPlungeFrequency, frame.step_seconds) : 0.0f;
+        c.plunge_strength = meets ? plunge_strength(r.v0, r.drop, width, c.plunge_samples, c.plunge_radius, kPlungeFrequency, frame.step_seconds) : 0.0f;
         out[0] = bytes_of(c);
         break;
     }
@@ -1049,36 +816,9 @@ bool WaterGpuPass::bind_dispatch(const ComputeDispatch& d, const WaterComputePla
         set("g_blas_vertices", WaterRef::buffer(s.blas[buffer]));
         break;
     }
-    case WaterProgram::CausticsClear:
-        set("g_accumulate", WaterRef::image(res(WaterResource::CausticsAccum, buffer)));
-        break;
-    case WaterProgram::CausticsSplat: {
-        const Body& b = bodies_[caustics_body()];
-        set("g_cascade_displacement", WaterRef::image(cascades));
-        set("g_cascade_slopes", WaterRef::image(cascade_slopes_[waves]));
-        set("g_depth", WaterRef::image(b.depth_image != kNoWaterHandle ? b.depth_image : no_depth_));
-        set("g_ripple_shade", WaterRef::image(res(WaterResource::RippleShade, ripples)));
-        set("g_accumulate", WaterRef::image(res(WaterResource::CausticsAccum, buffer)));
-        break;
-    }
-    case WaterProgram::CausticsResolve:
-        set("g_accumulate", WaterRef::image(res(WaterResource::CausticsAccum, buffer)));
-        set("g_caustics_out", WaterRef::image(res(WaterResource::Caustics, buffer)));
-        break;
-    case WaterProgram::RibbonMaterial:
-        if (body == nullptr || !body->fall) {
-            return false;
-        }
-        set("g_detail_normals", WaterRef::image(detail_normals_));
-        set("g_normal_roughness", WaterRef::image(res(WaterResource::RibbonAtlas, buffer), 0u, body->fall_slot));
-        set("g_albedo_opacity", WaterRef::image(ribbon_albedo_[buffer], 0u, body->fall_slot));
-        break;
     case WaterProgram::RibbonPlunge:
         set("g_splashes", WaterRef::buffer(res(WaterResource::Splashes, buffer)));
         break;
-    case WaterProgram::FroxelInject:
-    case WaterProgram::FroxelIntegrate:
-    case WaterProgram::Enhanced: return false;   // record_rt_off binds these
     }
     // Samplers are the layout's own (static samplers): given to the entries that sample.
     const WaterLayout& layout = water_layout_of(*program);
@@ -1201,36 +941,6 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
     return ok;
 }
 
-bool WaterGpuPass::ensure_atlas(WaterGpuDevice& device, const std::vector<WaterComputeBody>& bodies) {
-    std::uint32_t across = atlas_across_, along = atlas_along_;
-    for (const WaterComputeBody& b : bodies) {
-        if (b.fall) {
-            across = std::max(across, b.fall_atlas_across);
-            along = std::max(along, b.fall_atlas_along);
-        }
-    }
-    if (falls_count_ == 0u || across == 0u || along == 0u) {
-        return true;
-    }
-    if (across == atlas_across_ && along == atlas_along_ && resources_[static_cast<std::size_t>(WaterResource::RibbonAtlas)][0] != kNoWaterHandle) {
-        return true;
-    }
-    bool ok = true;
-    for (std::uint32_t p = 0; p < 2u; ++p) {
-        WaterHandle& normal = resources_[static_cast<std::size_t>(WaterResource::RibbonAtlas)][p];
-        retire(normal);
-        retire(ribbon_albedo_[p]);
-        WaterImageDesc d{WaterFormat::Rgba16f, WaterDim::Tex2DArray, across, along, falls_count_, 1u, 1u, "Nebula Water Fall Normals"};
-        normal = device.make_image(d);
-        d.name = "Nebula Water Fall Albedo";
-        ribbon_albedo_[p] = device.make_image(d);
-        ok = ok && normal != kNoWaterHandle && ribbon_albedo_[p] != kNoWaterHandle;
-    }
-    atlas_across_ = across;
-    atlas_along_ = along;
-    return ok;
-}
-
 std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, const WaterComputePlan& plan,
                                                     const std::vector<WaterComputeBody>& bodies, const WaterComputeInput& input,
                                                     const std::vector<WaterBodyGeometry>& geometry, const WaterFrameState& frame) {
@@ -1257,11 +967,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         device.begin_record(plan.serial ? WaterQueue::Graphics : WaterQueue::AsyncCompute);
     }
     free_retired(device, false);
-    const auto runs = [&](WaterPass pass) {
-        return std::any_of(plan.dispatches.begin(), plan.dispatches.end(), [&](const ComputeDispatch& d) { return d.pass == pass; });
-    };
-    if (!upload_streams(device, plan, geometry) || (runs(WaterPass::RibbonMaterial) && !ensure_atlas(device, bodies)) ||
-        (runs(WaterPass::CausticsSplat) && !ensure_caustics(device))) {
+    if (!upload_streams(device, plan, geometry)) {
         return {"the water's streams could not be made (no memory or no geometry for a displaced body)"};
     }
     // The ripple windows follow Mario over the plane of the body nearest him: this step's window snapped to each grid's
@@ -1341,10 +1047,6 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
                 out.push_back(resources_[static_cast<std::size_t>(r)][p]);
                 out.push_back(cascade_slopes_[p]);
                 break;
-            case WaterResource::RibbonAtlas:
-                out.push_back(resources_[static_cast<std::size_t>(r)][p]);
-                out.push_back(ribbon_albedo_[p]);
-                break;
             case WaterResource::DisplacedVertices:
             case WaterResource::BlasVertices:
                 for (const Body& b : bodies_) {
@@ -1370,164 +1072,6 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         }
     }
     return {};
-}
-
-bool WaterGpuPass::record_rt_off(WaterGpuDevice& device, const RasterViews& views, const WaterFrameState& frame, std::uint64_t frame_index) {
-    if (stage_ == nullptr || bodies_.empty() || frame.width == 0u || frame.height == 0u || frame.froxel_width == 0u || frame.froxel_height == 0u ||
-        frame.froxel_slices == 0u || !views.out.bound()) {
-        return false;
-    }
-    frame_ = frame_index;
-    free_retired(device, false);
-    const std::uint32_t buffer = static_cast<std::uint32_t>(frame_index & 1u);
-    // The shafts' volume: injected this frame, integrated into the volume the composite reads; last frame's the history.
-    if (frame.froxel_width != froxel_w_ || frame.froxel_height != froxel_h_ || frame.froxel_slices != froxel_d_) {
-        retire(froxels_inject_);
-        retire(froxels_[0]);
-        retire(froxels_[1]);
-        WaterImageDesc d{WaterFormat::Rgba16f, WaterDim::Tex3D, frame.froxel_width, frame.froxel_height, 1u, frame.froxel_slices, 1u,
-                         "Nebula Water Froxels"};
-        froxels_inject_ = device.make_image(d);
-        froxels_[0] = device.make_image(d);
-        froxels_[1] = device.make_image(d);
-        froxel_w_ = frame.froxel_width;
-        froxel_h_ = frame.froxel_height;
-        froxel_d_ = frame.froxel_slices;
-        if (froxels_inject_ == kNoWaterHandle || froxels_[0] == kNoWaterHandle || froxels_[1] == kNoWaterHandle) {
-            return false;
-        }
-    }
-    const Body& b = bodies_[caustics_body()];
-    const WaterHandle caustics = resources_[static_cast<std::size_t>(WaterResource::Caustics)][buffer];
-    const WaterRef sampler{WaterRef::Kind::Image, kNoWaterHandle, 0u, WaterRef::kAllLayers, nullptr, 0u};
-    const auto fill = [&](WaterProgram program, std::initializer_list<std::pair<const char*, WaterRef>> refs, WaterBinds& binds) {
-        for (const auto& [name, ref] : refs) {
-            if (const auto at = water_binding(program, name); at.has_value()) {
-                binds.refs[*at] = ref;
-            }
-        }
-    };
-    FroxelConstantsC fc;
-    put_matrix(fc.clip_to_world, frame.clip_to_world);
-    put_matrix(fc.world_to_last_clip, frame.world_to_last_clip);
-    put3(fc.eye, frame.eye);
-    fc.near_ = frame.froxel_near;
-    put3(fc.to_sun, frame.to_sun);
-    fc.far_ = frame.froxel_far;
-    put3(fc.sun_light, frame.sun_light);
-    fc.size = pack_size(frame.froxel_width, frame.froxel_height);
-    put3(fc.sky_light, frame.sky_light);
-    fc.slices = frame.froxel_slices;
-    put3(fc.sigma_a, b.desc.medium.sigma_a);
-    fc.g = b.desc.medium.g;
-    put3(fc.sigma_s, b.desc.medium.sigma_s);
-    fc.ior = b.desc.medium.ior;
-    put3(fc.plane_origin, body_surface(b.desc));
-    fc.jitter = frame.froxel_jitter;
-    put3(fc.plane_up, b.desc.up);
-    fc.history = frame.froxel_history;
-    put3(fc.plane_side, b.desc.side);
-    fc.caustics = caustics != kNoWaterHandle ? 2u : 0u;
-    put3(fc.plane_front, b.desc.front);
-    fc.shadow_texel = frame.shadow_texel;
-    fc.caustics_texel = kCausticsFineTexel;
-    fc.caustics_size = kCausticsSize;
-    fc.coarse_texel = kCausticsCoarseTexel;
-    fc.shadow_bias = frame.shadow_bias;
-    put3(fc.shadow_origin, frame.shadow_origin);
-    fc.shadow_size = frame.shadow_size;
-    put3(fc.shadow_right, frame.shadow_right);
-    fc.surface_band = frame.surface_band;
-    put3(fc.shadow_up, frame.shadow_up);
-    fc.depth = b.depth;
-    const std::optional<Vec3> toward = frame.to_sun.y != 0.0f || frame.to_sun.x != 0.0f || frame.to_sun.z != 0.0f ? std::optional<Vec3>(frame.to_sun)
-                                                                                                                 : std::nullopt;
-    if (toward.has_value()) {
-        const CausticsLight light = caustics_light(*toward, Vec3{frame.ripple_centre.x, b.desc.origin.y, frame.ripple_centre.y});
-        put3(fc.light_origin, light.right * light.cascades[0].origin.x + light.up * light.cascades[0].origin.y);
-        put3(fc.light_right, light.right);
-        put3(fc.light_up, light.up);
-        put3(fc.coarse_origin, light.right * light.cascades[1].origin.x + light.up * light.cascades[1].origin.y);
-    }
-    const WaterRef depth = WaterRef::image(b.depth_image != kNoWaterHandle ? b.depth_image : no_depth_);
-    const WaterRef caustics_ref = caustics != kNoWaterHandle ? WaterRef::image(caustics) : WaterRef::image(h0_);
-    const std::uint32_t gx = (frame.froxel_width + 7u) / 8u, gy = (frame.froxel_height + 7u) / 8u;
-    bool ok = true;
-    {
-        WaterBinds binds;
-        fill(WaterProgram::FroxelInject,
-             {{"g_last", WaterRef::image(froxels_[buffer ^ 1u])}, {"g_caustics_in", caustics_ref}, {"g_depth", depth},
-              {"g_sun_depth", views.sun_depth.bound() ? views.sun_depth : WaterRef::image(no_sun_depth_)}, {"g_clamp", sampler}, {"g_inject", WaterRef::image(froxels_inject_)}},
-             binds);
-        binds.constants[0] = bytes_of(fc);
-        ok = device.dispatch(WaterQueue::Graphics, WaterProgram::FroxelInject, binds, {gx, gy, frame.froxel_slices}) && ok;
-    }
-    {
-        WaterBinds binds;
-        fill(WaterProgram::FroxelIntegrate, {{"g_inject", WaterRef::image(froxels_inject_)}, {"g_integrated", WaterRef::image(froxels_[buffer])}}, binds);
-        binds.constants[0] = bytes_of(fc);
-        ok = device.dispatch(WaterQueue::Graphics, WaterProgram::FroxelIntegrate, binds, {gx, gy, 1u}) && ok;
-    }
-    {
-        EnhancedConstantsC ec;
-        put_matrix(ec.clip_to_world, frame.clip_to_world);
-        put_matrix(ec.world_to_clip, frame.world_to_clip);
-        put3(ec.eye, frame.eye);
-        ec.size = pack_size(frame.width, frame.height);
-        put3(ec.to_sun, frame.to_sun);
-        ec.bodies = static_cast<std::uint32_t>(bodies_.size());
-        put3(ec.sun_light, frame.sun_light);
-        ec.sky_mips = frame.sky_mips;
-        put3(ec.sky_light, frame.sky_light);
-        ec.planar_body = views.planar.bound() ? frame.planar_body : 0xFFFFFFFFu;
-        put3(ec.planar_origin, frame.planar_origin);
-        ec.flags = (frame.eye_under ? kEnhancedEyeUnder : 0u) | kEnhancedShafts | (caustics != kNoWaterHandle ? kEnhancedCaustics : 0u);
-        put3(ec.planar_up, frame.planar_up);
-        ec.ssr_steps = frame.ssr_steps;
-        for (std::uint32_t c = 0; c < 3u; ++c) {
-            ec.tile[c] = tiles_[c];
-            ec.k_mean[c] = k_mean_[c];
-        }
-        std::copy(std::begin(fc.light_origin), std::end(fc.light_origin), ec.light_origin);
-        ec.caustics_texel = kCausticsFineTexel;
-        std::copy(std::begin(fc.light_right), std::end(fc.light_right), ec.light_right);
-        ec.caustics_size = kCausticsSize;
-        std::copy(std::begin(fc.light_up), std::end(fc.light_up), ec.light_up);
-        ec.froxel_near = frame.froxel_near;
-        ec.froxel_far = frame.froxel_far;
-        ec.froxel_slices = frame.froxel_slices;
-        ec.ssr_thickness = frame.ssr_thickness;
-        ec.clear_way = frame.clear_way;
-        ec.ripple[0] = ripple_view(0u, ComputeDispatch::kNoBody);
-        ec.ripple[1] = ripple_view(1u, ComputeDispatch::kNoBody);
-        const WaterHandle atlas = resources_[static_cast<std::size_t>(WaterResource::RibbonAtlas)][buffer];
-        const WaterRef fall_normal = atlas != kNoWaterHandle ? WaterRef::image(atlas) : WaterRef::image(h0_);
-        const WaterRef fall_albedo = ribbon_albedo_[buffer] != kNoWaterHandle ? WaterRef::image(ribbon_albedo_[buffer]) : WaterRef::image(h0_);
-        WaterBinds binds;
-        fill(WaterProgram::Enhanced,
-             {{"g_scene", views.scene},
-              {"g_scene_depth", views.scene_depth},
-              {"g_water_depth", views.water_depth},
-              {"g_water_normal", views.water_normal},
-              {"g_water_id", views.water_id},
-              {"g_planar", views.planar.bound() ? views.planar : views.scene},
-              {"g_sky", views.sky},
-              {"g_caustics", caustics_ref},
-              {"g_ripple_shade", WaterRef::image(resources_[static_cast<std::size_t>(WaterResource::RippleShade)][copies_.ripples])},
-              {"g_cascade_slopes", WaterRef::image(cascade_slopes_[copies_.waves])},
-              {"g_fall_normal", fall_normal},
-              {"g_fall_albedo", fall_albedo},
-              {"g_bodies", WaterRef::buffer(enhanced_bodies_)},
-              {"g_depth_field", depth},
-              {"g_shafts", WaterRef::image(froxels_[buffer])},
-              {"g_clamp", sampler},
-              {"g_wrap", sampler},
-              {"g_out", views.out}},
-             binds);
-        binds.constants[0] = bytes_of(ec);
-        ok = device.dispatch(WaterQueue::Graphics, WaterProgram::Enhanced, binds, {(frame.width + 7u) / 8u, (frame.height + 7u) / 8u, 1u}) && ok;
-    }
-    return ok;
 }
 
 }  // namespace galaxy::render::water
