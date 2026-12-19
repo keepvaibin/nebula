@@ -1315,7 +1315,8 @@ signature	only	substance	set	state	reason	seen on
 5ef6d06640d2224b	reversegravitytowerplanetlow/IceMat_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 5f00e507d992f760		gem		verified		ministardustgalaxy/Bluecrystal_v +4
 5f0423f8e2997440		steel		verified		beamgoroundplanet/metalamip_v +16
-5f07cbc34980fb3e		rock		verified		floaterotakingplanet/start3_v +1
+5f07cbc34980fb3e		rock		verified		floaterotakingplanet/start3_v
+5f07cbc34980fb3e	koopavs3rotatestepd/lava00_v	lava	emission=950	verified	the stages of a rock of another model; on this one it is the lava about the step (fluid.tsv)	koopavs3rotatestepd/lava00_v
 5f14fa85c72771c8		wood		verified		deathpromenade2dplanet/lambert14_v
 5f15ccfef14a0798		eye		verified		honeyqueen/Eye_v +2
 5f325113f768bfd3		rock		verified		miniskullsharkgalaxy/CutStoneB_v
