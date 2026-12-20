@@ -981,8 +981,8 @@ pub const COOKED_GAME: u64 = 4_300_000_000;
 /// room`, Setup's build_info.h) before it starts, and the importer itself before it writes.
 pub const ROOM_NEEDED: u64 = COOKED_GAME + (256 << 20);
 
-/// The room asked for a disc whose files are `files` bytes: ROOM_NEEDED for a release, whose surfaces, skies and baked light come to
-/// its files; a small disc (a test's) in proportion.
+/// The room asked for a disc whose files are `files` bytes: ROOM_NEEDED for a release, whose surfaces and skies come to its
+/// files; a small disc (a test's) in proportion.
 fn cooked_size(files: u64) -> u64 {
     files.saturating_mul(2).saturating_add(64 << 20).min(ROOM_NEEDED.max(files.saturating_add(files / 4)))
 }

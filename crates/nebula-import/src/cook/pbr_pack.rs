@@ -36,10 +36,6 @@ use anyhow::{bail, ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-#[path = "probe_bake.rs"]
-pub mod probe_bake;
-use probe_bake::{Matter, Outside, Probes, Shining, SmallSky};
-
 pub const MAGIC: [u8; 4] = *b"NPBR";
 pub const VERSION: u32 = 1;
 /// The section's file in the store, and the folder of the skies' streams, each by its sky's name.
@@ -165,8 +161,6 @@ pub struct SkyStream {
 
 /// Takes each sky's texels as they are cooked, half a gigabyte of them at the most: no two skies are held at once.
 pub type TakeSky<'a> = dyn FnMut(SkyStream) -> Result<()> + 'a;
-/// Takes each stage's probes as they are baked.
-pub type TakeProbes<'a> = dyn FnMut(Probes) -> Result<()> + 'a;
 
 fn put_name(out: &mut Vec<u8>, name: &str) {
     let mut cell = [0u8; NAME];
@@ -521,8 +515,6 @@ struct Colour {
     /// The albedo's slot, its index the material's own map.
     slot: u32,
     art: ArtColour,
-    /// Its mean, linear.
-    mean: V3,
     fit: Fit,
 }
 
@@ -605,7 +597,6 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
         })
         .collect();
     let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
-    let mean = [0, 1, 2].map(|k: usize| target.iter().map(|t| t[k]).sum::<f64>() / (target.len() as f64).max(1.0));
     let texels_of = |(map, coord): (u8, u8)| -> Vec<V3> {
         let picture = art.laid.picture(art.m, map);
         let read = |(shape, at): &(usize, super::debake_map::At)| picture.map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)));
@@ -654,7 +645,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
             let vertex = own.vertex_on_map || own.vertex_on_base;
             let cost = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
             if !matches!(&best, Some(b) if b.0 <= cost) {
-                best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, mean, fit: Fit { off, map: map.is_some(), vertex } }));
+                best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, fit: Fit { off, map: map.is_some(), vertex } }));
             }
         });
     }
@@ -668,7 +659,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
     // and a record holds one or the other at full strength. So it is found again with the strength beside it, which
     // holds both; of those as near as makes no matter the strongest.
     if points.is_empty() {
-        return Colour { slot: slot_of(drawn[0]), art: ArtColour::MAP, mean, fit: Fit { off: 0.0, map: true, vertex: false } };
+        return Colour { slot: slot_of(drawn[0]), art: ArtColour::MAP, fit: Fit { off: 0.0, map: true, vertex: false } };
     }
     // By what the record holds of it: a map that hardly changes under the points can be told from the base only by numbers
     // past the record's (8 at the most).
@@ -686,7 +677,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
         .filter(|k| k.0 <= least_off + FIT_ALIKE)
         .max_by(|a, b| a.2.detail.total_cmp(&b.2.detail).then(b.0.total_cmp(&a.0)))
         .expect("a form at least");
-    Colour { slot: slot_of(map), art: own, mean, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
+    Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
 
 /// A cooked surface, its maps still the model's own.
@@ -697,8 +688,6 @@ struct Made {
     /// What each map of `surface` is: the two hashes of its record.
     maps: [Option<[u64; 2]>; 4],
     fit: Fit,
-    /// What it does with light as a part of the ground; None: light goes by it.
-    matter: Option<Matter>,
 }
 
 /// A surface with what was decided of it by name laid over what its signature's substance gives (hit_record.rs `Decided`).
@@ -793,16 +782,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if picture_lost(laid, m, split, substance.family, maps[0], own) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
-        let mean = if own { s.art.open().map(f64::from) } else { colour.mean };
-        let solid = s.cover <= 1 && matches!(s.transport, Transport::Opaque | Transport::Thin);
-        let stands = substance.drawn && solid && !matches!(substance.family, Family::Mark | Family::Sky);
-        let matter = stands.then(|| Matter {
-            // A metal throws light on by its own colour.
-            albedo: if s.metalness > 0.5 && !s.f0_from_art { s.f0 } else { mean.map(|v| v as f32) }.map(|v| v.clamp(0.0, 0.95)),
-            emission: [0, 1, 2].map(|k: usize| s.emission[k] * mean[k] as f32),
-            sheet: s.two_sided || s.transport == Transport::Thin,
-        });
-        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, matter });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
@@ -862,8 +842,6 @@ pub struct Gathered {
     stages: BTreeSet<String>,
     /// The files of the sky models the stages name.
     skies: BTreeMap<String, Vec<u8>>,
-    /// Where the stages' objects stand, and the ones that are ground.
-    grounds: probe_bake::Grounds,
     /// The first model the tables do not know, and why: there is no section without it.
     unknown: Option<String>,
 }
@@ -878,7 +856,6 @@ impl Gathered {
     /// A file of the disc, whatever it is.
     pub fn file(&mut self, file: &str, bytes: &[u8], tables: &Tables) {
         self.stages.extend(stage_of(file));
-        self.grounds.file(file, bytes);
         let model = stem(file);
         let wanted = || tables.celestial.iter().flat_map(|s| &s.sky).any(|s| *s == model);
         // A clip or a table beside the model has its name and is no model.
@@ -897,11 +874,6 @@ impl Gathered {
             .with_context(|| file.to_string());
         match made {
             Ok((made, stops, wraps)) => {
-                if let Some(object) = probe_bake::own_model(file) {
-                    if let Ok(laid) = Laid::new(ir) {
-                        self.grounds.solid(object, &laid, &|material| made.iter().find(|m| m.material == material)?.matter);
-                    }
-                }
                 let key = model_key(&model, hash);
                 self.models.push((model, key, made));
                 Some((stops, wraps))
@@ -917,7 +889,6 @@ impl Gathered {
     pub fn merge(&mut self, after: Gathered) {
         self.models.extend(after.models);
         self.stages.extend(after.stages);
-        self.grounds.merge(after.grounds);
         after.skies.into_iter().for_each(|(name, bytes)| {
             self.skies.entry(name).or_insert(bytes);
         });
@@ -926,25 +897,13 @@ impl Gathered {
 
     /// The section, each sky's texels to `take`.
     pub fn cook(self, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
-        self.cook_lit(tables, side_most, take, None)
-    }
-
-    /// The same, and each stage's probes: in how many bytes at the most, and who takes them.
-    pub fn cook_lit(self, tables: &Tables, side_most: usize, take: &mut TakeSky, probes: Option<(usize, &mut TakeProbes)>) -> Result<(Pack, Report)> {
         if let Some(why) = self.unknown {
             bail!("{why}");
         }
         let (mut pack, mut report) = (Pack::default(), Report::default());
         surfaces(&mut pack, &self.models, &mut report);
-        let lights = skies(&mut pack, &self.stages, &self.skies, tables, side_most, take, &mut report)?;
+        skies(&mut pack, &self.stages, &self.skies, tables, side_most, take, &mut report)?;
         pack.check()?;
-        if let Some((bytes, take)) = probes {
-            for (stage, outside) in &lights {
-                if let Some(baked) = probe_bake::bake(stage, &self.grounds.of(stage), outside, bytes) {
-                    take(baked)?;
-                }
-            }
-        }
         Ok((pack, report))
     }
 }
@@ -1021,7 +980,7 @@ pub fn sky_count(tables: &Tables) -> usize {
     skies_of(&tables.celestial).len()
 }
 
-/// Every sky's cube and every stage's record; what comes back is what lights each stage from outside it.
+/// Every sky's cube and every stage's record.
 fn skies(
     pack: &mut Pack,
     stages: &BTreeSet<String>,
@@ -1030,7 +989,7 @@ fn skies(
     side_most: usize,
     take: &mut TakeSky,
     report: &mut Report,
-) -> Result<BTreeMap<String, Outside>> {
+) -> Result<()> {
     let read = |(name, bytes): (&String, &Vec<u8>)| -> Result<(String, ModelIr)> {
         Ok((name.clone(), model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.clone())?))
     };
@@ -1055,16 +1014,6 @@ fn skies(
         ensure!(called.len() < NAME, "{called}: a name of more than 31 letters");
         names.insert(called, key);
     }
-    let mut lights: BTreeMap<String, Outside> = BTreeMap::new();
-    let mut light = |s: &Stage, sky: Option<&SmallSky>| -> Result<()> {
-        let shining = |b: &celestial::Body| -> Result<Shining> {
-            let (toward, _, _) = celestial::place_of(s, b, &bodies).map_err(anyhow::Error::msg)?;
-            Ok(Shining { toward, radius: b.radius, light: b.light, sharp: b.kind.is_sun() })
-        };
-        let bodies = s.bodies.iter().map(shining).collect::<Result<Vec<_>>>()?;
-        lights.insert(s.name.clone(), Outside::of(s, sky, &bodies));
-        Ok(())
-    };
     let mut rows: BTreeMap<String, StageRow> = BTreeMap::new();
     for (called, key) in names {
         let parts: Vec<(&str, &Laid)> = key.0.iter().map(|m| Ok((m.as_str(), model(m)?))).collect::<Result<_>>()?;
@@ -1076,7 +1025,6 @@ fn skies(
         report.skies.push((called.clone(), side, own, faint));
         let number = pack.skies.len() as u32;
         let levels = sky.levels();
-        let small = SmallSky::of(&levels);
         let finder = levels.iter().find(|l| l.side <= SKY_SUN_SIDE);
         for s in under {
             // Over the stage's horizon, turned as its sky: its suns light from above its ground's plane.
@@ -1093,19 +1041,17 @@ fn skies(
                 }
             }
             let s = &placed;
-            light(s, Some(&small))?;
             let record = celestial::record(s, Some(number), &bodies).map_err(anyhow::Error::msg)?;
             rows.insert(s.name.clone(), StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&levels), &record), celestial: Box::new(record) });
         }
         take(pack.add_sky(&called, &levels))?;
     }
     for s in tables.celestial.iter().filter(|s| s.sky.is_empty()) {
-        light(s, None)?;
         let record = celestial::record(s, None, &bodies).map_err(anyhow::Error::msg)?;
         rows.insert(s.name.clone(), StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
     }
     pack.stages = rows.into_values().collect();
-    Ok(lights)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1126,7 +1072,7 @@ mod tests {
         let posed = debake::Posed { positions: corners.map(|c| c.map(|v| v * f64::from(r))).to_vec(), normals: corners.to_vec(), indices };
         let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
         let surface = materials_table::Surface { scatter, transport, ..Default::default() };
-        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, matter: None }])[0]
+        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false } }])[0]
     }
 
     /// The order a number is settled in: the substance, the review row over it, the painted-metal law over both; and what

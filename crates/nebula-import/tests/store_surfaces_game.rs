@@ -28,7 +28,7 @@ fn the_store_has_its_surfaces_and_no_unread_light() {
     // No sky's texels and no stage's baked light: no renderer reads them (A-002, C-02). The section keeps each sky's row,
     // its mean light the traced picture's sky.
     assert_eq!(under(pbr_pack::SKIES), 0, "a sky's texels in the store");
-    assert_eq!(under(pbr_pack::probe_bake::PROBES), 0, "a stage's baked light in the store");
+    assert_eq!(under("NebulaData/Probes"), 0, "a stage's baked light in the store");
     assert!(pack.skies.len() >= 20 && pack.skies.iter().all(|s| s.fill.iter().all(|v| v.is_finite() && *v >= 0.0)), "{} skies", pack.skies.len());
     println!("{} records, {} uses, {} skies", pack.records.len(), pack.uses.len(), pack.skies.len());
 }

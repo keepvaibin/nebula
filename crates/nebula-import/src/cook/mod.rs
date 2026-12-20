@@ -539,9 +539,8 @@ fn place_rt_tables(pak: &mut File, at: &mut u64, stats: &mut Stats) -> Result<Ve
 /// sky's mean light from it (pbr_pack.rs). Its texels are not stored: no renderer reads a sky's cube (A-002, C-02).
 const SKY_SIDE: usize = if cfg!(any(target_os = "android", target_os = "ios")) { sky_hdr::SIDE_MOST / 8 } else { sky_hdr::SIDE_MOST / 4 };
 
-/// The surfaces', the stages' and the skies' section (pbr_pack.rs). Each sky's texels and each stage's baked light are
-/// cooked by no step here and stored nowhere: no renderer reads them (A-002, C-02; 991 MB of 5,220 and their bake's
-/// time; the traced picture takes a sky's mean light from the section). A disc whose surfaces the tables do not all name
+/// The surfaces', the stages' and the skies' section (pbr_pack.rs). A sky's texels are stored nowhere: no renderer reads
+/// them (A-002, C-02); the traced picture takes a sky's mean light from the section. A disc whose surfaces the tables do not all name
 /// (another region's) has none, and why is told: the renderer then goes by each draw's own words.
 ///
 /// `tell` takes the share done by now, and says whether the player lets it go on.
@@ -556,7 +555,7 @@ fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> boo
         skies += 1;
         if tell(skies as f64 / count as f64) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
     };
-    match gathered.cook_lit(&tables, SKY_SIDE, &mut drop_sky, None) {
+    match gathered.cook(&tables, SKY_SIDE, &mut drop_sky) {
         Ok((pack, _)) => place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats),
         // A stop, or a disk that does not take it, ends the import.
         Err(why) if why.is::<Cancelled>() || why.chain().any(|e| e.is::<std::io::Error>()) => Err(why),

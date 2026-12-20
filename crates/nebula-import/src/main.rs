@@ -165,7 +165,7 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
 }
 
 /// Says when a store has no surfaces' section (cook::Stats::surfaces): the enhanced and the traced picture then go without
-/// its skies, its baked light and its records. A disc of another region has none; the American one always does.
+/// its skies and its records. A disc of another region has none; the American one always does.
 fn say_left_out(stats: &cook::Stats) {
     if let Some(why) = &stats.surfaces {
         println!("LEFT OUT the surfaces' section: {why}");
