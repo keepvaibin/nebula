@@ -4,7 +4,8 @@
   "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache: nothing more than a few forms is compiled in play, the raster is shown, and the tracer starts after the next scene load. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone. The run ends once that load is through: it waits for every pass, 15 to 45 s on a driver that has none of them, and the cache then holds them all for rt-on-in-play-again and rt-toggled-in-play.",
   "renderers": [
     "d3d12",
-    "vulkan"
+    "vulkan",
+    "metal"
   ],
   "save": {
     "spin": true

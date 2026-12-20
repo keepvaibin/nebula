@@ -4,7 +4,8 @@
   "about": "Ray Traced chosen in play with an empty pipeline cache, then the graphics device lost while its start still waits for the next scene load: what was left for that load goes with the device, and the tracer starts on the new one. Once the count of what was left stayed, and no later start ever ended its wait. A card that cannot trace says so. The picture may stand after the loss while the driver makes the forms it lacks; that hold is not judged here.",
   "renderers": [
     "d3d12",
-    "vulkan"
+    "vulkan",
+    "metal"
   ],
   "save": {
     "spin": true

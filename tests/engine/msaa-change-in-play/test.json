@@ -9,7 +9,8 @@
   ],
   "systems": [
     "windows",
-    "linux"
+    "linux",
+    "macos"
   ],
   "save": {
     "spin": true

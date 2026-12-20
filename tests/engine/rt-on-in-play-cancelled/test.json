@@ -4,7 +4,8 @@
   "about": "Ray Traced chosen in Nebula Settings during play with an empty pipeline cache, then the Original look before the tracer has started: the raster is shown throughout, nothing is compiled in play and the waiting start is cancelled. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone.",
   "renderers": [
     "d3d12",
-    "vulkan"
+    "vulkan",
+    "metal"
   ],
   "save": {
     "spin": true

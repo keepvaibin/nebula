@@ -4,7 +4,8 @@
   "about": "Ray Traced at the game's own speed, turned off and on every 90 frames in play (--diagnostics rt-toggle): with the cache rt-on-in-play-cold left, each start in play loads its passes from it, with nothing compiled, and each stop returns to the raster. A card that cannot trace says so. Direct3D 12 alone makes its passes ahead, so the log's lines on that are asked of it alone.",
   "renderers": [
     "d3d12",
-    "vulkan"
+    "vulkan",
+    "metal"
   ],
   "stage": {
     "name": "EggStarGalaxy",
