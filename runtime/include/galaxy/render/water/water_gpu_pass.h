@@ -495,6 +495,10 @@ inline constexpr std::uint32_t kCausticsPhotonsPerTexel = 2u;
 inline constexpr float kCausticsFocusLimit = 64.0f;
 inline constexpr std::uint32_t kCausticsAccumulators = 3u;  // red, green, blue fixed point
 inline constexpr std::uint32_t kFftMips = 9u;               // 256 down to 1
+// What the downsampler keeps a wave set (water_fft_batched.hlsl kSpdStride): the count of groups done, then each group's mip-6
+// texel (its displacement and slopes, 6 words).
+inline constexpr std::uint32_t kFftMipGroupsDone = 16u;
+inline constexpr std::uint32_t kFftMipCounterBytes = 4u + kFftMipGroupsDone * 24u;
 // A handle the pass replaced is freed this many frames later, when no frame in flight can read it.
 inline constexpr std::uint64_t kWaterHoldFrames = 3u;
 

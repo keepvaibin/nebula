@@ -18,7 +18,7 @@ namespace {
 
 // The thread groups of each entry (the shaders' [numthreads] and their grids).
 constexpr std::uint32_t kFftSize = WaveSpectrum::kSize;     // 256: one group a row or a column
-constexpr std::uint32_t kFftMipGroups = 16;                 // a cascade's 64^2 blocks
+constexpr std::uint32_t kFftMipBlocks = 4;                  // a cascade's 64^2 blocks, each way
 constexpr std::uint32_t kRippleGroups = 512 / 16;           // a grid's 16 x 16 tiles across
 constexpr std::uint32_t kVertexGroup = 64;                  // displace_*, ribbon_plunge
 constexpr std::uint32_t kCausticsTileGroups = kCausticsSize / 16;   // clear, resolve: 16 x 16 texels a group
@@ -319,7 +319,9 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
         constexpr std::uint32_t sets = static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
         add(WaterPass::FftRows, fft, "fft_rows", {kFftSize, sets, 1u}, {}, {WaterResource::Cascades});
         add(WaterPass::FftColumns, fft, "fft_columns", {kFftSize, sets, 1u}, {WaterResource::Cascades}, {WaterResource::Cascades});
-        add(WaterPass::FftMips, fft, "fft_mips", {kFftMipGroups, sets, 1u}, {WaterResource::Cascades}, {WaterResource::Cascades});
+        // The blocks in x and y, the sets in z, as the shader takes them: given the sets in y, every group was the first set's, and
+        // the other sets' mips were never written.
+        add(WaterPass::FftMips, fft, "fft_mips", {kFftMipBlocks, kFftMipBlocks, sets}, {WaterResource::Cascades}, {WaterResource::Cascades});
         if (faults.beside_denoiser) {
             for (ComputeDispatch& d : plan.dispatches) {
                 d.overlaps = GraphicsPhase::Denoise;
