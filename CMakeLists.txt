@@ -248,6 +248,7 @@ add_library(galaxy_native_host STATIC
     runtime/src/dolphin_pack.cpp
     runtime/src/mod_import.cpp
     runtime/src/vendor_download.cpp
+    runtime/src/connectivity.cpp
     runtime/src/diag_report.cpp
     runtime/src/strict_json.cpp
     runtime/src/diag_seal.cpp

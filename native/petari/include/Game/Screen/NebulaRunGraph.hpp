@@ -42,15 +42,17 @@ namespace NebulaRunGraph {
 
     const u32 cMostQuads = 2 + (NEBULA_BENCHMARK_COLUMNS - 1) * 4 + NEBULA_BENCHMARK_BUCKETS * 2;
 
-    class Quads {
+    template < u32 Most >
+    class QuadList {
     public:
-        Quads() : mCount(0) {}
+        QuadList() : mCount(0) {}
         u32 count() const { return mCount; }
+        void clear() { mCount = 0; }
         const Corner* corners() const { return mCorners; }
 
         // The corners round the quad in order.
         void add(const Corner& a, const Corner& b, const Corner& c, const Corner& d) {
-            if (mCount >= cMostQuads) {
+            if (mCount >= Most) {
                 return;
             }
             Corner* const pTo = mCorners + mCount++ * 4;
@@ -64,9 +66,10 @@ namespace NebulaRunGraph {
         }
 
     private:
-        Corner mCorners[cMostQuads * 4];
+        Corner mCorners[Most * 4];
         u32 mCount;
     };
+    typedef QuadList< cMostQuads > Quads;
 
     // Whether a piece of the line has a frame to show: none was shown at 0, and no other value is a time.
     inline bool known(f32 ms) { return std::isfinite(ms) && ms > 0.0f; }
@@ -92,6 +95,23 @@ namespace NebulaRunGraph {
         return rPlot.bottom() + rPlot.mHeight * (share < 0.0f ? 0.0f : share > 1.0f ? 1.0f : share);
     }
 
+    // A piece of a line between two places: as thick as any other whatever its direction, its edges soft.
+    template < u32 Most >
+    inline void piece(QuadList< Most >& rOut, f32 x0, f32 y0, f32 x1, f32 y1, u32 color) {
+        const f32 length = std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+        const f32 nx = -(y1 - y0) / length;
+        const f32 ny = (x1 - x0) / length;
+        const f32 in = cLineHalf;
+        const f32 out = cLineHalf + cLineSoft;
+        const u32 clear = color & 0xFFFFFF00;
+        rOut.add({x0 + nx * in, y0 + ny * in, color}, {x1 + nx * in, y1 + ny * in, color}, {x1 - nx * in, y1 - ny * in, color},
+                 {x0 - nx * in, y0 - ny * in, color});
+        rOut.add({x0 + nx * out, y0 + ny * out, clear}, {x1 + nx * out, y1 + ny * out, clear}, {x1 + nx * in, y1 + ny * in, color},
+                 {x0 + nx * in, y0 + ny * in, color});
+        rOut.add({x0 - nx * in, y0 - ny * in, color}, {x1 - nx * in, y1 - ny * in, color}, {x1 - nx * out, y1 - ny * out, clear},
+                 {x0 - nx * out, y0 - ny * out, clear});
+    }
+
     // The plot, 60 FPS across it, and the line, each piece at its frame's rate: red where a frame was a stutter, broken
     // where no frame was shown.
     inline void line(Quads& rOut, const Box& rPlot, const f32* pFrameMs, u32 count) {
@@ -111,19 +131,7 @@ namespace NebulaRunGraph {
             const f32 y1 = lineY(rPlot, 1000.0f / pFrameMs[i + 1], top);
             const u32 color = pFrameMs[i] > cStutterMs || pFrameMs[i + 1] > cStutterMs ? cSlow : cLine;
             rOut.add({x0, y0, cUnder}, {x1, y1, cUnder}, {x1, rPlot.bottom(), cUnder}, {x0, rPlot.bottom(), cUnder});
-            // Across the piece's own direction, so that a steep piece is as thick as a flat one.
-            const f32 length = std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
-            const f32 nx = -(y1 - y0) / length;
-            const f32 ny = (x1 - x0) / length;
-            const f32 in = cLineHalf;
-            const f32 out = cLineHalf + cLineSoft;
-            const u32 clear = color & 0xFFFFFF00;
-            rOut.add({x0 + nx * in, y0 + ny * in, color}, {x1 + nx * in, y1 + ny * in, color}, {x1 - nx * in, y1 - ny * in, color},
-                     {x0 - nx * in, y0 - ny * in, color});
-            rOut.add({x0 + nx * out, y0 + ny * out, clear}, {x1 + nx * out, y1 + ny * out, clear}, {x1 + nx * in, y1 + ny * in, color},
-                     {x0 + nx * in, y0 + ny * in, color});
-            rOut.add({x0 - nx * in, y0 - ny * in, color}, {x1 - nx * in, y1 - ny * in, color}, {x1 - nx * out, y1 - ny * out, clear},
-                     {x0 - nx * out, y0 - ny * out, clear});
+            piece(rOut, x0, y0, x1, y1, color);
         }
         const f32 target = lineY(rPlot, cTargetFps, top);
         rOut.box(rPlot.mLeft, target + 0.4f, rPlot.right(), target - 0.4f, cBudget);

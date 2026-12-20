@@ -77,17 +77,23 @@ bench::ResultView result(const char* when, const char* backend) {
     return r;
 }
 
-// Every cell of a table: its marks in order, then at most one of '@' and '"'.
+// Every cell of a table: its marks in order, then at most one of '@' and '"'; a second group starts at one column.
 void check_marks(const std::string& table, std::size_t columns, const char* label) {
+    std::size_t second = 0u;
     for (const std::string& line : split(table, '\n')) {
         const std::vector<std::string> cells = split(line, '\t');
         check(cells.size() <= columns, label);
-        for (const std::string& cell : cells) {
+        for (std::size_t c = 0u; c < cells.size(); ++c) {
+            const std::string& cell = cells[c];
+            if (!cell.empty() && cell[0] == '|') {
+                check(c != 0u && (second == 0u || second == c), label);
+                second = c;
+            }
             std::size_t at = 0u;
-            for (const char mark : {'*', '#', '<'}) {
+            for (const char mark : {'|', '*', '#', '<'}) {
                 if (at < cell.size() && cell[at] == mark) ++at;
             }
-            check(cell.find_first_of("*#<", at) == std::string::npos || cell[at] == '"', label);
+            check(cell.find_first_of("|*#<", at) == std::string::npos || cell[at] == '"', label);
         }
     }
 }
@@ -149,8 +155,7 @@ int main() {
         check_marks(pages[2].table, 4u, "time marks");
         for (const std::string& line : split(pages[2].table, '\n')) {
             const std::vector<std::string> cells = split(line, '\t');
-            check(cells.size() == 4u, "two groups of two");
-            check(cells[2].empty() || cells[2][0] == '<' || cells[2].rfind("#<", 0) == 0, "the second group is left aligned");
+            check(cells.size() == 4u ? cells[2][0] == '|' : cells.size() == 2u, "two groups of two");
         }
         check(pages[2].table.find("\"Example GPU Name") != std::string::npos, "a name's tab and break become spaces");
         {
@@ -163,48 +168,114 @@ int main() {
                   "a long name whole");
             check(table.find("\"" + std::string(37u, 'x') + "...\n") != std::string::npos, "a cut name ends in ...");
         }
-        check(pages[2].table.find("<MEMORY\t16 GB") != std::string::npos, "memory in GB");
+        check(pages[2].table.find("|MEMORY\t16 GB") != std::string::npos, "memory in GB");
         check(pages[2].table.find("\"opaque\t4.00 MS (70%)") != std::string::npos, "a pass no renderer names, as it is");
         check(pages[2].table.find("\nBLOOM\t1.00 MS (17%)") != std::string::npos, "a pass by its feature's name");
         check(pages[2].table.find("\nAMBIENT OCCLUSION\t0.75 MS (13%)") != std::string::npos, "one feature's passes together");
         check(pages[2].table.find("SCREEN OUTPUT") == std::string::npos, "a feature under 0.005 ms left out");
 
-        // The settings: the player's beside what ran. An older result's, the little it knows.
+        // The settings: the player's beside what ran, in the menu's sections. An older result's, the little it knows.
         {
-            check_marks(pages[3].table, 3u, "settings marks");
+            check_marks(pages[3].table, 6u, "settings marks");
             std::vector<bench::ResultView> one = {runs[0]};
             bench::ResultView& r = one[0];
             const auto table = [&] { return ui::benchmark_pages(one, 0u, clock)[3].table; };
-            const auto says = [&](const std::string& what) { return ("\n" + table() + "\n").find("\n" + what + "\n") != std::string::npos; };
+            // A group's lines, each its three cells; the second group's start at the mark.
+            const auto group = [&](std::size_t which) {
+                std::vector<std::string> out;
+                for (const std::string& line : split(table(), '\n')) {
+                    const std::vector<std::string> cells = split(line, '\t');
+                    const std::size_t first = which * 3u;
+                    if (cells.size() <= first) continue;
+                    std::string text = cells[first];
+                    if (which == 1u) {
+                        check(!text.empty() && text[0] == '|', "every line of the second group starts at its mark");
+                        text.erase(0u, 1u);
+                    }
+                    for (std::size_t c = 1u; c < 3u; ++c) text += "\t" + (first + c < cells.size() ? cells[first + c] : std::string());
+                    if (text != "\t\t") out.push_back(text);
+                }
+                return out;
+            };
+            const auto says = [&](const std::string& what) {
+                for (const std::size_t which : {0u, 1u}) {
+                    for (const std::string& line : group(which)) {
+                        if (line == what) return true;
+                    }
+                }
+                return false;
+            };
+            const auto names = [&](const char* label) { return table().find(label) != std::string::npos; };
             check(table() == "NO STAGE WAS MEASURED", "no settings known: said, with no made-up line");
             r.yours.settings.known = true;
             r.yours.settings.msaa_samples = 4u;
-            check(says("\t#YOUR SETTINGS\t#IN USE") && says("ANTI-ALIASING\t\"MSAA 4x\t\"-") && says("INTERNAL RESOLUTION\tNATIVE\t\"-"),
+            r.yours.settings.aa = 1u;
+            check(says("#GRAPHICS\t#YOUR SETTINGS\t#IN USE") && says("MSAA\t4X\t\"-") && says("ANTI-ALIASING\tSMAA\tSMAA") &&
+                      says("INTERNAL RESOLUTION\tNATIVE\t\"-") && says("AMBIENT OCCLUSION\tOFF\tOFF"),
                   "an older result: its choices, and what ran not known");
-            check(table().find("LOOK") == std::string::npos && table().find("UPSCALING") == std::string::npos, "no line for what it never wrote");
+            r.yours.settings.ambient_occlusion = true;
+            check(says("AMBIENT OCCLUSION\tON\tON"), "an older result does not say which occlusion");
+            check(!names("LOOK") && !names("UPSCALING") && !names("RENDER SCALE") && !names("FRAME RATE") && !names("VSYNC") && group(1u).empty(),
+                  "no line for what it never wrote, and one group");
 
             bench::SettingsView s;
             s.known = true;
+            s.look = "enhanced";
+            s.render_scale = 100u;
+            s.dynamic_resolution = true;
+            s.upscaler_chosen = "auto";
+            s.aa = 2u;
+            s.msaa_samples = 2u;
+            s.ambient_occlusion = true;
+            s.ambient_occlusion_ssao = false;
+            s.present_mode = "vsync";
+            s.vsync_interval = 1u;
+            s.max_fps = 60.0;
+            s.hdr = true;
+            r.settings = s;
+            r.yours.settings = s;
+            r.yours.output_width = 1920u;
+            r.yours.output_height = 1080u;
+            bench::ObservedView& ran = r.yours.observed;
+            ran.known = true;
+            ran.scene_width = 1920u;
+            ran.scene_height = 1080u;
+            ran.msaa_samples = 2u;
+            ran.upscaler = "none";
+            ran.dynamic_resolution = false;
+            ran.frame_generation = false;
+            ran.hdr = true;
+            ran.waits_for_refresh = true;
+            check_marks(table(), 6u, "settings marks");
+            check(group(0u) == std::vector<std::string>{"#GRAPHICS\t#YOUR SETTINGS\t#IN USE", "LOOK\tENHANCED\tENHANCED", "UPSCALING\tAUTO\tOFF",
+                                                        "INTERNAL RESOLUTION\tNATIVE\t1920X1080", "RENDER SCALE\t100%\t1920X1080",
+                                                        "DYNAMIC RESOLUTION\tON\tOFF", "ANTI-ALIASING\tAUTO\tAUTO", "MSAA\t2X\t2X",
+                                                        "AMBIENT OCCLUSION\tGTAO\tGTAO"},
+                  "the picture's settings on the left");
+            check(group(1u) == std::vector<std::string>{"#FRAME RATE\t#YOUR SETTINGS\t#IN USE", "INTERPOLATION\tOFF\tOFF",
+                                                        "FRAME RATE LIMIT\t60 FPS\t60 FPS", "#DISPLAY\t\t", "VSYNC\tON\tON", "HDR\tON\tON"},
+                  "the frame rate's and the display's on the right");
+            s.max_fps = 0.0;
+            r.settings = s;
+            r.refresh_hz = 60.0;
+            check(says("INTERPOLATION\tOFF\tOFF") && says("FRAME RATE LIMIT\tMATCH REFRESH\t60 FPS"), "nothing between on a 60 Hz display");
+            r.refresh_hz = 120.0;
+            check(says("INTERPOLATION\tNATIVE\tOFF") && says("TARGET FRAME RATE\tMATCH REFRESH\t60 FPS"), "pictures between on a 120 Hz display");
+
             s.look = "ray_traced";
             s.render_scale = 67u;
-            s.dynamic_resolution = true;
             s.upscaler_chosen = "dlss";
             s.aa = 1u;
             s.rt_preset = "custom";
             s.rt_levels = {3u, 2u, 1u, 4u, 0u, 2u};
             s.rt_denoiser = "auto";
-            s.present_mode = "vsync";
-            s.vsync_interval = 1u;
             s.max_fps = 120.0;
-            s.hdr = true;
             r.test_mode = "throughput";
             r.settings = s;
             r.yours.settings = s;  // what a run with no limit sets over them
             r.yours.settings.present_mode = "immediate";
             r.yours.settings.vsync_interval = 0u;
             r.yours.settings.max_fps = std::numeric_limits<double>::infinity();
-            bench::ObservedView& ran = r.yours.observed;
-            ran.known = true;
             ran.scene_width = 2560u;
             ran.scene_height = 1440u;
             ran.resolution_share = 0.875;
@@ -213,26 +284,36 @@ int main() {
             ran.denoiser = "ray reconstruction";
             ran.dynamic_resolution = true;
             ran.ray_tracing = true;
-            ran.frame_generation = false;
             ran.hdr = false;
             ran.waits_for_refresh = false;
-            check_marks(table(), 3u, "settings marks");
-            check(says("TEST MODE\tNO FRAME RATE LIMIT") && says("LOOK\tRAY TRACED\tRAY TRACED") && says("INTERNAL RESOLUTION\t67%\t2560X1440") &&
-                      says("DYNAMIC RESOLUTION\tON\t88%") && says("UPSCALING\t\"DLSS\t\"DLSS") && says("ANTI-ALIASING\t\"SMAA\t\"SMAA"),
+            check_marks(table(), 6u, "settings marks");
+            check(says("LOOK\tRAY TRACED\tRAY TRACED") && says("INTERNAL RESOLUTION\tNATIVE\t1920X1080") && says("RENDER SCALE\t67%\t2560X1440") &&
+                      says("DYNAMIC RESOLUTION\tON\t88%") && says("UPSCALING\t\"DLSS\t\"DLSS"),
                   "the picture's settings");
-            check(says("RAY TRACING PRESET\tCUSTOM\tCUSTOM") && says("SUN SHADOWS\tHIGH\tHIGH") && says("LOCAL AND EMISSIVE LIGHTS\tMEDIUM\tMEDIUM") &&
-                      says("SKY AND INDIRECT LIGHTING\tLOW\tLOW") && says("REFLECTIONS\tULTRA\tULTRA") &&
-                      says("WATER, GLASS AND CRYSTALS\tOFF\tOFF") && says("VOLUMETRICS\tMEDIUM\tMEDIUM") &&
-                      says("DENOISER\tAUTO\tRAY RECONSTRUCTION"),
-                  "the six ray tracing levels and the denoiser that ran");
-            check(says("VSYNC\tON\tOFF") && says("FRAME RATE LIMIT\t120 FPS\tUNLIMITED") && says("HDR\tON\tOFF"),
+            check(!names("ANTI-ALIASING") && !names("MSAA") && !names("AMBIENT OCCLUSION"), "no line where the menu has no row");
+            check(group(1u) == std::vector<std::string>{"#RAY TRACING\t#YOUR SETTINGS\t#IN USE", "RAY TRACING PRESET\tCUSTOM\tCUSTOM",
+                                                        "SUN SHADOWS\tHIGH\tHIGH", "LOCAL AND EMISSIVE LIGHTS\tMEDIUM\tMEDIUM",
+                                                        "SKY AND INDIRECT LIGHTING\tLOW\tLOW", "REFLECTIONS\tULTRA\tULTRA",
+                                                        "WATER, GLASS AND CRYSTALS\tOFF\tOFF", "VOLUMETRICS\tMEDIUM\tMEDIUM",
+                                                        "DENOISER\tAUTO\tRAY RECONSTRUCTION", "#DISPLAY\t\t", "VSYNC\tON\tOFF", "HDR\tON\tOFF"},
+                  "ray tracing on the right: the six levels and the denoiser that ran, then the display");
+            check(says("VSYNC\tON\tOFF") && says("#FRAME RATE\t\t") && says("INTERPOLATION\tNATIVE\tNATIVE") &&
+                      says("TARGET FRAME RATE\t120 FPS\tUNLIMITED") && says("HDR\tON\tOFF"),
                   "what the run set over them, and what the display did not take");
+            check(group(0u).back() == "TARGET FRAME RATE\t120 FPS\tUNLIMITED" && group(1u).back() == "HDR\tON\tOFF" &&
+                      group(0u).size() + 3u >= group(1u).size() && group(1u).size() + 3u >= group(0u).size(),
+                  "each further section under the shorter side: the frame rate's left, the display's under ray tracing");
+            s.frame_generation = 1u;
+            r.settings = s;
+            check(says("INTERPOLATION\tDLSS FRAME GENERATION\tNATIVE"), "frame generation asked for that did not run");
+            ran.frame_generation = true;
+            check(says("INTERPOLATION\tDLSS FRAME GENERATION\tDLSS FRAME GENERATION"), "and that did");
             // What was asked for and did not run.
             ran.upscaler = "none";
             ran.denoiser = "none";
             ran.ray_tracing = false;
-            check(says("UPSCALING\t\"DLSS\tOFF") && says("LOOK\tRAY TRACED\tNOT RUNNING") && says("RAY TRACING PRESET\tCUSTOM\tNOT RUNNING") &&
-                      says("SUN SHADOWS\tHIGH\tOFF") && says("DENOISER\tAUTO\tNOT RUNNING"),
+            check(says("UPSCALING\t\"DLSS\tOFF") && says("ANTI-ALIASING\tSMAA\tSMAA") && says("LOOK\tRAY TRACED\tNOT RUNNING") &&
+                      says("RAY TRACING PRESET\tCUSTOM\tNOT RUNNING") && says("SUN SHADOWS\tHIGH\tOFF") && says("DENOISER\tAUTO\tNOT RUNNING"),
                   "a fallback is seen");
             ran.denoiser = "metalfx denoised";
             check(says("DENOISER\tAUTO\tMETALFX"), "MetalFX's denoiser is never called Ray Reconstruction");
@@ -277,8 +358,7 @@ int main() {
             check_marks(page.table, 4u, "comparison marks");
             for (const std::string& line : split(page.table, '\n')) {
                 const std::vector<std::string> cells = split(line, '\t');
-                check(cells.size() < 3u || cells[2].empty() || (cells[2][0] != '<' && cells[2].rfind("#<", 0) != 0),
-                      "the third column is never taken for a second group");
+                for (const std::string& cell : cells) check(cell.empty() || cell[0] != '|', "a comparison is one group");
             }
             check(page.table.rfind("\t#\"2026-11-15 01:43\t#\"2026-11-15 01:43\t#CHANGE\n", 0) == 0, "the dates over the columns");
             check(page.table.find("\nAVERAGE\t*143 FPS\t130 FPS\t\"+10.0%\n") != std::string::npos, "the better average marked");
@@ -309,33 +389,38 @@ int main() {
         check(local.size() == 16u && local[4] == '-' && local[7] == '-' && local[10] == ' ' && local[13] == ':',
               "a local time");
 
-        // The graph's scale: round steps, at most six of them to the top, the top a whole number of them.
-        const double fastest[] = {10.0, 75.0, 130.0, 650.0, 3200.0, 12000.0};
-        const double tops[] = {80.0, 80.0, 150.0, 800.0, 4000.0, 12000.0};
-        const double steps[] = {20.0, 20.0, 25.0, 200.0, 1000.0, 2000.0};
-        for (std::size_t i = 0u; i < 6u; ++i) {
-            check(bench::graph_top(fastest[i]) == tops[i] && bench::graph_step(tops[i]) == steps[i], "a top and its step");
-        }
-
-        // The graph: two stages of part 0 side by side, the other part's frames left out.
+        // The graphs' moments: two stages of part 0 side by side by the time each took, the other part's frames left out.
         std::vector<bench::FrameList> lists(3u);
         lists[0].part = 0u;
-        lists[0].frame_ms.assign(600u, 8.0);
+        lists[0].frame_ms.assign(600u, 8.0f);   // 4.8 s
+        lists[0].frame_ms[300u] = 40.0f;
         lists[1].part = 0u;
-        lists[1].frame_ms.assign(300u, 14.0);
+        lists[1].frame_ms.assign(100u, 16.0f);  // 1.6 s
         lists[2].part = 1u;
-        lists[2].frame_ms.assign(100u, 90.0);
-        const bench::FrameGraph graph = bench::draw_frame_graph(lists, 0u, ui::kBenchmarkGraphWidth, ui::kBenchmarkGraphHeight);
-        check(graph.image.width == 1024u && graph.image.height == 300u && graph.image.rgba.size() == 1024u * 300u * 4u,
-              "the picture's size");
-        check(graph.left < graph.right && graph.right <= 1024u && graph.top < graph.bottom && graph.bottom <= 300u,
-              "the plot inside the picture");
-        check(graph.top_fps == 150.0 && graph.step_fps == 25.0, "the top over the fastest column (125 FPS)");
-        check(graph.stage_starts.size() == 2u && graph.stage_starts[0] == graph.left &&
-                  graph.stage_starts[1] > graph.stage_starts[0] && graph.stage_starts[1] < graph.right,
-              "each stage's first column");
-        check(bench::draw_frame_graph(lists, 2u, 1024u, 300u).image.rgba.empty(), "no frames: no picture");
-        check(bench::draw_frame_graph(lists, 0u, 100u, 300u).image.rgba.empty(), "too narrow: no picture");
+        lists[2].frame_ms.assign(100u, 90.0f);
+        const bench::FrameGraph graph = bench::frame_graph(lists, 0u, ui::kBenchmarkGraphColumns);
+        check(graph.mean_ms.size() == 240u && graph.longest_ms.size() == 240u, "as many moments as asked for");
+        check(graph.stage_starts == std::vector<unsigned>{0u, 180u}, "each stage by its share of the time");
+        unsigned slow = 0u;
+        for (std::size_t i = 0u; i < 240u; ++i) {
+            check(graph.mean_ms[i] <= graph.longest_ms[i], "a moment's longest frame is no shorter than its mean");
+            slow += graph.longest_ms[i] == 40.0f ? 1u : 0u;
+            check(i < 180u ? graph.mean_ms[i] >= 8.0f && graph.mean_ms[i] <= 40.0f : graph.mean_ms[i] == 16.0f, "its own stage's frames");
+        }
+        check(slow >= 1u && slow <= 2u, "one long frame stays in its moment");
+        {
+            // More moments than frames: each inside a frame shows it. A stage of one frame still has a column.
+            std::vector<bench::FrameList> few(2u);
+            few[0].frame_ms.assign(3u, 20.0f);
+            few[1].frame_ms.assign(1u, 0.01f);
+            few[1].frame_ms.push_back(std::numeric_limits<float>::quiet_NaN());
+            const bench::FrameGraph sparse = bench::frame_graph(few, 0u, 64u);
+            check(sparse.mean_ms.size() == 64u && sparse.stage_starts == std::vector<unsigned>{0u, 63u}, "a short stage has a column");
+            for (std::size_t i = 0u; i < 63u; ++i) check(sparse.longest_ms[i] == 20.0f, "a moment inside a frame");
+            check(sparse.longest_ms[63] == 0.01f, "what is no time is left out");
+        }
+        check(bench::frame_graph(lists, 2u, 240u).mean_ms.empty(), "no frames: no graph");
+        check(bench::frame_graph(lists, 0u, 10u).mean_ms.empty() && bench::frame_graph(lists, 0u, 5000u).mean_ms.empty(), "no such size");
     } catch (const std::exception& e) {
         std::cerr << "FAILED: " << e.what() << "\n";
         return 1;

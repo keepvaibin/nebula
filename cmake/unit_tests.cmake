@@ -237,6 +237,11 @@ endif()
 # The benchmark's measures (benchmark.h, render/gpu_pass_times.h) and the faults planted for each of their checks.
 galaxy_test(galaxy_benchmark_tests SOURCES ${rt}/benchmark_tests.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp
     ${render_src}/gpu_pass_times.cpp)
+# Whether the device is online, as its system says, for the menu's Send to developer.
+galaxy_test(galaxy_connectivity_tests SOURCES ${rt}/connectivity_tests.cpp ${rt}/connectivity.cpp)
+if(APPLE)
+    target_link_libraries(galaxy_connectivity_tests PRIVATE "-framework Network")
+endif()
 galaxy_test(galaxy_diag_report_tests SOURCES ${rt}/diag_report_tests.cpp ${rt}/diag_report.cpp ${rt}/diag_seal.cpp ${rt}/strict_json.cpp
     ${render_src}/gpu_pass_times.cpp LIBS nebula_archive nebula_bssl_crypto)
 target_compile_definitions(galaxy_diag_report_tests PRIVATE

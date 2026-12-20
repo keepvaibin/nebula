@@ -19,6 +19,7 @@ namespace galaxy::ui {
     if (pass == "present") return "SCREEN OUTPUT";
     if (pass == "camera") return "CAMERA EFFECTS";
     if (pass == "uploads") return "DATA UPLOADS";
+    if (pass == "poses") return "CHARACTER POSES";
     return nullptr;
 }
 

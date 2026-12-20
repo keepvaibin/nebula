@@ -12,6 +12,7 @@
 #include "Game/Screen/LayoutActor.hpp"
 #include "Game/Screen/LayoutCoreUtil.hpp"
 #include "Game/Screen/LayoutManager.hpp"
+#include "Game/Screen/NebulaBenchmarkSummary.hpp"
 #include "Game/Screen/NebulaIcons.hpp"
 #include "Game/Screen/NebulaPaneKit.hpp"
 #include "Game/Screen/NebulaRichPage.hpp"
@@ -354,16 +355,16 @@ namespace {
     // The benchmark's two questions: a wider window than the others, as tall as their text.
     const f32 cLongQuestionWidth = 580.0f;
     // The benchmark's results window: its title and the page's number over the page's table and, on the summary, the
-    // frame-time graph with its scale's values, the 60 and 30 FPS lines' names and the stages' numbers around it.
+    // frame rate and frame time graphs beside it (NebulaBenchmarkSummary.hpp).
     const f32 cResultsTitleSize = 19.0f;
     const f32 cResultsNumberSize = 12.0f;
     const f32 cResultsGap = 16.0f;      // the title to the page, the graph to the table, the page to the answers
-    const f32 cResultsMostHigh = 0.75f; // at most 3:4 of its width high: on a tall screen it does not stand mostly empty
+    const f32 cResultsMostHigh = 1.2f;  // at most this of its width high: on a tall screen it does not stand mostly empty
     const f32 cTableSize = 13.5f;
     const f32 cTableLine = 21.0f;       // a line's height
     const f32 cTableHeadingGap = 7.0f;  // over a heading that is not its list's first line
-    const f32 cTableGap = 26.0f;        // between two columns
-    const f32 cTableGroupGap = 48.0f;   // between two groups side by side; half of it between them one under the other
+    const f32 cTableGap = 22.0f;        // between two columns
+    const f32 cTableGroupGap = NebulaBenchmarkSummary::cGutter;  // between two groups side by side; half of it one under the other
     const s32 cTableColumnsMax = 8;
     const s32 cTableLinesMax = 64;
     const s32 cTableCellsMax = 256;
@@ -374,18 +375,21 @@ namespace {
     const u32 cRichBoxesMost = 96;
     const u32 cRichOversMost = 64;
     const u32 cRichTextRoom = 320;
-    const f32 cGraphLabelSize = 10.5f;
-    const f32 cGraphLabelGap = 6.0f;    // the scale's values and the lines' names from the picture
-    const f32 cGraphStageRow = 15.0f;   // the stages' numbers over the picture
-    const f32 cGraphMinHeight = 56.0f;  // the picture's least height: the table gets smaller before it does
-    const s32 cGraphValuesMax = 8;
-    const s32 cGraphStagesMax = 24;
+    const f32 cGraphNameSize = 11.5f;
+    const f32 cGraphLabelSize = 9.5f;
+    const f32 cGraphSwatch = 15.0f;     // a broken line's sample before its value
+    const f32 cGraphSwatchGap = 4.0f;
     const s32 cQuestionNum = sizeof(cQuestions) / sizeof(cQuestions[0]);
 
     // The send's question and screens, which take the results window's place when asked from it.
     bool isSendScreen(u32 status) {
         return status == NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_ASK || status == NEBULA_SETTINGS_STATUS_BENCHMARK_SENDING ||
                status == NEBULA_SETTINGS_STATUS_BENCHMARK_SENT || status == NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_FAILED;
+    }
+
+    // The height of the results window, and of its send screens, `width` wide where at most `tallest` fits.
+    f32 resultsHeight(f32 width, f32 tallest) {
+        return width * cResultsMostHigh < tallest ? width * cResultsMostHigh : tallest;
     }
 
     // Whether a question asked `when` (Question*) is the one its status's `number` picks.
@@ -604,6 +608,20 @@ namespace {
         bool mHeading;
         bool mShown;  // the shown run's line
         f32 mWidth;
+    };
+    // The words round one of the summary's graphs: its name, which way is better, the values its two broken lines stand for,
+    // its scale's values, the word for the stages and their numbers; each as wide as measured.
+    struct GraphWords {
+        TextBox* mName;
+        TextBox* mHint;
+        TextBox* mReferences[NebulaBenchmarkSummary::cReferences];
+        TextBox* mTicks[NebulaBenchmarkSummary::cTicksMost];
+        TextBox* mStageWord;
+        TextBox* mStages[NebulaBenchmarkSummary::cStagesMost];
+        f32 mNameWidth;
+        f32 mHintWidth;
+        f32 mReferenceWidths[NebulaBenchmarkSummary::cReferences];
+        f32 mStageWidths[NebulaBenchmarkSummary::cStagesMost];
     };
     // A line of the table: it has cells in the first group (or the only one), in the second; a heading there.
     enum { LineFirst = 1, LineSecond = 2, LineFirstHeading = 4, LineSecondHeading = 8 };
@@ -1510,6 +1528,61 @@ namespace {
 // rows with the selected one's highlight, the line under the page with the hints and the pointer's Apply and Back, and
 // a question over it all when the host asks one. GameSystem draws it over the scene, which waits while it is shown.
 // The HOME Menu is the same screen without the page: its window is the questions'.
+namespace {
+    // A graph's shapes (NebulaRunGraph.hpp, NebulaBenchmarkSummary.hpp) over the pane whose matrix is loaded, at its alpha.
+    template < class Quads >
+    void drawQuads(const Quads& rQuads, u32 alpha) {
+        const u32 count = rQuads.count() * 4;
+        if (count == 0) {
+            return;
+        }
+        SiteMaterial material;
+        material.init(NEBULA_SHADER_VERTEX_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
+        material.constants[0] = 0.0f;
+        TypedDraw site = TypedDraw::eyeSpace(material, Ui::detail::GetDrawMtx());
+        VertexPC* const pTo = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, count);
+        if (pTo == nullptr) {
+            return;
+        }
+        const NebulaRunGraph::Corner* const pFrom = rQuads.corners();
+        for (u32 i = 0; i < count; i++) {
+            const NebulaRunGraph::Corner corner = NebulaRunGraph::toPane(pFrom[i]);
+            const u32 color = corner.color;
+            pTo[i].x = corner.x;
+            pTo[i].y = corner.y;
+            pTo[i].z = 0.0f;
+            pTo[i].color = Rgba8(static_cast< u8 >(color >> 24), static_cast< u8 >(color >> 16), static_cast< u8 >(color >> 8),
+                                 static_cast< u8 >((color & 0xFF) * alpha / 255));
+        }
+    }
+
+    // The running benchmark's line and bars, drawn in their place among the panel's panes.
+    class RunGraphPane : public Pane {
+    public:
+        explicit RunGraphPane(Ui::Layout& rLayout) : Pane(rLayout) {}
+
+        virtual void DrawSelf(const Ui::DrawInfo& rInfo) override {
+            LoadMtx(rInfo);
+            drawQuads(mQuads, mGlbAlpha);
+        }
+
+        NebulaRunGraph::Quads mQuads;
+    };
+
+    // The summary's two graphs and the lines between its figures, the same way.
+    class SummaryPane : public Pane {
+    public:
+        explicit SummaryPane(Ui::Layout& rLayout) : Pane(rLayout) {}
+
+        virtual void DrawSelf(const Ui::DrawInfo& rInfo) override {
+            LoadMtx(rInfo);
+            drawQuads(mQuads, mGlbAlpha);
+        }
+
+        NebulaBenchmarkSummary::Quads mQuads;
+    };
+}  // namespace
+
 class NebulaSettingsScreen : public LayoutActor {
 public:
     NebulaSettingsScreen();
@@ -1593,7 +1666,12 @@ private:
     void readGraph(const NebulaSettingsView& rView);
     f32 measureTable(s32 shape, f32* pWidth, f32* pHeight, f32* pSecondTop);
     void placeResults(f32 panelWidth, f32 height, f32 answersY);
-    void placeGraph(f32 top, f32 width, f32 height);
+    bool makeGraphWords();
+    void hideGraphs();
+    template < class Do >
+    void eachGraphWord(Do call);
+    void placeSummary(f32 middle, f32 width, f32 height, f32 unit);
+    void placeGraph(s32 which, const NebulaBenchmarkSummary::Places& rPlaces, f32 middle, f32 unit);
     Picture* readyModPicture(bool shown);
     void fillHdr(const NebulaSettingsView& rView, const Question& rQuestion);
     void placeHdr(const NebulaSettingsView& rView, f32 panelWidth, f32 height);
@@ -1765,26 +1843,20 @@ private:
     MR::GrowBuffer< f32 > mLineTops;
     s32 mTableLines;
     s32 mTableColumns;
-    bool mTableGrouped;
+    s32 mTableSplit;  // the second group's first column; 0: one group
     f32 mColumnX[cTableColumnsMax];
     f32 mColumnWidth[cTableColumnsMax];
     f32 mTableScale;  // the cells' text size as set, of cTableSize
     // The summary's graph: the plot inside the picture (texels), its scale, the stages' first columns, and its labels.
     bool mGraph;
-    u32 mGraphLeft;
-    u32 mGraphTop;
-    u32 mGraphRight;
-    u32 mGraphBottom;
-    f32 mGraphTopFps;
-    f32 mGraphStepFps;
-    f32 mGraphSide;  // the room each side of the picture for its labels
-    TextBox* mGraphValues[cGraphValuesMax];
-    f32 mGraphValueFps[cGraphValuesMax];
-    s32 mGraphValueCount;
-    TextBox* mGraphLines[2];  // 60 FPS, 30 FPS
-    TextBox* mGraphStages[cGraphStagesMax];
-    f32 mGraphStageWidths[cGraphStagesMax];
-    u32 mGraphStageStarts[cGraphStagesMax];
+    u32 mGraphColumns;
+    f32 mGraphMean[NebulaBenchmarkSummary::cColumnsMost];     // each moment's mean frame time, in milliseconds
+    f32 mGraphLongest[NebulaBenchmarkSummary::cColumnsMost];  // and its longest frame's
+    NebulaBenchmarkSummary::Axis mGraphAxes[2];               // the frame rate's, the frame time's
+    f32 mGraphSide;                                           // the widest word left of a plot
+    GraphWords mGraphWords[2];
+    SummaryPane* mSummaryPane;  // the graphs, and the lines between the table's rows
+    u32 mGraphStageStarts[NebulaBenchmarkSummary::cStagesMost];
     s32 mGraphStageCount;
     // The HDR calibration: the black over the screen at the test box's steps, the title, the level and its keys, the
     // slider's knob (its track and fill are the download's bar); as fillHdr measured them for the screen: the window's
@@ -2071,21 +2143,18 @@ NebulaSettingsScreen::NebulaSettingsScreen()
     memset(&mLineTops, 0, sizeof(mLineTops));
     mTableLines = 0;
     mTableColumns = 0;
-    mTableGrouped = false;
+    mTableSplit = 0;
     memset(mColumnX, 0, sizeof(mColumnX));
     memset(mColumnWidth, 0, sizeof(mColumnWidth));
     mTableScale = 1.0f;
     mGraph = false;
-    mGraphLeft = mGraphTop = mGraphRight = mGraphBottom = 0;
-    mGraphTopFps = 0.0f;
-    mGraphStepFps = 0.0f;
+    mGraphColumns = 0;
+    memset(mGraphMean, 0, sizeof(mGraphMean));
+    memset(mGraphLongest, 0, sizeof(mGraphLongest));
+    memset(mGraphAxes, 0, sizeof(mGraphAxes));
     mGraphSide = 0.0f;
-    memset(mGraphValues, 0, sizeof(mGraphValues));
-    memset(mGraphValueFps, 0, sizeof(mGraphValueFps));
-    mGraphValueCount = 0;
-    memset(mGraphLines, 0, sizeof(mGraphLines));
-    memset(mGraphStages, 0, sizeof(mGraphStages));
-    memset(mGraphStageWidths, 0, sizeof(mGraphStageWidths));
+    memset(mGraphWords, 0, sizeof(mGraphWords));
+    mSummaryPane = nullptr;
     memset(mGraphStageStarts, 0, sizeof(mGraphStageStarts));
     mGraphStageCount = 0;
     mShown.reset();
@@ -2502,29 +2571,8 @@ bool NebulaSettingsScreen::build() {
     setTextStyle(mHdrTitle, cResultsTitleSize, ink().mText, ink().mText, 3);
     setTextStyle(mHdrValue, cHdrValueSize, ink().mAccent, ink().mAccent, 3);
     paint(mHdrKnobEdge, cRowButtonEdge, cRowButtonEdge);
-    for (s32 i = 0; i < cGraphValuesMax; i++) {
-        const MR::FormattedName name("NsGrVal%d", static_cast< int >(i));
-        mGraphValues[i] = makeText(mKits, mQuestionBody, name.c_str(), 16);
-        if (mGraphValues[i] == nullptr) {
-            return false;
-        }
-        setTextStyle(mGraphValues[i], cGraphLabelSize, ink().mSubText, ink().mSubText, 5);
-    }
-    for (s32 i = 0; i < 2; i++) {
-        const MR::FormattedName name("NsGrLine%d", static_cast< int >(i));
-        mGraphLines[i] = makeText(mKits, mQuestionBody, name.c_str(), 16);
-        if (mGraphLines[i] == nullptr) {
-            return false;
-        }
-        setTextStyle(mGraphLines[i], cGraphLabelSize, ink().mSubText, ink().mSubText, 3);
-    }
-    for (s32 i = 0; i < cGraphStagesMax; i++) {
-        const MR::FormattedName name("NsGrStage%d", static_cast< int >(i));
-        mGraphStages[i] = makeText(mKits, mQuestionBody, name.c_str(), 4);
-        if (mGraphStages[i] == nullptr) {
-            return false;
-        }
-        setTextStyle(mGraphStages[i], cGraphLabelSize, ink().mSubText, ink().mSubText, 4);
+    if (!makeGraphWords()) {
+        return false;
     }
     while (mCellBoxesMade < cTableCellsFirst) {
         if (!addCellBox()) {
@@ -2537,7 +2585,6 @@ bool NebulaSettingsScreen::build() {
     return true;
 }
 
-// The next box of the pool the results window's cells are drawn with, hidden until a page needs it.
 // The inks of what build() makes and fill or place never colours again, set once more when HIGH CONTRAST is switched.
 // Chips, tabs, row words, hints, key caps and table cells take theirs as they are filled or placed.
 void NebulaSettingsScreen::inkTexts() {
@@ -2549,7 +2596,6 @@ void NebulaSettingsScreen::inkTexts() {
         setTextColor(mModEmpty[i], k.mSubText, k.mSubText);
         setTextColor(mTabMore[i], k.mAccent, k.mAccent);
         setTextColor(mHalves[i].mLetter, k.mText, k.mText);
-        setTextColor(mGraphLines[i], k.mSubText, k.mSubText);
     }
     setTextColor(mModNotice, k.mAccent, k.mAccent);
     paint(mHighlight, cHighlightFill, k.mHighlightRing);
@@ -2566,12 +2612,7 @@ void NebulaSettingsScreen::inkTexts() {
     setTextColor(mResultsNumber, k.mSubText, k.mSubText);
     setTextColor(mHdrTitle, k.mText, k.mText);
     setTextColor(mHdrValue, k.mAccent, k.mAccent);
-    for (s32 i = 0; i < cGraphValuesMax; i++) {
-        setTextColor(mGraphValues[i], k.mSubText, k.mSubText);
-    }
-    for (s32 i = 0; i < cGraphStagesMax; i++) {
-        setTextColor(mGraphStages[i], k.mSubText, k.mSubText);
-    }
+    eachGraphWord([&](TextBox* pBox, bool name) { setTextColor(pBox, name ? k.mText : k.mSubText, name ? k.mText : k.mSubText); });
     for (s32 i = 0; i < mRowsMade; i++) {
         paint(mRows[i].mMark, k.mChanged, k.mChanged);
     }
@@ -2584,6 +2625,67 @@ void NebulaSettingsScreen::inkTexts() {
     }
 }
 
+// The pane of the summary's graphs and the words round them.
+bool NebulaSettingsScreen::makeGraphWords() {
+    mSummaryPane = mQuestionBody->GetLayout()->NewPane< SummaryPane >();
+    mSummaryPane->SetName("NsSummary");
+    mSummaryPane->mBasePosition = 4;
+    mQuestionBody->AppendChild(mSummaryPane);
+    mSummaryPane->SetVisible(false);
+    bool made = true;
+    const auto make = [&](const char* pName, s32 which, u32 number, u32 room, f32 size, u32 color, s32 anchor) {
+        const MR::FormattedName name("NsGr%s%d_%u", pName, static_cast< int >(which), number);
+        TextBox* const pBox = makeText(mKits, mQuestionBody, name.c_str(), room);
+        made = made && pBox != nullptr;
+        if (pBox != nullptr) {
+            setTextStyle(pBox, size, color, color, anchor);
+            pBox->SetVisible(false);
+        }
+        return pBox;
+    };
+    for (s32 g = 0; g < 2; g++) {
+        GraphWords& rWords = mGraphWords[g];
+        rWords.mName = make("Name", g, 0, 48, cGraphNameSize, ink().mText, 3);
+        rWords.mHint = make("Hint", g, 0, 48, cGraphLabelSize, ink().mSubText, 3);
+        for (u32 i = 0; i < NebulaBenchmarkSummary::cReferences; i++) {
+            rWords.mReferences[i] = make("Ref", g, i, 16, cGraphLabelSize, ink().mSubText, 5);
+        }
+        for (u32 i = 0; i < NebulaBenchmarkSummary::cTicksMost; i++) {
+            rWords.mTicks[i] = make("Tick", g, i, 16, cGraphLabelSize, ink().mSubText, 5);
+        }
+        rWords.mStageWord = make("Word", g, 0, 24, cGraphLabelSize, ink().mSubText, 5);
+        for (u32 i = 0; i < NebulaBenchmarkSummary::cStagesMost; i++) {
+            rWords.mStages[i] = make("Stage", g, i, 4, cGraphLabelSize, ink().mSubText, 4);
+        }
+    }
+    return made;
+}
+
+// Every word round the graphs, and whether it is a graph's name.
+template < class Do >
+void NebulaSettingsScreen::eachGraphWord(Do call) {
+    for (GraphWords& rWords : mGraphWords) {
+        call(rWords.mName, true);
+        call(rWords.mHint, false);
+        call(rWords.mStageWord, false);
+        for (TextBox* const pBox : rWords.mReferences) {
+            call(pBox, false);
+        }
+        for (TextBox* const pBox : rWords.mTicks) {
+            call(pBox, false);
+        }
+        for (TextBox* const pBox : rWords.mStages) {
+            call(pBox, false);
+        }
+    }
+}
+
+void NebulaSettingsScreen::hideGraphs() {
+    mSummaryPane->SetVisible(false);
+    eachGraphWord([](TextBox* pBox, bool) { pBox->SetVisible(false); });
+}
+
+// The next box of the pool the results window's cells are drawn with, hidden until a page needs it.
 bool NebulaSettingsScreen::addCellBox() {
     const s32 i = mCellBoxesMade;
     const MR::FormattedName name("NsCell%d", static_cast< int >(i));
@@ -3252,14 +3354,15 @@ void NebulaSettingsScreen::fillHome(s32 homeView) {
             getText(text, "HomeMenuTitle");
             setTextSize(mQuestionText, cTitleSize);
         } else {
-            // The question, then what it costs.
+            // The question, then what it costs, a blank line between.
             const u32 length = static_cast< u32 >(getText(text, asking == 1 ? "QuitQuestion" : "ResetQuestion"));
             MR::Text16 cost;
             const u32 costLength = static_cast< u32 >(getText(cost, "UnsavedLost"));
-            char16_t* const pText = text.grow(length + 1, length + 1 + costLength + 1);
+            char16_t* const pText = text.grow(length + 1, length + 2 + costLength + 1);
             pText[length] = u'\n';
+            pText[length + 1] = u'\n';
             for (u32 k = 0; k <= costLength; k++) {
-                pText[length + 1 + k] = cost.c_str()[k];
+                pText[length + 2 + k] = cost.c_str()[k];
             }
             setTextSize(mQuestionText, cTextSize + 1.0f);
         }
@@ -3546,15 +3649,7 @@ void NebulaSettingsScreen::hideQuestionExtras() {
     for (s32 i = 0; i < mCellBoxesMade; i++) {
         mCellBoxes[i]->SetVisible(false);
     }
-    for (s32 i = 0; i < cGraphValuesMax; i++) {
-        mGraphValues[i]->SetVisible(false);
-    }
-    for (s32 i = 0; i < 2; i++) {
-        mGraphLines[i]->SetVisible(false);
-    }
-    for (s32 i = 0; i < cGraphStagesMax; i++) {
-        mGraphStages[i]->SetVisible(false);
-    }
+    hideGraphs();
     if (mModPicture != nullptr) {
         mModPicture->SetVisible(false);
     }
@@ -3584,15 +3679,15 @@ void NebulaSettingsScreen::setOff(Button& rButton, bool off) {
 // run does, and the unsaved progress a file in play loses; what a report holds and never holds), or how the send went
 // (why it failed and the error), one under the other, in a window as wide as cLongQuestionWidth and as tall as its text,
 // or in the results window's place when asked from it; the text smaller, down to cLeastScale of its size, when the
-// screen is too short for it. The send's question and its failure are paragraphs, a blank line between them, their
-// lines aligned left in a block centred on the window; the others are short, each line centred.
+// screen is too short for it. Each part is a paragraph, a blank line between two. The send's question, its failure and the
+// list of changes have their lines aligned left in a block centred on the window; the others are short, each line centred.
 void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, const Question& rQuestion) {
     static const char* const cReasons[] = {nullptr, "Diag.NoConnection", "Diag.TooMany", "Diag.ServerBusy", "Diag.Refused",
                                            "Diag.NotMade"};
     const u32 status = rView.status;
     const char* pParts[3] = {nullptr, nullptr, nullptr};
     s32 parts = 0;
-    bool paragraphs = false;
+    bool left = false;
     const char* pDetail = nullptr;
     if (status == NEBULA_SETTINGS_STATUS_BENCHMARK_ASK) {
         pParts[0] = "SettingsBenchmarkAsk";
@@ -3602,13 +3697,13 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
     } else if (status == NEBULA_SETTINGS_STATUS_LEAVE) {
         pParts[0] = (rView.status_number & 0xFFFF) == 1 ? rQuestion.mTextOne : rQuestion.mText;
         parts = rView.long_text != nullptr && rView.long_text[0] != 0 ? 2 : 1;
-        paragraphs = true;
+        left = true;
     } else if (status == NEBULA_SETTINGS_STATUS_BENCHMARK_SEND_ASK) {
         pParts[0] = "Diag.Question";
         pParts[1] = "Diag.WhatSent";
         pParts[2] = "Diag.NeverSent";
         parts = 3;
-        paragraphs = true;
+        left = true;
     } else if (status == NEBULA_SETTINGS_STATUS_BENCHMARK_SENDING) {
         pParts[0] = "Diag.Sending";
         parts = 1;
@@ -3627,7 +3722,7 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
         if (rView.status_text != nullptr && rView.status_text[0] != 0) {
             pDetail = rView.status_text;
         }
-        paragraphs = true;
+        left = true;
     }
     MR::Text16 text;
     text.room(1)[0] = 0;
@@ -3649,21 +3744,19 @@ void NebulaSettingsScreen::fillLongQuestion(const NebulaSettingsView& rView, con
         char16_t* const pText = text.grow(used, used + partLength + 3);
         if (i > 0) {
             pText[used++] = u'\n';
-            if (paragraphs) {
-                pText[used++] = u'\n';
-            }
+            pText[used++] = u'\n';
         }
         for (u32 k = 0; k < partLength; k++) {
             pText[used++] = part.c_str()[k];
         }
         pText[used] = 0;
     }
-    mAskLeft = paragraphs;
-    setAnchor(mQuestionText, paragraphs ? 3 : 4);
+    mAskLeft = left;
+    setAnchor(mQuestionText, left ? 3 : 4);
     const f32 widest = mPanelWidth - cLicenseInset * 2.0f;
     f32 tallest = mPanelHeight - cLicenseInset * 2.0f;
-    if (isSendScreen(status) && (rView.status_number & NEBULA_BENCHMARK_FROM_RESULTS) != 0 && widest * cResultsMostHigh < tallest) {
-        tallest = widest * cResultsMostHigh;  // the results window's height (place)
+    if (isSendScreen(status) && (rView.status_number & NEBULA_BENCHMARK_FROM_RESULTS) != 0) {
+        tallest = resultsHeight(widest, tallest);  // as place has it
     }
     mAskWidth = widest < cLongQuestionWidth ? widest : cLongQuestionWidth;
     const f32 room = mAskWidth - cQuestionMargin * 2.0f;
@@ -3905,7 +3998,7 @@ void NebulaSettingsScreen::dragHdr(const NebulaSettingsView& rView, f32 x) {
 }
 
 // The results window's page from the host's view: its title and number, its table (readTable) and on the summary its
-// graph's labels (readGraph); placeResults lays them out for the window.
+// graphs (readGraph); placeResults lays them out for the window.
 void NebulaSettingsScreen::fillResults(const NebulaSettingsView& rView) {
     MR::Text16 text;
     f32 height = 0.0f;
@@ -3951,7 +4044,7 @@ void NebulaSettingsScreen::readTable(const char* pTable) {
     mCellCount = 0;
     mTableLines = 0;
     mTableColumns = 0;
-    mTableGrouped = false;
+    mTableSplit = 0;
     mTableScale = 1.0f;
     const char* p = pTable != nullptr ? pTable : "";
     while (mTableLines < cTableLinesMax) {
@@ -3983,23 +4076,17 @@ void NebulaSettingsScreen::readTable(const char* pTable) {
         }
         p = pLineEnd + 1;
     }
-    // Two groups side by side: four columns, a third that is left aligned.
-    for (s32 i = 0; i < mCellCount; i++) {
-        if (mTableColumns == 4 && mCells[i].mColumn == 2 && mCells[i].mLeft) {
-            mTableGrouped = true;
-        }
-    }
     // What each cell covers: on to the column before the next cell of its line, else to its group's last; a cell that
     // spans is read from its first column.
     for (s32 i = 0; i < mCellCount; i++) {
         TableCell& rCell = mCells[i];
-        const bool second = mTableGrouped && rCell.mColumn >= 2;
-        const s32 groupLast = mTableGrouped ? (second ? 3 : 1) : mTableColumns - 1;
+        const bool second = mTableSplit > 0 && rCell.mColumn >= mTableSplit;
+        const s32 groupLast = mTableSplit > 0 && !second ? mTableSplit - 1 : mTableColumns - 1;
         const bool nextOnLine = i + 1 < mCellCount && mCells[i + 1].mLine == rCell.mLine;
         s32 last = nextOnLine ? mCells[i + 1].mColumn - 1 : groupLast;
         last = last > groupLast ? groupLast : last;
         rCell.mLast = last > rCell.mColumn ? last : rCell.mColumn;
-        rCell.mLeft = rCell.mLeft || rCell.mColumn == 0 || rCell.mLast > rCell.mColumn || (second && rCell.mColumn == 2);
+        rCell.mLeft = rCell.mLeft || rCell.mColumn == 0 || rCell.mLast > rCell.mColumn || (second && rCell.mColumn == mTableSplit);
         setAnchor(mCellBoxes[i], rCell.mLeft ? 3 : 5);
         u8& rKind = mLineKinds[rCell.mLine];
         rKind |= second ? LineSecond : LineFirst;
@@ -4009,7 +4096,8 @@ void NebulaSettingsScreen::readTable(const char* pTable) {
     }
 }
 
-// A cell from `pBegin` to `pEnd`: its marks ('*' the shown run, '#' a heading, '<' left aligned), then a stage's id
+// A cell from `pBegin` to `pEnd`: its marks ('|' the second group's first column, '*' the shown run, '#' a heading, '<'
+// left aligned), then a stage's id
 // ('@'), a name as it is ('"') or the host's capitals, translated as the rows are. False when no box is left for it.
 bool NebulaSettingsScreen::addCell(s32 line, s32 column, const char* pBegin, const char* pEnd) {
     if (mCellCount >= cTableCellsMax || (mCellCount >= mCellBoxesMade && !addCellBox())) {
@@ -4019,6 +4107,10 @@ bool NebulaSettingsScreen::addCell(s32 line, s32 column, const char* pBegin, con
     rCell.mLine = line;
     rCell.mColumn = column;
     rCell.mLast = column;
+    if (pBegin < pEnd && *pBegin == '|') {
+        mTableSplit = column;
+        pBegin++;
+    }
     rCell.mShown = pBegin < pEnd && *pBegin == '*';
     pBegin += rCell.mShown ? 1 : 0;
     rCell.mHeading = pBegin < pEnd && *pBegin == '#';
@@ -4047,79 +4139,80 @@ bool NebulaSettingsScreen::addCell(s32 line, s32 column, const char* pBegin, con
     return true;
 }
 
-// The summary's graph from the host's view: the plot's place in the picture and its scale, the stages' first columns,
-// and the labels the game writes around it in its own words: each scale line's time, the 60 and 30 FPS lines' names,
-// the stages' numbers.
+// The summary's graphs from the host's view: the run's moments, each graph's scale, and the words round them in the
+// played language.
 void NebulaSettingsScreen::readGraph(const NebulaSettingsView& rView) {
-    for (s32 i = 0; i < cGraphValuesMax; i++) {
-        mGraphValues[i]->SetVisible(false);
-    }
-    for (s32 i = 0; i < 2; i++) {
-        mGraphLines[i]->SetVisible(false);
-    }
-    for (s32 i = 0; i < cGraphStagesMax; i++) {
-        mGraphStages[i]->SetVisible(false);
-    }
-    mGraphValueCount = 0;
+    hideGraphs();
     mGraphStageCount = 0;
     mGraphSide = 0.0f;
-    mGraph = rView.picture != nullptr && rView.graph_right > rView.graph_left && rView.graph_bottom > rView.graph_top &&
-             rView.graph_right <= rView.picture_width && rView.graph_bottom <= rView.picture_height &&
-             rView.graph_top_fps > 0.0f && rView.graph_step_fps > 0.0f;
+    mGraph = rView.graph_columns > 1 && rView.graph_mean_ms != nullptr && rView.graph_longest_ms != nullptr &&
+             rView.graph_stage_starts != nullptr && rView.graph_stage_count > 0;
     if (!mGraph) {
         return;
     }
-    mGraphLeft = rView.graph_left;
-    mGraphTop = rView.graph_top;
-    mGraphRight = rView.graph_right;
-    mGraphBottom = rView.graph_bottom;
-    mGraphTopFps = rView.graph_top_fps;
-    mGraphStepFps = rView.graph_step_fps;
+    using namespace NebulaBenchmarkSummary;
+    mGraphColumns = rView.graph_columns < cColumnsMost ? rView.graph_columns : cColumnsMost;
+    memcpy(mGraphMean, rView.graph_mean_ms, mGraphColumns * sizeof(f32));
+    memcpy(mGraphLongest, rView.graph_longest_ms, mGraphColumns * sizeof(f32));
+    mGraphStageCount = static_cast< s32 >(rView.graph_stage_count < cStagesMost ? rView.graph_stage_count : cStagesMost);
+    memcpy(mGraphStageStarts, rView.graph_stage_starts, static_cast< u32 >(mGraphStageCount) * sizeof(u32));
+    mGraphAxes[0] = fpsAxis(mGraphMean, mGraphColumns);
+    mGraphAxes[1] = msAxis(mGraphLongest, mGraphColumns);
+
     MR::Text16 text;
-    f32 width = 0.0f;
-    f32 height = 0.0f;
-    f32 side = 0.0f;
-    for (f32 fps = mGraphStepFps; fps < mGraphTopFps - 0.01f && mGraphValueCount < cGraphValuesMax; fps += mGraphStepFps) {
-        // As the host writes a rate ("120 FPS"), so the table's row names it. The steps are whole numbers.
-        const MR::FormattedName value("%d FPS", static_cast< int >(fps + 0.5f));
-        translateLine(text, value.c_str(), false);
-        TextBox* const pBox = mGraphValues[mGraphValueCount];
+    f32 high = 0.0f;
+    const auto show = [&](TextBox* pBox) {
+        f32 width = 0.0f;
         setText(pBox, text.c_str());
-        measure(pBox, 4000.0f, &width, &height);
-        side = width > side ? width : side;
-        mGraphValueFps[mGraphValueCount++] = fps;
-    }
-    static const char* const cLineNames[] = {"60 FPS", "30 FPS"};
-    for (s32 i = 0; i < 2; i++) {
-        translateLine(text, cLineNames[i], false);
-        setText(mGraphLines[i], text.c_str());
-        measure(mGraphLines[i], 4000.0f, &width, &height);
-        side = width > side ? width : side;
-    }
-    mGraphSide = side + cGraphLabelGap;
-    const u32 stages = rView.graph_stage_starts != nullptr ? rView.graph_stage_count : 0u;
-    mGraphStageCount = stages < static_cast< u32 >(cGraphStagesMax) ? static_cast< s32 >(stages) : cGraphStagesMax;
-    for (s32 i = 0; i < mGraphStageCount; i++) {
-        mGraphStageStarts[i] = rView.graph_stage_starts[i];
-        const MR::FormattedName digits("%d", static_cast< int >(i + 1));
-        fromUtf8(text, 0, digits.c_str());
-        setText(mGraphStages[i], text.c_str());
-        measure(mGraphStages[i], 4000.0f, &mGraphStageWidths[i], &height);
+        measure(pBox, 4000.0f, &width, &high);
+        return width;
+    };
+    const auto say = [&](TextBox* pBox, const char* pHostText) {
+        translateLine(text, pHostText, false);
+        return show(pBox);
+    };
+    const auto figure = [&](TextBox* pBox, const char* pDigits) {
+        fromUtf8(text, 0, pDigits);
+        return show(pBox);
+    };
+    const auto widen = [&](f32 width) { mGraphSide = width > mGraphSide ? width : mGraphSide; };
+    static const char* const cNames[2] = {"FRAME RATE (FPS)", "FRAME TIME (MS)"};
+    static const char* const cHints[2] = {"HIGHER IS BETTER", "LOWER IS BETTER"};
+    static const char* const cLines[2][cReferences] = {{"60", "30"}, {"16.7", "33.3"}};
+    for (s32 g = 0; g < 2; g++) {
+        GraphWords& rWords = mGraphWords[g];
+        rWords.mNameWidth = say(rWords.mName, cNames[g]);
+        rWords.mHintWidth = say(rWords.mHint, cHints[g]);
+        for (u32 i = 0; i < cReferences; i++) {
+            rWords.mReferenceWidths[i] = figure(rWords.mReferences[i], cLines[g][i]);
+        }
+        for (u32 i = 0; i < mGraphAxes[g].ticks() && i < cTicksMost; i++) {
+            const MR::FormattedName value("%d", static_cast< int >(mGraphAxes[g].mStep * static_cast< f32 >(i) + 0.5f));
+            widen(figure(rWords.mTicks[i], value.c_str()));
+        }
+        widen(say(rWords.mStageWord, "STAGE"));
+        for (s32 i = 0; i < mGraphStageCount; i++) {
+            const MR::FormattedName number("%d", static_cast< int >(i + 1));
+            rWords.mStageWidths[i] = figure(rWords.mStages[i], number.c_str());
+        }
     }
 }
 
 // The table in `shape` (0 one list; two groups: 1 side by side, 2 the second under the first) at cTableSize: each
-// column's place and width (mColumnX, mColumnWidth: the second group's columns are 2 and 3 side by side, 0 and 1 under
-// the first), each line's top in its list (mLineTops), its size, and where the second list starts under the first.
+// column's place and width (mColumnX, mColumnWidth: side by side the second group's columns follow the first's, else they
+// stand under them), each line's top in its list (mLineTops), its size, and where the second list starts under the first.
 f32 NebulaSettingsScreen::measureTable(s32 shape, f32* pWidth, f32* pHeight, f32* pSecondTop) {
-    const s32 columns = shape == 2 ? 2 : mTableColumns < cTableColumnsMax ? mTableColumns : cTableColumnsMax;
+    const s32 split = mTableSplit;
+    const s32 all = mTableColumns < cTableColumnsMax ? mTableColumns : cTableColumnsMax;
+    const s32 columns = shape != 2 ? all : all - split > split ? all - split : split;
     for (s32 c = 0; c < cTableColumnsMax; c++) {
         mColumnWidth[c] = 0.0f;
     }
+    const auto shiftOf = [&](const TableCell& rCell) { return shape == 2 && rCell.mColumn >= split ? split : 0; };
     // A column is as wide as its widest cell that does not span.
     for (s32 i = 0; i < mCellCount; i++) {
         const TableCell& rCell = mCells[i];
-        const s32 column = shape == 2 && rCell.mColumn >= 2 ? rCell.mColumn - 2 : rCell.mColumn;
+        const s32 column = rCell.mColumn - shiftOf(rCell);
         if (rCell.mLast == rCell.mColumn && column < cTableColumnsMax && rCell.mWidth > mColumnWidth[column]) {
             mColumnWidth[column] = rCell.mWidth;
         }
@@ -4130,7 +4223,7 @@ f32 NebulaSettingsScreen::measureTable(s32 shape, f32* pWidth, f32* pHeight, f32
         f32 x = 0.0f;
         for (s32 c = 0; c < columns; c++) {
             // The groups' gap only between two: a first group with no cells takes no room.
-            if (shape == 1 && c == 2 && x > 0.0f) {
+            if (shape == 1 && c == split && x > 0.0f) {
                 x += cTableGroupGap - cTableGap;
             }
             mColumnX[c] = x;
@@ -4143,9 +4236,8 @@ f32 NebulaSettingsScreen::measureTable(s32 shape, f32* pWidth, f32* pHeight, f32
         if (rCell.mLast == rCell.mColumn) {
             continue;
         }
-        const s32 shift = shape == 2 && rCell.mColumn >= 2 ? 2 : 0;
-        const s32 first = rCell.mColumn - shift;
-        const s32 last = rCell.mLast - shift;
+        const s32 first = rCell.mColumn - shiftOf(rCell);
+        const s32 last = rCell.mLast - shiftOf(rCell);
         if (last >= columns) {
             continue;
         }
@@ -4187,9 +4279,10 @@ f32 NebulaSettingsScreen::measureTable(s32 shape, f32* pWidth, f32* pHeight, f32
 }
 
 // The results window laid out for a window `panelWidth` x `height`, its answers' middle at `answersY`: the title
-// centred over the page with the page's number at the window's right; under it, centred between the title and the
-// answers, the graph (the summary's) over the table. The table takes the arrangement whose text can be largest and is
-// made smaller when the window is; the graph takes the room left, its shape kept.
+// centred over the page with the page's number at the window's right; under it, between the title and the answers, the
+// page: the summary's graphs and figures (placeSummary), else the table on the room's middle. The table takes the
+// arrangement whose text can be largest and is made smaller when the window is. Two groups side by side have a half of
+// the room each, or, when one needs more, what it needs; a thin line divides each two rows.
 void NebulaSettingsScreen::placeResults(f32 panelWidth, f32 height, f32 answersY) {
     const f32 top = height * 0.5f - cQuestionMargin;
     const f32 titleY = top - cResultsTitleSize * cCapHeight * 0.5f;
@@ -4204,8 +4297,15 @@ void NebulaSettingsScreen::placeResults(f32 panelWidth, f32 height, f32 answersY
     const f32 roomBottom = answersY + cButtonHeight * 0.5f + cResultsGap;
     const f32 roomWidth = panelWidth - cQuestionMargin * 2.0f;
     const f32 roomHeight = roomTop - roomBottom;
-    const bool graph = mGraph && mModPictureReady && mModPictureWidth > 0 && mModPictureHeight > 0;
-    const f32 graphLeast = graph ? cGraphStageRow + cGraphMinHeight + (mCellCount > 0 ? cResultsGap : 0.0f) : 0.0f;
+    const f32 middle = (roomTop + roomBottom) * 0.5f;
+    const u32 lines = NebulaHost::layer2DLines();
+    const f32 unit = mHeight / (lines != 0u ? static_cast< f32 >(lines) : 1368.0f);  // one of the screen's lines
+    mSummaryPane->mQuads.clear();
+    mSummaryPane->SetVisible(true);
+    if (mGraph) {
+        placeSummary(middle, roomWidth, roomHeight, unit);
+        return;
+    }
 
     // The arrangement: one list, or two groups side by side or one under the other.
     f32 tableWidth = 0.0f;
@@ -4213,16 +4313,17 @@ void NebulaSettingsScreen::placeResults(f32 panelWidth, f32 height, f32 answersY
     f32 secondTop = 0.0f;
     s32 shape = 0;
     f32 scale = 1.0f;
-    for (s32 tried = mTableGrouped ? 1 : 0; tried <= (mTableGrouped ? 2 : 0); tried++) {
+    const s32 firstTried = mTableSplit > 0 ? 1 : 0;
+    for (s32 tried = firstTried; tried <= firstTried * 2; tried++) {
         f32 w = 0.0f;
         f32 h = 0.0f;
         f32 second = 0.0f;
         measureTable(tried, &w, &h, &second);
         f32 s = 1.0f;
         s = w > 0.0f && roomWidth / w < s ? roomWidth / w : s;
-        s = h > 0.0f && (roomHeight - graphLeast) / h < s ? (roomHeight - graphLeast) / h : s;
+        s = h > 0.0f && roomHeight / h < s ? roomHeight / h : s;
         s = s > 0.05f ? s : 0.05f;
-        if (tried == (mTableGrouped ? 1 : 0) || s > scale + 0.001f) {
+        if (tried == firstTried || s > scale + 0.001f) {
             shape = tried;
             scale = s;
         }
@@ -4235,33 +4336,33 @@ void NebulaSettingsScreen::placeResults(f32 panelWidth, f32 height, f32 answersY
         }
     }
 
-    // The graph in what the table leaves, as wide as the window allows with its labels each side.
-    f32 pictureWidth = 0.0f;
-    f32 pictureHeight = 0.0f;
-    if (graph) {
-        const f32 aspect = static_cast< f32 >(mModPictureHeight) / static_cast< f32 >(mModPictureWidth);
-        const f32 widest = roomWidth - mGraphSide * 2.0f;
-        const f32 tallest = roomHeight - tableHeight * scale - (mCellCount > 0 ? cResultsGap : 0.0f) - cGraphStageRow;
-        pictureHeight = widest * aspect < tallest ? widest * aspect : tallest;
-        pictureWidth = pictureHeight / aspect;
-    }
-    const bool graphShown = graph && pictureHeight >= cGraphMinHeight * 0.5f && pictureWidth > 1.0f;
-    const f32 graphBlock = graphShown ? cGraphStageRow + pictureHeight + (mCellCount > 0 ? cResultsGap : 0.0f) : 0.0f;
-    const f32 blockTop = (roomTop + roomBottom) * 0.5f + (graphBlock + tableHeight * scale) * 0.5f;
-    if (graphShown) {
-        placeGraph(blockTop - cGraphStageRow, pictureWidth, pictureHeight);
-    } else {
-        placeGraph(0.0f, 0.0f, 0.0f);
+    // Each group's left, and how much wider than its columns it is: its first column at its left, the others at its right.
+    f32 lefts[2] = {-tableWidth * scale * 0.5f, -tableWidth * scale * 0.5f};
+    f32 widths[2] = {tableWidth * scale, tableWidth * scale};
+    f32 naturals[2] = {widths[0], widths[1]};
+    const f32 secondX = shape == 1 ? mColumnX[mTableSplit] : 0.0f;
+    if (shape == 1 && secondX > 0.0f) {
+        const f32 gap = cTableGroupGap * scale;
+        naturals[0] = secondX * scale - gap;
+        naturals[1] = (tableWidth - secondX) * scale;
+        const f32 half = (roomWidth - gap) * 0.5f;
+        widths[0] = naturals[1] > half ? roomWidth - gap - naturals[1] : naturals[0] > half ? naturals[0] : half;
+        widths[1] = roomWidth - gap - widths[0];
+        lefts[0] = -roomWidth * 0.5f;
+        lefts[1] = lefts[0] + widths[0] + gap;
     }
 
-    // The cells: each at its column's left (left aligned) or its last column's right, on its line's middle.
-    const f32 tableTop = blockTop - graphBlock;
-    const f32 tableLeft = -tableWidth * scale * 0.5f;
+    // The cells: each at its column's left (left aligned) or its last column's right, on its line's middle; between each
+    // two lines a thin one.
+    const f32 tableTop = middle + tableHeight * scale * 0.5f;
     const f32 size = cTableSize * scale;
+    const auto lineTopOf = [&](s32 line, s32 group) {
+        return tableTop - (mLineTops[line * 2 + group] + (shape == 2 && group == 1 ? secondTop : 0.0f)) * scale;
+    };
     for (s32 i = 0; i < mCellCount; i++) {
         const TableCell& rCell = mCells[i];
-        const bool second = mTableGrouped && rCell.mColumn >= 2;
-        const s32 shift = shape == 2 && second ? 2 : 0;
+        const s32 group = mTableSplit > 0 && rCell.mColumn >= mTableSplit ? 1 : 0;
+        const s32 shift = shape == 2 && group == 1 ? mTableSplit : 0;
         const s32 first = rCell.mColumn - shift;
         const s32 last = rCell.mLast - shift;
         TextBox* const pBox = mCellBoxes[i];
@@ -4269,71 +4370,120 @@ void NebulaSettingsScreen::placeResults(f32 panelWidth, f32 height, f32 answersY
             pBox->SetVisible(false);
             continue;
         }
-        const f32 lineTop = mLineTops[rCell.mLine * 2 + (second ? 1 : 0)] + (shape == 2 && second ? secondTop : 0.0f);
-        const f32 y = tableTop - (lineTop + cTableLine * 0.5f) * scale;
-        const f32 x = rCell.mLeft ? mColumnX[first] : mColumnX[last] + mColumnWidth[last];
-        pBox->mTranslate = Vec3f(tableLeft + x * scale, textCentre(y, size), 0.0f);
+        const f32 start = shape == 1 && group == 1 ? secondX : 0.0f;
+        const f32 x = (rCell.mLeft ? mColumnX[first] : mColumnX[last] + mColumnWidth[last]) - start;
+        const bool lead = rCell.mLeft && rCell.mColumn == (group == 1 ? mTableSplit : 0);
+        const f32 y = lineTopOf(rCell.mLine, group) - cTableLine * scale * 0.5f;
+        pBox->mTranslate = Vec3f(lefts[group] + x * scale + (lead ? 0.0f : widths[group] - naturals[group]), textCentre(y, size), 0.0f);
         pBox->SetVisible(true);
+    }
+    for (s32 group = 0; group < (mTableSplit > 0 ? 2 : 1); group++) {
+        bool before = false;
+        for (s32 line = 0; line < mTableLines; line++) {
+            if ((mLineKinds[line] & (group == 0 ? LineFirst : LineSecond)) == 0) {
+                continue;
+            }
+            if (before && (mLineKinds[line] & (group == 0 ? LineFirstHeading : LineSecondHeading)) == 0) {
+                NebulaBenchmarkSummary::levelLine(mSummaryPane->mQuads, lefts[group], lefts[group] + widths[group],
+                                                  lineTopOf(line, group), unit, NebulaBenchmarkSummary::cRule);
+            }
+            before = true;
+        }
     }
 }
 
-// The graph's picture `width` x `height` under `top`, centred; its scale's values left of it by their lines, the 60
-// and 30 FPS lines' names right of it (moved apart when they would touch), the stages' numbers over their parts (one
-// too narrow for its number has none). A width of 0 hides it all.
-void NebulaSettingsScreen::placeGraph(f32 top, f32 width, f32 height) {
-    Picture* const pPicture = readyModPicture(width > 0.0f && height > 0.0f);
-    const bool shown = pPicture != nullptr;
-    for (s32 i = 0; i < cGraphValuesMax; i++) {
-        mGraphValues[i]->SetVisible(false);
+// The summary in a room `width` x `height` round `middle`: the graphs and the figures where NebulaBenchmarkSummary puts
+// them for the room's shape, the figures' names at their column's left, their values at its right.
+void NebulaSettingsScreen::placeSummary(f32 middle, f32 width, f32 height, f32 unit) {
+    using namespace NebulaBenchmarkSummary;
+    Room room = {width, height, mGraphSide, 0, 0.0f};
+    for (s32 line = 0; line < mTableLines; line++) {
+        f32 wide = 0.0f;
+        for (s32 i = 0; i < mCellCount; i++) {
+            wide += mCells[i].mLine == line ? mCells[i].mWidth + (wide > 0.0f ? cTableGap : 0.0f) : 0.0f;
+        }
+        room.mRowWidth = wide > room.mRowWidth ? wide : room.mRowWidth;
     }
-    for (s32 i = 0; i < 2; i++) {
-        mGraphLines[i]->SetVisible(shown);
-    }
-    for (s32 i = 0; i < cGraphStagesMax; i++) {
-        mGraphStages[i]->SetVisible(false);
-    }
-    if (!shown) {
-        return;
-    }
-    pPicture->mSize = Ui::Size(width, height);
-    pPicture->mTranslate = Vec3f(0.0f, top - height * 0.5f, 0.0f);
-    const f32 texel = width / static_cast< f32 >(mModPictureWidth);
-    const f32 left = -width * 0.5f;
-    const f32 plotRight = left + static_cast< f32 >(mGraphRight) * texel;
-    const f32 plotTop = top - static_cast< f32 >(mGraphTop) * texel;
-    const f32 plotBottom = top - static_cast< f32 >(mGraphBottom) * texel;
-    const auto lineY = [&](f32 fps) { return plotBottom + (plotTop - plotBottom) * clamp(fps / mGraphTopFps, 0.0f, 1.0f); };
-    // The values: every one, or every second (third...) when they would touch.
-    const f32 apart = (plotTop - plotBottom) * mGraphStepFps / mGraphTopFps;
-    s32 every = 1;
-    while (apart * every < cGraphLabelSize * 1.3f && every < cGraphValuesMax) {
-        every++;
-    }
-    for (s32 i = 0; i < mGraphValueCount; i++) {
-        mGraphValues[i]->SetVisible((i + 1) % every == 0);
-        mGraphValues[i]->mTranslate = Vec3f(left - cGraphLabelGap, textCentre(lineY(mGraphValueFps[i]), cGraphLabelSize), 0.0f);
-    }
-    // The two names apart by a line's height at least, the lower no lower than the plot's foot (on a fast device both
-    // lines lie near it).
-    f32 y60 = lineY(60.0f);
-    f32 y30 = lineY(30.0f);
-    const f32 least = cGraphLabelSize * 1.2f;
-    if (y60 - y30 < least) {
-        const f32 middle = (y30 + y60) * 0.5f;
-        y60 = middle + least * 0.5f;
-        y30 = middle - least * 0.5f;
-        if (y30 < plotBottom) {
-            y60 += plotBottom - y30;
-            y30 = plotBottom;
+    room.mRows = static_cast< u32 >(mTableLines);
+    const Places places = NebulaBenchmarkSummary::arrange(room, true);
+    if (__builtin_fabsf(places.mScale - mTableScale) > 0.001f) {
+        mTableScale = places.mScale;
+        for (s32 i = 0; i < mCellCount; i++) {
+            setTextSize(mCellBoxes[i], cTableSize * places.mScale);
         }
     }
-    mGraphLines[0]->mTranslate = Vec3f(-left + cGraphLabelGap, textCentre(y60, cGraphLabelSize), 0.0f);
-    mGraphLines[1]->mTranslate = Vec3f(-left + cGraphLabelGap, textCentre(y30, cGraphLabelSize), 0.0f);
-    for (s32 i = 0; i < mGraphStageCount; i++) {
-        const f32 from = left + static_cast< f32 >(mGraphStageStarts[i]) * texel;
-        const f32 to = i + 1 < mGraphStageCount ? left + static_cast< f32 >(mGraphStageStarts[i + 1]) * texel : plotRight;
-        mGraphStages[i]->SetVisible(to - from >= mGraphStageWidths[i] + 2.0f);
-        mGraphStages[i]->mTranslate = Vec3f((from + to) * 0.5f, textCentre(top + cGraphStageRow * 0.5f, cGraphLabelSize), 0.0f);
+    const f32 size = cTableSize * places.mScale;
+    for (s32 i = 0; i < mCellCount; i++) {
+        const f32 y = middle + places.mFirst - places.mPitch * static_cast< f32 >(mCells[i].mLine);
+        const bool name = mCells[i].mColumn == 0;
+        setAnchor(mCellBoxes[i], name ? 3 : 5);
+        mCellBoxes[i]->mTranslate = Vec3f(name ? places.mTable.mLeft : places.mTable.right(), textCentre(y, size), 0.0f);
+        mCellBoxes[i]->SetVisible(true);
+    }
+    for (u32 row = 1; row < room.mRows; row++) {
+        levelLine(mSummaryPane->mQuads, places.mTable.mLeft, places.mTable.right(),
+                  middle + places.mFirst - places.mPitch * (static_cast< f32 >(row) - 0.5f), unit, NebulaBenchmarkSummary::cRule);
+    }
+    if (places.mShape == ShapeTable) {
+        eachGraphWord([](TextBox* pBox, bool) { pBox->SetVisible(false); });
+        return;
+    }
+    for (s32 g = 0; g < 2; g++) {
+        placeGraph(g, places, middle, unit);
+    }
+}
+
+// One of the summary's graphs (0 the frame rate, 1 the frame time) and its words: the name at its left, what its broken
+// lines stand for at its right, which way is better between them where there is room; each value by its line, the stages'
+// numbers under their parts (one too narrow for its number has none).
+void NebulaSettingsScreen::placeGraph(s32 which, const NebulaBenchmarkSummary::Places& rPlaces, f32 middle, f32 unit) {
+    using namespace NebulaBenchmarkSummary;
+    GraphWords& rWords = mGraphWords[which];
+    const Axis& rAxis = mGraphAxes[which];
+    Box panel = rPlaces.mPanels[which];
+    Box room = rPlaces.mPlots[which];
+    panel.mTop += middle;
+    room.mTop += middle;
+    // On the screen's lines, so that the plot's edges are as sharp as its values' lines.
+    const f32 foot = snap(room.bottom(), unit);
+    room.mTop = snap(room.mTop, unit);
+    room.mHeight = room.mTop - foot;
+    plot(mSummaryPane->mQuads, room, rAxis, which == 0, mGraphMean, mGraphLongest, mGraphColumns, mGraphStageStarts,
+         static_cast< u32 >(mGraphStageCount), unit);
+
+    const auto put = [&](TextBox* pBox, f32 x, f32 y, f32 size, f32 scale, bool shown) {
+        pBox->mScale = uniform(scale);
+        pBox->mTranslate = Vec3f(x, textCentre(y, size), 0.0f);
+        pBox->SetVisible(shown);
+    };
+    const f32 headY = panel.mTop - cHeadRow * 0.5f;
+    // From the right: the second line's value and sample, then the first's.
+    f32 right = room.right();
+    for (s32 i = static_cast< s32 >(cReferences) - 1; i >= 0; i--) {
+        put(rWords.mReferences[i], right, headY, cGraphLabelSize, 1.0f, true);
+        right -= rWords.mReferenceWidths[i] + cGraphSwatchGap;
+        dashes(mSummaryPane->mQuads, static_cast< u32 >(i), right - cGraphSwatch, right, headY, unit);
+        right -= cGraphSwatch + cGraphSwatchGap * 2.5f;
+    }
+    const f32 nameScale = scaleOf(rWords.mNameWidth, right - panel.mLeft);
+    put(rWords.mName, panel.mLeft, headY, cGraphNameSize, nameScale, true);
+    const f32 hintX = panel.mLeft + rWords.mNameWidth * nameScale + cGraphSwatchGap * 2.0f;
+    put(rWords.mHint, hintX, headY, cGraphLabelSize, 1.0f, hintX + rWords.mHintWidth <= right);
+
+    const f32 valueX = room.mLeft - cTickGap;
+    for (u32 i = 0; i < cTicksMost; i++) {
+        const f32 y = NebulaRunGraph::lineY(room, rAxis.mStep * static_cast< f32 >(i), rAxis.mTop);
+        put(rWords.mTicks[i], valueX, y, cGraphLabelSize, 1.0f, i < rAxis.ticks());
+    }
+    const f32 stageY = panel.bottom() + cStageRow * 0.5f;
+    put(rWords.mStageWord, valueX, stageY, cGraphLabelSize, 1.0f, true);
+    const f32 step = room.mWidth / static_cast< f32 >(mGraphColumns);
+    for (s32 i = 0; i < static_cast< s32 >(cStagesMost); i++) {
+        const bool known = i < mGraphStageCount;
+        const f32 from = known ? static_cast< f32 >(mGraphStageStarts[i]) * step : 0.0f;
+        const f32 to = known && i + 1 < mGraphStageCount ? static_cast< f32 >(mGraphStageStarts[i + 1]) * step : room.mWidth;
+        put(rWords.mStages[i], room.mLeft + (from + to) * 0.5f, stageY, cGraphLabelSize, 1.0f,
+            known && to - from >= rWords.mStageWidths[i] + 2.0f);
     }
 }
 
@@ -6010,10 +6160,9 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
         if (!hdr && panelWidth < answersWidth) {
             panelWidth = answersWidth < widest ? answersWidth : widest;
         }
-        const f32 resultsHeight = panelWidth * cResultsMostHigh < tallest ? panelWidth * cResultsMostHigh : tallest;
         const f32 height = hdr                   ? mHdrHeight
                            : joycon              ? cQuestionMargin * 2.0f + gap * 2.0f + picture + mQuestionInk + cButtonHeight
-                           : results || inResults ? resultsHeight
+                           : results || inResults ? resultsHeight(panelWidth, tallest)
                            : license              ? tallest
                                                   : askHeight > cQuestionHeight ? askHeight : cQuestionHeight;
         // The window comes in; another screen of it turns in, the window going from its size then to this one.
@@ -6078,11 +6227,10 @@ void NebulaSettingsScreen::place(const NebulaSettingsView& rView) {
     }
 }
 
-// The ABOUT window's picture (or the benchmark's graph) from the host's view, copied into the game's own texture when it
+// The ABOUT window's picture from the host's view, copied into the game's own texture when it
 // is another one; none on another screen. Read while the host's pointer is good (the view of this step).
 void NebulaSettingsScreen::takeModPicture(const NebulaSettingsView& rView) {
-    const bool about = rView.open && (rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT ||
-                                      rView.status == NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS);
+    const bool about = rView.open && rView.status == NEBULA_SETTINGS_STATUS_MOD_ABOUT;
     const u8* const pFrom = about ? rView.picture : nullptr;
     const u32 width = pFrom != nullptr ? rView.picture_width : 0;
     const u32 height = pFrom != nullptr ? rView.picture_height : 0;
@@ -6705,39 +6853,6 @@ namespace {
     const u32 cRunFill = 0x6FA6EAFF;
     const s32 cRunTimesEvery = 15;    // the times' words a quarter of a second apart, so that they can be read
 
-    // The panel's line and bars (NebulaRunGraph.hpp), drawn in its place among the panel's panes.
-    class RunGraphPane : public Pane {
-    public:
-        explicit RunGraphPane(Ui::Layout& rLayout) : Pane(rLayout) {}
-
-        virtual void DrawSelf(const Ui::DrawInfo& rInfo) override {
-            const u32 count = mQuads.count() * 4;
-            if (count == 0) {
-                return;
-            }
-            LoadMtx(rInfo);
-            SiteMaterial material;
-            material.init(NEBULA_SHADER_VERTEX_COLOR, SiteMaterial::BLEND_ALPHA, NEBULA_COMPARE_ALWAYS, false, NEBULA_CULL_NONE);
-            material.constants[0] = 0.0f;
-            TypedDraw site = TypedDraw::eyeSpace(material, Ui::detail::GetDrawMtx());
-            VertexPC* const pTo = site.vertices< VertexPC >(NEBULA_PRIMITIVE_QUADS, count);
-            if (pTo == nullptr) {
-                return;
-            }
-            const NebulaRunGraph::Corner* const pFrom = mQuads.corners();
-            for (u32 i = 0; i < count; i++) {
-                const NebulaRunGraph::Corner corner = NebulaRunGraph::toPane(pFrom[i]);
-                const u32 color = corner.color;
-                pTo[i].x = corner.x;
-                pTo[i].y = corner.y;
-                pTo[i].z = 0.0f;
-                pTo[i].color = Rgba8(static_cast< u8 >(color >> 24), static_cast< u8 >(color >> 16), static_cast< u8 >(color >> 8),
-                                     static_cast< u8 >((color & 0xFF) * mGlbAlpha / 255));
-            }
-        }
-
-        NebulaRunGraph::Quads mQuads;
-    };
 };  // namespace
 
 class NebulaBenchmarkScreen : public LayoutActor {
@@ -7083,7 +7198,7 @@ private:
             const f32 to = rState.bucket_ms[i] > 0.0f ? rState.bucket_ms[i] : 0.0f;
             mBars[i] += (to - mBars[i]) * cRunFollow;
         }
-        mGraph->mQuads = NebulaRunGraph::Quads();
+        mGraph->mQuads.clear();
         NebulaRunGraph::line(mGraph->mQuads, mPlaces.mPlot, rState.frame_ms, NEBULA_BENCHMARK_COLUMNS);
         const f32 most = NebulaRunGraph::barsMs(mBars);
         for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {

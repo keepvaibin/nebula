@@ -52,7 +52,7 @@ struct SettingsView {
     // As render_config.h names them: kLookNames, kUpscalerNames, kPresentModeNames, kReflexNames, kRtPresetNames, kRtDenoiserNames.
     std::string look, upscaler_chosen, present_mode, reflex, rt_preset, rt_denoiser;
     std::optional<unsigned> render_scale, temporal_quality, spatial_quality, anisotropic_filtering, sharpness;
-    std::optional<bool> dynamic_resolution, hdr, curved_surfaces;
+    std::optional<bool> ambient_occlusion_ssao, dynamic_resolution, hdr, curved_surfaces;
     std::vector<unsigned> rt_levels;  // the six parts' levels (render_config.h kRtParts), or none
 };
 // The settings' names and values as the result file writes them, the known ones only: what a comparison's file tells of them.
@@ -130,34 +130,17 @@ struct ResultView {
 // The same from the file's text.
 [[nodiscard]] bool parse_result(std::string_view text, ResultView& out);
 
-// An RGBA8 image, rows top first, straight alpha.
-struct Image {
-    unsigned width = 0u, height = 0u;
-    std::vector<std::uint8_t> rgba;
-};
-// The frame rate graph of one part's stages (FrameList::part), side by side in the run's order, in the settings menu's
-// palette: each column's frames per second (its frames over their time) as a line, the band under it down to the
-// column's slowest frame, red where that frame was over kStutterMs, the 60 and 30 FPS lines, and a line where each
-// stage after the first starts. The picture holds no text: the game writes the scale's values, names the two lines and
-// numbers the stages over it in its own font and language, from the numbers here. 0 FPS is at the plot's foot
-// (`bottom`) and `top_fps` at its top (`top`); the scale's lines are every `step_fps`. The image is empty when the part
-// has no frames or the size is outside kGraphMin* to kGraphMaxSide.
-inline constexpr unsigned kGraphMinWidth = 160u;
-inline constexpr unsigned kGraphMinHeight = 60u;
-inline constexpr unsigned kGraphMaxSide = 1024u;  // the menu's largest picture (NebulaSettingsMenu cModPictureSide)
+// The frames of one part's stages (FrameList::part), side by side in the run's order, as the results window's graphs draw
+// them: `count` columns along the run's time. A column holds one stage's frames of its moment: their mean time, and the
+// longest, so that no stutter is lost between columns; a moment inside one long frame holds that frame. Each stage has as
+// many columns as its share of the time, one at least. Empty when the part has no frames or `count` is outside
+// kGraphLeastColumns to kGraphMostColumns.
+inline constexpr unsigned kGraphLeastColumns = 64u;
+inline constexpr unsigned kGraphMostColumns = 1024u;
 struct FrameGraph {
-    Image image;
-    double top_fps = 0.0;
-    double step_fps = 0.0;
-    unsigned left = 0u, top = 0u, right = 0u, bottom = 0u;  // the plot inside the picture, in texels
-    std::vector<unsigned> stage_starts;  // the column where each stage starts, in texels, the first at `left`
+    std::vector<float> mean_ms, longest_ms;  // one each a column
+    std::vector<unsigned> stage_starts;      // each stage's first column, the first at 0
 };
-[[nodiscard]] FrameGraph draw_frame_graph(const std::vector<FrameList>& lists, unsigned part, unsigned width, unsigned height);
-// The graph's scale in frames per second: the step between its lines for a top (the smallest of 1, 2, 2.5 and 5 times
-// a power of ten that divides it into at most six), and the top for the fastest column (a whole number of steps at or
-// over it, and over kGraphLeastTopFps so that the 60 FPS line has room).
-inline constexpr double kGraphLeastTopFps = 75.0;
-[[nodiscard]] double graph_step(double top) noexcept;
-[[nodiscard]] double graph_top(double fps) noexcept;
+[[nodiscard]] FrameGraph frame_graph(const std::vector<FrameList>& lists, unsigned part, unsigned count);
 
 }  // namespace galaxy::bench

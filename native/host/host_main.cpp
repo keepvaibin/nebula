@@ -102,6 +102,7 @@
 #include "galaxy/ui/settings_diff.h"
 #include "galaxy/ui/settings_threads.h"
 #if defined(NEBULA_DIAG_REPORTS)
+#include "galaxy/connectivity.h"
 #include "galaxy/diag_report.h"
 #endif
 #include "galaxy/frame_timeline.h"
@@ -3261,7 +3262,7 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
     next.long_text = source.long_text;
     next.picture = source.picture;
     next.picture_header = source.picture != nullptr && source.picture_header ? 1u : 0u;
-    next.graph = source.picture != nullptr ? source.graph : galaxy::render::NativeSettingsGraph{};
+    next.graph = source.graph;
     next.scene_live = galaxy::live_pause::active() ? 1u : 0u;  // a mod's live pause: the scene plays under the menu
     next.locked = source.locked ? 1u : 0u;
     next.pending = source.pending ? 1u : 0u;
@@ -3316,29 +3317,25 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
         view->picture_width = content.picture->width;
         view->picture_height = content.picture->height;
         view->picture_header = content.picture_header;
-        const galaxy::render::NativeSettingsGraph& graph = content.graph;
-        if (graph.right > graph.left && graph.bottom > graph.top && graph.right <= content.picture->width &&
-            graph.bottom <= content.picture->height && graph.top_fps > 0.0f) {
-            view->graph_left = graph.left;
-            view->graph_top = graph.top;
-            view->graph_right = graph.right;
-            view->graph_bottom = graph.bottom;
-            static_assert(galaxy::ui::kBenchmarkResultsSendable == NEBULA_BENCHMARK_RESULTS_SENDABLE &&
-                          galaxy::ui::kBenchmarkResultsSent == NEBULA_BENCHMARK_RESULTS_SENT &&
-                          galaxy::ui::kBenchmarkFromResults == NEBULA_BENCHMARK_FROM_RESULTS &&
-                          galaxy::ui::kBenchmarkResultsExport == NEBULA_BENCHMARK_RESULTS_EXPORT &&
-                          galaxy::ui::kBenchmarkResultsExported == NEBULA_BENCHMARK_RESULTS_EXPORTED);
-            using galaxy::ui::benchmark_menu::SendOutcome;
-            static_assert(static_cast<int>(SendOutcome::NoConnection) == NEBULA_BENCHMARK_SEND_NO_CONNECTION &&
-                          static_cast<int>(SendOutcome::TooMany) == NEBULA_BENCHMARK_SEND_TOO_MANY &&
-                          static_cast<int>(SendOutcome::ServerBusy) == NEBULA_BENCHMARK_SEND_SERVER_BUSY &&
-                          static_cast<int>(SendOutcome::Refused) == NEBULA_BENCHMARK_SEND_REFUSED &&
-                          static_cast<int>(SendOutcome::NotMade) == NEBULA_BENCHMARK_SEND_NOT_MADE);
-            view->graph_top_fps = graph.top_fps;
-            view->graph_step_fps = graph.step_fps;
-            view->graph_stage_count = static_cast<uint32_t>(graph.stage_starts.size());
-            view->graph_stage_starts = graph.stage_starts.empty() ? nullptr : graph.stage_starts.data();
-        }
+    }
+    const galaxy::render::NativeSettingsGraph& graph = content.graph;
+    static_assert(galaxy::ui::kBenchmarkResultsSendable == NEBULA_BENCHMARK_RESULTS_SENDABLE &&
+                  galaxy::ui::kBenchmarkResultsSent == NEBULA_BENCHMARK_RESULTS_SENT &&
+                  galaxy::ui::kBenchmarkFromResults == NEBULA_BENCHMARK_FROM_RESULTS &&
+                  galaxy::ui::kBenchmarkResultsExport == NEBULA_BENCHMARK_RESULTS_EXPORT &&
+                  galaxy::ui::kBenchmarkResultsExported == NEBULA_BENCHMARK_RESULTS_EXPORTED);
+    using galaxy::ui::benchmark_menu::SendOutcome;
+    static_assert(static_cast<int>(SendOutcome::NoConnection) == NEBULA_BENCHMARK_SEND_NO_CONNECTION &&
+                  static_cast<int>(SendOutcome::TooMany) == NEBULA_BENCHMARK_SEND_TOO_MANY &&
+                  static_cast<int>(SendOutcome::ServerBusy) == NEBULA_BENCHMARK_SEND_SERVER_BUSY &&
+                  static_cast<int>(SendOutcome::Refused) == NEBULA_BENCHMARK_SEND_REFUSED &&
+                  static_cast<int>(SendOutcome::NotMade) == NEBULA_BENCHMARK_SEND_NOT_MADE);
+    if (!graph.mean_ms.empty() && graph.mean_ms.size() == graph.longest_ms.size() && !graph.stage_starts.empty()) {
+        view->graph_columns = static_cast<uint32_t>(graph.mean_ms.size());
+        view->graph_mean_ms = graph.mean_ms.data();
+        view->graph_longest_ms = graph.longest_ms.data();
+        view->graph_stage_count = static_cast<uint32_t>(graph.stage_starts.size());
+        view->graph_stage_starts = graph.stage_starts.data();
     }
 #endif
 }
@@ -8766,10 +8763,12 @@ int main(int argc, char** argv) {
         galaxy::ui::hdr_calibration::set_scene_check([]() { return gInPlay.load(std::memory_order_relaxed); });
     }
 #if defined(NEBULA_DIAG_REPORTS)
-    // Send to developer, where the build has the developer's endpoint; What is sent where the system has a viewer.
+    // Send to developer, where the build has the developer's endpoint and while the device is online; What is sent where
+    // the system has a viewer.
     if (galaxy::diag::uploads_enabled()) {
         galaxy::ui::benchmark_menu::Reports reports;
         reports.send = send_benchmark_report;
+        reports.online = galaxy::system_online;
 #if defined(NEBULA_HOST_SHOW_REPORT)
         reports.show = show_benchmark_report;
 #endif
