@@ -15,6 +15,7 @@
 // contact, and left its noise whole (a walking Koopa's feet). Outside the penumbra tiles V is copied through.
 #include "rt_bindings.hlsli"
 #include "rt_sample.hlsli"
+#include "rt_history.hlsli"
 
 Texture2D<float4> g_in : register(t9);         // rgb V, a frames / 16
 Texture2D<float> g_distance : register(t10);   // the occluder's distance, averaged (0: none)
@@ -63,7 +64,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const int2 pixel = int2(id.xy);
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    if (guide.a == 0.0f || !in_penumbra(id.xy) || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
+    if (guide.a == 0.0f || centre.a == 0.0f || !in_penumbra(id.xy) || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
         g_out[id.xy] = rt_finite(centre);
         return;
     }
@@ -76,7 +77,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
     // a: the frames averaged over rt_sun_time.hlsl's most (16 at 60 a second, times rt_history_scale): the samples they are
     // at any rate.
-    radius *= clamp(sqrt(8.0f / max(centre.a * 16.0f * rt_history_scale(), 1.0f)), 1.0f, 2.0f);
+    radius *= clamp(sqrt(8.0f / max(rt_age_of(centre.a) * 16.0f * rt_history_scale(), 1.0f)), 1.0f, 2.0f);
     const bool second = g_pass.y != 0u;
     if (second) {
         radius = max(radius * 0.5f, 1.0f);
@@ -106,8 +107,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (abs(dot(normal, there - place)) > off_plane || dot(normal, rt_unpack_normal(near.a)) < 0.9f) {
             continue;
         }
+        const float4 theirs = g_in.Load(int3(at, 0));
+        if (theirs.a == 0.0f) {
+            continue;  // turned from the sun (rt_sun_time.hlsl): no sample of V
+        }
         const float w = exp(-2.0f * dot(kDisc[k], kDisc[k]));
-        sum += g_in.Load(int3(at, 0)).rgb * w;
+        sum += theirs.rgb * w;
         weight += w;
     }
     g_out[id.xy] = rt_finite(float4(sum / weight, centre.a));

@@ -52,8 +52,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint index :
     if (id.x < width && id.y < height && g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
         // rt_sun.hlsl: rgb 0 where a solid stood, 1 where nothing took any of the sun (nothing met, a surface turned
         // from the sun, or only blended things that let all of it through), else what blended things let through.
-        const float3 v = g_sun_raw.Load(int3(id.xy, 0)).rgb;
-        const uint kind = all(v == 0.0f) ? 2u : all(v == 1.0f) ? 1u : 4u;
+        const float4 asked = g_sun_raw.Load(int3(id.xy, 0));
+        const float3 v = asked.rgb;
+        // A face turned from the sun (kSunUnasked) is of no kind: no edge stands between it and what is beside it.
+        const uint kind = asked.a < 0.0f ? 0u : all(v == 0.0f) ? 2u : all(v == 1.0f) ? 1u : 4u;
         InterlockedOr(g_kinds, kind);
         if (kind == 4u && jump_at(int2(id.xy), dot(v, (1.0f / 3.0f).xxx), g_guide.Load(int3(id.xy, 0)), int2(width, height)) > kJump) {
             InterlockedAdd(g_jumps, 1u);

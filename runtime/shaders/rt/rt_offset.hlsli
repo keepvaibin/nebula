@@ -62,6 +62,19 @@ static const uint kRtRecordFlag = 1u << 31u;
 // A record's scatter (surface_record.hlsli pbr_open: c.y), its byte in the 64; its low 27 bits 0 where none wanders.
 static const uint kRtRecordScatter = 36u;
 bool rt_record_scatters(uint word) { return (word & 0x7FFFFFFu) != 0u; }
+// How far the farthest of the three colours wanders, units (surface_record.hlsli pbr_shared_exponent's largest).
+float rt_record_wander(uint word) {
+    return float(max(word & 511u, max(word >> 9u & 511u, word >> 18u & 511u))) * exp2(float(word >> 27u) - 24.0f);
+}
+// The light that shows past the edge of the shade on a body it wanders in went in on the lit side by it: its ray passes the round of
+// the body there, outside it, and then meets what a ray from that side meets. How far out of the surface `n` (the round shape's), square
+// to the way `way` to the light, for a place `past` the edge (minus their cosine): on a bend of R units the round stands
+// R (1 - sqrt(1 - past^2)) over it, and light `wander` units deep shows there only where past < 3 wander / (wander + R)
+// (surface_closure.hlsli pbr_wrap_of, kPbrFarWay), so 1.5 wander past is over it whatever R is, with no look at the mesh.
+float3 rt_wander_lift(float3 n, float3 way, float past, float wander) {
+    const float3 out_ = n + way * past;
+    return out_ * (1.5f * wander * past / max(length(out_), 1e-4f));
+}
 
 bool rt_record_thin(uint word0) { return (word0 >> 30u) == 1u; }
 

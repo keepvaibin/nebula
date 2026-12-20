@@ -301,8 +301,8 @@ bool the_indirect_light_plans_its_passes() {
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
     // The reads a pass may go without: I and the specular picture at the apply; I and the lamps' highlights at the
     // reflections and their composite, R at the composite; I at the clear layer's transmit, whose hit through glass takes
-    // the opaque layer's I only where it ran this frame (g_pass.z bit 0, rt_transmit.hlsl transmit_shade). The gather's
-    // histories are pairs.
+    // the opaque layer's I only where it ran this frame (g_pass.z bit 0, rt_transmit.hlsl transmit_shade); the clear
+    // layer's surfaces at the opaque layer's (g_pass.y, rt_surface.hlsl hidden_by_water). The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
             const bool allowed = (node.shader == RtShader::Apply &&
@@ -314,6 +314,7 @@ bool the_indirect_light_plans_its_passes() {
                                    res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
                                  (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
+                                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
                                  (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecOut));
@@ -352,7 +353,7 @@ bool the_indirect_light_plans_its_passes() {
         clear_in.indirect = with_indirect;
         const RtPlan clear_plan = rt_plan(clear_in);
         std::vector<std::string_view> clear_names;
-        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u;
+        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u, at_over = 0u, at_ground = 0u;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             const RtNode& node = kRtNodes[clear_plan.nodes[n]];
             if (node.clear) {
@@ -360,9 +361,14 @@ bool the_indirect_light_plans_its_passes() {
             }
             at_clear = node.shader == RtShader::Clear ? n : at_clear;
             at_clear_time = node.shader == RtShader::ClearTime ? n : at_clear_time;
+            at_over = node.shader == RtShader::Surface && node.clear ? n : at_over;
+            at_ground = node.shader == RtShader::Surface && !node.clear ? n : at_ground;
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
         }
         const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear", "clear-time"};
+        // The ground's surfaces are named after the water's: the ground water hides whole is lit by no pass.
+        ok &= expect(at_over != 0u && at_over < at_ground && rt_node_needs(kRtNodes[clear_plan.nodes[at_ground]], kRtNodes[clear_plan.nodes[at_over]]),
+                     "the clear layer's surfaces come before the opaque layer's, which reads them");
         bool cache = false;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             cache = cache || kRtNodes[clear_plan.nodes[n]].shader == RtShader::SharcUpdate;
@@ -1790,10 +1796,10 @@ bool the_paths_trace_once_a_frame() {
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             names.emplace_back(kRtNodes[plan.nodes[n]].name);
         }
-        const std::vector<std::string_view> expected{"primary-vis",       "surface",        "sharc-clear", "sharc-update",
+        const std::vector<std::string_view> expected{"primary-vis",       "primary-vis-clear", "surface-clear", "surface",
+                                                     "sharc-clear",       "sharc-update",
                                                      "sharc-resolve",     "paths",          "paths-out",   "reflect-out",
-                                                     "volume-paths",      "scatter",
-                                                     "primary-vis-clear", "surface-clear",  "sun-clear",   "transmit-paths",
+                                                     "volume-paths",      "scatter",        "sun-clear",   "transmit-paths",
                                                      "clear",             "apply-lit"};
         std::string got;
         for (const std::string_view name : names) {
@@ -2551,6 +2557,84 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
     ok &= expect(log.faults == 0u, "no fault in the back end's use");
     walk.stop();
     return ok;
+}
+
+// The box a mirror's ray is held against before it looks for particles (rt_walk.cpp sprite_head, rt_mirror_sprites.hlsli): every ray
+// that a square would show in meets it, from any side, and a ray far off does not. The planted fault: a box of the half sides alone,
+// which a square seen by its corner stands out of.
+bool the_particles_box_holds_every_square() {
+    std::uint32_t state = 5u;
+    const auto random = [&] {
+        state = state * 747796405u + 2891336453u;
+        return static_cast<float>((((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u) >> 8u) / 16777216.0f;
+    };
+    std::vector<RtWalk::MirrorSprite> sprites(24u);
+    for (RtWalk::MirrorSprite& sprite : sprites) {
+        const float at[4] = {random() * 400.0f - 200.0f, random() * 60.0f, -300.0f - random() * 200.0f, 2.0f + 30.0f * random()};
+        std::memcpy(sprite.words, at, sizeof(at));
+    }
+    const auto head = RtWalk::sprite_head(sprites);
+    float widest, low[3], high[3];
+    std::memcpy(&widest, &head[1], sizeof(widest));
+    std::memcpy(low, &head[4], sizeof(low));
+    std::memcpy(high, &head[8], sizeof(high));
+    bool ok = expect(head[0] == 24u && widest > 2.0f && widest <= 32.0f, "the head: how many, the largest half side");
+    // The shader's: the ray within the box's slabs, from its start to its reach and the largest half side past it.
+    const auto meets = [&](const float* from, const float* dir, float reach, float shrink) {
+        float in = 0.0f, out = reach + widest;
+        for (int k = 0; k < 3; ++k) {
+            const float along = std::fabs(dir[k]) > 1e-12f ? dir[k] : 1e-12f;
+            const float a = (low[k] + shrink - from[k]) / along, b = (high[k] - shrink - from[k]) / along;
+            in = std::max(in, std::min(a, b));
+            out = std::min(out, std::max(a, b));
+        }
+        return in <= out;
+    };
+    unsigned seen = 0u, lost = 0u, spared = 0u, rays = 0u, lost_by_sides = 0u;
+    // Rays past each square's corner, from every side, and rays anywhere.
+    for (int n = 0; n < 40000; ++n) {
+        float from[3] = {random() * 900.0f - 450.0f, random() * 500.0f - 220.0f, -random() * 900.0f}, dir[3] = {random() - 0.5f, random() - 0.5f, random() - 0.5f};
+        const float size = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        for (float& d : dir) {
+            d /= std::max(size, 1e-6f);
+        }
+        float at[4];
+        std::memcpy(at, sprites[static_cast<std::size_t>(n) % sprites.size()].words, sizeof(at));
+        if (n % 2 == 0) {  // aimed within the square's corner
+            float off[3] = {random() - 0.5f, random() - 0.5f, random() - 0.5f};
+            const float along = off[0] * dir[0] + off[1] * dir[1] + off[2] * dir[2];
+            float far2 = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                off[k] -= dir[k] * along;
+                far2 += off[k] * off[k];
+            }
+            for (int k = 0; k < 3; ++k) {
+                from[k] = at[k] + off[k] / std::max(std::sqrt(far2), 1e-6f) * at[3] * 1.4142f * random() - dir[k] * 300.0f * random();
+            }
+        }
+        const float reach = 1000.0f;
+        bool shows = false;
+        for (const RtWalk::MirrorSprite& sprite : sprites) {
+            float s[4];
+            std::memcpy(s, sprite.words, sizeof(s));
+            const float t = (s[0] - from[0]) * dir[0] + (s[1] - from[1]) * dir[1] + (s[2] - from[2]) * dir[2];
+            float off2 = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                const float d = from[k] + dir[k] * t - s[k];
+                off2 += d * d;
+            }
+            shows = shows || (t > 0.0f && t - s[3] < reach && off2 < 2.0f * s[3] * s[3]);  // in its square, however it is turned
+        }
+        const bool asked = meets(from, dir, reach, 0.0f);
+        ++rays;
+        seen += shows ? 1u : 0u;
+        lost += shows && !asked ? 1u : 0u;
+        lost_by_sides += shows && !meets(from, dir, reach, widest * (RtWalk::kSpriteCorner - 1.0f)) ? 1u : 0u;
+        spared += asked ? 0u : 1u;
+    }
+    ok &= expect(seen > 5000u && lost == 0u, "a ray that a square shows in is never turned away");
+    ok &= expect(spared > rays / 10u, "a ray clear of them all is");
+    return ok && expect(lost_by_sides > 0u, "by the half sides alone some would be lost at a square's corner");
 }
 
 // The particles' quads (kParticlesKey) are placed in the scene by the camera's view under their own mask bit, which no
@@ -3836,6 +3920,7 @@ int main(int argc, char** argv) {
     ok &= every_timed_pass_has_a_bucket();
     ok &= the_raster_names_list_items();
     ok &= the_particles_are_placed_under_their_own_bit();
+    ok &= the_particles_box_holds_every_square();
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();

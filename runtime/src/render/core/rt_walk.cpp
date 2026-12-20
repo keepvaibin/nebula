@@ -1297,6 +1297,25 @@ bool RtWalk::pose_draw(const RtFrameInput& in, std::size_t index, RtFrameReport&
     return true;
 }
 
+std::array<std::uint32_t, RtWalk::kSpriteHeadWords> RtWalk::sprite_head(const std::vector<MirrorSprite>& sprites) noexcept {
+    float widest = 0.0f, low[3] = {3.0e38f, 3.0e38f, 3.0e38f}, high[3] = {-3.0e38f, -3.0e38f, -3.0e38f};
+    for (const MirrorSprite& sprite : sprites) {
+        float at[4];  // its place in the eye's space, its half side
+        std::memcpy(at, sprite.words, sizeof(at));
+        widest = std::max(widest, at[3]);
+        for (unsigned k = 0; k < 3u; ++k) {
+            low[k] = std::min(low[k], at[k] - at[3] * kSpriteCorner);
+            high[k] = std::max(high[k], at[k] + at[3] * kSpriteCorner);
+        }
+    }
+    std::array<std::uint32_t, kSpriteHeadWords> head{};
+    head[0] = static_cast<std::uint32_t>(sprites.size());
+    std::memcpy(&head[1], &widest, sizeof(widest));
+    std::memcpy(&head[4], low, sizeof(low));
+    std::memcpy(&head[8], high, sizeof(high));
+    return head;
+}
+
 void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
     if (frame_sprites.empty() && !particles_live_) {
         return;  // none now and none to collapse
@@ -2302,12 +2321,23 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = shade_at;
                 pc.value[0][0] = static_cast<float>(paths_each);
                 pc.value[0][1] = static_cast<float>(kRtPathsMost);
+            } else if (node.shader == RtShader::Sun) {
+                // g_pass.w 1: the walk before's average is the filter's own, so it tells where Ultra's second ray is worth its time.
+                pc.pass[3] = !node.clear && !plan.reference && !plan.paths && !plan.guides && history && sun_before_ ? 1u : 0u;
             } else if (node.shader == RtShader::NearRays) {
                 // g_pass.y the checkerboard's phase (0 every pixel); z 1: the shading frame is there (t4 at g_pass.w): the
                 // near rays' hits are shaded, else V_near alone.
                 pc.pass[1] = near_checker;
                 pc.pass[2] = shading_frame ? 1u : 0u;
                 pc.pass[3] = shading_frame ? shade_at : 0u;
+            } else if (node.shader == RtShader::Surface && !node.clear) {
+                // g_pass.y 1: the ground water hides whole is named no surface, where the water's own picture is sure to be there (it
+                // was in the walk before) and nothing else reads the surface under it: an outside denoiser's guides, the path-traced
+                // reference, a developer's view.
+                pc.pass[1] = plan.clear && clear_before_ && !plan.paths && !plan.reference && !plan.guides && in.view == 0u &&
+                                     written[static_cast<std::size_t>(RtRes::Guide2)] != 0u
+                                 ? 1u
+                                 : 0u;
             } else if (node.shader == RtShader::PrimaryVis) {
                 pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
@@ -2681,6 +2711,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;
     lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
+    sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
     reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;

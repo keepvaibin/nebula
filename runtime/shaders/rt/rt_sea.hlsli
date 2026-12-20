@@ -237,6 +237,46 @@ float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float
     return sea_rise_round(f, w, at, n, look, width, stretch, 0.0f, variance);
 }
 
+// sea_curvature on a level body, its ways the body's own (side, front). What changes slowly over `reach` is read once, at its
+// middle: the bed's depth, the gusts and the waves' heights by them, the shift, and how far the waves are held down. The slopes and the
+// ripples, whose change is the curvature, are read at all four ends. The ends stand where that shift brought them from, as far apart as
+// the water there was before it was drawn together (the area's change, the same along both ways).
+float3 sea_curvature_level(SeaField f, SeaBody b, float3 at, float reach) {
+    const float3 d = at - b.origin;
+    const float2 here = float2(dot(d, b.side), dot(d, b.front));
+    const float width = max(reach, 1e-3f);  // half the reach a side, kSeaFootprint wide: as sea_rise sees it
+    const float depth = sea_bed(b, here);
+    const float3 heights = sea_heights(here, b.waves, depth, f.k_mean.xyz);
+    float4 shift = sea_shift(g_sea_shift, g_wrap, f.tile.xyz, heights, here, width);
+    float ripple = 0.0f;
+    if (b.rippled > 0.0f) {
+        ripple = ripples_shade_at(g_sea_ripples, f.ripple[0], f.ripple[1], here).w;
+    }
+    const float bound = b.kind == kSeaBowl ? bowl_slope_bound(b.swell.x, b.swell.y, at.x, at.z, 0.0f) : 0.0f;
+    float held = sea_held(f, b.up, at, shift, ripple, depth, bound);
+    const float2 p = here - held * shift.xz;
+    [branch] if (width < 16.0f) {
+        shift = sea_shift(g_sea_shift, g_wrap, f.tile.xyz, heights, p, width);
+        held = sea_held(f, b.up, at, shift, ripple, depth, bound);
+    }
+    const float drawn = clamp(1.0f + held * (shift.w - 1.0f), 0.4f, 2.5f);
+    float2 fade = float2(0.0f, 0.0f);
+    held *= b.kind == kSeaBowl ? bowl_rate(p, b.radius, kWavesRimFade, fade) : 1.0f;
+    const float off = 0.5f * reach, from = off / sqrt(drawn);
+    float2 ends[4];
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        const float2 way = (k & 1u) == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f);
+        const float turn = k < 2u ? 1.0f : -1.0f;
+        float unseen;
+        ends[k] = sea_slopes_seen(f, p + way * (turn * from), heights, float2(0.0f, 0.0f), width, 1.0f, unseen);
+        if (b.rippled > 0.0f) {
+            ends[k] += ripples_shade_at(g_sea_ripples, f.ripple[0], f.ripple[1], here + way * (turn * off)).xy;
+        }
+    }
+    const float2 a = ends[0] - ends[2], c = ends[1] - ends[3];
+    return float3(a.x, 0.5f * (a.y + c.x), c.y) * (held / (drawn * reach));
+}
+
 // The waves' curvature on the surface, of the same sea, for the caustics under it: the rise's own change along two ways
 // across it (t1, t2: (t1.H.t1, t1.H.t2, t2.H.t2)); its determinant and trace, all the caustics read, are the same
 // whichever two. Waves that focus nothing are left out: those under the sun's disc at the bed (`disc`, units), and those whose
@@ -251,6 +291,12 @@ float3 sea_curvature(SeaWater w, float3 at, float3 n, float disc, float depth) {
     const float thrown = 0.25f * depth * waves * sqrt(whole.x + whole.y + whole.z);
     const float reach = max(max(disc, thrown), 1.0f);
     const float3 un = normalize(n);
+    [branch] if (w.body != 0u) {
+        const SeaBody b = g_items.Load<SeaBody>(w.body);
+        if (dot(un, b.up) > 0.999f) {
+            return sea_curvature_level(g_items.Load<SeaField>(words), b, at, reach);
+        }
+    }
     const float3 t1 = normalize(abs(un.y) < 0.9f ? cross(un, float3(0.0f, 1.0f, 0.0f)) : cross(un, float3(1.0f, 0.0f, 0.0f)));
     const float3 t2 = cross(un, t1);
     float unseen;

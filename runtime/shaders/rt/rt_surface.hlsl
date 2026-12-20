@@ -34,13 +34,35 @@ RT_FORMAT(rg16f) RWTexture2D<float2> g_shape : register(u6);
 // The most reads along a pixel's footprint on a map (rt_shade.hlsli rt_map): a floor seen at a grazing look keeps its detail.
 static const uint kSurfaceTaps = 8u;
 
+// The clear layer's guide and material, bound to the opaque layer's pass where that layer is drawn this frame and nothing else asks for
+// the surface under it (g_pass.y 1: rt_walk.cpp).
+Texture2D<float4> g_clear_guide : register(t9);
+Texture2D<float4> g_clear_material : register(t10);
+// Ground this far under water (units along the water's normal, and this many of the shore's slacks along the look) is hidden by the
+// water's own picture whole: rt_transmit.hlsl sees the bed through the surface and lights it there, its share 1 (kShoreEdge of one
+// slack about the meeting alone is less). So the opaque layer names no surface on such a pixel, and no pass lights the bed a second
+// time for a picture the water then covers. The margin keeps a band of lit ground along every shore: where the sheet rises and
+// falls, a pixel it uncovers has been lit for frames.
+static const float kHiddenUnder = 40.0f, kHiddenSlacks = 4.0f;
+bool hidden_by_water(int2 pixel) {
+    const float4 over = g_clear_guide.Load(int3(pixel, 0));
+    const uint class_ = uint(g_clear_material.Load(int3(pixel, 0)).b * 255.0f + 0.5f) & 15u;
+    const float3 drawn = place_at(pixel);
+    if (over.a == 0.0f || class_ != kClassWater || dot(drawn, drawn) == 0.0f) {
+        return false;
+    }
+    const float3 surface = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * over.r;
+    const float under = abs(dot(drawn - surface, rt_unpack_normal(over.a)));
+    return -drawn.z - over.r > kHiddenSlacks * max(kClearSlack * -drawn.z, 1.0f) && under > kHiddenUnder;
+}
+
 // Where the point was in the frame before's eye space: the same point of the triangle, its corners by that frame's rows.
 float3 surface_before(RtCorners c, float3 weight, uint first_row) {
     float3 before = float3(0.0f, 0.0f, 0.0f);
     [loop] for (uint k = 0u; k < 3u; ++k) {
         const uint row = mesh_at(8u) + first_row * 16u + c.matrix_[k] * 96u;
         const float4 p = float4(c.own[k], 1.0f);
-        before += float3(dot(asfloat(g_rows.Load4(row)), p), dot(asfloat(g_rows.Load4(row + 16u)), p), dot(asfloat(g_rows.Load4(row + 32u)), p)) *
+        before += float3(dot(asfloat(RT_WIDE(g_rows, row)), p), dot(asfloat(RT_WIDE(g_rows, row + 16u)), p), dot(asfloat(RT_WIDE(g_rows, row + 32u)), p)) *
                   (k == 0u ? weight.x : k == 1u ? weight.y : weight.z);
     }
     return before;
@@ -184,8 +206,8 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
     const float2 centre = float2(pixel) + 0.5f;
     const float3 ray = rt_eye_ray(g_ray, centre);
     const uint at = g_at.x + (item - 1u) * kItemBytes;
-    const uint4 w0 = g_items.Load4(at);
-    const uint4 w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const uint4 w0 = RT_WIDE(g_items, at);
+    const uint4 w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     if ((w0.y & kItemSurface) != 0u && w0.z < kMeshNone && triangle_ != kItemNoTriangle) {
         // The exact hit: where the eye's ray meets the named triangle, and how its coordinates change from pixel to pixel.
         const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), triangle_);
@@ -263,10 +285,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             [loop] for (uint k = 0u; k < decals; ++k) {
                 const uint d_at = asuint(g_stage.x) + k * kPbrDecalBytes;
                 PbrDecal d;
-                d.to_box[0] = asfloat(g_items.Load4(d_at));
-                d.to_box[1] = asfloat(g_items.Load4(d_at + 16u));
-                d.to_box[2] = asfloat(g_items.Load4(d_at + 32u));
-                d.look = asfloat(g_items.Load4(d_at + 48u));
+                d.to_box[0] = asfloat(RT_WIDE(g_items, d_at));
+                d.to_box[1] = asfloat(RT_WIDE(g_items, d_at + 16u));
+                d.to_box[2] = asfloat(RT_WIDE(g_items, d_at + 32u));
+                d.look = asfloat(RT_WIDE(g_items, d_at + 48u));
                 s = pbr_decal_apply(d, hit_at, s);
             }
             colour = s.albedo;
@@ -305,7 +327,7 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     const float2 centre = float2(pixel) + 0.5f;
     const float3 ray = rt_eye_ray(g_ray, centre);
     const uint at = g_at.x + (item - 1u) * kItemBytes;
-    const uint4 w0 = g_items.Load4(at), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const uint4 w0 = RT_WIDE(g_items, at), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     const float away = f16tof32(f32tof16(t));  // the clear layer's place is the guide's distance, a half float's
     const float3 place = ray * away;
     const float3 view = -normalize(ray);
@@ -350,7 +372,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         SurfacePixel p = surface_none();
         if (second && named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u && in_viewport(float2(pixel) + 0.5f)) {
             p = surface_ring_pixel(pixel, named.x, asfloat(named.y & ~kVisRingHit));
-        } else if (named.x != 0u && (second || !rt_far(g_depth, depth)) && in_viewport(float2(pixel) + 0.5f)) {
+        } else if (named.x != 0u && (second || !rt_far(g_depth, depth)) && in_viewport(float2(pixel) + 0.5f) &&
+                   (second || g_pass.y == 0u || !hidden_by_water(pixel))) {
             p = surface_pixel(pixel, named.x, named.y, depth, second);
         }
         g_guide[id.xy] = rt_finite(p.guide);

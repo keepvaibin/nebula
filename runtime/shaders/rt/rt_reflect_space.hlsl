@@ -48,25 +48,81 @@ static const float kLeastFootprint = 2.5f;
 static const float kFewTaps = 2.5f;
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+// What the taps read, once for a group of 16 x 16 pixels and as far about it as its step's taps go, and only where one of its
+// pixels has noise left to filter (s_wanted): a tap of each pixel's own was four images read, up to 24 times a pixel. Every value as
+// the image holds it (halves in pairs, the material's byte a float): the direct reads' result bit for bit.
+static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;
+static const int kTileMost = (kGroupSide + 8) * (kGroupSide + 8);  // two taps of two pixels each way
+groupshared uint s_wanted;
+groupshared uint2 s_value[kTileMost];   // g_in
+groupshared uint2 s_guide[kTileMost];   // g_guide
+groupshared uint s_normal[kTileMost];   // g_normals' shading normal
+groupshared float s_rough[kTileMost];   // g_material's roughness
+uint2 halves(float4 v) {
+    return uint2(f32tof16(v.x) | f32tof16(v.y) << 16u, f32tof16(v.z) | f32tof16(v.w) << 16u);
+}
+float4 whole4(uint2 v) {
+    return f16tof32(uint4(v.x, v.x >> 16u, v.y, v.y >> 16u));  // (f16tof32 reads the low sixteen bits)
+}
+
+[numthreads(kGroupSide, kGroupSide, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    if (id.x >= width || id.y >= height) {
-        return;
+    if (flat == 0u) {
+        s_wanted = 0u;
     }
+    GroupMemoryBarrierWithGroupSync();
     const int2 pixel = int2(id.xy);
+    const bool inside = id.x < width && id.y < height;
+    const bool whole = (g_pass.w & 2u) != 0u;
+    const int step_ = int(g_pass.y);
+    // The pixel alone: nothing here, a mirror, raw signals (the centre alone), or its noise settled: as it is.
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    bool coated;
-    const float roughness = rt_lobe_blurred(pixel, g_material.Load(int3(pixel, 0)).r, coated);
-    if (centre.a == 0.0f || guide.a == 0.0f || roughness < 0.05f || (g_more.z & 2048u) != 0u) {  // raw signals: the centre alone
-        g_out[id.xy] = rt_finite(centre);
+    const float bright = dot(centre.rgb, kLum);
+    bool coated = false;
+    float roughness = 0.0f;
+    float widen = 1.0f, left = bright;  // left: the noise left in the average
+    float held = 1.0f;                  // the frames it holds
+    bool wanted = false;
+    if (inside) {
+        roughness = rt_lobe_blurred(pixel, g_material.Load(int3(pixel, 0)).r, coated);
+        wanted = centre.a != 0.0f && guide.a != 0.0f && roughness >= 0.05f && (g_more.z & 2048u) == 0u;
+        if (wanted && (g_pass.w & 4u) != 0u) {
+            // rt_reflect_time.hlsl's frames at this roughness; an n past them (frames fell with the rate) is held to them.
+            const float frames = lerp(8.0f, 32.0f, saturate((roughness - 0.05f) / 0.25f)) * rt_history_scale();
+            const float4 behind = g_frames.Load(int3(pixel, 0));
+            held = clamp(behind.r, 1.0f, frames);
+            widen = sqrt(frames / held);
+            left = max(behind.b, 0.0f) / sqrt(held * float(step_));  // the first step's taps have halved it by the second
+            wanted = left > kSettled * bright;
+        }
+        if (wanted) {
+            InterlockedOr(s_wanted, 1u);
+        } else {
+            g_out[id.xy] = rt_finite(centre);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const int margin = 2 * step_, side = kGroupSide + 2 * margin;
+    if (s_wanted != 0u) {
+        const int2 corner = int2(group.xy) * kGroupSide - margin;
+        [loop] for (int e = int(flat); e < side * side; e += kGroupThreads) {
+            const int2 at = clamp(corner + int2(e % side, e / side), int2(0, 0), int2(width, height) - 1);
+            s_value[e] = halves(g_in.Load(int3(at, 0)));
+            s_guide[e] = halves(g_guide.Load(int3(at, 0)));
+            const float2 normal_there = g_normals.Load(int3(at, 0)).rg;
+            s_normal[e] = f32tof16(normal_there.x) | f32tof16(normal_there.y) << 16u;
+            s_rough[e] = g_material.Load(int3(at, 0)).r;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!wanted) {
         return;
     }
+    const int here = (int(local.y) + margin) * side + int(local.x) + margin;
     static const float kTap[3] = {6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
-    const int step_ = int(g_pass.y);
-    const bool whole = (g_pass.w & 2u) != 0u;
     const float4 normals = whole ? g_normals.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float3 normal = whole ? rt_unoct(normals.rg) : rt_unpack_normal(guide.a);
     const float3 plane = whole ? rt_unoct(normals.ba) : normal;
@@ -75,21 +131,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float m = roughness * roughness;
     const float lobe = max(0.5f / max(m, 0.001f), 4.0f);
     const float half_angle = 1.5707963f * m / (1.0f + m);
-    const float bright = dot(centre.rgb, kLum);
-    float widen = 1.0f, left = bright;  // left: the noise left in the average
-    float held = 1.0f;                  // the frames it holds
-    if ((g_pass.w & 4u) != 0u) {
-        // rt_reflect_time.hlsl's frames at this roughness; an n past them (frames fell with the rate) is held to them.
-        const float frames = lerp(8.0f, 32.0f, saturate((roughness - 0.05f) / 0.25f)) * rt_history_scale();
-        const float4 behind = g_frames.Load(int3(pixel, 0));
-        held = clamp(behind.r, 1.0f, frames);
-        widen = sqrt(frames / held);
-        left = max(behind.b, 0.0f) / sqrt(held * float(step_));  // the first step's taps have halved it by the second
-        if (left <= kSettled * bright) {
-            g_out[id.xy] = rt_finite(centre);
-            return;
-        }
-    }
     // The length the footprint is set by: the pixel's own for a near mirror, the mean of its 3 x 3 on the same object for
     // a rough lobe (above).
     const float length_eased = saturate((roughness - 0.05f) / 0.2f);
@@ -102,8 +143,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                 if ((nx == 0 && ny == 0) || at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
                     continue;
                 }
-                const float4 near = g_guide.Load(int3(at, 0));
-                const float t = g_in.Load(int3(at, 0)).a;
+                const int e = here + ny * side + nx;
+                const float4 near = whole4(s_guide[e]);
+                const float t = f16tof32(s_value[e].y >> 16u);
                 if (near.a != 0.0f && t > 0.0f && near.g == guide.g && near.b == guide.b) {
                     lengths += t;
                     count += 1.0f;
@@ -143,18 +185,19 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height) || !(within > 0.0f)) {
                 continue;
             }
-            const float4 near = g_guide.Load(int3(at, 0));
-            const float4 value = g_in.Load(int3(at, 0));
+            const int e = here + (y * side + x) * step_;
+            const float4 near = whole4(s_guide[e]);
+            const float4 value = whole4(s_value[e]);
             if (near.a == 0.0f || value.a == 0.0f || near.g != guide.g || near.b != guide.b) {
                 continue;
             }
             const float3 there = rt_eye_ray(g_ray, float2(at) + 0.5f) * near.r;
             const float apart = abs(dot(plane, there - place));
             const float same = saturate(1.0f - apart / (off_plane * float(step_)));
-            const float3 near_normal = whole ? rt_unoct(g_normals.Load(int3(at, 0)).rg) : rt_unpack_normal(near.a);
+            const float3 near_normal = whole ? rt_unoct(f16tof32(uint2(s_normal[e], s_normal[e] >> 16u))) : rt_unpack_normal(near.a);
             const float facing = pow(max(dot(normal, near_normal), 0.0f), lobe);
             const float length_like = exp(-abs(value.a - reach) / (length_room * reach + 10.0f));
-            const float rough_like = saturate(1.0f - abs(g_material.Load(int3(at, 0)).r - roughness) / rough_norm);
+            const float rough_like = saturate(1.0f - abs(s_rough[e] - roughness) / rough_norm);
             const float near_place = kTap[abs(x)] * kTap[abs(y)] * same * facing * rough_like;
             const float edge = coated ? exp(-abs(dot(value.rgb, kLum) - bright) * like) : 1.0f;
             const float w = near_place * length_like * within * edge;

@@ -6,6 +6,7 @@
 #ifndef NEBULA_RT_MIRROR_HLSLI
 #define NEBULA_RT_MIRROR_HLSLI
 
+#include "rt_wide.hlsli"
 #include "rt_material.hlsli"
 #include "rt_sampling.hlsli"
 
@@ -26,7 +27,7 @@ PbrSurface mirror_surface(uint item, float4 material, float3 colour) {
         return shade_surface_of(shade_material(mirror_lin(colour), material.r, material.g, kShadeIorDefault, none, kShadeBehindOpaque));
     }
     const uint at = g_at.x + (item - 1u) * kItemBytes;
-    const RtMaterial m = rt_material(at, g_items.Load4(at), g_items.Load4(at + 32u), g_items.Load4(at + 48u));
+    const RtMaterial m = rt_material(at, RT_WIDE(g_items, at), RT_WIDE(g_items, at + 32u), RT_WIDE(g_items, at + 48u));
     return rt_surface_at(m, mirror_lin(colour), material.r, material.g, none);
 }
 

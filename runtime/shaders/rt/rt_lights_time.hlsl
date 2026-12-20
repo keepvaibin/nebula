@@ -7,7 +7,7 @@
 // when the pixel there was the same object at the same depth. What a moving caster leaves behind is removed by holding
 // the history near a short average of the light about the pixel (rt_history.hlsli), which the moments' b and a carry.
 // The pass also keeps what the noise is (Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"): the first and
-// second moment of the luminance over time, from which rt_lights_variance.hlsl makes the variance of the average, which the steps over
+// second moment of the luminance over time, from which rt_lights_space.hlsl makes the variance of the average, which the steps over
 // space (rt_lights_space.hlsl) weigh their taps by. Two guards of ReSTIR's: the boiling filter (RTXDI's): a pixel whose light is over 20
 // times the mean of its lit neighbours' (luminance as written, f(y) W: not W, which is large for a weak light)
 // is a firefly, brought down to that; and a flash stays a flash: where the light changed, the history counts as young. The same pass filters the sky and bounce light at half size (indirect-time), which

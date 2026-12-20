@@ -5540,17 +5540,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
         items.insert(items.end(), fogs.begin(), fogs.end());
     }
-    // The mirror sprites (rt_mirror_sprites): a head of four words (how many, the largest half side), then kRtSpriteWords
-    // each.
+    // The mirror sprites (rt_mirror_sprites): the head (RtWalk::sprite_head), then kRtSpriteWords each.
     if (!rt_->frame_sprites.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
         in.clip[3] = static_cast<std::uint32_t>(items.size() * 4u);
-        std::uint32_t widest = 0u;  // a positive float's bits keep its order
-        for (const core::RtWalk::MirrorSprite& sprite : rt_->frame_sprites) {
-            widest = std::max(widest, sprite.words[3]);
-        }
-        const std::uint32_t head[4] = {static_cast<std::uint32_t>(rt_->frame_sprites.size()), widest, 0u, 0u};
-        items.insert(items.end(), std::begin(head), std::end(head));
+        const auto head = core::RtWalk::sprite_head(rt_->frame_sprites);
+        items.insert(items.end(), head.begin(), head.end());
         for (const core::RtWalk::MirrorSprite& sprite : rt_->frame_sprites) {
             items.insert(items.end(), std::begin(sprite.words), std::end(sprite.words));
         }

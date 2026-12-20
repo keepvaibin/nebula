@@ -193,6 +193,7 @@ static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEm
                   kClassWater = 9u, kClassWaterFoam = 10u;
 
 // What V raw's distance says where nothing stood on the sun's ray: the largest half float.
+static const float kSunUnasked = -1.0f;  // the sun pass's distance on an opaque surface turned from the sun: no ray, its V no sample (rt_sun.hlsl)
 static const float kNoOccluder = 65504.0f;
 
 bool rt_second_layer() {

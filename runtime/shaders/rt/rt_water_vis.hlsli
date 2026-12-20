@@ -56,7 +56,7 @@ bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out
 float water_vis_drawn_t(float2 centre, uint item, uint triangle_) {
     const uint at = g_at.x + item * kItemBytes;
     float3 place[3];
-    if (!triangle_corners_eye(g_items.Load4(at), g_items.Load4(at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+    if (!triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
         return kWaterVisReach;
     }
     const float3 across = cross(place[1] - place[0], place[2] - place[0]);

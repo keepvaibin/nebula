@@ -37,20 +37,20 @@ static RtShadeFrame g_shade;
 
 // `at`: the frame's first byte in t4 (the pass constants carry it); the grid's offsets are from it.
 void rt_shade_begin(uint at) {
-    g_shade.ambient = asfloat(g_tiles.Load4(at));
-    g_shade.key = asfloat(g_tiles.Load4(at + 16u));
-    g_shade.fill = asfloat(g_tiles.Load4(at + 32u));
-    g_shade.sky = asfloat(g_tiles.Load4(at + 48u));
-    g_shade.gains = asfloat(g_tiles.Load4(at + 64u));
-    g_shade.axis[0] = asfloat(g_tiles.Load4(at + 80u));
-    g_shade.axis[1] = asfloat(g_tiles.Load4(at + 96u));
-    g_shade.axis[2] = asfloat(g_tiles.Load4(at + 112u));
-    g_shade.look = asfloat(g_tiles.Load4(at + 128u));
-    g_shade.authored = asfloat(g_tiles.Load4(at + 144u));
-    g_shade.grid = g_tiles.Load4(at + 160u);
+    g_shade.ambient = asfloat(RT_WIDE(g_tiles, at));
+    g_shade.key = asfloat(RT_WIDE(g_tiles, at + 16u));
+    g_shade.fill = asfloat(RT_WIDE(g_tiles, at + 32u));
+    g_shade.sky = asfloat(RT_WIDE(g_tiles, at + 48u));
+    g_shade.gains = asfloat(RT_WIDE(g_tiles, at + 64u));
+    g_shade.axis[0] = asfloat(RT_WIDE(g_tiles, at + 80u));
+    g_shade.axis[1] = asfloat(RT_WIDE(g_tiles, at + 96u));
+    g_shade.axis[2] = asfloat(RT_WIDE(g_tiles, at + 112u));
+    g_shade.look = asfloat(RT_WIDE(g_tiles, at + 128u));
+    g_shade.authored = asfloat(RT_WIDE(g_tiles, at + 144u));
+    g_shade.grid = RT_WIDE(g_tiles, at + 160u);
     g_shade.grid.xy += uint2(at, at);
-    g_shade.dome = asfloat(g_tiles.Load4(at + 176u));
-    g_shade.form = asfloat(g_tiles.Load4(at + 192u));
+    g_shade.dome = asfloat(RT_WIDE(g_tiles, at + 176u));
+    g_shade.form = asfloat(RT_WIDE(g_tiles, at + 192u));
     for (uint k = 0u; k < 3u; ++k) {
         g_shade.spare[k] = uint4(0u, 0u, 0u, 0u);
     }
@@ -338,9 +338,9 @@ RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint triangle_
         const float4 p = float4(v.own, 1.0f);
         const float3 nv = asfloat(v.head.xyz);
         c.own[k] = v.own;
-        c.place[k] = float3(dot(asfloat(g_rows.Load4(row)), p), dot(asfloat(g_rows.Load4(row + 16u)), p), dot(asfloat(g_rows.Load4(row + 32u)), p));
-        c.normal[k] = float3(dot(asfloat(g_rows.Load3(row + 48u)), nv), dot(asfloat(g_rows.Load3(row + 64u)), nv),
-                             dot(asfloat(g_rows.Load3(row + 80u)), nv));
+        c.place[k] = float3(dot(asfloat(RT_WIDE(g_rows, row)), p), dot(asfloat(RT_WIDE(g_rows, row + 16u)), p), dot(asfloat(RT_WIDE(g_rows, row + 32u)), p));
+        c.normal[k] = float3(dot(asfloat(RT_WIDE3(g_rows, row + 48u)), nv), dot(asfloat(RT_WIDE3(g_rows, row + 64u)), nv),
+                             dot(asfloat(RT_WIDE3(g_rows, row + 80u)), nv));
         c.uv[k] = v.uv;
         c.colour[k] = v.head.w;
         c.gain[k] = gains != 0u ? v.gain : 0u;
@@ -453,11 +453,11 @@ float3 rt_item_scatter(uint at) {
 }
 // The bend of the triangle a pixel shows, units (rt_bend); flat where the tracer cannot read its mesh.
 float rt_item_bend(uint at, uint triangle_) {
-    const uint4 w0 = g_items.Load4(at);
+    const uint4 w0 = RT_WIDE(g_items, at);
     [branch] if (w0.z >= kMeshNone || triangle_ == 0xFFFFFFFFu) {
         return kRtFlat;
     }
-    return rt_bend(rt_corners(w0, g_items.Load4(at + 16u), g_items.Load(at + 40u), 0u, triangle_));
+    return rt_bend(rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), 0u, triangle_));
 }
 float rt_item_through(uint at, uint item_flags) {
     const uint named = g_items.Load(at + 72u);
@@ -475,7 +475,7 @@ float2 rt_moved(uint at, float2 uv, inout float4 steps) {
     const uint block = g_items.Load(at + 84u);
     float2 to = uv;
     if (block != 0u && (g_items.Load(block + 12u) & kCoordBase) != 0u) {
-        const float4 s = asfloat(g_items.Load4(block + 64u)), t = asfloat(g_items.Load4(block + 80u));
+        const float4 s = asfloat(RT_WIDE(g_items, block + 64u)), t = asfloat(RT_WIDE(g_items, block + 80u));
         const float4 c = float4(uv, 1.0f, 1.0f);
         to = float2(dot(c, s), dot(c, t));
         steps = float4(dot(steps.xy, s.xy), dot(steps.xy, t.xy), dot(steps.zw, s.xy), dot(steps.zw, t.xy));
@@ -534,8 +534,8 @@ float3 rt_object_relief(uint at, uint word, float2 own, float4 own_steps, uint t
     const float3 bytes = rt_map(map, own, own_steps, 0.0f, float4(128.0f, 128.0f, 255.0f, 255.0f) / 255.0f, taps).rgb;
     const float3 normal = bytes * 255.0f - 128.0f;
     const uint row = mesh_at(8u) + g_items.Load(at + 28u) * 16u;
-    const float3 world = float3(dot(asfloat(g_rows.Load3(row + 48u)), normal), dot(asfloat(g_rows.Load3(row + 64u)), normal),
-                                dot(asfloat(g_rows.Load3(row + 80u)), normal));
+    const float3 world = float3(dot(asfloat(RT_WIDE3(g_rows, row + 48u)), normal), dot(asfloat(RT_WIDE3(g_rows, row + 64u)), normal),
+                                dot(asfloat(RT_WIDE3(g_rows, row + 80u)), normal));
     const float3 n = rt_safe_normalize(world, toward);
     return dot(n, toward) < 0.0f ? -n : n;
 }
@@ -690,7 +690,7 @@ void rt_ring_face(uint triangle_, uint word15, float width, inout RtHit h) {
 // al. 2021, "Improved Shader and Texture Level of Detail Using Ray Cones"): `cone` is the ray's spread, radians a unit.
 void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, float cone, out RtHit h) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const uint4 w0 = RT_WIDE(g_items, at), w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     h = rt_hit_record(item, at, w0, w2, w3, far_, origin, direction);
     const RtMaterial m = rt_material(at, w0, w2, w3);
     h.roughness = m.s.roughness;
@@ -717,7 +717,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
 // what it meets reads at each leg (RT_LOOK_SHAPE), the one hit it shades being read whole at its end.
 void rt_hit_read_shape(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, out RtHit h) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const uint4 w0 = RT_WIDE(g_items, at), w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     h = rt_hit_record(item, at, w0, w2, w3, far_, origin, direction);
     if (rt_ring_hit(triangle_)) {
         rt_ring_face(triangle_, w3.w, rt_cone_width(origin, far_, 0.0f), h);
@@ -846,7 +846,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
     const uint at = g_at.x + h.item * kItemBytes;
-    const RtMaterial m = rt_material(at, uint4(h.slot, h.item_flags, 0u, 0u), g_items.Load4(at + 32u), g_items.Load4(at + 48u));
+    const RtMaterial m = rt_material(at, uint4(h.slot, h.item_flags, 0u, 0u), RT_WIDE(g_items, at + 32u), RT_WIDE(g_items, at + 48u));
     return rt_surface_at(m, rt_lin(h.base), h.roughness, h.metal, rt_hit_emission(h, lighting));
 }
 
@@ -1080,7 +1080,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
-        const float4 centre = asfloat(g_drops.Load4(g_glow.x + index * 48u));
+        const float4 centre = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
         const float3 to = centre.xyz - at;
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {

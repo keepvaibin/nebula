@@ -393,10 +393,10 @@ static void spikes() {
 struct Shade {
     double mean = 0.0, noise = 0.0, left = 0.0;  // still: over the truth, the rms about it; moved: of the step, eight frames on
 };
-static Shade shade(float chance, float after) {
+static Shade shade(float chance, float after, float hasty = 1.0f) {  // hasty: each ray missed counted so many times over, a fault
     constexpr int kWide = 96, kFrames = 160, kChange = 100;
     constexpr float kMost = 16.0f;
-    std::vector<float> raw(kWide * kWide), was(kWide * kWide, chance), now(kWide * kWide), age(kWide * kWide, 1.0f);
+    std::vector<float> raw(kWide * kWide), was(kWide * kWide, chance), now(kWide * kWide), age(kWide * kWide, 1.0f), run(kWide * kWide, 0.0f);
     Shade out;
     uint seed = 191u;
     int still = 0;
@@ -429,7 +429,8 @@ static Shade shade(float chance, float after) {
                     held += (first - held) * std::max(0.5f * moved, rt_toss_told(spread, std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f)), 1.0f));
                 }
                 age[i] = std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f));
-                now[i] = held + (raw[i] - held) / age[i];
+                run[i] = rt_dark_run(run[i], 25.0f * hasty, first <= 0.0f);
+                now[i] = !g_blind && rt_dark_gone(run[i]) ? 0.0f : held + (raw[i] - held) / age[i];
                 sum += now[i];
                 square_off += (static_cast<double>(now[i]) - truth) * (static_cast<double>(now[i]) - truth);
             }
@@ -494,6 +495,72 @@ static void shadow_passes() {
     }
 }
 
+// The sun leaves a face `own_taps` of whose 25 neighbours face its way: what the history still shows of it ten frames into full shade, the worst of
+// gone at once and faded over 6 to 48 frames. `told`: the run of rays that missed is kept (rt_dark_run); `ultra`: two rays where the history
+// parts (rt_toss_twice). The fault: the run not kept, the history going at its own pace.
+static double shade_left(int own_taps, bool told, bool ultra, int after = 10, float own_move = 0.0f) {
+    double worst = 0.0;
+    for (const int frames : {1, 6, 12, 24, 48}) {
+        double mean = 0.0;
+        uint seed = 77u;
+        constexpr int kRuns = 400;
+        for (int k_run = 0; k_run < kRuns; ++k_run) {
+            float was = 1.0f, age = 16.0f, run = 0.0f;
+            for (int f = 0; f < frames + after; ++f) {
+                const float truth = std::max(1.0f - static_cast<float>(f) / static_cast<float>(frames), 0.0f), taps = static_cast<float>(own_taps);
+                const bool twice = ultra && rt_toss_twice(was), asked = own_taps >= 9;
+                float first = 0.0f, square = 0.0f, about = 0.0f, own = 0.0f;
+                for (int k = 0; k < 25; ++k) {
+                    float v = rt_random(seed) < truth ? 1.0f : 0.0f;
+                    v = twice ? 0.5f * (v + (rt_random(seed) < truth ? 1.0f : 0.0f)) : v;
+                    own = k == 0 ? v : own;
+                    about += v;
+                    first += k < own_taps ? v / taps : 0.0f;
+                    square += k < own_taps ? v * v / taps : 0.0f;
+                }
+                const float spread = std::sqrt(std::max(square - first * first, 0.0f)), room = 1.25f * std::max(spread, rt_toss_error(first, taps) * std::sqrt(taps)) + 0.02f;
+                const float rays = twice ? 2.0f : 1.0f, moved = asked ? rt_toss_moved(was, first, taps * rays) : 0.0f;
+                const float count = std::min(age + 1.0f, rt_moved_frames(16.0f, std::max(moved, rt_moves_itself(own_move)), 1.0f));
+                float held = std::clamp(was, first - room, first + room);
+                held += (first - held) * std::max(0.5f * moved, asked ? rt_toss_told(spread, count, 1.0f) : 0.0f);
+                run = rt_dark_run(run, 25.0f * rays, about <= 0.0f);
+                was = told && rt_dark_gone(run) ? 0.0f : held + (own - held) / count;
+                age = count;
+            }
+            mean += was / kRuns;
+        }
+        worst = std::max(worst, mean);
+    }
+    return worst;
+}
+static void light_gone() {
+    for (const bool ultra : {true, false}) {
+        for (const int own_taps : {25, 5}) {
+            const double left = shade_left(own_taps, true, ultra), fault = shade_left(own_taps, false, ultra);
+            const bool good = left <= 0.0005 && fault > 0.01;
+            g_ok = g_ok && good;
+            std::printf("light gone from a %s face, ten frames on, %s: %.4f of it left, the run of misses not kept (the fault) %.4f: %s\n", own_taps == 25 ? "wide" : "narrow",
+                        ultra ? "Ultra" : "High", left, fault, good ? "ok" : "FAIL");
+        }
+    }
+    // A body that moves by itself (a pixel a frame) is dark the frame after the sun has left it; by a still one's history (the fault) it is not.
+    const double walks = std::max(shade_left(25, true, true, 2, 1.0f), shade_left(25, true, false, 2, 1.0f)), still = shade_left(25, true, true, 2);
+    const bool quick = walks <= 0.0005 && still > 0.02 && rt_moves_itself(0.1f) == 0.0f && rt_moves_itself(0.5f) == 1.0f;
+    g_ok = g_ok && quick;
+    std::printf("light gone from a walking body, two frames on: %.4f of it left, with a still one's history (the fault) %.4f: %s\n", walks, still, quick ? "ok" : "FAIL");
+    // The age and the run share one number, a half float: each comes back, at every age and run, the age to a fortieth of its whole.
+    bool kept = true;
+    for (int run = 0; run <= 16; ++run) {
+        for (int n = 1; n <= 64; ++n) {
+            const float age = static_cast<float>(n) / 64.0f, whole = rt_age_with(age, static_cast<float>(run));
+            const float step = std::exp2(std::floor(std::log2(whole)) - 10.0f), half = std::floor(whole / step + 0.5f) * step;
+            kept = kept && rt_age_run(half) == static_cast<float>(run) && std::abs(rt_age_of(half) - age) <= 0.025f;
+        }
+    }
+    g_ok = g_ok && kept;
+    std::printf("the age and the run of misses in one half float: %s\n", kept ? "ok" : "FAIL");
+}
+
 static void shadows() {
     double off = 0.0, noise = 0.0, left = 0.0;
     for (const float chance : {0.0f, 0.02f, 0.1f, 0.3f, 0.5f, 0.8f, 0.97f, 1.0f}) {
@@ -509,11 +576,54 @@ static void shadows() {
     g_ok = g_ok && good;
     std::printf("a shadow's history: off by %.3f, %.2f of a frame's noise, %.0f %% of an old shadow eight frames on: %s\n", off, noise, left * 100.0,
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
+    // A thin edge of the light, seen by one ray in 100 to one in 12: the run of misses must leave it. Planted: each miss counted eight times over.
+    double thin = 0.0, hasty = 0.0;
+    for (const float chance : {0.01f, 0.02f, 0.03f, 0.05f, 0.08f}) {
+        thin = std::max(thin, std::abs(shade(chance, chance).mean - static_cast<double>(chance)));
+        hasty = std::max(hasty, std::abs(shade(chance, chance, 8.0f).mean - static_cast<double>(chance)));
+    }
+    const bool thin_kept = g_blind || (thin <= 0.01 && hasty > 0.01);
+    g_ok = g_ok && thin_kept;
+    std::printf("a still shadow's thin edge: off by %.4f; a hasty count of misses (the fault) %.4f: %s\n", thin, hasty, thin_kept ? "ok" : "FAIL");
     // One ray's miss is never a change: five lit of 25 about a pixel where one in ten is.
     const bool calm = rt_toss_moved(0.1f, 0.2f, 25.0f) == 0.0f && rt_toss_moved(0.0f, 0.04f, 25.0f) == 0.0f && rt_toss_moved(1.0f, 0.0f, 25.0f) == 1.0f &&
                       rt_moved_frames(16.0f, 1.0f, 1.0f) == 4.0f && rt_moved_frames(64.0f, 1.0f, 4.0f) == 16.0f && rt_moved_frames(2.0f, 1.0f, 1.0f) == 2.0f;
     g_ok = g_ok && calm;
     std::printf("a seldom ray is no change, a shadow gone is one: %s\n", calm ? "ok" : "FAIL");
+}
+
+// Ultra's second ray at the sun only where a pixel's history finds rays that part (rt_toss_twice): the average over time is the light
+// the two always brought, whatever share of the disc is seen; and deep in light or shade one is enough. The fault: the second is
+// asked where the first one met the sun, so the estimate leans on its own outcome and every penumbra goes dark.
+static void second_toss() {
+    double off = 0.0, spared = 0.0;
+    for (const float chance : {0.0f, 0.02f, 0.2f, 0.5f, 0.8f, 0.98f, 1.0f}) {
+        std::uint32_t state = 91u + static_cast<std::uint32_t>(chance * 100.0f);
+        const auto lit = [&] {
+            state = state * 747796405u + 2891336453u;
+            const std::uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+            return static_cast<double>(word >> 8u) / 16777216.0 < static_cast<double>(chance) ? 1.0f : 0.0f;
+        };
+        float held = -1.0f;
+        double sum = 0.0, once = 0.0;
+        constexpr int kFrames = 200000;
+        for (int frame = 0; frame < kFrames; ++frame) {
+            const float first = lit();
+            const bool twice = g_blind ? first > 0.0f : rt_toss_twice(held);
+            const float seen = twice ? 0.5f * (first + lit()) : first;
+            held = held < 0.0f ? seen : held + (seen - held) / 16.0f;
+            sum += static_cast<double>(seen);
+            once += twice ? 0.0 : 1.0;
+        }
+        off = std::max(off, std::abs(sum / kFrames - static_cast<double>(chance)));
+        if (chance == 0.0f || chance == 1.0f) {
+            spared = chance == 0.0f ? once / kFrames : std::min(spared, once / kFrames);
+        }
+    }
+    const bool good = g_blind ? off > 0.1 : off <= 0.005 && spared > 0.99;
+    g_ok = g_ok && good;
+    std::printf("a second ray where rays part: off by %.3f, spared %.0f %% deep in light and shade: %s\n", off, spared * 100.0,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A thin shadow three pixels wide while the eye turns (rt_sun_time.hlsl): each frame the average is read between its pixels
@@ -690,7 +800,9 @@ int main() {
         spikes();
         mirrors();
     shadow_passes();
+    light_gone();
         shadows();
+        second_toss();
         thin_shadow();
         rim();
         lamps(1, 20000);

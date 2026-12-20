@@ -33,6 +33,7 @@
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_sample.hlsli"
 // The waterline and the falls' white water (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's.
 #include "../water/water_meniscus.hlsli"
 
@@ -349,7 +350,10 @@ void clear_pixel(uint3 id, bool lone) {
     g_look_under = false;
     g_look_shells = false;
     g_look_shells_own = 0xFFFFFFFFu;
-    const float3 o = l.hit ? rt_sharc_find_smooth(l.h.at, l.h.ns, rt_sky_mean()) : rt_sky_mean();
+    float3 o = rt_sky_mean();
+    if (l.hit) {
+        o = rt_sharc_find_drawn(l.h.at, l.h.ns, o, rt_sample3(id.xy, g_more.y, kSampleMirrorCell), seed);
+    }
     // Shaded whether the mirror was traced or not (a look not traced is empty: nothing pending, no hit, nothing shown),
     // the sky's light chosen after: a branch around the inlined hit shading with its sun and light rays made Apple's GPU
     // compiler stop in its instruction emission (MTLCompilerService, XPC_ERROR_CONNECTION_INTERRUPTED; Apple M6, macOS

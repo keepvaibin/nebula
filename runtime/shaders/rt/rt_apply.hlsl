@@ -251,13 +251,13 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
         return sent;
     }
     const uint at = g_at.x + (item - 1u) * kItemBytes;
-    const uint4 w0 = g_items.Load4(at);
+    const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
     const bool gives = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
-        const RtCorners c = rt_corners(w0, g_items.Load4(at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), triangle_);
+        const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), triangle_);
         const float2 none = float2(0.0f, 0.0f);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
         RtHit h;
@@ -475,7 +475,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // mode 5), then fills over everything else, so the glow stays on the parts shown, toward the paint's border and
     // their outline (RTQA-037 DarkRoom).
     if ((g_clip.z & kClipEdge) != 0u && own_item != 0u && (g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 4u) & kItemClipped) != 0u) {
-        const float4 edge = asfloat(g_items.Load4(g_at.x + g_clip.x + g_clip.y * 64u));
+        const float4 edge = asfloat(RT_WIDE(g_items, g_at.x + g_clip.x + g_clip.y * 64u));
         uint edge_width, edge_height;
         g_edge_picture.GetDimensions(edge_width, edge_height);
         const float2 half_texel = 0.5f / float2(max(edge_width, 1u), max(edge_height, 1u));

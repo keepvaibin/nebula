@@ -110,9 +110,42 @@ static const float kRtToldFrames = 4.0f;
 float rt_toss_told(float spread, float frames, float scale) {
     return spread < 1e-3f ? 1.0f - saturate((frames / scale - kRtToldFrames) / (0.25f * kRtToldFrames)) : 0.0f;
 }
+// Light that fades bit by bit (a walking leg turning into shade) falls under the rays' error before it is gone, and then nothing says it
+// moved: a V of 0.002 to 0.1 stayed for half a second where no ray of a thousand sees the sun, and skin, whose curve lifts the faintest light
+// (pbr_scattered_shadow), showed it as brown bars. What tells it from a still shadow's thin edge is how many rays have missed in a row:
+// kRtDarkRays do so one time in 60 where a fiftieth of the sun is seen, and always in full shade. The run is kept with the age, in
+// steps of kRtDarkStep rays: whole twos over the age's 0 to 1.
+static const float kRtDarkRays = 200.0f, kRtDarkStep = 12.5f;
+float rt_dark_run(float run, float tosses, bool dark) {
+    return dark ? min(run + floor(tosses / kRtDarkStep), kRtDarkRays / kRtDarkStep) : 0.0f;
+}
+bool rt_dark_gone(float run) {
+    return run >= kRtDarkRays / kRtDarkStep;
+}
+float rt_age_with(float age, float run) {
+    return age + 2.0f * run;
+}
+float rt_age_run(float kept) {
+    return floor(0.5f * kept);
+}
+float rt_age_of(float kept) {
+    return kept - 2.0f * rt_age_run(kept);
+}
+// Whether a pixel whose history holds `was` (under 0: none) is worth two tosses this frame (Ultra's: rt_sun.hlsl): in a penumbra or a
+// tint. Where every ray of many frames fell one way a second one falls the same way. By the history alone, never by this frame's
+// first toss: the two then bring the same light on average.
+static const float kRtTossSettled = 0.004f;
+bool rt_toss_twice(float was) {
+    return was < 0.0f || (was > kRtTossSettled && was < 1.0f - kRtTossSettled);
+}
 // The frames a shadow's history may hold once it has moved so far: `most`, down to kRtMovedFrames (both at any rate:
 // `scale`, rt_history_scale).
 static const float kRtMovedFrames = 4.0f;
+// How much of that a surface asks for by its own move (`pixels` a frame, past what the eye's move explains): a walking body carries a shadow
+// that moves on it, so its history is short before any ray has told of a change: 0 under an eighth of a pixel, 1 from half of one.
+float rt_moves_itself(float pixels) {
+    return saturate((pixels - 0.125f) / 0.375f);
+}
 float rt_moved_frames(float most, float moved, float scale) {
     return lerp(most, min(kRtMovedFrames * scale, most), moved);
 }

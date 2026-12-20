@@ -43,6 +43,7 @@
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_sample.hlsli"
 // The waterline and the falls' aeration (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's water.
 #include "../water/water_meniscus.hlsli"
 #if RT_TRANSMIT_REFERENCE
@@ -674,6 +675,14 @@ uint transmit_kind(uint3 id) {
     return kind;
 }
 
+// The classes this build meets, told as constants, so a compiler leaves the others' paths out: with the class read as a word of the
+// item, every water pixel's program held the crystals' walk too.
+#if RT_TRANSMIT_PIXELS == 1 || RT_TRANSMIT_PIXELS == 2
+static const bool kMeetsGlass = false;
+#else
+static const bool kMeetsGlass = true;
+#endif
+
 // A pixel transmit_kind gives as traced.
 void transmit_pixel(uint3 id, bool lone) {
     const int3 here = int3(id.xy, 0);
@@ -685,8 +694,8 @@ void transmit_pixel(uint3 id, bool lone) {
 #else
     const uint klass = g_items.Load(at + 44u) & 255u;
 #endif
-    const bool water = klass == kClassWater;
     const bool foam = klass == kClassWaterFoam;
+    const bool water = kMeetsGlass ? klass == kClassWater : !foam;
     const float thickness = max(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f);  // a record's word: finite, never under 0
     const bool from_under = water && (g_more.z & 4096u) != 0u;
     rt_shade_begin(g_pass.w);
@@ -865,12 +874,12 @@ void transmit_pixel(uint3 id, bool lone) {
     // Crystal (index 1.7 and over: rt_clear.hlsl kOpticCrystal) is cut: each facet one flat face, so the view through it
     // bends by the facet's own normal, one way across the facet and another across the next, as a cut gem's. By the
     // smooth normal the crystals bent the view as a lens, the Star Bits inside smeared across the faces.
-    const bool crystal = klass == kClassGlass && ior >= 1.7f;
+    const bool crystal = kMeetsGlass && klass == kClassGlass && ior >= 1.7f;
     // A solid body of glass of water's index (not a film: thicker than kThinGlass; not an air body or ice by its index):
     // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), walked straight through.
-    const bool water_body = klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
+    const bool water_body = kMeetsGlass && klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
     // A soap bubble's skin in air, as rt_clear.hlsl clear_mode tells it (kOpticFilm).
-    const bool film = klass == kClassGlass && !rt_eye_under() && !rt_clear_fall(at) &&
+    const bool film = kMeetsGlass && klass == kClassGlass && !rt_eye_under() && !rt_clear_fall(at) &&
                       (ior < kRtAirMost ? (g_items.Load(at + 60u) & 255u) == 0u : abs(ior - kRtWaterIor) < 0.015f && thickness < kThinGlass);
     const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
     // A fall's sheet by its smooth shape (the vertices' normal, the guide's, toward the eye), never its facet: a curved
@@ -888,7 +897,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // black texel or a record of 0 would make an infinite absorption and, times a way of 0, a NaN.
     // A body of air (an index under kRtAirMost: an air bubble, a film's inside) takes nothing: air is clear whatever
     // its art's colour (by the art's, Drip Drop's air bubble read a dark olive egg, RTAAA-020).
-    const float3 colour = klass == kClassGlass && ior < kRtAirMost && (rt_eye_under() || (g_items.Load(at + 60u) & 255u) == 0u)
+    const float3 colour = kMeetsGlass && klass == kClassGlass && ior < kRtAirMost && (rt_eye_under() || (g_items.Load(at + 60u) & 255u) == 0u)
                               ? float3(1.0f, 1.0f, 1.0f)
                           : !water && !foam ? transmit_filter(at, g_layer_base.Load(here), crystal)
                                             : max(rt_clear_through(at), 1e-4f);
@@ -935,18 +944,18 @@ void transmit_pixel(uint3 id, bool lone) {
     // bodies whatever their record's thickness: the stone's facets bend and turn the light inside, the bubble is a
     // diverging lens of air (its middle refracted away from the normal into the air and back out, its rim past 48.6
     // degrees turned back whole: rt_clear.hlsl's mirror there).
-    const bool air_bubble = klass == kClassGlass && ior < kRtAirMost && rt_eye_under();
+    const bool air_bubble = kMeetsGlass && klass == kClassGlass && ior < kRtAirMost && rt_eye_under();
     // A gem (crystal, or glass with a body in its row; not water's index, not ice's, not air) and an open one: a sheet,
     // its row's thickness under kThinGlass (rt_census.rs OPEN_GEM: a single-walled mesh, Space Junk's octagonal tube,
     // no closed solid to walk). Each wall it crosses is one traverse of the stone (wall_way), so its colour and its own
     // light come by the slant alone: thin straight on, deep along a grazing bevel.
-    const bool gem = klass == kClassGlass && !water_body && ior >= kRtAirMost && (ior < 1.295f || ior > 1.325f);
+    const bool gem = kMeetsGlass && klass == kClassGlass && !water_body && ior >= kRtAirMost && (ior < 1.295f || ior > 1.325f);
     const bool gem_sheet = gem && thickness < kThinGlass && rt_optics(at).body > 0.0f;
-    const uint way_kind = water ? kWayWater : foam ? kWayWalls : crystal || air_bubble || gem_sheet || thickness >= kThinGlass ? kWayBody : kWayWalls;
+    const uint way_kind = water ? kWayWater : foam || !kMeetsGlass ? kWayWalls : crystal || air_bubble || gem_sheet || thickness >= kThinGlass ? kWayBody : kWayWalls;
     // The eye under water: a glass or a bubble stands in the water, so its looks out (not the one inside a body, which
     // is its own air or glass) go on through water (rt_shade.hlsli g_look_under): what they meet seen through its way,
     // the sea's surface from inside, the deep water's colour where they meet nothing.
-    const bool under_glass = rt_eye_under() && !water && !foam;
+    const bool under_glass = kMeetsGlass && rt_eye_under() && !water && !foam;
     // A code-drawn water sphere (OceanSphere) as its draw shows it: its surface laid over what lies behind, unbent (its
     // shader warps nothing behind it). Bent in and out at 1.33 the ball was a lens: Bonefin's inner planet shrunk to a
     // spot in its middle, the sky behind turned over across the rest, where the game shows the planet whole.
@@ -1060,7 +1069,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     const uint far_at = g_at.x + self * kItemBytes;
                     float3 wall[3];
                     float slant = 1.0f;
-                    if (triangle_corners_eye(g_items.Load4(far_at), g_items.Load4(far_at + 16u), g_items.Load(far_at + 40u), far_triangle, wall)) {
+                    if (triangle_corners_eye(RT_WIDE(g_items, far_at), RT_WIDE(g_items, far_at + 16u), g_items.Load(far_at + 40u), far_triangle, wall)) {
                         const float3 across = cross(wall[1] - wall[0], wall[2] - wall[0]);
                         const float size = dot(across, across);
                         slant = size > 1e-18f ? abs(dot(look, across)) * rsqrt(size) : 1.0f;
@@ -1124,8 +1133,8 @@ void transmit_pixel(uint3 id, bool lone) {
             if (phase != kStepLast) {
                 const float least = !sheet && segment == 0u && phase == kStepFirst ? kOwnLeastSkins * s.skin : 0.0f;
                 own_met = own_face(self, own_from, sheet ? look : dir, least, own_reach, own_triangle, own_where, own_far,
-                                   way_kind == kWayBody && !sheet);
-                if (way_kind == kWayBody && segment == 0u && phase == kStepFirst && own_met) {
+                                   kMeetsGlass && way_kind == kWayBody && !sheet);
+                if (kMeetsGlass && way_kind == kWayBody && segment == 0u && phase == kStepFirst && own_met) {
                     chord = own_far;
                 }
             }
@@ -1144,14 +1153,14 @@ void transmit_pixel(uint3 id, bool lone) {
             const bool first = phase == kStepFirst;
             const bool solid = first && (way_kind == kWayWater || own_met);
             const float3 look_from = first && way_kind == kWayWater ? above
-                                     : way_kind == kWayBody && !solid ? from + out_normal * s.skin
+                                     : kMeetsGlass && way_kind == kWayBody && !solid ? from + out_normal * s.skin
                                                                       : from;
             const float look_reach = !solid || !own_met ? kSeenReach
                                      : way_kind == kWayWater ? own_far + 2.0f * to_surface
                                                              : own_far;
             // A crystal's first look inside, for a solid it holds: along the eye's way bent kGemInteriorBend of the
             // facet's turn (the stone's far faces are walked along the refracted way itself, below).
-            const bool gem_inside = crystal && way_kind == kWayBody && solid && segment == 0u;
+            const bool gem_inside = crystal && kMeetsGlass && way_kind == kWayBody && solid && segment == 0u;
             const float3 look_dir = gem_inside ? normalize(lerp(look, dir, kGemInteriorBend)) : dir;
             // The step's look, and on the water's first step the bed's after it where the look found none or found it
             // too far: one textual call in a [loop], each turn's look set by the turn before (stage: 0 the step's own,
@@ -1162,7 +1171,7 @@ void transmit_pixel(uint3 id, bool lone) {
             uint stage = 0u;
             float3 q_from = look_from, q_dir = look_dir;
             float q_reach = look_reach;
-            bool q_solid = solid, q_waters = solid && (way_kind == kWayWalls || (way_kind == kWayBody && !crystal));
+            bool q_solid = solid, q_waters = solid && (way_kind == kWayWalls || (kMeetsGlass && way_kind == kWayBody && !crystal));
             float3 bed_at = float3(0.0f, 0.0f, 0.0f);
             float eye_way = -1.0f, shelf_off = 0.0f;
             [loop] for (uint turn = 0u; turn < 4u; ++turn) {
@@ -1266,10 +1275,10 @@ void transmit_pixel(uint3 id, bool lone) {
                     bed = true;
                     way = shore ? shore_way : max(k.far_ - to_surface, 0.0f) + shelf_way;
                     why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
-                } else if (way_kind == kWayBody && solid) {
+                } else if (kMeetsGlass && way_kind == kWayBody && solid) {
                     inside += k.far_;
                     interior = gem_inside;
-                } else if (way_kind == kWayBody && first && !gem_sheet) {
+                } else if (kMeetsGlass && way_kind == kWayBody && first && !gem_sheet) {
                     // No face to leave by (an open mesh walked as a solid): one wall's way at its thickness and the
                     // slant, never none (a way of 0 gave the stone none of its own light).
                     inside += max(thickness, kThinGlass) / max(abs(dot(dir, out_normal)), kGemGrazeLeast);
@@ -1297,7 +1306,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 // a concave mirror facing the eye (h.ns faces the ray), sends the sun back through the near wall: the
                 // second highlight every glass ball and dome shows, by the same slab's reflectance.
                 const float far_f = transmit_fresnel(c_ior, c2);
-                if (klass == kClassGlass && !fall && rt_sun_traced()) {
+                if (kMeetsGlass && klass == kClassGlass && !fall && rt_sun_traced()) {
                     const ShadeMaterial m_in = shade_material(float3(0.0f, 0.0f, 0.0f), max(h.roughness, kPaneGlint), 0.0f, c_ior,
                                                               float3(0.0f, 0.0f, 0.0f), 0u);
                     const ShadeLobes lobes_in = shade_lobes(m_in, max(dot(h.ns, -dir), kShadeNvLeast));
@@ -1397,7 +1406,8 @@ void transmit_pixel(uint3 id, bool lone) {
                 uint options = kRtShadeLightRay | kRtShadeLightWhole;
                 if (bed) {
                     const float3 fill = under_fill(way, sun_v) + bed_light(last.l.h, n, way, sun_v);
-                    o = max(rt_sharc_find_smooth(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill)), fill);
+                    o = max(rt_sharc_find_drawn(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill),
+                                                rt_sample3(id.xy, g_more.y, kSampleBedCell), seed), fill);
                     toward = water_sun(n);
                     sun_ray = rt_sun_traced() && dot(toward, toward) != 0.0f;
                     if (rt_sun_traced() && !sun_ray) {

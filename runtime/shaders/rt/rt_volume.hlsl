@@ -99,7 +99,7 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
         const uint emitter = g_glow.x + (entry & 0xFFFFu) * 48u;
         // Facing the light: all of it. emitter_light takes a unit facing (its n.l); the way itself was the distance
         // times n.l, every lamp in the air as many times too bright as it was units away.
-        const float3 toward = asfloat(g_drops.Load3(emitter)) - at;
+        const float3 toward = asfloat(RT_WIDE3(g_drops, emitter)) - at;
         const float far2 = dot(toward, toward);
         const float3 facing = far2 > 1e-8f ? toward * rsqrt(far2) : float3(0.0f, 0.0f, 0.0f);
         float4 place;
