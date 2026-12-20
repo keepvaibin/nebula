@@ -939,9 +939,9 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
         // (a larger set is made while the frames that read the smaller finish: together at most twice the larger).
         const std::uint64_t others = std::uint64_t{kBindlessSamplerSlots} + 16u;
         const auto beyond = [others](std::uint64_t limit) { return limit > others ? limit - others : 0u; };
-        // A draw's other sets name sampled images beside the array (16 with room): both image limits count a pipeline
-        // layout's every set.
-        const auto beside = [](std::uint64_t limit) { return limit > 16u ? limit - 16u : 0u; };
+        // A draw's other sets and the tracer's own name sampled images beside the array (the tracer's 20: 32 with room): both
+        // image limits count a pipeline layout's every set.
+        const auto beside = [](std::uint64_t limit) { return limit > 32u ? limit - 32u : 0u; };
         const std::uint64_t images =
             std::min({beside(limits.maxDescriptorSetUpdateAfterBindSampledImages),
                       beside(limits.maxPerStageDescriptorUpdateAfterBindSampledImages),
