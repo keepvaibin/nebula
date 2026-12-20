@@ -394,7 +394,8 @@ private:
     // What the picture takes from the frame list (rt_game_set_picture_takes's bits), the tracer drawing or not.
     [[nodiscard]] std::uint32_t picture_takes(bool tracing) const;
     void rt_hold_for_start();   // begin_walk_frame, the raster's pipelines queued: a hidden start waits for the tracer's
-    void rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height);  // a frame of the warming (core/rt_warming.h)
+    // A frame of the warming (core/rt_warming.h); `camera`: the eye from the world.
+    void rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height, const std::array<float, 12>& camera);
     void rt_stop() noexcept;      // before the device's memory goes, or when the flag turns it off
     // Out of play, the setting off on a device that traces: the tracer's passes made ahead (rt_backend.h rt_prepare), so
     // ray tracing turned on in play makes none on Direct3D 12 (core/present_gate.h).

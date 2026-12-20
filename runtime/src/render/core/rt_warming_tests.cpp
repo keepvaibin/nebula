@@ -84,10 +84,24 @@ bool the_work_is_spread() {
     ok &= expect(warming.state() == RtWarming::State::Finished && work.done() && !warming.gave_up(), "all of it is made, then it is finished");
     ok &= expect(longest <= kRtWarmMsMost + 3.0, "no frame holds more than its share and the one thing it had begun");
     ok &= expect(warming.frames() > 20u && warming.longest_ms() == longest, "150 ms of work over many frames, the longest told");
+    ok &= expect(warming.step_ms(warming.longest_step()) > 0.0, "and the step that took the most of it");
     // The last frame asked each step once, in order, and found nothing.
     const std::vector<RtWarmStep> last(work.asked.end() - 4, work.asked.end());
     ok &= expect(last == std::vector<RtWarmStep>{RtWarmStep::Programs, RtWarmStep::Images, RtWarmStep::Water, RtWarmStep::Structures},
                  "finished only on a frame that asked every step and found nothing left");
+    // A step does not begin late in a frame's share: a ring of 3 ms after 1.5 ms of images would hold the frame 4.5.
+    {
+        RtWarming late;
+        Work mixed;
+        mixed.left[0] = 0u;
+        mixed.left[1] = 1u;
+        mixed.unit_ms[1] = 1.5;
+        mixed.left[2] = 5u;
+        mixed.left[3] = 7u;
+        late.begin();
+        const double held = run(late, mixed, key_of());
+        ok &= expect(mixed.done() && !late.gave_up() && held <= kRtWarmMsCeiling, "a ring begun after another step's work waits for the next frame");
+    }
     // With no time to spare in any frame it still ends, and in the same work.
     RtWarming slow;
     Work poor;

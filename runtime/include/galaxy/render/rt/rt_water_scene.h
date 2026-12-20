@@ -133,9 +133,10 @@ public:
     // recorded: the walk then traces last frame's water).
     [[nodiscard]] std::vector<std::string> record(water::WaterGpuDevice& device, const RtWaterView& view);
 
-    // The stage's resources made ahead, some a call (WaterGpuPass::begin_stage_some), within the device's frame. True once the first
-    // record finds them all made, or they were refused (that record then says so), or there is no stage.
-    [[nodiscard]] bool warm(water::WaterGpuDevice& device, const std::chrono::steady_clock::time_point* until);
+    // The stage's resources made ahead, some a call (WaterGpuPass::begin_stage_some), within the device's frame, then the bodies'
+    // rings for an eye at `eye`, one ring at least a call. True once the first record finds them all made, or they were refused
+    // (that record then says so), or there is no stage.
+    [[nodiscard]] bool warm(water::WaterGpuDevice& device, water::Vec3 eye, const std::chrono::steady_clock::time_point* until);
 
     // The walk's inputs: the medium (zero without a stage: the calibrated water), the falls' view (null without falls),
     // the refits the last record asked for.
@@ -173,6 +174,8 @@ public:
     }
     // How many meshes the last record rebuilt (rings, spheres, channels): unchanged ones are kept.
     [[nodiscard]] std::uint32_t rebuilt() const noexcept { return rebuilt_; }
+    // And how many rings the last record, or the last warm, built: those the eye's move changed.
+    [[nodiscard]] std::uint32_t rebuilt_rings() const noexcept { return rebuilt_rings_; }
 
 private:
     water::Vec3 last_focus_{};
@@ -183,10 +186,9 @@ private:
         bool clipmap = false;
         std::array<water::ClipmapRing, water::kClipmapRings> rings{};
         std::array<water::RingBlasSlots, water::kClipmapRings> slots{};
-        std::array<water::Vec2, water::kClipmapRings> centres{};
-        std::array<std::uint64_t, water::kClipmapRings> ring_revisions{};  // WaterBodyGeometry's (RB-03)
+        std::array<water::Vec2, water::kClipmapRings> ring_eyes{};  // the eye each ring was built for
+        std::array<std::uint64_t, water::kClipmapRings> ring_revisions{};  // WaterBodyGeometry's (RB-03); 0: not built yet
         std::uint64_t surface_revision = 0u;
-        bool rings_built = false;
         water::SurfaceMesh surface;
         std::uint32_t sphere_n = 0u;
         water::ChannelDesc channel;
@@ -195,6 +197,7 @@ private:
         bool channel_built = false;
     };
     void prepare_bodies();
+    bool build_rings(Body& body, water::Vec2 plane_eye, const std::chrono::steady_clock::time_point* until);  // false: some left
     void update_geometry(Body& body, const RtWaterView& view, float pixels_per_radian, water::Vec2& plane_eye);
 
     std::shared_ptr<const water::WaterGpuStage> stage_;
@@ -213,6 +216,7 @@ private:
     bool begun_ = false;
     std::optional<std::uint32_t> zones_stamp_;   // the zones the falls' table was last made for (none: every fall's)
     std::uint32_t rebuilt_ = 0u;
+    std::uint32_t rebuilt_rings_ = 0u;
     std::uint64_t revision_ = 0u;  // the last revision given a ring or a surface: never given twice
     bool told_ = false;  // the stage's first plan logged (its dispatches)
 };

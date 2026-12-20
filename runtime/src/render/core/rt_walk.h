@@ -874,6 +874,7 @@ struct RtWarmInput {
     bool air = false;    // the stage has air, or the camera is under water: the light volume's images
     bool clear = false;  // the list draws water or glass: the clear layer's images (the stage's traced water asks for them too)
     bool water = false;  // the stage's water is traced
+    water::Vec3 eye{};   // the camera, in the world
     std::uint64_t budget_triangles = 0u;
     double share_ms = kRtWarmMsMost;
     RtAllocate allocate;
@@ -1127,6 +1128,7 @@ struct RtFrameReport {
 };
 
 struct RtPlan;
+struct RtPlanInput;
 // An image's life over a plan's schedule (rt_image_lives, below).
 struct RtImageLife {
     RtRes res = RtRes::None;
@@ -1218,7 +1220,10 @@ public:
     // Ray tracing turned on in play (rt_warming.h): begun once the back end's passes are made, then once a frame while the raster
     // draws, in place of frame(); true once the next frame can be traced. cancel_warming: the setting went off.
     void begin_warming() noexcept { warming_.begin(); }
-    void cancel_warming() noexcept { warming_.cancel(); }
+    void cancel_warming() noexcept {
+        warming_.cancel();
+        (void)backend_.heap_ready(0u);  // one made ahead goes
+    }
     [[nodiscard]] const RtWarming& warming() const noexcept { return warming_; }
     bool warm(const RtWarmInput& in);
 
@@ -1504,7 +1509,15 @@ private:
     // them), those it names and lacks are made. False when one could not be made.
     bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
                                      const std::chrono::steady_clock::time_point* until = nullptr);
+    // The plan the images are laid out for: the frame's, with the clear layer and the air once a frame of this stage and these parts
+    // had them. Laid out for each frame's own plan, water leaving the view or a beam coming into it made the heap and its images anew
+    // (12 to 21 ms at 3840x2160 on Direct3D 12) and began every signal's history again.
+    [[nodiscard]] RtPlan layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept;
+    std::uint32_t layout_parts_ = 0u;
+    std::uint64_t layout_stage_ = 0u;  // water_changes_
+    bool layout_clear_ = false, layout_volume_ = false;
     bool images_left_ = false;  // ensure_images stopped at its `until`: some are still to make
+    double image_ms_per_byte_ = 0.0;  // the slowest so far: what the next one may take
     [[nodiscard]] bool follow_water_stage();
     RtWarming warming_;
     bool first_told_ = false;   // the first traced frame's parts, told once a start
@@ -1737,6 +1750,9 @@ struct RtSchedule {
     std::uint32_t levels = 0u;
 };
 [[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
+// A plan's nodes at the levels they have in the schedule of `layout`, a plan that holds them all: what the images laid out for
+// `layout` (rt_image_lives) need of the order, so a frame without its water or its air keeps the images and the heap.
+[[nodiscard]] RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept;
 
 // The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
 // resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in

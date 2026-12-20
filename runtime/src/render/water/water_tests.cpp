@@ -210,6 +210,38 @@ void test_clipmap_rings() {
         }
     }
     check(same, "O8: within a snap cell the rings' vertices and topology are unchanged");
+    // A ring the eye's move leaves alone is the one built anew there; one it moves is told (a body with a wall: a ring differs by
+    // its place in it).
+    {
+        FluidBodyDesc walled;
+        walled.kind = FluidBodyKind::AreaCylinder;
+        walled.size = {1800.0f, 100.0f, 0.0f};
+        const Boundary disc = Boundary::of_body(walled);
+        const auto alike = [](const ClipmapRing& x, const ClipmapRing& y) {
+            return x.centre.x == y.centre.x && x.centre.y == y.centre.y && x.indices == y.indices && x.vertices.size() == y.vertices.size() &&
+                   std::memcmp(x.vertices.data(), y.vertices.data(), x.vertices.size() * sizeof(ClipVertex)) == 0;
+        };
+        std::uint32_t wrong = 0, kept = 0, told = 0;
+        Vec2 was{300.0f, -200.0f};
+        auto before = build_clipmap(disc, was);
+        for (int step = 1; step <= 24; ++step) {
+            const Vec2 now{was.x + 9.0f, was.y + 4.0f * static_cast<float>(step % 3)};
+            const auto after = build_clipmap(disc, now);
+            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+                const bool moved = clipmap_ring_moved(r, was, now);
+                wrong += !moved && !alike(before[r], after[r]) ? 1u : 0u;
+                wrong += alike(build_clipmap_ring(disc, now, r), after[r]) ? 0u : 1u;
+                ++(moved ? told : kept);
+            }
+            was = now;
+            before = after;
+        }
+        check(wrong == 0u && kept > told && told > 24u, "clipmap: a ring the eye's move leaves alone is the same one, and most are left alone");
+        // The hole alone moved: ring 1 stands, ring 0 crossed its cell.
+        check(clipmap_ring_moved(1u, {1.0f, 1.0f}, {13.0f, 1.0f}) && ring_centre(1u, {1.0f, 1.0f}).x == ring_centre(1u, {13.0f, 1.0f}).x &&
+                  !clipmap_ring_moved(2u, {1.0f, 1.0f}, {13.0f, 1.0f}),
+              "clipmap: a ring changes with its hole, the ones past it do not");
+    }
     const auto c = build_clipmap(sea, {13.0f, 1.0f});
     check(c[0].centre.x - a[0].centre.x == 12.5f, "O8: ring 0 snaps by twice its quad");
     // Every ring's outer-edge vertex, fully morphed, is a vertex of the next ring: no T-junction cracks.
@@ -3516,6 +3548,32 @@ void test_rt_scene() {
     check(scene.record(dev, view_of(3, eye + Vec3{900.0f, 0.0f, 0.0f})).empty() && scene.rebuilt() > 0u && log.faults == 0u,
           "rt scene: an eye that moved rebuilds the meshes it moved");
     end();
+    // Warmed (rt_warming.h) with no time to spare: a ring a call, then the record finds every one built; a small move builds two.
+    {
+        rt::RtWaterScene warmed;
+        check(warmed.load(dev, golden) == PakError::None, "rt scene: warmed, the golden pak loads");
+        const auto over = std::chrono::steady_clock::now();
+        std::uint32_t calls = 0u, rings = 0u;
+        bool one_a_call = true, done = false;
+        begin(3);
+        while (!done && calls < 500u) {
+            done = warmed.warm(dev, eye, &over);
+            one_a_call = one_a_call && warmed.rebuilt_rings() <= 1u;
+            rings += warmed.rebuilt_rings();
+            ++calls;
+        }
+        check(done && one_a_call && rings != 0u && rings % kClipmapRings == 0u, "rt scene: warmed, a call without time builds one ring");
+        check(warmed.record(dev, view_of(3, eye)).empty() && warmed.rebuilt_rings() == 0u, "rt scene: warmed, the first record builds no ring");
+        end();
+        begin(3);
+        Vec3 beside = eye;
+        beside.x += 12.5f;
+        check(warmed.record(dev, view_of(3, beside)).empty() && warmed.rebuilt_rings() >= 2u && warmed.rebuilt_rings() < rings,
+              "rt scene: an eye one cell on builds the rings it moved, not all of them");
+        end();
+        warmed.clear(dev);
+        check(log.faults == 0u, "rt scene: warmed, nothing at fault");
+    }
 
     // Planted: a truncated pak: refused, the stage before cleared, nothing recorded.
     begin(4);

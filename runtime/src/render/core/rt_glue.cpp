@@ -1222,9 +1222,11 @@ void RenderCore::rt_ready_told() {
             }
             rt::set_rt_warming(false);
             using Step = core::RtWarmStep;
-            std::fprintf(stderr, "[rt] warmed over %u frames: %.1f ms, the longest %.1f (programs %.1f, images %.1f, water %.1f, structures %.1f); "
+            static constexpr const char* kSteps[] = {"programs", "images", "water", "structures"};
+            std::fprintf(stderr, "[rt] warmed over %u frames: %.1f ms, the longest %.1f, most of it %s (programs %.1f, images %.1f, water %.1f, structures %.1f); "
                          "begun again %u times%s\n",
-                         warming.frames(), warming.total_ms(), warming.longest_ms(), warming.step_ms(Step::Programs), warming.step_ms(Step::Images),
+                         warming.frames(), warming.total_ms(), warming.longest_ms(),
+                         kSteps[static_cast<std::size_t>(warming.longest_step())], warming.step_ms(Step::Programs), warming.step_ms(Step::Images),
                          warming.step_ms(Step::Water), warming.step_ms(Step::Structures), warming.restarts(),
                          warming.gave_up() ? "; some is left for the first traced frame" : "");
         }
@@ -1369,8 +1371,11 @@ void RenderCore::rt_meshes(const core::RegistryOps& ops) {
 }
 
 // A frame of the warming, in the raster's: what the first traced frame would be asked for with the settings as they are.
-void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height) {
+void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height, const std::array<float, 12>& camera) {
     core::RtWarmInput in;
+    Affine34 world_from_eye{};
+    (void)affine_inverse(camera, world_from_eye);
+    in.eye = {world_from_eye[3], world_from_eye[7], world_from_eye[11]};
     in.commands = commands.commands;
     in.descriptors = commands.descriptors;
     in.graphics_queue = commands.queue;
@@ -1445,7 +1450,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
     }
     if (warms) {
         renderer_.rt_depth_end();
-        rt_warm_frame(commands, width, height);
+        rt_warm_frame(commands, width, height, walk_cameras_[pass.scene_camera]);
         renderer_.rt_commands_end();
         return;
     }

@@ -398,6 +398,13 @@ public:
     [[nodiscard]] ImageFootprint image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height,
                                                  std::uint32_t depth = 1u) const;
     [[nodiscard]] std::uint32_t make_heap(std::uint64_t bytes, const char* name);
+    // Whether make_heap of these bytes returns at once. On Direct3D 12 a heap takes 20 us a MB, 10 ms and more for the tracer's
+    // at 3840x2160: false while a thread makes it, begun by the first call; make_heap then takes it. Another size, or 0, drops
+    // what was made ahead. The others' heaps take a few ms at the most: always true.
+    [[nodiscard]] bool heap_ready(std::uint64_t bytes);
+    // Whether sizes() returns at once. NVIDIA's Direct3D 12 driver takes 80 ms for a device's first answer: a thread asks that
+    // one from the start on, and this is false until it has it. The others answer at once: always true.
+    [[nodiscard]] bool sizes_ready() const;
     void free_heap(std::uint32_t heap) noexcept;
     [[nodiscard]] std::uint32_t make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
                                                   std::uint32_t height, const char* name, std::uint32_t depth = 1u);

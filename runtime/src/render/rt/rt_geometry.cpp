@@ -507,7 +507,8 @@ void Geometry::frame(void* commands, unsigned frame_slot, std::uint64_t frame_in
     order_queue();
     std::uint64_t used = 0u;
     bool any = false;
-    while (!queue_.empty()) {
+    const bool askable = until == nullptr || queue_.empty() || backend_.sizes_ready();  // else the warming comes again
+    while (askable && !queue_.empty()) {
         const std::uint64_t key = queue_.front();
         const auto found = entries_.find(key);
         if (found == entries_.end() || !found->second.queued) {

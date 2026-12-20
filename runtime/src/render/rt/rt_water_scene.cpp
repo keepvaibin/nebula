@@ -137,7 +137,7 @@ void RtWaterScene::clear(WaterGpuDevice& device) noexcept {
     geometry_.clear();
     occluded_.clear();
     plan_ = WaterComputePlan{};
-    rebuilt_ = 0u;
+    rebuilt_ = rebuilt_rings_ = 0u;
     told_ = false;
     focus_known_ = false;   // where Mario was belongs to the stage he was in
 }
@@ -185,36 +185,48 @@ void RtWaterScene::prepare_bodies() {
     occluded_.assign(bodies_.size(), false);
 }
 
+// The rings whose centres the eye has moved, each with the one around it (its hole). A ring of a sea costs 1 to 3 ms, and the inner
+// ones move every few steps: all six built again each time held frames 10 to 20 ms a body (DUO1/F-025).
+bool RtWaterScene::build_rings(Body& b, Vec2 plane_eye, const std::chrono::steady_clock::time_point* until) {
+    using Clock = std::chrono::steady_clock;
+    bool any = false;
+    Clock::duration dearest{};  // of those built now: the next is left where one as dear would end past the time
+    for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+        if (b.ring_revisions[r] != 0u && !clipmap_ring_moved(r, b.ring_eyes[r], plane_eye)) {
+            continue;
+        }
+        const Clock::time_point from = Clock::now();
+        if (any && until != nullptr && from + dearest >= *until) {
+            return false;
+        }
+        any = true;
+        ++rebuilt_rings_;
+        ClipmapRing ring = build_clipmap_ring(b.boundary, plane_eye, r);
+        RingBlasSlots slots = ring_blas_slots(ring, ring_blas_layout(b.boundary, r));
+        // One that comes out as it was (RB-03) keeps its revision, so it is not uploaded.
+        const auto same = [](const auto& x, const auto& y) {
+            return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
+        };
+        const ClipmapRing& was = b.rings[r];
+        if (b.ring_revisions[r] == 0u || was.centre.x != ring.centre.x || was.centre.y != ring.centre.y ||
+            !same(was.vertices, ring.vertices) || !same(was.indices, ring.indices) || !same(b.slots[r].corners, slots.corners)) {
+            b.ring_revisions[r] = ++revision_;
+        }
+        b.ring_eyes[r] = plane_eye;
+        b.rings[r] = std::move(ring);
+        b.slots[r] = std::move(slots);
+        b.compute.ring_vertices[r] = static_cast<std::uint32_t>(b.rings[r].vertices.size());
+        dearest = std::max(dearest, Clock::now() - from);
+    }
+    rebuilt_ += any ? 1u : 0u;
+    return true;
+}
+
 void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixels_per_radian, Vec2& plane_eye) {
     const FluidBodyDesc& desc = b.compute.desc;
     if (b.clipmap) {
         plane_eye = clipmap_eye(b.boundary, rt_body_plane(desc, view.eye));
-        bool moved = !b.rings_built;
-        for (std::uint32_t r = 0; r < kClipmapRings && !moved; ++r) {
-            const Vec2 c = ring_centre(r, plane_eye);
-            moved = c.x != b.centres[r].x || c.y != b.centres[r].y;
-        }
-        if (moved) {
-            std::array<ClipmapRing, kClipmapRings> rings = build_clipmap(b.boundary, plane_eye);
-            for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
-                b.centres[r] = ring_centre(r, plane_eye);
-                RingBlasSlots slots = ring_blas_slots(rings[r], ring_blas_layout(b.boundary, r));
-                // A ring whose snap did not move comes out as it was (RB-03): its revision stays, so it is not uploaded.
-                const auto same = [](const auto& x, const auto& y) {
-                    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof(x[0])) == 0);
-                };
-                const ClipmapRing& was = b.rings[r];
-                if (b.ring_revisions[r] == 0u || was.centre.x != rings[r].centre.x || was.centre.y != rings[r].centre.y ||
-                    !same(was.vertices, rings[r].vertices) || !same(was.indices, rings[r].indices) || !same(b.slots[r].corners, slots.corners)) {
-                    b.ring_revisions[r] = ++revision_;
-                }
-                b.rings[r] = std::move(rings[r]);
-                b.slots[r] = std::move(slots);
-                b.compute.ring_vertices[r] = static_cast<std::uint32_t>(b.rings[r].vertices.size());
-            }
-            b.rings_built = true;
-            ++rebuilt_;
-        }
+        (void)build_rings(b, plane_eye, nullptr);
     } else if (sphere_kind(desc.kind) && desc.size.x > 0.0f) {
         const float distance = std::max(length(view.eye - desc.origin), desc.size.x);
         const std::uint32_t n = cube_sphere_subdivisions(desc.size.x, distance, pixels_per_radian);
@@ -240,23 +252,37 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
     }
 }
 
-bool RtWaterScene::warm(WaterGpuDevice& device, const std::chrono::steady_clock::time_point* until) {
-    if (!loaded() || refused_ || begun_) {
+bool RtWaterScene::warm(WaterGpuDevice& device, Vec3 eye, const std::chrono::steady_clock::time_point* until) {
+    if (!loaded() || refused_) {
         return true;
     }
-    switch (pass_.begin_stage_some(device, *stage_, until)) {
-        case WaterGpuPass::Begun::More: return false;
-        case WaterGpuPass::Begun::Ready:
-            begun_ = true;
-            zones_stamp_.reset();
-            return true;
-        case WaterGpuPass::Begun::Refused: break;
+    rebuilt_rings_ = 0u;
+    const bool made_stage = !begun_;
+    if (!begun_) {
+        switch (pass_.begin_stage_some(device, *stage_, until)) {
+            case WaterGpuPass::Begun::More: return false;
+            case WaterGpuPass::Begun::Ready:
+                begun_ = true;
+                zones_stamp_.reset();
+                break;
+            case WaterGpuPass::Begun::Refused: return true;  // the first record asks again, and says why
+        }
     }
-    return true;  // the first record asks again, and says why
+    const auto past = [until] { return until != nullptr && std::chrono::steady_clock::now() >= *until; };
+    if (made_stage && past()) {
+        return false;
+    }
+    for (Body& b : bodies_) {
+        const std::uint64_t made = revision_;
+        if (b.clipmap && (!build_rings(b, clipmap_eye(b.boundary, rt_body_plane(b.compute.desc, eye)), until) || (revision_ != made && past()))) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWaterView& view) {
-    rebuilt_ = 0u;
+    rebuilt_ = rebuilt_rings_ = 0u;
     if (!loaded() || refused_ || (bodies_.empty() && !view.water_drawn)) {
         plan_ = WaterComputePlan{};
         return {};

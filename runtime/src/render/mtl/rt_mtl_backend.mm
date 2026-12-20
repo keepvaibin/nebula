@@ -1748,6 +1748,9 @@ ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width,
     return {size.size, size.align};
 }
 
+bool Backend::heap_ready(std::uint64_t) { return true; }
+bool Backend::sizes_ready() const { return true; }
+
 std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
     if (state_ == nullptr || bytes == 0u) {
         return kNoHeap;
@@ -2260,6 +2263,8 @@ bool Backend::queue_times(unsigned, void*, QueueTimes& out) const {
 void Backend::prepare(const PassBinds*, std::size_t) {}
 
 ImageFootprint Backend::image_footprint(ImageFormat, std::uint32_t, std::uint32_t, std::uint32_t) const { return {}; }
+bool Backend::heap_ready(std::uint64_t) { return true; }
+bool Backend::sizes_ready() const { return true; }
 std::uint32_t Backend::make_heap(std::uint64_t, const char*) { return kNoHeap; }
 void Backend::free_heap(std::uint32_t) noexcept {}
 std::uint32_t Backend::make_placed_image(std::uint32_t, std::uint64_t, ImageFormat, std::uint32_t, std::uint32_t, const char*, std::uint32_t) {

@@ -10,6 +10,7 @@
 #include "galaxy/render/water/water_geometry.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -421,6 +422,42 @@ Vec2 ring_centre(std::uint32_t ring, Vec2 eye) noexcept {
 
 namespace {
 
+// The vertices by their place: an open table, half full at the most. (A std::unordered_map allocates for each vertex, half of a
+// ring's time.)
+struct VertexTable {
+    static constexpr std::uint32_t kNone = ~0u;
+    struct Slot {
+        std::uint64_t key = 0;
+        std::uint32_t index = kNone;
+    };
+    std::vector<Slot> slots = std::vector<Slot>(std::size_t{1} << 14);
+    std::size_t used = 0;
+
+    // The slot of `key`: its own, or the empty one it would take.
+    Slot& at(std::uint64_t key) {
+        const std::uint64_t mask = slots.size() - 1;
+        // The product's top bits: a grid point's floats end in zeros, which leave the lower ones the same for a whole row.
+        std::uint64_t i = (key * 0x9E3779B97F4A7C15ull) >> std::countl_zero(mask);
+        while (slots[i].index != kNone && slots[i].key != key) {
+            i = (i + 1) & mask;
+        }
+        return slots[i];
+    }
+    void put(Slot& slot, std::uint64_t key, std::uint32_t index) {
+        slot = {key, index};
+        if (++used * 2 <= slots.size()) {
+            return;
+        }
+        std::vector<Slot> old(slots.size() * 2);
+        old.swap(slots);
+        for (const Slot& s : old) {
+            if (s.index != kNone) {
+                at(s.key) = s;
+            }
+        }
+    }
+};
+
 struct RingBuilder {
     const Boundary& boundary;
     bool clip;
@@ -429,7 +466,7 @@ struct RingBuilder {
     Vec2 centre;
     std::vector<ClipVertex> vertices;
     std::vector<std::uint32_t> indices;
-    std::unordered_map<std::uint64_t, std::uint32_t> welded;
+    VertexTable welded;
     std::vector<std::uint8_t> touched;  // per vertex: in a clipped triangle
     // The arc's sagitta for this ring's (or apron square's) triangles: the boundary's (ring 0's) times the quad over
     // ring 0's, so the error is a like share of each ring's distance from the eye, a like fraction of a pixel on screen.
@@ -438,14 +475,14 @@ struct RingBuilder {
     std::uint32_t vertex(P2 local_d, bool made, std::uint32_t flags_in) {
         const Vec2 local{static_cast<float>(local_d.x), static_cast<float>(local_d.y)};
         const std::uint64_t k = key_of(local.x, local.y);
-        const auto it = welded.find(k);
-        if (it != welded.end()) {
-            ClipVertex& v = vertices[it->second];
+        VertexTable::Slot& slot = welded.at(k);
+        if (slot.index != VertexTable::kNone) {
+            ClipVertex& v = vertices[slot.index];
             if (made) {
                 v.flags |= ClipVertex::kOnBoundary;
             }
             v.flags |= flags_in;
-            return it->second;
+            return slot.index;
         }
         ClipVertex v;
         v.local = local;
@@ -454,7 +491,7 @@ struct RingBuilder {
         const auto index = static_cast<std::uint32_t>(vertices.size());
         vertices.push_back(v);
         touched.push_back(0);
-        welded.emplace(k, index);
+        welded.put(slot, k, index);
         return index;
     }
 
@@ -496,10 +533,62 @@ struct RingBuilder {
         }
     }
 
+    // Whether a triangle (frame-plane coordinates) lies inside every wall and in the water, so the clip would leave it as it is.
+    bool whole(const P2 (&p)[3]) const {
+        if (!clip) {
+            return true;
+        }
+        for (const P2& k : p) {
+            if (boundary.has_disc) {
+                const P2 d = k - P2{boundary.disc_centre.x, boundary.disc_centre.y};
+                const double r = boundary.disc_radius;
+                if (!(dot2(d, d) <= r * r)) {
+                    return false;
+                }
+            }
+            if (boundary.has_box && !(k.x >= boundary.box_min.x && k.x <= boundary.box_max.x && k.y >= boundary.box_min.y && k.y <= boundary.box_max.y)) {
+                return false;
+            }
+        }
+        for (const P2& k : p) {
+            if (boundary.shore != nullptr && !(boundary.shore_value({static_cast<float>(k.x), static_cast<float>(k.y)}) <= 0.0f)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Whether a triangle lies past one wall of a box: the clip would leave nothing of it.
+    bool past_a_wall(const P2 (&p)[3]) const {
+        if (!clip || !boundary.has_box || boundary.has_disc) {
+            return false;
+        }
+        const auto all = [&](auto past) { return past(p[0]) && past(p[1]) && past(p[2]); };
+        return all([&](P2 k) { return k.x < boundary.box_min.x; }) || all([&](P2 k) { return k.x > boundary.box_max.x; }) ||
+               all([&](P2 k) { return k.y < boundary.box_min.y; }) || all([&](P2 k) { return k.y > boundary.box_max.y; });
+    }
+
     void triangle(P2 a, P2 b, P2 c, const std::uint32_t flags[3]) {
         // In frame-plane coordinates for the clip.
         const P2 off{centre.x, centre.y};
         const P2 grid_local[3] = {a, b, c};
+        // Most triangles of a ring cross nothing: their corners at once, without the polygons of the clip.
+        const P2 placed[3] = {a + off, b + off, c + off};
+        if (past_a_wall(placed)) {
+            return;
+        }
+        if (whole(placed)) {
+            std::uint32_t ids[3];
+            for (int k = 0; k < 3; ++k) {
+                const P2 local = placed[k] - off;
+                ids[k] = vertex(local, false, local.x == grid_local[k].x && local.y == grid_local[k].y ? flags[k] : 0u);
+            }
+            const Vec2 first = vertices[ids[0]].local;
+            if (cross(vertices[ids[1]].local - first, vertices[ids[2]].local - first) > 0.0f) {
+                indices.insert(indices.end(), {ids[0], ids[1], ids[2]});
+            }
+            return;
+        }
         Polygon poly{{a + off, false, 0}, {b + off, false, 0}, {c + off, false, 0}};
         if (!clip) {
             emit_polygon(poly, flags, false, grid_local);
@@ -708,77 +797,91 @@ bool region_bounds(const Boundary& boundary, Vec2& lo, Vec2& hi) noexcept {
     return true;
 }
 
-std::array<ClipmapRing, kClipmapRings> build_clipmap(const Boundary& boundary, Vec2 eye, const ClipmapOptions& options) {
-    std::array<ClipmapRing, kClipmapRings> rings;
+bool clipmap_ring_moved(std::uint32_t ring, Vec2 was, Vec2 now) noexcept {
+    const auto moved = [&](std::uint32_t r) {
+        const Vec2 a = ring_centre(r, was);
+        const Vec2 b = ring_centre(r, now);
+        return a.x != b.x || a.y != b.y;
+    };
+    return moved(ring) || (ring > 0u && moved(ring - 1u));
+}
+
+ClipmapRing build_clipmap_ring(const Boundary& boundary, Vec2 eye, std::uint32_t r, const ClipmapOptions& options) {
     P2 lo{};
     P2 hi{};
     const bool bounded = boundary_bounds(boundary, lo, hi);
-    for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
-        const float s = ring_quad(r);
-        const Vec2 c = ring_centre(r, eye);
-        RingBuilder b{boundary, options.clip, r, s, c, {}, {}, {}, {}};
-        b.arc_tolerance = static_cast<double>(boundary.arc_tolerance) * s / kClipmapInnerQuad;
-        const int half = static_cast<int>(kClipmapQuads / 2);
-        const int x0 = -half;
-        const int x1 = half;
-        const int y0 = -half;
-        const int y1 = half;
-        // The hole: ring r-1's square, in this ring's quads.
-        int hx0 = 0;
-        int hx1 = 0;
-        int hy0 = 0;
-        int hy1 = 0;
-        const bool has_hole = r > 0;
-        if (has_hole) {
-            const Vec2 inner = ring_centre(r - 1, eye);
-            const int ox = static_cast<int>(std::lround((inner.x - c.x) / s));
-            const int oy = static_cast<int>(std::lround((inner.y - c.y) / s));
-            hx0 = ox - half / 2;
-            hx1 = ox + half / 2;
-            hy0 = oy - half / 2;
-            hy1 = oy + half / 2;
-        }
-        // The square's own outer edge (shared with the next ring): fully morphed.
-        const auto flags_of = [&](int ix, int iy) {
-            const bool edge = r + 1 < kClipmapRings && (ix == -half || ix == half || iy == -half || iy == half) &&
-                              ix >= -half && ix <= half && iy >= -half && iy <= half;
-            return edge ? ClipVertex::kOuterEdge : 0u;
-        };
-        bool any_clip = false;
-        for (int iy = y0; iy < y1; ++iy) {
-            for (int ix = x0; ix < x1; ++ix) {
-                if (has_hole && ix >= hx0 && ix < hx1 && iy >= hy0 && iy < hy1) {
-                    continue;
-                }
-                const P2 p00{static_cast<double>(static_cast<float>(ix) * s), static_cast<double>(static_cast<float>(iy) * s)};
-                const P2 p10{static_cast<double>(static_cast<float>(ix + 1) * s), p00.y};
-                const P2 p01{p00.x, static_cast<double>(static_cast<float>(iy + 1) * s)};
-                const P2 p11{p10.x, p01.y};
-                const std::uint32_t f00 = flags_of(ix, iy);
-                const std::uint32_t f10 = flags_of(ix + 1, iy);
-                const std::uint32_t f01 = flags_of(ix, iy + 1);
-                const std::uint32_t f11 = flags_of(ix + 1, iy + 1);
-                const std::size_t before = b.indices.size();
-                // One diagonal throughout (00 -> 11), counter-clockwise in (u, v).
-                const std::uint32_t fa[3] = {f00, f10, f11};
-                b.triangle(p00, p10, p11, fa);
-                const std::uint32_t fb[3] = {f00, f11, f01};
-                b.triangle(p00, p11, p01, fb);
-                any_clip = any_clip || (b.indices.size() - before) != 6;
+    const float s = ring_quad(r);
+    const Vec2 c = ring_centre(r, eye);
+    RingBuilder b{boundary, options.clip, r, s, c, {}, {}, {}, {}};
+    b.arc_tolerance = static_cast<double>(boundary.arc_tolerance) * s / kClipmapInnerQuad;
+    const int half = static_cast<int>(kClipmapQuads / 2);
+    const int x0 = -half;
+    const int x1 = half;
+    const int y0 = -half;
+    const int y1 = half;
+    // The hole: ring r-1's square, in this ring's quads.
+    int hx0 = 0;
+    int hx1 = 0;
+    int hy0 = 0;
+    int hy1 = 0;
+    const bool has_hole = r > 0;
+    if (has_hole) {
+        const Vec2 inner = ring_centre(r - 1, eye);
+        const int ox = static_cast<int>(std::lround((inner.x - c.x) / s));
+        const int oy = static_cast<int>(std::lround((inner.y - c.y) / s));
+        hx0 = ox - half / 2;
+        hx1 = ox + half / 2;
+        hy0 = oy - half / 2;
+        hy1 = oy + half / 2;
+    }
+    // The square's own outer edge (shared with the next ring): fully morphed.
+    const auto flags_of = [&](int ix, int iy) {
+        const bool edge = r + 1 < kClipmapRings && (ix == -half || ix == half || iy == -half || iy == half) &&
+                          ix >= -half && ix <= half && iy >= -half && iy <= half;
+        return edge ? ClipVertex::kOuterEdge : 0u;
+    };
+    bool any_clip = false;
+    for (int iy = y0; iy < y1; ++iy) {
+        for (int ix = x0; ix < x1; ++ix) {
+            if (has_hole && ix >= hx0 && ix < hx1 && iy >= hy0 && iy < hy1) {
+                continue;
             }
+            const P2 p00{static_cast<double>(static_cast<float>(ix) * s), static_cast<double>(static_cast<float>(iy) * s)};
+            const P2 p10{static_cast<double>(static_cast<float>(ix + 1) * s), p00.y};
+            const P2 p01{p00.x, static_cast<double>(static_cast<float>(iy + 1) * s)};
+            const P2 p11{p10.x, p01.y};
+            const std::uint32_t f00 = flags_of(ix, iy);
+            const std::uint32_t f10 = flags_of(ix + 1, iy);
+            const std::uint32_t f01 = flags_of(ix, iy + 1);
+            const std::uint32_t f11 = flags_of(ix + 1, iy + 1);
+            const std::size_t before = b.indices.size();
+            // One diagonal throughout (00 -> 11), counter-clockwise in (u, v).
+            const std::uint32_t fa[3] = {f00, f10, f11};
+            b.triangle(p00, p10, p11, fa);
+            const std::uint32_t fb[3] = {f00, f11, f01};
+            b.triangle(p00, p11, p01, fb);
+            any_clip = any_clip || (b.indices.size() - before) != 6;
         }
-        if (r == kClipmapRings - 1 && options.far_apron && bounded) {
-            any_clip = build_far_apron(b, s, c, lo, hi, options.apron_fans) || any_clip;
-        }
-        b.set_morph(kClipmapRings - 1);
-        b.set_clearance();
-        ClipmapRing& out = rings[r];
-        out.ring = r;
-        out.centre = c;
-        out.vertices = std::move(b.vertices);
-        out.indices = std::move(b.indices);
-        out.clipped = any_clip || std::any_of(out.vertices.begin(), out.vertices.end(),
-                                              [](const ClipVertex& v) { return (v.flags & ClipVertex::kOnBoundary) != 0; });
+    }
+    if (r == kClipmapRings - 1 && options.far_apron && bounded) {
+        any_clip = build_far_apron(b, s, c, lo, hi, options.apron_fans) || any_clip;
+    }
+    b.set_morph(kClipmapRings - 1);
+    b.set_clearance();
+    ClipmapRing out;
+    out.ring = r;
+    out.centre = c;
+    out.vertices = std::move(b.vertices);
+    out.indices = std::move(b.indices);
+    out.clipped = any_clip || std::any_of(out.vertices.begin(), out.vertices.end(),
+                                          [](const ClipVertex& v) { return (v.flags & ClipVertex::kOnBoundary) != 0; });
+    return out;
+}
+
+std::array<ClipmapRing, kClipmapRings> build_clipmap(const Boundary& boundary, Vec2 eye, const ClipmapOptions& options) {
+    std::array<ClipmapRing, kClipmapRings> rings;
+    for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
+        rings[r] = build_clipmap_ring(boundary, eye, r, options);
     }
     return rings;
 }

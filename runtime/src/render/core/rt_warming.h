@@ -52,7 +52,9 @@ protected:
     ~RtWarmWork() = default;
 };
 
-inline constexpr double kRtWarmMsMost = 4.0;   // a frame's share at most
+inline constexpr double kRtWarmMsCeiling = 4.0;  // no frame gives more (F-025)
+inline constexpr double kRtWarmMsBegun = 0.5;  // a frame that has spent more begins no other step
+inline constexpr double kRtWarmMsMost = 2.0;   // a frame's share at most: what was begun within it is finished, up to 1.8 ms past it
 inline constexpr double kRtWarmMsLeast = 0.5;  // and at least, where the frame has no time to spare
 inline constexpr std::uint32_t kRtWarmFramesMost = 900u;
 
@@ -77,6 +79,7 @@ public:
     [[nodiscard]] std::uint32_t restarts() const noexcept { return restarts_; }
     [[nodiscard]] bool gave_up() const noexcept { return gave_up_; }  // finished by kRtWarmFramesMost, work left
     [[nodiscard]] double longest_ms() const noexcept { return longest_ms_; }
+    [[nodiscard]] RtWarmStep longest_step() const noexcept { return longest_step_; }  // what took the most of that frame
     [[nodiscard]] double total_ms() const noexcept { return total_ms_; }
     [[nodiscard]] double step_ms(RtWarmStep step) const noexcept { return step_ms_[static_cast<std::size_t>(step)]; }
 
@@ -99,23 +102,36 @@ public:
         const RtWarmUntil until{from + std::chrono::duration_cast<RtWarmClock::duration>(std::chrono::duration<double, std::milli>(share_ms)), now};
         clean_ = clean_ || step_ == 0u;
         bool left = false;
+        double most = 0.0;
+        RtWarmStep most_step = RtWarmStep::Programs;
         while (step_ < kSteps) {
             const auto step_from = now();
             const RtWarmResult result = work.warm(static_cast<RtWarmStep>(step_), until);
-            step_ms_[step_] += std::chrono::duration<double, std::milli>(now() - step_from).count();
+            const double took = std::chrono::duration<double, std::milli>(now() - step_from).count();
+            step_ms_[step_] += took;
+            if (took > most) {
+                most = took;
+                most_step = static_cast<RtWarmStep>(step_);
+            }
             if (result == RtWarmResult::More) {
                 clean_ = false;
                 left = true;
                 break;
             }
             ++step_;
-            if (step_ < kSteps && until.over()) {
+            // The next step begins with most of the share or in the next frame: the one thing it makes whatever the time, a ring of
+            // up to 3 ms, begun at the share's end went on to 5.4.
+            const double used = std::chrono::duration<double, std::milli>(now() - from).count();
+            if (step_ < kSteps && (until.over() || used > kRtWarmMsBegun)) {
                 left = true;
                 break;
             }
         }
         const double spent = std::chrono::duration<double, std::milli>(now() - from).count();
-        longest_ms_ = std::max(longest_ms_, spent);
+        if (spent > longest_ms_) {
+            longest_ms_ = spent;
+            longest_step_ = most_step;
+        }
         total_ms_ += spent;
         if (!left) {
             step_ = 0u;  // all asked: from the first again, and done once one frame finds nothing left
@@ -142,6 +158,7 @@ private:
     std::size_t step_ = 0u;
     std::uint32_t frames_ = 0u, restarts_ = 0u;
     double longest_ms_ = 0.0, total_ms_ = 0.0;
+    RtWarmStep longest_step_ = RtWarmStep::Programs;
     std::array<double, kSteps> step_ms_{};
 };
 

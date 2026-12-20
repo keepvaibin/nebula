@@ -141,6 +141,7 @@ void Backend::stop() noexcept {
 
 BuildSizes Backend::sizes(const TriangleInput& input, BuildKind) const {
     const std::uint32_t triangles = input.triangles();
+    g_log.sizes_held += g_log.sizes_wait != 0u ? 1u : 0u;
     return {fake::structure_bytes(triangles), std::uint64_t{triangles} * 16u + 100u, std::uint64_t{triangles} * 4u + 100u};
 }
 
@@ -305,6 +306,22 @@ ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width,
     }
     const std::uint64_t bytes = texel * width * height * (depth > 1u ? depth : 1u);
     return width == 0u || height == 0u ? ImageFootprint{} : ImageFootprint{(bytes + 65535u) & ~std::uint64_t{65535u}, 65536u};
+}
+
+bool Backend::sizes_ready() const {
+    if (g_log.sizes_wait == 0u) {
+        return true;
+    }
+    --g_log.sizes_wait;
+    return false;
+}
+
+bool Backend::heap_ready(std::uint64_t bytes) {
+    if (bytes == 0u || g_log.heap_wait == 0u) {
+        return true;
+    }
+    --g_log.heap_wait;
+    return false;
 }
 
 std::uint32_t Backend::make_heap(std::uint64_t bytes, const char*) {

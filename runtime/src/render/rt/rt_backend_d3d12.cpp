@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <future>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -187,6 +188,9 @@ struct Backend::State {
         std::uint64_t bytes = 0u;
     };
     std::vector<Heap> heaps;
+    std::future<ComPtr<ID3D12Heap>> heap_ahead;  // heap_ready's, until make_heap takes it; its end waits for the thread
+    std::uint64_t heap_ahead_bytes = 0u;
+    std::future<void> sizes_ahead;  // the driver's first answer to sizes(), asked by a thread (sizes_ready); none: not asked
     std::vector<std::uint32_t> image_heap;  // by image
     HeapHolders holders;                    // alias's, and its barriers, kept so a frame allocates nothing new
     std::vector<D3D12_TEXTURE_BARRIER> alias_barriers;
@@ -296,6 +300,7 @@ struct Backend::State {
 
     [[nodiscard]] bool make_passes();
     void make_start_passes();
+    void ask_sizes_ahead() noexcept;
     // Waits for the async queue to pass `value`. False: it never did (gpu_wait.h). A removed device signals every fence.
     [[nodiscard]] bool compute_reached(std::uint64_t value) const noexcept {
         if (compute_fence == nullptr || compute_fence->GetCompletedValue() >= value) {
@@ -767,6 +772,29 @@ unsigned Backend::passes_left_for_later() const noexcept {
     return state_ != nullptr ? state_->set->later_count.load(std::memory_order_acquire) : 0u;
 }
 
+// The driver's first answer about a structure's size, on a thread of its own: one triangle's, as the geometry's builds ask.
+void Backend::State::ask_sizes_ahead() noexcept {
+    try {
+        sizes_ahead = std::async(std::launch::async, [asked = device] {
+            D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
+            geometry.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+            geometry.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT;
+            geometry.Triangles.VertexCount = 3u;
+            geometry.Triangles.VertexBuffer.StrideInBytes = 12u;
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
+            inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+            inputs.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE |
+                           D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION;
+            inputs.NumDescs = 1u;
+            inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
+            inputs.pGeometryDescs = &geometry;
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+            asked->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+        });
+    } catch (...) {  // no thread to be had: the first build waits for the answer
+    }
+}
+
 // Every pass a start makes, begun on threads of their own.
 void Backend::State::make_start_passes() {
     const auto making = std::chrono::steady_clock::now();
@@ -881,6 +909,7 @@ bool Backend::start(gpu::Device* device, void*) {
         std::fprintf(stderr, "[rt] passes: on again while they are being made: the same ones go on\n");
     } else {
         state->make_start_passes();
+        state->ask_sizes_ahead();
     }
     D3D12_QUERY_HEAP_DESC times_desc{};
     times_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
@@ -1318,18 +1347,60 @@ ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width,
     return info.SizeInBytes == ~0ull ? ImageFootprint{} : ImageFootprint{info.SizeInBytes, info.Alignment};
 }
 
-std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
-    if (state_ == nullptr || bytes == 0u) {
-        return kNoHeap;
-    }
+namespace {
+
+D3D12_HEAP_DESC shared_heap_desc(std::uint64_t bytes) {
     D3D12_HEAP_DESC desc{};
     desc.SizeInBytes = (bytes + D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1u) & ~std::uint64_t{D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1u};
     desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
     desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
     // Textures that are neither render targets nor depth (resource heap tier 1 needs the kind named).
     desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+    return desc;
+}
+
+}  // namespace
+
+bool Backend::sizes_ready() const {
+    return state_ == nullptr || !state_->sizes_ahead.valid() || state_->sizes_ahead.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+bool Backend::heap_ready(std::uint64_t bytes) {
+    if (state_ == nullptr) {
+        return true;
+    }
+    State& s = *state_;
+    if (s.heap_ahead.valid() && s.heap_ahead_bytes == bytes) {
+        return s.heap_ahead.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    }
+    s.heap_ahead = {};
+    if (bytes == 0u) {
+        return true;
+    }
+    try {
+        s.heap_ahead = std::async(std::launch::async, [device = s.device, desc = shared_heap_desc(bytes)] {
+            ComPtr<ID3D12Heap> heap;
+            return SUCCEEDED(device->CreateHeap(&desc, IID_PPV_ARGS(&heap))) ? heap : ComPtr<ID3D12Heap>{};
+        });
+        s.heap_ahead_bytes = bytes;
+        return false;
+    } catch (...) {
+        return true;  // no thread to be had: make_heap makes it
+    }
+}
+
+std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
+    if (state_ == nullptr || bytes == 0u) {
+        return kNoHeap;
+    }
+    const D3D12_HEAP_DESC desc = shared_heap_desc(bytes);
     State::Heap heap;
-    if (FAILED(state_->device->CreateHeap(&desc, IID_PPV_ARGS(&heap.heap)))) {
+    if (state_->heap_ahead.valid() && state_->heap_ahead_bytes == bytes) {
+        heap.heap = state_->heap_ahead.get();
+        if (heap.heap == nullptr) {
+            return kNoHeap;
+        }
+    } else if (FAILED(state_->device->CreateHeap(&desc, IID_PPV_ARGS(&heap.heap)))) {
         return kNoHeap;
     }
     if (name != nullptr) {

@@ -2034,6 +2034,9 @@ ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width,
     return {needs.size, needs.alignment};
 }
 
+bool Backend::heap_ready(std::uint64_t) { return true; }
+bool Backend::sizes_ready() const { return true; }
+
 std::uint32_t Backend::make_heap(std::uint64_t bytes, const char* name) {
     if (state_ == nullptr || bytes == 0u) {
         return kNoHeap;

@@ -60,6 +60,9 @@ struct Log {
     // that touched a placed image whose memory another image had taken since it was begun (each also a fault).
     std::uint32_t heaps = 0u, placed_images = 0u, aliases = 0u, alias_faults = 0u;
     bool refuse_heap = false;  // a test's: the device has no memory for a heap
+    std::uint32_t heap_wait = 0u;  // a test's: as often heap_ready says not yet
+    std::uint32_t sizes_wait = 0u;  // the same for sizes_ready
+    std::uint32_t sizes_held = 0u;  // the sizes asked while it would have said so
     // The async compute queue: whether the device has one (a test's setting), its submissions, the last value waited for.
     bool async_queue = false;
     std::uint32_t async_submits = 0u;
