@@ -106,7 +106,7 @@
       "item_6": "Turn off ambient occlusion or lower MSAA.",
       "item_7": "On a laptop, connect power. Nebula uses the high-performance GPU by default.",
       "item_8": "To see the frame rate, set SHOW FPS on the GENERAL page. It shows in the top right corner, with the frame time if you choose FPS + frame time.",
-      "paragraph_1": "Benchmark on the home screen recommends settings for your computer."
+      "paragraph_1": "Benchmark on the home screen shows how the game runs at your settings."
     },
     "footer": {
       "link_1": "nebula",

@@ -117,7 +117,7 @@ Setup is a lot simpler. It no longer compiles anything, so it just reads your di
 
 ### A real benchmark
 
-v2 has a built-in benchmark. It warms up each scene first (so loading doesn't mess with the numbers), then measures each one for a fixed amount of time with all input turned off. You get your average FPS, your 10% and 1% lows, a frame rate graph, how much time each part of the frame takes, and recommended settings for your PC that you can apply with one button. If you want to, you can also send me your results, which helps me find what's slow on hardware I don't have. That's always by choice and not by requirement, and the report never includes anything personal. It will also require internet access.
+v2 has a built-in benchmark. It warms up each scene first (so loading doesn't mess with the numbers), then measures each one for a fixed amount of time with all input turned off. You get your average FPS, your 10% and 1% lows, a frame rate graph, and how much time each part of the frame takes, all at the settings you play with. If you want to, you can also send me your results, which helps me find what's slow on hardware I don't have. That's always by choice and not by requirement, and the report never includes anything personal. It will also require internet access.
 
 ![The benchmark summary screen, with a frame time graph across five scenes and results including average FPS, slowest 10% and 1%, 99th percentile frame time, stutters and what limited performance](benchmark-results.jpg 'The summary page of a benchmark run.')
 

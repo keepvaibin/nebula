@@ -124,7 +124,7 @@
       "paragraph_1": "Choose Settings on the home screen, or press",
       "kbd_1": "F1",
       "paragraph_2": "in the game. On controllers, press View + Menu (Xbox, Steam), Share + Options (PlayStation) or Minus + Plus (Switch).",
-      "item_1": "Benchmark on the home screen recommends settings for your computer.",
+      "item_1": "Benchmark on the home screen shows how the game runs at your settings.",
       "item_2": "On an older computer, start at a low internal resolution and raise it while the game stays smooth.",
       "item_3": "Set Aspect ratio to Auto, and HUD resolution to Display for sharp menus and text.",
       "item_4": "On a display faster than 60 Hz, turn on Interpolation and set the target frame rate.",
