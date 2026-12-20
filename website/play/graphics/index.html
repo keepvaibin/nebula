@@ -130,8 +130,19 @@
               <tbody>
                 <tr>
                   <th scope="row">Internal resolution</th>
-                  <td>Resolution of the 3D scene, from 144p to 2160p, or Match display.</td>
-                  <td>Lower this first if the game runs slowly.</td>
+                  <td>
+                    The resolution the image is made at before it is fitted to the screen: Native
+                    (the screen's own), or 480p to 4320p.
+                  </td>
+                  <td>Leave it on Native, or raise it for a sharper image on a fast GPU.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Render scale</th>
+                  <td>
+                    How much of the internal resolution the 3D scene is drawn at, from 33% to 100%,
+                    or up to 200% without an upscaler.
+                  </td>
+                  <td>Lower this first if the game runs slowly. Menus and text stay sharp.</td>
                 </tr>
                 <tr>
                   <th scope="row">Aspect ratio</th>
@@ -149,7 +160,7 @@
                     DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image.
                     FSR 1 scales the finished image.
                   </td>
-                  <td>Start with Quality; try Balanced for more speed.</td>
+                  <td>Start at a render scale of 67%; try 58% for more speed.</td>
                 </tr>
                 <tr>
                   <th scope="row">Anti-aliasing</th>
@@ -238,14 +249,14 @@
         <div class="section-body">
           <h2>Performance</h2>
           <ul class="player-list">
-            <li>Lower the internal resolution before the display resolution.</li>
+            <li>Lower the render scale before the display resolution.</li>
             <li>
-              Use DLSS, FSR 3 or XeSS in Quality or Balanced mode. DLSS needs an NVIDIA RTX GPU and
-              a one-time download.
+              Use DLSS, FSR 3 or XeSS with a render scale of 67% or 58%. DLSS needs an NVIDIA RTX
+              GPU and a one-time download.
             </li>
             <li>
-              With ray tracing on, use DLSS, FSR 3 or XeSS, and lower the preset or the internal
-              resolution for 60 FPS or more.
+              With ray tracing on, use DLSS, FSR 3 or XeSS, and lower the preset or the render scale
+              for 60 FPS or more.
             </li>
             <li>
               The Performance preset on the GRAPHICS page lowers resolution and turns off optional
