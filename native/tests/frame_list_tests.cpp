@@ -396,7 +396,7 @@ int main() {
     // 4 KB and more lie in the span with its pages. Let go of and idle, they go back, and the next lists take the same
     // addresses. In the heap those lists were 1,085 KB for these 24.
     {
-        NebulaFrameList* held[24];
+        NebulaFrameList* held[24] = {};
         const auto holdLists = [&held](u32 mesh) {
             for (u32 l = 0; l < 24; l++) {
                 Frame::begin();
@@ -425,8 +425,11 @@ int main() {
             sReleaseAtOnce = false;
         };
         const auto letGo = [&held, &settle] {
-            for (NebulaFrameList* const p : held) {
-                p->released = 1;
+            for (NebulaFrameList*& rHeld : held) {  // each once: settled, its record is the heap's again
+                if (rHeld != nullptr) {
+                    rHeld->released = 1;
+                    rHeld = nullptr;
+                }
             }
             settle();
         };
