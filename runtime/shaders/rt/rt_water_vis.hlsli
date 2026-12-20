@@ -7,25 +7,33 @@
 // the grid, and water where the game's sheet runs on past the bowl.
 // Only the clear layer (rt_primary_vis.hlsl, g_pass.x 1) asks, and only on a frame with rings placed (g_pass.y 1). The
 // ray meets the blended mask alone, and of it the items marked kItemRinged alone (their own triangles are left to no
-// ray: the rings stand under them); nothing opaque is met and no depth is read: what stands in front of the water is
-// the clear layer's later test against the drawn depth (rt_transmit.hlsl, kClearSlack), as for any clear draw.
+// ray: the rings stand under them). Nothing opaque is met: the ray ends where the drawn opaque surface stands
+// (water_vis_reach), past which the clear layer's later test (rt_transmit.hlsl, kClearSlack) hides the water anyway. Without an
+// end every pixel of a hill, a wall or a character walked the whole sea behind it.
 #ifndef NEBULA_RT_WATER_VIS_HLSLI
 #define NEBULA_RT_WATER_VIS_HLSLI
 
 static const float kWaterVisReach = 4000000.0f;  // rt_clear.hlsl kMirrorReach: the farthest sea a stage holds
 
+// How far the eye's ray looks for a ring, `drawn_z` what stands on the pixel (its distance along the view, 0 where nothing was
+// drawn: a hole in the bed, the sky): the last distance rt_transmit.hlsl shows water at, drawn_z and its slack by 1.001, and as
+// much again. Along one ray both are one number: rt_eye_ray's z is -1, so a place's t is its distance along the view.
+float water_vis_reach(float drawn_z) {
+    return drawn_z > 0.0f ? min(drawn_z + 2.0f * max(kClearSlack * drawn_z, 1.0f), kWaterVisReach) : kWaterVisReach;
+}
+
 // The nearest ring along the eye's ray through `centre` (a pixel's centre): its item and its distance in units of the
-// ray (rt_eye_ray: the place is the ray times it), or false where the ray meets none within `items` of the frame's table.
-bool water_rings_seen(float2 centre, uint items, out uint item, out float t) {
+// ray (rt_eye_ray: the place is the ray times it), or false where the ray meets none within `reach` and `items` of the frame's table.
+bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out float t) {
     RayDesc ray;
     ray.Origin = float3(0.0f, 0.0f, 0.0f);
     ray.Direction = rt_eye_ray(g_ray, centre);
     ray.TMin = 0.0f;
-    ray.TMax = kWaterVisReach;
+    ray.TMax = reach;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     item = 0u;
-    t = kWaterVisReach;
+    t = reach;
     bool met = false;
     while (query.Proceed()) {
         const uint candidate = rt_hit_item(query.CandidateInstanceID());
@@ -48,7 +56,7 @@ bool water_rings_seen(float2 centre, uint items, out uint item, out float t) {
 float water_vis_drawn_t(float2 centre, uint item, uint triangle_) {
     const uint at = g_at.x + item * kItemBytes;
     float3 place[3];
-    if (!triangle_corners_eye(g_items.Load4(at), g_items.Load4(at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+    if (!triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
         return kWaterVisReach;
     }
     const float3 across = cross(place[1] - place[0], place[2] - place[0]);

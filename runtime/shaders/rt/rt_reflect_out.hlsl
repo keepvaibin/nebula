@@ -28,6 +28,7 @@ Texture2D<float4> g_indirect : register(t16);     // I (rt_indirect_up.hlsl), wh
 Texture2D<float4> g_highlights : register(t17);   // the local lights' highlights over time (rt_lights_time.hlsl)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_mirror : register(u0);
 ByteAddressBuffer g_items : register(t1);    // the item table (rt_common.hlsli's)
+#include "rt_wide.hlsli"
 Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1
 #include "rt_ambient.hlsli"
 #include "rt_mirror.hlsli"

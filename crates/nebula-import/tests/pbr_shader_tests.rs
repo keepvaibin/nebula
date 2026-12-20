@@ -86,8 +86,42 @@ fn dxc() -> Option<PathBuf> {
     works(Path::new("dxc"))
 }
 
-/// One entry both ways: DXIL bytes, SPIR-V bytes, the counts of its instructions, OpLoad and OpSwitch, and whether it asks
-/// for ray queries.
+/// The module's switches that choose between anything. dxc writes a function's early return as a switch on a constant with a
+/// default and no case (three words: OpSwitch, an OpConstant, the default's label), which chooses nothing: that form alone is
+/// left out. A switch with a case, or on anything but an OpConstant, counts.
+fn switches(words: &[u32]) -> usize {
+    let mut each = Vec::new();
+    let mut at = 5;
+    while at < words.len() {
+        let size = (words[at] >> 16).max(1) as usize;
+        each.push(&words[at..(at + size).min(words.len())]);
+        at += size;
+    }
+    // OpConstant: its type, its id, its value.
+    let constants: std::collections::BTreeSet<u32> = each.iter().filter(|op| op[0] & 0xFFFF == 43 && op.len() >= 4).map(|op| op[2]).collect();
+    each.iter().filter(|op| op[0] & 0xFFFF == 251 && !(op.len() == 3 && constants.contains(&op[1]))).count()
+}
+
+#[test]
+fn an_early_returns_switch_is_the_only_one_left_out() {
+    // A module of one constant (id 7), one load (id 9) and the switch asked about.
+    let with = |switch: &[u32]| -> usize {
+        let mut words = vec![0x0723_0203, 0x0001_0500, 0, 20, 0, 4 << 16 | 43, 6, 7, 0, 4 << 16 | 61, 6, 9, 8];
+        words.extend((!switch.is_empty()).then_some((switch.len() as u32 + 1) << 16 | 251));
+        words.extend(switch);
+        words.push(1 << 16 | 253); // OpReturn: what follows is still read
+        switches(&words)
+    };
+    assert_eq!(with(&[]), 0);
+    assert_eq!(with(&[7, 11]), 0, "a constant and a default: an early return");
+    assert_eq!(with(&[9, 11]), 1, "planted: on a loaded value, a default alone");
+    assert_eq!(with(&[7, 11, 3, 12]), 1, "planted: on a constant, with a case");
+    assert_eq!(with(&[9, 11, 3, 12, 9, 13, 27, 14]), 1, "planted: the record's kind");
+    assert_eq!(with(&[8, 11]), 1, "planted: on an id that is no constant");
+}
+
+/// One entry both ways: DXIL bytes, SPIR-V bytes, the counts of its instructions, OpLoad and OpSwitch (`switches`), and whether
+/// it asks for ray queries.
 #[derive(Debug, Clone, PartialEq)]
 struct Made {
     dxil: usize,
@@ -123,12 +157,11 @@ fn compile(dxc: &Path, folder: &Path, file: &Path, entry: &str) -> Result<Made, 
     let spirv = run("spirv", &["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
         "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"])?;
     let words: Vec<u32> = spirv.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-    let mut made = Made { dxil: dxil.len(), spirv: spirv.len(), instructions: 0, loads: 0, switches: 0, traces: false };
+    let mut made = Made { dxil: dxil.len(), spirv: spirv.len(), instructions: 0, loads: 0, switches: switches(&words), traces: false };
     let mut at = 5;
     while at < words.len() {
         made.instructions += 1;
         made.loads += usize::from(words[at] & 0xFFFF == 61);
-        made.switches += usize::from(words[at] & 0xFFFF == 251);
         // OpCapability RayQueryKHR.
         made.traces |= words[at] & 0xFFFF == 17 && words[at + 1] == 4472;
         at += (words[at] >> 16).max(1) as usize;

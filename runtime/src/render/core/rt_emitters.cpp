@@ -1013,6 +1013,17 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
 
 void RtEmitterList::link(bool history) {
     remap_.clear();
+    // Two lamps of one name (a caller's, a slot used twice in a frame) are told apart by their order: by the name alone both took the
+    // first one's history, and the second's was lost.
+    {
+        std::unordered_map<std::uint64_t, std::uint32_t> named;
+        named.reserve(ids_.size());
+        for (std::uint64_t& id : ids_) {
+            if (const std::uint32_t nth = named[id]++; nth != 0u) {
+                id = mixed(id ^ mixed(std::uint64_t{nth} << 32u | 0x4E54u));
+            }
+        }
+    }
     places_before_.assign(std::max<std::size_t>(emitters_.size(), 1u) * 4u, 0.0f);
     if (history && ids_before_.size() == before_.size() && ids_.size() == emitters_.size()) {
         std::unordered_map<std::uint64_t, std::uint32_t> now;

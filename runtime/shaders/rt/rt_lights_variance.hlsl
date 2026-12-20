@@ -13,6 +13,7 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_tile.hlsli"
 
 Texture2D<float4> g_average : register(t9);   // g: the frames behind it, over the most it holds (rt_lights_time.hlsl)
 Texture2D<float4> g_moments : register(t10);  // r, g the luminance's moments over time; a the spread about the pixel
@@ -30,30 +31,49 @@ float variance_at(int2 at) {
     return (count < 4.0f ? max(over_time, m.a * m.a) : over_time) / count;
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+// The three by three about each pixel from the group's tile: its 16 x 16 pixels and one around (18 x 18, each at the picture's edge
+// clamped as the taps are), each one's variance made once, not by the nine whose taps it is (12 bytes a pixel).
+static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;  // (the walk's dispatch: RtGrid::Tiles and HalfTiles)
+static const int kTile = kGroupSide + 2;
+groupshared uint s_slot[kTile * kTile];      // the object's slot
+groupshared uint s_facing[kTile * kTile];    // its packed normal (0 where no surface)
+groupshared float s_variance[kTile * kTile];
+
+[numthreads(16, 16, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_deviation.GetDimensions(width, height);
+    {
+        const int2 origin = int2(group.xy) * kGroupSide - 1;
+        for (int e = int(flat); e < kTile * kTile; e += kGroupThreads) {
+            const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
+            const float4 near = g_guide.Load(int3(at, 0));
+            s_slot[e] = rt_halves(near.g, near.b);
+            s_facing[e] = f32tof16(near.a);
+            s_variance[e] = near.a != 0.0f ? variance_at(at) : 0.0f;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (id.x >= width || id.y >= height) {
         return;
     }
-    const int2 pixel = int2(id.xy);
-    const float4 guide = g_guide.Load(int3(pixel, 0));
-    if (guide.a == 0.0f) {
+    const int here = (int(local.y) + 1) * kTile + int(local.x) + 1;
+    const uint slot = s_slot[here], facing = s_facing[here];
+    if (facing == 0u) {
         if (rt_second_layer()) {
             return;  // the opaque layer's stands
         }
         g_deviation[id.xy] = 0.0f;
         return;
     }
+    const float3 normal = rt_unpack_normal(f16tof32(facing));
     float variance = 0.0f, counted = 0.0f;
     [unroll] for (int vy = -1; vy <= 1; ++vy) {
         [unroll] for (int vx = -1; vx <= 1; ++vx) {
-            const int2 at = clamp(pixel + int2(vx, vy), int2(0, 0), int2(width, height) - 1);
-            const float4 near = g_guide.Load(int3(at, 0));
-            if (rt_same_surface_now(guide, near)) {
+            const int e = here + vy * kTile + vx;
+            if (s_slot[e] == slot && s_facing[e] != 0u && rt_tile_faces(s_facing[e], facing, normal)) {  // rt_same_surface_now
                 const float w = kNear[abs(vx)] * kNear[abs(vy)];
-                variance += variance_at(at) * w;
+                variance += s_variance[e] * w;
                 counted += w;
             }
         }

@@ -32,4 +32,54 @@ bool rt_same_surface_before(float4 guide, float4 before, float away) {
            dot(rt_unpack_normal(before.a), rt_normal_before(rt_unpack_normal(guide.a))) >= kRtSameFacing;
 }
 
+// Whether the surface at pixel `p`, `away` from the eye, moves by itself: where its point was (`motion`: S.motion) is not where the
+// eye's own move puts it.
+bool rt_surface_moves(int2 p, float away, float4 motion) {
+    const float4 at = float4(rt_eye_ray(g_ray, float2(p) + 0.5f) * away, 1.0f);
+    const float3 still = float3(dot(g_before[0], at), dot(g_before[1], at), dot(g_before[2], at));
+    return distance(rt_eye_ray(g_ray_before, float2(p) + 0.5f + motion.xy) * motion.z, still) > 0.001f * motion.z + 0.1f;
+}
+
+// The four pixels of the frame before about a place (`corner` and the three past it) that showed the pixel's surface, as bits: the
+// same item, at `away`, facing within `agree` of what the pixel faced then, each read once. `carried`: the pixel's normal turned as the
+// eye did. A surface that moves by itself (a skin bending, a thing turning: `moves`) faced another way then than `carried` says, and a
+// limb that swings lost its whole history every frame: where no pixel there faces so (kRtTurnTold: what the packed normal can say),
+// `then` is the normal of the one nearest to it, not past kRtTurnMost (a bevel beside it). A still surface's is `carried`, whole.
+static const float kRtTurnMost = 0.8f, kRtTurnTold = 0.9992f;
+uint rt_footprint(Texture2D<float4> guides, int2 corner, int2 size, float4 guide, float away, float3 carried, bool moves, float agree,
+                  out float3 then) {
+    float3 facing[4];
+    float like[4];
+    [unroll] for (int tap = 0; tap < 4; ++tap) {
+        const int2 from = corner + int2(tap & 1, tap >> 1);
+        facing[tap] = carried;
+        like[tap] = -2.0f;  // no pixel of its surface
+        if (all(from >= 0) && all(from < size)) {
+            const float4 before = guides.Load(int3(from, 0));
+            if (before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f) {
+                facing[tap] = rt_unpack_normal(before.a);
+                like[tap] = dot(facing[tap], carried);
+            }
+        }
+    }
+    then = carried;
+    if (moves) {
+        float best = kRtTurnMost;
+        [unroll] for (int n = 0; n < 4; ++n) {
+            if (like[n] > best) {
+                best = like[n];
+                then = facing[n];
+            }
+        }
+        if (best >= kRtTurnTold) {
+            then = carried;
+        }
+    }
+    uint taken = 0u;
+    [unroll] for (int k = 0; k < 4; ++k) {
+        taken |= like[k] > -2.0f && dot(facing[k], then) >= agree ? 1u << uint(k) : 0u;
+    }
+    return taken;
+}
+
 #endif

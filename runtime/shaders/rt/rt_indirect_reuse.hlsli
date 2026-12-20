@@ -83,6 +83,7 @@ GiReservoir gi_share(GiReservoir fresh, GiOther others[kGiOthers], uint count, f
         const GiOther o = others[i];
         const float jacobian = gi_jacobian(o.r.at, o.r.n, x, o.at);
         const float here = gi_target(o.r.light, o.r.at, x, n);
+        // The pixel's own reservoir is asked as well: what drew it stood up to a pixel and a half away, and a wall's edge may lie between.
         if (!(jacobian > 0.0f) || !(here > 0.0f) || !(o.r.w > 0.0f) || !gi_sees(x, n, o.r.at)) {
             continue;
         }

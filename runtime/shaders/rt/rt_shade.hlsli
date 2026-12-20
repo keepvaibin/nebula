@@ -37,20 +37,20 @@ static RtShadeFrame g_shade;
 
 // `at`: the frame's first byte in t4 (the pass constants carry it); the grid's offsets are from it.
 void rt_shade_begin(uint at) {
-    g_shade.ambient = asfloat(g_tiles.Load4(at));
-    g_shade.key = asfloat(g_tiles.Load4(at + 16u));
-    g_shade.fill = asfloat(g_tiles.Load4(at + 32u));
-    g_shade.sky = asfloat(g_tiles.Load4(at + 48u));
-    g_shade.gains = asfloat(g_tiles.Load4(at + 64u));
-    g_shade.axis[0] = asfloat(g_tiles.Load4(at + 80u));
-    g_shade.axis[1] = asfloat(g_tiles.Load4(at + 96u));
-    g_shade.axis[2] = asfloat(g_tiles.Load4(at + 112u));
-    g_shade.look = asfloat(g_tiles.Load4(at + 128u));
-    g_shade.authored = asfloat(g_tiles.Load4(at + 144u));
-    g_shade.grid = g_tiles.Load4(at + 160u);
+    g_shade.ambient = asfloat(RT_WIDE(g_tiles, at));
+    g_shade.key = asfloat(RT_WIDE(g_tiles, at + 16u));
+    g_shade.fill = asfloat(RT_WIDE(g_tiles, at + 32u));
+    g_shade.sky = asfloat(RT_WIDE(g_tiles, at + 48u));
+    g_shade.gains = asfloat(RT_WIDE(g_tiles, at + 64u));
+    g_shade.axis[0] = asfloat(RT_WIDE(g_tiles, at + 80u));
+    g_shade.axis[1] = asfloat(RT_WIDE(g_tiles, at + 96u));
+    g_shade.axis[2] = asfloat(RT_WIDE(g_tiles, at + 112u));
+    g_shade.look = asfloat(RT_WIDE(g_tiles, at + 128u));
+    g_shade.authored = asfloat(RT_WIDE(g_tiles, at + 144u));
+    g_shade.grid = RT_WIDE(g_tiles, at + 160u);
     g_shade.grid.xy += uint2(at, at);
-    g_shade.dome = asfloat(g_tiles.Load4(at + 176u));
-    g_shade.form = asfloat(g_tiles.Load4(at + 192u));
+    g_shade.dome = asfloat(RT_WIDE(g_tiles, at + 176u));
+    g_shade.form = asfloat(RT_WIDE(g_tiles, at + 192u));
     for (uint k = 0u; k < 3u; ++k) {
         g_shade.spare[k] = uint4(0u, 0u, 0u, 0u);
     }
@@ -184,6 +184,9 @@ bool rt_room_point(RtSurface s, float3 n) {
 // the ray crosses a body, the way between the outer two; one: it starts under it going up (the player's up: out, the
 // way to it) or ends under it going down (from the bank to the bed, the way past it). 1 where it meets no water.
 float3 rt_water_way(float3 origin, float3 dir, float reach) {
+    if ((g_more.z & kRtHasWater) == 0u) {
+        return float3(1.0f, 1.0f, 1.0f);  // no water in the scene: its glass and shells are not walked for it
+    }
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
@@ -338,9 +341,9 @@ RtCorners rt_corners(uint4 w0, uint4 w1, uint stream, uint gains, uint triangle_
         const float4 p = float4(v.own, 1.0f);
         const float3 nv = asfloat(v.head.xyz);
         c.own[k] = v.own;
-        c.place[k] = float3(dot(asfloat(g_rows.Load4(row)), p), dot(asfloat(g_rows.Load4(row + 16u)), p), dot(asfloat(g_rows.Load4(row + 32u)), p));
-        c.normal[k] = float3(dot(asfloat(g_rows.Load3(row + 48u)), nv), dot(asfloat(g_rows.Load3(row + 64u)), nv),
-                             dot(asfloat(g_rows.Load3(row + 80u)), nv));
+        c.place[k] = float3(dot(asfloat(RT_WIDE(g_rows, row)), p), dot(asfloat(RT_WIDE(g_rows, row + 16u)), p), dot(asfloat(RT_WIDE(g_rows, row + 32u)), p));
+        c.normal[k] = float3(dot(asfloat(RT_WIDE3(g_rows, row + 48u)), nv), dot(asfloat(RT_WIDE3(g_rows, row + 64u)), nv),
+                             dot(asfloat(RT_WIDE3(g_rows, row + 80u)), nv));
         c.uv[k] = v.uv;
         c.colour[k] = v.head.w;
         c.gain[k] = gains != 0u ? v.gain : 0u;
@@ -453,11 +456,11 @@ float3 rt_item_scatter(uint at) {
 }
 // The bend of the triangle a pixel shows, units (rt_bend); flat where the tracer cannot read its mesh.
 float rt_item_bend(uint at, uint triangle_) {
-    const uint4 w0 = g_items.Load4(at);
+    const uint4 w0 = RT_WIDE(g_items, at);
     [branch] if (w0.z >= kMeshNone || triangle_ == 0xFFFFFFFFu) {
         return kRtFlat;
     }
-    return rt_bend(rt_corners(w0, g_items.Load4(at + 16u), g_items.Load(at + 40u), 0u, triangle_));
+    return rt_bend(rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), 0u, triangle_));
 }
 float rt_item_through(uint at, uint item_flags) {
     const uint named = g_items.Load(at + 72u);
@@ -475,7 +478,7 @@ float2 rt_moved(uint at, float2 uv, inout float4 steps) {
     const uint block = g_items.Load(at + 84u);
     float2 to = uv;
     if (block != 0u && (g_items.Load(block + 12u) & kCoordBase) != 0u) {
-        const float4 s = asfloat(g_items.Load4(block + 64u)), t = asfloat(g_items.Load4(block + 80u));
+        const float4 s = asfloat(RT_WIDE(g_items, block + 64u)), t = asfloat(RT_WIDE(g_items, block + 80u));
         const float4 c = float4(uv, 1.0f, 1.0f);
         to = float2(dot(c, s), dot(c, t));
         steps = float4(dot(steps.xy, s.xy), dot(steps.xy, t.xy), dot(steps.zw, s.xy), dot(steps.zw, t.xy));
@@ -534,8 +537,8 @@ float3 rt_object_relief(uint at, uint word, float2 own, float4 own_steps, uint t
     const float3 bytes = rt_map(map, own, own_steps, 0.0f, float4(128.0f, 128.0f, 255.0f, 255.0f) / 255.0f, taps).rgb;
     const float3 normal = bytes * 255.0f - 128.0f;
     const uint row = mesh_at(8u) + g_items.Load(at + 28u) * 16u;
-    const float3 world = float3(dot(asfloat(g_rows.Load3(row + 48u)), normal), dot(asfloat(g_rows.Load3(row + 64u)), normal),
-                                dot(asfloat(g_rows.Load3(row + 80u)), normal));
+    const float3 world = float3(dot(asfloat(RT_WIDE3(g_rows, row + 48u)), normal), dot(asfloat(RT_WIDE3(g_rows, row + 64u)), normal),
+                                dot(asfloat(RT_WIDE3(g_rows, row + 80u)), normal));
     const float3 n = rt_safe_normalize(world, toward);
     return dot(n, toward) < 0.0f ? -n : n;
 }
@@ -690,7 +693,7 @@ void rt_ring_face(uint triangle_, uint word15, float width, inout RtHit h) {
 // al. 2021, "Improved Shader and Texture Level of Detail Using Ray Cones"): `cone` is the ray's spread, radians a unit.
 void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, float cone, out RtHit h) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const uint4 w0 = RT_WIDE(g_items, at), w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     h = rt_hit_record(item, at, w0, w2, w3, far_, origin, direction);
     const RtMaterial m = rt_material(at, w0, w2, w3);
     h.roughness = m.s.roughness;
@@ -717,7 +720,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
 // what it meets reads at each leg (RT_LOOK_SHAPE), the one hit it shades being read whole at its end.
 void rt_hit_read_shape(uint item, uint triangle_, float2 where_, float far_, float3 origin, float3 direction, out RtHit h) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 w0 = g_items.Load4(at), w1 = g_items.Load4(at + 16u), w2 = g_items.Load4(at + 32u), w3 = g_items.Load4(at + 48u);
+    const uint4 w0 = RT_WIDE(g_items, at), w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
     h = rt_hit_record(item, at, w0, w2, w3, far_, origin, direction);
     if (rt_ring_hit(triangle_)) {
         rt_ring_face(triangle_, w3.w, rt_cone_width(origin, far_, 0.0f), h);
@@ -846,7 +849,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
     const uint at = g_at.x + h.item * kItemBytes;
-    const RtMaterial m = rt_material(at, uint4(h.slot, h.item_flags, 0u, 0u), g_items.Load4(at + 32u), g_items.Load4(at + 48u));
+    const RtMaterial m = rt_material(at, uint4(h.slot, h.item_flags, 0u, 0u), RT_WIDE(g_items, at + 32u), RT_WIDE(g_items, at + 48u));
     return rt_surface_at(m, rt_lin(h.base), h.roughness, h.metal, rt_hit_emission(h, lighting));
 }
 
@@ -874,7 +877,8 @@ float3 rt_hit_sun_blended(float3 from, float3 toward, float3 v) {
     return v;
 }
 // One sun shadow ray from a hit: toward the sun itself, or a point of its disc (`u`, the reference).
-float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
+// `solid`: by the solid things alone, what is blended on its way not asked (kRtShadeSunSolid).
+float3 rt_hit_sun_by(RtHit h, bool disc, float2 u, bool solid) {
     if (!rt_sun_traced()) {
         return float3(1.0f, 1.0f, 1.0f);  // no sun traced: the key is the authored light
     }
@@ -882,7 +886,14 @@ float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
     float3 from;
     uint self;
     rt_hit_sun_way(h, from, self);
-    return rt_hit_sun_blended(from, toward, rt_through_of(from, toward, kRtFarAway, self, rt_sun_mask((h.item_flags & kItemLit) != 0u)));
+    const float3 v = rt_through_of(from, toward, kRtFarAway, self, rt_sun_mask((h.item_flags & kItemLit) != 0u));
+    if (solid) {
+        return v;
+    }
+    return rt_hit_sun_blended(from, toward, v);
+}
+float3 rt_hit_sun(RtHit h, bool disc, float2 u) {
+    return rt_hit_sun_by(h, disc, u, false);
 }
 
 float rt_hit_facing(RtHit h) {
@@ -959,6 +970,14 @@ static const uint kRtShadeSunRay = 1u;      // trace the sun from the hit (Mediu
 static const uint kRtShadeLightRay = 2u;    // the grid's light shadowed (every pass that lights a hit)
 static const uint kRtShadeSkyOnly = 8u;     // Low: a hit is kHitDark, nothing read
 static const uint kRtShadeLighting = 16u;   // a ray that lights something: a listed glow lights through the list, not by its hit
+static const uint kRtShadeMirrorGiven = 64u;  // `o` is the light the hit's own mirror way brings, traced (rt_reflect.hlsl's metal bounce)
+static const uint kRtShadeLampsShown = 128u; // with kRtShadeLighting: a listed glow met is seen all the same (the light a mirror's own ray brings: no lamp's highlight is added there)
+static const uint kRtShadeSunSolid = 256u;    // the hit's sun by the solid things on its way alone: no glass's tint, no water's caustic (rt_reflect, rt_near)
+// Only where the scene holds no water: under Buoy Base's sea a metal mirrored one lit yellow, not green (films of 12-19).
+uint rt_sun_solid() {
+    return (g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u;
+}
+static const uint kRtShadeLightOne = 512u;    // of the grid's lights one drawn by what each lays there, by one ray, standing for all (the clear layer)
 static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by one ray to its middle (the clear layer: no filter after it)
 // The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): every light of the cell up to
 // kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's two drawn by chance and one shadow ray
@@ -1043,6 +1062,55 @@ void rt_grid_whole_took(inout RtGridWhole g, float3 light, float3 through) {
 float3 rt_grid_whole_end(RtGridWhole g) {
     return g.sum + g.rest * (g.open_ > 0.0f ? g.lit / g.open_ : 0.0f);
 }
+// One of the cell's lights, drawn as often as it lays light at the point (every one looked at: rt_grid_whole_begin's cell), with the light of
+// all: in full light, what they all lay. By one ray where every light had its own. False: none lights it; else its ray as
+// rt_grid_whole_light's (from `from`; a reach of 1 or less asks none).
+bool rt_grid_one(float3 at, float3 n, uint self, inout uint seed, out float3 light, out float3 from, out float3 dir, out float reach, out uint slot,
+                 out float4 place) {
+    const RtGridWhole g = rt_grid_whole_begin(at, n, true);
+    light = float3(0.0f, 0.0f, 0.0f);
+    from = g.from;
+    dir = float3(0.0f, 0.0f, 1.0f);
+    reach = 0.0f;
+    slot = 0xFFFFFFFFu;
+    place = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float sum = 0.0f;
+    [loop] for (uint k = 0u; k < g.run.y; ++k) {
+        const uint entry = g_tiles.Load(g_shade.grid.y + (g.run.x + k) * 4u);
+        float4 its_place;
+        uint its_slot;
+        const float3 lays = rt_emitter_light(entry & 0xFFFFu, at, n, self, its_place, its_slot) * float(max(entry >> 16u, 1u));
+        const float w = rt_lum(lays);
+        if (!(w > 0.0f)) {
+            continue;
+        }
+        sum += w;
+        if (rt_random(seed) * sum < w) {
+            light = lays;
+            place = its_place;
+            slot = its_slot;
+        }
+    }
+    if (!(sum > 0.0f)) {
+        return false;
+    }
+    light *= sum / rt_lum(light) * rt_lamp_water(place.xyz - at);
+    const float3 to = place.xyz - from;
+    const float far_ = length(to);
+    dir = to / max(far_, 1e-3f);
+    reach = rt_short_of_light(from, dir, far_, place);
+    return true;
+}
+float3 rt_grid_light_one(float3 at, float3 n, uint self, inout uint seed) {
+    float3 light, from, dir;
+    float reach;
+    uint slot;
+    float4 place;
+    if (!rt_grid_one(at, n, self, seed, light, from, dir, reach, slot, place)) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    return reach > 1.0f ? light * rt_through(from, dir, reach, slot, place) : light;
+}
 float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     RtGridWhole g = rt_grid_whole_begin(at, n, shadowed);
     [loop] for (uint k = 0u; k < g.run.y; ++k) {
@@ -1080,7 +1148,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
-        const float4 centre = asfloat(g_drops.Load4(g_glow.x + index * 48u));
+        const float4 centre = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
         const float3 to = centre.xyz - at;
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
@@ -1113,6 +1181,9 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
 }
 float3 rt_grid_light_as(uint options, float3 at, float3 n, uint self, inout uint seed) {
     const bool shadowed = (options & kRtShadeLightRay) != 0u;
+    if ((options & kRtShadeLightOne) != 0u) {
+        return rt_grid_light_one(at, n, self, seed);
+    }
     return (options & kRtShadeLightWhole) != 0u ? rt_grid_light_whole(at, n, self, shadowed) : rt_grid_light(at, n, self, shadowed, seed);
 }
 
@@ -1201,11 +1272,10 @@ float rt_hit_sun_soft(RtHit h, float3 toward) {
 // shares), `n` its normal toward the eye: the radiance cache's cell for the far side's normal (rt_sharc.hlsli keeps the
 // two sides of a thin wall apart), else `front`, the near side's, where the cache holds no cell for it or the pass reads
 // no cache. By the near side's light the sheet passed its own face's light through to itself, the face lit twice:
-// leaves and wings washed toward white (W5 thin-sheet o.behind). A pass that defines RT_REAR_NEAR (rt_transmit.hlsl,
-// held to kRtStartPassBytesMost of DXIL as a pass made at the start) keeps the near side's for its hits.
+// leaves and wings washed toward white (W5 thin-sheet o.behind).
 float3 rt_rear_light(float3 at, float3 n, float3 front, inout uint seed) {
     float3 rear = front;
-#if defined(NEBULA_RT_SHARC) && !defined(RT_REAR_NEAR)
+#if defined(NEBULA_RT_SHARC)
     float3 found;
     if (rt_sharc_find(at, -n, seed, found)) {
         rear = found;
@@ -1222,9 +1292,11 @@ bool rt_has_rear(PbrLook look) {
 //   d            the lamps' light at the hit;
 //   o            the sky's and the bounce's light at the hit.
 // No ray is traced for what it mirrors: the lamps, and the sky along its mirror's way as far as the hit is open to it. A
-// ray that lights something takes `o` there, the mean over its half of the world.
-float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, float3 o) {
-    const PbrSurface s = rt_hit_surface(h, lighting);
+// ray that lights something takes `o` there, the mean over its half of the world. Given: a ray went along its mirror's way and `o`
+// is what it brought, taken as it is: what it met stands in front of the sky, and the lamps it met are in it (kRtShadeMirrorGiven).
+float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
+    const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
+    const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
     const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
@@ -1233,7 +1305,7 @@ float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, f
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
     const float3 lights = pbr_light_body(lit, look, l) * pbr_flesh_light(square, s.scatter) +
                           (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
-    const float3 seen = d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
+    const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = pbr_flesh_light(d + o, s.scatter);
     float3 rear = o;
     [branch] if (rt_has_rear(look)) {
@@ -1251,16 +1323,16 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     } else if ((options & kRtShadeSkyOnly) != 0u) {
         sent = float3(0.0f, 0.0f, 0.0f);  // Low: the gather is occlusion in the sky's light
     } else if (h.glows && !h.glow_body) {
-        sent = rt_hit_emission(h, lighting);
+        sent = rt_hit_emission(h, lighting && (options & kRtShadeLampsShown) == 0u);
     } else {
         float3 v = float3(1.0f, 1.0f, 1.0f);
         // Where light wanders inside, the edge of the shade takes some too (pbr_wrapped), so its ray is asked as well.
         const bool edge = h.bend < kRtFlat && dot(h.ns, rt_sun_about(h.ns)) > -kPbrWrapMost;
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
-            v = rt_hit_sun(h, false, float2(0.0f, 0.0f));
+            v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
-        sent = rt_hit_lit(h, lighting, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
+        sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
 }
@@ -1279,7 +1351,7 @@ float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, flo
     } else if (h.glows && !h.glow_body) {
         sent = rt_hit_emission(h, lighting);
     } else {
-        sent = rt_hit_lit(h, lighting, toward, rt_sun_light() * v, d, o);
+        sent = rt_hit_lit(h, options, toward, rt_sun_light() * v, d, o);
     }
     return sent;
 }

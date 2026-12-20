@@ -438,7 +438,7 @@ TextureView Backend::image_to_read(std::uint32_t image) {
 }
 
 bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, std::uint32_t) {
-    if (state_ == nullptr || !state_->descriptors) {
+    if (state_ == nullptr || !state_->descriptors || g_log.refuse_shader == static_cast<unsigned>(shader)) {
         return false;
     }
     ++g_log.passes;
@@ -452,6 +452,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, s
     if (static_cast<unsigned>(shader) < static_cast<unsigned>(RtShader::Count)) {
         ++g_log.shader_passes[static_cast<unsigned>(shader)];
         g_log.shader_constants[static_cast<unsigned>(shader)] = binds.constants.at;
+        g_log.shader_pass_constants[static_cast<unsigned>(shader)] = binds.pass_constants.at;
     }
     const std::uint32_t reads[2] = {binds.sharc_hash_read, binds.sharc_data_read};
     const std::uint32_t writes[2] = {binds.sharc_hash_write, binds.sharc_data_write};

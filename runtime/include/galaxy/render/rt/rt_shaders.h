@@ -17,6 +17,8 @@
 #include <thread>
 #include <vector>
 
+#include "galaxy/launch_args.h"
+
 namespace galaxy::render {
 
 // In the order of the shader table (the table's row for a shader is its number here; the header the build includes
@@ -28,13 +30,17 @@ namespace galaxy::render {
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
-// render/rt/rt_pose_pass.h).
+// render/rt/rt_pose_pass.h). SpecSpace smooths the lamps' highlights over space (rt_spec_space.hlsl). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
+// SurfaceClear and ApplyLens are Surface and Apply built with the parts few frames want, the waves and the black holes' bent rays
+// (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
+// SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
 enum class RtShader : unsigned {
     Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Count
+    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Signals,
+    SpecSpace, SurfaceClear, ApplyLens, SunSoft, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -45,7 +51,8 @@ inline constexpr const char* kRtShaderNames[] = {
     "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
     "near_time",
     "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
-    "clear_time", "pose", "lights_variance", "light_boundary"};
+    "clear_time", "pose", "lights_variance", "light_boundary", "signals",
+    "spec_space", "surface_clear", "apply_lens", "sun_soft"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 
@@ -70,17 +77,21 @@ inline constexpr std::size_t kRtStartPassBytesMost = 512u * 1024u;
 // ground truth, not play. The back ends make their pipelines at their first
 // dispatch, not at the start, so the player's start never waits on the driver's compile of the largest modules.
 [[nodiscard]] constexpr bool rt_shader_made_on_first_use(RtShader shader) noexcept {
-    // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10).
+    // Accumulate: the reference picture's running mean (--diagnostics rt-reference) alone, never play (C10). Signals: a
+    // developer's measure of the filters (--diagnostics rt-signals, rt-signal-*) alone.
     return shader == RtShader::Reference || shader == RtShader::ReferenceOut || shader == RtShader::TransmitReference ||
-           shader == RtShader::VolumeReference || shader == RtShader::Accumulate;
+           shader == RtShader::VolumeReference || shader == RtShader::Accumulate || shader == RtShader::Signals;
 }
 
 // Whether a pass is made with the start's: every one but the reference's, and those too when a diagnostic draws them
 // (rt-reference, rt-paths: `reference_drawn`). Made at their first dispatch they held the frame for their compile, past
 // any start's hold: gold-ref3's frame 163 14.4 s and gold-ref-q1's 20.6 s for the reference pass, then 13.5 s for its
-// transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest.
-[[nodiscard]] constexpr bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
-    return reference_drawn || !rt_shader_made_on_first_use(shader);
+// transmit_ref, each read as NEB-N05. With the start's, a hidden start's hold covers them as it does the rest. The signals'
+// measure is made with them too where this run asks for it: in play a pass the pipeline cache does not hold is left out
+// (rt_backend_d3d12.cpp make_pipeline), so at its first dispatch it was refused in every frame and the run measured nothing.
+[[nodiscard]] inline bool rt_shader_made_at_start(RtShader shader, bool reference_drawn) noexcept {
+    return reference_drawn || !rt_shader_made_on_first_use(shader) ||
+           (shader == RtShader::Signals && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals | ::galaxy::kRtDiagnoseSignal));
 }
 
 // Every pass's pipeline made by a start's thread (RtMaking) so far, this process: a hold's evidence that its wait moves

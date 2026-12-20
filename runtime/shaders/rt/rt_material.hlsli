@@ -82,7 +82,16 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     const uint named = g_items.Load(at + 72u);
     const uint class_ = w2.w & 255u;
     if ((named & kRtRecordFlag) != 0u) {
+#if defined(NEBULA_RT_WIDE)
+        const uint row = (named & ~kRtRecordFlag) * 4u;  // pbr_load_record, read wide
+        PbrRecord r;
+        r.a = g_items_wide[row];
+        r.b = g_items_wide[row + 1u];
+        r.c = g_items_wide[row + 2u];
+        r.d = g_items_wide[row + 3u];
+#else
         const PbrRecord r = pbr_load_record(g_items, named & ~kRtRecordFlag);
+#endif
         m.s = pbr_open(r);
         m.maps = pbr_textures(r);
         m.art = pbr_open_art(r);

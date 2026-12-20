@@ -17,7 +17,7 @@
 // its colour and alpha) and that map's index in bits 12-31. Rosalina's aura is an opaque rainbow square in its first
 // map shaped into soft sparkles by the second: by the first alone a mirror drew it as hard rainbow squares.
 static const uint kSpriteAdds = 1u << 8u, kSpriteAlphaPrm = 1u << 9u, kSpriteHasMask = 1u << 10u;
-static const uint kSpriteBytes = 48u, kSpriteFaces = 8u;
+static const uint kSpriteBytes = 48u, kSpriteFaces = 8u, kSpriteHead = 48u;  // rt_walk.h kSpriteHeadWords
 static const float kSpriteReach = 2.4494898f;     // rt_pose_pass.h kParticleReach
 static const float kSpriteLightMost = 4.0f;      // rt_particles.h kRtSpriteLightMost
 static const float kSpriteManyTimes = 0.75f;     // particle_shapes.hlsl PARTICLE_MANY_TIMES
@@ -49,6 +49,17 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
     const uint head = g_at.x + g_clip.w;
     const uint count = g_items.Load(head);
     const float widest = asfloat(g_items.Load(head + 4u));
+    // The box every square lies in (rt_walk.cpp sprite_head): a ray clear of it meets none of them, however they turn, and the scene's
+    // structure, which a ray walks from its start to its reach, is not asked.
+    {
+        const float3 low = asfloat(g_items.Load3(head + 16u)), high = asfloat(g_items.Load3(head + 32u));
+        const float3 along = float3(abs(dir.x) > 1e-12f ? dir.x : 1e-12f, abs(dir.y) > 1e-12f ? dir.y : 1e-12f, abs(dir.z) > 1e-12f ? dir.z : 1e-12f);
+        const float3 a = (low - from) / along, b = (high - from) / along;
+        const float3 in_ = min(a, b), out_by = max(a, b);
+        if (max(max(in_.x, in_.y), max(in_.z, 0.0f)) > min(min(out_by.x, out_by.y), min(out_by.z, reach + widest))) {
+            return behind;
+        }
+    }
     const float3 hint = abs(dir.y) < 0.9f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
     const float3 across = normalize(cross(hint, dir));
     const float3 up = cross(dir, across);
@@ -69,8 +80,8 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
         if (i >= count || dot(out_, dir) <= 0.0f) {
             continue;
         }
-        const uint at = head + 16u + i * kSpriteBytes;
-        const float4 place = asfloat(g_items.Load4(at));
+        const uint at = head + kSpriteHead + i * kSpriteBytes;
+        const float4 place = asfloat(RT_WIDE(g_items, at));
         const float t = dot(place.xyz - from, dir);
         if (t <= 0.0f || t - place.w >= reach) {
             continue;
@@ -80,7 +91,7 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
         if (abs(q.x) >= 1.0f || abs(q.y) >= 1.0f || t - place.w * sqrt(max(1.0f - dot(q, q), 0.0f)) >= reach) {
             continue;
         }
-        const uint4 look = g_items.Load4(at + 16u);
+        const uint4 look = RT_WIDE(g_items, at + 16u);
         float4 map = float4(1.0f, 1.0f, 1.0f, 1.0f);
         if (look.w != 0xFFFFFFFFu) {
             const uint texture = look.w & kRtMapIndex;
@@ -111,7 +122,7 @@ float3 mirror_sprites(float3 from, float3 dir, float reach, float cone, float3 b
             a *= t3.a;
         }
         c = saturate(c);
-        const float3 light = rt_lin(c) * sprite_light(g_items.Load4(at + 32u), dir, max(c.r, max(c.g, c.b))) * a;
+        const float3 light = rt_lin(c) * sprite_light(RT_WIDE(g_items, at + 32u), dir, max(c.r, max(c.g, c.b))) * a;
         if ((look.z & kSpriteAdds) != 0u) {
             added += light;
         } else {

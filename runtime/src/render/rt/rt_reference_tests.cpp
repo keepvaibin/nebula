@@ -531,6 +531,46 @@ void cases(float fault) {
             return dir.z > std::cos(cap) ? float3(1.0f, 1.0f, 1.0f) : float3(0.0f, 0.0f, 0.0f);
         });
     }
+
+    // The lobe at a slant, where the facets hide one another: the share of its light near the horizon (under 0.15 of the way up)
+    // and well over it, by the closure's own distribution and shadowing integrated here. Both the tracer's reflections and the
+    // reference draw by this one function (rt_shader_rules_tests.cpp); their old ways are the planted faults.
+    for (const float degrees : {60.0f, 75.0f}) {
+        const float rough = 0.5f, alpha = rough * rough, slant = degrees * kPbrPi / 180.0f;
+        const float3 v(std::sin(slant), 0.0f, std::cos(slant));
+        double low = 0.0, high = 0.0, all = 0.0;
+        const int rings = 1500, turns = 1500;
+        for (int i = 0; i < rings; ++i) {
+            const double z = (i + 0.5) / rings, across = std::sqrt(1.0 - z * z);
+            for (int j = 0; j < turns; ++j) {
+                const double phi = (j + 0.5) * 2.0 * kPbrPi / turns;
+                const float3 l(static_cast<float>(across * std::cos(phi)), static_cast<float>(across * std::sin(phi)), static_cast<float>(z));
+                const float3 h = normalize(l + v);
+                const double w = double{pbr_ggx(h.z, h.x, h.y, alpha, alpha)} * pbr_smith(v.z, v.x, v.y, l.z, l.x, l.y, alpha, alpha) * z;
+                all += w;
+                low += z < 0.15 ? w : 0.0;
+                high += z > 0.6 ? w : 0.0;
+            }
+        }
+        const float3 truth(static_cast<float>(low / all), static_cast<float>(high / all), 1.0f);
+        const auto seen = [](float3 l) { return float3(l.z > 0.0f && l.z < 0.15f ? 1.0f : 0.0f, l.z > 0.6f ? 1.0f : 0.0f, 1.0f); };
+        const std::string name = "the lobe at " + std::to_string(static_cast<int>(degrees)) + " degrees, by the horizon and high up";
+        holds(name.c_str(), truth, [&](uint& seed) { return seen(rt_ggx_way_random(kUp, v, kUp, alpha * fault * fault, 16u, seed)); }, 1 << 20, 0.02);
+        const bool before = g_expect_off;
+        g_expect_off = true;
+        holds("  planted: every draw over the horizon kept", truth, [&](uint& seed) {
+            float3 l = rt_ggx_reflect(kUp, v, alpha, rt_random2(seed));
+            for (int draw = 0; draw < 16 && l.z <= 0.0f; ++draw) {
+                l = rt_ggx_reflect(kUp, v, alpha, rt_random2(seed));
+            }
+            return seen(l);
+        }, 1 << 18, 0.1);
+        holds("  planted: the draws under it folded up", truth, [&](uint& seed) {
+            const float3 l = rt_ggx_reflect(kUp, v, alpha, rt_random2(seed));
+            return seen(float3(l.x, l.y, std::fabs(l.z)));
+        }, 1 << 18, 0.1);
+        g_expect_off = before;
+    }
 }
 
 }  // namespace

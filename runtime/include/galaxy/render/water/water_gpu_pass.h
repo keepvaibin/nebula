@@ -326,6 +326,10 @@ inline constexpr std::uint32_t kSplashCapacity = 1024u;
 inline constexpr float kPlungeFrequency = 9.42477796f;      // radians/s (1.5 Hz)
 inline constexpr float kPlungeReach = 300.0f;               // units a fall's foot may stand off the water it falls to
 inline constexpr std::uint32_t kFftMips = 9u;               // 256 down to 1
+// What the downsampler keeps a wave set (water_fft_batched.hlsl kSpdStride): the count of groups done, then each group's mip-6
+// texel (its displacement and slopes, 6 words).
+inline constexpr std::uint32_t kFftMipGroupsDone = 16u;
+inline constexpr std::uint32_t kFftMipCounterBytes = 4u + kFftMipGroupsDone * 24u;
 // A handle the pass replaced is freed this many frames later, when no frame in flight can read it.
 inline constexpr std::uint64_t kWaterHoldFrames = 3u;
 
@@ -453,6 +457,9 @@ public:
         WaterHandle indices = kNoWaterHandle;
         std::uint32_t index_count = 0u;
         Vec3 translation{};
+        // Which triangles these are: another number once the stream's own vertices, slots or triangles were replaced (a ring snapped to a
+        // new place as the eye moved, its slots handed to other triangles). A structure refitted over them would keep the old ones' tree.
+        std::uint64_t revision = 0u;
     };
     [[nodiscard]] const std::vector<TracedRing>& traced() const noexcept { return traced_; }
     [[nodiscard]] const WaterGpuStats& stats() const noexcept { return stats_; }

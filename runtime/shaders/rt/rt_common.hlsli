@@ -11,6 +11,12 @@
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
 #include "rt_offset.hlsli"
+// The items' buffer, before the closure: a pass of the tracer's own (as rt_wide.hlsli tells them) reads the closure's table of shares from it (surface_closure.hlsli pbr_dfg, at
+// g_sky.w). As a constant of the shader, the 8 KB of it stood in every thread's own memory on Vulkan.
+#if !defined(NEBULA_PBR_ENHANCED_SURFACE_HLSLI) && defined(__SHADER_STAGE_COMPUTE) && __SHADER_TARGET_STAGE == __SHADER_STAGE_COMPUTE
+ByteAddressBuffer g_items : register(t1);
+#define NEBULA_RT_DFG_BUFFER 1
+#endif
 #include "rt_sky.hlsli"
 #include "shade_core.hlsli"
 
@@ -24,8 +30,11 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
 // word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 read by no shader; word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
-// 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare.
+// 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare: g_items, above.
+#if !defined(NEBULA_RT_DFG_BUFFER)
 ByteAddressBuffer g_items : register(t1);
+#endif
+#include "rt_wide.hlsli"
 // The level bias of an item's colour map (item word 27, rt_glue.cpp rt_map_bias): 0 to 15 over its footprint's level,
 // never finer than the footprint (a Wii bias under 0 aliased as the camera moved); kRtFirstLevelBias (-15) alone under
 // 0, for a warped draw whose map is read at its first level as the game reads it.
@@ -50,7 +59,7 @@ float4 rt_fog_of(uint at_item, float3 eye) {
     if (block == 0u) {
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
-    const float4 range = asfloat(g_items.Load4(block));
+    const float4 range = asfloat(RT_WIDE(g_items, block));
     const uint tint = g_items.Load(block + 16u);
     const float depth = rt_fog_distance(tint >> 24u, eye);
     float f = saturate((depth - range.x) / max(range.y - range.x, 1.0e-6f));
@@ -210,6 +219,8 @@ static const uint kRtCountItems = 1u << 20u;
 static const uint kRtFarGlow = 1u << 21u;
 // The glows light nothing (rt_walk.h kRtNoGlowLight, --diagnostics rt-no-glow): rt_shade.hlsli rt_hit_emission.
 static const uint kRtNoGlowLight = 1u << 24u;
+// The frame's scene holds water (rt_walk.h kRtHasWater): a gathered ray looks for it on its way (rt_shade.hlsli rt_water_way).
+static const uint kRtHasWater = 1u << 26u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
@@ -477,7 +488,7 @@ bool triangle_corners_eye(uint4 first, uint4 second, uint stream, uint triangle_
     arena_words3(arena, base + second.z + corner * 12u, w[0], w[1], w[2]);
     [unroll] for (uint c = 0u; c < 3u; ++c) {
         const uint row = rows[c];
-        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+        const float4 r0 = asfloat(RT_WIDE(g_rows, row)), r1 = asfloat(RT_WIDE(g_rows, row + 16u)), r2 = asfloat(RT_WIDE(g_rows, row + 32u));
         const float4 p = float4(asfloat(w[c]), 1.0f);
         place[c] = float3(dot(r0, p), dot(r1, p), dot(r2, p));
     }
@@ -501,11 +512,21 @@ float3 triangle_weights(float3 place[3], float3 p) {
 bool rt_on_triangle(uint item, uint triangle_, float3 p, float edge) {
     const uint at = g_at.x + item * kItemBytes;
     float3 place[3];
-    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(g_items.Load4(at), g_items.Load4(at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
         return false;
     }
     const float3 weight = triangle_weights(place, p);
     return min(weight.x, min(weight.y, weight.z)) >= edge;
+}
+// The share of `step_` from `at` that stays on the triangle so: whole, half, or none; its corners read once for both.
+float rt_step_on_triangle(uint item, uint triangle_, float3 at_, float3 step_, float edge) {
+    const uint at = g_at.x + item * kItemBytes;
+    float3 place[3];
+    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+        return 0.0f;
+    }
+    const float3 whole = triangle_weights(place, at_ + step_), half_ = triangle_weights(place, at_ + 0.5f * step_);
+    return min(whole.x, min(whole.y, whole.z)) >= edge ? 1.0f : min(half_.x, min(half_.y, half_.z)) >= edge ? 0.5f : 0.0f;
 }
 
 // How far behind the opaque depth a clear sheet may stand and still be the clear layer's: a share of the depth (in front of
@@ -543,7 +564,7 @@ float2 rt_base_coordinate(uint at, float2 uv, out float stretch) {
     if (block == 0u || (g_items.Load(block + 12u) & kCoordBase) == 0u) {
         return uv;
     }
-    const float4 r0 = asfloat(g_items.Load4(block + 64u)), r1 = asfloat(g_items.Load4(block + 80u));
+    const float4 r0 = asfloat(RT_WIDE(g_items, block + 64u)), r1 = asfloat(RT_WIDE(g_items, block + 80u));
     const float4 c = float4(uv, 1.0f, 1.0f);
     stretch = max(abs(r0.x * r1.y - r0.y * r1.x), 1e-8f);
     return float2(dot(c, r0), dot(c, r1));
@@ -556,7 +577,7 @@ static const uint kCoordWarpRows = 8u, kCoordWarpMatrix = 16u;
 // The alpha of item `item`'s first map where a ray meets its triangle `triangle_` at `where_` (1: no map to read).
 float alpha_there(uint item, uint triangle_, float2 where_) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 first = g_items.Load4(at), second = g_items.Load4(at + 16u);
+    const uint4 first = RT_WIDE(g_items, at), second = RT_WIDE(g_items, at + 16u);
     const uint map = g_items.Load(at + 32u);
     if (first.z >= kMeshNone || map == 0xFFFFFFFFu) {
         return 1.0f;
@@ -578,8 +599,8 @@ bool clip_shows(float3 at) {
     bool inside = false;
     for (uint v = 0u; v < g_clip.y && !inside; ++v) {
         const uint base = g_at.x + g_clip.x + v * 64u;
-        const float3 u = float3(dot(asfloat(g_items.Load4(base)), p), dot(asfloat(g_items.Load4(base + 16u)), p),
-                                dot(asfloat(g_items.Load4(base + 32u)), p));
+        const float3 u = float3(dot(asfloat(RT_WIDE(g_items, base)), p), dot(asfloat(RT_WIDE(g_items, base + 16u)), p),
+                                dot(asfloat(RT_WIDE(g_items, base + 32u)), p));
         const uint shape = g_items.Load(base + 48u);
         if (shape == 0u) {
             inside = dot(u, u) < 1.0f;
@@ -659,7 +680,7 @@ uint cutout_state(uint arena, uint states_from_1, uint triangle_, float2 where_)
 // where its clip areas show it (and its map, if it has one and its program alpha-tests, says so).
 bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 first = g_items.Load4(at), second = g_items.Load4(at + 16u);
+    const uint4 first = RT_WIDE(g_items, at), second = RT_WIDE(g_items, at + 16u);
     const uint2 map = g_items.Load2(at + 32u);
     const uint arena = first.z;
     const bool clipped = (first.y & kItemClipped) != 0u;
@@ -997,7 +1018,7 @@ static const float kCausticMost = 4.0f;
 // `at_ray`: the place met, by the ray (a ring's hit has no triangle of the item's to read: rt_hit_triangle).
 float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, float depth) {
     const uint at = g_at.x + item * kItemBytes;
-    const uint4 first = g_items.Load4(at), second = g_items.Load4(at + 16u);
+    const uint4 first = RT_WIDE(g_items, at), second = RT_WIDE(g_items, at + 16u);
     const bool ring = rt_ring_hit(triangle_);
     if ((!ring && first.z >= kMeshNone) || !(depth > 0.0f)) {
         return 1.0f;
@@ -1018,7 +1039,7 @@ float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, flo
         float3 q[3];
         // The last corner's rows place the surface (as the loop over the corners kept them before).
         const uint row = vertex_rows3(arena, base, second.w, stream, corner).z;
-        const float4 r0 = asfloat(g_rows.Load4(row)), r1 = asfloat(g_rows.Load4(row + 16u)), r2 = asfloat(g_rows.Load4(row + 32u));
+        const float4 r0 = asfloat(RT_WIDE(g_rows, row)), r1 = asfloat(RT_WIDE(g_rows, row + 16u)), r2 = asfloat(RT_WIDE(g_rows, row + 32u));
         uint3 w0, w1, w2;
         arena_words3(arena, base + second.z + corner * 12u, w0, w1, w2);
         q[0] = asfloat(w0);
@@ -1225,8 +1246,18 @@ float3 emitter_way(uint shape) {
 // by its lamps but those inside its body (shape bit 3 on a sphere, kRtShapeOwnBody: a being's own glow).
 static const uint kSelfOnlyOwnBody = 0x80000000u, kShapeOwnBody = 8u;
 float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out float4 place, out uint slot) {
-    place = asfloat(g_drops.Load4(emitter));
-    const float4 colour = asfloat(g_drops.Load4(emitter + 16u));
+    place = asfloat(RT_WIDE(g_drops, emitter));
+    const float4 colour = asfloat(RT_WIDE(g_drops, emitter + 16u));
+    // Out of reach from every point of its own body (its nearest is no nearer than its middle less its radius): nothing, its other
+    // words unread. A tile's list holds each light whose reach covers the tile in the picture, at any depth.
+    {
+        const float3 middle = place.xyz - at;
+        const float most = place.w + colour.w;
+        [branch] if (dot(middle, middle) > most * most) {
+            slot = 0xFFFFFFFFu;
+            return float3(0.0f, 0.0f, 0.0f);
+        }
+    }
     slot = g_drops.Load(emitter + 32u);
     const uint kind_word = g_drops.Load(emitter + 36u);
     const bool beam = (kind_word & 0xFFFFu) == kRtEmitterBeam;

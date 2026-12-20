@@ -211,9 +211,9 @@ std::uint32_t real_time_nodes() {
     std::uint32_t count = 0u;
     for (const RtNode& node : kRtNodes) {
         const bool lamps = !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                                              node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace ||
+                                              node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace || node.shader == RtShader::SpecSpace ||
                                               (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
-        count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides ? 0u : 1u;
+        count += node.reference || lamps || node.clear || node.volume || node.paths || node.guides || node.shader == RtShader::Signals ? 0u : 1u;
     }
     return count;
 }
@@ -233,7 +233,7 @@ bool the_lamps_plan_their_passes() {
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             lights += !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime ||
-                                         node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace)
+                                         node.shader == RtShader::LightsVariance || node.shader == RtShader::LightsSpace || node.shader == RtShader::SpecSpace)
                           ? 1u
                           : 0u;
             if (node.shader == RtShader::Apply) {
@@ -243,9 +243,9 @@ bool the_lamps_plan_their_passes() {
             at_near = node.shader == RtShader::NearTime ? n : at_near;
         }
         ok &= expect(plan.lamps == lamps, "the plan says whether the lamps are traced");
-        ok &= expect(lamps ? lights == 6u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
+        ok &= expect(lamps ? lights == 7u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
                            : lights == 0u && lit == 0u && plain == 1u,
-                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, the apply that adds them"
+                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, its highlights' step, the apply that adds them"
                            : "without lamps: the plain apply alone");
     }
     RtPlanInput reference{true, true, true};
@@ -301,8 +301,8 @@ bool the_indirect_light_plans_its_passes() {
     ok &= expect(!any && !plan.indirect, "the reference plans none of the real-time sky and bounce light");
     // The reads a pass may go without: I and the specular picture at the apply; I and the lamps' highlights at the
     // reflections and their composite, R at the composite; I at the clear layer's transmit, whose hit through glass takes
-    // the opaque layer's I only where it ran this frame (g_pass.z bit 0, rt_transmit.hlsl transmit_shade). The gather's
-    // histories are pairs.
+    // the opaque layer's I only where it ran this frame (g_pass.z bit 0, rt_transmit.hlsl transmit_shade); the clear
+    // layer's surfaces at the opaque layer's (g_pass.y, rt_surface.hlsl hidden_by_water). The gather's histories are pairs.
     for (const RtNode& node : kRtNodes) {
         for (const RtRes res : node.reads) {
             const bool allowed = (node.shader == RtShader::Apply &&
@@ -312,16 +312,18 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::RrGuides &&
                                   (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                    res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
-                                 (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
+                                 (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
+                                 (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
-                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecAverage));
+                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecOut));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
     // The lamps' highlights (Revision 3, section 3 step 4): filtered over time on the surface by lights-time (t16 as
-    // traced, t17 its history, t18 the roughness; u2), added once by the specular picture (t17), never read by the
+    // traced, t17 its history, t18 the roughness, t19 the short average about the pixel; u2, u3), then over space by
+    // lights-spec-space, added once by the specular picture (t17), never read by the
     // reflections' rays (folded into R they were moved as the mirror image moves).
     for (const RtNode& node : kRtNodes) {
         const bool reads_spec = std::find(std::begin(node.reads), std::end(node.reads), RtRes::LightsSpec) != std::end(node.reads);
@@ -331,16 +333,18 @@ bool the_indirect_light_plans_its_passes() {
         }
         if (node.shader == RtShader::LightsTime && !node.indirect) {
             ok &= expect(node.reads[7] == RtRes::LightsSpec && node.reads[8] == RtRes::LightsSpecAverageBefore && node.reads[9] == RtRes::Material &&
-                             node.writes[2] == RtRes::LightsSpecAverage,
-                         "lights-time filters the highlights: t16, t17, t18 and u2");
+                             node.reads[10] == RtRes::LightsSpecShortBefore && node.writes[2] == RtRes::LightsSpecAverage &&
+                             node.writes[3] == RtRes::LightsSpecShort,
+                         "lights-time filters the highlights: t16 to t19, u2 and u3");
         }
         if (node.shader == RtShader::ReflectOut) {
-            ok &= expect(node.reads[8] == RtRes::LightsSpecAverage, "the specular picture reads the highlights over time at t17");
+            ok &= expect(node.reads[8] == RtRes::LightsSpecOut, "the specular picture reads the highlights over time and space at t17");
         }
         ok &= expect(!writes_average || (node.shader == RtShader::LightsTime && !node.indirect), "only lights-time writes the highlights over time");
     }
-    ok &= expect(rt_res_info(RtRes::LightsSpecAverage).history && rt_res_base(RtRes::LightsSpecAverageBefore) == RtRes::LightsSpecAverage,
-                 "the highlights over time are a pair");
+    ok &= expect(rt_res_info(RtRes::LightsSpecAverage).history && rt_res_base(RtRes::LightsSpecAverageBefore) == RtRes::LightsSpecAverage &&
+                     rt_res_info(RtRes::LightsSpecShort).history && rt_res_base(RtRes::LightsSpecShortBefore) == RtRes::LightsSpecShort,
+                 "the highlights over time and their short average are pairs");
     // The clear layer: planned with water or glass whatever the sky and bounce light's part (the shading frame and the
     // radiance cache run for it), its visibility first and its colour before the apply; never in the reference.
     for (const bool with_indirect : {false, true}) {
@@ -349,7 +353,7 @@ bool the_indirect_light_plans_its_passes() {
         clear_in.indirect = with_indirect;
         const RtPlan clear_plan = rt_plan(clear_in);
         std::vector<std::string_view> clear_names;
-        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u;
+        std::uint32_t at_clear = 0u, at_apply = 0u, at_clear_time = 0u, at_over = 0u, at_ground = 0u;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             const RtNode& node = kRtNodes[clear_plan.nodes[n]];
             if (node.clear) {
@@ -357,17 +361,22 @@ bool the_indirect_light_plans_its_passes() {
             }
             at_clear = node.shader == RtShader::Clear ? n : at_clear;
             at_clear_time = node.shader == RtShader::ClearTime ? n : at_clear_time;
+            at_over = node.shader == RtShader::Surface && node.clear ? n : at_over;
+            at_ground = node.shader == RtShader::Surface && !node.clear ? n : at_ground;
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
         }
-        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear", "clear-time"};
+        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "sun-soft-1", "sun-soft-2", "transmit", "clear", "clear-time"};
+        // The ground's surfaces are named after the water's: the ground water hides whole is lit by no pass.
+        ok &= expect(at_over != 0u && at_over < at_ground && rt_node_needs(kRtNodes[clear_plan.nodes[at_ground]], kRtNodes[clear_plan.nodes[at_over]]),
+                     "the clear layer's surfaces come before the opaque layer's, which reads them");
         bool cache = false;
         for (std::uint32_t n = 0; n < clear_plan.count; ++n) {
             cache = cache || kRtNodes[clear_plan.nodes[n]].shader == RtShader::SharcUpdate;
         }
         ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_clear_time &&
                          at_clear < at_apply,
-                     with_indirect ? "water or glass: the clear layer's six passes (its colour then its filter over time) before the apply"
-                                   : "water or glass without the sky and bounce light: the same six, the radiance cache for them");
+                     with_indirect ? "water or glass: the clear layer's eight passes (its colour then its filter over time) before the apply"
+                                   : "water or glass without the sky and bounce light: the same eight, the radiance cache for them");
     }
     RtPlanInput clear_reference{true, true, true};
     clear_reference.reference = true;
@@ -1003,12 +1012,12 @@ bool active_runs_the_graph() {
     RtFrameInput with_clear = world.input();
     with_clear.clear = true;
     const RtFrameReport clear = walk.frame(with_clear);
-    ok &= expect(clear_nodes() == 6u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
-                 "water or glass: the clear layer's visibility, surfaces, sun, T, colour and its filter over time, then the apply");
+    ok &= expect(clear_nodes() == 8u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
+                 "water or glass: the clear layer's visibility, surfaces, sun and its two softening steps, T, colour and its filter over time, then the apply");
     const void* const raw_clear = reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::Clear)} + 1u);
     ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
-                     clear.clear_texture != raw_clear,
-                 "the renderer draws the clear layer's colour over time (rt_clear_time.hlsl), not its single frame");
+                     clear.clear_texture == reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::ClearShown)} + 1u) && clear.clear_texture != raw_clear,
+                 "the renderer draws the clear layer's light over time, toned and fogged (rt_clear_time.hlsl), not its single frame");
     const unsigned transmit = static_cast<unsigned>(RtShader::Transmit), under = static_cast<unsigned>(RtShader::TransmitUnder),
                    glass = static_cast<unsigned>(RtShader::TransmitGlass);
     ok &= expect(log.shader_passes[transmit] == 1u && log.shader_passes[under] == 0u && log.shader_passes[glass] == 0u,
@@ -1139,6 +1148,41 @@ bool the_first_traced_frame_finds_its_things_made() {
 const unsigned char kWalkGoldenPak[] = {
 #include "render/water/water_pak_golden.inc"
 };
+// A frame's items with water are told (kRtHasWater), so no gathered ray walks the scene's glass for water that is not there. Planted: glass
+// taken for it.
+bool water_is_told_by_the_items() {
+    std::vector<std::uint32_t> items(3u * kRtItemWords, 0u);
+    items[kRtItemWords + kRtItemClassWord] = kRtItemClassGlass | 0x00AB0000u;
+    bool ok = expect(!rt_items_hold_water(items) && rt_items_hold_glass(items), "glass is no water");
+    items[2u * kRtItemWords + kRtItemClassWord] = kRtItemClassWater | 0x12340000u;
+    ok &= expect(rt_items_hold_water(items) && !rt_items_hold_water({}), "an item of water is, whatever its other bytes");
+    return ok;
+}
+
+// The build of its shader each node takes (rt_node_shader): the waves' normals in the clear layer's surfaces, or the opaque's where no clear
+// layer takes the water; the lens where a black hole is in view; every other node its own.
+bool each_layer_takes_its_own_build() {
+    bool ok = true;
+    unsigned surfaces = 0u, applies = 0u;
+    for (const RtNode& node : kRtNodes) {
+        for (const bool lens : {false, true}) {
+            for (const bool clear_on : {false, true}) {
+                const RtShader taken = rt_node_shader(node, lens, clear_on);
+                if (node.shader == RtShader::Surface) {
+                    ok &= expect((taken == RtShader::SurfaceClear) == (node.clear || !clear_on), "a layer that may hold water takes the waves' build");
+                    ++surfaces;
+                } else if (node.shader == RtShader::Apply) {
+                    ok &= expect((taken == RtShader::ApplyLens) == lens, "a frame with a black hole takes the lens");
+                    ++applies;
+                } else {
+                    ok &= expect(taken == node.shader, "every other node its own shader");
+                }
+            }
+        }
+    }
+    return ok & expect(surfaces == 8u && applies == 12u, "two surface nodes and three composites (apply, apply-lit, apply-reference)");
+}
+
 bool the_water_rings_are_traced_under_their_draw() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
@@ -1370,8 +1414,9 @@ bool the_water_rings_are_traced_under_their_draw() {
         ok &= expect(same, "and its body's surface where the eye saw it");
         anchor[0] = anchor[2] = 0.0f;
     }
-    // A ring's structure is built once and only refitted from there, though the eye goes over the bowl and the rings step
-    // to their next places: none of its slots was a point at the build (water_compute.h blas_slot_corners).
+    // A ring's structure is built once and refitted while its triangles stay the same ones; where the eye goes over the bowl and a ring
+    // steps to its next place, its slots handed to other triangles (TracedRing::revision), it is built anew that very frame, and once.
+    // Refitted there, the planted fault (builds would not move), its tree stays that of triangles that are gone.
     {
         (void)water_frame(true);
         (void)water_frame(true);
@@ -1379,10 +1424,22 @@ bool the_water_rings_are_traced_under_their_draw() {
         (void)water_frame(true);
         (void)water_frame(true);
         ok &= expect(rt::fake::log().builds == still, "the eye still: no ring is built again");
-        eye.x = 140.0f;
+        std::uint32_t told = 0u;
+        for (const float x : {140.0f, 640.0f, 1640.0f}) {
+            eye.x = x;
+            for (unsigned f = 0; f < 4u; ++f) {
+                const std::uint32_t before = rt::fake::log().builds;
+                const RtFrameReport moved = water_frame(true);
+                told += moved.water_remade;
+                ok &= expect(rt::fake::log().builds == before + moved.water_remade, "a ring is built anew in the frame its triangles change, and in no other");
+                ok &= expect(f == 0u || moved.water_remade == 0u || moved.water_remade < moved.water_rings, "never every ring of a frame after the step");
+            }
+        }
+        (void)water_frame(true);
+        const std::uint32_t settled = rt::fake::log().builds;
         (void)water_frame(true);
         (void)water_frame(true);
-        ok &= expect(rt::fake::log().builds == still && rt::fake::log().faults == 0u, "the eye moved: nor there");
+        ok &= expect(told != 0u && rt::fake::log().builds == settled && rt::fake::log().faults == 0u, "the rings that stepped were built anew, and refitted from there");
         eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);
@@ -1881,7 +1938,26 @@ bool the_reference_traces_every_sample() {
     ++world.frame_index;
     RtFrameInput in = world.input();
     in.reference = true;
+    // The last pass's constants of a frame: the apply's, whose word 3 says which images it may read (bit 5 the sun's V).
+    struct Given {
+        std::uint8_t* cpu = nullptr;
+        std::size_t bytes = 0u;
+    };
+    std::vector<Given> given;
+    const auto allocate = in.allocate;
+    in.allocate = [&](std::size_t bytes, std::size_t align) {
+        const RtUpload upload = allocate(bytes, align);
+        if (upload.cpu != nullptr && bytes == 256u) {
+            given.push_back({static_cast<std::uint8_t*>(static_cast<void*>(upload.cpu)), bytes});
+        }
+        return upload;
+    };
     const RtFrameReport reference = walk.frame(in);
+    RtPassConstants last{};
+    if (!given.empty()) {
+        std::memcpy(&last, given.back().cpu, sizeof(last));
+    }
+    ok &= expect(!given.empty() && last.pass[3] == 32u, "the reference's last pass is told that the sun's mean is there, and nothing else");
     ok &= expect(reference.recorded == 2u + 2u * kRtReferenceSamples + 1u && reference.refused == 0u && reference.factor,
                  "the visibility buffer, the surfaces, the sun and its mean for every sample, and the factor");
     ok &= expect(walk.image(RtRes::MeanA) != rt::kNoImage && walk.image(RtRes::MeanB) != rt::kNoImage &&
@@ -1916,10 +1992,10 @@ bool the_paths_trace_once_a_frame() {
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             names.emplace_back(kRtNodes[plan.nodes[n]].name);
         }
-        const std::vector<std::string_view> expected{"primary-vis",       "surface",        "sharc-clear", "sharc-update",
+        const std::vector<std::string_view> expected{"primary-vis",       "primary-vis-clear", "surface-clear", "surface",
+                                                     "sharc-clear",       "sharc-update",
                                                      "sharc-resolve",     "paths",          "paths-out",   "reflect-out",
-                                                     "volume-paths",      "scatter",
-                                                     "primary-vis-clear", "surface-clear",  "sun-clear",   "transmit-paths",
+                                                     "volume-paths",      "scatter",        "sun-clear",   "sun-soft-1", "sun-soft-2", "transmit-paths",
                                                      "clear",             "apply-lit"};
         std::string got;
         for (const std::string_view name : names) {
@@ -1944,7 +2020,7 @@ bool the_paths_trace_once_a_frame() {
         for (std::uint32_t n = 0; n < dry_plan.count; ++n) {
             clear_node = clear_node || kRtNodes[dry_plan.nodes[n]].clear;
         }
-        ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 5u,
+        ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 7u,
                      "without water or glass, none of the clear layer's");
         RtPlanInput real_time{true, true, true};
         real_time.indirect = real_time.reflect = real_time.lamps = true;
@@ -2291,6 +2367,13 @@ bool the_histories_hold_their_seconds_at_any_rate() {
     };
     const auto close = [](float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.0f, std::fabs(b)); };
     ok &= expect(rt_history_scale_of(0.0f) == 1.0f, "no mean known: 1");
+    // A history of n frames gives each new one 1 / n; n scaled by the rate, that is 1 - exp(-dt / tau) at tau = 32 / 60 s, and what
+    // is left of an old light after half a second is the same at any rate.
+    for (const float rate : {30.0f, 60.0f, 120.0f, 240.0f}) {
+        const float n = 32.0f * rt_history_scale_of(1.0f / rate), by_time = 1.0f - std::exp(-60.0f / (32.0f * rate));
+        ok &= expect(std::fabs(1.0f / n / by_time - 1.0f) < 0.04f && std::fabs(std::pow(1.0f - 1.0f / n, 0.5f * rate) - std::exp(-0.5f * 60.0f / 32.0f)) < 0.02f,
+                     "an old light goes as fast at any frame rate");
+    }
     ok &= expect(close(rt_history_scale_of(settle(1.0f / 60.0f)), 1.0f), "60 frames a second: 1");
     ok &= expect(close(rt_history_scale_of(settle(1.0f / 120.0f)), 2.0f), "120: 2");
     ok &= expect(close(rt_history_scale_of(settle(1.0f / 240.0f)), 4.0f), "240: 4");
@@ -2447,6 +2530,113 @@ bool the_cache_ages_only_while_the_view_moves() {
     return ok;
 }
 
+// The near field's two readers of the walk before (rt_near.hlsl's second ray, rt_near_time.hlsl's average) are told it is there only
+// where the walk before ran the near field's filter whole: never after a frame without it, whose images are an older frame's.
+bool the_near_field_reads_only_its_own_history() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const unsigned rays = static_cast<unsigned>(RtShader::NearRays), filter = static_cast<unsigned>(RtShader::NearTime);
+    struct Told {
+        bool ran = false, rays = false, filter = false;  // the near field ran; what each was told
+        std::uint32_t phase = 0u;                        // the rays' checkerboard
+    };
+    const auto frame = [&](const std::function<void(RtFrameInput&)>& change) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.parts = kRtPartsHigh;
+        change(in);
+        std::vector<RtUpload> uploads;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        std::uint32_t before[2] = {rt::fake::log().shader_passes[rays], rt::fake::log().shader_passes[filter]};
+        (void)walk.frame(in);
+        const auto words = [&](unsigned shader) {
+            RtPassConstants pc{};
+            for (const RtUpload& up : uploads) {
+                if (up.cpu != nullptr && up.gpu == rt::fake::log().shader_pass_constants[shader]) {
+                    std::memcpy(&pc, up.cpu, sizeof(pc));
+                }
+            }
+            return pc;
+        };
+        Told told;
+        told.ran = rt::fake::log().shader_passes[rays] == before[0] + 1u && rt::fake::log().shader_passes[filter] == before[1] + 1u;
+        if (told.ran) {
+            told.rays = (words(rays).pass[2] & 2u) != 0u;
+            told.filter = words(filter).pass[3] == 1u;
+            told.phase = words(rays).pass[1];
+        }
+        return told;
+    };
+    const auto plain = [](RtFrameInput&) {};
+    const auto there = [](const Told& t) { return t.ran && t.rays && t.filter; };
+    const auto none = [](const Told& t) { return t.ran && !t.rays && !t.filter; };
+    ok &= expect(none(frame(plain)), "the first frame has no near field before it");
+    ok &= expect(there(frame(plain)), "the next reads it");
+    // The sky and bounce light off and on again: the near field runs on, on its own history.
+    const auto no_sky = [](RtFrameInput& in) { in.parts = rt_parts_without(in.parts, 2u); };
+    for (int k = 0; k < 2; ++k) {
+        (void)frame(no_sky);
+        ok &= expect(there(frame(no_sky)), "the sky and bounce light off: the near field goes on");
+        (void)frame(plain);
+        ok &= expect(there(frame(plain)), "and on again");
+    }
+    // Frames that ran none of it, each with a surface of its own: the reference, the path tracer.
+    const std::pair<const char*, std::function<void(RtFrameInput&)>> without[] = {
+        {"the reference", [](RtFrameInput& in) { in.reference = true; }},
+        {"the path tracer", [](RtFrameInput& in) { in.paths = true; }},
+    };
+    for (const auto& [name, change] : without) {
+        ok &= expect(!frame(change).ran, (std::string(name) + " runs no near field").c_str());
+        ok &= expect(none(frame(plain)), (std::string(name) + ": the frame after it starts the near field again").c_str());
+        ok &= expect(there(frame(plain)), (std::string(name) + ": and the one after that reads it").c_str());
+    }
+    // Its rays or its filter refused, every other pass as before (so the walk keeps its history): its averages are an older frame's.
+    for (const unsigned refused : {filter, rays}) {
+        rt::fake::log().refuse_shader = refused;
+        ok &= expect(!frame(plain).ran, "a refused pass does not run");
+        (void)frame(plain);
+        rt::fake::log().refuse_shader = ~0u;
+        ok &= expect(none(frame(plain)), "a refused near field leaves no history");
+        ok &= expect(there(frame(plain)), "then it is there again");
+    }
+    // Raw signals for an outside denoiser, then the filter again: both readers are told the same on every frame, and read on.
+    const auto raw = [](RtFrameInput& in) { in.guides = true; };
+    for (const auto& change : {std::function<void(RtFrameInput&)>(raw), std::function<void(RtFrameInput&)>(plain)}) {
+        const Told turned = frame(change);
+        ok &= expect(turned.ran && turned.rays == turned.filter, "raw signals on or off: both readers are told the same");
+        ok &= expect(there(frame(change)), "and the next frame reads it");
+    }
+    ok &= expect(none(frame([](RtFrameInput& in) { in.cut = true; })), "a cut starts it again");
+    ok &= expect(there(frame(plain)), "once");
+    // Another size makes the images anew.
+    const auto larger = [](RtFrameInput& in) { in.width = 1280u; in.height = 720u; };
+    ok &= expect(none(frame(larger)) && there(frame(larger)), "another size starts it again, once");
+    // Below High the checkerboard goes on whatever the history: the pixels it leaves out are filled from this frame's.
+    const auto low = [](RtFrameInput& in) { in.parts = rt_parts_of_quality(0u); in.cut = true; };
+    const Told first = frame(low), second = frame(low);
+    ok &= expect(none(first) && none(second) && first.phase != 0u && second.phase != 0u && first.phase != second.phase,
+                 "a checkerboard without history still alternates");
+    // The device lost: the walk starts again with nothing before it.
+    (void)frame(plain);
+    walk.stop();
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts on the next device");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ok &= expect(none(frame(plain)) && there(frame(plain)), "a new device has no near field before it, then its own");
+    walk.stop();
+    return ok;
+}
+
 // An outside denoiser's guides (DLSS Ray Reconstruction): the guides pass and its six images only while one asks, after
 // the specular picture; the report hands the four the denoiser reads.
 bool the_guides_are_made_when_asked() {
@@ -2511,6 +2701,70 @@ bool the_guides_are_made_when_asked() {
     ++world.frame_index;
     const RtFrameReport after = walk.frame(world.input());
     ok &= expect(!after.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "no longer asked: its images go");
+    walk.stop();
+    return ok;
+}
+
+// The signals' measure and views (--diagnostics rt-signals, rt-signal-*) cost nothing where nobody asked: no plan, real-time,
+// reference or path-traced, holds a pass of theirs. Asked: one a signal whose own passes run, after the composite they
+// may draw over; one shown alone plans itself alone.
+bool the_signals_are_measured_only_when_asked() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    RtWalk started;  // active needs a started tracer
+    ok &= expect(started.start(nullptr, nullptr), "the walk starts");
+    const auto steps = [](const RtPlan& plan) {
+        std::uint32_t found = 0u;
+        bool composed = false;
+        for (std::uint32_t n = 0; n < plan.count; ++n) {
+            const RtNode& node = kRtNodes[plan.nodes[n]];
+            composed = composed || node.shader == RtShader::Apply;
+            if (node.shader == RtShader::Signals) {
+                found |= composed ? 1u << node.step : 1u;  // bit 0: one before the composite
+            }
+        }
+        return found;
+    };
+    for (std::uint32_t mode = 0u; mode < 3u; ++mode) {
+        RtPlanInput in{true, true, true};
+        in.lamps = in.indirect = in.reflect = in.clear = in.volume = true;
+        in.reference = mode == 1u;
+        in.paths = mode == 2u;
+        ok &= expect(rt_plan(in).count != 0u && steps(rt_plan(in)) == 0u, "not asked: no pass of theirs in any plan");
+        in.signals = true;
+        ok &= expect(steps(rt_plan(in)) == (mode == 0u ? 0x1FEu : 0u), "asked: every signal of the real-time graph, after the composite");
+    }
+    RtPlanInput in{true, true, true};
+    in.sun = false;
+    in.signals = true;
+    ok &= expect(steps(rt_plan(in)) == 1u << 6u, "only the near field runs: it alone is measured");
+    in.reflect = true;
+    in.signals = false;
+    in.signal = 4u;
+    ok &= expect(steps(rt_plan(in)) == 1u << 4u, "the reflections shown: their pass alone");
+    in.signal = 2u;
+    ok &= expect(steps(rt_plan(in)) == 0u, "the lamps shown where none shine: no pass");
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const auto ran = [](const RtFrameReport& report) {
+        std::uint32_t times = 0u;
+        for (std::size_t i = 0; i < kRtNodeCount; ++i) {
+            times += kRtNodes[i].shader == RtShader::Signals ? report.ran[i] : 0u;
+        }
+        return times;
+    };
+    ++world.frame_index;
+    const RtFrameReport plain = walk.frame(world.input());
+    ++world.frame_index;
+    RtFrameInput asked_in = world.input();
+    asked_in.signals = true;
+    const RtFrameReport asked = walk.frame(asked_in);
+    ok &= expect(plain.factor && ran(plain) == 0u && asked.factor && asked.refused == 0u && ran(asked) != 0u &&
+                     asked.recorded >= plain.recorded + ran(asked) - 1u,
+                 "recorded when asked, the picture's own passes with them");
     walk.stop();
     return ok;
 }
@@ -2655,6 +2909,84 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
     ok &= expect(log.faults == 0u, "no fault in the back end's use");
     walk.stop();
     return ok;
+}
+
+// The box a mirror's ray is held against before it looks for particles (rt_walk.cpp sprite_head, rt_mirror_sprites.hlsli): every ray
+// that a square would show in meets it, from any side, and a ray far off does not. The planted fault: a box of the half sides alone,
+// which a square seen by its corner stands out of.
+bool the_particles_box_holds_every_square() {
+    std::uint32_t state = 5u;
+    const auto random = [&] {
+        state = state * 747796405u + 2891336453u;
+        return static_cast<float>((((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u) >> 8u) / 16777216.0f;
+    };
+    std::vector<RtWalk::MirrorSprite> sprites(24u);
+    for (RtWalk::MirrorSprite& sprite : sprites) {
+        const float at[4] = {random() * 400.0f - 200.0f, random() * 60.0f, -300.0f - random() * 200.0f, 2.0f + 30.0f * random()};
+        std::memcpy(sprite.words, at, sizeof(at));
+    }
+    const auto head = RtWalk::sprite_head(sprites);
+    float widest, low[3], high[3];
+    std::memcpy(&widest, &head[1], sizeof(widest));
+    std::memcpy(low, &head[4], sizeof(low));
+    std::memcpy(high, &head[8], sizeof(high));
+    bool ok = expect(head[0] == 24u && widest > 2.0f && widest <= 32.0f, "the head: how many, the largest half side");
+    // The shader's: the ray within the box's slabs, from its start to its reach and the largest half side past it.
+    const auto meets = [&](const float* from, const float* dir, float reach, float shrink) {
+        float in = 0.0f, out = reach + widest;
+        for (int k = 0; k < 3; ++k) {
+            const float along = std::fabs(dir[k]) > 1e-12f ? dir[k] : 1e-12f;
+            const float a = (low[k] + shrink - from[k]) / along, b = (high[k] - shrink - from[k]) / along;
+            in = std::max(in, std::min(a, b));
+            out = std::min(out, std::max(a, b));
+        }
+        return in <= out;
+    };
+    unsigned seen = 0u, lost = 0u, spared = 0u, rays = 0u, lost_by_sides = 0u;
+    // Rays past each square's corner, from every side, and rays anywhere.
+    for (int n = 0; n < 40000; ++n) {
+        float from[3] = {random() * 900.0f - 450.0f, random() * 500.0f - 220.0f, -random() * 900.0f}, dir[3] = {random() - 0.5f, random() - 0.5f, random() - 0.5f};
+        const float size = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        for (float& d : dir) {
+            d /= std::max(size, 1e-6f);
+        }
+        float at[4];
+        std::memcpy(at, sprites[static_cast<std::size_t>(n) % sprites.size()].words, sizeof(at));
+        if (n % 2 == 0) {  // aimed within the square's corner
+            float off[3] = {random() - 0.5f, random() - 0.5f, random() - 0.5f};
+            const float along = off[0] * dir[0] + off[1] * dir[1] + off[2] * dir[2];
+            float far2 = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                off[k] -= dir[k] * along;
+                far2 += off[k] * off[k];
+            }
+            for (int k = 0; k < 3; ++k) {
+                from[k] = at[k] + off[k] / std::max(std::sqrt(far2), 1e-6f) * at[3] * 1.4142f * random() - dir[k] * 300.0f * random();
+            }
+        }
+        const float reach = 1000.0f;
+        bool shows = false;
+        for (const RtWalk::MirrorSprite& sprite : sprites) {
+            float s[4];
+            std::memcpy(s, sprite.words, sizeof(s));
+            const float t = (s[0] - from[0]) * dir[0] + (s[1] - from[1]) * dir[1] + (s[2] - from[2]) * dir[2];
+            float off2 = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                const float d = from[k] + dir[k] * t - s[k];
+                off2 += d * d;
+            }
+            shows = shows || (t > 0.0f && t - s[3] < reach && off2 < 2.0f * s[3] * s[3]);  // in its square, however it is turned
+        }
+        const bool asked = meets(from, dir, reach, 0.0f);
+        ++rays;
+        seen += shows ? 1u : 0u;
+        lost += shows && !asked ? 1u : 0u;
+        lost_by_sides += shows && !meets(from, dir, reach, widest * (RtWalk::kSpriteCorner - 1.0f)) ? 1u : 0u;
+        spared += asked ? 0u : 1u;
+    }
+    ok &= expect(seen > 5000u && lost == 0u, "a ray that a square shows in is never turned away");
+    ok &= expect(spared > rays / 10u, "a ray clear of them all is");
+    return ok && expect(lost_by_sides > 0u, "by the half sides alone some would be lost at a square's corner");
 }
 
 // The particles' quads (kParticlesKey) are placed in the scene by the camera's view under their own mask bit, which no
@@ -3426,6 +3758,7 @@ bool every_mix_of_parts_plans_a_whole_graph() {
                     : res == RtRes::LightsRaw || res == RtRes::IndirectRaw ? node.shader == RtShader::LightsTime
                     : res == RtRes::LightsSpec ? node.shader == RtShader::LightsTime ||
                           !written[static_cast<std::size_t>(res)] || written[static_cast<std::size_t>(RtRes::LightsSpecAverage)]
+                    : res == RtRes::LightsSpecAverage ? node.shader == RtShader::SpecSpace
                     : res == RtRes::ReflectRaw ? node.shader == RtShader::ReflectTime
                     : res == RtRes::Clear ? node.shader == RtShader::ClearTime
                                           : true;
@@ -3907,6 +4240,13 @@ bool the_fur_shells_name_their_skin() {
     ok &= expect(rt_fur_key(7u, 3u) != rt_fur_key(3u, 7u) && rt_fur_key(7u, 3u) == (std::uint64_t{7u} << 32u | 3u), "fur: a key per object and shape");
     ok &= expect((kRtLookFur & (kRtLookShowsItself | kRtLookHotHue | kRtLookEnvAdded | (255u << 12u) | (255u << 20u) | 255u)) == 0u,
                  "fur: its bit is none of word 15's others");
+    // The shells are drawn before the tracer's point: not held, the traced picture covers them. The skin itself and any other
+    // blended draw before the point is as it was.
+    ok &= expect(rt_held_over(NEBULA_SHADER_FUR, true, true, true, false), "fur: its shells are laid over the traced picture");
+    ok &= expect(!rt_held_over(NEBULA_SHADER_FUR, false, true, true, false) && !rt_held_over(NEBULA_SHADER_FUR, true, true, false, false) &&
+                     !rt_held_over(NEBULA_SHADER_WATER_PLANT, true, true, true, false) && !rt_held_over(0u, true, true, true, false) &&
+                     rt_held_over(0u, true, true, true, true),
+                 "fur: nothing else is held for it, and an overlay left to the raster still is");
     return ok;
 }
 
@@ -3962,6 +4302,7 @@ int main(int argc, char** argv) {
     ok &= every_timed_pass_has_a_bucket();
     ok &= the_raster_names_list_items();
     ok &= the_particles_are_placed_under_their_own_bit();
+    ok &= the_particles_box_holds_every_square();
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();
@@ -3978,6 +4319,8 @@ int main(int argc, char** argv) {
     ok &= the_queues_spans_are_told_while_timed();
     ok &= the_timed_passes_tile_the_walk();
     ok &= the_first_traced_frame_finds_its_things_made();
+    ok &= water_is_told_by_the_items();
+    ok &= each_layer_takes_its_own_build();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();
@@ -3992,8 +4335,10 @@ int main(int argc, char** argv) {
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= the_paths_trace_once_a_frame();
+    ok &= the_near_field_reads_only_its_own_history();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();
+    ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
     ok &= the_record_round_trips();
     ok &= a_painted_reflection_takes_the_draws_registers();

@@ -23,7 +23,8 @@
 // alone, in view 6 nothing (the opaque layer under it seen).
 // The air between the eye and the surface (a stage with air): its light added, the rest let through by its share.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z bit 1 the air's
-// scatter is bound (t18), g_pass.w the shading frame's first byte in t4.
+// scatter is bound (t18), bit 3 its filter over time follows and takes the colour as light (rt_clear_time.hlsl lays the tone and
+// the fog), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #include "rt_shade.hlsli"
@@ -32,6 +33,7 @@
 #include "rt_tone.hlsli"
 #include "rt_air.hlsli"
 #include "rt_checker.hlsli"
+#include "rt_sample.hlsli"
 // The waterline and the falls' white water (water_optics.hlsli comes in by rt_waves.hlsli): one model with the raster's.
 #include "../water/water_meniscus.hlsli"
 
@@ -39,12 +41,13 @@ Texture2D<float4> g_guide : register(t9);     // the clear layer's guide (r its 
 Texture2D<float4> g_normals : register(t10);  // its normals (rg the waves' shading normal, ba the facet's)
 Texture2D<float4> g_motion : register(t11);   // its motion (w: the smooth surface's lift)
 Texture2D<float4> g_through : register(t12);  // T (rt_transmit.hlsl): rgb in light units, a its share where traced
-Texture2D<float4> g_sun_seen : register(t13); // the sun's visibility on it (rt_sun.hlsl's second layer)
 Texture2D<float4> g_material : register(t14);  // its material (r the roughness: water's the waves' filtered slope)
 Texture2D<float4> g_layer_base : register(t15);  // its colour (rt_surface.hlsl g_base, display values)
-Texture2D<float4> g_sun_soft : register(t16);  // V as rt_transmit.hlsl filtered it at the pixels it traced, where g_pass.z bit 2
+Texture2D<float4> g_sun_soft : register(t16);  // the sun's visibility on it, filtered (rt_sun_soft.hlsl)
 Texture3D<float4> g_scatter : register(t18);   // the air in front (rt_scatter.hlsl, rt_air_seen), where g_pass.z bit 1
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
+
+static const float kShellsLeast = 0.08f;  // the Fresnel share from which water mirrors the shells on its mirror ray's way
 
 static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWaterIor (1.333)
 // The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
@@ -265,7 +268,8 @@ void clear_pixel(uint3 id, bool lone) {
         // and the eye (rt_eye_medium).
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
-        const float3 seen_under = rt_tone(rt_eye_medium(t, air, air_traced, length(s.at)));
+        const float3 light_under = rt_eye_medium(t, air, air_traced, length(s.at));
+        const float3 seen_under = (g_pass.z & 8u) != 0u ? light_under : rt_tone(light_under);
         rt_count_sum(52u, rt_is_finite(seen_under) ? 0u : 1u);  // a colour not finite, counted before rt_finite hides it
         g_out[id.xy] = rt_finite(float4(seen_under, 1.0f));
         return;
@@ -323,7 +327,6 @@ void clear_pixel(uint3 id, bool lone) {
     // The shells on its way (rt_look_shells: a bubble, a barrier, a dome drawn blended, never its own) and the
     // particles (mirror_sprites), as the opaque layer's mirrors see them: by the solid walk alone the Observatory's
     // glass floor mirrored Rosalina and no bubble about her, the Kamek barriers none.
-    g_look_shells = !under_look;
     g_look_shells_own = item - 1u;
     const float3 mirror_from = rt_ray_origin(s, dir);
     // R1 (audit 03 §5.6, water_optics.hlsli decide_paths): water's and a fall's mirror is traced where it carries
@@ -331,6 +334,8 @@ void clear_pixel(uint3 id, bool lone) {
     // shows through, T, by the rest); under that the sky's light along it, prefiltered, never nothing. Glass's always.
     InterfacePaths paths;
     paths.fresnel = water || foam ? meniscus_fresnel(c, seen_ior, water ? waterline_seen(int2(id.xy), guide.r) : 1.0e4f) : f;
+    // Water that mirrors little (kShellsLeast: seen steeply) shows no shells: what is left of one is under a twelfth.
+    g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);
     paths.transmittance = 1.0f;
     paths.reflect_prefiltered = luminance(rt_sky_light(dir));
     paths.refract_estimate = luminance(t);
@@ -347,12 +352,15 @@ void clear_pixel(uint3 id, bool lone) {
     g_look_under = false;
     g_look_shells = false;
     g_look_shells_own = 0xFFFFFFFFu;
-    const float3 o = l.hit ? rt_sharc_find_smooth(l.h.at, l.h.ns, rt_sky_mean()) : rt_sky_mean();
+    float3 o = rt_sky_mean();
+    if (l.hit) {
+        o = rt_sharc_find_drawn(l.h.at, l.h.ns, o, rt_sample3(id.xy, g_more.y, kSampleMirrorCell), seed);
+    }
     // Shaded whether the mirror was traced or not (a look not traced is empty: nothing pending, no hit, nothing shown),
     // the sky's light chosen after: a branch around the inlined hit shading with its sun and light rays made Apple's GPU
     // compiler stop in its instruction emission (MTLCompilerService, XPC_ERROR_CONNECTION_INTERRUPTED; Apple M6, macOS
     // 27), and Metal made no pipeline of this pass. The same light on every API.
-    const float3 shaded = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, o, seed);
+    const float3 shaded = rt_look_shaded(l, kRtShadeSunRay | kRtShadeLightRay | (water ? kRtShadeLightOne : kRtShadeLightWhole), o, seed);  // (in glass one lamp's grain shows)
     float3 r = mirror_traced ? shaded : rt_sky_light(dir);
     if (mirror_traced && !under_look) {
         // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
@@ -386,12 +394,7 @@ void clear_pixel(uint3 id, bool lone) {
     const ShadeLobes lobes = shade_lobes(m, max(c, kShadeNvLeast));
     float3 v = float3(1.0f, 1.0f, 1.0f);
     if (sun_traced) {
-        // The same filter of the same three images at the same pixel: transmit's own, where it ran (25 to 74 taps once, not twice).
-        [branch] if ((g_pass.z & 4u) != 0u) {
-            v = g_sun_soft.Load(here).rgb;
-        } else {
-            v = saturate(rt_sun_soft(g_sun_seen, g_guide, int2(id.xy)));
-        }
+        v = saturate(g_sun_soft.Load(here).rgb);
     }
     // The waterline's meniscus: the mirror rises toward a grazing one over kMeniscusPixels (1.5 px) at the line.
     const float water_f = paths.fresnel;
@@ -492,9 +495,10 @@ void clear_pixel(uint3 id, bool lone) {
     // game's fog over that (the fall's draw fogs its own colour, the frame under it holds its own fog).
     // A fall's sheet whole over its foot's share: the frame under it where it fades into what it falls on.
     const float sheet_a = 1.0f - frame_share;
-    const float3 toned = rt_tone(colour);
+    const bool as_light = (g_pass.z & 8u) != 0u;
+    const float3 toned = as_light ? max(colour, 0.0f) : rt_tone(colour);
     // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
-    const float3 shown = view == 0u && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
+    const float3 shown = view == 0u && !as_light && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
     // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
     // shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);

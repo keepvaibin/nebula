@@ -3014,6 +3014,26 @@ void test_gpu_recording() {
     }
     check(!want.empty() && got == want && pass.stats().refused == 0u, "gpu pass: every planned program dispatched, in the plan's order");
     check(exact == dispatches, "gpu pass: each dispatch binds what its entry uses and nothing else, each image of its binding's dimension and kind");
+    // The downsampler's counts: as many bytes as the shader's strides reach over every wave set, all zero before its first group.
+    {
+        const std::string fft = squash(strip_comments(shader_source("water/water_fft_batched.hlsl")));
+        check(fft.find("kSpdGroups=" + std::to_string(kFftMipGroupsDone) + "u;") != std::string::npos &&
+                  fft.find("kSpdStride=4u+kSpdGroups*24u;") != std::string::npos && kFftMipCounterBytes == 4u + kFftMipGroupsDone * 24u,
+              "gpu pass: a wave set's mip counts are as long as the shader's stride");
+        const RecordedOp* const mips = first_dispatch(dev.ops, WaterProgram::FftMips);
+        const WaterHandle counts = mips != nullptr ? mips->binds.refs[*water_binding(WaterProgram::FftMips, "g_spd")].handle : kNoWaterHandle;
+        const std::vector<std::uint8_t>& from = dev.filled[counts];
+        // The groups as the shader takes them: a set's 64 x 64 blocks in x and y, the sets in z; every set's mips are written.
+        const auto sets = static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
+        check(fft.find("constuintcascade=cascade_of(group.z);") != std::string::npos && fft.find("constuint2block=group.xy;") != std::string::npos &&
+                  mips != nullptr && mips->groups == std::array<std::uint32_t, 3>{WaveSpectrum::kSize / 64u, WaveSpectrum::kSize / 64u, sets} &&
+                  mips->groups[0] * mips->groups[1] == kFftMipGroupsDone && mips->binds.constants[0].size() >= 52u &&
+                  std::memcmp(mips->binds.constants[0].data() + 48u, &sets, sizeof sets) == 0,
+              "gpu pass: the downsampler runs each block of each wave set");
+        check(mips != nullptr && dev.buffers[counts] >= std::uint64_t{kFftMipCounterBytes} * sets &&
+                  from.size() == dev.buffers[counts] && std::all_of(from.begin(), from.end(), [](std::uint8_t b) { return b == 0u; }),
+              "gpu pass: the mip counts hold every wave set and start from zero");
+    }
     check(std::all_of(dev.ops.begin(), dev.ops.end(),
                       [](const RecordedOp& o) { return o.kind != RecordedOp::Kind::Dispatch || o.queue == WaterQueue::AsyncCompute; }),
           "gpu pass: the async plan's dispatches go to the compute queue");

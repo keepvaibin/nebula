@@ -87,6 +87,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool thin = rt_item_leaf(item_flags);  // lit from both sides: a leaf alone (rt_frame.hlsli)
     const float turned = dot(s.smooth_, rt_sun_about(s.smooth_));
     const float facing = thin ? abs(turned) : turned;
+    // The light past the edge of the shade on a body it wanders in, asked as rt_sun.hlsl asks it (1 without a ray, it lit skin in shadow).
+    const uint named = g_items.Load(at + 72u);
+    const uint scatter = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + kRtRecordScatter) : 0u;
+    const bool edge = facing <= 0.0f && facing > -kPbrWrapMost && rt_record_scatters(scatter);
     if (count >= g_pass_value[0].y) {
         // Converged: the means stay.
         count_paths(count);
@@ -126,7 +130,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         // V: from a place within the pixel, toward a uniform point of the sun's disc.
         float3 v = float3(1.0f, 1.0f, 1.0f);
         if (rt_sun_traced()) {
-            if (facing > 0.0f) {
+            if (facing > 0.0f || edge) {
                 // As rt_sun.hlsl: a place within the pixel, on the pixel's own triangle.
                 const float3 through_pixel = rt_eye_ray(g_ray, float2(id.xy) + rt_random2(seed));
                 const float slant = dot(s.normal, through_pixel);
@@ -141,7 +145,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                                    : rt_on_triangle(item - 1u, own_triangle, s.at + 0.5f * step_, 0.02f) ? 0.5f * step_
                                                                                                        : float3(0.0f, 0.0f, 0.0f);
                 }
-                const float3 from = (turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
+                const float3 from = (edge ? s.origin + rt_wander_lift(s.smooth_, rt_sun_about(s.smooth_), -turned, rt_record_wander(scatter))
+                                     : turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
                 // As rt_sun.hlsl's ray: the pixel's own model passed over where the ray leaves it (a clump's whole), and a
                 // character's own body within its skin (g_ray_own_slot). Without them a character's sleeve or cap edge
                 // shadowed itself in the reference where the real time's sun lights it (C7).
@@ -173,7 +178,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             float lobe;
             float3 share;
             mirror_choose(made, on_mirror, rt_random(seed), lobe, share);
-            const float3 dir0 = lobe < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_reflect(mirror_n, -look_along, lobe * lobe, rt_random2(seed));
+            const float3 dir0 = lobe < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_way_random(mirror_n, -look_along, s.normal, lobe * lobe, kRefLobeDraws, seed);
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
             r_sum += share * ref_path(s.at + mirror_n * s.skin, dir, lobe, false, 1.0f - shade_lamp_share(true, lobe), seed) +
                      lamp.mirrors / mirror_albedo;

@@ -32,7 +32,8 @@ cbuffer FrameConstants : register(b0) {
                         // drops' buffer, y their tiles' and z their entries' first byte in the tiles' buffer, w how many
     uint4 g_mesh_at[3]; // where each arena's first byte is in its buffer (eight of them), then the rows'
     float4 g_sky;       // rgb: what a ray shows where it meets nothing, not even the dome read from the eye
-                        // (rt_shade.hlsli rt_look, the miss rule); w free
+                        // (rt_shade.hlsli rt_look, the miss rule); w: the closure's table of shares in the
+                        // items' buffer, its first byte as bits (surface_closure.hlsli pbr_dfg)
     float4 g_up;        // xyz: the player's up in the eye's space (where the sky is)
     float4 g_ray_before;   // rt_eye_ray of the frame before
     float4 g_before[3];    // the frame before's eye space from this frame's (rows of a 3x4 matrix): for a pixel whose
@@ -193,6 +194,7 @@ static const uint kClassGloss = 1u, kClassMetal = 2u, kClassGlass = 3u, kClassEm
                   kClassWater = 9u, kClassWaterFoam = 10u;
 
 // What V raw's distance says where nothing stood on the sun's ray: the largest half float.
+static const float kSunUnasked = -1.0f;  // the sun pass's distance on an opaque surface turned from the sun: no ray, its V no sample (rt_sun.hlsl)
 static const float kNoOccluder = 65504.0f;
 
 bool rt_second_layer() {
@@ -205,6 +207,15 @@ bool rt_second_layer() {
 float rt_history_scale() {
     const float scale = asfloat(g_kept.w);
     return scale > 0.0f ? scale : 1.0f;
+}
+
+// The frames behind a history after a picture held for longer than a quarter of a second (rt_walk.h kRtIntervalLongest; bit 25 of
+// g_more.z, set by the walk): what it shows may be long gone, so it counts as kRevalidated frames and is checked as it is used,
+// whatever its length; else its own. A cut's history is none at all (g_kept.z).
+static const uint kLongGap = 1u << 25u;
+static const float kRevalidated = 2.0f;
+float rt_revalidated(float frames) {
+    return (g_more.z & kLongGap) != 0u ? min(frames, kRevalidated) : frames;
 }
 
 // Ray tracing's parts as the player set them (RtPart's order): 0 off, 1 low, 2 medium, 3 high.

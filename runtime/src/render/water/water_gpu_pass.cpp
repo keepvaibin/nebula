@@ -395,7 +395,10 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
             }
         } else if (turn == after_bodies + 2u) {
             rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, 1u, "Nebula Water FFT Rows"});
-            spd_ = device.make_buffer(16u * kCascades, "Nebula Water Mip Counters");
+            // From zero: the group that counts the last of a set's sixteen writes its mips 7 and 8 and puts the count back. From
+            // whatever the memory held, or with a set's count past the buffer's end, no group was the last, those mips kept what was
+            // in their memory, and the far rings that read them had no place to stand (Buoy Base's sea gone on Vulkan).
+            spd_ = device.make_filled_buffer(std::vector<std::uint8_t>(std::size_t{kFftMipCounterBytes} * kCascades), "Nebula Water Mip Counters");
             ok = ok && spd_ != kNoWaterHandle;
         } else {
             const std::uint32_t p = (turn - pairs_from) / 5u;
@@ -609,8 +612,8 @@ std::array<std::vector<std::uint8_t>, 2> WaterGpuPass::constants_for(const Compu
             c.time[i] = frame.time;
             c.tile[i] = tiles_[i];
         }
-        // Every set (group y indexes the list).
-        const std::uint32_t running = std::min(d.groups[1], 3u);
+        // Every set (group y indexes the list, the downsampler's group z).
+        const std::uint32_t running = std::min(d.groups[d.pass == WaterPass::FftMips ? 2u : 1u], 3u);
         c.running = running;
         for (std::uint32_t i = 0; i < running; ++i) {
             c.cascade_list[i] = i;
@@ -1015,6 +1018,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         TracedRing t;
         t.body = u.body;
         t.ring = u.ring;
+        t.revision = s.key;  // (the bytes' own fingerprint: a producer's raised revision over the same bytes changes nothing)
         if (s.slots > 0u) {
             t.vertices = s.blas[plan.buffer];
             t.stride = 12u;

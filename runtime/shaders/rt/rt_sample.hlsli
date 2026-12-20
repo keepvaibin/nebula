@@ -24,6 +24,8 @@ static const uint kSampleReflect = 7u;      // a reflection's lobe
 static const uint kSampleVolume = 8u;       // the light volume's place along a ray
 static const uint kSampleLightDisc = 9u;    // the point of a large light's disc its shadow ray aims at
 static const uint kSampleNear = 10u;        // the near field's directions (rt_near.hlsl)
+static const uint kSampleBedCell = 11u;     // the light cache's cell read for a bed under water (rt_transmit.hlsl)
+static const uint kSampleMirrorCell = 12u;  // and for what the water mirrors (rt_clear.hlsl)
 static const uint kSampleSecond = 16u;      // added to a use: the second pair
 static const uint2 kSampleOffsets[16] = {
     uint2(0u, 0u), uint2(61u, 37u), uint2(23u, 101u), uint2(89u, 13u), uint2(47u, 71u), uint2(113u, 59u),
@@ -37,6 +39,12 @@ float2 rt_sample(uint2 pixel, uint frame, uint use) {
     // Frame * (0.7548776662, 0.5698402910) in 32-bit fixed point, exact for any frame number.
     const uint2 shift = uint2(frame * 3242174889u, frame * 2447445414u) >> 8u;
     return frac(base + float2(shift) * (1.0f / 16777216.0f));
+}
+
+// Three: the pair, and the second pair's first moved by the golden ratio's turn a frame, so over the frames the three fill the cube.
+float3 rt_sample3(uint2 pixel, uint frame, uint use) {
+    const float third = g_blue_noise.Load(int3((pixel + kSampleOffsets[use & 15u]) & 127u, 0)).z * (255.0f / 256.0f) + 0.5f / 256.0f;
+    return float3(rt_sample(pixel, frame, use), frac(third + float(frame * 2654435769u >> 8u) * (1.0f / 16777216.0f)));
 }
 
 #endif

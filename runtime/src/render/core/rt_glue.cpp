@@ -113,7 +113,7 @@ bool rt_count_items() {
 // The census's bins (rt_apply.hlsl): three words a row, from the occluder bins' first, its pixels and the sums of their
 // x and y over 8; row 0 the traced pixels the item map names no item, row r item r (from 1); the rows the bins hold.
 constexpr std::uint32_t kRtItemCensusWords = 3u, kRtItemCensusRows = 2u * rt::kOccluderBins / kRtItemCensusWords;
-constexpr std::uint64_t kRtCensusEvery = 32u;  // frames between censuses
+constexpr std::uint64_t kRtCensusEvery = 32u;  // frames between censuses, and between the signals' measures
 constexpr std::uint64_t kRtPathsTellEvery = 30u;  // frames between the path-traced reference's counts (--diagnostics rt-paths)
 
 // Each item the census counted on screen, most pixels first: its row, pixels, the middle of them (render pixels) and
@@ -137,6 +137,37 @@ void rt_print_items(std::uint64_t frame, const std::uint32_t* bins, const std::v
     for (const Seen& s : seen) {
         std::fprintf(stderr, "[rt]   item %u: %u pixels about %.0f %.0f: %s\n", s.row, s.pixels, s.x, s.y,
                      s.row == 0u ? "(no item: a traced pixel the item map names none)" : s.row - 1u < names.size() ? names[s.row - 1u].c_str() : "?");
+    }
+}
+
+// The signals' measure (--diagnostics rt-signals): kRtSignalWords words a signal from the occluder bins' first
+// (rt_signals.hlsl, its words' numbers), a line each with a pixel counted: means a pixel, and shares of the pixels in a
+// thousand.
+constexpr std::uint32_t kRtSignalWords = 64u;
+void rt_print_signals(std::uint64_t frame, const std::uint32_t* bins) {
+    static constexpr const char* kSignals[] = {"sun", "lamps", "highlights", "reflections", "bounce", "near", "clear"};
+    static constexpr struct { unsigned word; bool sum; const char* name; } kWords[] = {
+        {1u, false, "left_out"}, {2u, true, "raw"}, {3u, true, "time"}, {4u, true, "result"}, {5u, true, "raw_off_time"},
+        {6u, true, "grain"}, {7u, false, "bright_specks"}, {8u, false, "dark_specks"}, {9u, false, "spikes"},
+        {10u, true, "spike_light"}, {17u, true, "deviation"}, {11u, false, "age1"}, {12u, false, "age4"}, {13u, false, "age8"},
+        {14u, false, "age16"}, {15u, false, "age32"}, {16u, false, "older"}, {18u, false, "kept"}, {19u, false, "no_frame_before"},
+        {20u, false, "unknown_before"}, {21u, false, "off_picture"}, {22u, false, "other_item"}, {23u, false, "other_distance"},
+        {24u, false, "other_facing"}, {25u, true, "change"}, {26u, false, "moves_itself"}, {31u, false, "far_end_moved"},
+        {27u, false, "alone"}, {28u, false, "taps_to_5"}, {29u, false, "taps_to_15"}, {30u, false, "taps_to_24"},
+        {32u, false, "lamp_kept"}, {33u, false, "lamp_changed"}, {34u, false, "no_lamp"}, {35u, false, "lamp_gone"}};
+    for (std::size_t s = 0; s < std::size(kSignals); ++s) {
+        const std::uint32_t* const b = bins + s * kRtSignalWords;
+        if (b[0] == 0u) {
+            continue;
+        }
+        std::string line;
+        char text[64];
+        for (const auto& word : kWords) {
+            std::snprintf(text, sizeof(text), word.sum ? " %s %.5f" : " %s %.2f", word.name,
+                          word.sum ? static_cast<double>(b[word.word]) / 64.0 / b[0] : 1000.0 * static_cast<double>(b[word.word]) / b[0]);
+            line += text;
+        }
+        std::fprintf(stderr, "[rt] signal %s frame %llu: pixels %u%s\n", kSignals[s], static_cast<unsigned long long>(frame), b[0], line.c_str());
     }
 }
 
@@ -244,8 +275,11 @@ bool rt_sea_block(std::uint32_t shader, const float (*rows)[4], std::uint32_t co
         row(3u, rows[3]);
         row(4u, rows[1]);
         row(5u, rows[2]);
-        shift(6u, 0.0f, 0.0f);
-        shift(8u, 0.0f, 0.0f);
+        // Its two scrolls: a fifth row where its material has one, else they are in the vertices' own coordinates.
+        const float still[4]{};
+        const float* const scroll = count >= 5u ? rows[4] : still;
+        shift(6u, scroll[0], scroll[1]);
+        shift(8u, scroll[2], scroll[3]);
     } else if (shader == NEBULA_SHADER_OCEAN_BOWL) {
         if (count < 8u) {
             return false;
@@ -1489,6 +1523,9 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // machine's load.
         const bool fixed_steps = (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
         const auto clock_now = std::chrono::steady_clock::now();
+        // A pause or a hitch: what the histories show may be long gone (rt_frame.hlsli rt_revalidated).
+        in.long_gap = !fixed_steps && rt_->frame_clock_known &&
+                      std::chrono::duration<float>(clock_now - rt_->frame_clock).count() > core::kRtIntervalLongest;
         if (fixed_steps) {
             rt_->frame_interval = static_cast<float>(1.0 / ::galaxy::kGameStepRate);
         } else if (rt_->frame_clock_known) {
@@ -1728,10 +1765,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_->frame_lamps.grid(in.up);
         in.emitters = &rt_->frame_lamps;
         in.items = rt_->frame_items;
-        in.count_items = rt_count_items();
+        // The signals' measure takes the bins the census of items counts in: one of the two a run.
+        in.signals = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseSignals);
+        in.signal = (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseSignal) >> ::galaxy::kRtDiagnoseSignalShift;
+        in.signal_stage = (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseSignalStage) >> ::galaxy::kRtDiagnoseSignalStageShift;
+        in.count_items = rt_count_items() && !in.signals;
         in.no_glow = no_glow;
         in.far_glow = rt_->frame_far_glow;
-        rt_->backend().count_occluders(in.count_items);
+        rt_->backend().count_occluders(in.count_items || in.signals);
         in.instances = rt_->frame_instances;
         in.skins = rt_->frame_skins;
         // What the GPU counted the last time this frame slot ran (its commands have finished: the renderer waited for them).
@@ -1739,6 +1780,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const bool counts = rt_->started() && frame_index_ >= kFramesInFlight;
         if (counts) {
             rt_->backend().read_counters(in.frame_slot, counted);
+        }
+        if (in.signals && counts && frame_index_ % kRtCensusEvery == 0u) {
+            std::vector<std::uint32_t> bins(std::size_t{2u} * rt::kOccluderBins);
+            rt_->backend().read_occluders(in.frame_slot, bins.data());
+            rt_print_signals(frame_index_ - kFramesInFlight, bins.data());  // the slot's last frame's
         }
         // The census of items (--diagnostics rt-items): with the summary and every kRtCensusEvery frames, what the slot's
         // last frame counted, by the names of that frame's items; then this frame's names for the slot. The harness's
@@ -2598,7 +2644,14 @@ void RenderCore::rt_review_hidden() {
                     continue;
                 }
             }
-            if (!blended || (state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u) {
+            const bool tested = (state & kRtDepthTest) != 0u, coloured = (state & kRtColourWrite) != 0u;
+            const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
+            const std::uint32_t site = (vertex & NEBULA_PROGRAM_SITE) != 0u ? rt_site_shader(vertex) : 0u;
+            if (core::rt_held_over(site, blended, tested, coloured, false)) {
+                held.push_back(i);  // fur's shells: their mesh is the skin's own, whose look says nothing of them
+                continue;
+            }
+            if (!core::rt_held_over(site, blended, tested, coloured, true)) {
                 continue;
             }
             const core::GpuMesh& mesh = registries_.mesh(item.mesh);
@@ -2848,7 +2901,7 @@ void RenderCore::rt_light_volumes() {
                 lamp.direction[r] = way[r] / length;
                 lamp.colour[r] = std::clamp(colour[r], 0.0f, 1.0f);
             }
-            lamp.id = std::uint64_t{3} << 62u | std::uint64_t{item.mesh & 0x3FFFFFFFu} << 32u | item.slot;
+            lamp.id = core::rt_lamp_id(item.slot, item.generation, item.mesh, 0x20000000u);
             lamp.kind = core::kRtEmitterBeam;
             lamp.radius = radius;
             lamp.reach = 2.0f * length;
@@ -3281,7 +3334,8 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                 spread += face * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             }
             core::RtLamp lamp;
-            lamp.id = std::uint64_t{item.source_hash} << 32u | (std::uint64_t{item.slot} * 31u + item.part);
+            // (slot * 31 + part named two draws of one effect alike: slot 1 part 31 and slot 2 part 0)
+            lamp.id = core::rt_lamp_id(item.slot, item.generation, item.source_hash, 0x10000000u + item.part);
             double most = 0.0;
             for (unsigned c = 0; c < 3u; ++c) {
                 lamp.position[c] = static_cast<float>(centre[c]);
@@ -3934,7 +3988,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
     };
     // The shapes the game draws fur over (FurCtrl::drawFur's shells: NEBULA_SHADER_FUR, the shape in their part): the
-    // shells stay the raster's, drawn over the traced picture; the skin under them is lit as strands (rt_fur.hlsli).
+    // shells stay the raster's, drawn over the traced picture (core::rt_held_over); the skin between them is lit as the
+    // strands about it are (rt_fur.hlsli).
     for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE) {
@@ -5565,17 +5620,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
         items.insert(items.end(), fogs.begin(), fogs.end());
     }
-    // The mirror sprites (rt_mirror_sprites): a head of four words (how many, the largest half side), then kRtSpriteWords
-    // each.
+    // The mirror sprites (rt_mirror_sprites): the head (RtWalk::sprite_head), then kRtSpriteWords each.
     if (!rt_->frame_sprites.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
         in.clip[3] = static_cast<std::uint32_t>(items.size() * 4u);
-        std::uint32_t widest = 0u;  // a positive float's bits keep its order
-        for (const core::RtWalk::MirrorSprite& sprite : rt_->frame_sprites) {
-            widest = std::max(widest, sprite.words[3]);
-        }
-        const std::uint32_t head[4] = {static_cast<std::uint32_t>(rt_->frame_sprites.size()), widest, 0u, 0u};
-        items.insert(items.end(), std::begin(head), std::end(head));
+        const auto head = core::RtWalk::sprite_head(rt_->frame_sprites);
+        items.insert(items.end(), head.begin(), head.end());
         for (const core::RtWalk::MirrorSprite& sprite : rt_->frame_sprites) {
             items.insert(items.end(), std::begin(sprite.words), std::end(sprite.words));
         }

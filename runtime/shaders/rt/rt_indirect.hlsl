@@ -145,7 +145,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 n = s.smooth_;
     const float3 x = s.at;
     g_half_guide[id.xy] = rt_finite(float4(s.away, guide.gba));  // the distance `x` is placed by, not the guide's half float
-    g_half_motion[id.xy] = rt_finite(float4(motion.xy * 0.5f, motion.z, 0.0f));
+    // The history's half pixel holds the one of its four visited a frame ago (kVisit), not this frame's: a surface that moves over the
+    // screen is found by that too. A still one is not: there a half pixel's history is the mean of its four, and read half a
+    // pixel off in every frame it was blurred to three times the error (sim19/half_motion.py: still 0.019 against 0.053; at a
+    // pixel a frame and over, 2 to 8 % less error with it).
+    const float2 visits = 0.5f * (float2(kVisit[turn]) - float2(kVisit[(turn + 3u) & 3u]));
+    const float moving = saturate((length(motion.xy) - 0.25f) / 0.75f);
+    g_half_motion[id.xy] = rt_finite(float4(motion.xy * 0.5f + visits * moving, motion.z, 0.0f));
     uint seed = rt_seed(id.xy, g_more.y, 29u);
     const uint mode = g_pass.y;
     // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.

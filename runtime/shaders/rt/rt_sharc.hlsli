@@ -37,6 +37,7 @@
 
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
+#include "rt_wide.hlsli"
 
 static const uint kSharcProbes = 8u;          // slots a key may take, from its first hash on
 static const float kSharcScale = 1024.0f;     // fixed point: a unit of light
@@ -226,9 +227,9 @@ bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
     for (uint p = 0u; p < kSharcProbes; ++p) {
         const uint at = rt_sharc_slot(key, p);
-        const uint2 held = g_sharc_hash_read.Load2(at * 8u);
+        const uint2 held = RT_SHARC_KEY_AT(at);
         if (held.x == key.x && held.y == key.y) {
-            const uint4 cell = g_sharc_data_read.Load4(at * 16u);
+            const uint4 cell = RT_SHARC_CELL_AT(at);
             light = rt_sharc_mean(cell);
             return (cell.w & kSharcSampleBits) != 0u;
         }
@@ -259,6 +260,14 @@ bool rt_sharc_find(float3 eye_at, float3 eye_n, inout uint seed, out float3 ligh
 
 #if !defined(NEBULA_RT_SHARC_WRITE)
 
+// The eight cells' walk: laid out whole, but for a pass the start's DXIL bound holds (rt_transmit.hlsl, which reads the cache so in
+// three places), where it is one body run eight times.
+#if defined(RT_SHARC_SMALL)
+#define RT_SHARC_EIGHT [loop]
+#else
+#define RT_SHARC_EIGHT [unroll]
+#endif
+
 // The cache's light about a point on one level: the eight cells about it, each by its trilinear weight (the point's
 // place between their middles), those it holds alone; `weight` the share they hold (0..1), the rest left to the caller.
 float3 rt_sharc_smooth_level(float3 w, uint level, uint side, out float weight) {
@@ -268,7 +277,7 @@ float3 rt_sharc_smooth_level(float3 w, uint level, uint side, out float weight) 
     const float3 g = w / rt_sharc_size(level);
     const float3 low = floor(g - 0.5f);
     const float3 f = g - 0.5f - low;
-    [unroll] for (uint k = 0u; k < 8u; ++k) {
+    RT_SHARC_EIGHT for (uint k = 0u; k < 8u; ++k) {
         const int3 cell = int3(low) + int3(int(k & 1u), int(k >> 1u & 1u), int(k >> 2u));
         const float wk = ((k & 1u) != 0u ? f.x : 1.0f - f.x) * ((k & 2u) != 0u ? f.y : 1.0f - f.y) * ((k & 4u) != 0u ? f.z : 1.0f - f.z);
         float3 held;
@@ -310,6 +319,34 @@ float3 rt_sharc_find_smooth(float3 eye_at, float3 eye_n, float3 fallback) {
         coarse = c1 + coarsest * saturate(1.0f - coarse_weight);
     }
     return fine + coarse * saturate(1.0f - fine_weight);
+}
+
+// The same light by one cell in place of eight a level: the cell drawn at its own weight (the point moved by `u`, three even numbers
+// in [0, 1), from half a cell under it to half a cell over), where it is not held the next coarser level's by three numbers of
+// `seed`'s, at last `fallback`. Over the draws it is rt_sharc_find_smooth's light exactly, a missing cell's share gone to the
+// coarser level as there (rt_reference_tests.cpp): for a pass whose picture is kept over time (the water's, rt_clear_time.hlsl).
+float3 rt_sharc_find_drawn(float3 eye_at, float3 eye_n, float3 fallback, float3 u, inout uint seed) {
+    float3 light = fallback;
+    if (!rt_sharc_on()) {
+        return light;
+    }
+    const float3 w = rt_sharc_world(eye_at);
+    const uint level = rt_sharc_level(w);
+    const uint side = rt_sharc_side(rt_sharc_world_dir(eye_n));
+    bool held = false;
+    [loop] for (uint coarser = 0u; coarser <= kSharcFallbackLevels && level + coarser <= kSharcLevels && !held; ++coarser) {
+        const uint at_level = level + coarser;
+        const int3 cell = int3(floor(w / rt_sharc_size(at_level) - 0.5f + u));
+        float3 found;
+        held = rt_sharc_find_key(rt_sharc_key_cell(cell, side | (at_level << 4u)), found);
+        if (held) {
+            light = found;
+        } else {
+            u.xy = rt_random2(seed);
+            u.z = rt_random(seed);
+        }
+    }
+    return light;
 }
 #endif
 

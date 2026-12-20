@@ -9,6 +9,7 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_tile.hlsli"
 #include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);            // raw (rt_near.hlsl): rgb the near light, a V_near
@@ -26,10 +27,6 @@ float most_frames() {
     return 16.0f * rt_history_scale();
 }
 
-bool same_surface(float4 guide, float4 before, float away) {
-    return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
-}
-
 float rt_luminance(float3 c) {
     return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
 }
@@ -41,36 +38,47 @@ RtShort short_open(float mean) {
     return s;
 }
 
-// The five by five about each pixel, read from the group's tile: its 8 x 8 pixels and two around (12 x 12, each at the
-// picture's edge clamped as the taps are), each neighbour's object, normal and raw read and its normal unpacked once for
-// the group, not by each of the 25 pixels whose taps it is. The same values summed in the same order: the direct reads'
-// result bit for bit.
-static const int kTile = 12;
-groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
-groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
-groupshared float4 s_raw[kTile * kTile];     // g_raw there
+// The five by five about each pixel, read from the group's tile: its 16 x 16 pixels and two around (20 x 20, each at the
+// picture's edge clamped as the taps are), packed (rt_tile.hlsli: 16 bytes a pixel). Where every pixel of the tile is open and dark, as
+// most of the screen is, the taps say so without being read (s_blocked): their mean is 1 and their light none, whichever of them count.
+static const float kYoungFrames = 4.0f;  // at 60 a second
+static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;  // (the walk's dispatch: RtGrid::Tiles)
+static const int kTile = kGroupSide + 4;
+groupshared uint s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
+groupshared uint s_facing[kTile * kTile];  // its packed normal (0 where no surface)
+groupshared uint2 s_raw[kTile * kTile];    // g_raw there
+groupshared uint s_blocked;                // a pixel of the tile met something, or was left out
 
-[numthreads(8, 8, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
+    if (flat == 0u) {
+        s_blocked = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
     {
-        const int2 origin = int2(group.xy) * 8 - 2;
-        for (int e = int(flat); e < kTile * kTile; e += 64) {
+        const int2 origin = int2(group.xy) * kGroupSide - 2;
+        for (int e = int(flat); e < kTile * kTile; e += kGroupThreads) {
             const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            s_slot[e] = near.gb;
-            s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
-            s_raw[e] = g_raw.Load(int3(at, 0));
+            const float4 met = g_raw.Load(int3(at, 0));
+            s_slot[e] = rt_halves(near.g, near.b);
+            s_facing[e] = f32tof16(near.a);
+            s_raw[e] = rt_halves4(met);
+            if (near.a != 0.0f && any(met != float4(0.0f, 0.0f, 0.0f, 1.0f))) {
+                s_blocked = 1u;  // any writer: the same value
+            }
         }
-        GroupMemoryBarrierWithGroupSync();
     }
+    GroupMemoryBarrierWithGroupSync();
     if (id.x >= width || id.y >= height) {
         return;
     }
     const int2 pixel = int2(id.xy);
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    const float4 raw_both = g_raw.Load(int3(pixel, 0));
+    const int here = (int(local.y) + 2) * kTile + int(local.x) + 2;
+    const float4 raw_both = rt_whole4(s_raw[here]);
     const bool left_out = raw_both.a < 0.0f;  // the checkerboard's (rt_near.hlsl)
     float raw = raw_both.a;
     float3 raw_light = raw_both.rgb;
@@ -86,33 +94,37 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float3 light_first = float3(0.0f, 0.0f, 0.0f);
     float lum_first = 0.0f, lum_square = 0.0f;
     const float3 normal = rt_unpack_normal(guide.a);
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
-            // The tap's clamped place lies in the tile where its unclamped one does: a pixel past the picture's edge
-            // clamps to the edge pixel, as the tile's element there did.
-            const int e = (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
-            const float4 both = s_raw[e];
-            const float3 near_normal = s_normal[e];
-            // rt_same_surface_now: a surface, the same object, facing the same way.
-            if (both.a >= 0.0f && dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
-                dot(near_normal, normal) >= kRtSameFacing) {
-                const float value = both.a;
-                first += value;
-                square += value * value;
-                light_first += both.rgb;
-                const float lum = rt_luminance(both.rgb);
-                lum_first += lum;
-                lum_square += lum * lum;
-                taps += 1.0f;
+    const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
+    [branch] if (s_blocked == 0u) {
+        first = square = taps = 24.0f;
+    } else {
+        for (int y = -2; y <= 2; ++y) {
+            for (int x = -2; x <= 2; ++x) {
+                // The tap's clamped place lies in the tile where its unclamped one does: a pixel past the picture's edge
+                // clamps to the edge pixel, as the tile's element there did.
+                const int e = here + y * kTile + x;
+                // rt_same_surface_now: a surface, the same object, facing the same way.
+                if ((x == 0 && y == 0) || s_slot[e] != slot || s_facing[e] == 0u || !rt_tile_faces(s_facing[e], facing, normal)) {
+                    continue;
+                }
+                const float4 both = rt_whole4(s_raw[e]);
+                if (both.a >= 0.0f) {
+                    const float value = both.a;
+                    first += value;
+                    square += value * value;
+                    light_first += both.rgb;
+                    const float lum = rt_luminance(both.rgb);
+                    lum_first += lum;
+                    lum_square += lum * lum;
+                    taps += 1.0f;
+                }
             }
         }
     }
-    const float mean = first / max(taps, 1.0f);
-    const float3 light_mean = light_first / max(taps, 1.0f);
     const bool lone = left_out && taps == 0.0f;  // no traced pixel of its surface about it: its history alone, unheld
     if (left_out) {
-        raw = taps > 0.0f ? mean : 1.0f;
-        raw_light = light_mean;
+        raw = taps > 0.0f ? first / taps : 1.0f;
+        raw_light = light_first / max(taps, 1.0f);
         if ((g_more.z & 2048u) != 0u) {  // raw signals: the fill alone, copied through
             g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), rt_luminance(raw_light), 0.0f));
             g_light[id.xy] = rt_finite(float4(raw_light, raw));
@@ -128,15 +140,15 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float2 at = float2(id.xy) + motion.xy;
             const float2 corner = floor(at);
             const float2 part = at - corner;
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(corner), int2(width, height), guide, motion.z, rt_normal_before(normal),
+                                            rt_surface_moves(pixel, guide.r, motion), kRtSameFacing, then);
             for (int tap = 0; tap < 4; ++tap) {
+                if ((taken >> uint(tap) & 1u) == 0u) {
+                    continue;  // not its surface (rt_same_surface.hlsli)
+                }
                 const int2 offset = int2(tap & 1, tap >> 1);
                 const int2 from = int2(corner) + offset;
-                if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
-                    continue;
-                }
-                if (!same_surface(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
-                    continue;
-                }
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
                 const float4 history = g_history.Load(int3(from, 0));
                 sum += history.x * w;
@@ -148,13 +160,30 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     const bool known = weight >= 0.01f;
-    const float behind = known ? frames / weight * most_frames() : 0.0f, short_most = min(behind, kRtShortFrames * rt_history_scale());
+    const float behind = known ? rt_revalidated(frames / weight * most_frames()) : 0.0f, short_most = min(behind, kRtShortFrames * rt_history_scale());
     RtShort was;
     was.mean = known ? light_was.x / weight : 0.0f;
     was.spread = known ? light_was.y / weight : 0.0f;
-    bool light_changed, open_changed;
-    const RtShort light_about = rt_short(lum_first, lum_square, taps, was, short_most, light_changed);
-    const RtShort open_about = rt_short(first, square, taps, short_open(known ? light_sum.a / weight : 0.0f), short_most, open_changed);
+    if (!left_out) {  // the pixel's own ray, first held to what a ray brings there (a filled pixel is its neighbours' mean already)
+        if (taps >= 3.0f || known) {
+            raw_light *= min(1.0f, rt_outlier(rt_ray_light(lum_first, lum_square, was)) / max(rt_luminance(raw_light), 1e-6f));
+        }
+        const float lum = rt_luminance(raw_light);
+        first += raw;
+        square += raw * raw;
+        light_first += raw_light;
+        lum_first += lum;
+        lum_square += lum * lum;
+        taps += 1.0f;
+    }
+    float light_moved, open_moved;  // how sure each is another than it was
+    const RtShort light_about = rt_short(lum_first, lum_square, taps, was, short_most, light_moved);
+    const RtShort open_about = rt_short(first, square, taps, short_open(known ? light_sum.a / weight : 0.0f), short_most, open_moved);
+    // A young pixel's frame is for the most part its surface's mean about it (as the sun's and the highlights': no pass over space
+    // comes after), less of it as its frames come, none from kYoungFrames.
+    const float young = taps >= 3.0f ? 0.75f * saturate(1.0f - behind * saturate(weight * 2.0f) / (kYoungFrames * rt_history_scale())) : 0.0f;
+    raw = lerp(raw, first / max(taps, 1.0f), young);
+    raw_light = lerp(raw_light, light_first / max(taps, 1.0f), young);
     if (!known) {
         g_out[id.xy] = rt_finite(float4(raw, 1.0f / most_frames(), light_about.mean, light_about.spread));
         g_light[id.xy] = rt_finite(float4(raw_light, taps > 0.0f ? open_about.mean : raw));
@@ -163,17 +192,15 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // The history's age scaled by how much of the reprojected footprint is the same surface (the matched taps' weight,
     // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
     // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
-    // trails. Half the footprint or more keeps the whole age. A light that changed is as young as the short average.
-    float count = min(behind * saturate(weight * 2.0f) + 1.0f, most_frames());
-    if (light_changed || open_changed) {
-        count = min(count, kRtShortFrames * rt_history_scale());
-    }
+    // trails. Half the footprint or more keeps the whole age. A light that changed is young, as far as that is sure.
+    const float count = min(behind * saturate(weight * 2.0f) + 1.0f,
+                            rt_moved_frames(most_frames(), max(light_moved, open_moved), rt_history_scale()));
     const float share = 1.0f / count;
     const float open_was = sum / weight;
     const float3 light = light_sum.rgb / weight;
     const float open_hold = kRtHoldSpread * short_open(open_about.mean).spread + 0.01f;
-    const float open_held = lone ? open_was : clamp(open_was, min(raw, open_about.mean - open_hold), max(raw, open_about.mean + open_hold));
-    const float3 light_held = lone ? light : rt_hold(light, raw_light, light_mean, light_about);
+    const float open_held = lone ? open_was : clamp(open_was, open_about.mean - open_hold, open_about.mean + open_hold);
+    const float3 light_held = lone ? light : rt_hold(light, light_first / max(taps, 1.0f), light_about);
     g_out[id.xy] = rt_finite(float4(lerp(open_held, raw, share), count / most_frames(), light_about.mean, light_about.spread));
     g_light[id.xy] = rt_finite(float4(lerp(light_held, raw_light, share), open_about.mean));
 }

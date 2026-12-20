@@ -21,4 +21,18 @@ float rt_lobe_rough(int2 pixel, float own) {
     return (coat >> 16u & 255u) != 0u ? min(own, float(coat >> 24u) / 255.0f) : own;
 }
 
+// The roughness the blur over space goes by (rt_reflect_space.hlsl): the body's own, where a ray of a rough body is the noise,
+// sharp coat or not; `coated` then, the coat's sharp image held by its own light (the pixels' noise, not their lobe).
+float rt_lobe_blurred(int2 pixel, float own, out bool coated) {
+    coated = own >= 0.05f && rt_lobe_rough(pixel, own) < own;
+    return own;
+}
+
+// The same where the sharper lobe's roughness is known already (`sharp`: rt_reflect_time.hlsl keeps it with the frames, a half; the
+// material's is a byte, so a coat sharper by less than half a step is none).
+float rt_lobe_blurred_by(float own, float sharp, out bool coated) {
+    coated = own >= 0.05f && sharp < own - 0.5f / 255.0f;
+    return own;
+}
+
 #endif  // NEBULA_RT_LOBE_HLSLI
