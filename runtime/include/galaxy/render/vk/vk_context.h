@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -140,8 +141,8 @@ public:
                     std::vector<const char*> instance_extensions,
                     const std::function<VkSurfaceKHR(VkInstance)>& create_surface = {},
                     VkSurfaceKHR* surface = nullptr);
-    // `lost`: a new device is wanted at once. The old one's own end (seconds, where the driver's threads wait for a busy CPU)
-    // is waited for only a moment, then goes on beside the new device's start as a retired one's does.
+    // `lost`: a new device is wanted at once. The old one is kept until the next initialize() has made that one, then ends on
+    // a thread of its own, as a retired one does.
     void shutdown(bool lost = false) noexcept;
     // A lost device whose driver still compiles (the tracer's passes: a compile cannot be cut short, 23 s on a cold driver, F-027):
     // `finish` waits for that and frees what it used, on a thread of its own. The next shutdown() leaves the device, its
@@ -152,6 +153,8 @@ public:
     void retire_cache(VkPipelineCache cache) { retired_caches_.push_back(cache); }  // while retiring()
     // Waits for every device retired so (the end: nothing may run in the driver when the process goes).
     void join_retired() noexcept;
+    // The devices ended so, since the start.
+    [[nodiscard]] std::uint32_t retired_ended() const noexcept { return retired_ended_.load(std::memory_order_acquire); }
     [[nodiscard]] bool bc_textures() const noexcept { return bc_textures_; }
     [[nodiscard]] bool astc_textures() const noexcept { return astc_textures_; }
     [[nodiscard]] bool ready() const noexcept { return device_ != VK_NULL_HANDLE; }
@@ -400,6 +403,9 @@ private:
     std::vector<std::function<void()>> finish_retired_;  // retire_with's, until shutdown()
     std::vector<VkPipelineCache> retired_caches_;
     std::vector<std::thread> retired_;  // the render thread's
+    std::vector<std::promise<void>> held_;  // one for each of retired_ that still waits for the new device
+    std::atomic<std::uint32_t> retired_ended_{0u};
+    void let_retired_go() noexcept;
     VkQueue queue_ = VK_NULL_HANDLE;
     VkQueue generation_present_queue_ = VK_NULL_HANDLE;
     VkQueue generation_acquire_queue_ = VK_NULL_HANDLE;

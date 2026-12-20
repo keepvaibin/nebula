@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "device-lost-busy-cpu",
-  "about": "device-lost-building on a busy machine: one thread a logical processor busy at the normal priority for the whole run (GALAXY_TEST_CPU_LOAD). Each restore stops the pipeline workers, which run at the lowest priority: they finish their jobs raised to the normal priority, so the stop takes under a second (N-1072: 4.9 to 7.4 s here before, 16.7 s in a gate, the workers starved).",
+  "about": "device-lost-building on a busy machine: one thread a logical processor busy at the normal priority for the whole run (GALAXY_TEST_CPU_LOAD). Each restore stops the pipeline workers, which run at the lowest priority: they finish their jobs raised to the normal priority, so the stop takes under a second (N-1072: 4.9 to 7.4 s here before, 16.7 s in a gate, the workers starved). The whole restore takes under a second too: every thread it waits for, the driver's among them, runs above the busy ones (DUO1/F-003: 1 to 5 s, once 40 s, before).",
   "save": {
     "spin": true
   },
@@ -37,6 +37,10 @@
     },
     {
       "log": "pipeline workers stopped [0-9]{1,3},",
+      "times": 2
+    },
+    {
+      "log": "a new device in [0-9]{1,3} ms",
       "times": 2
     }
   ],

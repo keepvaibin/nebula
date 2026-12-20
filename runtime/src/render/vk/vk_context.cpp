@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The shared Vulkan device, its submissions and deferred destruction (vk_context.h).
 #include "galaxy/render/vk/vk_context.h"
+#include "../core/restore_threads.h"
 #include "galaxy/path_text.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
@@ -34,7 +35,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -500,6 +500,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (device_ != VK_NULL_HANDLE) {
         return true;
     }
+    const struct LetGo {  // a lost device goes now, whether or not this one was made
+        Context& context;
+        ~LetGo() { context.let_retired_go(); }
+    } let_go{*this};
     failure_.clear();
 #if defined(_WIN32)
     if (!::galaxy::launch_args().software_device) {
@@ -1895,25 +1899,28 @@ void Context::shutdown(bool lost) noexcept {
     const double memory_ms = since(began) - idle_ms - streamline_ms;
     if (device_ != VK_NULL_HANDLE && (retiring() || lost)) {
         const bool compiles = retiring();
-        struct End {
-            std::mutex lock;
-            std::condition_variable changed;
-            bool done = false;
-        };
-        const auto end = std::make_shared<End>();
         // The old device's own functions: volk's are the new device's once it is made.
         const auto destroy_cache = reinterpret_cast<PFN_vkDestroyPipelineCache>(vkGetDeviceProcAddr(device_, "vkDestroyPipelineCache"));
         const auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device_, "vkDestroyDevice"));
         if (compiles) {
             std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made beside it\n");
         }
-        retired_.emplace_back([finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
+        std::promise<void> go;
+        retired_.emplace_back([go = go.get_future(), finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
                                instance = instance_, messenger = messenger_, destroy_cache, destroy_device,
-                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance, end] {
-            const auto began = std::chrono::steady_clock::now();
+                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance, &ended = retired_ended_] {
             for (const std::function<void()>& step : finish) {
                 step();
             }
+            // Only once the new device is made. NVIDIA's driver ends with a process's last device, and waits for threads of
+            // its own then: up to 26 s with every processor busy, and no instance is made meanwhile (F-003). Beside another
+            // device the same end takes a tenth of a second.
+            go.wait();
+            const auto began = std::chrono::steady_clock::now();
+            core::RestoreThreads lifted;  // the new device's calls wait behind what follows
+#if defined(_WIN32)
+            (void)SetThreadPriority(GetCurrentThread(), core::RestoreThreads::kLifted);
+#endif
             for (const VkPipelineCache cache : caches) {
                 destroy_cache(device, cache, nullptr);
             }
@@ -1922,22 +1929,13 @@ void Context::shutdown(bool lost) noexcept {
                 destroy_messenger(instance, messenger, nullptr);
             }
             destroy_instance(instance, nullptr);
-            std::fprintf(stderr, "[vulkan] the lost device is gone, %.1f s after its end began\n",
-                         std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
-            {
-                const std::lock_guard<std::mutex> lock(end->lock);
-                end->done = true;
-            }
-            end->changed.notify_all();
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            std::fprintf(stderr, "[vulkan] the lost device is gone, its end took %.0f ms (%zu threads lifted)\n", took, lifted.end());
+            ended.fetch_add(1u, std::memory_order_release);
         });
-        if (!compiles) {
-            // Most devices go within this: the new one is then made after the old one, as ever.
-            constexpr std::chrono::milliseconds kDevicePatience{100};
-            std::unique_lock<std::mutex> lock(end->lock);
-            (void)end->changed.wait_for(lock, kDevicePatience, [&] { return end->done; });
-        }
-        std::fprintf(stderr, "[vulkan] the lost device's end: idle and cache %.0f ms, Streamline %.0f, its memory %.0f, the device %.0f\n",
-                     idle_ms, streamline_ms, memory_ms, since(began) - idle_ms - streamline_ms - memory_ms);
+        held_.push_back(std::move(go));
+        std::fprintf(stderr, "[vulkan] the lost device's end: idle and cache %.0f ms, Streamline %.0f, its memory %.0f; it goes once the new one is made\n",
+                     idle_ms, streamline_ms, memory_ms);
         device_ = VK_NULL_HANDLE;
         instance_ = VK_NULL_HANDLE;
         messenger_ = VK_NULL_HANDLE;
@@ -1965,7 +1963,15 @@ void Context::shutdown(bool lost) noexcept {
 
 void Context::retire_with(std::function<void()> finish) { finish_retired_.push_back(std::move(finish)); }
 
+void Context::let_retired_go() noexcept {
+    for (std::promise<void>& go : held_) {
+        go.set_value();
+    }
+    held_.clear();
+}
+
 void Context::join_retired() noexcept {
+    let_retired_go();
     for (std::thread& thread : retired_) {
         thread.join();
     }

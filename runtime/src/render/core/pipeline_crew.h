@@ -13,16 +13,29 @@
 // others never do, and their stops wait for every worker as before.
 
 #include <chrono>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace galaxy::render::core {
 
 // Thrown out of a build whose worker was left behind, up to the worker's loop, which ends. Never seen by a caller's thread.
 struct PipelineWorkerLeft {};
+
+// `mutex`, for a thread that waits for workers of the lowest priority: one taken off its processor while it holds the lock
+// keeps it until somebody raises it, so `raise` is called again and again until the lock is free.
+template <typename Raise>
+[[nodiscard]] std::unique_lock<std::mutex> lock_raising(std::mutex& mutex, Raise&& raise) {
+    std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
+    while (!lock.owns_lock()) {
+        raise();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        (void)lock.try_lock();
+    }
+    return lock;
+}
 
 class PipelineCrew {
 public:
@@ -54,24 +67,19 @@ public:
     }
     // The worker's last word: no stop waits for it any more.
     void ended(std::size_t worker) {
-        {
-            const std::lock_guard<std::mutex> lock(lock_);
-            if (at_[worker] != At::Left) {
-                at_[worker] = At::Ended;
-            }
+        const std::lock_guard<std::mutex> lock(lock_);
+        if (at_[worker] != At::Left) {
+            at_[worker] = At::Ended;
         }
-        changed_.notify_all();
     }
     // No driver call begins from here on. Waits for every worker outside the driver, however long, and at most `patience`
     // for those inside. The workers left behind, by index; none when all have ended.
-    // `raise` is called at once and again every few milliseconds while a worker is waited for, outside the crew's lock: it puts
-    // the workers above the busy threads. Once is not enough: a worker that had read "no stop yet" and lowers itself after
+    // `raise` is called at once and again and again while a worker is waited for, outside the crew's lock: it puts the
+    // workers above the busy threads. Once is not enough: a worker that had read "no stop yet" and lowers itself after
     // that is taken off its processor at the same moment, and nothing but the stop can bring it back soon.
     template <typename Raise>
     [[nodiscard]] std::vector<std::size_t> stop(std::chrono::milliseconds patience, Raise&& raise) {
         const auto until = std::chrono::steady_clock::now() + patience;
-        std::unique_lock<std::mutex> lock(lock_);
-        stopping_ = true;
         const auto none = [this](At what) {
             for (const At at : at_) {
                 if (at == what) {
@@ -80,17 +88,20 @@ public:
             }
             return true;
         };
-        const auto wait = [&](const auto& done, const auto& out_of_patience) {
-            while (!done() && !out_of_patience()) {
+        raise();
+        std::unique_lock<std::mutex> lock = lock_raising(lock_, raise);
+        stopping_ = true;
+        const auto wait = [&](const auto& done) {
+            while (!done()) {
                 lock.unlock();
+                std::this_thread::sleep_for(kRaiseEvery);
                 raise();
-                lock.lock();
-                (void)changed_.wait_for(lock, kRaiseEvery, done);
+                lock = lock_raising(lock_, raise);
             }
         };
-        wait([&] { return none(At::Working) && none(At::Driver); }, [&] { return std::chrono::steady_clock::now() >= until; });
+        wait([&] { return (none(At::Working) && none(At::Driver)) || std::chrono::steady_clock::now() >= until; });
         // One that came out of the driver meanwhile works again, to its end: it is waited for.
-        wait([&] { return none(At::Working); }, [] { return false; });
+        wait([&] { return none(At::Working); });
         std::vector<std::size_t> left;
         for (std::size_t worker = 0u; worker < at_.size(); ++worker) {
             if (at_[worker] == At::Driver) {
@@ -109,10 +120,9 @@ public:
     [[nodiscard]] const std::vector<std::uint64_t>& strays() const noexcept { return strays_; }
 
 private:
-    static constexpr std::chrono::milliseconds kRaiseEvery{10};
+    static constexpr std::chrono::milliseconds kRaiseEvery{2};
     enum class At : unsigned char { Working, Driver, Left, Ended };
     std::mutex lock_;
-    std::condition_variable changed_;
     std::vector<At> at_;
     std::vector<std::uint64_t> strays_;
     bool stopping_ = false;

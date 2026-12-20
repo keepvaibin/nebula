@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // pipeline_crew.h: a stop goes on without a worker the driver holds, and only then. The "driver" here is a gate a test opens.
 #include "pipeline_crew.h"
+#include "restore_threads.h"
 
 #include <atomic>
 #include <cstdio>
@@ -141,6 +142,27 @@ bool a_worker_that_sinks_again_is_raised_again() {
     return expect(none && !gave_up.load() && took < 1000ms, "the stop raised a worker as often as it sank");
 }
 
+// The same for a worker that sank with a lock in its hands: only a raise lets it give the lock back.
+bool a_lock_held_by_a_sunken_worker_comes_back() {
+    std::mutex mutex;
+    std::atomic<bool> held{false}, up{false}, gave_up{false};
+    std::thread worker([&] {
+        const std::lock_guard<std::mutex> lock(mutex);
+        held.store(true);
+        const auto began = Clock::now();
+        while (!up.load() && !gave_up.load()) {
+            std::this_thread::sleep_for(1ms);
+            gave_up.store(since(began) > 2000ms);
+        }
+    });
+    while (!held.load()) {
+        std::this_thread::yield();
+    }
+    const bool owns = galaxy::render::core::lock_raising(mutex, [&] { up.store(true); }).owns_lock();
+    worker.join();
+    return expect(owns && !gave_up.load(), "the lock's holder was raised while the lock was waited for");
+}
+
 // Back from one call at the moment of the stop, a worker begins no other.
 bool no_call_begins_after_a_stop() {
     const auto crew = std::make_shared<PipelineCrew>(1u);
@@ -204,12 +226,47 @@ bool every_worker_is_accounted_for() {
     return true;
 }
 
+#if defined(_WIN32)
+// A restore's lift: a thread below the normal priority runs at the render thread's until the end, and has its own again; one
+// set anew meanwhile keeps that; one of ours at the normal priority is never touched.
+bool a_low_thread_is_lifted_for_a_restore() {
+    Gate gates[3];
+    std::thread threads[3];
+    for (std::size_t i = 0u; i < 3u; ++i) {
+        threads[i] = std::thread([&gate = gates[i]] { gate.call(); });
+        gates[i].wait_inside();
+    }
+    const auto priority = [&](std::size_t i) { return GetThreadPriority(static_cast<HANDLE>(threads[i].native_handle())); };
+    const auto set = [&](std::size_t i, int to) { (void)SetThreadPriority(static_cast<HANDLE>(threads[i].native_handle()), to); };
+    set(0u, THREAD_PRIORITY_LOWEST);
+    set(1u, THREAD_PRIORITY_IDLE);
+    galaxy::render::core::RestoreThreads lifted;
+    for (const auto began = Clock::now(); since(began) < 5000ms && (priority(0u) != lifted.kLifted || priority(1u) != lifted.kLifted);) {
+        std::this_thread::sleep_for(1ms);
+    }
+    bool ok = expect(priority(0u) == lifted.kLifted && priority(1u) == lifted.kLifted, "both low threads are lifted");
+    ok &= expect(priority(2u) == THREAD_PRIORITY_NORMAL, "a normal thread of ours is left as it is");
+    set(1u, THREAD_PRIORITY_NORMAL);  // waited for by a draw meanwhile (raise_waited_thread)
+    ok &= expect(lifted.end() >= 2u, "the end tells how many");
+    ok &= expect(priority(0u) == THREAD_PRIORITY_LOWEST, "the low thread is low again");
+    ok &= expect(priority(1u) == THREAD_PRIORITY_NORMAL, "what was set meanwhile is kept");
+    for (std::size_t i = 0u; i < 3u; ++i) {
+        gates[i].open.store(true);
+        threads[i].join();
+    }
+    return ok;
+}
+#endif
+
 }  // namespace
 
 int main() {
-    const bool ok = a_held_worker_is_left() & a_quick_call_is_waited_for() & a_worker_at_its_own_work_is_never_left() &
-                    a_worker_that_sinks_again_is_raised_again() &
+    bool ok = a_held_worker_is_left() & a_quick_call_is_waited_for() & a_worker_at_its_own_work_is_never_left() &
+                    a_worker_that_sinks_again_is_raised_again() & a_lock_held_by_a_sunken_worker_comes_back() &
                     no_call_begins_after_a_stop() & every_worker_is_accounted_for();
+#if defined(_WIN32)
+    ok &= a_low_thread_is_lifted_for_a_restore();
+#endif
     std::puts(ok ? "pipeline crew tests passed" : "pipeline crew tests FAILED");
     return ok ? 0 : 1;
 }

@@ -34,6 +34,7 @@
 #include "render/core/frame_plan.h"
 #include "render/core/compose_plan.h"
 #include "render/core/picture_eye.h"
+#include "render/core/restore_threads.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
@@ -1686,7 +1687,9 @@ bool RenderCore::restart_device() {
     struct RebuildMark {
         ~RebuildMark() { g_device_rebuilding.store(false, std::memory_order_release); }
     } rebuild_mark;
+    std::size_t lifted = 0u;
     try {
+        core::RestoreThreads restore_threads;  // every thread a step below may wait for (DUO1/F-003)
         std::unique_lock<std::shared_mutex> rebuilding = device_gate_.begin_rebuild();
         if (const std::uint32_t delay = galaxy::extensions::device_rebuild_delay_ms(); delay != 0u) {
             std::this_thread::sleep_for(std::chrono::milliseconds(delay));  // a test's slow driver
@@ -1747,6 +1750,7 @@ bool RenderCore::restart_device() {
         cap_texture_packs();
         lap(steps.starts);
         device_gate_.end_rebuild(rebuilding);
+        lifted = restore_threads.end();
     } catch (...) {
         device_gate_.give_up();
         const std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -1760,8 +1764,8 @@ bool RenderCore::restart_device() {
     std::cerr << "[render] a new device in " << (galaxy::qpc_now() - started) * 1000 / galaxy::qpc_frequency()
               << " ms (the gate " << steps.waited << ", the tracer stopped " << steps.tracer << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
-              << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
-              << " in a build, " << stop.left << " left in the driver, the last of the others done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
+              << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " (the queue's lock " << stop.lock_ms << ", the workers " << stop.crew_ms << ") with " << stop.in_jobs
+              << " in a build, " << stop.left << " left in the driver, the last of the others done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << "; threads lifted " << lifted << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;

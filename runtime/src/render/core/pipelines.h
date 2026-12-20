@@ -39,6 +39,7 @@ public:
     // which the stop waits out, on Vulkan for kStopPatience at the most), and the cache's write with the pipelines' release.
     struct StopTimes {
         std::int64_t joins_ms = 0, cache_ms = 0;
+        std::int64_t lock_ms = 0, crew_ms = 0;  // of the joins: the queue's lock, then the workers' last words
         std::int64_t jobs_ms = 0;  // until the last job under way ended; the joins' rest is the threads' own end
         std::uint32_t in_jobs = 0u;
         std::uint32_t left = 0u;  // of them, those the stop went on without (pipeline_crew.h)

@@ -226,7 +226,7 @@ void Pipelines::shutdown() noexcept {
     };
     raise();
     {
-        std::lock_guard guard(lock_);
+        const std::unique_lock guard = lock_raising(lock_, raise);
         quit_ = true;
         jobs_.clear();
         later_.fetch_sub(static_cast<std::uint32_t>(left_jobs_.size()), std::memory_order_relaxed);  // a running one counts down
@@ -235,9 +235,12 @@ void Pipelines::shutdown() noexcept {
     }
     wake_.notify_all();
     made_.notify_all();
+    const auto told = std::chrono::steady_clock::now();
+    last_stop_.lock_ms = std::chrono::duration_cast<std::chrono::milliseconds>(told - stop_began).count();
     // On Vulkan a worker still in the driver after a moment is left to it (DUO1/F-003: raised as they are, the second of two
     // losses beside a busy CPU still waited 5 to 6 s for one call). Its thread goes with the lost device (destroy_all).
     const std::vector<std::size_t> left = crew_ != nullptr ? crew_->stop(kStopPatience, raise) : std::vector<std::size_t>{};
+    last_stop_.crew_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - told).count();
     for (std::size_t i = 0u, next = 0u; i < threads_.size(); ++i) {
         if (next < left.size() && left[next] == i) {
             ++next;

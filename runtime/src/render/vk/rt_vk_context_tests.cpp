@@ -429,6 +429,28 @@ bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
     return ok;
 }
 
+// A lost device's end holds up the next instance for seconds where every processor is busy (F-003): it waits for the new device.
+bool a_lost_device_goes_after_the_new_one_is_made(vk::Context& context) {
+    const std::uint32_t before = context.retired_ended();
+    context.shutdown(true);
+    bool ok = expect(context.device() == VK_NULL_HANDLE, "the context holds the lost device no more");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));  // several times what the end takes on an idle machine
+    ok &= expect(context.retired_ended() == before, "the lost device is kept until there is a new one");
+    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "the new device");
+    const auto began = std::chrono::steady_clock::now();
+    while (context.retired_ended() == before && std::chrono::steady_clock::now() - began < std::chrono::seconds(20)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ok &= expect(context.retired_ended() == before + 1u, "the lost device goes by itself then");
+    context.join_retired();
+    // No new device comes: the end of the program lets the old one go.
+    context.shutdown(true);
+    context.join_retired();
+    ok &= expect(context.retired_ended() == before + 2u, "nothing is left behind at the end");
+    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a device for what follows");
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -450,6 +472,7 @@ int main() {
     ok &= start_makes_nothing_while_the_setting_is_off(context);
     ok &= start_with_the_setting_on(context);
     ok &= a_device_that_still_compiles_is_left_behind(context);
+    ok &= a_lost_device_goes_after_the_new_one_is_made(context);
     context.shutdown();
     ok &= expect(!galaxy::render::rt_caps().enabled, "shutting the device down clears the record");
     if (ok) {
