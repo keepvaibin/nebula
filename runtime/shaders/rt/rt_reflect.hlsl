@@ -68,6 +68,7 @@ static const float kReflectLift = 0.02f;
 #include "rt_offset.hlsli"  // offset_ray_toward: the metal bounce's start, off its face on the side it leaves
 #include "rt_same_surface.hlsli"  // rt_same_surface_before: the history's tap on the pixel's surface
 #include "rt_lobe.hlsli"          // rt_lobe_rough: the roughness reflect-time sets its frames by
+#include "rt_history.hlsli"       // rt_mirror_rays, rt_rays_turn: the rays of a block
 
 // Ultra's second ray for a rough lobe or a coat, where the history wants it: while the average over time
 // (rt_reflect_time.hlsl) holds a quarter of its frames or fewer (a pixel just uncovered, a moving thing, a surface
@@ -137,13 +138,47 @@ bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out f
 }
 
 
-// Below High (g_pass.y 1, and not raw signals for an outside denoiser, which take every pixel) a quarter of the pixels a
-// frame (12.2 item 6: the rays of half resolution, the picture's edges kept at full): one of each 2 x 2 block, the one
-// the frame's turn picks (as the sky and bounce light's), so four frames visit every pixel. A block that is not one
-// surface (a strip one pixel wide, an edge) traces every pixel every frame: its neighbours' rays are another surface's,
-// so the filter had nothing of its own to hold (a 2 x 2 stipple along thin strips). Each thread is one block there (a
-// grid of half the width and height, the walk's dispatch): the waves trace whole, where a thread a pixel left three of
-// four lanes idle in every wave and the pass cost nearly what High's does.
+// How many of the block's four rays this frame casts at High and Ultra (rt_history.hlsli rt_mirror_rays): `px` the pixel whose
+// turn it is. All where the four are not one material, where the frame before saw another surface there, or where it has had
+// fewer than two rays: a new surface is seen at once.
+uint block_rays(uint2 block, uint2 px) {
+    const float4 m = g_material.Load(int3(block, 0));
+    const float3 near_ = float3(0.05f, 0.02f, 0.001f);  // roughness, metalness, class and flags
+    if (any(abs(g_material.Load(int3(block + uint2(1u, 0u), 0)).rgb - m.rgb) > near_) ||
+        any(abs(g_material.Load(int3(block + uint2(0u, 1u), 0)).rgb - m.rgb) > near_) ||
+        any(abs(g_material.Load(int3(block + uint2(1u, 1u), 0)).rgb - m.rgb) > near_)) {
+        return 4u;
+    }
+    const int3 here = int3(px, 0);
+    const float4 guide = g_guide.Load(here);
+    const uint item = g_item_map.Load(here).x;
+    if (guide.a == 0.0f || (g_pass.z & 16u) == 0u || !reflects(uint(m.b * 255.0f + 0.5f), m.r, item)) {
+        return 4u;
+    }
+    const float3 look = normalize(rt_eye_ray(g_ray, float2(px) + 0.5f));
+    const PbrSurface made = mirror_surface(item, m, g_base.Load(here).rgb);
+    const uint rays = rt_mirror_rays(pbr_luminance(pbr_mirrors(pbr_look(made, abs(dot(rt_unpack_normal(guide.a), look)), 0.0f, kRtFlat))));
+    if (rays == 4u) {
+        return 4u;
+    }
+    const float4 motion = g_motion.Load(here);
+    uint width, height;
+    g_raw.GetDimensions(width, height);
+    const int2 from = int2(floor(float2(px) + 0.5f + motion.xy));
+    if (!(motion.z > 0.0f) || any(from < 0) || from.x >= int(width) || from.y >= int(height) ||
+        !rt_same_surface_before(guide, g_guide_before.Load(int3(from, 0)), motion.z) || g_frames_before.Load(int3(from, 0)).r < 1.5f) {
+        return 4u;
+    }
+    return rays;
+}
+
+// A thread is a block of 2 x 2 pixels (a grid of half the width and height, the walk's dispatch) and casts the block's rays one
+// after another: where a block casts one, so do its neighbours in the wave, and the waves trace whole; a thread a pixel left three
+// of four lanes idle, and the pass cost nearly what all the rays do. A block that is not one surface (a strip one pixel
+// wide, an edge) casts all four: its neighbours' rays are another surface's, so the filter had nothing of its own to hold.
+// One surface's block: below High one ray a frame, in turn (12.2 item 6: the rays of half resolution, the picture's edges kept at
+// full); at High and Ultra as many as what it mirrors shows (block_rays). Raw signals for an outside denoiser: a thread a pixel,
+// every ray.
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -151,38 +186,38 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (g_pass.x != 0u) {
         return;
     }
-    // High and raw signals: a thread a pixel; below High a thread a block (one pixel's body below either way: the pass's
-    // code once).
-    const bool quarter = g_pass.y < 2u && (g_more.z & 2048u) == 0u;
-    static const uint2 kVisit[4] = {uint2(0u, 0u), uint2(1u, 1u), uint2(1u, 0u), uint2(0u, 1u)};
-    const uint2 block = quarter ? id.xy * 2u : id.xy;
-    const uint2 visit = kVisit[g_more.y & 3u];
-    bool one_surface = false;
-    if (quarter && block.x < width && block.y < height) {
-        const uint own = g_item_map.Load(int3(block + visit, 0)).x;
-        one_surface = g_item_map.Load(int3(block, 0)).x == own && g_item_map.Load(int3(block + uint2(1u, 0u), 0)).x == own &&
-                      g_item_map.Load(int3(block + uint2(0u, 1u), 0)).x == own && g_item_map.Load(int3(block + uint2(1u, 1u), 0)).x == own;
+    const bool blocks = (g_more.z & 2048u) == 0u;
+    const uint2 block = blocks ? id.xy * 2u : id.xy;
+    uint cast = blocks ? 15u : 1u;  // the pixels whose rays are cast (bit x + 2 y)
+    if (blocks && block.x < width && block.y < height) {
+        const uint own = g_item_map.Load(int3(block, 0)).x;
+        if (g_item_map.Load(int3(block + uint2(1u, 0u), 0)).x == own && g_item_map.Load(int3(block + uint2(0u, 1u), 0)).x == own &&
+            g_item_map.Load(int3(block + uint2(1u, 1u), 0)).x == own) {
+            const uint turn = firstbitlow(rt_rays_turn(g_more.y, 1u));
+            cast = rt_rays_turn(g_more.y, g_pass.y < 2u ? 1u : block_rays(block, block + uint2(turn & 1u, turn >> 1u)));
+        }
     }
-    [loop] for (uint k = 0u; k < (quarter ? 4u : 1u); ++k) {
-        const uint2 offset = uint2(k & 1u, k >> 1u);
-        const uint2 at = block + offset;
-        if (at.x >= width || at.y >= height) {
+    const bool every = cast == 15u || !blocks;
+    // The pixels left out say so (a -1), and the filter over time keeps their history.
+    [loop] for (uint left = blocks ? 15u & ~cast : 0u; left != 0u; left &= left - 1u) {
+        const uint k = firstbitlow(left);
+        const int3 here = int3(block + uint2(k & 1u, k >> 1u), 0);
+        const float4 material = g_material.Load(here);
+        g_raw[here.xy] = float4(0.0f, 0.0f, 0.0f,
+                                g_guide.Load(here).a == 0.0f || !reflects(uint(material.b * 255.0f + 0.5f), material.r, g_item_map.Load(here).x) ? 0.0f : -1.0f);
+    }
+    [loop] for (uint todo = cast; todo != 0u; todo &= todo - 1u) {
+        const uint k = firstbitlow(todo);
+        const uint2 px = block + uint2(k & 1u, k >> 1u);
+        if (px.x >= width || px.y >= height) {
             continue;
         }
-        const uint2 px = at;
-        const bool left_out = one_surface && any(offset != visit);  // the quarter's pixel this frame's turn does not trace
         const int3 here = int3(px, 0);
         const float4 guide = g_guide.Load(here);
         const float4 material = g_material.Load(here);
         const uint bits = uint(material.b * 255.0f + 0.5f);
         if (guide.a == 0.0f || !reflects(bits, material.r, g_item_map.Load(here).x)) {
             g_raw[px] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            continue;
-        }
-        // Below High a quarter of the pixels a frame (the quarter, main): a pixel the frame's turn leaves out says so (a -1),
-        // and the filter over time keeps its history.
-        if (left_out) {
-            g_raw[px] = float4(0.0f, 0.0f, 0.0f, -1.0f);
             continue;
         }
         rt_shade_begin(g_pass.w);
@@ -195,7 +230,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const PbrLook shares = pbr_look(made, -dot(n, look), 0.0f, kRtFlat);
         const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u;  // their highlights are there (rt_lights.hlsl)
         float far_ = kReflectReach;
-        const uint rays = g_pass.y >= 3u && (made.roughness >= 0.03f || shares.coat > 0.0f) &&
+        const uint rays = g_pass.y >= 3u && every && (made.roughness >= 0.03f || shares.coat > 0.0f) &&
                           second_ray_wanted(px, guide, material.r, seed) ? 2u : 1u;
         float3 seen_sum = float3(0.0f, 0.0f, 0.0f);
         for (uint ray_ = 0u; ray_ < rays; ++ray_) {
@@ -252,8 +287,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                 RtHit bounce = look_.h;
                 float3 bounce_o = o;
                 uint first = 1u;
+                uint given = 0u;  // the metal's own mirror way was traced: `o` is its light
                 if (look_.faces == 0u && rt_metal_in_metal(look_.h)) {
                     float3 sky;
+                    given = kRtShadeMirrorGiven;
                     if (rt_metal_next(look_.h, seed, bounce, bounce_o, sky)) {
                         first = 0u;
                     } else {
@@ -265,7 +302,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     if (metal_hit) {
                         bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
                     }
-                    const float3 sent = rt_hit_radiance_with(bounce, metal_hit ? kRtShadeSunRay | kRtShadeLightRay : kRtShadeSunRay | kRtShadeLighting,
+                    const float3 sent = rt_hit_radiance_with(bounce, metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown,
                                                              metal_hit ? o : bounce_o, metal_hit && d_known, d_seen, seed);
                     if (metal_hit) {
                         end = sent;

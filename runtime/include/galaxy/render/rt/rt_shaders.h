@@ -31,13 +31,15 @@ namespace galaxy::render {
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
 // render/rt/rt_pose_pass.h). SpecSpace smooths the lamps' highlights over space (rt_spec_space.hlsl). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
+// SurfaceClear and ApplyLens are Surface and Apply built with the parts few frames want, the waves and the black holes' bent rays
+// (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 enum class RtShader : unsigned {
     Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
     SunBlur, Reactive,
     Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
     ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
     SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Signals,
-    SpecSpace, Count
+    SpecSpace, SurfaceClear, ApplyLens, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
@@ -49,7 +51,7 @@ inline constexpr const char* kRtShaderNames[] = {
     "near_time",
     "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
     "clear_time", "pose", "lights_variance", "light_boundary", "signals",
-    "spec_space"};
+    "spec_space", "surface_clear", "apply_lens"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 

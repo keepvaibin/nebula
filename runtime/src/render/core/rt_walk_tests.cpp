@@ -1081,6 +1081,30 @@ bool active_runs_the_graph() {
 const unsigned char kWalkGoldenPak[] = {
 #include "render/water/water_pak_golden.inc"
 };
+// The build of its shader each node takes (rt_node_shader): the waves' normals in the clear layer's surfaces, or the opaque's where no clear
+// layer takes the water; the lens where a black hole is in view; every other node its own.
+bool each_layer_takes_its_own_build() {
+    bool ok = true;
+    unsigned surfaces = 0u, applies = 0u;
+    for (const RtNode& node : kRtNodes) {
+        for (const bool lens : {false, true}) {
+            for (const bool clear_on : {false, true}) {
+                const RtShader taken = rt_node_shader(node, lens, clear_on);
+                if (node.shader == RtShader::Surface) {
+                    ok &= expect((taken == RtShader::SurfaceClear) == (node.clear || !clear_on), "a layer that may hold water takes the waves' build");
+                    ++surfaces;
+                } else if (node.shader == RtShader::Apply) {
+                    ok &= expect((taken == RtShader::ApplyLens) == lens, "a frame with a black hole takes the lens");
+                    ++applies;
+                } else {
+                    ok &= expect(taken == node.shader, "every other node its own shader");
+                }
+            }
+        }
+    }
+    return ok & expect(surfaces == 8u && applies == 12u, "two surface nodes and three composites (apply, apply-lit, apply-reference)");
+}
+
 bool the_water_rings_are_traced_under_their_draw() {
     bool ok = true;
     rt::fake::ScopedRtOn on;
@@ -1313,8 +1337,9 @@ bool the_water_rings_are_traced_under_their_draw() {
         ok &= expect(same, "and its body's surface where the eye saw it");
         anchor[0] = anchor[2] = 0.0f;
     }
-    // A ring's structure is built once and only refitted from there, though the eye goes over the bowl and the rings step
-    // to their next places: none of its slots was a point at the build (water_compute.h blas_slot_corners).
+    // A ring's structure is built once and refitted while its triangles stay the same ones; where the eye goes over the bowl and a ring
+    // steps to its next place, its slots handed to other triangles (TracedRing::revision), it is built anew that very frame, and once.
+    // Refitted there, the planted fault (builds would not move), its tree stays that of triangles that are gone.
     {
         (void)water_frame(true);
         (void)water_frame(true);
@@ -1322,10 +1347,22 @@ bool the_water_rings_are_traced_under_their_draw() {
         (void)water_frame(true);
         (void)water_frame(true);
         ok &= expect(rt::fake::log().builds == still, "the eye still: no ring is built again");
-        eye.x = 140.0f;
+        std::uint32_t told = 0u;
+        for (const float x : {140.0f, 640.0f, 1640.0f}) {
+            eye.x = x;
+            for (unsigned f = 0; f < 4u; ++f) {
+                const std::uint32_t before = rt::fake::log().builds;
+                const RtFrameReport moved = water_frame(true);
+                told += moved.water_remade;
+                ok &= expect(rt::fake::log().builds == before + moved.water_remade, "a ring is built anew in the frame its triangles change, and in no other");
+                ok &= expect(f == 0u || moved.water_remade == 0u || moved.water_remade < moved.water_rings, "never every ring of a frame after the step");
+            }
+        }
+        (void)water_frame(true);
+        const std::uint32_t settled = rt::fake::log().builds;
         (void)water_frame(true);
         (void)water_frame(true);
-        ok &= expect(rt::fake::log().builds == still && rt::fake::log().faults == 0u, "the eye moved: nor there");
+        ok &= expect(told != 0u && rt::fake::log().builds == settled && rt::fake::log().faults == 0u, "the rings that stepped were built anew, and refitted from there");
         eye.x = 100.0f;
     }
     const RtFrameReport undrawn = water_frame(false);
@@ -3936,6 +3973,7 @@ int main(int argc, char** argv) {
     ok &= the_transient_images_share_memory_by_their_lives();
     ok &= the_queues_spans_are_told_while_timed();
     ok &= the_timed_passes_tile_the_walk();
+    ok &= each_layer_takes_its_own_build();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();

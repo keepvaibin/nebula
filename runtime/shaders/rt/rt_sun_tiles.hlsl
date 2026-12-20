@@ -21,9 +21,11 @@ static const uint kGrainy = 12u;
 static const float kJump = 0.08f;
 
 // V at a tinted pixel against the mean of the two beside it on its surface, across or down: a slope or a fold is under the
-// least of the two ways' jumps, rays that disagree are past both.
+// least of the two ways' jumps, rays that disagree are past both. A way that leaves the picture or the surface says nothing, and the
+// other is asked alone; with neither, 0.
 float jump_at(int2 at, float v, float4 guide, int2 size) {
     float least = 1.0f;
+    bool asked = false;
     for (int way = 0; way < 2; ++way) {
         const int2 step_ = way == 0 ? int2(1, 0) : int2(0, 1);
         const int2 a = at - step_, b = at + step_;
@@ -32,12 +34,13 @@ float jump_at(int2 at, float v, float4 guide, int2 size) {
         }
         const float4 guide_a = g_guide.Load(int3(a, 0)), guide_b = g_guide.Load(int3(b, 0));
         if (guide_a.a == 0.0f || guide_b.a == 0.0f || any(guide_a.gb != guide.gb) || any(guide_b.gb != guide.gb)) {
-            return 0.0f;
+            continue;
         }
         const float beside = dot(g_sun_raw.Load(int3(a, 0)).rgb + g_sun_raw.Load(int3(b, 0)).rgb, (1.0f / 6.0f).xxx);
         least = min(least, abs(v - beside));
+        asked = true;
     }
-    return least;
+    return asked ? least : 0.0f;
 }
 
 [numthreads(16, 16, 1)]

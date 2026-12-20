@@ -11,6 +11,12 @@
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
 #include "rt_offset.hlsli"
+// The items' buffer, before the closure: a pass of the tracer's own (as rt_wide.hlsli tells them) reads the closure's table of shares from it (surface_closure.hlsli pbr_dfg, at
+// g_sky.w). As a constant of the shader, the 8 KB of it stood in every thread's own memory on Vulkan.
+#if !defined(NEBULA_PBR_ENHANCED_SURFACE_HLSLI) && defined(__SHADER_STAGE_COMPUTE) && __SHADER_TARGET_STAGE == __SHADER_STAGE_COMPUTE
+ByteAddressBuffer g_items : register(t1);
+#define NEBULA_RT_DFG_BUFFER 1
+#endif
 #include "rt_sky.hlsli"
 #include "shade_core.hlsli"
 
@@ -24,8 +30,10 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
 // word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 read by no shader; word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
-// 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare.
+// 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare: g_items, above.
+#if !defined(NEBULA_RT_DFG_BUFFER)
 ByteAddressBuffer g_items : register(t1);
+#endif
 #include "rt_wide.hlsli"
 // The level bias of an item's colour map (item word 27, rt_glue.cpp rt_map_bias): 0 to 15 over its footprint's level,
 // never finer than the footprint (a Wii bias under 0 aliased as the camera moved); kRtFirstLevelBias (-15) alone under

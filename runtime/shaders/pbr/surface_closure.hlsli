@@ -18,7 +18,9 @@
 #ifndef NEBULA_PBR_SURFACE_CLOSURE_HLSLI
 #define NEBULA_PBR_SURFACE_CLOSURE_HLSLI
 
+#if !defined(NEBULA_RT_DFG_BUFFER)
 #include "../rt/shade_dfg.hlsli"
+#endif
 
 static const float kPbrPi = 3.14159265f;
 // The table's first column: a look within 0.3 degrees of the surface.
@@ -157,8 +159,16 @@ inline float2 pbr_dfg(float nv, float rough) {
     const uint y0 = min(uint(w), 30u);
     const float fx = u - float(x0);
     const float fy = w - float(y0);
+#if defined(NEBULA_RT_DFG_BUFFER)
+    // The tracer's passes: the same table after the frame's items (rt_common.hlsli).
+    const uint at = asuint(g_sky.w) + (y0 * 32u + x0) * 8u;
+    const float4 upper = asfloat(g_items.Load4(at)), lower = asfloat(g_items.Load4(at + 256u));
+    const float2 a = lerp(upper.xy, upper.zw, fx);
+    const float2 b = lerp(lower.xy, lower.zw, fx);
+#else
     const float2 a = lerp(kShadeDfg[y0 * 32u + x0], kShadeDfg[y0 * 32u + x0 + 1u], fx);
     const float2 b = lerp(kShadeDfg[(y0 + 1u) * 32u + x0], kShadeDfg[(y0 + 1u) * 32u + x0 + 1u], fx);
+#endif
     return lerp(a, b, fy);
 }
 

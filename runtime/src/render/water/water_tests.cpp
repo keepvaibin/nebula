@@ -2861,6 +2861,15 @@ void test_constant_layouts() {
               at("SeaBody", "radius") == offsetof(SeaBodyC, radius) &&
               at("EnhancedBody", "depth") == offsetof(EnhancedBodyC, depth) && at("GatherConstants", "front") == offsetof(GatherConstantsC, front),
           "constants: the members land where HLSL puts them");
+    const std::string sea = strip_comments(shader_source("rt/rt_sea.hlsli"));
+    check(same1(shader_constant(sea, "kSeaLost"), static_cast<float>(offsetof(SeaFieldC, lost))) &&
+              same1(shader_constant(sea, "kSeaRipple"), static_cast<float>(offsetof(SeaFieldC, ripple))) &&
+              same1(shader_constant(sea, "kSeaAnchor"), static_cast<float>(offsetof(SeaFieldC, anchor))) &&
+              same1(shader_constant(sea, "kSeaAnchors"), static_cast<float>(offsetof(SeaFieldC, anchors))) &&
+              offsetof(SeaFieldC, open_cap) == offsetof(SeaFieldC, anchors) + 4u,
+          "constants: the sea's tables are read where the struct holds them");
+    // A lookup that loads the whole struct puts its tables in every thread's memory, once for each place it is inlined.
+    check(squash(sea).find("Load<SeaField>") == std::string::npos, "shader guard: no wave lookup loads the sea's tables whole");
 }
 
 // A scene of the golden stage: the bowl's clipmap, the ring's surface, the fall; and its plan.

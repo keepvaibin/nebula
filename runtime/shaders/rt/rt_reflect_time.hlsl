@@ -13,7 +13,7 @@
 // whenever the eye moved.
 // A surface that moves by itself (a thing carried, a skin bending): the mirror image then is what the ray met, mirrored in the
 // plane the surface stood in (its own place then, rt_surface.hlsl's motion; its normal there, the guide's of the frame before where it
-// turned: normal_then). Carried as if the surface stood with the world, the image was looked for where it never was, and a turning
+// turned: rt_same_surface.hlsli rt_footprint). Carried as if the surface stood with the world, the image was looked for where it never was, and a turning
 // face lost its history each frame. In a bulge the image stands nearer than the ray is long (rt_image_distance).
 // The frames the average holds at each pixel, n (g_frames, the frame before's at t15; ReBLUR's accumulated frame
 // count): a traced pixel with its history n + 1 up to `frames`, a new one 1, an untraced one keeps its history's n
@@ -34,6 +34,7 @@
 #include "rt_frame.hlsli"
 #include "rt_lobe.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_tile.hlsli"
 #include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);
@@ -46,7 +47,7 @@ Texture2D<float4> g_frames_before : register(t15);  // the frame before's n and 
 Texture2D<float4> g_normals : register(t16);        // rg the shading normal (rt_oct)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 RT_FORMAT(r8) RWTexture2D<unorm float> g_moved : register(u1);
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_frames : register(u2);  // r n; g, b the light about the pixel (RtShort)
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_frames : register(u2);  // r n; g, b the light about the pixel (RtShort); a the sharpest lobe's roughness (rt_lobe_rough), for the steps over space
 
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 // The frames a moving reflection's history holds at least (above).
@@ -64,51 +65,26 @@ float fb_history_scale() {
 #endif
 }
 
-// Whether a tap of the frame before showed this surface (the shared rule, as rt_lights_time.hlsl's
-// same_surface): the same slot, the depth there within 2 % + 1 unit of `away` (where the surface stood then), and,
-// for R, the normal within 0.9 of `normal_before` (this pixel's, in the frame before's eye space). Without them a
-// slot's own far parts (the far side of a sphere turning in, a fold of the same mesh) passed their mirror image on.
-bool same_surface(float4 guide, float4 before, float away, float3 normal_before) {
-    return before.a != 0.0f && before.g == guide.g && before.b == guide.b && abs(before.r - away) < 0.02f * away + 1.0f &&
-           dot(rt_unpack_normal(before.a), normal_before) >= kRtSameFacing;
-}
-
-// The pixel's normal in the frame before, for a surface that moves by itself: `carried` (this frame's, turned as the eye did)
-// where a pixel of it there faces so, within what the guide's packed normal can say; else the one of those about its place then that
-// is nearest to it, not past kTurnMost (a bevel beside it). No turn is read into a still surface: its carried one is whole.
-static const float kTurnMost = 0.8f, kTurnTold = 0.9992f;
-float3 normal_then(float2 centre, float4 guide, float away, float3 carried, uint width, uint height) {
-    const int2 corner = int2(floor(centre - 0.5f));
-    float best = kTurnMost;
-    float3 found = carried;
-    for (int tap = 0; tap < 4; ++tap) {
-        const int2 from = corner + int2(tap & 1, tap >> 1);
-        if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
-            continue;
-        }
-        const float4 before = g_guide_before.Load(int3(from, 0));
-        if (before.a == 0.0f || before.g != guide.g || before.b != guide.b || abs(before.r - away) >= 0.02f * away + 1.0f) {
-            continue;
-        }
-        const float3 n = rt_unpack_normal(before.a);
-        const float like = dot(n, carried);
-        if (like > best) {
-            best = like;
-            found = n;
-        }
-    }
-    return best >= kTurnTold ? carried : found;
-}
+// The five by five about each pixel, read from the group's tile: its 8 x 8 pixels and two around (12 x 12, each at the
+// picture's edge clamped as the taps are), each read once for the group and packed as the images hold it (rt_tile.hlsli: 16 bytes a
+// pixel); a group none of whose pixels has a reflection reads none.
+static const int kTile = 12;
+groupshared uint s_slot[kTile * kTile];   // the object's slot (the guide's g, b)
+groupshared uint s_place[kTile * kTile];  // its packed normal (0 where no surface), its distance
+groupshared uint2 s_raw[kTile * kTile];   // g_raw there
+groupshared uint s_any;                   // a pixel of the group reflects
 
 // How much the pixel's surface bulges (rt_bulge), the mean of its two ways on the screen, from its neighbours two pixels off.
-float bulge_at(int2 pixel, float4 guide, uint width, uint height) {
+float bulge_at(int2 pixel, int here, uint slot, uint facing, float3 normal, uint width, uint height) {
     float sum = 0.0f;
     [unroll] for (int way = 0; way < 2; ++way) {
         const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
-        const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, int2(width, height) - 1);
-        const float4 at_a = g_guide.Load(int3(a, 0)), at_b = g_guide.Load(int3(b, 0));
-        if (rt_same_surface_now(guide, at_a) && rt_same_surface_now(guide, at_b)) {
-            sum += rt_bulge(rt_eye_ray(g_ray, float2(b) + 0.5f) * at_b.r - rt_eye_ray(g_ray, float2(a) + 0.5f) * at_a.r,
+        const int off = way == 0 ? 2 : 2 * kTile;
+        const uint at_a = s_place[here - off], at_b = s_place[here + off];
+        if (s_slot[here - off] == slot && s_slot[here + off] == slot && (at_a & 0xFFFFu) != 0u && (at_b & 0xFFFFu) != 0u &&
+            rt_tile_faces(at_a & 0xFFFFu, facing, normal) && rt_tile_faces(at_b & 0xFFFFu, facing, normal)) {
+            const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, int2(width, height) - 1);
+            sum += rt_bulge(rt_eye_ray(g_ray, float2(b) + 0.5f) * f16tof32(at_b >> 16u) - rt_eye_ray(g_ray, float2(a) + 0.5f) * f16tof32(at_a >> 16u),
                             rt_unoct(g_normals.Load(int3(b, 0)).rg) - rt_unoct(g_normals.Load(int3(a, 0)).rg));
         }
     }
@@ -116,9 +92,8 @@ float bulge_at(int2 pixel, float4 guide, uint width, uint height) {
 }
 
 // The frame before's average about `centre` (a pixel's middle there), and its n, from the taps that showed the same
-// surface: their weight (0: none).
-float history_at(float2 centre, float4 guide, float away, float3 normal_before, uint width, uint height, out float3 value,
-                 out float3 count) {  // n, the short average
+// surface (`taken`: rt_footprint's bits): their weight (0: none).
+float history_at(float2 centre, uint taken, out float3 value, out float3 count) {  // n, the short average
     value = float3(0.0f, 0.0f, 0.0f);
     count = float3(0.0f, 0.0f, 0.0f);
     const float2 at = centre - 0.5f;
@@ -126,14 +101,13 @@ float history_at(float2 centre, float4 guide, float away, float3 normal_before, 
     const float2 part = at - corner;
     float weight = 0.0f;
     for (int tap = 0; tap < 4; ++tap) {
-        const int2 offset = int2(tap & 1, tap >> 1);
-        const int2 from = int2(corner) + offset;
-        if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
+        if ((taken >> uint(tap) & 1u) == 0u) {
             continue;
         }
-        const float4 before = g_guide_before.Load(int3(from, 0));
+        const int2 offset = int2(tap & 1, tap >> 1);
+        const int2 from = int2(corner) + offset;
         const float4 history = g_history.Load(int3(from, 0));
-        if (!same_surface(guide, before, away, normal_before) || history.a == 0.0f) {
+        if (history.a == 0.0f) {
             continue;
         }
         const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
@@ -147,16 +121,6 @@ float history_at(float2 centre, float4 guide, float away, float3 normal_before, 
     }
     return weight;
 }
-
-// The five by five about each pixel, read from the group's tile: its 8 x 8 pixels and two around (12 x 12, each at the
-// picture's edge clamped as the taps are), each neighbour's object, normal and ray read and its normal unpacked once for
-// the group, not by each of the 25 pixels whose taps it is; a group none of whose pixels has a reflection reads none. The
-// same values summed in the same order: the direct reads' result bit for bit.
-static const int kTile = 12;
-groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
-groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
-groupshared float4 s_raw[kTile * kTile];     // g_raw there
-groupshared uint s_any;                      // a pixel of the group reflects
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
@@ -179,9 +143,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         for (int e = int(flat); e < kTile * kTile; e += 64) {
             const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            s_slot[e] = near.gb;
-            s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
-            s_raw[e] = g_raw.Load(int3(at, 0));
+            s_slot[e] = rt_halves(near.g, near.b);
+            s_place[e] = rt_halves(near.a, near.r);
+            s_raw[e] = rt_halves4(g_raw.Load(int3(at, 0)));
         }
         GroupMemoryBarrierWithGroupSync();  // s_any is the whole group's: every thread or none comes here
     }
@@ -196,16 +160,24 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     }
     // What this frame's rays saw around the pixel on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f);
-    float taps = 0.0f, length_sum = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
+    float taps = 0.0f, left_out = 0.0f, length_sum = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
     const float3 normal = rt_unpack_normal(guide.a);
+    const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
+    const int here = (int(local.y) + 2) * kTile + int(local.x) + 2;
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            const int e = (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
-            const float4 value = s_raw[e];
-            const float3 near_normal = s_normal[e];
+            const int e = here + y * kTile + x;
+            const uint face = s_place[e] & 0xFFFFu;
             // rt_same_surface_now: a surface, the same object, facing the same way.
-            if (value.a > 0.0f && dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
-                dot(near_normal, normal) >= kRtSameFacing) {
+            if (s_slot[e] != slot || face == 0u || !rt_tile_faces(face, facing, normal)) {
+                continue;
+            }
+            const float4 value = rt_whole4(s_raw[e]);
+            if (value.a != 0.0f) {
+                if (value.a < 0.0f) {
+                    left_out += 1.0f;
+                    continue;
+                }
                 const float lum = dot(value.rgb, kLum);
                 first += value.rgb;
                 lum_first += lum;
@@ -234,18 +206,21 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         const float3 at = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
         float3 was_at = mul(to_before, float4(at, 1.0f));  // where the surface stood, had it stood with the world
         bool moves = false;                                // it moves by itself
+        const int2 size = int2(width, height);
         if (motion.z > 0.0f) {
             surface_centre = float2(pixel) + 0.5f + motion.xy;
             const float3 stood = rt_eye_ray(g_ray_before, surface_centre) * motion.z;
             moves = distance(stood, was_at) > 0.001f * motion.z + 0.1f;
             if (moves) {
                 was_at = stood;
-                normal_before = normal_then(surface_centre, guide, motion.z, normal_before, width, height);
             }
-            surface_weight = history_at(surface_centre, guide, motion.z, normal_before, width, height, by_surface, surface_kept);
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(floor(surface_centre - 0.5f)), size, guide, motion.z, normal_before, moves, kRtSameFacing, then);
+            normal_before = then;
+            surface_weight = history_at(surface_centre, taken, by_surface, surface_kept);
         }
         // The mirror image's point: the surface's, carried on along the view by the ray's length.
-        const float bulge = bulge_at(pixel, guide, width, height), met = min(ray_length, 1000000.0f);
+        const float bulge = bulge_at(pixel, here, slot, facing, normal, width, height), met = min(ray_length, 1000000.0f);
         const float image_away = rt_image_distance(met, bulge);
         const float3 view = normalize(at);
         const float3 was = moves ? rt_mirrored(mul(to_before, float4(at + reflect(view, normal) * met, 1.0f)), was_at, normal_before, bulge)
@@ -258,12 +233,17 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float2 centre = float2((was.x / -was.z - g_ray_before.y) / g_ray_before.x, (was.y / -was.z - g_ray_before.w) / g_ray_before.z);
             if (all(centre > -1.0f) && centre.x < float(width) + 1.0f && centre.y < float(height) + 1.0f) {
                 image_centre = centre;
-                image_weight = history_at(centre, guide, -was.z * along, normal_before, width, height, by_image, image_kept);
             }
         }
         // The parallax, pixels: how far the mirror image's place in the frame before is from the surface's.
         const float parallax = motion.z > 0.0f && image_centre.x > -1.0e8f ? length(image_centre - surface_centre) : 0.0f;
         const float lobe = rt_lobe_hides(roughness, length(at), image_away, abs(g_ray.x));
+        // Where the two places show one blurred image and the surface's own is sure, it is the one taken: the other is not read.
+        if (image_centre.x > -1.0e8f && !(surface_weight > 0.01f && parallax <= lobe)) {
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(floor(image_centre - 0.5f)), size, guide, -was.z * along, normal_before, false, kRtSameFacing, then);
+            image_weight = history_at(image_centre, taken, by_image, image_kept);
+        }
         bool take_surface = image_weight <= 0.01f;
         if (surface_weight > 0.01f && image_weight > 0.01f) {
             const float now_lum = lum_first / max(taps, 1.0f);
@@ -275,6 +255,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             kept = take_surface ? surface_kept : image_kept;
         }
         frames_now = rt_frames_moving(frames, parallax, lobe, kFramesMoving);
+    }
+    // High and Ultra, where a block casts fewer rays than it has pixels (rt_reflect.hlsl block_rays): as many frames of light, so fewer
+    // rays, and a change is followed as soon as where every pixel casts.
+    if (rt_part(kPartReflect) >= 3u) {
+        frames_now = max(frames_now * taps / max(taps + left_out, 1.0f), min(frames_now, kFramesMoving));
     }
     RtShort was_short;
     was_short.mean = kept.y;
@@ -297,7 +282,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     if ((g_more.z & 2048u) != 0u) {
         g_out[id.xy] = rt_finite(float4(sample, raw.a));
         g_moved[id.xy] = found && another > 0.5f && abs(about.mean - was_short.mean) > 0.25f ? 1.0f : 0.0f;
-        g_frames[id.xy] = rt_finite(float4(traced ? min(kept.x + 1.0f, frames_now) : kept.x, about.mean, about.spread, 0.0f));
+        g_frames[id.xy] = rt_finite(float4(traced ? min(kept.x + 1.0f, frames_now) : kept.x, about.mean, about.spread, roughness));
         return;
     }
     float3 now = traced ? sample : mean;
@@ -317,10 +302,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     if (!traced && !found && !(taps > 0.0f)) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // nothing seen near yet
         g_moved[id.xy] = 0.0f;
-        g_frames[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_frames[id.xy] = rt_finite(float4(0.0f, 0.0f, 0.0f, roughness));
         return;
     }
     g_out[id.xy] = rt_finite(float4(now, ray_length));
     g_moved[id.xy] = rt_finite(moved);
-    g_frames[id.xy] = rt_finite(float4(n, about.mean, about.spread, 0.0f));
+    g_frames[id.xy] = rt_finite(float4(n, about.mean, about.spread, roughness));
 }

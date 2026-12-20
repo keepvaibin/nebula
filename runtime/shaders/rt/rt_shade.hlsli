@@ -959,6 +959,8 @@ static const uint kRtShadeSunRay = 1u;      // trace the sun from the hit (Mediu
 static const uint kRtShadeLightRay = 2u;    // the grid's light shadowed (every pass that lights a hit)
 static const uint kRtShadeSkyOnly = 8u;     // Low: a hit is kHitDark, nothing read
 static const uint kRtShadeLighting = 16u;   // a ray that lights something: a listed glow lights through the list, not by its hit
+static const uint kRtShadeMirrorGiven = 64u;  // `o` is the light the hit's own mirror way brings, traced (rt_reflect.hlsl's metal bounce)
+static const uint kRtShadeLampsShown = 128u; // with kRtShadeLighting: a listed glow met is seen all the same (the light a mirror's own ray brings: no lamp's highlight is added there)
 static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by one ray to its middle (the clear layer: no filter after it)
 // The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): every light of the cell up to
 // kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's two drawn by chance and one shadow ray
@@ -1221,9 +1223,11 @@ bool rt_has_rear(PbrLook look) {
 //   d            the lamps' light at the hit;
 //   o            the sky's and the bounce's light at the hit.
 // No ray is traced for what it mirrors: the lamps, and the sky along its mirror's way as far as the hit is open to it. A
-// ray that lights something takes `o` there, the mean over its half of the world.
-float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, float3 o) {
-    const PbrSurface s = rt_hit_surface(h, lighting);
+// ray that lights something takes `o` there, the mean over its half of the world. Given: a ray went along its mirror's way and `o`
+// is what it brought, taken as it is: what it met stands in front of the sky, and the lamps it met are in it (kRtShadeMirrorGiven).
+float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
+    const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
+    const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
     const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
@@ -1232,7 +1236,7 @@ float3 rt_hit_lit(RtHit h, bool lighting, float3 toward, float3 sun, float3 d, f
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
     const float3 lights = pbr_light_body(lit, look, l) * pbr_flesh_light(square, s.scatter) +
                           (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
-    const float3 seen = d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
+    const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = pbr_flesh_light(d + o, s.scatter);
     float3 rear = o;
     [branch] if (rt_has_rear(look)) {
@@ -1250,7 +1254,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
     } else if ((options & kRtShadeSkyOnly) != 0u) {
         sent = float3(0.0f, 0.0f, 0.0f);  // Low: the gather is occlusion in the sky's light
     } else if (h.glows && !h.glow_body) {
-        sent = rt_hit_emission(h, lighting);
+        sent = rt_hit_emission(h, lighting && (options & kRtShadeLampsShown) == 0u);
     } else {
         float3 v = float3(1.0f, 1.0f, 1.0f);
         // Where light wanders inside, the edge of the shade takes some too (pbr_wrapped), so its ray is asked as well.
@@ -1259,7 +1263,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
             v = rt_hit_sun(h, false, float2(0.0f, 0.0f));
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
-        sent = rt_hit_lit(h, lighting, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
+        sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
 }
@@ -1278,7 +1282,7 @@ float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, flo
     } else if (h.glows && !h.glow_body) {
         sent = rt_hit_emission(h, lighting);
     } else {
-        sent = rt_hit_lit(h, lighting, toward, rt_sun_light() * v, d, o);
+        sent = rt_hit_lit(h, options, toward, rt_sun_light() * v, d, o);
     }
     return sent;
 }

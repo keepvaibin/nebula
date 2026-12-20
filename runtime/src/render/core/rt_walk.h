@@ -145,11 +145,11 @@ inline constexpr std::size_t kRtResCount = static_cast<std::size_t>(RtRes::Count
 enum class RtCache : std::uint8_t { None, Write, Read };
 
 // How a pass's groups cover its picture: 8 x 8 pixels a group; 16 x 16 pixels a group ((size + 15) / 16 groups a
-// side: the sun's penumbra tiles, rt_sun_tiles.hlsl, and the sun's rays, rt_sun.hlsl); the noise image's 128 x 128 texels.
-// Half: 8 x 8 pixels of the half-size images; Cells: 64 of the radiance cache's slots a group (rt::kSharcCells);
+// side: the sun's penumbra tiles and rays, the filters that read their taps from the group's tile); the noise image's 128 x 128
+// texels. Half: 8 x 8 pixels of the half-size images, HalfTiles 16 x 16 of them; Cells: 64 of the radiance cache's slots a group (rt::kSharcCells);
 // Sparse: 8 x 8 of one pixel in kRtSharcStride by kRtSharcStride (the cache's update rays).
 // Froxels: 8 x 8 cells of one slice a group, kRtFroxels; FroxelColumns: 8 x 8 columns of froxels a group.
-enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Half, Cells, Sparse, Froxels, FroxelColumns };
+enum class RtGrid : std::uint8_t { Pixels, Tiles, Noise, Half, HalfTiles, Cells, Sparse, Froxels, FroxelColumns };
 // The light volume's cells across, down and in depth (rt_volume.hlsl, rt_scatter.hlsl kCells).
 inline constexpr unsigned kRtFroxels[3] = {96u, 54u, 48u};
 inline constexpr unsigned kRtSharcStride = 4u;
@@ -199,35 +199,35 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SunTiles, "sun-tiles", {RtRes::SunRaw, RtRes::None, RtRes::Guide}, {RtRes::SunTiles}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::SunTime, "sun-time",
      {RtRes::SunRaw, RtRes::SunAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::SunTiles, RtRes::SunDistanceBefore},
-     {RtRes::SunAverage, RtRes::SunDistance}, RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::SunBlur, "sun-blur", {RtRes::SunAverage, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::None, RtRes::SunTiles}, {RtRes::SunBlur},
-     RtCache::None, RtGrid::Pixels, 0u, 0u},
-    {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::None, RtRes::SunTiles}, {RtRes::SunOut},
-     RtCache::None, RtGrid::Pixels, 1u, 1u},
+     {RtRes::SunAverage, RtRes::SunDistance}, RtCache::None, RtGrid::Tiles, 0u, 0u},
+    {RtShader::SunBlur, "sun-blur", {RtRes::SunAverage, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunTiles}, {RtRes::SunBlur},
+     RtCache::None, RtGrid::Tiles, 0u, 0u},
+    {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunTiles}, {RtRes::SunOut},
+     RtCache::None, RtGrid::Tiles, 1u, 1u},
     {RtShader::NearRays, "near", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::NearRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::NearTime, "near-time",
      {RtRes::NearRaw, RtRes::NearAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::NearLightBefore},
-     {RtRes::NearAverage, RtRes::NearLight}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::NearAverage, RtRes::NearLight}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::Lights, "lights",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::ReservoirsBefore, RtRes::GuideBefore, RtRes::Material, RtRes::Base},
      {RtRes::LightsRaw, RtRes::Reservoirs, RtRes::LightsSpec}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::LightsTime, "lights-time",
-     {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::Reservoirs,
+     {RtRes::LightsRaw, RtRes::LightsAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::MomentsBefore, RtRes::None,
       RtRes::LightsSpec, RtRes::LightsSpecAverageBefore, RtRes::Material, RtRes::LightsSpecShortBefore},
-     {RtRes::LightsAverage, RtRes::Moments, RtRes::LightsSpecAverage, RtRes::LightsSpecShort}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+     {RtRes::LightsAverage, RtRes::Moments, RtRes::LightsSpecAverage, RtRes::LightsSpecShort}, RtCache::None, RtGrid::Tiles, 0u, 0u},
     // The built-in denoiser's variance pass (rt::BuiltInDenoiser): the noise's deviation, once for the three steps.
     {RtShader::LightsVariance, "lights-variance", {RtRes::LightsAverage, RtRes::Moments, RtRes::Guide}, {RtRes::LightsDeviation}, RtCache::None,
-     RtGrid::Pixels, 0u, 0u},
+     RtGrid::Tiles, 0u, 0u},
     {RtShader::LightsSpace, "lights-space-1", {RtRes::LightsAverage, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsBlurA}, RtCache::None,
-     RtGrid::Pixels, 1u, 0u},
+     RtGrid::Tiles, 1u, 0u},
     {RtShader::LightsSpace, "lights-space-2", {RtRes::LightsBlurA, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsBlurB}, RtCache::None,
-     RtGrid::Pixels, 2u, 0u},
+     RtGrid::Tiles, 2u, 0u},
     {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
-     RtGrid::Pixels, 4u, 1u},
+     RtGrid::Tiles, 4u, 1u},
     // Their highlights over space, one step, where the average still has noise (rt_spec_space.hlsl).
     {RtShader::SpecSpace, "lights-spec-space",
      {RtRes::LightsSpecAverage, RtRes::LightsSpecShort, RtRes::Guide, RtRes::Material, RtRes::Normals}, {RtRes::LightsSpecOut}, RtCache::None,
-     RtGrid::Pixels, 0u, 0u},
+     RtGrid::Tiles, 0u, 0u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather at half size reads it.
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
@@ -241,18 +241,18 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::LightsTime, "indirect-time",
      {RtRes::IndirectRaw, RtRes::IndirectAverageBefore, RtRes::IndirectGuide, RtRes::IndirectGuideBefore, RtRes::IndirectMotion,
       RtRes::IndirectMomentsBefore},
-     {RtRes::IndirectAverage, RtRes::IndirectMoments}, RtCache::None, RtGrid::Half, 0u, 0u, false, true},
+     {RtRes::IndirectAverage, RtRes::IndirectMoments}, RtCache::None, RtGrid::HalfTiles, 0u, 0u, false, true},
     {RtShader::LightsVariance, "indirect-variance", {RtRes::IndirectAverage, RtRes::IndirectMoments, RtRes::IndirectGuide}, {RtRes::IndirectDeviation},
-     RtCache::None, RtGrid::Half, 0u, 0u, false, true},
+     RtCache::None, RtGrid::HalfTiles, 0u, 0u, false, true},
     {RtShader::LightsSpace, "indirect-space-1", {RtRes::IndirectAverage, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectBlurA},
-     RtCache::None, RtGrid::Half, 1u, 0u, false, true},
+     RtCache::None, RtGrid::HalfTiles, 1u, 0u, false, true},
     {RtShader::LightsSpace, "indirect-space-2", {RtRes::IndirectBlurA, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectBlurB},
-     RtCache::None, RtGrid::Half, 2u, 0u, false, true},
+     RtCache::None, RtGrid::HalfTiles, 2u, 0u, false, true},
     {RtShader::LightsSpace, "indirect-space-4", {RtRes::IndirectBlurB, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectHalf},
-     RtCache::None, RtGrid::Half, 4u, 1u, false, true},
+     RtCache::None, RtGrid::HalfTiles, 4u, 1u, false, true},
     {RtShader::IndirectUp, "indirect-up", {RtRes::IndirectHalf, RtRes::IndirectGuide, RtRes::Guide, RtRes::NearAverage, RtRes::NearLight},
      {RtRes::Indirect},
-     RtCache::None, RtGrid::Pixels, 0u, 0u, false, true},
+     RtCache::None, RtGrid::Tiles, 0u, 0u, false, true},
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
     // cache, which run for them whatever the sky and bounce light's part). R traced (I at t13 and the lamps' highlights at t14 where they ran this
     // frame: rt_optional_read), over time, over space.
@@ -394,6 +394,14 @@ inline constexpr std::size_t kRtTimedTransmitUnder = kRtNodeCount, kRtTimedTrans
 inline constexpr std::size_t kRtTimedCount = kRtNodeCount + std::size(kRtTimedExtraNames);
 inline constexpr const char* rt_timed_name(std::size_t n) {
     return n < kRtNodeCount ? kRtNodes[n].name : kRtTimedExtraNames[n - kRtNodeCount];
+}
+// The build of its shader a node takes this frame: a black hole's bent rays and the waves' normals are in builds of their own (rt_apply_lens.hlsl,
+// rt_surface_clear.hlsl), so a frame or a layer without them runs the passes without them. `lens`: a black hole is in view. `clear_on`: the
+// clear layer's part is on, which takes every water however the game draws it; off, water drawn opaque is the opaque layer's.
+[[nodiscard]] constexpr RtShader rt_node_shader(const RtNode& node, bool lens, bool clear_on) noexcept {
+    return node.shader == RtShader::Apply && lens                            ? RtShader::ApplyLens
+           : node.shader == RtShader::Surface && (node.clear || !clear_on) ? RtShader::SurfaceClear
+                                                                             : node.shader;
 }
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
@@ -1134,6 +1142,7 @@ struct RtFrameReport {
     std::uint32_t pose_skipped = 0u; // of the skinned draws, held: the pose pass found their palette as last posed
     std::uint32_t pose_posed = 0u;   // of them, posed by the pose pass (the rest by their draw matrices)
     std::uint32_t particles = 0u;    // particle quads in the particles' structure this frame
+    std::uint32_t water_remade = 0u;  // of them, those built anew for other triangles than the frame before's
     std::uint32_t water_rings = 0u;  // the water's displaced rings refitted this frame (water_gpu_pass.h TracedRing)
     std::uint32_t water_placed = 0u; // of them, in the scene under their body's water item
     std::uint32_t water_hidden = 0u; // the water draws whose flat copies no ray meets (their rings stand in for them)
@@ -1576,6 +1585,7 @@ private:
         float translation[3]{};
     };
     std::vector<WaterRing> water_rings_;
+    std::unordered_map<std::uint64_t, std::uint64_t> ring_triangles_;  // by its key, the triangles a ring's structure was last built over (TracedRing::revision)
     // The frame's water draws by the body each is the surface of (find_water_items): 1 + the body, 0 no body of the stage's (its own
     // water, or past kRtWaterOwners). By owner: whether it has rings this frame, its first draw's item (the rings'), and whether
     // its draws are met by no ray (the rings stand in for them).

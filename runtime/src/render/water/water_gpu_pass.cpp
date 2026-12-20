@@ -1266,6 +1266,7 @@ std::vector<std::string> WaterGpuPass::record_async(WaterGpuDevice& device, cons
         TracedRing t;
         t.body = u.body;
         t.ring = u.ring;
+        t.revision = s.key;  // (the bytes' own fingerprint: a producer's raised revision over the same bytes changes nothing)
         if (s.slots > 0u) {
             t.vertices = s.blas[plan.buffer];
             t.stride = 12u;

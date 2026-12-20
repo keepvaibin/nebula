@@ -21,6 +21,16 @@
 static const float kRtShortFrames = 6.0f;  // at 60 a second (the caller scales it)
 static const float kRtHoldSpread = 0.5f;   // how many spreads of the short average the long one may stand from it
 
+// How many of a 2 x 2 block's four mirror rays a frame casts, by the share of the light the block mirrors: one under 8 %, two
+// under 16 %, else all. What a ray's noise shows goes with that share, so a block at 4 % with one ray shows a twelfth of the
+// noise a metal with all four does. rt_rays_turn: which of them (bit x + 2 y) at a frame; each is cast in its turn.
+uint rt_mirror_rays(float mirrors) {
+    return mirrors < 0.08f ? 1u : mirrors < 0.16f ? 2u : 4u;
+}
+uint rt_rays_turn(uint frame, uint rays) {
+    return rays >= 4u ? 15u : rays == 2u ? ((frame & 1u) != 0u ? 6u : 9u) : 1u << ((0x9Cu >> ((frame & 3u) * 2u)) & 3u);
+}
+
 struct RtShort {
     float mean, spread;  // of the luminance about the pixel
 };

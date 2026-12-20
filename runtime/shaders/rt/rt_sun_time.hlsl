@@ -17,6 +17,7 @@
 #include "rt_bindings.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_tile.hlsli"
 #include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);             // rgb V, a the occluder's distance (kNoOccluder: none)
@@ -30,10 +31,10 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 RT_FORMAT(r16f) RWTexture2D<float> g_distance : register(u1);
 
 
-bool in_penumbra(uint2 pixel) {
+// Whether a tile (a group's 16 x 16 pixels are one) or one beside it has a penumbra.
+bool in_penumbra(int2 tile) {
     uint across, down;
     g_tiles.GetDimensions(across, down);
-    const int2 tile = int2(pixel / 16u);
     float most = 0.0f;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -44,6 +45,8 @@ bool in_penumbra(uint2 pixel) {
     return most > 0.75f;
 }
 
+// The rays' spread about a new pixel from which its surface's mean crosses a shadow's edge.
+static const float kEdgeSpread = 0.25f;
 // The most frames a history holds: 16 at 60 frames a second, as many seconds at any rate.
 float most_frames() {
     return 16.0f * rt_history_scale();
@@ -57,49 +60,49 @@ float moved_itself(int2 p, float away, float2 motion) {
     return length(float2(p) + motion + 0.5f - seen);
 }
 
-bool same_surface(float4 guide, float4 before, float away) {
-    return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
-}
-
-// The five by five about each pixel, read from the group's tile: its 8 x 8 pixels and two around (12 x 12, each at the
-// picture's edge clamped as the taps are), each neighbour's object, normal and ray read and its normal unpacked once for
-// the group, not by each of the 25 pixels whose taps it is. Only a group in a penumbra reads it: in_penumbra goes by 16 x 16
-// tiles, so it is one answer for all of an 8 x 8 group. The same values summed in the same order: the direct reads' result
-// bit for bit.
-static const int kTile = 12;
-groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
-groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
-groupshared float4 s_raw[kTile * kTile];     // g_raw there
-groupshared float s_was[kTile * kTile];      // the history there at the place each point was (its mean of three; -1: none)
+// The five by five about each pixel, read from the group's tile: its 16 x 16 pixels and two around (20 x 20, each at the
+// picture's edge clamped as the taps are), packed (rt_tile.hlsli: 16 bytes a pixel). Only a group in a penumbra reads it, and whether it
+// is in one is asked once for the group: a group is a tile of rt_sun_tiles.hlsl's.
+static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;  // (the walk's dispatch: RtGrid::Tiles)
+static const int kTile = kGroupSide + 4;
+groupshared uint s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
+groupshared uint s_facing[kTile * kTile];  // its packed normal, 0 where no surface; the history there at the place each point was (its mean of three; -1: none)
+groupshared uint2 s_raw[kTile * kTile];    // g_raw there
+groupshared uint s_penumbra;
 
 // The history's V at a pixel's own place in the frame before (the nearest pixel, the filter's own test), -1 where it has none.
 float was_at(int2 at, float4 near, int2 size) {
     const float4 motion = g_motion.Load(int3(at, 0));
     const int2 from = int2(floor(float2(at) + motion.xy + 0.5f));
-    if (motion.z <= 0.0f || any(from < 0) || any(from >= size) || !same_surface(near, g_guide_before.Load(int3(from, 0)), motion.z)) {
+    if (motion.z <= 0.0f || any(from < 0) || any(from >= size) || !rt_same_surface_before(near, g_guide_before.Load(int3(from, 0)), motion.z)) {
         return -1.0f;
     }
     const float4 was = g_history.Load(int3(from, 0));
     return was.a > 0.0f ? dot(was.rgb, (1.0f / 3.0f).xxx) : -1.0f;
 }
 
-[numthreads(8, 8, 1)]
+[numthreads(kGroupSide, kGroupSide, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
-    if ((g_more.z & 2048u) == 0u && in_penumbra(group.xy * 8u)) {  // the same for every thread of the group
-        const int2 origin = int2(group.xy) * 8 - 2;
-        for (int e = int(flat); e < kTile * kTile; e += 64) {
+    if (flat == 0u) {
+        s_penumbra = (g_more.z & 2048u) == 0u && in_penumbra(int2(group.xy)) ? 1u : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const bool penumbra = s_penumbra != 0u;
+    if (penumbra) {
+        const int2 origin = int2(group.xy) * kGroupSide - 2;
+        for (int e = int(flat); e < kTile * kTile; e += kGroupThreads) {
             const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            s_slot[e] = near.gb;
-            s_raw[e] = g_raw.Load(int3(at, 0));
+            const float4 asked = g_raw.Load(int3(at, 0));
+            s_slot[e] = rt_halves(near.g, near.b);
+            s_raw[e] = rt_halves4(asked);
             // (A face turned from the sun, kSunUnasked, is no sample: as where no surface is.)
-            s_normal[e] = near.a != 0.0f && s_raw[e].a >= 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
-            s_was[e] = near.a != 0.0f && rt_history() ? was_at(at, near, int2(width, height)) : -1.0f;
+            s_facing[e] = rt_halves(near.a != 0.0f && asked.a >= 0.0f ? near.a : 0.0f, near.a != 0.0f && rt_history() ? was_at(at, near, int2(width, height)) : -1.0f);
         }
-        GroupMemoryBarrierWithGroupSync();
     }
+    GroupMemoryBarrierWithGroupSync();
     if (id.x >= width || id.y >= height) {
         return;
     }
@@ -108,7 +111,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float4 raw = g_raw.Load(int3(pixel, 0));
     const float own_distance = raw.a >= 0.0f && raw.a < kNoOccluder ? raw.a : 0.0f;
     // Raw signals: copied through. A face turned from the sun keeps an age of 0: no history for the frame after, no tap for the blur.
-    if (guide.a == 0.0f || raw.a < 0.0f || !in_penumbra(id.xy) || (g_more.z & 2048u) != 0u) {
+    if (guide.a == 0.0f || raw.a < 0.0f || !penumbra) {
         g_out[id.xy] = rt_finite(float4(raw.rgb, raw.a < 0.0f ? 0.0f : 1.0f));
         g_distance[id.xy] = rt_finite(own_distance);
         return;
@@ -119,26 +122,27 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float was_sum = 0.0f, now_sum = 0.0f, both = 0.0f, tosses = 0.0f;  // over the taps that have a history
     float lit_about = 0.0f, rays_about = 0.0f;  // over the object's taps whichever way they face: a leg's narrow faces have few that face theirs
     const float3 normal = rt_unpack_normal(guide.a);
+    const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
             const int e = (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
-            const float3 near_normal = s_normal[e];
-            if (dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b) {
-                lit_about += s_raw[e].r + s_raw[e].g + s_raw[e].b;
-                rays_about += rt_part_ultra(kPartSun) && s_was[e] >= 0.0f && rt_toss_twice(s_was[e]) ? 2.0f : 1.0f;
+            const uint face = s_facing[e];
+            if (s_slot[e] != slot || (face & 0xFFFFu) == 0u) {
+                continue;  // another object, or no sample
             }
-            // rt_same_surface_now: a surface, the same object, facing the same way.
-            if (dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
-                dot(near_normal, normal) >= kRtSameFacing) {
-                const float4 value = s_raw[e];
+            const float4 value = rt_whole4(s_raw[e]);
+            const float was_there = f16tof32(face >> 16u);
+            lit_about += value.r + value.g + value.b;
+            rays_about += rt_part_ultra(kPartSun) && was_there >= 0.0f && rt_toss_twice(was_there) ? 2.0f : 1.0f;
+            if (rt_tile_faces(face & 0xFFFFu, facing, normal)) {
                 first += value.rgb;
                 square += value.rgb * value.rgb;
                 taps += 1.0f;
-                if (s_was[e] >= 0.0f) {
-                    was_sum += s_was[e];
+                if (was_there >= 0.0f) {
+                    was_sum += was_there;
                     now_sum += dot(value.rgb, (1.0f / 3.0f).xxx);
                     both += 1.0f;
-                    tosses += rt_part_ultra(kPartSun) && rt_toss_twice(s_was[e]) ? 2.0f : 1.0f;  // the rays it took (rt_sun.hlsl)
+                    tosses += rt_part_ultra(kPartSun) && rt_toss_twice(was_there) ? 2.0f : 1.0f;  // the rays it took (rt_sun.hlsl)
                 }
                 if (value.a < kNoOccluder) {
                     nearest = min(nearest, value.a);
@@ -168,15 +172,15 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float4 across = rt_cubic(part.x), down = rt_cubic(part.y);
             float3 cubic = float3(0.0f, 0.0f, 0.0f), least = float3(1.0e9f, 1.0e9f, 1.0e9f), most = -least;
             uint same = 0u;
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(corner), int2(width, height), guide, motion.z, rt_normal_before(normal),
+                                            rt_surface_moves(pixel, guide.r, motion), kRtSameFacing, then);
             for (int tap = 0; tap < 4; ++tap) {
+                if ((taken >> uint(tap) & 1u) == 0u) {
+                    continue;  // not its surface (rt_same_surface.hlsli)
+                }
                 const int2 offset = int2(tap & 1, tap >> 1);
                 const int2 from = int2(corner) + offset;
-                if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
-                    continue;
-                }
-                if (!same_surface(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
-                    continue;
-                }
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
                 const float4 history = g_history.Load(int3(from, 0));
                 if (!(history.a > 0.0f)) {
@@ -210,8 +214,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
     }
     if (weight < 0.01f) {
-        // New on the picture: its surface's mean for most of it, until it has frames of its own.
-        g_out[id.xy] = rt_finite(float4(lerp(mean, raw.rgb, 0.25f), 1.0f / most_frames()));
+        // New on the picture: its surface's mean for most of it, until it has frames of its own. But a ray that met a caster beside
+        // lit ones (a hard shadow's side of its edge) says so for itself: three quarters of the mean there were light in full shade, and
+        // skin, whose curve lifts a faint light (pbr_scattered_shadow), showed it as a brown rim on a walking leg.
+        const bool edge = max(spread.r, max(spread.g, spread.b)) > kEdgeSpread && all(raw.rgb < 0.05f);
+        g_out[id.xy] = rt_finite(float4(lerp(mean, raw.rgb, edge ? 1.0f : 0.25f), 1.0f / most_frames()));
         g_distance[id.xy] = rt_finite(distance_now);
         return;
     }

@@ -7,6 +7,7 @@
 #include "galaxy/game_step.h"
 #include "galaxy/launch_args.h"
 #include "render/rt/rt_blue_noise.inc"
+#include "galaxy/render/pbr/surface_closure.h"
 
 #include <algorithm>
 #include <bit>
@@ -784,6 +785,7 @@ void RtWalk::stop() noexcept {
     particle_indices_ = rt::kNoBuffer;
     particles_live_ = false;
     geometry_.clear();
+    ring_triangles_.clear();
     retired_.clear();
     retired_buffers_.clear();
     retired_heaps_.clear();
@@ -1491,7 +1493,17 @@ void RtWalk::refit_water(RtFrameReport& report) {
         ring.translation[0] = t.translation.x;
         ring.translation[1] = t.translation.y;
         ring.translation[2] = t.translation.z;
-        geometry_.move_refitted(ring.key, input);
+        // Other triangles than its structure was built over (the ring snapped, TracedRing::revision): built anew this frame, past the
+        // moving meshes' count a frame. Refitted, it kept the tree of triangles that are gone, and a ray that asked it found no water:
+        // on Vulkan two thirds of Buoy Base's sea after a fly-in.
+        const auto [triangles, fresh] = ring_triangles_.try_emplace(ring.key, t.revision);
+        if (!fresh && triangles->second != t.revision) {
+            triangles->second = t.revision;
+            geometry_.move_remade(ring.key, input);
+            ++report.water_remade;
+        } else {
+            geometry_.move_refitted(ring.key, input);
+        }
         water_rings_.push_back(ring);
     }
     if (!water_rings_.empty()) {
@@ -1940,7 +1952,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The item table (t1) and the light sets (t2).
     // The water rings' table (place_water) after the items and their blocks.
     const std::size_t water_table_at = (in.items.size_bytes() + 15u) & ~std::size_t{15u};
-    const std::size_t item_bytes = std::max<std::size_t>(water_table_at + water_table_.size() * 4u, 256u);
+    // After it the closure's table of shares (surface_closure.hlsli pbr_dfg, at g_sky.w).
+    const std::size_t shares_at = (water_table_at + water_table_.size() * 4u + 15u) & ~std::size_t{15u};
+    const std::size_t item_bytes = shares_at + sizeof(pbr::kShadeDfg);
     const std::size_t set_bytes = std::max<std::size_t>(in.sets.size_bytes(), 16u);
     const RtUpload items = in.allocate(item_bytes, 256u);
     const RtUpload sets = in.allocate(set_bytes, 256u);
@@ -1967,6 +1981,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         auto* const table = static_cast<std::byte*>(items.cpu) + water_table_at;
         std::memcpy(table, water_table_.data(), water_table_.size() * 4u);
     }
+    std::memcpy(static_cast<std::byte*>(items.cpu) + shares_at, pbr::kShadeDfg, sizeof(pbr::kShadeDfg));
     std::memset(sets.cpu, 0, set_bytes);
     if (!in.sets.empty()) {
         std::memcpy(sets.cpu, in.sets.data(), in.sets.size_bytes());
@@ -2161,6 +2176,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.look, in.wave_origin, sizeof(in.wave_origin));  // the waves' world origin (rt_common.hlsli rt_wave_world)
     std::memcpy(fc.mesh_at, in.mesh_at, sizeof(in.mesh_at));
     std::memcpy(fc.up, in.up, sizeof(fc.up));
+    fc.sky[3] = std::bit_cast<float>(items_at + static_cast<std::uint32_t>(shares_at));
     std::memcpy(fc.ray_before, in.ray_before, sizeof(fc.ray_before));
     std::memcpy(fc.before, in.before_from_eye, sizeof(fc.before));  // g_before: the frame before's eye from this frame's
     fc.kept[2] = history ? 1u : 0u;
@@ -2390,7 +2406,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.w bit 2 this signal is shown, at bits 4-6's stage; bit 3 it is measured.
                 pc.pass[3] = (in.signal == node.step ? 4u : 0u) | (in.signals ? 8u : 0u) | (in.signal_stage & 7u) << 4u;
             } else if (node.shader == RtShader::ReflectSpace) {
-                pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
+                // (its step alone: the normals and the frames, t13 and t14, are always the frame's)
             } else if (node.shader == RtShader::RrGuides) {
                 // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
                 // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18); the values' rows the world's turn
@@ -2421,10 +2437,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[2] = indirect_ran ? 1u : 0u;
             }
             if (node.shader == RtShader::LightsTime) {
-                // g_pass.w bit 0: this frame's reservoirs are bound (t15, the lamps'): the boiling filter asks which
-                // neighbours kept a light; the bounce's filter has none and asks the neighbours on a surface.
-                // Bit 1: the lamps' highlights are there to filter too (t16; their history t17, the roughness t18; u2).
-                pc.pass[3] = (node.reads[6] == RtRes::Reservoirs ? 1u : 0u) | (node.reads[7] == RtRes::LightsSpec && lights_spec ? 2u : 0u);
+                // g_pass.w bit 1: the lamps' highlights are there to filter too (t16; their history t17, the roughness t18; u2).
+                pc.pass[3] = (node.reads[7] == RtRes::LightsSpec && lights_spec) ? 2u : 0u;
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
@@ -2435,8 +2449,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::Lights && !node.clear && lights_level(in.parts) == 1u) {
                 // Low's checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
                 groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
-            } else if (node.shader == RtShader::Reflect && !plan.paths && reflect_level(in.parts) < 3u && !plan.guides) {
-                // Below High, raw signals aside, a thread a 2 x 2 block (rt_reflect.hlsl main: a quarter of the pixels a frame).
+            } else if (node.shader == RtShader::Reflect && !plan.paths && !plan.guides) {
+                // Raw signals aside, a thread a 2 x 2 block (rt_reflect.hlsl main).
                 groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
                 groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
             } else if (node.grid == RtGrid::Tiles) {
@@ -2447,6 +2461,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.grid == RtGrid::Half) {
                 groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
                 groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
+            } else if (node.grid == RtGrid::HalfTiles) {
+                groups_x = ceil_div(ceil_div(in.width, 2u), 16u);
+                groups_y = ceil_div(ceil_div(in.height, 2u), 16u);
             } else if (node.grid == RtGrid::Cells) {
                 groups_x = rt::kSharcCells / 64u;
                 groups_y = 1u;
@@ -2477,7 +2494,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (timing_ && !begun) {
                 backend_.time_mark(stretch, false);
             }
-            done = backend_.dispatch(node.shader, binds, staged.groups[0], staged.groups[1]);
+            done = backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u), binds, staged.groups[0], staged.groups[1]);
             // Transmit's three dispatches are timed apart (kRtTimedExtraNames): its own stretch ends after the water's,
             // each of the other two has its own.
             unsigned last_stretch = stretch;
@@ -2593,7 +2610,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     }
                     clear_tried = true;
                 }
-                const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
+                const bool half_size = node.indirect && (node.grid == RtGrid::Half || node.grid == RtGrid::HalfTiles) && node.shader != RtShader::Indirect;
                 const Staged one = stage(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants,
                                          level_binds[count]);
                 if (!one.ready) {
@@ -2641,7 +2658,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 }
                 continue;
             }
-            const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
+            const bool half_size = node.indirect && (node.grid == RtGrid::Half || node.grid == RtGrid::HalfTiles) && node.shader != RtShader::Indirect;
             run(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants);
             continue;
         }

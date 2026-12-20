@@ -32,7 +32,8 @@ cbuffer FrameConstants : register(b0) {
                         // drops' buffer, y their tiles' and z their entries' first byte in the tiles' buffer, w how many
     uint4 g_mesh_at[3]; // where each arena's first byte is in its buffer (eight of them), then the rows'
     float4 g_sky;       // rgb: what a ray shows where it meets nothing, not even the dome read from the eye
-                        // (rt_shade.hlsli rt_look, the miss rule); w free
+                        // (rt_shade.hlsli rt_look, the miss rule); w: the closure's table of shares in the
+                        // items' buffer, its first byte as bits (surface_closure.hlsli pbr_dfg)
     float4 g_up;        // xyz: the player's up in the eye's space (where the sky is)
     float4 g_ray_before;   // rt_eye_ray of the frame before
     float4 g_before[3];    // the frame before's eye space from this frame's (rows of a 3x4 matrix): for a pixel whose

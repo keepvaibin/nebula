@@ -56,6 +56,7 @@ bool lamp_reaches(float3 from, float4 place, uint, uint point_) { return (g_blin
 
 // ---- The room: floor z 0, ceiling z 2, a wall at x 0 from the floor to kWall.
 constexpr float kRoomHigh = 2.0f, kWall = 0.5f;
+static float g_wall = kWall;  // how high it stands now (straddled)
 static bool room_sees(float3 at, float3 sample) {
     if (sample.z < kRoomHigh - 1e-3f) {
         return true;  // on the wall, which each side has its own face of (its normal tells them apart below)
@@ -63,7 +64,7 @@ static bool room_sees(float3 at, float3 sample) {
     if (at.x * sample.x >= 0.0f) {
         return true;
     }
-    return sample.z * at.x / (at.x - sample.x) >= kWall;
+    return sample.z * at.x / (at.x - sample.x) >= g_wall;
 }
 bool gi_sees(float3 at, float3 n, float3 sample) {
     if (g_blind && elsewhere(at)) {
@@ -251,6 +252,59 @@ static void room(int frames) {
         before.swap(now);
     }
     judge("bounce light either side of a wall", x, got, truth, {-1.0f, -0.6f, -0.3f, -0.1f, 0.0f, 0.1f, 0.3f, 0.6f, 1.0f}, 0.02);
+}
+
+// The pixel's own reservoir of the frame before was drawn by another pixel of its block, up to a pixel and a half away: over a wall's top
+// that one sees a light and the pixel does not. What is hidden from the pixel brings it nothing, its own history or a neighbour's; with the
+// wall gone, or lower, it brings its light; and over a moving eye each pixel takes what it sees itself. Planted (g_blind): what drew it is
+// believed, as a sample of the pixel's own surface once was (0.48 of the light through the wall).
+static void straddled() {
+    const float3 light = {1.0f, 1.0f, 1.0f}, sample = {-0.5f, 0.0f, kRoomHigh}, down = {0.0f, 0.0f, -1.0f};
+    const auto brought = [&](float x, float q, float high, bool own) {
+        GiReservoir fresh;  // its new ray met nothing that shines
+        fresh.at = {x + 0.1f, 0.0f, kRoomHigh};
+        fresh.n = down;
+        fresh.light = {0.0f, 0.0f, 0.0f};
+        fresh.m = 1.0f;
+        fresh.w = 0.0f;
+        GiOther others[kGiOthers];
+        for (GiOther& o : others) {
+            o = {fresh, {q, 0.0f, 0.0f}, kUp, false};
+        }
+        others[0].r.at = sample;
+        others[0].r.light = light;
+        others[0].r.m = 30.0f;
+        others[0].r.w = 1.0f / gi_target(light, sample, {q, 0.0f, 0.0f}, kUp);
+        others[0].own = own;
+        g_wall = high;
+        g_pixel = {q, 0.0f, 0.0f};
+        float sum = 0.0f;
+        uint seed = 5u;
+        (void)gi_share(fresh, others, 1u, {x, 0.0f, 0.0f}, kUp, 30.0f, sum, seed);
+        g_wall = kWall;
+        return sum;
+    };
+    bool hidden = true, open_ = true, eye = true;
+    float through = 0.0f;
+    for (const bool own : {true, false}) {
+        through = std::max(through, brought(0.16f, 0.17f, kWall, own));
+        hidden = hidden && brought(0.16f, 0.17f, kWall, own) == 0.0f;
+        open_ = open_ && brought(0.16f, 0.17f, 0.0f, own) > 0.1f && brought(0.17f, 0.16f, kWall, own) > 0.1f;
+        // The wall rises past the way to the light between two frames, and falls again.
+        open_ = open_ && brought(0.16f, 0.16f, 0.48f, own) > 0.1f && brought(0.16f, 0.16f, 0.48f, own) == brought(0.16f, 0.16f, 0.0f, own);
+        hidden = hidden && brought(0.16f, 0.16f, 0.49f, own) == 0.0f;
+        // The eye moves: pixels across the edge, each from a place a little to either side.
+        for (int k = 0; k < 60; ++k) {
+            const float x = 0.02f + 0.005f * static_cast<float>(k);
+            for (const float off : {-0.012f, 0.0f, 0.012f}) {
+                const float got = brought(x, x + off, kWall, own);
+                eye = eye && (room_sees({x, 0.0f, 0.0f}, sample) ? got > 0.0f : got == 0.0f);
+            }
+        }
+    }
+    const bool good = g_blind ? !hidden && through > 0.1f && !eye : hidden && open_ && eye;
+    g_ok = g_ok && good;
+    std::printf("a light over a wall's top, hidden from the pixel and not from what drew it: %.6f brought: %s\n", through, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A wall of one-ray pixels, each ray `bright` with a chance and 0.3 else, averaged over time as the filters do. `after`: the
@@ -561,6 +615,32 @@ static void light_gone() {
     std::printf("the age and the run of misses in one half float: %s\n", kept ? "ok" : "FAIL");
 }
 
+// A block's mirror rays (rt_mirror_rays, rt_rays_turn): over four frames each of its pixels has cast as often as the others, and what the
+// noise of a pixel shows (its mirrored share by the root of the rays left out) is never over what a metal with every ray shows. Planted: one
+// ray whatever the block mirrors, and a turn that never comes to a pixel.
+static void mirror_rays() {
+    const auto even = [](uint rays, bool stuck) {
+        int cast[4] = {0, 0, 0, 0};
+        for (uint f = 0u; f < 4u; ++f) {
+            const uint turn = rt_rays_turn(stuck ? f & 2u : f, rays);
+            for (uint k = 0u; k < 4u; ++k) {
+                cast[k] += static_cast<int>(turn >> k & 1u);
+            }
+        }
+        return cast[0] == static_cast<int>(rays) && cast[1] == cast[0] && cast[2] == cast[0] && cast[3] == cast[0];
+    };
+    double shown = 0.0, fault = 0.0;
+    for (int k = 1; k <= 100; ++k) {
+        const float mirrors = 0.01f * static_cast<float>(k);
+        const uint rays = rt_mirror_rays(mirrors);
+        shown = std::max(shown, rays < 4u ? mirrors * std::sqrt(4.0 / rays) : 0.0);
+        fault = std::max(fault, mirrors * 2.0);
+    }
+    const bool good = even(1u, false) && even(2u, false) && even(4u, false) && !even(1u, true) && !even(2u, true) && shown <= 0.25 && fault > 0.9;
+    g_ok = g_ok && good;
+    std::printf("a block's mirror rays: a dim block's noise shows %.2f of a ray's, with one ray for every block (the fault) %.2f: %s\n", shown, fault, good ? "ok" : "FAIL");
+}
+
 static void shadows() {
     double off = 0.0, noise = 0.0, left = 0.0;
     for (const float chance : {0.0f, 0.02f, 0.1f, 0.3f, 0.5f, 0.8f, 0.97f, 1.0f}) {
@@ -801,10 +881,12 @@ int main() {
         mirrors();
     shadow_passes();
     light_gone();
+    mirror_rays();
         shadows();
         second_toss();
         thin_shadow();
         rim();
+        straddled();
         lamps(1, 20000);
         lamps(8, 20000);
         room(fault ? 20000 : 200000);  // the strip is seldom met: many frames for a fair mean

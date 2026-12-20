@@ -31,6 +31,10 @@
 // Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
 // specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none). The radiance
 // cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
+// Two builds: NEBULA_RT_LENS 1 (rt_apply_lens.hlsl) on a frame with a black hole in view, 0 on every other, with no bent ray in it.
+#ifndef NEBULA_RT_LENS
+#define NEBULA_RT_LENS 0
+#endif
 #define NEBULA_RT_SHARC 1
 #include "rt_common.hlsli"
 #include "rt_shade.hlsli"
@@ -84,6 +88,7 @@ static const float kUnderGlowHue = 0.25f;
 // light of its own. At 1.4 rad over 5R, replacing the scene with its own warm rim, the lens read as a cartoon eye with a
 // hard round seam. `far_`: how far the pixel's own surface is along the ray (0: none, the sky): a surface nearer than
 // the hole's middle is not bent. False: no lens bends the ray.
+#if NEBULA_RT_LENS
 static const uint kLensesMost = 4u;          // g_lens: rt_glue.cpp kRtLensesMost
 static const float kLensReach = 3.0f;        // of R: where the game's warp ends (rt_glue.cpp kRtLensWarpReach)
 static const float kLensRimSheen = 0.12f;    // the photon ring's lift of what is seen
@@ -161,6 +166,7 @@ float3 rt_accretion(float3 place, float3 normal) {
 // A black hole's lens over this pixel (rt_lens): its share and what it shows, in the display's units.
 static float g_lens_share = 0.0f;
 static float3 g_lens_seen = float3(0.0f, 0.0f, 0.0f);
+#endif
 
 // The pixel's factor and added colour, the lens's view over them by its share. The clear layer (rt_clear.hlsl) is drawn
 // over them by the renderer where the game drew its first water or glass (RenderCore::rt_clear_over).
@@ -194,10 +200,12 @@ float lava_crust(float3 world, float footprint) {
 }
 
 void apply_put(uint2 id, float4 factor, float4 added) {
+#if NEBULA_RT_LENS
     if (g_lens_share > 0.0f) {
         factor.rgb *= 1.0f - g_lens_share;
         added.rgb = lerp(added.rgb, g_lens_seen, g_lens_share);
     }
+#endif
     g_factor[id] = rt_finite(factor);
     g_added[id] = rt_finite(added);
 }
@@ -280,6 +288,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // sun's, 5 the specular picture, 6 I as traced (before its limits), 7 I with no neighbour's reservoir
     // (rt_indirect.hlsl).
     const uint view = g_more.z >> 16u & 7u;
+#if NEBULA_RT_LENS
     // Through a black hole's lens: the bent ray's light over the scene's (the sky's too) by its share (apply_put); in
     // place of it where whole. A pixel the tracer names no surface is the sky only where no draw stands there either: a
     // draw it leaves out (no item: a thin rim, a part drawn past its prepass) is as near as the scene's depth puts it, and
@@ -301,6 +310,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
         }
     }
+#endif
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
         apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -409,9 +419,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The light as it falls, past white too (no console clamp at white): the display curve (rt_tone.hlsli rt_shoulder)
     // rolls a blazing sunlit face toward white keeping its hue, so the sun's highlights and the shade beside them keep
     // their whole range.
+#if NEBULA_RT_LENS
     if (g_lens[0].w > 0.0f) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
+#endif
     // The lamps' light, for the next frame's hits the screen shows.
     g_lamps_seen[id.xy] = rt_finite(float4(lamps, 0.0f));
     const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);

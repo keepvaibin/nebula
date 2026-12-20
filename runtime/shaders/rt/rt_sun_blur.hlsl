@@ -15,22 +15,31 @@
 // contact, and left its noise whole (a walking Koopa's feet). Outside the penumbra tiles V is copied through.
 #include "rt_bindings.hlsli"
 #include "rt_sample.hlsli"
+#include "rt_same_surface.hlsli"
 #include "rt_history.hlsli"
 
 Texture2D<float4> g_in : register(t9);         // rgb V, a frames / 16
 Texture2D<float> g_distance : register(t10);   // the occluder's distance, averaged (0: none)
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_normals : register(t12);   // S.normal: rg the smooth normal (rt_oct)
+Texture2D<float4> g_material : register(t13);  // b the flags (rt_common.hlsli kSurfaceTwoSided)
 Texture2D<float> g_tiles : register(t14);
+ByteAddressBuffer g_items : register(t1);
+Texture2D<uint2> g_item_map : register(t6);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
 static const float2 kDisc[8] = {float2(-0.613f, 0.617f), float2(0.170f, -0.040f), float2(-0.299f, -0.792f), float2(0.645f, 0.493f),
                                 float2(-0.651f, -0.111f), float2(0.418f, -0.766f), float2(0.034f, 0.915f), float2(0.873f, -0.137f)};
 
-bool in_penumbra(uint2 pixel) {
+static const int kGroupSide = 16;  // a group is one tile of rt_sun_tiles.hlsl's (the walk's dispatch: RtGrid::Tiles)
+groupshared uint s_penumbra;
+// A disc of this many pixels at most is a hard shadow's: a tap counts by how near its V is to the pixel's, none from kHardStep apart.
+static const float kHardRadius = 2.0f, kHardStep = 0.25f;
+
+// Whether a tile or one beside it has a penumbra.
+bool in_penumbra(int2 tile) {
     uint across, down;
     g_tiles.GetDimensions(across, down);
-    const int2 tile = int2(pixel / 16u);
     float most = 0.0f;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -48,37 +57,57 @@ float3 unoct(float2 o) {
     return normalize(n);
 }
 
+// Whether the surface takes the sun from its far side too, as rt_sun.hlsl sun_ask has it: a sheet drawn from both sides, a crown of
+// leaves or a cloud (item word 14 bits 26-31).
+static const uint kTwoSided = 128u;
+bool lit_through(int2 px) {
+    if ((uint(g_material.Load(int3(px, 0)).b * 255.0f + 0.5f) & kTwoSided) != 0u) {
+        return true;
+    }
+    const uint item = g_item_map.Load(int3(px, 0)).x;
+    return item != 0u && g_items.Load(g_at.x + (item - 1u) * kItemBytes + 56u) >> 26u != 0u;
+}
+
 // The pixel a point of eye space falls on (rt_eye_ray undone).
 float2 pixel_of(float3 q) {
     const float2 slope = q.xy / max(-q.z, 1e-4f);
     return float2((slope.x - g_ray.y) / g_ray.x, (slope.y - g_ray.w) / g_ray.z);
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID) {
+[numthreads(kGroupSide, kGroupSide, 1)]
+void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
+    if (flat == 0u) {
+        s_penumbra = (g_more.z & 2048u) == 0u && in_penumbra(int2(group.xy)) ? 1u : 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
     if (id.x >= width || id.y >= height) {
         return;
     }
     const int2 pixel = int2(id.xy);
     const float4 centre = g_in.Load(int3(pixel, 0));
     const float4 guide = g_guide.Load(int3(pixel, 0));
-    if (guide.a == 0.0f || centre.a == 0.0f || !in_penumbra(id.xy) || (g_more.z & 2048u) != 0u) {  // raw signals: copied through
+    if (guide.a == 0.0f || centre.a == 0.0f || s_penumbra == 0u) {  // raw signals: copied through
         g_out[id.xy] = rt_finite(centre);
         return;
     }
     const float away = guide.r;
     const float pixel_wide = abs(g_ray.x) * away;  // a pixel's width at the surface
     const float3 n = unoct(g_normals.Load(int3(pixel, 0)).rg);
-    // The penumbra on the surface: 2 tan(d) x the caster's distance, over how squarely the sun meets the surface (B4;
-    // a sheet lit from behind by |n.s|).
-    const float penumbra = 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(abs(dot(n, g_sun.xyz)), 0.2f);
+    // The penumbra on the surface: 2 tan(d) x the caster's distance, over how squarely the sun meets the surface (B4). None where the
+    // face is turned from the sun (skin takes light past the turn): what shades it there is its own curve, and a disc widened five
+    // times by the grazing sun carried the lit side's V round into it. A sheet lit from behind has its penumbra as from before.
+    float nl_sun = dot(n, rt_sun_about(n));
+    [branch] if (nl_sun < 0.0f && lit_through(pixel)) {
+        nl_sun = -nl_sun;
+    }
+    const float penumbra = nl_sun > 0.0f ? 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(nl_sun, 0.35f) : 0.0f;
     float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
     // a: the frames averaged over rt_sun_time.hlsl's most (16 at 60 a second, times rt_history_scale): the samples they are
     // at any rate.
     radius *= clamp(sqrt(8.0f / max(rt_age_of(centre.a) * 16.0f * rt_history_scale(), 1.0f)), 1.0f, 2.0f);
-    const bool second = g_pass.y != 0u;
+    const bool second = g_pass.y != 0u, hard = radius <= kHardRadius;
     if (second) {
         radius = max(radius * 0.5f, 1.0f);
     }
@@ -104,14 +133,17 @@ void main(uint3 id : SV_DispatchThreadID) {
             continue;
         }
         const float3 there = rt_eye_ray(g_ray, float2(at) + 0.5f) * near.r;
-        if (abs(dot(normal, there - place)) > off_plane || dot(normal, rt_unpack_normal(near.a)) < 0.9f) {
+        if (abs(dot(normal, there - place)) > off_plane || dot(normal, rt_unpack_normal(near.a)) < kRtSameFacing) {
             continue;
         }
         const float4 theirs = g_in.Load(int3(at, 0));
         if (theirs.a == 0.0f) {
             continue;  // turned from the sun (rt_sun_time.hlsl): no sample of V
         }
-        const float w = exp(-2.0f * dot(kDisc[k], kDisc[k]));
+        // Across a hard shadow's edge no light is spread: a fiftieth of the lit side's on skin in full shade shows (pbr_scattered_shadow).
+        const float3 off = abs(theirs.rgb - centre.rgb);
+        const float apart = max(off.r, max(off.g, off.b));  // in any colour: a tinted shade's edge is one
+        const float w = exp(-2.0f * dot(kDisc[k], kDisc[k])) * (hard ? saturate(1.0f - apart / kHardStep) : 1.0f);
         sum += theirs.rgb * w;
         weight += w;
     }

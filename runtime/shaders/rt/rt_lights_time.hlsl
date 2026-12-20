@@ -21,7 +21,7 @@
 // asked about the other's change. A highlight that stays (a lamp's on a floor) is its history, kept; one that
 // starts is let in as the history follows. While the history is young (a cut, a surface just come into view) this frame's
 // part is the mean of the pixel's own surface about it, less of it the older the history and the smoother the face: the
-// // pass over space after it (rt_spec_space.hlsl) has nothing to go by yet, and one frame's highlight as traced left a pinhole
+// pass over space after it (rt_spec_space.hlsl) has nothing to go by yet, and one frame's highlight as traced left a pinhole
 // wherever its one ray met no lamp. A spike in either is brought down first (rt_outlier), its colour scaled whole. Folded into the reflections' raw signal instead, divided by the specular
 // albedo (as small as 0.02), the filters there moved it as the mirror image moves, and where no ray was traced it was
 // drawn raw over five pixels (Revision 3, section 3 step 4).
@@ -29,6 +29,7 @@
 #include "rt_frame.hlsli"
 #include "rt_lobe.hlsli"
 #include "rt_same_surface.hlsli"
+#include "rt_tile.hlsli"
 #include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);            // this frame's shares, one ray each
@@ -41,7 +42,6 @@ Texture2D<float4> g_moments_before : register(t14);            // the frame befo
 // r, g: the luminance's first and second moment over time; b, a: the short average about the pixel (rt_history.hlsli), its
 // spread below 0 where the average moved by more than a quarter (rt_reactive.hlsl).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_moments : register(u1);
-Texture2D<float4> g_reservoirs_now : register(t15);           // this frame's reservoirs: b the kept light's weight
 Texture2D<float4> g_spec_raw : register(t16);                 // the lamps' highlights as traced (g_pass.w bit 1)
 Texture2D<float4> g_spec_before : register(t17);              // the frame before's over time: rgb, a the frames held
 Texture2D<float4> g_material : register(t18);                 // r the surface's roughness (rt_lobe_rough: its coat's if sharper)
@@ -55,33 +55,29 @@ float most_frames() {
     return 32.0f * rt_history_scale();
 }
 
-bool same_surface(float4 guide, float4 before, float away) {
-    return rt_same_surface_before(guide, before, away);  // the same item, distance and facing (rt_same_surface.hlsli)
-}
-
 // The highlights' filter (above): the frames held at 60 a second on a mirror and on a face of roughness kSpecRough or more.
 static const float kSpecSharpFrames = 6.0f, kSpecRoughFrames = 24.0f, kSpecRough = 0.5f;
 // The frames (at 60 a second) over which a new highlight goes from its surface's mean to its own, and the roughness from
 // which it takes that mean whole.
 static const float kSpecYoungFrames = 8.0f, kSpecYoungRough = 0.15f;
 // The five by five about each pixel (the boiling filter's rings, the short average's taps), read from the group's tile:
-// its 8 x 8 pixels and two around (12 x 12, each at the picture's edge clamped as the taps are), each neighbour's object,
-// normal and raw read and its normal unpacked once for the group, not by each of the 25 pixels whose taps it is. The same
-// values summed in the same order: the direct reads' result bit for bit.
-static const int kTile = 12;
-groupshared float2 s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
-groupshared float3 s_normal[kTile * kTile];  // its normal unpacked; 0 where no surface
-groupshared float4 s_raw[kTile * kTile];     // g_raw there
-groupshared float s_spec[kTile * kTile];     // g_spec_raw's luminance there
+// its 16 x 16 pixels and two around (20 x 20: 1.6 reads a pixel where a group of 8 x 8 makes 2.3, each at the picture's edge clamped
+// as the taps are), packed (rt_tile.hlsli: 16 bytes a pixel). A tile with no surface reads no more; one where no ray brought
+// light says so without its taps being read (s_lit, s_spec_lit): their light is none, whichever of them count.
+static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;  // (the walk's dispatch: RtGrid::Tiles)
+static const int kTile = kGroupSide + 4;
+groupshared uint s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
+groupshared uint s_facing[kTile * kTile];  // its packed normal (0 where no surface); g_spec_raw's luminance there
+groupshared uint2 s_raw[kTile * kTile];    // g_raw there
+groupshared uint s_surface, s_lit, s_spec_lit;
 
 // The tap (x, y) about this thread's pixel, in the tile; and rt_same_surface_now by the tile.
 int tile_at(uint3 local, int x, int y) {
     return (int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x;
 }
-bool tile_same_surface(float4 guide, float3 normal, int e) {
-    const float3 near_normal = s_normal[e];
-    return dot(near_normal, near_normal) != 0.0f && s_slot[e].x == guide.g && s_slot[e].y == guide.b &&
-           dot(near_normal, normal) >= kRtSameFacing;
+bool tile_same_surface(uint slot, uint facing, float3 normal, int e) {
+    const uint near = s_facing[e] & 0xFFFFu;
+    return s_slot[e] == slot && near != 0u && rt_tile_faces(near, facing, normal);
 }
 
 // How much of its surface's mean a highlight takes with `frames` behind it: all with none, none from kSpecYoungFrames.
@@ -102,37 +98,57 @@ float4 spec_over_time(int2 pixel, float3 now, float4 history, float matched, boo
     if (history.a <= 0.0f) {
         return float4(now, 1.0f / most_frames());
     }
-    // Held near the short average; where the history is dark, up to it in the pixel's own colour now (none: as it was).
-    const float3 held = near ? rt_hold(history.rgb, now, s) : history.rgb;
+    // Held near the short average; where the history is dark, up to it in the colour of the highlights about the pixel (by its own ray's
+    // alone, one that met no lamp brought nothing up, and the pixel stayed a dark speck until it did).
+    const float3 held = near ? rt_hold(history.rgb, about, s) : history.rgb;
     const float count = min(rt_revalidated(history.a * most_frames() * matched) + 1.0f, rt_moved_frames(most, moved, rt_history_scale()));
     return float4(lerp(held, now, 1.0f / count), count / most_frames());
 }
 
-[numthreads(8, 8, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
+    if (flat == 0u) {
+        s_surface = 0u;
+        s_lit = 0u;
+        s_spec_lit = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
     {
-        const int2 origin = int2(group.xy) * 8 - 2;
-        for (int e = int(flat); e < kTile * kTile; e += 64) {
+        const int2 origin = int2(group.xy) * kGroupSide - 2;
+        for (int e = int(flat); e < kTile * kTile; e += kGroupThreads) {
             const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
-            s_slot[e] = near.gb;
-            s_normal[e] = near.a != 0.0f ? rt_unpack_normal(near.a) : float3(0.0f, 0.0f, 0.0f);
-            s_raw[e] = g_raw.Load(int3(at, 0));
-            if ((g_pass.w & 2u) != 0u) {
-                s_spec[e] = dot(max(g_spec_raw.Load(int3(at, 0)).rgb, 0.0f), kLuminance);
+            s_slot[e] = rt_halves(near.g, near.b);
+            float lit = 0.0f;
+            if (near.a != 0.0f) {
+                s_surface = 1u;  // (any writer: the same value, here and below)
+                const float4 rays = g_raw.Load(int3(at, 0));
+                s_raw[e] = rt_halves4(rays);
+                if (rays.g < 0.0f || any(rays.rba != 0.0f)) {
+                    s_lit = 1u;
+                }
+                if ((g_pass.w & 2u) != 0u) {
+                    lit = dot(max(g_spec_raw.Load(int3(at, 0)).rgb, 0.0f), kLuminance);
+                    if (lit > 0.0f) {
+                        s_spec_lit = 1u;
+                    }
+                }
             }
+            s_facing[e] = rt_halves(near.a, lit);
         }
-        GroupMemoryBarrierWithGroupSync();
     }
+    GroupMemoryBarrierWithGroupSync();
     if (id.x >= width || id.y >= height) {
         return;
     }
     const int2 pixel = int2(id.xy);
-    const float4 guide = g_guide.Load(int3(pixel, 0));
-    float3 raw = g_raw.Load(int3(pixel, 0)).rba;
     const bool spec = (g_pass.w & 2u) != 0u;  // the lamps' highlights filtered too (u2)
+    float4 guide = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (s_surface != 0u) {
+        guide = g_guide.Load(int3(pixel, 0));
+    }
     if (guide.a == 0.0f) {
         g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_moments[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -144,7 +160,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     }
     // Low's checkerboard (rt_lights.hlsl, R-2): a pixel the lights pass left out (g -1) takes its left or right
     // neighbour's share, whichever surface lies nearer its depth (both were traced; one with no surface is not one).
-    const bool left_out = g_raw.Load(int3(pixel, 0)).g < 0.0f;
+    const float4 own_rays = rt_whole4(s_raw[tile_at(local, 0, 0)]);
+    float3 raw = own_rays.rba;
+    const bool left_out = own_rays.g < 0.0f;
     float3 spec_raw = spec ? max(g_spec_raw.Load(int3(pixel, 0)).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     if (left_out) {
         const int2 left = int2(max(pixel.x - 1, 0), pixel.y), right = int2(min(pixel.x + 1, int(width) - 1), pixel.y);
@@ -168,16 +186,15 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float2 at = float2(id.xy) + motion.xy;  // the pixel's middle, moved, less the half a tap's middle stands at
             const float2 corner = floor(at);
             const float2 part = at - corner;
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(corner), int2(width, height), guide, away, rt_normal_before(normal),
+                                            rt_surface_moves(pixel, guide.r, motion), kRtSameFacing, then);
             for (int tap = 0; tap < 4; ++tap) {
+                if ((taken >> uint(tap) & 1u) == 0u) {
+                    continue;  // not its surface (rt_same_surface.hlsli)
+                }
                 const int2 offset = int2(tap & 1, tap >> 1);
                 const int2 from = int2(corner) + offset;
-                if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
-                    continue;
-                }
-                const float4 before = g_guide_before.Load(int3(from, 0));
-                if (!same_surface(guide, before, away)) {
-                    continue;
-                }
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
                 const float4 history = g_history.Load(int3(from, 0));
                 sum += history.rba * w;
@@ -202,21 +219,30 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // (On a bevel two pixels wide beside an electric rail's lamps the taps are few, and the short average tells it: RTAAA-050.)
     float3 first = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, lum_first = 0.0f, lum_square = 0.0f, spec_first = 0.0f, spec_square = 0.0f;
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
-            const int e = tile_at(local, x, y);
-            if ((x == 0 && y == 0) || !tile_same_surface(guide, normal, e) || s_raw[e].g < 0.0f) {
-                continue;  // (g below 0: left out by Low's checkerboard)
-            }
-            const float3 value = s_raw[e].rba;
-            const float lum = dot(value, kLuminance);
-            first += value;
-            lum_first += lum;
-            lum_square += lum * lum;
-            taps += 1.0f;
-            if (spec) {
-                spec_first += s_spec[e];
-                spec_square += s_spec[e] * s_spec[e];
+    const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
+    const bool spec_lit = spec && s_spec_lit != 0u;
+    [branch] if (s_lit == 0u && !spec_lit) {
+        taps = 24.0f;
+    } else {
+        for (int y = -2; y <= 2; ++y) {
+            for (int x = -2; x <= 2; ++x) {
+                const int e = tile_at(local, x, y);
+                if ((x == 0 && y == 0) || !tile_same_surface(slot, facing, normal, e)) {
+                    continue;
+                }
+                const float4 rays = rt_whole4(s_raw[e]);
+                if (rays.g < 0.0f) {
+                    continue;  // left out by Low's checkerboard
+                }
+                const float3 value = rays.rba;
+                const float lum = dot(value, kLuminance);
+                first += value;
+                lum_first += lum;
+                lum_square += lum * lum;
+                taps += 1.0f;
+                const float shone = f16tof32(s_facing[e] >> 16u);
+                spec_first += shone;
+                spec_square += shone * shone;
             }
         }
     }
@@ -242,22 +268,26 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             spec_raw *= min(1.0f, most / max(dot(spec_raw, kLuminance), 1e-6f));
         }
         const float spec_own = dot(spec_raw, kLuminance);
-        // A young highlight's mean about the pixel, itself among them, each held to the same limit.
+        float spec_moved;
+        const RtShort spec_near = rt_short(spec_first + spec_own, spec_square + spec_own * spec_own, taps + 1.0f, spec_was, short_most, spec_moved);
+        // The highlights' mean about the pixel, itself among them, each held to the same limit: what a young one takes, and the colour a
+        // history darker than its surroundings is brought up in (rt_hold's own bound).
         float3 spec_about = spec_raw;
-        [branch] if (near && spec_first > 0.0f && spec_young(spec_kept.a * most_frames() * matched) > 0.0f) {
+        [branch] if (near && spec_first > 0.0f &&
+                     (spec_young(spec_kept.a * most_frames() * matched) > 0.0f ||
+                      dot(spec_kept.rgb, kLuminance) < spec_near.mean - kRtHoldSpread * spec_near.spread - 0.01f)) {
             for (int my = -2; my <= 2; ++my) {
                 for (int mx = -2; mx <= 2; ++mx) {
                     const int e = tile_at(local, mx, my);
-                    if ((mx != 0 || my != 0) && tile_same_surface(guide, normal, e) && s_raw[e].g >= 0.0f) {
+                    const float shone = f16tof32(s_facing[e] >> 16u);
+                    if ((mx != 0 || my != 0) && shone > 0.0f && tile_same_surface(slot, facing, normal, e) && f16tof32(s_raw[e].x >> 16u) >= 0.0f) {
                         const int2 at = clamp(pixel + int2(mx, my), int2(0, 0), int2(width, height) - 1);
-                        spec_about += max(g_spec_raw.Load(int3(at, 0)).rgb, 0.0f) * min(1.0f, most / max(s_spec[e], 1e-6f));
+                        spec_about += max(g_spec_raw.Load(int3(at, 0)).rgb, 0.0f) * min(1.0f, most / max(shone, 1e-6f));
                     }
                 }
             }
         }
         spec_about /= taps + 1.0f;
-        float spec_moved;
-        const RtShort spec_near = rt_short(spec_first + spec_own, spec_square + spec_own * spec_own, taps + 1.0f, spec_was, short_most, spec_moved);
         // Raw signals for an outside denoiser: as traced (Low's fill and the spikes done).
         g_spec[id.xy] = rt_finite((g_more.z & 2048u) != 0u ? float4(spec_raw, 1.0f / most_frames())
                                                            : spec_over_time(pixel, spec_raw, spec_kept, matched, near, spec_near, spec_moved, spec_about));

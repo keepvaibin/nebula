@@ -28,6 +28,8 @@
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
 #include "galaxy/render/rt/rt_denoiser.h"
 
+#include <bit>
+#include <map>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -156,6 +158,13 @@ bool metal_reflects_metal() {
                  "the bounce is a mirror ray from the metal, started off its face");
     const std::string main_ = body(text, "void main(uint3 id");
     ok &= expect(holds(main_, "rt_metal_in_metal(") && holds(main_, "rt_metal_next("), "the pass asks for the bounce");
+    // A block casts fewer rays than its pixels by what it mirrors alone: never where its four are not one material, a raw signal is
+    // asked for, or its surface is new; the second ray is a whole block's; and the filter over time holds as many frames of light, not of rays.
+    const std::string rays = body(text, "uint block_rays("), time = body(shader("rt_reflect_time.hlsl"), "void main(uint3 id");
+    ok &= expect(holds(rays, "rt_mirror_rays(pbr_luminance(pbr_mirrors(") && holds(rays, "rt_same_surface_before(") && holds(rays, ".r < 1.5f") &&
+                     holds(main_, "const bool blocks = (g_more.z & 2048u) == 0u;") && holds(main_, "g_pass.y >= 3u && every &&") &&
+                     holds(time, "frames_now * taps / max(taps + left_out, 1.0f)"),
+                 "a dim block's fewer rays");
     // A twin: a polished saucer (0.1, metal 1) bounces, brushed steel past the limit and a painted wall do not.
     const auto bounces = [&](double r, double m) { return m >= metal && r < rough; };
     ok &= expect(bounces(0.1, 1.0) && !bounces(0.6, 1.0) && !bounces(0.1, 0.0), "which hits bounce");
@@ -671,11 +680,13 @@ bool a_groups_taps_are_its_tiles() {
     };
     const struct {
         const char* file;
+        const char* margin;
         int widest, most;
-    } passes[] = {{"rt_reflect_space.hlsl", 2, 24 * 24}};
+    } passes[] = {{"rt_reflect_space.hlsl", "const int margin = int(s_most) * step_, side = kGroupSide + 2 * margin;", 2, 24 * 24},
+                  {"rt_lights_space.hlsl", "const int margin = 2 * step_, side = kGroupSide + 2 * margin;", 2, 24 * 24}};
     for (const auto& pass : passes) {
         const std::string text = shader(pass.file);
-        ok &= expect(holds(text, "const int margin = 2 * step_, side = kGroupSide + 2 * margin;") && holds(text, "const int e = here + (y * side + x) * step_;") &&
+        ok &= expect(holds(text, pass.margin) && holds(text, "abs(x) + abs(y) > 2") && holds(text, "const int e = here + (y * side + x) * step_;") &&
                          holds(text, "for (int e = int(flat); e < side * side; e += kGroupThreads)") &&
                          holds(text, "const int here = (int(local.y) + margin) * side + int(local.x) + margin;") &&
                          holds(text, "const int2 at = clamp(corner + int2(e % side, e / side)") && holds(text, "kGroupSide = 16,"),
@@ -685,7 +696,83 @@ bool a_groups_taps_are_its_tiles() {
         }
         ok &= expect(!reads_right(2, 1, pass.most) && !reads_right(2 * pass.widest, 2 * pass.widest, pass.most), "a margin too small, or a step too wide, is told");
     }
-    return ok && expect(holds(shader("rt_reflect_space.hlsl"), "kTileMost = (kGroupSide + 8) * (kGroupSide + 8)"), "the tile's size");
+    const std::string lights = shader("rt_lights_space.hlsl"), mirrors = shader("rt_reflect_space.hlsl");
+    ok &= expect(holds(lights, "kTileMost = (kGroupSide + 4 * kWidestKept) * (kGroupSide + 4 * kWidestKept)") && constant(lights, "kWidestKept") == 2.0 &&
+                     holds(lights, "const bool kept = step_ <= kWidestKept;") && holds(lights, "if (kept && s_wanted != 0u) {"),
+                 "rt_lights_space.hlsl: the widest step reads the images, not a tile that does not hold its taps");
+    // The reflections' tile reaches as far as the widest taps any pixel of the group takes: told before the tile is read.
+    ok &= expect(holds(mirrors, "InterlockedMax(s_most, most);") && holds(mirrors, "uint most = 2u;") && holds(mirrors, "most = uint(max(reached, 0));") &&
+                     mirrors.find("InterlockedMax(s_most, most);") < mirrors.find("const int margin = int(s_most) * step_"),
+                 "rt_reflect_space.hlsl: the group's widest taps set the tile's margin");
+    return ok && expect(holds(mirrors, "kTileMost = (kGroupSide + 8) * (kGroupSide + 8)"), "the tile's size");
+}
+
+// The walk dispatches the groups a pass's own size asks for (rt_walk.h kRtNodes' grid against the shader's numthreads): a group of 16 x 16
+// on a grid of 8 x 8 runs every pixel four times over, one of 8 x 8 on a grid of 16 x 16 leaves three quarters of the picture unwritten.
+// Planted: each grid taken for the other. And the filters over time read their five by five from the group's tile: each tap's element is
+// the one the fill wrote from that tap's pixel, each element written once; planted: a margin of one.
+bool a_passes_groups_are_its_grids() {
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
+    std::string walk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto side_of = [](const std::string& text) {
+        const std::size_t at = text.find("[numthreads(");
+        if (at == std::string::npos) {
+            return 0;
+        }
+        const std::string size = text.substr(at + 12u, text.find(')', at) - at - 12u);
+        return size == "16, 16, 1" || (size == "kGroupSide, kGroupSide, 1" && (holds(text, "kGroupSide = 16,") || holds(text, "kGroupSide = 16;") || holds(text, "kGroupSide = 16u,"))) ? 16 : size == "8, 8, 1" ? 8 : 0;
+    };
+    int nodes = 0, wide = 0, wrong = 0, told = 0;
+    for (std::size_t at = walk.find("{RtShader::"); at != std::string::npos; at = walk.find("{RtShader::", at + 1u)) {
+        const std::size_t end = walk.find(',', at), grid_at = walk.find("RtGrid::", at), next = walk.find("{RtShader::", at + 1u);
+        if (grid_at == std::string::npos || (next != std::string::npos && grid_at > next)) {
+            continue;
+        }
+        const std::string grid = walk.substr(grid_at + 8u, walk.find_first_of(",}", grid_at) - grid_at - 8u);
+        const int asked = grid == "Tiles" || grid == "HalfTiles" ? 16 : grid == "Pixels" || grid == "Half" ? 8 : 0;
+        if (asked == 0) {
+            continue;
+        }
+        std::string file = "rt";
+        for (const char c : walk.substr(at + 11u, end - at - 11u)) {
+            file += c >= 'A' && c <= 'Z' ? std::string("_") + static_cast<char>(c - 'A' + 'a') : std::string(1u, c);
+        }
+        file = file == "rt_near_rays" ? "rt_near" : file == "rt_transmit_reference" ? "rt_transmit" : file;  // (the reference's is transmit's own main)
+        const int side = side_of(shader((file + ".hlsl").c_str()));
+        ++nodes;
+        wide += asked == 16 ? 1 : 0;
+        wrong += side != asked ? 1 : 0;
+        told += side != 24 - asked ? 1 : 0;
+        if (side != asked) {
+            std::printf("%s: groups of %d on a grid of %d\n", file.c_str(), side, asked);
+        }
+    }
+    bool ok = expect(nodes >= 40 && wide >= 8 && wrong == 0 && told == nodes, "every pass's groups are the size its grid dispatches");
+    const auto taps_right = [](int margin) {
+        const int side = 20;
+        std::vector<int> written(static_cast<std::size_t>(side * side), 0);
+        for (int flat = 0; flat < 256; ++flat) {
+            for (int e = flat; e < side * side; e += 256) {
+                ++written[static_cast<std::size_t>(e)];
+            }
+        }
+        bool right = std::all_of(written.begin(), written.end(), [](int n) { return n == 1; });
+        for (int k = 0; k < 256 * 25; ++k) {
+            const int px = k / 25 % 16, py = k / 25 / 16, x = k % 5 - 2, y = k % 25 / 5 - 2;
+            const int e = (py + 2 + y) * side + px + 2 + x;
+            right &= e >= 0 && e < side * side && e % side - margin == px + x && e / side - margin == py + y;
+        }
+        return right;
+    };
+    for (const char* file : {"rt_lights_time.hlsl", "rt_near_time.hlsl", "rt_sun_time.hlsl"}) {
+        const std::string text = shader(file);
+        ok &= expect(holds(text, "kTile = kGroupSide + 4;") && holds(text, "const int2 origin = int2(group.xy) * kGroupSide - 2;") &&
+                         holds(text, "for (int e = int(flat); e < kTile * kTile; e += kGroupThreads) {") &&
+                         (holds(text, "(int(local.y) + 2 + y) * kTile + int(local.x) + 2 + x") ||
+                          (holds(text, "const int here = (int(local.y) + 2) * kTile + int(local.x) + 2;") && holds(text, "const int e = here + y * kTile + x;"))),
+                     file);
+    }
+    return expect(ok && taps_right(2) && !taps_right(1), "a filter over time reads each tap from its own pixel's element");
 }
 
 // A lamp's highlight with no history behind it is its surface's mean, not one frame as traced (rt_lights_time.hlsl): the pass
@@ -698,7 +785,8 @@ bool a_new_highlight_is_its_surfaces_mean() {
     const double frames = constant(text, "kSpecYoungFrames"), rough = constant(text, "kSpecYoungRough");
     return expect(mean != std::string::npos && none != std::string::npos && mean < none && holds(body(text, "float spec_young("), "1.0f - frames /") &&
                       holds(body(text, "void main(uint3 id"), "spec_about /= taps + 1.0f;") &&
-                      holds(body(text, "void main(uint3 id"), "if (near && spec_first > 0.0f && spec_young(") && frames >= 4.0 && frames <= 15.0 &&
+                      holds(body(text, "void main(uint3 id"), "if (near && spec_first > 0.0f &&") &&
+                      holds(body(text, "void main(uint3 id"), "(spec_young(spec_kept.a * most_frames() * matched) > 0.0f ||") && frames >= 4.0 && frames <= 15.0 &&
                       rough > 0.0 && rough <= 0.3,
                   "rt_lights_time.hlsl: a highlight with no history takes its surface's mean before it is kept, lit itself or not");
 }
@@ -907,7 +995,7 @@ bool whole_rows_are_read_wide() {
 bool a_turned_faces_sun_is_no_sample() {
     const std::string sun = shader("rt_sun.hlsl"), time = shader("rt_sun_time.hlsl"), blur = shader("rt_sun_blur.hlsl"), tiles = shader("rt_sun_tiles.hlsl");
     bool ok = expect(holds(sun, "if (!layer_two) {\n                    v.w = kSunUnasked;") && holds(shader("rt_frame.hlsli"), "kSunUnasked = -1.0f;"), "rt_sun.hlsl: a turned face is told apart");
-    ok &= expect(holds(tiles, "asked.a < 0.0f ? 0u") && holds(time, "near.a != 0.0f && s_raw[e].a >= 0.0f") && holds(time, "raw.a < 0.0f ? 0.0f : 1.0f") &&
+    ok &= expect(holds(tiles, "asked.a < 0.0f ? 0u") && holds(time, "near.a != 0.0f && asked.a >= 0.0f ? near.a : 0.0f") && holds(time, "raw.a < 0.0f ? 0.0f : 1.0f") &&
                          holds(time, "if (!(history.a > 0.0f)) {") && holds(time, "return was.a > 0.0f ?") && holds(blur, "if (theirs.a == 0.0f) {") &&
                          holds(blur, "centre.a == 0.0f"),
                  "the sun's filter takes it for no sample, over time and over space");
@@ -944,7 +1032,7 @@ bool the_suns_rays_are_counted_as_taken() {
     const std::string sun = shader("rt_sun.hlsl"), time = shader("rt_sun_time.hlsl");
     bool ok = expect(holds(sun, "rt_part_ultra(kPartSun) && second_ray_wanted(pixel, guide, int2(width, height))") &&
                          holds(sun, "return rt_toss_twice(was.a > 0.0f ? dot(was.rgb, (1.0f / 3.0f).xxx) : -1.0f);") &&
-                         holds(time, "rt_part_ultra(kPartSun) && rt_toss_twice(s_was[e]) ? 2.0f : 1.0f"),
+                         holds(time, "rt_part_ultra(kPartSun) && rt_toss_twice(was_there) ? 2.0f : 1.0f"),
                      "the second ray is asked and counted by the same rule");
     ok &= expect(holds(sun, "int2(floor(float2(px) + motion.xy + 0.5f))") && holds(time, "int2(floor(float2(at) + motion.xy + 0.5f))"), "and at the same place of the history");
     return ok && expect(holds(sun, "if (g_pass.w == 0u || (g_more.z & 2048u) != 0u || !rt_history()) {"), "without a history of its own it takes both");
@@ -1232,8 +1320,215 @@ bool the_clear_layer_averages_light() {
 // image is looked for where it stood (rt_reflect_time.hlsl; the optics: rt_reuse_tests.cpp).
 bool a_reflections_history_goes_with_its_surface() {
     const std::string space = shader("rt_reflect_space.hlsl"), time = body(shader("rt_reflect_time.hlsl"), "void main(uint3 id");
-    return expect(holds(space, "rt_lobe_blurred(") && holds(space, "kFewTaps"), "rt_reflect_space.hlsl: the body's lobe sets the taps, and few are told") &
-           expect(holds(time, "normal_then(") && holds(time, "rt_mirrored(") && holds(time, "bulge_at("), "rt_reflect_time.hlsl: a moving and a curved mirror");
+    // A coated body's frames are counted by its coat's lobe (rt_reflect_time.hlsl) and its blur widened by those same frames: by the body's
+    // own, the planted fault, a lacquer's settled average of 8 frames passed for half of 32 and its blur stayed twice as wide.
+    const auto frames_of = [](double rough) { return 8.0 + 24.0 * std::clamp((rough - 0.05) / 0.25, 0.0, 1.0); };
+    const double body_rough = 0.5, coat = 0.05, held = frames_of(coat);
+    bool ok = expect(std::sqrt(frames_of(coat) / held) == 1.0 && std::sqrt(frames_of(body_rough) / held) > 1.9, "a settled coat widens nothing; by its body it would twofold");
+    ok &= expect(holds(space, "saturate((behind.a - 0.05f) / 0.25f)") && holds(time, "about.spread, roughness)") && !holds(body(space, "void main(uint3 id"), "g_item_map"),
+                 "rt_reflect_space.hlsl: the frames by the lobe they were counted by, kept with them");
+    ok &= expect(holds(shader("rt_spec_space.hlsl"), "own = rt_lobe_blurred(") && !holds(body(shader("rt_spec_space.hlsl"), "void main(uint3 id"), "rt_lobe_rough("),
+                 "rt_spec_space.hlsl: a lacquer's body is smoothed as a rough face");
+    // A silhouette before the mirrored sky: the first step's mean of one miss and eight hits ten units off is no miss's length (the planted
+    // fault reads it so), and the sign, which a half float keeps, still says what the pixel's own ray met.
+    const double none = constant(shader("rt_frame.hlsli"), "kNoOccluder"), mean_length = (none + 8.0 * 10.0) / 9.0;
+    const auto is_miss = [&](double handed) { return handed < 0.0 || handed >= none; };
+    ok &= expect(none > 60000.0 && mean_length < none && !is_miss(mean_length) && is_miss(-mean_length) && is_miss(none) && !is_miss((8.0 * 10.0 + none) / 9.0),
+                 "a miss beside near hits is told by its sign, not its length");
+    ok &= expect(holds(space, "const bool missed = centre.a < 0.0f || centre.a >= kNoOccluder;") && holds(space, "const float handed = step_ == 1 && missed ? -reach : reach;") &&
+                     holds(space, "near.a != 0.0f ? abs(value.a) : 0.0f") && holds(space, "step_ == 1 ? centre.a : own_length") && !holds(space, "widen, centre.a >= kNoOccluder"),
+                 "rt_reflect_space.hlsl: the first step hands on that a ray met nothing, the last hands on a length");
+    return ok & expect(holds(space, "rt_lobe_blurred_by(") && holds(space, "kFewTaps"), "rt_reflect_space.hlsl: the body's lobe sets the taps, and few are told") &
+           expect(holds(time, "rt_footprint(") && holds(time, "rt_mirrored(") && holds(time, "bulge_at("), "rt_reflect_time.hlsl: a moving and a curved mirror");
+}
+
+// A filter's group keeps little (rt_tile.hlsli): a processor runs as many groups at a time as its shared memory holds, and 16 KB a group
+// (the planted fault: the same tile unpacked) left room for two. Counted from the text: each groupshared array's elements by its words.
+bool a_groups_memory_is_small() {
+    const auto bytes_of = [](const std::string& text) {
+        std::map<std::string, double> sides;
+        for (const char* name : {"kGroupSide", "kTile", "kTileMost", "kWidestKept"}) {
+            const std::string is = std::string(name) + " = ";
+            const std::size_t at = text.find(is);
+            if (at == std::string::npos) {
+                continue;
+            }
+            const std::string value = text.substr(at + is.size(), text.find_first_of(";,", at) - at - is.size());
+            const double group = sides.count("kGroupSide") != 0u ? sides["kGroupSide"] : 8.0;
+            sides[name] = value == "kGroupSide + 4"   ? group + 4.0
+                          : value == "kGroupSide + 2" ? group + 2.0
+                          : value == "(kGroupSide + 8) * (kGroupSide + 8)" || value == "(kGroupSide + 4 * kWidestKept) * (kGroupSide + 4 * kWidestKept)"
+                              ? (group + 8.0) * (group + 8.0)
+                              : std::atof(value.c_str());
+        }
+        double bytes = 0.0;
+        for (std::size_t at = text.find("\ngroupshared "); at != std::string::npos; at = text.find("\ngroupshared ", at + 1u)) {
+            const std::string line = text.substr(at + 13u, text.find(';', at) - at - 13u);
+            const std::string type = line.substr(0u, line.find(' '));
+            const double words = type.back() >= '2' && type.back() <= '4' ? type.back() - '0' : 1.0;
+            const double many = holds(line, "[kTile * kTile]") ? sides["kTile"] * sides["kTile"] : holds(line, "[kTileMost]") ? sides["kTileMost"] : 1.0;
+            bytes += 4.0 * words * many * static_cast<double>(1 + std::count(line.begin(), line.end(), ','));  // each name of one declaration
+        }
+        return bytes;
+    };
+    bool ok = expect(bytes_of("x\ngroupshared uint a, b, c;\ngroupshared uint2 d;\n") == 20.0, "every name of a declaration is counted");
+    ok &= expect(bytes_of(shader("rt_lights_time.hlsl")) == 6412.0, "rt_lights_time.hlsl: its tile and three words beside it");
+    const struct {
+        const char* file;
+        double most;
+    } filters[] = {{"rt_sun_time.hlsl", 7200.0}, {"rt_sun_blur.hlsl", 7200.0}, {"rt_near_time.hlsl", 7200.0}, {"rt_lights_time.hlsl", 7200.0}, {"rt_lights_variance.hlsl", 7200.0},
+                   {"rt_lights_space.hlsl", 7200.0}, {"rt_spec_space.hlsl", 7200.0}, {"rt_indirect_up.hlsl", 7200.0}, {"rt_reflect_time.hlsl", 7200.0},
+                   {"rt_reflect_space.hlsl", 9300.0}};
+    for (const auto& filter : filters) {
+        const double bytes = bytes_of(shader(filter.file));
+        std::printf("  %s: %.0f bytes a group\n", filter.file, bytes);
+        ok &= expect(bytes >= 4.0 && bytes <= filter.most, filter.file);
+    }
+    return ok && expect(bytes_of("\nstatic const int kGroupSide = 16, k = 1;\nstatic const int kTile = kGroupSide + 4;\ngroupshared float2 a[kTile * kTile];\ngroupshared float3 "
+                                 "b[kTile * kTile];\ngroupshared float4 c[kTile * kTile];\ngroupshared float d[kTile * kTile];\n") == 16000.0,
+                        "the unpacked tile is told");
+}
+
+// What a tile's word gives back (rt_tile.hlsli): a light's channels within half a step of its brightest's 511, a direction within a tenth of a
+// degree, a roughness its very byte. The planted fault: the exponent left where rounding reaches the next power of two, half the light.
+bool a_packed_tile_is_what_it_was() {
+    const std::string tile = shader("rt_tile.hlsli");
+    bool ok = expect(holds(tile, "int e = max(int(asuint(most) >> 23u) - 127, -16) + 16;") && holds(tile, "float scale = asfloat(uint(127 + 24 - e) << 23u);") &&
+                         holds(tile, "if (uint(most * scale + 0.5f) > 511u) {") && holds(tile, "asfloat((127u + (packed >> 27u) - 24u) << 23u)") &&
+                         holds(tile, "* 4094.0f + 0.5f") && holds(tile, "/ 4094.0f * 2.0f - 1.0f"),
+                     "rt_tile.hlsli's forms");
+    const auto worst = [](bool next_power) {
+        double most_off = 0.0;
+        std::uint32_t seed = 7u;
+        for (int n = 0; n < 200000; ++n) {
+            seed = seed * 1664525u + 1013904223u;
+            float light[3];
+            const float size = std::exp2(static_cast<float>(seed >> 8u & 1023u) / 1023.0f * 30.0f - 14.0f);
+            for (int c = 0; c < 3; ++c) {
+                seed = seed * 1664525u + 1013904223u;
+                light[c] = std::min(size * static_cast<float>(seed >> 8u & 4095u) / 4095.0f, 65408.0f);
+            }
+            light[n % 3] = std::min(n % 5 == 0 ? std::nextafter(size, 0.0f) : size, 65408.0f);
+            const float most = std::max({light[0], light[1], light[2]});
+            int e = std::max(static_cast<int>(std::bit_cast<std::uint32_t>(most) >> 23u) - 127, -16) + 16;
+            float scale = std::bit_cast<float>(static_cast<std::uint32_t>(127 + 24 - e) << 23u);
+            if (next_power && static_cast<std::uint32_t>(most * scale + 0.5f) > 511u) {
+                e += 1;
+                scale *= 0.5f;
+            }
+            const float back = std::bit_cast<float>((127u + static_cast<std::uint32_t>(e) - 24u) << 23u);
+            for (const float v : light) {
+                most_off = std::max(most_off, std::abs(static_cast<double>(static_cast<float>(static_cast<std::uint32_t>(v * scale + 0.5f) & 511u) * back) - v) / most);
+            }
+        }
+        return most_off;
+    };
+    ok &= expect(worst(true) <= 0.5 / 256.0 + 1e-6, "a light is within half a step");
+    ok &= expect(worst(false) > 0.4, "the exponent left behind would lose the light");
+    const double step = 2.0 / 4094.0;  // the octahedral square's; a step across it turns a direction by at most about twice as much
+    return ok & expect(step * 2.0 * 180.0 / 3.14159265 < 0.1, "a direction is within a tenth of a degree");
+}
+
+// A hard shadow's edge on skin lets no light into the shade (rt_sun_time.hlsl, rt_sun_blur.hlsl): the curve of skin takes V to the power 2/3
+// (pbr_scattered_shadow), so a hundredth of the sun shows as a twentieth. A pixel of V 0 with the lit side a pixel away, new on the
+// picture and blurred twice; the planted faults, each as it was: three quarters of the mean, a disc that crosses the edge, and a
+// disc widened by a sun that grazes a turned face.
+bool a_hard_shadows_edge_stays_dark() {
+    const std::string time = shader("rt_sun_time.hlsl"), blur = shader("rt_sun_blur.hlsl");
+    bool ok = expect(holds(time, "const bool edge = max(spread.r, max(spread.g, spread.b)) > kEdgeSpread && all(raw.rgb < 0.05f);") && holds(time, "lerp(mean, raw.rgb, edge ? 1.0f : 0.25f)"),
+                     "rt_sun_time.hlsl: a new pixel beside an edge keeps its own ray");
+    // A shade a coloured pane tints is no full shade: by its red alone, the planted fault, cyan light passed for none and one ray was kept.
+    const auto full_shade = [](double r, double g, double b) { return std::max(r, std::max(g, b)) < 0.05; };
+    ok &= expect(full_shade(0.0, 0.0, 0.0) && full_shade(0.04, 0.04, 0.04) && !full_shade(0.0, 0.8, 0.8) && !full_shade(0.0, 0.0, 0.5) && !full_shade(0.6, 0.0, 0.0),
+                 "dark in every colour is full shade, and no tint is");
+    // A leaf or a cloud lit from behind keeps its penumbra; skin turned from the sun has none; under two suns every face is toward its own.
+    ok &= expect(holds(blur, "float nl_sun = dot(n, rt_sun_about(n));") && holds(blur, "if (nl_sun < 0.0f && lit_through(pixel)) {") && holds(blur, "nl_sun = -nl_sun;") &&
+                     holds(body(blur, "bool lit_through("), "& kTwoSided) != 0u") && holds(body(blur, "bool lit_through("), "kItemBytes + 56u) >> 26u != 0u") &&
+                     constant(blur, "kTwoSided") == 128.0 && holds(shader("rt_common.hlsli"), "kSurfaceTwoSided = 128u") &&
+                     holds(shader("rt_sun.hlsl"), "a.through = own_item != 0u ? float(g_items.Load(g_at.x + (own_item - 1u) * kItemBytes + 56u) >> 26u) / 63.0f : 0.0f;"),
+                 "rt_sun_blur.hlsl: the sheets lit through are rt_sun.hlsl's");
+    const auto wide = [](double nl, bool sheet) {
+        nl = nl < 0.0 && sheet ? -nl : nl;
+        return nl > 0.0 ? 1.0 / std::max(nl, 0.35) : 0.0;
+    };
+    ok &= expect(wide(-0.7, true) == wide(0.7, true) && wide(-0.2, false) == 0.0 && wide(0.7, false) > 0.0, "a sheet's penumbra from behind is its penumbra from before");
+    ok &= expect(holds(blur, "hard = radius <= kHardRadius;") && holds(blur, "(hard ? saturate(1.0f - apart / kHardStep) : 1.0f)") &&
+                     holds(blur, "nl_sun > 0.0f ? 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(nl_sun, 0.35f) : 0.0f") && holds(blur, "rt_unpack_normal(near.a)) < kRtSameFacing") &&
+                     !holds(blur, "abs(dot(n, g_sun.xyz))") && holds(blur, "const float apart = max(off.r, max(off.g, off.b));"),
+                 "rt_sun_blur.hlsl: a hard shadow's disc stops at its edge, and a turned face has none");
+    const double hard_step = constant(blur, "kHardStep");
+    const auto shown = [&](bool edge_kept, bool edge_stops) {
+        double v[33] = {}, next[33] = {};
+        for (int x = 0; x < 33; ++x) {  // the caster's side under 16, lit from there
+            double mean = 0.0;
+            for (int k = -2; k <= 2; ++k) {
+                mean += std::clamp(x + k, 0, 32) >= 16 ? 0.2 : 0.0;
+            }
+            const double raw = x >= 16 ? 1.0 : 0.0, spread = std::sqrt(std::max(mean - mean * mean, 0.0));
+            v[x] = edge_kept && spread > 0.25 && raw < 0.05 ? raw : 0.75 * mean + 0.25 * raw;
+        }
+        for (int run = 0; run < 2; ++run) {
+            for (int x = 0; x < 33; ++x) {
+                double sum = v[x], weight = 1.0;
+                for (int k = -1; k <= 1; k += 2) {
+                    const double there = v[std::clamp(x + k, 0, 32)];
+                    const double w = 4.0 * std::exp(-1.2) * (edge_stops ? std::clamp(1.0 - std::abs(there - v[x]) / hard_step, 0.0, 1.0) : 1.0);
+                    sum += there * w;
+                    weight += w;
+                }
+                next[x] = sum / weight;
+            }
+            std::copy(std::begin(next), std::end(next), std::begin(v));
+        }
+        return *std::max_element(v, v + 16);
+    };
+    ok &= expect(shown(true, true) < 0.01, "no light is left in the shade beside a hard edge");
+    return ok & expect(shown(false, true) > 0.1 && shown(true, false) > 0.1, "the mean, or the disc, across it would leave some");
+}
+
+// A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it
+// would have seen without that ray is not laid over it, and a lamp that ray meets is seen there, for no other way brings it.
+bool a_traced_mirror_takes_the_skys_place() {
+    const std::string shade = shader("rt_shade.hlsli"), mirror = shader("rt_reflect.hlsl"), lit = body(shade, "float3 rt_hit_lit(");
+    const std::string bounce = body(mirror, "void main(uint3 id");
+    return expect(holds(lit, "const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(") && holds(lit, "given = (options & kRtShadeMirrorGiven) != 0u;"),
+                  "rt_shade.hlsli: the light a mirror's ray brought is what the mirror shows") &
+           expect(holds(mirror, "given = kRtShadeMirrorGiven;") && holds(mirror, "metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown,"),
+                  "rt_reflect.hlsl: a metal whose mirror way was traced says so, and the lamps on it are seen") &
+           expect(constant(shade, "kRtShadeMirrorGiven") == 64.0 && constant(shade, "kRtShadeLampsShown") == 128.0 && !bounce.empty(), "each option its own bit");
+}
+
+// A thing that bends keeps its history (rt_same_surface.hlsli rt_footprint): a limb that turns by 30 degrees a frame, its normal then found
+// among the four pixels about where it was. Asked to face as the eye's turn alone would have it, the planted fault, no tap is its own.
+bool a_bending_surface_keeps_its_history() {
+    const std::string same = shader("rt_same_surface.hlsli");
+    bool ok = expect(holds(same, "float best = kRtTurnMost;") && constant(same, "kRtTurnMost") == 0.8, "rt_same_surface.hlsli: the turn a moving surface may take");
+    for (const char* file : {"rt_sun_time.hlsl", "rt_lights_time.hlsl", "rt_near_time.hlsl", "rt_clear_time.hlsl", "rt_reflect_time.hlsl"}) {
+        const std::string text = shader(file);
+        ok &= expect(holds(text, "rt_footprint(g_guide_before,") && (holds(text, "rt_surface_moves(pixel, guide.r, motion)") || holds(text, "normal_before, moves, kRtSameFacing, then)")), file);
+    }
+    const double facing = constant(same, "kRtSameFacing"), turn = std::cos(30.0 * 3.14159265 / 180.0);
+    const auto kept = [&](bool moves) {
+        const double best = moves && turn > 0.8 ? 1.0 : turn;  // the taps all face as the limb did: the nearest is each of them
+        return best >= facing;
+    };
+    return ok & expect(kept(true) && !kept(false), "a turn of 30 degrees keeps it, and would lose it");
+}
+
+// The opaque layer's surfaces and the composite without what a frame seldom has (the waves' normals; a black hole's lens): those are in
+// builds of their own, so each stays small (DUO1/F-036: 91 KB and 278 KB of code for every pixel).
+bool the_seldom_is_built_apart() {
+    const std::string surface = shader("rt_surface.hlsl"), clear = shader("rt_surface_clear.hlsl"), apply = shader("rt_apply.hlsl"), lens = shader("rt_apply_lens.hlsl");
+    return expect(holds(surface, "#define NEBULA_RT_SURFACE_CLEAR 0") && holds(clear, "#define NEBULA_RT_SURFACE_CLEAR 1") && holds(clear, "#include \"rt_surface.hlsl\""),
+                  "rt_surface.hlsl: the waves in the clear layer's build") &
+           expect(holds(lens, "#define NEBULA_RT_LENS 1") && holds(lens, "#include \"rt_apply.hlsl\"") && holds(apply, "#if NEBULA_RT_LENS"), "rt_apply.hlsl: the lens in a build of its own");
+}
+
+// A tint that jumps (rt_sun_tiles.hlsl jump_at): a way that runs off the surface says nothing and the other is asked. Answered for both, the
+// planted fault, a leaf's ragged rim showed one ray's noise.
+bool a_tints_other_way_is_asked() {
+    const std::string at = body(shader("rt_sun_tiles.hlsl"), "float jump_at(");
+    return expect(!at.empty() && !holds(at, "return 0.0f;") && holds(at, "return asked ? least : 0.0f;"), "rt_sun_tiles.hlsl: each way is asked for itself");
 }
 
 int main(int argc, char** argv) {
@@ -1256,6 +1551,14 @@ int main(int argc, char** argv) {
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
     ok &= a_groups_taps_are_its_tiles();
+    ok &= a_passes_groups_are_its_grids();
+    ok &= a_groups_memory_is_small();
+    ok &= a_packed_tile_is_what_it_was();
+    ok &= a_hard_shadows_edge_stays_dark();
+    ok &= a_traced_mirror_takes_the_skys_place();
+    ok &= a_bending_surface_keeps_its_history();
+    ok &= the_seldom_is_built_apart();
+    ok &= a_tints_other_way_is_asked();
     ok &= a_new_highlight_is_its_surfaces_mean();
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();

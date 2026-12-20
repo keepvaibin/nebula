@@ -624,6 +624,9 @@ public:
         WaterHandle indices = kNoWaterHandle;
         std::uint32_t index_count = 0u;
         Vec3 translation{};
+        // Which triangles these are: another number once the stream's own vertices, slots or triangles were replaced (a ring snapped to a
+        // new place as the eye moved, its slots handed to other triangles). A structure refitted over them would keep the old ones' tree.
+        std::uint64_t revision = 0u;
     };
     [[nodiscard]] const std::vector<TracedRing>& traced() const noexcept { return traced_; }
     [[nodiscard]] const WaterGpuStats& stats() const noexcept { return stats_; }

@@ -13,6 +13,12 @@
 // height map puts the look where it has one (pbr/surface_height.hlsli). Nothing here runs a program of the game's, and
 // nothing branches on which material it is. The opaque layer's surfaces take the frame's decals (the game's footprints:
 // pbr/surface_decal_core.hlsli, g_stage.xy) here, before any pass lights them.
+//
+// Two builds. NEBULA_RT_SURFACE_CLEAR 0 is the opaque layer's, with no wave in it: water is the clear layer's however the game draws
+// it. 1 (rt_surface_clear.hlsl) is the clear layer's, and the opaque layer's too where the clear layer is off.
+#ifndef NEBULA_RT_SURFACE_CLEAR
+#define NEBULA_RT_SURFACE_CLEAR 0
+#endif
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
 #include "rt_shade.hlsli"
 #include "../pbr/exact_hit.hlsli"
@@ -68,6 +74,7 @@ float3 surface_before(RtCorners c, float3 weight, uint first_row) {
     return before;
 }
 
+#if NEBULA_RT_SURFACE_CLEAR
 // ---- Water's shape. Its waves are its normal: the light, the mirror and the way through it come of them.
 static const float kShoreCalm = 60.0f;
 // Where the shore's probe starts over the surface (the water's own sheets are not in its mask): a bed just under the
@@ -149,16 +156,17 @@ float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out f
     const float3 look_world = rt_world_dir(eye_way);
     const SeaWater water = sea_water(ring, word15, kDeepDepth);
     const float3 swell = sea_swell(water, ring, at_world);
-    const float3 none = float3(0.0f, 0.0f, 0.0f);
-    float unseen;
-    const float3 rise = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance);
-    const float3 whole = sea_rise(water, at_world, n_world, none, max(across, kRingBody), 1.0f, unseen);
+    float3 whole;
+    const float3 rise = sea_rise_pair(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch,
+                                      max(across, kRingBody), whole, variance);
     const float3 turned = water_tilted(still, swell + whole);
     // Seen from under the surface both look down at the eye.
     const float side = dot(turned, eye_way) > 0.0f && dot(still, eye_way) > 0.0f ? -1.0f : 1.0f;
     body_ = ring_toward(side * turned, -eye_way);
     return side * water_tilted(still, swell + rise);
 }
+
+#endif
 
 // ---- The pixel.
 struct SurfacePixel {
@@ -267,12 +275,14 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         const bool falls = class_ == kClassWaterFoam && second;
         float3 shading = dot(paint.ns, ray) < 0.0f ? paint.ns : f.ns;
         float rough = paint.rough;
+#if NEBULA_RT_SURFACE_CLEAR
         if (class_ == kClassWater || falls) {
             float variance;
             shading = water_normal(place, f.ns, w3.w, falls, variance);
             const float own = falls ? fall_sheet_roughness(fall_water_at(rt_wave_world(place), rt_world_dir(f.ns))) : 0.0f;
             rough = sqrt(sqrt(saturate(own * own * own * own + variance)));
         }
+#endif
         // The decals pressed into the opaque ground: its colour, its roughness and its normal, before any light.
         float3 colour = paint.colour;
         const uint decals = min(asuint(g_stage.y), kPbrDecalsMost);
@@ -318,6 +328,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
     return p;
 }
 
+#if NEBULA_RT_SURFACE_CLEAR
 // A pixel of the clear layer whose word names a body's traced rings (rt_primary_vis.hlsl, kVisRingHit): its place the
 // eye's ray at the distance the word holds, its shape the sea's own there (ring_normal: the mesh's triangles are only where the
 // ray met it). Its colour is the record's; it is lit, takes the sun and mirrors as water; its motion is the eye's alone (the
@@ -356,6 +367,7 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     rt_count_sum(51u, 1u);
     return p;
 }
+#endif
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -364,15 +376,25 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (id.x < width && id.y < height) {
         const int2 pixel = int2(id.xy);
         const uint2 named = g_item_map.Load(int3(pixel, 0));
+#if NEBULA_RT_SURFACE_CLEAR
         const bool second = rt_second_layer();
+#else
+        const bool second = false;
+#endif
         const float depth = g_depth_map.Load(int3(pixel, 0));
         if (second) {
             g_layer_item[id.xy] = rt_finite(float2(float(named.x & 1023u), float(named.x >> 10u)));
         }
         SurfacePixel p = surface_none();
-        if (second && named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u && in_viewport(float2(pixel) + 0.5f)) {
+#if NEBULA_RT_SURFACE_CLEAR
+        const bool ring = second && named.x != 0u && named.y != kItemNoTriangle && (named.y & kVisRingHit) != 0u && in_viewport(float2(pixel) + 0.5f);
+        if (ring) {
             p = surface_ring_pixel(pixel, named.x, asfloat(named.y & ~kVisRingHit));
-        } else if (named.x != 0u && (second || !rt_far(g_depth, depth)) && in_viewport(float2(pixel) + 0.5f) &&
+        }
+#else
+        const bool ring = false;
+#endif
+        if (!ring && named.x != 0u && (second || !rt_far(g_depth, depth)) && in_viewport(float2(pixel) + 0.5f) &&
                    (second || g_pass.y == 0u || !hidden_by_water(pixel))) {
             p = surface_pixel(pixel, named.x, named.y, depth, second);
         }

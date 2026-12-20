@@ -18,6 +18,7 @@
 // neighbour of its surface is traced as well (rt_checker_lone): it is never filled from another surface.
 #include "rt_common.hlsli"
 #include "rt_tone.hlsli"
+#include "rt_same_surface.hlsli"
 #include "rt_history.hlsli"
 #include "rt_checker.hlsli"
 #include "rt_counters.hlsli"
@@ -64,18 +65,6 @@ void put(uint3 id, float4 guide, float3 light, float frames, float cover) {
 
 bool same_item(float4 guide, float4 other) {
     return other.a != 0.0f && other.g == guide.g && other.b == guide.b;
-}
-
-// The history's rule: `away` the distance the pixel had the frame before (rt_checker_same_surface's 2 %), its normal
-// then (in the frame before's eye space, turned into this one's by the camera's turn: g_before's rows, transposed)
-// agreeing with this one's (kFacetAgree).
-bool same_surface(float4 guide, float4 before, float away) {
-    if (!same_item(guide, before) || !(abs(before.r - away) < 0.02f * away + 1.0f)) {
-        return false;
-    }
-    const float3 was = rt_unpack_normal(before.a);
-    const float3 now = g_before[0].xyz * was.x + g_before[1].xyz * was.y + g_before[2].xyz * was.z;
-    return dot(rt_unpack_normal(guide.a), now) >= kFacetAgree * length(now);
 }
 
 // A pixel the checkerboard left out: the mean of its traced neighbours on its surface (left, right, up, down), each by
@@ -160,15 +149,16 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float2 at = float2(id.xy) + motion.xy;
             const float2 corner = floor(at);
             const float2 part = at - corner;
+            // Its surface there: the same item at the distance it had (2 % and a unit), facing within kFacetAgree of what it faced then.
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(corner), int2(width, height), guide, motion.z, rt_normal_before(normal),
+                                            rt_surface_moves(pixel, guide.r, motion), kFacetAgree, then);
             for (int tap = 0; tap < 4; ++tap) {
+                if ((taken >> uint(tap) & 1u) == 0u) {
+                    continue;
+                }
                 const int2 offset = int2(tap & 1, tap >> 1);
                 const int2 from = int2(corner) + offset;
-                if (from.x < 0 || from.y < 0 || from.x >= int(width) || from.y >= int(height)) {
-                    continue;
-                }
-                if (!same_surface(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
-                    continue;
-                }
                 const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
                 const float4 before = g_history.Load(int3(from, 0));
                 sum += before.rgb * w;

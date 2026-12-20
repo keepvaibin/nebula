@@ -913,6 +913,40 @@ bool particle_quads_hold_every_particle() {
     }
     ok &= expect(log.builds == builds + 1u && log.refits == refits + 59u && log.faults == 0u,
                  "a mesh of the same triangles is built once and refitted every frame after");
+    // Rings whose triangles change under the same shape (RtWalk::refit_water): however many do in one frame, past what the moving meshes may,
+    // each is built anew in it, in the room it has: with no memory left for another page as well. And refitted from there.
+    const auto ring_frame = [&](bool anew, std::uint32_t frame, std::uint64_t indices) {
+        ++run.frame;
+        run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 0u);
+        for (std::uint64_t key = 80u; key < 88u; ++key) {
+            TriangleInput ring = quads.input(0x100000u + frame * 0x1000u, indices);
+            anew ? run.geometry.move_remade(key, ring) : run.geometry.move_refitted(key, ring);
+        }
+        run.geometry.refit();
+    };
+    static_assert(Geometry::kMostRebuildsPerFrame < 8u);
+    ring_frame(false, 0u, 0x900000u);
+    fake::log().refuse_scratch = true;
+    std::uint32_t was_built = log.builds, was_refitted = log.refits;
+    ring_frame(true, 1u, 0x900000u);
+    ok &= expect(log.builds == was_built + 8u && log.refits == was_refitted, "eight rings change in one frame: eight built anew, none refitted or put off, no memory asked");
+    ring_frame(false, 2u, 0x900000u);
+    ok &= expect(log.builds == was_built + 8u && log.refits == was_refitted + 8u, "and refitted from there");
+    fake::log().refuse_scratch = false;
+    // Other indices need no word of it: an update may move vertices only.
+    was_built = log.builds;
+    ring_frame(false, 3u, 0xA00000u);
+    ok &= expect(log.builds == was_built + 8u, "a ring of other indices is built anew, told or not");
+    bool named = true;
+    for (std::uint64_t key = 80u; key < 88u; ++key) {
+        named = named && run.geometry.name(key) != 0u;
+    }
+    ok &= expect(named && log.faults == 0u, "each is named, and nothing a back end refuses was recorded");
+    // Everything let go (the device is lost): what was built is no more, and a ring named again is built.
+    run.geometry.clear();
+    was_built = log.builds;
+    ring_frame(false, 4u, 0xA00000u);
+    ok &= expect(log.builds == was_built + 8u && log.faults == 0u, "after everything went, a ring is built first");
     return ok;
 }
 
