@@ -72,6 +72,7 @@
 #include "galaxy/ui/settings_model.h"
 #include "galaxy/ui/settings_transaction.h"
 #include "galaxy/ui/settings_graphics_page.h"
+#include "galaxy/ui/upscaler_start.h"
 #include "galaxy/ui/settings_access_page.h"
 #include "galaxy/ui/settings_general_page.h"
 #include "galaxy/ui/menu_keys.h"
@@ -122,6 +123,7 @@
 #include <optional>
 #include <set>
 #include <thread>
+#include <tuple>
 #include <string>
 #include <utility>
 #include <vector>
@@ -229,11 +231,14 @@ std::vector<SettingsRow> settings_page(unsigned tab, const RenderConfig& draft, 
                                        const RenderFeatureCaps& caps);
 bool settings_page_tab(unsigned tab) { return tab != 2u && tab != 3u; }
 
-// The temporal upscaler this configuration runs here, FSR 3.1 where it stands in for DLSS or XeSS (ui::temporal_upscaler_runs).
+// The temporal upscaler this configuration runs here, FSR 3.1 where it stands in for DLSS or XeSS (ui::temporal_upscaler_runs);
+// once the renderer spoke of this setting, the one that does run (upscaler_status.h).
 unsigned temporal_upscaler(const RenderConfig& render) {
     const host_window::UpscalerCaps caps = host_window::upscaler_caps();
-    return ui::temporal_upscaler_runs(render.upscaler, sgsr2_available(), metalfx_temporal_available(), fsr3_available(), caps.dlss,
-                                      caps.xess);
+    const auto [start, seen] = ui::upscaler_start(render::upscaler_status(), render.upscaler);
+    return ui::temporal_upscaler_now(ui::temporal_upscaler_runs(render.upscaler, sgsr2_available(), metalfx_temporal_available(),
+                                                                fsr3_available(), caps.dlss, caps.xess),
+                                     start, seen);
 }
 
 // Why an upscaler this build holds cannot run on the device (P-362): FSR 3 and MetalFX by the renderer's device
@@ -2199,6 +2204,7 @@ public:
         state.rr_download = rr_download_offered();
         state.dlss_frames_download = dlss_frames_download_offered();
         state.dlss_downloaded = dlss_downloaded_now();
+        std::tie(state.upscaler_start, state.upscaler_seen) = ui::upscaler_start(render::upscaler_status(), render.upscaler);
         state.temporal_upscaling = temporal_upscaler(render) != 0u;
         state.curved_surfaces_offered = curved_surfaces_offered();
         state.dynamic_resolution_offered = dynamic_resolution_offered();

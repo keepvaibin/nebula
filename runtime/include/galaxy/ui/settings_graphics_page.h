@@ -84,7 +84,7 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
 // The same, once the renderer spoke of the applied setting (UpscalerStart): one that failed does not run, so the rows it hides
 // are back; one that runs is the one seen (a spatial scaler, 1 or 6 without MetalFX's temporal one, is not a temporal one).
 [[nodiscard]] constexpr unsigned temporal_upscaler_now(unsigned expected, UpscalerStart start, unsigned seen) noexcept {
-    if (start == UpscalerStart::Failed) return 0u;
+    if (start == UpscalerStart::Failed || (start == UpscalerStart::Running && seen == 1u)) return 0u;
     return start == UpscalerStart::Running && seen >= 2u && seen <= 5u ? seen : expected;
 }
 // The engine whose render-scale rule sizes the scene: the one configured where FSR 3.1 stands in for it ("at the same render

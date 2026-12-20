@@ -2,6 +2,7 @@
 // The GRAPHICS page's rows: what each shows and changes, on devices that run everything and on devices that run little.
 // That every row's change is counted, applied and undone is settings_transaction_tests.cpp's.
 #include "galaxy/ui/settings_graphics_page.h"
+#include "galaxy/ui/upscaler_start.h"
 #include "galaxy/math/latency_policy.h"
 
 #if defined(_WINDOWS_) || defined(_INC_WINDOWS)
@@ -217,8 +218,32 @@ void look_rows() {
     host.rt_start = RtStart::Running;
 }
 
+// The renderer's account as the page reads it: of the setting in use only, and nothing running unless the renderer said so.
+void upscaler_account() {
+    using S = galaxy::render::UpscalerState;
+    const auto of = [](S state, unsigned requested, unsigned engine, unsigned chosen) {
+        galaxy::render::UpscalerStatus status;
+        status.state = state;
+        status.requested = static_cast<std::uint8_t>(requested);
+        status.engine = static_cast<std::uint8_t>(engine);
+        return upscaler_start(galaxy::render::unpack_upscaler_status(galaxy::render::pack(status)), chosen);
+    };
+    const auto expected = std::pair{UpscalerStart::Expected, 0u};
+    check(of(S::Running, 3u, 3u, 3u) == std::pair{UpscalerStart::Running, 3u}, "the chosen one draws");
+    check(of(S::Running, 3u, 2u, 3u) == std::pair{UpscalerStart::Running, 2u}, "another draws in its place");
+    check(of(S::Running, 3u, 1u, 3u) == std::pair{UpscalerStart::Running, 1u}, "the spatial one draws in its place");
+    check(of(S::Making, 3u, 3u, 3u) == std::pair{UpscalerStart::Preparing, 0u}, "being made");
+    check(of(S::Failed, 4u, 4u, 4u) == std::pair{UpscalerStart::Failed, 0u}, "it could not be made");
+    check(of(S::Waiting, 3u, 3u, 3u) == expected, "no scene of late: only expected");
+    check(of(S::Off, 0u, 0u, 0u) == expected, "none asked for");
+    for (const S state : {S::Making, S::Running, S::Failed}) {
+        check(of(state, 3u, 3u, 2u) == expected, "a draft with another one is told nothing of the one in use");
+    }
+}
+
 // D-29: the row names the upscaler of the picture on the screen, not the one this device was expected to run.
 void upscaler_seen_running() {
+    static_assert(temporal_upscaler_now(3u, UpscalerStart::Running, 1u) == 0u, "the spatial one runs: no temporal one does");
     static_assert(temporal_upscaler_now(3u, UpscalerStart::Expected, 0u) == 3u && temporal_upscaler_now(3u, UpscalerStart::Preparing, 0u) == 3u);
     static_assert(temporal_upscaler_now(3u, UpscalerStart::Running, 2u) == 2u && temporal_upscaler_now(6u, UpscalerStart::Running, 6u) == 6u);
     static_assert(temporal_upscaler_now(3u, UpscalerStart::Failed, 0u) == 0u);
@@ -614,6 +639,7 @@ int main() {
     try {
         temporal_rule();
         look_rows();
+        upscaler_account();
         upscaler_seen_running();
         denoiser_and_landing();
         dlss_part_downloads();
