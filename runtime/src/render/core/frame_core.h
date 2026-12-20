@@ -174,6 +174,8 @@ struct GpuMesh {
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;
+    // Freed and drawn by no list to come (Registries::apply): its memory stays only until the work submitted so far ends.
+    bool leaving = false;
 };
 
 struct GpuModel {
@@ -478,11 +480,31 @@ public:
               live.index_count != 0u ? reinterpret_cast<const std::uint32_t*>(bytes + live.vertex_bytes) : nullptr, live.index_count);
         return true;
     }
-    // Every mesh now placed (its vertices on the GPU), by id: ray tracing's start asks for the structures of what is there.
+    // What a holder of the meshes' GPU addresses past a frame (ray tracing: its structures, and the builds still waiting)
+    // follows, called right before `next` is applied: forget(id) for each mesh the list before let go, its models' too,
+    // now that it has walked for good (it may draw what it frees); their memory is given back once the work submitted so
+    // far ends, and another mesh takes it and the id. Then want(id, mesh) for each mesh `next` brings.
+    template <class Forget, class Want>
+    void follow_meshes(const RegistryOps& next, Forget&& forget, Want&& want) const {
+        for (const std::uint32_t id : held_freed_models_) {
+            const GpuModel& model = models_[id];
+            for (std::uint32_t m = 0; m < model.mesh_count; ++m) {
+                forget(model.first_mesh + m);
+            }
+        }
+        for (const std::uint32_t id : held_freed_meshes_) {
+            forget(id);
+        }
+        for (const auto& [id, mesh] : next.meshes) {
+            want(id, mesh);
+        }
+    }
+    // Every mesh now placed (its vertices on the GPU) and not leaving, by id: ray tracing's start asks for the structures
+    // of what is there.
     template <class Visit>
     void for_each_placed_mesh(Visit&& visit) const {
         for (std::uint32_t id = 0; id < meshes_.size(); ++id) {
-            if (meshes_[id].positions != 0u) {
+            if (meshes_[id].positions != 0u && !meshes_[id].leaving) {
                 visit(id, meshes_[id]);
             }
         }
@@ -531,6 +553,7 @@ public:
     [[nodiscard]] bool arena_memory(std::uint32_t index, gpu::Address& base, std::size_t& bytes) noexcept;
 
 private:
+    friend struct RegistriesTests;  // gpu_sampler_tests.cpp: reads a page's bytes
     // A page of upload memory models and meshes are placed in: free ranges (offset -> size), taken best fit and given back
     // when what was placed retires, so a model that lives on does not keep the space of the ones freed around it.
     struct Arena {

@@ -1395,13 +1395,15 @@ void RenderCore::rt_meshes(const core::RegistryOps& ops) {
     if (rt_ == nullptr) {
         return;
     }
-    for (const auto& [id, mesh] : ops.meshes) {
-        rt_want(id, mesh);
-    }
-    for (const std::uint32_t id : ops.freed_meshes) {
-        rt_->forget(id);
-        rt_->forget(kRtPlainForm | id);
-    }
+    // A freed mesh goes with its model, too: kept, a build still waiting read memory given back and filled with another
+    // mesh's data, and after a stage change during the tracer's start the graphics card hung in it (0x887a0006, 12-20).
+    registries_.follow_meshes(
+        ops,
+        [this](std::uint32_t id) {
+            rt_->forget(id);
+            rt_->forget(kRtPlainForm | id);
+        },
+        [this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
 }
 
 // A frame of the warming, in the raster's: what the first traced frame would be asked for with the settings as they are.

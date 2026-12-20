@@ -953,11 +953,20 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         std::vector<GpuMesh> meshes;
         read_model(file, view, model, meshes);
 
+        // Its bytes are written before its meshes are told: the next list's hand-over takes them (take_ops, another thread),
+        // and ray tracing builds their structures as they come, before any list draws them.
         Placed placed{};
+        if (view.geometry_size != 0u) {
+            {
+                const std::lock_guard guard(lock_);
+                placed = place(model_bytes(file, view));
+            }
+            fill(placed, at<std::byte>(file, view.geometry_at), view.geometry_size);
+            fill_gains(placed.cpu, file, view);
+        }
         std::uint32_t id;
         {
             const std::lock_guard guard(lock_);
-            placed = view.geometry_size != 0u ? place(model_bytes(file, view)) : Placed{};
             if (!free_models_.empty()) {
                 id = free_models_.back();
                 free_models_.pop_back();
@@ -970,10 +979,6 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
             if (first_mesh != nullptr) {
                 *first_mesh = live.first_mesh;
             }
-        }
-        if (view.geometry_size != 0u) {
-            fill(placed, at<std::byte>(file, view.geometry_at), view.geometry_size);
-            fill_gains(placed.cpu, file, view);
         }
         return id;
     });
@@ -1301,10 +1306,14 @@ void Registries::apply(RegistryOps& ops, std::uint64_t submitted_fence) {
         const GpuModel& model = models_[id];
         retired_.push_back({submitted_fence, model.arena, id, model.first_mesh, model.mesh_count, model.arena_size != 0u,
                             model.arena_offset, model.arena_size});
+        for (std::uint32_t m = 0; m < model.mesh_count; ++m) {
+            meshes_[model.first_mesh + m].leaving = true;
+        }
     }
     for (const std::uint32_t id : held_freed_meshes_) {
-        const GpuMesh& mesh = meshes_[id];
+        GpuMesh& mesh = meshes_[id];
         retired_.push_back({submitted_fence, mesh.arena, 0u, id, 1u, mesh.arena_size != 0u, mesh.arena_offset, mesh.arena_size});
+        mesh.leaving = true;
     }
     if (!held_freed_meshes_.empty()) {
         const std::lock_guard guard(lock_);

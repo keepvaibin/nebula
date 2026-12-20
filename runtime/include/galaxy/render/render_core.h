@@ -430,7 +430,7 @@ private:
     // Whether the visibility forms are kept ready while off (Pipelines::set_vis_spare): rt_prepare_ahead's devices.
     [[nodiscard]] bool rt_spare_vis_forms() const noexcept;
     [[nodiscard]] std::uint32_t rt_requested_parts();
-    void rt_meshes(const core::RegistryOps& ops);  // a list's new and freed meshes, before they are applied
+    void rt_meshes(const core::RegistryOps& ops);  // a list's new meshes and those the list before freed, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
     // The clear layer's first interface, after rt_scene_items named the frame's clear draws: those draws again, the word
     // alone (renderer rt_water_vis_begin), so the tracer finds the nearest water or glass on each pixel by the raster.

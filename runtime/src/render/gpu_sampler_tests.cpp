@@ -1,7 +1,10 @@
 // Native sampler precision, descriptors, table identity and heap-page growth.
 #include "galaxy/render/render_core.h"
 #include <nebula_clip.h>
+#include <nebula_model.h>
 #include <cmath>
+#include <cstring>
+#include <map>
 #include "render/core/pipelines.h"
 #include "render/core/present_gate.h"
 #include "render/core/sampler_renewal.h"
@@ -31,12 +34,149 @@ struct PipelinesTests {
         of.cell(id, variant, aux)->store(reinterpret_cast<gpu::Pipeline*>(&pipeline), std::memory_order_release);
     }
 };
+struct RegistriesTests {
+    // The byte the GPU reads at `address`, in the page that holds it.
+    static unsigned byte_at(Registries& of, gpu::Address address) {
+        const std::lock_guard guard(of.lock_);
+        for (const auto& arena : of.arenas_) {
+            if (arena.memory && address >= arena.memory.gpu && address < arena.memory.gpu + arena.bytes) {
+                return std::to_integer<unsigned>(arena.memory.cpu[address - arena.memory.gpu]);
+            }
+        }
+        return 256u;
+    }
+};
 }  // namespace galaxy::render::core
 
 namespace {
 bool expect(bool value, const char* reason) {
     if (!value) { std::cerr << "FAILED: " << reason << '\n'; }
     return value;
+}
+
+// A model file of `meshes` meshes and `geometry` bytes, each `fill`; every mesh's positions are the geometry's first byte
+// plus its number times 16.
+std::vector<std::uint32_t> model_file(std::uint32_t meshes, std::uint32_t geometry, unsigned char fill) {
+    std::vector<unsigned char> bytes(sizeof(NebulaModelHeader));
+    std::vector<NebulaModelSection> table;
+    for (std::uint32_t k = 0; k < NEBULA_MODEL_SECTION_COUNT; ++k) {
+        const NebulaModelSectionUse& use = kNebulaModelSections[k];
+        const std::uint32_t count = use.name == NEBULA_MODEL_SECTION('M', 'E', 'S', 'H')   ? meshes
+                                    : use.name == NEBULA_MODEL_SECTION('G', 'E', 'O', 'M') ? geometry
+                                    : use.name == NEBULA_MODEL_SECTION('M', 'O', 'D', 'L') ? 1u
+                                                                                           : 0u;
+        const std::uint32_t stride = use.name == NEBULA_MODEL_SECTION('M', 'E', 'S', 'H') ? sizeof(NebulaModelMesh) : use.stride;
+        bytes.resize((bytes.size() + 15u) & ~std::size_t{15u});
+        table.push_back({use.name, NEBULA_MODEL_SECTION_REQUIRED, static_cast<std::uint32_t>(bytes.size()), count * stride, count, stride});
+        bytes.resize(bytes.size() + std::size_t{count} * stride);
+    }
+    const auto section = [&](std::uint32_t name) {
+        return *std::find_if(table.begin(), table.end(), [&](const NebulaModelSection& s) { return s.name == name; });
+    };
+    const NebulaModelSection geom = section(NEBULA_MODEL_SECTION('G', 'E', 'O', 'M'));
+    const NebulaModelSection mesh = section(NEBULA_MODEL_SECTION('M', 'E', 'S', 'H'));
+    std::memset(bytes.data() + geom.at, fill, geom.size);
+    for (std::uint32_t m = 0; m < meshes; ++m) {
+        NebulaModelMesh one{};
+        one.positions_at = geom.at + m * 16u;
+        one.single_matrix = 0u;
+        one.material = NEBULA_MODEL_NONE;
+        one.index_bytes = 4u;
+        std::memcpy(bytes.data() + mesh.at + std::size_t{m} * mesh.stride, &one, sizeof(one));
+    }
+    bytes.resize((bytes.size() + 15u) & ~std::size_t{15u});
+    NebulaModelHeader header{};
+    header.magic = NEBULA_MODEL_MAGIC;
+    header.version = NEBULA_MODEL_VERSION;
+    header.sections_at = static_cast<std::uint32_t>(bytes.size());
+    header.section_count = static_cast<std::uint32_t>(table.size());
+    bytes.resize(bytes.size() + table.size() * sizeof(NebulaModelSection));
+    header.size = static_cast<std::uint32_t>(bytes.size());
+    std::memcpy(bytes.data() + header.sections_at, table.data(), table.size() * sizeof(NebulaModelSection));
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    std::vector<std::uint32_t> words((bytes.size() + 3u) / 4u);
+    std::memcpy(words.data(), bytes.data(), bytes.size());
+    return words;
+}
+
+// What ray tracing holds of the registries' meshes past a frame (Registries::follow_meshes): no address of memory given
+// back, nor one whose bytes are not written yet. The first hung the graphics card in a structure's build (0x887a0006).
+bool followed_meshes(ID3D12Device* device) {
+    using namespace galaxy::render;
+    bool passed = true;
+    DeviceGate gate;
+    gate.set_device(device);
+    core::Registries registry;
+    registry.initialize(device, gate);
+    registry.restart(device);
+    std::map<std::uint32_t, gpu::Address> held;  // the follower's, as the tracer's queue and structures
+    std::uint64_t fence = 0u;                    // the work submitted so far
+    const auto hand_over = [&] {
+        core::RegistryOps ops = registry.take_ops();
+        registry.follow_meshes(
+            ops, [&](std::uint32_t id) { held.erase(id); },
+            [&](std::uint32_t id, const core::GpuMesh& mesh) { held[id] = mesh.positions; });
+        registry.apply(ops, ++fence);
+    };
+    const std::vector<std::uint32_t> stage = model_file(3u, 4096u, 0x11u), next = model_file(3u, 4096u, 0x22u);
+    const std::uint32_t own_indices[3] = {0u, 1u, 2u};
+    const float own_vertices[9]{};
+    NebulaFrameMesh own{};
+    own.vertices = own_vertices;
+    own.vertex_bytes = sizeof(own_vertices);
+    own.stride = 12u;
+    own.indices = own_indices;
+    own.index_count = 3u;
+    std::uint32_t first = 0u, second = 0u;
+    const std::uint32_t model = registry.model_register(stage.data(), &first);
+    const std::uint32_t single = registry.mesh_register(own);
+    hand_over();
+    passed &= expect(model != 0u && first != 0u && held.size() == 4u && held.contains(first + 2u) && held.contains(single),
+                     "each mesh a list brings is wanted");
+    const gpu::Address place = held[first];
+    registry.model_free(model);
+    registry.mesh_free(single);
+    hand_over();  // the list that came with the frees: it may draw them still
+    passed &= expect(held.size() == 4u, "a list's own frees are kept while it walks");
+    std::uint32_t placed = 0u;
+    registry.for_each_placed_mesh([&](std::uint32_t, const core::GpuMesh&) { ++placed; });
+    passed &= expect(placed == 4u, "and are placed still");
+    hand_over();  // the next list: the one before has walked for good
+    passed &= expect(held.empty(), "a freed model's meshes are forgotten with it, as a mesh of its own is");
+    placed = 0u;
+    registry.for_each_placed_mesh([&](std::uint32_t, const core::GpuMesh&) { ++placed; });
+    passed &= expect(placed == 0u, "a tracer started before their memory is given back is not told of them");
+    registry.reclaim(fence);
+    const std::uint32_t after = registry.model_register(next.data(), &second);
+    hand_over();
+    passed &= expect(after == model && second == first && held.size() == 3u && held[second] == place &&
+                         core::RegistriesTests::byte_at(registry, held[second]) == 0x22u,
+                     "another model in the same place, under the same ids, is wanted anew");
+    registry.model_free(after);
+    hand_over();
+    hand_over();
+    registry.reclaim(fence);
+    // Registered beside the hand-over (a load's thread): told only once its bytes are written.
+    constexpr std::uint32_t kBig = 96u << 20u;
+    const std::vector<std::uint32_t> big = model_file(1u, kBig, 0x33u);
+    for (unsigned round = 0; round < 4u && passed; ++round) {
+        std::uint32_t id = 0u;
+        std::thread load([&] { id = registry.model_register(big.data(), nullptr); });
+        core::RegistryOps ops;
+        while ((ops = registry.take_ops()).meshes.empty()) {
+            std::this_thread::yield();
+        }
+        const gpu::Address at = ops.meshes.front().second.positions;
+        passed &= expect(core::RegistriesTests::byte_at(registry, at + kBig - 1u) == 0x33u, "a model is told once its bytes are written");
+        load.join();
+        registry.apply(ops, ++fence);
+        registry.model_free(id);
+        hand_over();
+        hand_over();
+        registry.reclaim(fence);
+    }
+    registry.shutdown();
+    return passed;
 }
 }
 int main() {
@@ -596,6 +736,7 @@ int main() {
                 "oversized vertex and pixel constant ranges do not overlap");
         }
         registry.shutdown();
+        passed &= followed_meshes(device.Get());
         UploadRing ring;
         constexpr std::size_t initial = 1u << 20u, requested = 2u << 20u;
         passed &= expect(ring.initialize(device.Get(), "preflight-test", UploadRing::budget(initial, 2u), 2u, initial), "upload ring setup");
