@@ -723,6 +723,10 @@ void start_check(Service& s) {
 }  // namespace
 
 void begin(std::string_view installed_version) {
+    // RecompLauncher installs and updates the copy it started (RECOMPLAUNCHER=1): the game checks for none of its own.
+    if (const char* launcher = std::getenv("RECOMPLAUNCHER"); launcher != nullptr && std::string_view(launcher) == "1") {
+        return;
+    }
     Service& s = service();
     std::filesystem::path path;
     {

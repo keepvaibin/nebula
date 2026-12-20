@@ -112,8 +112,12 @@ printf '\n' >> "$files/STORE_VERSION"
 support=$pkg/support
 mkdir -p "$support"
 cp "$here/linux/install.sh" "$pkg/"
-cp "$here/linux/uninstall.sh" "$here/linux/nebula-launch" "$support/"
-chmod 755 "$pkg/install.sh" "$support/uninstall.sh" "$support/nebula-launch" "$files/nebula" "$files/nebula-import"
+cp "$here/linux/uninstall.sh" "$here/linux/nebula-launch" "$here/linux/recomplauncher-prepare.sh" "$support/"
+# RecompLauncher installs the archive as a folder it manages and reads recomplauncher.json at its top: the game prepared
+# from the player's disc by support/recomplauncher-prepare.sh, started as files/nebula with the launcher's data folder.
+cp "$here/recomplauncher.json" "$pkg/"
+chmod 755 "$pkg/install.sh" "$support/uninstall.sh" "$support/nebula-launch" "$support/recomplauncher-prepare.sh" \
+    "$files/nebula" "$files/nebula-import"
 if [ -z "$nomods" ]; then
     cp "$repo/platform/linux/dev.nebula.galaxy.desktop" "$repo/platform/linux/dev.nebula.galaxy.xml" "$support/"
 else
@@ -186,6 +190,10 @@ if [ -n "$appimagetool" ]; then
     cp -R "$files" "$appdir"
     cp "$here/linux/AppRun" "$appdir/AppRun"
     chmod 755 "$appdir/AppRun"
+    # RecompLauncher reads /recomplauncher.json inside an AppImage (its programs: nebula and the setup step at the top).
+    cp "$here/recomplauncher.json" "$appdir/recomplauncher.json"
+    cp "$here/linux/recomplauncher-prepare.sh" "$appdir/recomplauncher-prepare.sh"
+    chmod 755 "$appdir/recomplauncher-prepare.sh"
     sed -e 's#^Exec=nebula-launch#Exec=nebula#' -e '/^#/d' "$support/dev.nebula.galaxy.desktop" > "$appdir/dev.nebula.galaxy.desktop"
     cp "$support/dev.nebula.galaxy.png" "$appdir/dev.nebula.galaxy.png"
     ln -s dev.nebula.galaxy.png "$appdir/.DirIcon"

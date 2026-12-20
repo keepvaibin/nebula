@@ -556,9 +556,10 @@ jobs:
           [ -n "$nebula" ] || { echo "the package has no files/nebula"; exit 1; }
           # What a person sees first in the unpacked folder is the installer: install.sh and README.txt (whose first line says what
           # to start) and the two folders; the start script is in support/, which install.sh copies to the install folder.
+          # recomplauncher.json is what RecompLauncher reads to set the folder up itself.
           top=$(dirname "$(dirname "$nebula")")
           listing=$(LC_ALL=C ls -A "$top" | tr '\n' ' ')
-          [ "$listing" = "README.txt files install.sh support " ] || { echo "the package's top folder holds: $listing"; exit 1; }
+          [ "$listing" = "README.txt files install.sh recomplauncher.json support " ] || { echo "the package's top folder holds: $listing"; exit 1; }
           head -n 1 "$top/README.txt" | grep -q 'install.sh' || { echo "the first line of README.txt does not say what to start"; exit 1; }
           [ -f "$top/support/nebula-launch" ] && [ -f "$top/support/VERSION" ] || { echo "support/ lacks nebula-launch or VERSION"; exit 1; }
           # A screen of 1920 x 1080 with a window manager (openbox).
