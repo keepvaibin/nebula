@@ -135,6 +135,22 @@ std::vector<ScreenFacts> g_screens;  // guarded by g_screens_mutex
 // move of the window to another screen.
 std::atomic<float> g_edr_headroom{1.0f};
 
+// Ends the main thread's wait for events at once, for a thread that left it a request (run_requests), as the SDL host
+// does. Without it the request waits for the pump's bound, which the system stretches for an app in the background.
+// AppKit takes posted events from any thread.
+void wake_pump() noexcept {
+    @autoreleasepool {
+        if (NSApp == nil) {
+            return;
+        }
+        NSEvent* const wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                                timestamp:0.0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+        if (wake != nil) {
+            [NSApp postEvent:wake atStart:NO];
+        }
+    }
+}
+
 // Keys the settings menu takes from other threads and from the pads, in order, on the main thread.
 std::mutex g_menu_keys_mutex;
 std::deque<std::uintptr_t> g_menu_keys;
@@ -1782,11 +1798,15 @@ void set_mouse_look(bool hold) noexcept {
 }
 
 void rumble(std::uint32_t pad_id, float strength) noexcept {
-    (void)g_motors.publish(0u, pad_id, strength, galaxy::steady_us());
+    if (g_motors.publish(0u, pad_id, strength, galaxy::steady_us())) {
+        wake_pump();  // a new rumble is sent at once (run_requests), not at the pump's bound
+    }
 }
 
 void rumble_second(std::uint32_t pad_id, float strength) noexcept {
-    (void)g_motors.publish(1u, pad_id, strength, galaxy::steady_us());
+    if (g_motors.publish(1u, pad_id, strength, galaxy::steady_us())) {
+        wake_pump();
+    }
 }
 
 void start_thread_sampler() noexcept {}
@@ -2243,13 +2263,19 @@ host::HostPointerTransitionPoll poll_host_pointer_transition(std::uint64_t) noex
 }
 
 void native_settings_post_key(std::uintptr_t virtual_key) noexcept {
-    const std::lock_guard<std::mutex> lock(galaxy::sdl::g_menu_keys_mutex);
-    galaxy::sdl::g_menu_keys.push_back(virtual_key);
+    {
+        const std::lock_guard<std::mutex> lock(galaxy::sdl::g_menu_keys_mutex);
+        galaxy::sdl::g_menu_keys.push_back(virtual_key);
+    }
+    galaxy::sdl::wake_pump();
 }
 
 void native_settings_post_keyboard_key(std::uintptr_t virtual_key) noexcept {
-    const std::lock_guard<std::mutex> lock(galaxy::sdl::g_menu_keys_mutex);
-    galaxy::sdl::g_menu_keys.push_back(virtual_key | kMenuKeyKeyboard);
+    {
+        const std::lock_guard<std::mutex> lock(galaxy::sdl::g_menu_keys_mutex);
+        galaxy::sdl::g_menu_keys.push_back(virtual_key | kMenuKeyKeyboard);
+    }
+    galaxy::sdl::wake_pump();
 }
 
 }  // namespace galaxy::render

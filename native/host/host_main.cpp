@@ -5784,8 +5784,25 @@ void extension_menu_key(void*, uint32_t key) {
     }
     static constexpr int kKeys[] = {0,         VK_UP,  VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN,
                                     VK_ESCAPE, VK_TAB, VK_BACK, VK_SPACE, VK_F1, VK_HOME};
-    if (key != 0u && key < std::size(kKeys)) {
-        galaxy::render::native_settings_post_keyboard_key(static_cast<std::uintptr_t>(kKeys[key]));
+    if (key == 0u || key >= std::size(kKeys)) {
+        return;
+    }
+    const std::uint64_t done = galaxy::render::native_settings_window_keys_done();
+    galaxy::render::native_settings_post_keyboard_key(static_cast<std::uintptr_t>(kKeys[key]));
+    if (!deterministic_mode()) {
+        return;
+    }
+    // The window's own thread takes the key a moment later. With fixed steps the game runs on meanwhile, so the step at
+    // which the menu answers would be whatever step was running then: on a Mac whose main thread macOS held for a second
+    // after the start (an accessibility client loads its bundles there), hundreds of steps late. The step waits for the
+    // key to be taken, bounded as a resize's wait is (extension_resize_window).
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (galaxy::render::native_settings_window_keys_done() == done) {
+        if (std::chrono::steady_clock::now() >= until) {
+            std::fprintf(stderr, "[settings] the window's thread did not take a test's key within 2 s: the menu answers when it does\n");
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
 uint32_t extension_menu_open(void*) {

@@ -8043,6 +8043,10 @@ bool native_window_input_captured() noexcept {
         host_window::window_modal_active();
 }
 
+namespace {
+std::atomic<std::uint64_t> s_window_keys_done{0u};  // native_settings_window_keys_done
+}
+
 bool native_settings_handle_window_key(
     std::uintptr_t virtual_key,
     bool was_down,
@@ -8056,7 +8060,13 @@ bool native_settings_handle_window_key(
     if (virtual_key == VK_TAB && galaxy::ui::settings_tab_key_step(virtual_key, shift) < 0) {
         virtual_key = VK_PRIOR;
     }
-    return handle_native_settings_key(virtual_key, was_down);
+    const bool taken = handle_native_settings_key(virtual_key, was_down);
+    s_window_keys_done.fetch_add(1u, std::memory_order_release);
+    return taken;
+}
+
+std::uint64_t native_settings_window_keys_done() noexcept {
+    return s_window_keys_done.load(std::memory_order_acquire);
 }
 
 bool native_settings_handle_window_text(std::string_view utf8) {

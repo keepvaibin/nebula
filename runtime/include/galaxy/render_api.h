@@ -234,6 +234,9 @@ void native_settings_post_key(std::uintptr_t virtual_key) noexcept;
 // Delivers a keyboard key to the window thread, as the keyboard gives it (a harness's `key` step): a keyboard binding
 // waiting for its key takes it, which a controller's key never does.
 void native_settings_post_keyboard_key(std::uintptr_t virtual_key) noexcept;
+// How many keys the window thread has given the menu and the menu is done with: a harness's `key` step with fixed steps
+// waits for its own.
+[[nodiscard]] std::uint64_t native_settings_window_keys_done() noexcept;
 // The bit the SDL and Apple hosts' menu-key queues mark a keyboard key with (above every key code).
 inline constexpr std::uintptr_t kMenuKeyKeyboard = std::uintptr_t{1} << 30;
 // The bit a controller's menu key carries when it is a held direction's repeat (native_settings_pad_step), not a press.
