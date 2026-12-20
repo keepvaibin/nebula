@@ -20,6 +20,7 @@ import pathlib
 import platform
 import sys
 import tempfile
+import types
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -114,6 +115,23 @@ def main():
           and luma_test.ref_path(f, "refs/{renderer}/x.png", "vulkan", "android-arm64") == f / "refs" / "android-vulkan" / "x.png"
           and luma_test.ref_path(f, "refs/{renderer}/x.png", "d3d11", "windows-x64") == f / "refs" / "d3d11" / "x.png",
           "a PC run reads the shared reference; a named renderer is named as before")
+
+    # refs writes what a picture must look like, never what it must differ from out of that same picture (the check could
+    # not pass then); a reference two checks name is the "like" one's picture.
+    folder = work / "refs_test"
+    folder.mkdir()
+    (folder / "test.json").write_text(json.dumps({
+        "harness": 1, "name": "refs_test", "about": "t", "bare": True, "steps": [{"at": 5, "picture": "on"}, {"at": 6, "picture": "off"}, {"at": 9, "end": True}],
+        "expect": [{"picture": "on", "unlike": "refs/{renderer}/plain.png", "beyond": {"rmse": 4.0}},
+                   {"picture": "on", "unlike": "refs/{renderer}/off.png", "beyond": {"rmse": 4.0}},
+                   {"picture": "off", "like": "refs/{renderer}/off.png", "within": {"rmse": 1.0}},
+                   {"picture": "on", "like": "refs/{renderer}/on.png", "within": {"rmse": 1.0}}]}), encoding="utf-8")
+    (work / "refs_run" / "metal" / "pictures").mkdir(parents=True)
+    for picture in ("on", "off"):
+        (work / "refs_run" / "metal" / "pictures" / (picture + ".png")).write_bytes(picture.encode())
+    luma_test.write_refs(types.SimpleNamespace(looked=True, target=str(folder), run=str(work / "refs_run" / "metal")))
+    wrote = {p.name: p.read_bytes().decode() for p in (folder / "refs" / "metal").iterdir()}
+    check(wrote == {"on.png": "on", "off.png": "off"}, "refs writes the like pictures alone: %s" % wrote)
 
     # A step taken on some systems only (the MODS page's buttons row is shorter on Android): left out elsewhere; never
     # an end, a picture or a step after a condition.

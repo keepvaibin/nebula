@@ -4294,7 +4294,15 @@ def write_refs(args):
     result = run_folder / "result.json"
     platform = json.loads(result.read_text(encoding="utf-8")).get("platform", "") if result.is_file() else ""
     written = set()
+    likes = {ref_path(test["folder"], c["ref"], run_folder.name, platform) for c in test["expect"] if c["kind"] == "like"}
     for c in test["expect"]:
+        if c["kind"] == "unlike":
+            target = ref_path(test["folder"], c["ref"], run_folder.name, platform)
+            # The picture of an "unlike" check must differ from its reference: written from it, the check could never pass.
+            # The reference is another check's or test's picture, or an earlier build's.
+            if target not in likes:
+                print("left out: %s is what %s must not look like; copy it from where that picture is right" % (target, c["picture"]))
+            continue
         if c["kind"] in ("like", "unlike"):
             # A reference is the picture of the first check that names it; a later check may hold another picture
             # against it (after against before), and must not overwrite it with that picture.
