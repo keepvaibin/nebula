@@ -5,6 +5,8 @@
 // frame runs, the passes' constants and start-up self-test, the status the overlay reports and its menu text. The
 // chains are post_process.h (D3D12) and vk/post_process_vk.h (Vulkan), both running post_process.hlsl.
 
+#include "galaxy/render/render_config.h"
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -79,6 +81,8 @@ void set_post_input_size(PostConstants& constants, unsigned width, unsigned heig
 // (dynamic resolution); their reads stay in it. After set_post_input_size.
 void set_post_input_part(PostConstants& constants, unsigned width, unsigned height) noexcept;
 // FsrEasuCon with the input viewport equal to the input resource.
+// The resample pass: its whole source and its whole target, in pixels. After set_post_input_size.
+void set_post_resample_sizes(PostConstants& constants, Extent source, Extent target) noexcept;
 void set_fsr_easu_constants(PostConstants& constants, float in_width, float in_height, float out_width,
                             float out_height) noexcept;
 // FsrRcasCon: sharpness 0-100 (100 strongest).

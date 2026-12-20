@@ -183,8 +183,8 @@ static bool read_internal_height(std::string_view text, unsigned& out) {
 }
 static void clamp_internal_height(unsigned& value) { value = normalized_internal_height(value); }
 static constexpr auto InternalHeights() noexcept {
-    return Own<unsigned>("set", "0|144|240|360|480|720|1080|1440|2160", read_internal_height, write_whole,
-                         clamp_internal_height, "0", "144", "240", "360", "480", "720", "1080", "1440", "2160");
+    return Own<unsigned>("set", "0|144|240|360|480|720|1080|1440|2160|4320", read_internal_height, write_whole,
+                         clamp_internal_height, "0", "144", "240", "360", "480", "720", "1080", "1440", "2160", "4320");
 }
 
 // The aspect by name (kAspectNames), or a number: a place in the list as it was before 3:2.
@@ -274,6 +274,7 @@ struct OldKeys {
     std::optional<unsigned> temporal_quality, spatial_quality;
     std::optional<unsigned> ray_tracing_quality, denoiser;
     std::optional<bool> custom;
+    std::optional<unsigned> internal_height;
     unsigned levels[6] = {3u, 3u, 3u, 3u, 3u, 3u};  // 2.0.0's own for a part it had no line for: High
 
     // Whether `key` is one of them (its value taken where it is one).
@@ -294,6 +295,7 @@ struct OldKeys {
         if (key == "per_pixel_lighting") return flag(per_pixel_lighting);
         if (key == "temporal_quality") return place(temporal_quality, Named(kOldTemporalNames));
         if (key == "spatial_quality") return place(spatial_quality, Named(kOldSpatialNames));
+        if (key == "internal_height") return place(internal_height, InternalHeights());
         if (key == "ray_tracing_quality") return place(ray_tracing_quality, Named(kOldQualityNames));
         if (key == "ray_tracing_denoiser") {
             // The denoiser Nebula no longer has (the one line that may name it) loads as auto.
@@ -363,20 +365,27 @@ static void settle_old_keys(ConfigFile& file, const std::set<std::string_view>& 
                                                           : PresentMode::Vsync;
     }
 
-    // The render scale: with an upscaler its mode's, without one the height.
+    // The render scale: with an upscaler its mode's, without one the height. The internal resolution has a key of its own,
+    // internal_resolution, and a file with it says both as they are: what 2.0.0 would draw at (internal_height beside it) is
+    // not read, so the two never multiply. 2.0.0 writes only the keys it knows: a file it wrote since has no such key, and is
+    // read as one of its own.
+    const bool marked = seen.contains("InternalResolution");
     const bool off = chosen.upscaler == UpscalerChoice::Off;
     const bool spatial = chosen.upscaler == UpscalerChoice::Fsr1;
     if (!off) {
         const std::optional<unsigned>& mode = spatial ? old.spatial_quality : old.temporal_quality;
         const unsigned derived = spatial ? now.spatial_quality : now.temporal_quality;
         if (mode && newer("RenderScale", *mode != derived)) chosen.render_scale = detail::kOldModeScales[*mode];
-        file.render.internal_height = 0u;  // 2.0.0 kept the height of "off" beside an upscaler and never read it
-    } else if (seen.contains("InternalHeight")) {
-        unsigned& height = file.render.internal_height;
+        if (!marked) file.render.internal_height = 0u;  // 2.0.0 kept the height of "off" beside an upscaler and never read it
+    } else if (marked) {
+        // both as they stand
+    } else if (old.internal_height) {
+        const unsigned height = *old.internal_height;
         if (seen.contains("RenderScale") && height == old_internal_height(chosen.render_scale, file.output_lines)) {
-            height = 0u;  // this file's own word for the scale
+            file.render.internal_height = 0u;  // this file's own word for the scale
         } else {
-            chosen.render_scale = 100u;  // an exact height, or the output's size
+            file.render.internal_height = height;  // an exact height, or the output's size
+            chosen.render_scale = 100u;
         }
     } else if (seen.contains("RenderScale")) {
         file.render.internal_height = 0u;
@@ -464,9 +473,17 @@ unsigned old_internal_height(unsigned render_scale, unsigned lines) noexcept {
     const double wanted = static_cast<double>(lines) * render_scale_fraction(render_scale);
     unsigned best = 0u;
     for (const unsigned height : kInternalHeights) {
-        if (height != 0u && (best == 0u || std::abs(height - wanted) < std::abs(best - wanted))) best = height;
+        if (height == 0u || height > kOldMostInternalHeight) continue;
+        if (best == 0u || std::abs(height - wanted) < std::abs(best - wanted)) best = height;
     }
     return best;
+}
+
+unsigned old_internal_height(const RenderConfig& cfg, unsigned lines) noexcept {
+    if (cfg.chosen.upscaler != UpscalerChoice::Off) return 0u;
+    if (cfg.internal_height == 0u) return old_internal_height(cfg.chosen.render_scale, lines);
+    return cfg.chosen.render_scale == 100u ? std::min(cfg.internal_height, kOldMostInternalHeight)
+                                           : old_internal_height(cfg.chosen.render_scale, cfg.internal_height);
 }
 
 ConfigFile read_config_text(std::string_view text, const ConfigFile& before) {
@@ -513,15 +530,6 @@ ConfigFile read_config_text(std::string_view text, const ConfigFile& before) {
 std::string config_text(const ConfigFile& file) {
     ConfigFile out = file;
     clamp_config(out);
-    // internal_height is what 2.0.0 reads: the exact height while there is one, else the render scale's.
-    const GraphicsChoices& chosen = out.render.chosen;
-    if (chosen.upscaler != UpscalerChoice::Off) {
-        out.render.internal_height = 0u;
-    } else if (out.render.internal_height == 0u) {
-        out.render.internal_height = old_internal_height(chosen.render_scale, out.output_lines);
-    } else {
-        out.render.chosen.render_scale = 100u;
-    }
     std::string text;
     for (const Descriptor& setting : kConfigSettings) {
         text += setting.key;
@@ -539,6 +547,7 @@ std::string config_text(const ConfigFile& file) {
     line("per_pixel_lighting", old.per_pixel_lighting ? "1" : "0");
     line("temporal_quality", std::to_string(old.temporal_quality));
     line("spatial_quality", std::to_string(old.spatial_quality));
+    line("internal_height", std::to_string(old_internal_height(out.render, out.output_lines)));
     line("ray_tracing_quality", kOldQualityNames[std::min(old.ray_tracing_quality, 3u)]);
     // Custom's levels as 2.0.0 reads them, so that going back keeps them; with a named preset its levels, unused there.
     line("ray_tracing_custom", old.ray_tracing_custom ? "1" : "0");
@@ -591,7 +600,6 @@ void choices_from_engine(RenderConfig& cfg, unsigned auto_upscaler) noexcept {
     } else if (cfg.upscaler >= 2u && cfg.temporal_quality != derived.temporal_quality) {
         chosen.render_scale = detail::kOldModeScales[std::min(cfg.temporal_quality, 5u)];
     }
-    if (cfg.upscaler == 0u && cfg.internal_height != 0u) chosen.render_scale = 100u;  // the height stands in for it
 }
 
 void set_auto_upscaler(unsigned engine) {
@@ -612,11 +620,13 @@ void note_output_lines(unsigned lines) noexcept { s_output_lines.store(lines, st
 
 unsigned output_lines() noexcept { return s_output_lines.load(std::memory_order_relaxed); }
 
-unsigned render_scale_shown(const RenderConfig& cfg, unsigned lines) noexcept {
-    const unsigned height = render_internal_height(cfg);
-    if (height == 0u || lines == 0u) return cfg.chosen.render_scale;
-    return std::clamp((height * 100u + lines / 2u) / lines, kRenderScaleMin, kRenderScaleMax);
-}
+namespace {
+std::atomic<unsigned> s_max_dimension{kUsualMaxDimension};
+}  // namespace
+
+void note_max_dimension(unsigned texels) noexcept { s_max_dimension.store(texels, std::memory_order_relaxed); }
+
+unsigned max_dimension() noexcept { return s_max_dimension.load(std::memory_order_relaxed); }
 
 namespace {
 std::atomic<bool> s_present_waits_for_refresh{false};

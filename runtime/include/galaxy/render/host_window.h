@@ -241,7 +241,9 @@ void start_again(Restart kind);
 void quit_game() noexcept;
 
 extern std::atomic<bool> rtx_adapter;          // the session's GPU is an NVIDIA RTX (DLSS)
-[[nodiscard]] float upscaler_render_fraction(const RenderConfig& render, unsigned output_width, unsigned output_height);
+// The internal resolution and the scene for an output, as `render` asks and what runs here allows: the one answer the four
+// renderers, the benchmark and the menu size by. `max_dimension`: the device's largest 2D texture.
+[[nodiscard]] SceneExtents scene_extents(const RenderConfig& render, Extent output, unsigned max_dimension);
 void save_native_settings_now();
 
 #if defined(NEBULA_GPU_METAL)

@@ -272,6 +272,7 @@ void PostProcessor::shutdown() noexcept {
     stencil_ = {};
     antialiased_ = {};
     scaled_ = {};
+    internal_ = {};
     traded_.reset();
     device_ = nullptr;
 }
@@ -304,7 +305,7 @@ void PostProcessor::release_target(Target& target) {
 }
 
 void PostProcessor::trim_idle_targets() noexcept {
-    for (Target* target : {&edges_, &weights_, &stencil_, &antialiased_, &scaled_}) {
+    for (Target* target : {&edges_, &weights_, &stencil_, &antialiased_, &scaled_, &internal_}) {
         if (target->texture && idle_since(target->used)) {
             try {
                 release_target(*target);
@@ -456,6 +457,37 @@ AaRun PostProcessor::record_scene_aa(ID3D11DeviceContext* context, const Texture
     }
     run_aa(context, pass, source, out, width, height, part_width, part_height, traded);
     return pass;
+}
+
+bool PostProcessor::record_finish(ID3D11DeviceContext* context, const Texture& source, Extent scene, Extent target,
+                                  ID3D11RenderTargetView* output_target, Extent output) {
+    if (!ready_ || !resample_ || !easu_ || output_target == nullptr || !source.view) {
+        return false;
+    }
+    bind_passes(context);
+    ID3D11ShaderResourceView* image = source.view.Get();
+    Extent size = scene;
+    const bool enlarges = target != output && plan_post_process(scene.first, scene.second, target.first, target.second, settings_,
+                                                                status_.smaa_ok, status_.fxaa_ok).easu;
+    if (enlarges && ensure_target(internal_, target.first, target.second, source.format)) {
+        note_spatial_upscale(1u, scene.second, target.second);
+        PostConstants e{};
+        set_post_input_size(e, scene.first, scene.second);
+        set_fsr_easu_constants(e, static_cast<float>(scene.first), static_cast<float>(scene.second),
+                               static_cast<float>(target.first), static_cast<float>(target.second));
+        ID3D11RenderTargetView* const made = internal_.texture->target.Get();
+        context->OMSetRenderTargets(1, &made, nullptr);
+        draw(context, fullscreen_vs_.Get(), easu_.Get(), {image}, whole_viewport(target.first, target.second), e);
+        image = internal_.texture->view.Get();
+        size = target;
+    }
+    PostConstants r{};
+    set_post_input_size(r, size.first, size.second);
+    set_post_resample_sizes(r, size, output);
+    context->OMSetRenderTargets(1, &output_target, nullptr);
+    draw(context, fullscreen_vs_.Get(), resample_.Get(), {image}, whole_viewport(output.first, output.second), r);
+    unbind(context);
+    return true;
 }
 
 void PostProcessor::self_test(ID3D11DeviceContext* context) {

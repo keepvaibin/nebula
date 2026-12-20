@@ -100,6 +100,14 @@ public:
                           std::uint64_t frame_index, unsigned frames_in_flight, unsigned samples = 1u,
                           const SceneTrade& trade = {});
 
+    // The 3D scene at the output's size, before the 2D layer is drawn (begin_output_scene): `source`, a whole `scene` sized
+    // picture in the scene's format and a pixel shader's to read, into `output_rtv`. Where the spatial upscaler makes
+    // `target` (the internal resolution) it does so first; the box filter then fits that, or the scene, to the output.
+    // False, nothing drawn: the passes are not there.
+    bool record_finish(ID3D12GraphicsCommandList* list, DescriptorRing& srv_ring, ID3D12Resource* source, Extent scene,
+                       Extent target, D3D12_CPU_DESCRIPTOR_HANDLE output_rtv, Extent output, std::uint64_t frame_index,
+                       unsigned frames_in_flight);
+
     [[nodiscard]] const PostProcessSettings& settings() const noexcept { return settings_; }
 
     // Takes new settings between frames on the render thread. A quality change rebuilds the two SMAA
@@ -202,6 +210,7 @@ private:
     Target weights_;
     Target antialiased_;
     Target scaled_;
+    Target internal_;  // the spatial upscaler's picture where the internal resolution is not the output's (record_finish)
     // The scene's last image traded out (record_scene_aa with a trade): the next trade's spare.
     Microsoft::WRL::ComPtr<ID3D12Resource> traded_;
     std::uint64_t traded_step_ = 0;  // idle_clock() at the last trade

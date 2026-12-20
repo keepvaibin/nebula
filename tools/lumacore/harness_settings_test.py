@@ -102,6 +102,17 @@ def main():
               {"per_pixel_lighting=1", "ray_tracing_enabled=0", "enhanced_lighting=0"} | set(own[3:]),
               "a setting set by its old names takes the new one away")
         check(run() == set(own), "and a run that sets nothing has the folder's own settings")
+        # The internal resolution and the render scale, each with and without the other.
+        config.write_text("internal_resolution=1440\nrender_scale=77\ninternal_height=1080\nbloom=90\n", encoding="utf-8")
+        check(run("GALAXY_RENDER_SCALE=50") == {"internal_resolution=1440", "render_scale=50", "bloom=90"},
+              "a run's scale is of the folder's internal resolution")
+        check(run("GALAXY_INTERNAL_RESOLUTION=480") == {"internal_resolution=480", "render_scale=77", "bloom=90"},
+              "a run's internal resolution leaves the folder's scale")
+        check(run("GALAXY_INTERNAL_RESOLUTION=480", "GALAXY_RENDER_SCALE=33") == {"internal_resolution=480", "render_scale=33", "bloom=90"},
+              "and both together are both")
+        check(run("GALAXY_INTERNAL_HEIGHT=720") == {"internal_height=720", "bloom=90"},
+              "an exact height is the scene's own lines: the folder's two sizes are away")
+        check(run() == {"internal_resolution=1440", "render_scale=77", "internal_height=1080", "bloom=90"}, "and the folder has its own again")
 
     for f in failed:
         print("FAIL: %s" % f)

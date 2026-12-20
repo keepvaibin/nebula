@@ -79,6 +79,8 @@
     "upscaler-switch-no-drain",
     "msaa-scene",
     "msaa-change-in-play",
+    "internal-resolution-change-in-play",
+    "internal-resolution-low-memory",
     "look-change-in-play",
     "rt-arrival",
     "rt-off-cold",

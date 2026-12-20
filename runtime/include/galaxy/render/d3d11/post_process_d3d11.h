@@ -57,6 +57,11 @@ public:
     // into `target` (the game's alpha stays). With `trade` (a single-sample scene whose image may change hands) the
     // passes read the scene's own image instead, without the copy, and write every pixel and channel of the image that
     // took its place (the alpha the scene's): that image is discarded first, so a tiled GPU never loads it.
+    // The 3D scene at the output's size, before the 2D layer is drawn (RendererD3D11::begin_output_scene): `source`, a whole
+    // `scene` sized picture, into `output_target`. Where the spatial upscaler makes `target` (the internal resolution) it does
+    // so first; the box filter then fits that, or the scene, to the output. False, nothing drawn: the passes are not there.
+    bool record_finish(ID3D11DeviceContext* context, const Texture& source, Extent scene, Extent target,
+                       ID3D11RenderTargetView* output_target, Extent output);
     AaRun record_scene_aa(ID3D11DeviceContext* context, const Texture& color, ID3D11RenderTargetView* target,
                           unsigned width, unsigned height, unsigned picture_width, unsigned picture_height,
                           unsigned display_width, unsigned display_height, const SceneTrade& trade = {});
@@ -133,6 +138,7 @@ private:
     Target weights_;
     Target stencil_;
     Target antialiased_;  // the scene's copy the AA passes read without a trade
+    Target internal_;     // the spatial upscaler's picture where the internal resolution is not the output's (record_finish)
     Target scaled_;       // the window-sized picture RCAS reads after a separate enlargement
     // The scene's image traded out (record_scene_aa with a trade): the passes' source, the next trade's spare.
     std::shared_ptr<Texture> traded_;

@@ -873,6 +873,9 @@ void RendererMtl::trim_idle_effect_targets() {
     if (capture_target_ && idle_since(capture_used_step_)) {
         retire(std::move(capture_target_));
     }
+    if (upscaled_ && idle_since(upscaled_used_step_)) {
+        retire(std::move(upscaled_));
+    }
     if (motion_.motion && !layer_window_ && idle_since(motion_used_step_)) {
         retire(std::move(motion_.motion));
         retire(std::move(motion_.reactive));
@@ -1144,13 +1147,25 @@ bool RendererMtl::ensure_output_set(const FrameMap& output, bool storage) {
     return true;
 }
 
-bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
+bool RendererMtl::ensure_upscaled(const FrameMap& map, bool storage) {
+    upscaled_used_step_ = idle_clock();
+    const std::uint32_t use = mtl::kUseTarget | mtl::kUseSample | (storage ? mtl::kUseWrite : 0u);
+    if (upscaled_ && upscaled_->width == map.width && upscaled_->height == map.height && (upscaled_->use & use) == use) {
+        return true;
+    }
+    retire(std::move(upscaled_));  // frames in flight may still read it
+    upscaled_ = mtl::Context::get().create_texture(map.width, map.height, 1u, draw_layout_.scene_color, use, mtl::Storage::Private,
+                                                   "upscaled scene");
+    return upscaled_ != nullptr;
+}
+
+bool RendererMtl::record_temporal_upscale(const mtl::Texture& picture, const FrameMap& output) {
     const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     end_scene_pass();
     const GpuPassScope scope{*this, GpuPass::Upscale};
     // The scene's rectangle within the scaler's render size (dynamic resolution's step: the upscale names the size it
     // reads).
-    if (!temporal_ || !motion_.motion || !live_->color || !alt_scene_.color || live_extent_->width != temporal_render_w_ ||
+    if (!temporal_ || !motion_.motion || !live_->color || live_extent_->width != temporal_render_w_ ||
         live_extent_->height != temporal_render_h_ || live_map_->width > temporal_render_w_ ||
         live_map_->height > temporal_render_h_ || live_map_->empty() || output.width != temporal_output_w_ ||
         output.height != temporal_output_h_ || live_->wide) {
@@ -1163,7 +1178,7 @@ bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
     in.depth = live_->depth.get();
     in.motion = motion_.motion.get();
     in.reactive = motion_.reactive.get();
-    in.output = alt_scene_.color.get();
+    in.output = &picture;
     in.camera_near = scene_lens_[0];
     in.camera_far = scene_lens_[1];
     in.fov_y = scene_lens_[2];
@@ -1183,9 +1198,9 @@ bool RendererMtl::record_temporal_upscale(const FrameMap& output) {
     in.reset = !temporal_history_valid_;
     bool recorded = temporal_->evaluate(in);
     if (recorded && light_back) {
-        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
+        // The denoiser gave light: shown in the upscaler's picture, where the rest of the frame goes on.
         rt::ScenePicture scene{};
-        scene.picture = {alt_scene_.color->texture, 0u};
+        scene.picture = {picture.texture, 0u};
         scene.width = scene.image_width = scene.output_width = output.width;
         scene.height = scene.image_height = scene.output_height = output.height;
         const RtCommands commands = rt_commands_begin();
@@ -1211,35 +1226,53 @@ bool RendererMtl::begin_output_scene(bool resolve_msaa_only) {
     if (output_scene_active_) {
         return false;
     }
+    const FrameMap output = content_output_.empty() ? output_frame_for_window() : content_output_;
+    if (output.empty()) {
+        temporal_history_valid_ = temporal_history_valid_ && !temporal;
+        return false;
+    }
+    const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
+    const RenderConfig cfg = get_render_config();
     if (temporal) {
-        const FrameMap upscaled_map(temporal_output_w_, temporal_output_h_);
-        if (!upscaled_map.empty() && upscaled_map.width >= live_map_->width &&
-            ensure_output_set(upscaled_map, temporal_ && temporal_->writes_output()) && record_temporal_upscale(upscaled_map)) {
-            swap_scene_sets();
-            bind_scene();
-            clear_scene(0u, false, true);
-            return true;
+        // The upscaler makes the internal resolution: in the output set itself where the two are one size, else in a picture
+        // of its own, which is fitted to the output before the 2D layer.
+        const FrameMap made(temporal_output_w_, temporal_output_h_);
+        const bool storage = temporal_ && temporal_->writes_output();
+        if (!made.empty() && made.width >= live_map_->width) {
+            if (made == output) {
+                if (ensure_output_set(output, storage) && record_temporal_upscale(*alt_scene_.color, made)) {
+                    swap_scene_sets();
+                    bind_scene();
+                    clear_scene(0u, false, true);
+                    return true;
+                }
+            } else if (ensure_upscaled(made, storage) && record_temporal_upscale(*upscaled_, made) &&
+                       enter_output_scene(output, OutputPicture::Upscaled)) {
+                return true;
+            }
         }
         temporal_history_valid_ = false;
     }
-    const FrameMap output = temporal && !upscale_output_.empty() ? upscale_output_ : output_frame_for_window();
     // Nebula's screens with small text are drawn at the window's resolution whatever the HUD's. Dynamic resolution's
     // rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture) at the output's size,
     // whatever the step (the HUD never follows it).
     const bool rectangle = *live_map_ != *live_extent_;
-    const bool full = temporal || rectangle || render_hud_at_output(get_render_config()) || sharp_2d_requested();
-    if (!full || output.empty() || (output.width < live_map_->width && !rectangle) ||
-        (!temporal && !rectangle && output.width == live_map_->width)) {
+    const SceneExtents sizes{{target.width, target.height}, {live_map_->width, live_map_->height}};
+    const bool full = temporal || rectangle || render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
+    if (!full || (!temporal && !rectangle && output == *live_map_)) {
         return false;
     }
-    return enter_output_scene(output);
+    // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
+    const bool finished = !rectangle && (output.width < live_map_->width || output.height < live_map_->height ||
+                                         (cfg.upscaler != 0u && target != output));
+    return enter_output_scene(output, finished ? OutputPicture::Finished : OutputPicture::Converted);
 }
 
 // The output scene target takes the scene target's place, its pass opening cleared (colour, depth to the far plane,
 // stencil) with the whole scene target resampled into it as the first draw, with the display copy's identity settings
 // (no filter, gamma 1.0, alpha kept; record_conversion_blit's shaders and constants). The resampled picture stays in
 // tile memory for the 2D layer, where a copy pass of its own stored it and the scene pass loaded it.
-bool RendererMtl::enter_output_scene(const FrameMap& output) {
+bool RendererMtl::enter_output_scene(const FrameMap& output, OutputPicture from) {
     if (!ensure_output_set(output, false)) {
         return false;
     }
@@ -1256,16 +1289,33 @@ bool RendererMtl::enter_output_scene(const FrameMap& output) {
     samples_end_ = live_->samples > 1u && scene_color_fresh_ && !samples_kept_;
     end_scene_pass("enter_output_scene");
     samples_end_ = false;
+    mtl::PostProcessor::FinishStep step{};
+    const Extent shown{output.width, output.height};
+    if (from == OutputPicture::Upscaled) {
+        // It is the internal resolution already: nothing is left to enlarge to it.
+        const Extent made{upscaled_->width, upscaled_->height};
+        step = post_.prepare_finish(commands_, *upscaled_, made, made, shown);
+        if (step.pipeline == nullptr) {
+            return false;
+        }
+    } else if (from == OutputPicture::Finished) {
+        step = post_.prepare_finish(commands_, *live_->color, {live_map_->width, live_map_->height},
+                                    {upscale_output_.width, upscale_output_.height}, shown);
+    }
     swap_scene_sets();
     bind_scene();
     const SceneClearValues clear = make_scene_clear_values(0x000000FFu);
     begin_scene_pass(&clear, "enter_output_scene");
-    utility_draw(pass_,
-                 scene_pass_pipeline(display_filter ? mtl::UtilityShader::DisplayFilterPs : mtl::UtilityShader::SceneConversionPs,
-                                     static_cast<std::uint8_t>(kWriteAll)),
-                 DepthUse::None, pass_width_, pass_height_,
-                 gpu::rect(0, 0, static_cast<std::int32_t>(pass_width_), static_cast<std::int32_t>(pass_height_)), &constants,
-                 sizeof(constants), alt_scene_.color->texture);
+    if (step.pipeline != nullptr) {
+        post_.finish_scene(pass_, step);
+    } else {
+        utility_draw(pass_,
+                     scene_pass_pipeline(display_filter ? mtl::UtilityShader::DisplayFilterPs : mtl::UtilityShader::SceneConversionPs,
+                                         static_cast<std::uint8_t>(kWriteAll)),
+                     DepthUse::None, pass_width_, pass_height_,
+                     gpu::rect(0, 0, static_cast<std::int32_t>(pass_width_), static_cast<std::int32_t>(pass_height_)), &constants,
+                     sizeof(constants), alt_scene_.color->texture);
+    }
     reset_draw_bindings();
     bind_scene();
     return true;

@@ -43,6 +43,13 @@ void set_post_input_part(PostConstants& constants, unsigned width, unsigned heig
     constants.params[1] = whole ? 0.0f : static_cast<float>(height);
 }
 
+void set_post_resample_sizes(PostConstants& constants, Extent source, Extent target) noexcept {
+    constants.params[0] = static_cast<float>(source.first);
+    constants.params[1] = static_cast<float>(source.second);
+    constants.params[2] = static_cast<float>(target.first);
+    constants.params[3] = static_cast<float>(target.second);
+}
+
 void set_fsr_easu_constants(PostConstants& c, float in_w, float in_h, float out_w, float out_h) noexcept {
     const auto bits = [](float value) { return std::bit_cast<std::uint32_t>(value); };
     c.con0[0] = bits(in_w / out_w);

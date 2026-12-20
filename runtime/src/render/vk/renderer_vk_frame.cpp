@@ -433,29 +433,35 @@ void RendererVk::log_video_memory(const VideoMemoryOutside& outside) {
     }
 }
 
-// The scale-dependent memory a new internal resolution adds must fit kFitMemoryShare of the device's budget
-// (scene_resident_bytes, RendererD3D12's and the benchmark's rule): scene target colour and depth (4 for D24S8; D32F with
-// stencil counted at 8, as drivers pad it) for each MSAA sample and, at most, the display picture pair plus one
-// full-picture copy.
-bool RendererVk::scene_fits_memory(const FrameMap& map) const {
+// What the picture's sizes add must fit the device's budget (resolution_fit.h picture_fits, the one rule of the renderers):
+// depth 4 bytes for D24S8; D32F with stencil counted at 8, as drivers pad it.
+bool RendererVk::scene_fits_memory(const FrameMap& scene, const FrameMap& target, unsigned samples) const {
     std::uint64_t usage = 0u;
     std::uint64_t budget = 0u;
     if (!vk::Context::get().device_memory_budget(usage, budget)) {
         return true;
     }
-    const double depth_bytes = depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? 4.0 : 8.0;
-    const unsigned samples = live_->samples;
-    const auto bytes = [depth_bytes, samples](const FrameMap& m) {
-        return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, depth_bytes);
-    };
-    // The tracer's scene-sized images, as they are now and at the asked size (tracer_resident_bytes; 0 with none).
-    const double held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
-    const double held_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
-    const auto tracer = [held, held_pixels](const FrameMap& m) {
-        return tracer_resident_bytes(held, held_pixels, static_cast<double>(m.width) * m.height);
-    };
-    const double needed = bytes(map) - bytes(scene_extent_) + tracer(map) - tracer(scene_extent_);
-    return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
+    if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+        budget = asked;
+    }
+    const auto extent = [](const FrameMap& m) { return Extent{m.width, m.height}; };
+    PictureMemory now;
+    now.scene = extent(scene_extent_);
+    now.target = extent(upscale_output_.empty() ? scene_extent_ : upscale_output_);
+    now.output = extent(content_output_);
+    now.samples = live_->samples;
+    now.color_bytes = float_scene_ ? 8u : 4u;
+    now.depth_bytes = depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? 4u : 8u;
+    now.temporal = temporal_ != nullptr;
+    now.spatial = get_render_config().upscaler == 1u;
+    now.tracer_held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
+    now.tracer_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
+    PictureMemory then = now;
+    then.scene = extent(scene);
+    then.target = extent(target);
+    then.samples = samples;
+    then.temporal = temporal_mode();
+    return picture_fits(now, then, usage, budget);
 }
 
 // A changed internal resolution, between frames: the GPU finishes with the old targets and every scaled copy.
@@ -477,13 +483,12 @@ void RendererVk::apply_window_size() {
     if (content.width <= 0 || content.height <= 0) {
         return;
     }
-    FrameMap wanted(static_cast<unsigned>(content.width), static_cast<unsigned>(content.height));
-    upscale_output_ = wanted;
+    content_output_ = FrameMap(static_cast<unsigned>(content.width), static_cast<unsigned>(content.height));
     const auto config = get_render_config();
-    const auto [render_width, render_height] = internal_extent(wanted.width, wanted.height, render_internal_height(config),
-        vk::Context::get().properties().limits.maxImageDimension2D,
-        host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
-    wanted = FrameMap(render_width, render_height);
+    const SceneExtents sizes = host_window::scene_extents(config, {content_output_.width, content_output_.height},
+                                                          vk::Context::get().properties().limits.maxImageDimension2D);
+    const FrameMap target(sizes.target.first, sizes.target.second);
+    const FrameMap wanted(sizes.scene.first, sizes.scene.second);
     const unsigned samples = wanted_msaa_samples();
     // HDR output keeps the scene's light past white: the scene's sets in RGBA16F (float_scene_), the post chain's pictures
     // with them.
@@ -493,15 +498,27 @@ void RendererVk::apply_window_size() {
     const bool light_wanted = !float_wanted && denoiser_takes_light() && !scene_wide(config);
     const bool light_changes = light_wanted != light_scene_;
     // Not while the output scene target holds the scene target's place (its scale is the window's).
-    if ((wanted == scene_extent_ && samples == live_->samples && !format_changes && !light_changes) || !live_->color || output_scene_active_) {
+    const bool same_scene = wanted == scene_extent_ && samples == live_->samples && !format_changes && !light_changes;
+    if ((same_scene && target == upscale_output_) || !live_->color || output_scene_active_) {
         return;
     }
-    if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
+    // The internal resolution and the scene are taken together or not at all (RendererD3D12::apply_window_size).
+    if (!scene_fits_memory(wanted, target, samples)) {
         if (galaxy::steady_ms() >= window_size_refused_ms_) {
             window_size_refused_ms_ = galaxy::steady_ms() + 10'000u;
-            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " exceeds the video-memory budget; staying at "
-                      << scene_extent_.width << "x" << scene_extent_.height << '\n';
+            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " of " << target.width << "x" << target.height
+                      << " exceeds the video-memory budget; staying at " << scene_extent_.width << "x" << scene_extent_.height
+                      << " of " << upscale_output_.width << "x" << upscale_output_.height << '\n';
         }
+        return;
+    }
+    if (same_scene) {
+        // The scene keeps its size: the upscaler alone is made again (prepare_temporal_upscaler).
+        if (!upscale_output_.empty()) {  // else the first one taken, the scene's own
+            std::cout << "[Renderer] internal resolution of " << target.width << "x" << target.height << ", the scene still "
+                      << wanted.width << "x" << wanted.height << '\n';
+        }
+        upscale_output_ = target;
         return;
     }
     // Frames in flight keep reading the old targets: they go with the frame slot last recorded, the new ones are made
@@ -529,6 +546,7 @@ void RendererVk::apply_window_size() {
         float_scene_ = format_changes ? !float_wanted : float_scene_;
         return;
     }
+    upscale_output_ = target;
     if (format_changes) {
         post_.set_wide(float_scene_, draw_layout_.pass_for(float_scene_ ? kSceneVariantHdr : 0u, false),
                        float_scene_ ? color_pass_wide_ : color_pass_);
@@ -537,7 +555,11 @@ void RendererVk::apply_window_size() {
     }
     reset_draw_bindings();
     std::cout << "[Renderer] internal resolution " << previous.width << "x" << previous.height << " -> " << wanted.width
-              << "x" << wanted.height << '\n';
+              << "x" << wanted.height;
+    if (target != wanted) {
+        std::cout << " of " << target.width << "x" << target.height;
+    }
+    std::cout << '\n';
 }
 
 void RendererVk::begin_scene_pass(const SceneClearValues* clear, const char* caller) {
@@ -1354,6 +1376,9 @@ void RendererVk::trim_idle_effect_targets() {
         retire(std::move(fg_hudless_target_));
         fg_hudless_scene_ = fg_hudless_taken_ = fg_hudless_ready_ = false;
     }
+    if (upscaled_ && idle_since(upscaled_used_step_)) {
+        retire(std::move(upscaled_));
+    }
     if (hdr_capture_ && idle_since(hdr_capture_used_step_)) {
         retire(std::move(hdr_capture_));
     }
@@ -1787,6 +1812,22 @@ bool RendererVk::ensure_output_set(const FrameMap& output, bool storage) {
     return true;
 }
 
+bool RendererVk::ensure_upscaled(const FrameMap& map, bool storage) {
+    upscaled_used_step_ = idle_clock();
+    const VkFormat format = float_scene_ ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat;
+    if (upscaled_ && upscaled_->width == map.width && upscaled_->height == map.height && upscaled_->format == format &&
+        (upscaled_storage_ || !storage)) {
+        return true;
+    }
+    retire(std::move(upscaled_));  // frames in flight may still read it
+    upscaled_ = vk::Context::get().create_texture(
+        map.width, map.height, 1u, format,
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u), true,
+        "upscaled scene");
+    upscaled_storage_ = storage;
+    return upscaled_ != nullptr;
+}
+
 vk::TemporalUpscaleInputs RendererVk::temporal_inputs(const vk::Texture& color, const vk::Texture& depth, const vk::Texture& motion,
                                                        const vk::Texture& reactive, const vk::Texture& output) const {
     const auto image = [](const vk::Texture& texture, VkFormat format, VkImageUsageFlags usage) {
@@ -1811,20 +1852,20 @@ vk::TemporalUpscaleInputs RendererVk::temporal_inputs(const vk::Texture& color, 
 }
 
 
-bool RendererVk::record_temporal_upscale(const FrameMap& output) {
+bool RendererVk::record_temporal_upscale(const vk::Texture& picture, const FrameMap& output) {
     const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     end_scene_pass();
     const GpuPassScope pass{*this, GpuPass::Upscale};
     // The scene's rectangle within the context's render size (dynamic resolution's step: the dispatch names the size it
     // reads).
-    if (!temporal_ || !motion_.motion || !live_->color || !alt_scene_.color || live_extent_->width != temporal_render_w_ ||
+    if (!temporal_ || !motion_.motion || !live_->color || live_extent_->width != temporal_render_w_ ||
         live_extent_->height != temporal_render_h_ || live_map_->width > temporal_render_w_ ||
         live_map_->height > temporal_render_h_ || live_map_->empty() || output.width != temporal_output_w_ ||
         output.height != temporal_output_h_ || wide_live_) {
         temporal_history_valid_ = false;
         return false;
     }
-    vk::TemporalUpscaleInputs in = temporal_inputs(*live_->color, *live_->depth, *motion_.motion, *motion_.reactive, *alt_scene_.color);
+    vk::TemporalUpscaleInputs in = temporal_inputs(*live_->color, *live_->depth, *motion_.motion, *motion_.reactive, picture);
     in.commands = commands_;
     in.render_width = live_map_->width;
     in.render_height = live_map_->height;
@@ -1852,8 +1893,8 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
                                                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     }
     if (recorded && light_back) {
-        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
-        const vk::Texture& shown = *alt_scene_.color;
+        // The denoiser gave light: shown in the upscaler's picture, where the rest of the frame goes on.
+        const vk::Texture& shown = picture;
         image_barrier(commands_, shown.image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
         rt::ScenePicture scene{};
         scene.picture = {shown.target_view, static_cast<std::uint32_t>(VK_IMAGE_LAYOUT_GENERAL)};
@@ -2035,40 +2076,71 @@ bool RendererVk::begin_output_scene(bool resolve_msaa_only) {
     if (output_scene_active_) {
         return false;
     }
+    const FrameMap output = content_output_.empty() ? output_frame_for_window() : content_output_;
+    if (output.empty()) {
+        temporal_history_valid_ = temporal_history_valid_ && !temporal;
+        return false;
+    }
+    const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
+    const RenderConfig cfg = get_render_config();
     if (temporal) {
-        const FrameMap upscaled_map(temporal_output_w_, temporal_output_h_);
-        if (!upscaled_map.empty() && upscaled_map.width >= live_map_->width &&
-            ensure_output_set(upscaled_map, temporal_kind_ != 5u) && record_temporal_upscale(upscaled_map)) {
-            swap_scene_sets();
-            take_fg_hudless_scene();
-            bind_scene();
-            clear_scene(0u, false, true);
-            return true;
+        // The upscaler makes the internal resolution: in the output set itself where the two are one size, else in a picture
+        // of its own, which is fitted to the output before the 2D layer.
+        const FrameMap made(temporal_output_w_, temporal_output_h_);
+        const bool storage = temporal_kind_ != 5u;
+        if (!made.empty() && made.width >= live_map_->width) {
+            if (made == output) {
+                if (ensure_output_set(output, storage) && record_temporal_upscale(*alt_scene_.color, made)) {
+                    swap_scene_sets();
+                    take_fg_hudless_scene();
+                    bind_scene();
+                    clear_scene(0u, false, true);
+                    return true;
+                }
+            } else if (ensure_upscaled(made, storage)) {
+                end_scene_pass();
+                // Every pixel is written: what it held, and the last frame's read of it, are dropped.
+                image_barrier(commands_, upscaled_->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
+                              VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                              VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                upscaled_->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                if (record_temporal_upscale(*upscaled_, made) && enter_output_scene(output, OutputPicture::Upscaled)) {
+                    if (frame_generation_running()) {
+                        end_scene_pass();
+                        take_fg_hudless_scene();
+                        bind_scene();
+                    }
+                    return true;
+                }
+            }
         }
         temporal_history_valid_ = false;
     }
-    const FrameMap output = temporal && !upscale_output_.empty() ? upscale_output_ : output_frame_for_window();
     // Nebula's screens with small text are drawn at the window's resolution whatever the HUD's (RendererD3D12::begin_output_scene).
     // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture) at the
     // output's size, whatever the step (the HUD never follows it).
     const bool rectangle = *live_map_ != *live_extent_;
-    const bool full = temporal || rectangle || render_hud_at_output(get_render_config()) || sharp_2d_requested();
-    if (!full || output.empty() || (output.width < live_map_->width && !rectangle) ||
-        (!temporal && !rectangle && output.width == live_map_->width)) {
+    const SceneExtents sizes{{target.width, target.height}, {live_map_->width, live_map_->height}};
+    const bool full = temporal || rectangle || render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
+    if (!full || (!temporal && !rectangle && output == *live_map_)) {
         return false;
     }
-
-    return enter_output_scene(output);
+    // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
+    const bool finished = !rectangle && (output.width < live_map_->width || output.height < live_map_->height ||
+                                         (cfg.upscaler != 0u && target != output));
+    return enter_output_scene(output, finished ? OutputPicture::Finished : OutputPicture::Converted);
 }
 
 // The output scene target takes the scene target's place, its pass opening cleared (colour, depth to the far plane,
 // stencil) with the whole scene target resampled into it as the first draw, with the display copy's identity settings
 // (no filter, gamma 1.0, alpha kept; record_conversion_blit's shaders and constants). On a tiled GPU the resampled
 // picture stays in tile memory for the 2D layer, where a copy pass of its own stored it and the scene pass loaded it.
-bool RendererVk::enter_output_scene(const FrameMap& output) {
+bool RendererVk::enter_output_scene(const FrameMap& output, OutputPicture from) {
     if (!ensure_output_set(output, false)) {
         return false;
     }
+    const auto allocate = [this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); };
     const FramePassGeometry sampling = frame_pass_geometry(output.width, output.height, *live_map_);
     const bool display_filter = sampling.step_x == 1.0f && sampling.step_y == 1.0f;
     // The drawn part (dynamic resolution's rectangle) bounds every sample.
@@ -2089,7 +2161,23 @@ bool RendererVk::enter_output_scene(const FrameMap& output) {
             std::cerr << "[msaa-store] the multisampled colour is left unstored where the scene ends\n";
         }
     }
+    vk::PostProcessorVk::FinishStep step{};
+    const Extent shown{output.width, output.height};
+    if (from == OutputPicture::Upscaled) {
+        image_barrier(commands_, upscaled_->image, VK_IMAGE_ASPECT_COLOR_BIT, gpu::Use::ColorWrite, gpu::Use::PixelRead);
+        upscaled_->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        // It is the internal resolution already: nothing is left to enlarge to it.
+        const Extent made{upscaled_->width, upscaled_->height};
+        step = post_.prepare_finish(commands_, *upscaled_, made, made, shown, allocate);
+        if (step.pipeline == VK_NULL_HANDLE) {
+            return false;
+        }
+    }
     transition_scene_for_sampling(commands_, false);
+    if (from == OutputPicture::Finished) {
+        step = post_.prepare_finish(commands_, *live_->color, {live_map_->width, live_map_->height},
+                                    {upscale_output_.width, upscale_output_.height}, shown, allocate);
+    }
     const VkDescriptorSet source = scene_color_source();
     swap_scene_sets();
     output_source_sampled_ = true;
@@ -2105,11 +2193,15 @@ bool RendererVk::enter_output_scene(const FrameMap& output) {
     const SceneClearValues clear = make_scene_clear_values(0x000000FFu);
     begin_scene_pass(&clear, "enter_output_scene");
     const VkCommandBuffer commands = commands_;
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                      scene_utility_pipeline(display_filter ? SceneUtility::DisplayFilter : SceneUtility::Conversion));
-    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);
-    vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
-    vkCmdDraw(commands, 3, 1, 0, 0);
+    if (step.pipeline != VK_NULL_HANDLE) {
+        post_.finish_scene(commands, step, allocate);
+    } else {
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                          scene_utility_pipeline(display_filter ? SceneUtility::DisplayFilter : SceneUtility::Conversion));
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);
+        vkCmdPushConstants(commands, utility_layout_, kPushStages, 0, sizeof(constants), &constants);
+        vkCmdDraw(commands, 3, 1, 0, 0);
+    }
     reset_draw_bindings();
     bind_scene();
     return true;

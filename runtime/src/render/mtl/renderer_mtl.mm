@@ -510,6 +510,7 @@ void RendererMtl::shutdown() {
         compose_.shutdown();
         motion_ = MotionTargets{};
         scene_set_ = wide_scene_ = alt_scene_ = SceneSet{};
+        upscaled_.reset();
         target_slots_.clear();
         live_ = &scene_set_;  // no slot is left to name
         live_map_ = &scene_set_map_;

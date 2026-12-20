@@ -272,10 +272,9 @@ struct RenderConfig {
     unsigned temporal_quality    = 1;
     // Derived (render_scale, with FSR 1). 0 renders at the output's size; 1-5 as temporal_quality's ratios.
     unsigned spatial_quality     = 0;
-    // Upscaling off (upscaler 0): 0 the render scale's part of the output; otherwise an exact count of lines, which stands
-    // in for the scale until the player sets one. The first start's measured height and a file of 2.0.0 name one; RENDER
-    // SCALE shows it as its part of the output (render_scale_shown) and changing that row sets it to 0. Width follows the
-    // current content aspect, including a fold or window resize. Ignored with an upscaler on (render_internal_height).
+    // The internal resolution: the lines of the picture the scene is enlarged to, or 0 for the output's own (native). The
+    // render scale is a part of it, with an upscaler and without (scene_extents). Width follows the content's aspect as it is,
+    // a fold or a window resize included.
     unsigned internal_height     = 0;
     // Dynamic resolution (resolution_governor.h): the 3D scene drawn in a part of its targets, from internal_height's size
     // down to half its lines, as the GPU's measured time asks. Off: every picture as without it. Taken only where the back
@@ -375,12 +374,15 @@ void choices_from_engine(RenderConfig& cfg, unsigned auto_upscaler) noexcept;
 // follow at once.
 void set_auto_upscaler(unsigned engine);
 [[nodiscard]] inline unsigned auto_upscaler() noexcept;
-// The lines of the output the scene is enlarged to, as the renderer last sized it (0 before that): what an old file's height
-// is a part of, and the menu's figures.
+// The lines of the output (the window's content, never the internal resolution), as the renderer last sized it (0 before
+// that): what an old file's height is a part of.
 void note_output_lines(unsigned lines) noexcept;
 [[nodiscard]] unsigned output_lines() noexcept;
-// The render scale the menu shows: the exact height as its part of `lines` while one stands in for it, else the scale chosen.
-[[nodiscard]] unsigned render_scale_shown(const RenderConfig& cfg, unsigned lines) noexcept;
+// The widest or highest texture the running device makes, as the renderer last sized its scene with it: what the menu's
+// figures are held to.
+inline constexpr unsigned kUsualMaxDimension = 16384u;
+void note_max_dimension(unsigned texels) noexcept;
+[[nodiscard]] unsigned max_dimension() noexcept;
 // Whether the lit colour channels are summed at the pixel: asked for, or needed by the enhanced lighting.
 [[nodiscard]] inline bool lights_at_pixel(const RenderConfig& config) noexcept {
     return config.per_pixel_lighting || config.enhanced_lighting;
@@ -468,33 +470,43 @@ inline unsigned dxgi_sync_interval(unsigned configured, bool variable_refresh, d
     return 1u;
 }
 
-inline constexpr std::array<unsigned, 9> kInternalHeights{0, 144, 240, 360, 480, 720, 1080, 1440, 2160};
+// Every internal resolution a file may name; the menu steps through kInternalHeightSteps.
+inline constexpr std::array<unsigned, 10> kInternalHeights{0, 144, 240, 360, 480, 720, 1080, 1440, 2160, 4320};
+inline constexpr unsigned kOldMostInternalHeight = 2160u;  // 2.0.0's largest: what its key of the height is held to
+inline constexpr std::array<unsigned, 7> kInternalHeightSteps{0, 480, 720, 1080, 1440, 2160, 4320};
 inline unsigned normalized_internal_height(unsigned height) {
     return std::find(kInternalHeights.begin(), kInternalHeights.end(), height) != kInternalHeights.end() ? height : 0u;
 }
-// The exact height the 3D scene renders at: INTERNAL RESOLUTION with upscaling off. An upscaler's mode sets the
-// scale instead (upscaler_render_fraction), so the two never multiply.
-inline unsigned render_internal_height(const RenderConfig& cfg) {
-    return cfg.upscaler == 0u ? normalized_internal_height(cfg.internal_height) : 0u;
+using Extent = std::pair<unsigned, unsigned>;
+// `scale` of an extent: its aspect kept, no side past `max_dimension` (the device's largest 2D texture: D3D12's required
+// 16384, Vulkan's maxImageDimension2D) nor below a texel.
+inline Extent scaled_extent(Extent of, double scale, unsigned max_dimension) {
+    const auto [width, height] = of;
+    if (!width || !height) return {1u, 1u};
+    const double bounded = std::min(scale, double(max_dimension) / std::max(width, height));
+    return {std::max(1u, unsigned(std::lround(width * bounded))), std::max(1u, unsigned(std::lround(height * bounded)))};
 }
-// Whether the 2D layer is drawn at the window's resolution over the resampled scene (begin_output_scene): always, unless the
-// scene has the output's own size, where drawing it into the scene is the same picture without the copy. A temporal upscaler
-// makes its own output-size scene before the layer. FSR 1 and MetalFX's spatial scaler enlarge the finished picture as it is
-// presented: a scene enlarged before that would leave them nothing to do, so with them the layer is part of what they
-// enlarge (the menu's own text is drawn at the output's size all the same, sharp_2d).
-inline bool render_hud_at_output(const RenderConfig& cfg) {
-    return cfg.upscaler == 0u && (render_internal_height(cfg) != 0u || cfg.chosen.render_scale != 100u);
-}
-// A common sizing rule for both encoders. Bounds preserve aspect and fit `max_dimension`, the device's largest 2D
-// texture (D3D12's required 16384, Vulkan's maxImageDimension2D).
-inline std::pair<unsigned, unsigned> internal_extent(unsigned output_width, unsigned output_height,
-                                                     unsigned height, unsigned max_dimension, float quality = 1.0f) {
-    if (!output_width || !output_height) return {1u, 1u};
+// The internal resolution of an output: its own size (height 0), or `height` lines in its shape, within the device's bound.
+inline Extent internal_extent(unsigned output_width, unsigned output_height, unsigned height, unsigned max_dimension) {
     height = normalized_internal_height(height);
-    const double scale = (height ? double(height) / output_height : 1.0) * quality;
-    const double bounded = std::min(scale, double(max_dimension) / std::max(output_width, output_height));
-    return {std::max(1u, unsigned(std::lround(output_width * bounded))),
-            std::max(1u, unsigned(std::lround(output_height * bounded)))};
+    return scaled_extent({output_width, output_height}, height && output_height ? double(height) / output_height : 1.0, max_dimension);
+}
+// The sizes of one picture, the same for the four renderers, the menu and the benchmark. The output (the window's content)
+// holds the finished picture and the 2D layer. The target is the internal resolution: what an upscaler makes. The scene is
+// the target's effective render fraction: what the 3D is drawn at (dynamic resolution draws a rectangle of it).
+struct SceneExtents {
+    Extent target{1u, 1u};
+    Extent scene{1u, 1u};
+    friend bool operator==(const SceneExtents&, const SceneExtents&) = default;
+};
+// Whether the 2D layer is drawn at the output's resolution over the resampled scene (begin_output_scene): always, unless the
+// scene has the output's own size, where drawing it into the scene is the same picture without the copy. A temporal upscaler
+// makes its own picture before the layer. FSR 1 and MetalFX's spatial scaler enlarge the finished picture as it is presented:
+// a scene enlarged before that would leave them nothing to do, so with them, where the target is the output, the layer is part
+// of what they enlarge (the menu's own text is drawn at the output's size all the same, sharp_2d). Where the target is another
+// size, they make the target, and the output's picture is made of it before the layer.
+inline bool render_hud_at_output(const RenderConfig& cfg, Extent output, const SceneExtents& sizes) {
+    return cfg.upscaler == 0u ? sizes.scene != output : sizes.target != output;
 }
 
 inline constexpr unsigned kDisplayWindowed = 0u;
@@ -685,6 +697,8 @@ struct ConfigFile {
 // The height 2.0.0 reads as a render scale: the nearest it offers to that part of `lines`; 0 at 100 % or with `lines` not
 // known.
 [[nodiscard]] unsigned old_internal_height(unsigned render_scale, unsigned lines) noexcept;
+// The same of an internal resolution and a scale of it together: 2.0.0 has one height for both, and none beside an upscaler.
+[[nodiscard]] unsigned old_internal_height(const RenderConfig& cfg, unsigned lines) noexcept;
 
 // Reads config.ini (in the settings folder: --settings, else the data folder) if present; missing keys keep their defaults.
 // Called once by the host before initialize().
@@ -875,7 +889,6 @@ inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noex
     } else if (chosen.upscaler != UpscalerChoice::Off) {
         cfg.temporal_quality = detail::nearest_mode(scale, chosen.upscaler == UpscalerChoice::Dlss);
     }
-    if (chosen.upscaler != UpscalerChoice::Off) cfg.internal_height = 0u;
 }
 
 } // namespace galaxy::render

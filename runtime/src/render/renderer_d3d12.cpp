@@ -1796,7 +1796,7 @@ void RendererD3D12::apply_window_size() {
         return;
     }
     const RenderConfig render = get_render_config();
-    // The picture's exact size on the screen, square pixels. A quality upscaler renders a whole scale below it.
+    // The picture's exact size on the screen, square pixels; the internal resolution and the scene follow from it.
     const auto aspect = galaxy::drawn_display_aspect();
     const galaxy::ContentViewport content = galaxy::fit_content_viewport(
         static_cast<int>(host_window::backbuffer_width), static_cast<int>(host_window::backbuffer_height),
@@ -1804,22 +1804,34 @@ void RendererD3D12::apply_window_size() {
     if (content.width <= 0 || content.height <= 0) {
         return;
     }
-    FrameMap wanted(static_cast<unsigned>(content.width), static_cast<unsigned>(content.height));
-    upscale_output_ = wanted;
-    const auto config = render;
-    const auto [render_width, render_height] = internal_extent(wanted.width, wanted.height, render_internal_height(config),
-        D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
-    wanted = FrameMap(render_width, render_height);
+    content_output_ = FrameMap(static_cast<unsigned>(content.width), static_cast<unsigned>(content.height));
+    const SceneExtents sizes = host_window::scene_extents(render, {content_output_.width, content_output_.height},
+                                                          D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+    const FrameMap target(sizes.target.first, sizes.target.second);
+    const FrameMap wanted(sizes.scene.first, sizes.scene.second);
     const unsigned samples = wanted_msaa_samples();
-    if (wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes && !light_changes) {
+    const bool same_scene = wanted == scene_extent_ && samples == live_->msaa.samples && !format_changes && !light_changes;
+    if (same_scene && target == upscale_output_) {
         return;
     }
-    if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
+    // The internal resolution and the scene are taken together or not at all: an upscaler never runs between sizes of two
+    // settings.
+    if (!scene_fits_memory(wanted, target, samples)) {
         if (GetTickCount64() >= window_size_refused_ms_) {
             window_size_refused_ms_ = GetTickCount64() + 10'000u;
-            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " exceeds the video-memory budget; staying at "
-                      << scene_extent_.width << "x" << scene_extent_.height << '\n';
+            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " of " << target.width << "x" << target.height
+                      << " exceeds the video-memory budget; staying at " << scene_extent_.width << "x" << scene_extent_.height
+                      << " of " << upscale_output_.width << "x" << upscale_output_.height << '\n';
         }
+        return;
+    }
+    if (same_scene) {
+        // The scene keeps its size: the upscaler alone is made again (prepare_temporal_upscaler).
+        if (!upscale_output_.empty()) {  // else the first one taken, the scene's own
+            std::cout << "[Renderer] internal resolution of " << target.width << "x" << target.height << ", the scene still "
+                      << wanted.width << "x" << wanted.height << '\n';
+        }
+        upscale_output_ = target;
         return;
     }
     // Between frames with nothing recording; the GPU must be done with the
@@ -1857,6 +1869,7 @@ void RendererD3D12::apply_window_size() {
     }
     // Dynamic resolution starts again from the whole of the new size (apply_dynamic_resolution).
     live_->map = live_->extent = scene_extent_ = scene_rectangle_ = wanted;
+    upscale_output_ = target;
     refresh_scene_conversion_source_views();
     invalidate_draw_bindings();
     std::cout << "[Renderer] internal resolution " << previous.width << "x" << previous.height << " -> "
@@ -1864,29 +1877,39 @@ void RendererD3D12::apply_window_size() {
     if (live_->msaa.samples > 1u) {
         std::cout << " MSAA " << live_->msaa.samples << 'x';
     }
+    if (target != wanted) {
+        std::cout << " of " << target.width << "x" << target.height;
+    }
     std::cout << '\n';
 }
 
-bool RendererD3D12::scene_fits_memory(const FrameMap& map) const {
+bool RendererD3D12::scene_fits_memory(const FrameMap& scene, const FrameMap& target, unsigned samples) const {
     std::uint64_t usage = 0u;
     std::uint64_t budget = 0u;
     if (!memory_.read_now(usage, budget)) {
         return true;
     }
-    // Size-dependent residency (scene_resident_bytes, the benchmark's rule too): scene colour and depth
-    // (kSceneDepthBytes) for each MSAA sample, and at most the display picture pair plus one full-picture copy.
-    const unsigned samples = live_->msaa.samples;
-    const auto bytes = [samples](const FrameMap& m) {
-        return scene_resident_bytes(static_cast<double>(m.width) * m.height, samples, kSceneDepthBytes);
-    };
-    // The tracer's scene-sized images, as they are now and at the asked size (tracer_resident_bytes; 0 with none).
-    const double held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
-    const double held_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
-    const auto tracer = [held, held_pixels](const FrameMap& m) {
-        return tracer_resident_bytes(held, held_pixels, static_cast<double>(m.width) * m.height);
-    };
-    const double needed = bytes(map) - bytes(scene_extent_) + tracer(map) - tracer(scene_extent_);
-    return static_cast<double>(usage) + needed <= kFitMemoryShare * static_cast<double>(budget);
+    if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+        budget = asked;
+    }
+    const auto extent = [](const FrameMap& m) { return Extent{m.width, m.height}; };
+    PictureMemory now;
+    now.scene = extent(scene_extent_);
+    now.target = extent(upscale_output_.empty() ? scene_extent_ : upscale_output_);
+    now.output = extent(content_output_);
+    now.samples = live_->msaa.samples;
+    now.color_bytes = float_scene_ ? 8u : 4u;
+    now.depth_bytes = static_cast<unsigned>(kSceneDepthBytes);
+    now.temporal = temporal_ != nullptr;
+    now.spatial = get_render_config().upscaler == 1u;
+    now.tracer_held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
+    now.tracer_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
+    PictureMemory then = now;
+    then.scene = extent(scene);
+    then.target = extent(target);
+    then.samples = samples;
+    then.temporal = temporal_mode();
+    return picture_fits(now, then, usage, budget);
 }
 
 void RendererD3D12::probe_occlusion() {
@@ -2934,7 +2957,7 @@ void RendererD3D12::log_video_memory(const VideoMemoryOutside& outside) {
     std::uint64_t scene = allocation_bytes(live_->color.Get()) + allocation_bytes(live_->depth.Get()) +
                           allocation_bytes(live_->msaa.color.Get()) + allocation_bytes(live_->msaa.depth.Get());
     scene += set_bytes(alt_scene_) + set_bytes(hdr_scene_scene_) + set_bytes(fg_hudless_scene_target_) +
-             set_bytes(layer2d_set_) + allocation_bytes(layer2d_base_.Get());
+             set_bytes(layer2d_set_) + allocation_bytes(layer2d_base_.Get()) + allocation_bytes(upscaled_.Get());
     scene += allocation_bytes(fg_hudless_display_.texture.Get()) + allocation_bytes(fg_hudless_target_.Get()) +
              allocation_bytes(motion_target_.Get()) + allocation_bytes(reactive_target_.Get()) +
              allocation_bytes(layer_color_.Get()) + allocation_bytes(layer_trans_.Get()) +
@@ -3095,6 +3118,7 @@ void RendererD3D12::shutdown() {
         set->conv_ring = ~std::size_t{0};
     }
     layer2d_set_ = {};
+    upscaled_.Reset();
     layer2d_base_.Reset();
     layer2d_rtv_heap_.Reset();
     layer2d_base_rtv_heap_.Reset();
@@ -4813,6 +4837,9 @@ void RendererD3D12::trim_idle_effect_targets() {
         alt_scene_.map = FrameMap{};
         release_conv_table(alt_scene_.conv_ring);
     }
+    if (upscaled_ && idle_since(upscaled_used_step_)) {
+        retire_resource(std::move(upscaled_));
+    }
     if (hdr_scene_scene_.color && !wide_live_ && !output_scene_active_ && !target_pass_active_ &&
         idle_since(wide_scene_used_step_)) {
         retire_resource(std::move(hdr_scene_scene_.color));
@@ -5371,7 +5398,7 @@ bool RendererD3D12::rt_denoiser_ahead() const {
 #endif
 }
 
-bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
+bool RendererD3D12::record_temporal_upscale(ID3D12Resource* picture, const FrameMap& output) {
     const GpuPassScope pass{*this, GpuPass::Upscale};
     const rt::LightBack light_back = std::exchange(rt_light_back_, nullptr);
     if (!scene_temporal_ || !temporal_ || !ensure_motion_target()) {
@@ -5383,7 +5410,7 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     in.depth = live_->depth.Get();
     in.motion = motion_target_.Get();
     in.reactive = reactive_target_.Get();
-    in.output = alt_scene_.color.Get();
+    in.output = picture;
     in.render_width = live_->map.width;
     in.render_height = live_->map.height;
     in.output_width = output.width;
@@ -5482,12 +5509,12 @@ bool RendererD3D12::record_temporal_upscale(const FrameMap& output) {
     srv_ring_.forget_bound();
     srv_ring_.bind(command_list_.Get());
     if (recorded && light_back) {
-        // The denoiser gave light: shown in the output target, where the rest of the frame goes on.
+        // The denoiser gave light: shown in the upscaler's picture, where the rest of the frame goes on.
         BarriersD3D12 shown{command_list_.Get()};
-        shown.texture(alt_scene_.color.Get(), gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
+        shown.texture(picture, gpu::Use::ColorWrite, gpu::Use::ComputeWrite);
         shown.issue();
         rt::ScenePicture scene{};
-        scene.picture = {alt_scene_.color.Get(), static_cast<std::uint32_t>(alt_scene_.color->GetDesc().Format)};
+        scene.picture = {picture, static_cast<std::uint32_t>(picture->GetDesc().Format)};
         scene.width = scene.image_width = scene.output_width = output.width;
         scene.height = scene.image_height = scene.output_height = output.height;
         scene.wide = float_scene_;
@@ -5513,6 +5540,49 @@ FrameMap RendererD3D12::output_frame_for_window() const {
         return FrameMap{};
     }
     return FrameMap(static_cast<unsigned>(content.width), static_cast<unsigned>(content.height));
+}
+
+bool RendererD3D12::ensure_upscaled(const FrameMap& map) {
+    upscaled_used_step_ = idle_clock();
+    const DXGI_FORMAT format = scene_color_format();
+    if (upscaled_) {
+        const D3D12_RESOURCE_DESC made = upscaled_->GetDesc();
+        if (made.Width == map.width && made.Height == map.height && made.Format == format) {
+            return true;
+        }
+        retire_resource(std::move(upscaled_));  // a frame in flight may still read it
+        upscaled_.Reset();
+    }
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC rd{};
+    rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Width = map.width;
+    rd.Height = map.height;
+    rd.DepthOrArraySize = 1;
+    rd.MipLevels = 1;
+    rd.Format = format;
+    rd.SampleDesc.Count = 1;
+    rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    return SUCCEEDED(create_texture(device_.Get(), &hp, D3D12_HEAP_FLAG_NONE, &rd, gpu::Use::ColorWrite, nullptr,
+                                    IID_PPV_ARGS(&upscaled_)));
+}
+
+bool RendererD3D12::record_scene_finish(ID3D12Resource* source, const FrameMap& size) {
+    BarriersD3D12 uses{command_list_.Get()};
+    uses.texture(source, gpu::Use::ColorWrite, gpu::Use::PixelRead);
+    uses.issue();
+    const FrameMap& output = alt_scene_.map;
+    // The temporal upscaler's picture is the internal resolution already: nothing is left to enlarge to it.
+    const FrameMap& target = upscale_output_.empty() ? output : upscale_output_;
+    const bool drawn = post_process_.record_finish(command_list_.Get(), srv_ring_, source, {size.width, size.height},
+                                                   {target.width, target.height}, alt_scene_.rtv,
+                                                   {output.width, output.height}, frame_index_, kFramesInFlight);
+    uses.undo();
+    command_list_->SetGraphicsRootSignature(root_signature_.Get());
+    invalidate_draw_bindings();
+    bound_rt_aux_ = 0xFFu;
+    return drawn;
 }
 
 bool RendererD3D12::ensure_output_scene(const FrameMap& map) {
@@ -6814,22 +6884,39 @@ bool RendererD3D12::begin_output_scene(bool resolve_msaa_only) {
     // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture) at the
     // output's size, whatever the step (the HUD never follows it).
     const bool rectangle = live_->map != live_->extent;
-    const bool full = resolve_msaa_only || temporal || rectangle || render_hud_at_output(get_render_config()) ||
-                      sharp_2d_requested();
+    const RenderConfig cfg = get_render_config();
+    const FrameMap output = resolve_msaa_only || content_output_.empty() ? output_frame_for_window() : content_output_;
+    const FrameMap target = upscale_output_.empty() ? output : upscale_output_;
+    const SceneExtents sizes{{target.width, target.height}, {live_->map.width, live_->map.height}};
+    const bool full = resolve_msaa_only || temporal || rectangle ||
+                      render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
     if (output_scene_active_ || !full) {
         return false;
     }
-    // A temporal upscaler outputs the internal resolution; the 2D layer alone
-    // goes to the window's.
-    const FrameMap output = temporal ? FrameMap(temporal_output_w_, temporal_output_h_) : output_frame_for_window();
-    if (output.empty() || (output.width < live_->map.width && !rectangle) ||
-        (output == live_->map && !temporal && !resolve_msaa_only && !rectangle) || !ensure_output_scene(output)) {
+    if (output.empty() || (output == live_->map && !temporal && !resolve_msaa_only && !rectangle) ||
+        !ensure_output_scene(output)) {
         temporal_history_valid_ = false;
         return false;
     }
-    scene_temporal_ = temporal;
-    const bool upscaled = temporal && record_temporal_upscale(output);
-    scene_temporal_ = false;
+    // The upscaler makes the internal resolution: in the output target itself where the two are one size, else in a picture
+    // of its own, which is fitted to the output before the 2D layer.
+    bool upscaled = false;
+    if (temporal) {
+        const FrameMap made(temporal_output_w_, temporal_output_h_);
+        const bool direct = made == output;
+        scene_temporal_ = true;
+        upscaled = (direct || ensure_upscaled(made)) &&
+                   record_temporal_upscale(direct ? alt_scene_.color.Get() : upscaled_.Get(), made) &&
+                   (direct || record_scene_finish(upscaled_.Get(), made));
+        scene_temporal_ = false;
+        temporal_history_valid_ = temporal_history_valid_ && upscaled;
+    } else if (!rectangle && !resolve_msaa_only &&
+               (output.width < live_->map.width || output.height < live_->map.height ||
+                (cfg.upscaler != 0u && target != output))) {
+        // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
+        resolve_scene(false);
+        upscaled = record_scene_finish(live_->color.Get(), live_->map);
+    }
     if (upscaled) {
         swap_scene_sets();
         const auto far_values = make_scene_clear_values(0x000000FFu);

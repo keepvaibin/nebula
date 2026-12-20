@@ -15,6 +15,7 @@
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
 #include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/resolution_fit.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render_api.h"
 #include "galaxy/render/idle_clock.h"
@@ -200,44 +201,69 @@ void RendererD3D11::apply_window_size() {
         return;
     }
     const RenderConfig config = get_render_config();
-    const auto [render_width, render_height] =
-        internal_extent(output.width, output.height, render_internal_height(config), D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION,
-                        host_window::upscaler_render_fraction(config, output.width, output.height));
-    const FrameMap wanted(render_width, render_height);
+    content_output_ = output;
+    const SceneExtents sizes = host_window::scene_extents(config, {output.width, output.height}, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+    const FrameMap target(sizes.target.first, sizes.target.second);
+    const FrameMap wanted(sizes.scene.first, sizes.scene.second);
     const unsigned samples = wanted_msaa_samples();
-    if (wanted == scene_extent_ && samples == live_->samples) {
+    const bool same_scene = wanted == scene_extent_ && samples == live_->samples;
+    if (same_scene && target == target_map_) {
         return;
     }
-    // The scale's memory (colour 4 bytes a pixel, depth 8, the display pictures 12) must fit 90% of the budget.
-    if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height) {
-        std::uint64_t usage = 0u;
-        std::uint64_t budget = 0u;
-        const double needed = 24.0 * (static_cast<double>(wanted.width) * wanted.height -
-                                      static_cast<double>(scene_extent_.width) * scene_extent_.height);
-        if (video_memory(usage, budget) && budget != 0u && static_cast<double>(usage) + needed > 0.9 * static_cast<double>(budget)) {
-            if (budget_warning_.due()) {
-                std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " exceeds the video-memory budget; staying at "
-                          << scene_extent_.width << "x" << scene_extent_.height << '\n';
-            }
-            return;
+    // The internal resolution and the scene are taken together or not at all, within the memory (resolution_fit.h picture_fits).
+    const auto extent = [](const FrameMap& m) { return Extent{m.width, m.height}; };
+    PictureMemory now;
+    now.scene = extent(scene_extent_);
+    now.target = extent(target_map_.empty() ? scene_extent_ : target_map_);
+    now.output = extent(output);
+    now.samples = live_->samples;
+    now.spatial = config.upscaler != 0u;
+    PictureMemory then = now;
+    then.scene = extent(wanted);
+    then.target = extent(target);
+    then.samples = samples;
+    std::uint64_t usage = 0u;
+    std::uint64_t budget = 0u;
+    const bool told = video_memory(usage, budget);
+    if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+        budget = asked;
+    }
+    if (told && budget != 0u && !picture_fits(now, then, usage, budget)) {
+        if (budget_warning_.due()) {
+            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " of " << target.width << "x" << target.height
+                      << " exceeds the video-memory budget; staying at " << scene_extent_.width << "x" << scene_extent_.height
+                      << " of " << target_map_.width << "x" << target_map_.height << '\n';
         }
+        return;
+    }
+    if (same_scene) {
+        if (!target_map_.empty()) {  // else the first one taken, the scene's own
+            std::cout << "[Renderer] internal resolution of " << target.width << "x" << target.height << ", the scene still "
+                      << wanted.width << "x" << wanted.height << '\n';
+        }
+        target_map_ = target;
+        return;
     }
     // Frames in flight keep reading the old targets (the runtime keeps a resource while the GPU uses it): they go with the frame slot
     // last recorded and the new ones are made beside them, with no wait for the GPU (P-028).
-    for (auto& [key, target] : frame_pass_targets_) {
-        retire(std::move(target.texture));
+    for (auto& [key, held] : frame_pass_targets_) {
+        retire(std::move(held.texture));
     }
     frame_pass_targets_.clear();
     const FrameMap previous = scene_extent_;
     if (!create_scene_targets(wanted, samples)) {
         return;
     }
+    target_map_ = target;
     reset_draw_bindings();
     bind_scene();
     std::cout << "[Renderer] internal resolution " << previous.width << "x" << previous.height << " -> " << wanted.width << "x"
               << wanted.height;
     if (live_->samples > 1u) {
         std::cout << " MSAA " << live_->samples << 'x';
+    }
+    if (target != wanted) {
+        std::cout << " of " << target.width << "x" << target.height;
     }
     std::cout << '\n';
 }
@@ -395,7 +421,9 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
     if (output_scene_active_ || !live_->color) {
         return false;
     }
-    const FrameMap output = output_frame_for_window();
+    const FrameMap output = resolve_msaa_only || content_output_.empty() ? output_frame_for_window() : content_output_;
+    const FrameMap target = target_map_.empty() ? output : target_map_;
+    bool finished = false;
     if (resolve_msaa_only) {
         if (live_->samples <= 1u || output != *live_map_) {
             return false;
@@ -405,18 +433,30 @@ bool RendererD3D11::begin_output_scene(bool resolve_msaa_only) {
         // Dynamic resolution's rectangle: the rest of the frame (post AA's result, the 2D layer, the display picture)
         // at the output's size, whatever the step (the HUD never follows it).
         const bool rectangle = *live_map_ != *live_extent_;
-        const bool full = rectangle || render_hud_at_output(cfg) || sharp_2d_requested();
-        if (!full || output.empty() || (output.width < live_map_->width && !rectangle) ||
-            (output == *live_map_ && !rectangle)) {
+        const SceneExtents sizes{{target.width, target.height}, {live_map_->width, live_map_->height}};
+        const bool full = rectangle || render_hud_at_output(cfg, {output.width, output.height}, sizes) || sharp_2d_requested();
+        if (!full || (output == *live_map_ && !rectangle)) {
             return false;
         }
+        // A scene larger than the output is averaged down, and a spatial upscaler makes the internal resolution first.
+        finished = !rectangle && (output.width < live_map_->width || output.height < live_map_->height ||
+                                  (cfg.upscaler != 0u && target != output));
     }
     if (output.empty() || !ensure_output_set(output)) {
         return false;
     }
-    const FramePassGeometry sampling = frame_pass_geometry(output.width, output.height, *live_map_);
-    record_conversion_blit(*alt_scene_.color, output.width, output.height, kCopyLayoutDisplay, sampling.src_x, sampling.src_y,
-                           sampling.step_x, sampling.step_y);
+    if (finished) {
+        end_scene_pass();
+        resolve_scene_color();
+        finished = post_.record_finish(context(), *live_->color, {live_map_->width, live_map_->height}, {target.width, target.height},
+                                       alt_scene_.rtv(), {output.width, output.height});
+        reset_draw_bindings();
+    }
+    if (!finished) {
+        const FramePassGeometry sampling = frame_pass_geometry(output.width, output.height, *live_map_);
+        record_conversion_blit(*alt_scene_.color, output.width, output.height, kCopyLayoutDisplay, sampling.src_x, sampling.src_y,
+                               sampling.step_x, sampling.step_y);
+    }
     swap_scene_sets();
     bind_scene();
     clear_scene(0u, false, true);

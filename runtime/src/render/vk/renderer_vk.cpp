@@ -2047,6 +2047,7 @@ void RendererVk::shutdown() {
         bloom_.shutdown();
         hdr_capture_.reset();
         fg_hudless_scene_color_.reset();
+        upscaled_.reset();
         fg_hudless_display_.reset();
         fg_hudless_target_.reset();
 #if defined(__ANDROID__)

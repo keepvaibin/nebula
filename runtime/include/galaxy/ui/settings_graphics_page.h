@@ -28,8 +28,8 @@ enum class UpscalerStart : std::uint8_t { Expected, Running, Preparing, Failed }
 struct GraphicsPageState {
     Capabilities can;                 // what this device runs, and why not (graphics_rules.h)
     std::vector<unsigned> upscalers;  // the ones the UPSCALING row lists, by RenderConfig::upscaler
-    std::pair<unsigned, unsigned> output_size;  // the window, or the display in full screen
-    float render_fraction = 1.0f;     // of it, as the renderer draws the draft's scene
+    render::Extent output_size;       // the window, or the display in full screen; none before one is known
+    render::SceneExtents sizes;       // the draft's internal resolution and scene on it, as the renderer would make them
     bool dlss_supported = false;
     bool dlss_installed = false;
     bool xess_supported = false;

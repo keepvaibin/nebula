@@ -213,6 +213,17 @@ int main() {
             e.internal_height = 1080u;
             check(bench::parse_recommendation(upscaled, e) && e.internal_height == 1080u && e.msaa_samples == 1u,
                   "height left out (an upscaler): the player's height stays");
+            // A recommended height is the scene's own lines: a render scale beside it would draw less than was predicted.
+            galaxy::render::RenderConfig scaled{};
+            scaled.chosen.render_scale = 50u;
+            check(bench::parse_recommendation(head + rec, scaled) && scaled.internal_height == 720u && scaled.chosen.render_scale == 100u,
+                  "the render scale goes to 100 with a recommended height");
+            std::string told = head + rec;
+            told.insert(told.find(height_row) + height_row.size(), "{\"key\":\"render_scale\",\"current\":50,\"recommended\":100},");
+            scaled.chosen.render_scale = 50u;
+            check(bench::parse_recommendation(told, scaled) && scaled.chosen.render_scale == 100u, "and a result that tells it is read");
+            told.replace(told.find("\"recommended\":100"), 17, "\"recommended\":101");
+            check(!bench::parse_recommendation(told, d), "no other scale is recommended");
             std::string unknown = head + rec;
             unknown.replace(unknown.find("\"bloom\""), 7, "\"blur\"");
             check(!bench::parse_recommendation(unknown, d), "an unknown key refuses the whole result");
@@ -232,6 +243,27 @@ int main() {
         }
         check(bench::kGiveUp[0] == bench::GiveUp::HeightAbovePanel && bench::kGiveUp[6] == bench::GiveUp::HeightBelowPanel,
               "the order starts and ends with lines");
+        {
+            // 8K is a size to choose, never one to recommend: on a 4K panel the most is its own lines, on an 8K one too.
+            for (const unsigned lines : {1080u, 1440u, 2160u, 4320u}) {
+                Measured fast = device(0.1, 0.02, 0.001, 0.001, 0.001, 0.001, 0.001);
+                fast.output_lines = lines;
+                fast.output_width = lines * 16u / 9u;
+                fast.current_pixels = galaxy::render::scene_pixels(0u, fast.output_width, lines);
+                fast.worst_gpu_ms = bench::probe_ms(fast, fast.current, fast.current_pixels);
+                const bench::Recommendation r = bench::recommend(fast);
+                check(r.valid && r.fits && r.choice.internal_height == (lines < 2160u ? 2160u : 0u),
+                      "the fastest GPU: 2160 lines on a smaller panel, the panel's own from there");
+            }
+            // A 4K panel and a GPU that cannot hold it: a step below, and nothing of 8K's.
+            Measured slow = device(1.0, 3.0, 0.5, 0.5, 0.5, 0.5, 0.5);
+            slow.output_width = 3840u;
+            slow.output_lines = 2160u;
+            slow.current_pixels = galaxy::render::scene_pixels(0u, 3840u, 2160u);
+            slow.worst_gpu_ms = bench::probe_ms(slow, slow.current, slow.current_pixels);
+            const bench::Recommendation r = bench::recommend(slow);
+            check(r.valid && r.fits && r.choice.internal_height >= 480u && r.choice.internal_height < 2160u, "below the panel's lines");
+        }
     } catch (const std::exception& failure) {
         std::cerr << "benchmark_recommend: " << failure.what() << '\n';
         return 1;

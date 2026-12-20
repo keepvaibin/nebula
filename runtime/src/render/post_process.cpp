@@ -70,7 +70,8 @@ constexpr DXGI_FORMAT kWeightsFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT kEdgesFormat = DXGI_FORMAT_R8G8_UNORM;
 // SMAA's edge marks: its stencil alone is used, never its depth, so the smallest format with a stencil.
 constexpr DXGI_FORMAT kStencilFormat = DXGI_FORMAT_D24_UNORM_S8_UINT;
-constexpr unsigned kRtvSlots = 7u;
+constexpr unsigned kInternalSlot = 7u;
+constexpr unsigned kRtvSlots = 8u;
 
 D3D12_SHADER_BYTECODE code(ShaderBytes shader) noexcept {
     return {shader.data, shader.size};
@@ -403,6 +404,7 @@ void PostProcessor::shutdown() noexcept {
     weights_ = {};
     antialiased_ = {};
     scaled_ = {};
+    internal_ = {};
     traded_.Reset();
     stencil_ = {};
     retired_.clear();
@@ -469,7 +471,7 @@ bool PostProcessor::ensure_target(Target& target, unsigned width, unsigned heigh
 }
 
 void PostProcessor::trim_idle_targets(std::uint64_t frame_index, unsigned frames_in_flight) {
-    for (Target* target : {&edges_, &weights_, &antialiased_, &scaled_, &stencil_}) {
+    for (Target* target : {&edges_, &weights_, &antialiased_, &scaled_, &internal_, &stencil_}) {
         if (target->resource && idle_since(target->used_step)) {
             retired_.push_back({std::move(target->resource), frame_index + frames_in_flight});
             *target = {};
@@ -957,6 +959,42 @@ void PostProcessor::self_test(ID3D12CommandQueue* queue) {
     readback->Unmap(0, &none);
     // The GPU is idle: drop the 32x32 targets now instead of at the first frame.
     edges_ = weights_ = antialiased_ = stencil_ = {};
+}
+
+bool PostProcessor::record_finish(ID3D12GraphicsCommandList* list, DescriptorRing& srv_ring, ID3D12Resource* source,
+                                  Extent scene, Extent target, D3D12_CPU_DESCRIPTOR_HANDLE output_rtv, Extent output,
+                                  std::uint64_t frame_index, unsigned frames_in_flight) {
+    if (!ready_ || !resample_ || !easu_ || source == nullptr) {
+        return false;
+    }
+    const auto whole = [](Extent size) {
+        return D3D12_VIEWPORT{0.0f, 0.0f, static_cast<float>(size.first), static_cast<float>(size.second), 0.0f, 1.0f};
+    };
+    list->SetGraphicsRootSignature(root_signature_.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D12Resource* image = source;
+    Extent size = scene;
+    const bool enlarges = target != output && plan_post_process(scene.first, scene.second, target.first, target.second, settings_,
+                                                                status_.smaa_ok, status_.fxaa_ok).easu;
+    if (enlarges && ensure_target(internal_, target.first, target.second, color_format_, kInternalSlot, frame_index, frames_in_flight)) {
+        note_spatial_upscale(1u, scene.second, target.second);
+        Constants e{};
+        set_post_input_size(e, scene.first, scene.second);
+        set_fsr_easu_constants(e, static_cast<float>(scene.first), static_cast<float>(scene.second),
+                               static_cast<float>(target.first), static_cast<float>(target.second));
+        transition(list, internal_, gpu::Use::ColorWrite);
+        list->OMSetRenderTargets(1, &internal_.rtv, FALSE, nullptr);
+        draw(list, srv_ring, easu_.Get(), {image}, whole(target), e);
+        transition(list, internal_, gpu::Use::PixelRead);
+        image = internal_.resource.Get();
+        size = target;
+    }
+    Constants r{};
+    set_post_input_size(r, size.first, size.second);
+    set_post_resample_sizes(r, size, output);
+    list->OMSetRenderTargets(1, &output_rtv, FALSE, nullptr);
+    draw(list, srv_ring, resample_.Get(), {image}, whole(output), r);
+    return true;
 }
 
 void PostProcessor::record(ID3D12GraphicsCommandList* list,

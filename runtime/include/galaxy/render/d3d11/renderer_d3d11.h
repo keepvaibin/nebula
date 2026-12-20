@@ -464,6 +464,9 @@ private:
     void apply_window_size();
     UpscalerReport upscaler_report_{UpscalerApi::D3D11};  // the spatial upscaler alone
     [[nodiscard]] FrameMap output_frame_for_window() const;
+    // The internal resolution, taken with the scene's size, and the output the pictures are made for (RendererD3D12).
+    FrameMap target_map_{};
+    FrameMap content_output_{};
     void swap_scene_sets();
     // The open pass's attachments: the slot's set, or the scene's again.
     void name_target_attachments(TargetSlot& slot);

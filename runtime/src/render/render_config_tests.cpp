@@ -76,7 +76,7 @@ struct OldFile {
 
 // The settings whose keys changed, as a plain file of 2.0.0 loads.
 constexpr const char* kPlain =
-    "look=original\nrender_scale=100\ninternal_height=0\nupscaler=off\nframe_generation=0\nrt_preset=high\n"
+    "look=original\nrender_scale=100\ninternal_resolution=0\nupscaler=off\nframe_generation=0\nrt_preset=high\n"
     "rt_denoiser=auto\npresent_mode=immediate\nreflex=off\naa=1\ndisplay_mode=0\naspect=21:9\nmax_fps=144\nrenderer=vulkan\n"
     "ray_tracing_landing_shadow=airborne\nrt_sun=high\nrt_lights=high\nrt_sky=high\nrt_reflections=high\nrt_clear=high\n"
     "rt_volumetrics=high\n";
@@ -91,11 +91,11 @@ constexpr OldFile kOldFiles[] = {
     {"m19, ray tracing", true, "ray_tracing_enabled=1\n", "look=ray_traced\n"},
     {"m19, ray tracing over enhanced lighting", true, "ray_tracing_enabled=1\nenhanced_lighting=1\n", "look=ray_traced\n"},
     // The scene's size without an upscaler.
-    {"beta, 480 lines", false, "internal_height=480\n", "internal_height=480\n"},
-    {"m19, 720 lines", true, "internal_height=720\n", "internal_height=720\n"},
-    {"m19, 2160 lines", true, "internal_height=2160\n", "internal_height=2160\n"},
+    {"beta, 480 lines", false, "internal_height=480\n", "internal_resolution=480\n"},
+    {"m19, 720 lines", true, "internal_height=720\n", "internal_resolution=720\n"},
+    {"m19, 2160 lines", true, "internal_height=2160\n", "internal_resolution=2160\n"},
     {"m19, 1080 lines, an upscaler's mode beside it", true, "internal_height=1080\ntemporal_quality=3\nspatial_quality=4\n",
-     "internal_height=1080\n"},
+     "internal_resolution=1080\n"},
     // FSR 1 and its modes.
     {"beta, FSR 1, manual", false, "upscaler=1\n", "upscaler=fsr\n"},
     {"beta, FSR 1, manual at 720 lines", false, "upscaler=1\ninternal_height=720\n", "upscaler=fsr\n"},
@@ -180,6 +180,93 @@ Lines settings_of(const galaxy::render::ConfigFile& file) {
     Lines lines;
     for (const galaxy::settings::Descriptor& setting : galaxy::render::config_descriptors()) lines[setting.key] = setting.write(&file);
     return lines;
+}
+
+// The internal resolution and the render scale, two settings now where 2.0.0 had one height: a file with internal_resolution
+// says both as they are, and one without it is read as 2.0.0's. Neither is ever taken for the other, whatever wrote last.
+bool internal_resolution_files() {
+    using namespace galaxy::render;
+    bool passed = true;
+    const auto check = [&passed](bool ok, const std::string& what) {
+        if (!ok) passed = expect(false, what.c_str());
+    };
+    const auto sizes = [](const ConfigFile& file) { return std::pair{file.render.internal_height, file.render.chosen.render_scale}; };
+    const auto says = [](const ConfigFile& file) {
+        return std::to_string(file.render.internal_height) + " lines, " + std::to_string(file.render.chosen.render_scale) + " %";
+    };
+    // Every pair written and read again is itself, at any output, with an upscaler and without; a restart more changes nothing.
+    for (const char* upscaler : {"off", "fsr", "fsr3", "auto"}) {
+        for (const unsigned height : kInternalHeights) {
+            for (const unsigned scale : {25u, 33u, 50u, 71u, 100u, 150u, 200u}) {
+                for (const unsigned lines : {0u, 720u, 1080u, 1440u, 2160u}) {
+                    ConfigFile file = read_config_text(std::string("upscaler=") + upscaler + "\ninternal_resolution=" + std::to_string(height) +
+                                                           "\nrender_scale=" + std::to_string(scale) + "\n", {});
+                    const unsigned kept = std::string_view(upscaler) == "off" ? scale : std::min(scale, 100u);
+                    check(sizes(file) == std::pair{height, kept}, "a file's two sizes are read as " + says(file));
+                    file.output_lines = lines;
+                    const ConfigFile again = read_config_text(config_text(file), {});
+                    check(sizes(again) == sizes(file), "written at " + std::to_string(lines) + " lines they are " + says(again));
+                    check(sizes(read_config_text(config_text(again), {})) == sizes(file), "and a start later");
+                }
+            }
+        }
+    }
+    // The file that multiplied: half the size on 1440 lines, with the height 2.0.0 reads beside it. 720 lines, never 360.
+    const std::string half = "upscaler=off\nrender_scale=50\ninternal_height=720\noutput_lines=1440\n";
+    ConfigFile file = read_config_text(half, {});
+    check(sizes(file) == std::pair{0u, 50u}, "half of 1440 lines with its height beside it is " + says(file));
+    file.output_lines = 1440u;
+    const Lines written = lines_of(config_text(file));
+    check(written.at("internal_resolution") == "0" && written.at("render_scale") == "50" && written.at("internal_height") == "720",
+          "it is written with the key of its own and 2.0.0's height");
+    check(sizes(read_config_text(text_of(written), {})) == std::pair{0u, 50u}, "and read again the same");
+    // A 720 line picture at half its size is 360 for 2.0.0, and both stay here.
+    file = read_config_text("upscaler=off\nrender_scale=50\ninternal_resolution=720\n", {});
+    file.output_lines = 1440u;
+    Lines both = lines_of(config_text(file));
+    check(both.at("internal_height") == "360", "2.0.0 reads the scene's own lines, " + both.at("internal_height"));
+    check(sizes(read_config_text(text_of(both), {})) == std::pair{720u, 50u}, "this Nebula reads the two");
+    // What 2.0.0 wrote since has only the keys it knows: its height is the newer choice, alone.
+    both.erase("internal_resolution");
+    both.erase("render_scale");
+    both.erase("output_lines");
+    both["internal_height"] = "1440";
+    check(sizes(read_config_text(text_of(both), {})) == std::pair{1440u, 100u}, "a height 2.0.0 saved is the internal resolution at its whole size");
+    for (const unsigned height : {144u, 240u, 360u, 480u, 720u, 1080u, 1440u, 2160u}) {
+        const ConfigFile old = read_config_text("upscaler=0\ninternal_height=" + std::to_string(height) + "\n", {});
+        check(sizes(old) == std::pair{height, 100u}, "a height alone is " + says(old));
+    }
+    // 8K is a size of this Nebula's: 2.0.0 is given the largest it knows, and a scale above its range too.
+    file = read_config_text("upscaler=off\ninternal_resolution=4320\n", {});
+    check(lines_of(config_text(file)).at("internal_height") == "2160", "2.0.0 is given 2160 lines for 4320");
+    file = read_config_text("upscaler=off\nrender_scale=200\n", {});
+    file.output_lines = 2160u;
+    check(lines_of(config_text(file)).at("internal_height") == "2160" && sizes(read_config_text(config_text(file), {})) == std::pair{0u, 200u},
+          "and for 200 % of 2160, which is read again as that");
+    return passed;
+}
+
+// Output, internal resolution and scene: the sizes of one picture (SceneExtents).
+bool picture_sizes() {
+    using namespace galaxy::render;
+    bool passed = true;
+    passed &= expect(scaled_extent({3840u, 2160u}, 1.0, 16384u) == Extent{3840u, 2160u}, "the whole of an extent is itself");
+    passed &= expect(scaled_extent({3840u, 2160u}, 0.5, 16384u) == Extent{1920u, 1080u}, "half of it on both sides");
+    passed &= expect(scaled_extent({3840u, 2160u}, 2.0, 16384u) == Extent{7680u, 4320u}, "twice it");
+    passed &= expect(scaled_extent({5120u, 1440u}, 3.0, 8192u) == Extent{8192u, 2304u}, "the wide side stops at the device's largest, the shape kept");
+    passed &= expect(scaled_extent({1440u, 5120u}, 3.0, 8192u) == Extent{2304u, 8192u}, "and the high one");
+    passed &= expect(scaled_extent({3u, 2u}, 0.01, 16384u) == Extent{1u, 1u} && scaled_extent({0u, 1080u}, 1.0, 16384u) == Extent{1u, 1u},
+                     "never below a texel");
+    passed &= expect(internal_extent(2560u, 1440u, 0u, 16384u) == Extent{2560u, 1440u}, "native is the output's own");
+    passed &= expect(internal_extent(2560u, 1440u, 480u, 16384u) == Extent{853u, 480u}, "480 lines in its shape");
+    passed &= expect(internal_extent(2560u, 1440u, 4320u, 16384u) == Extent{7680u, 4320u}, "4320 lines");
+    passed &= expect(internal_extent(5120u, 1440u, 4320u, 8192u) == Extent{8192u, 2304u}, "4320 lines as far as the device goes");
+    // 33 % of 480 lines is 158 or 159, of the target and not of the screen.
+    const Extent target = internal_extent(3840u, 2160u, 480u, 16384u);
+    passed &= expect(scaled_extent(target, 1.0 / 3.0, 16384u).second == 160u, "a third of 480 lines is 160, whatever the screen's size");
+    passed &= expect(scaled_extent(internal_extent(1920u, 1080u, 2160u, 16384u), 0.5, 16384u) == Extent{1920u, 1080u},
+                     "half of 2160 lines on a 1080 panel is the panel's size");
+    return passed;
 }
 
 bool old_files() {
@@ -271,7 +358,6 @@ bool old_files() {
         {"rt_denoiser=built_in\n", "ray_tracing_denoiser=auto\n", "rt_denoiser", "auto"},
         {"present_mode=fast\n", "vsync_interval=1\n", "present_mode", "vsync"},
         {"upscaler=dlss\nrender_scale=50\n", "temporal_quality=1\n", "render_scale", "67"},
-        {"upscaler=off\nrender_scale=50\n", "internal_height=1440\n", "internal_height", "1440"},
     };
     for (const Since& since : kSince) {
         ConfigFile chosen = read_config_text(since.chosen, {});
@@ -288,6 +374,7 @@ bool old_files() {
             passed = expect(false, (std::string(since.changed) + " changed since is the newer choice: " + since.key + " is " + after.at(since.key)).c_str());
         }
     }
+    passed &= internal_resolution_files();
     // The choices 2.0.0 has no key for: kept, and read as the nearest thing there.
     for (const char* chosen : {"present_mode=fast\n", "reflex=boost\n", "reflex=on\n", "upscaler=auto\nrender_scale=50\n", "render_scale=91\n",
                                "render_scale=150\n", "upscaler=dlss\nrender_scale=45\n"}) {
@@ -298,7 +385,7 @@ bool old_files() {
             for (const auto& [key, value] : lines_of(chosen)) {
                 if (again.at(key) != value) passed = expect(false, (std::string(chosen) + " is read back at " + std::to_string(lines) + " lines").c_str());
             }
-            if (again.at("internal_height") != "0") passed = expect(false, (std::string(chosen) + " makes no exact height of itself").c_str());
+            if (again.at("internal_resolution") != "0") passed = expect(false, (std::string(chosen) + " makes no exact height of itself").c_str());
         }
     }
     // Choices that cannot stand together, from a file edited by hand.
@@ -1397,20 +1484,27 @@ int main() {
                              preset.sharpness == 0u && preset.anisotropic_filtering == 1u,
                          "the performance preset turns every optional pass off at 480 lines, at the display's rate with "
                          "dynamic resolution");
-        passed &= expect(galaxy::render::render_hud_at_output(preset), "the performance preset's 2D layer has the output's size");
+        using galaxy::render::Extent;
+        using galaxy::render::SceneExtents;
+        const Extent output{1920u, 1080u};
+        const auto hud_at_output = [&output](const galaxy::render::RenderConfig& cfg, Extent target, Extent scene) {
+            return galaxy::render::render_hud_at_output(cfg, output, SceneExtents{target, scene});
+        };
+        passed &= expect(preset.chosen.render_scale == 100u && hud_at_output(preset, {853u, 480u}, {853u, 480u}),
+                         "the performance preset's 2D layer has the output's size");
         galaxy::render::RenderConfig exact{};
-        exact.internal_height = 720u;
-        const bool lower = galaxy::render::render_hud_at_output(exact);
-        exact = {};
-        const bool whole = galaxy::render::render_hud_at_output(exact);
-        exact.chosen.render_scale = 150u;
-        const bool above = galaxy::render::render_hud_at_output(exact);
-        exact.chosen.render_scale = 100u;
+        passed &= expect(hud_at_output(exact, {1280u, 720u}, {1280u, 720u}) && hud_at_output(exact, output, {960u, 540u}) &&
+                             hud_at_output(exact, {3840u, 2160u}, {3840u, 2160u}) && hud_at_output(exact, output, {2880u, 1620u}) &&
+                             !hud_at_output(exact, output, output) && !hud_at_output(exact, {3840u, 2160u}, output),
+                         "a scene of another size than the output's has the 2D layer drawn over it at the output's, one of the output's "
+                         "size has it in itself, whatever the internal resolution");
         exact.chosen.upscaler = galaxy::render::UpscalerChoice::Fsr1;
         galaxy::render::derive_engine_fields(exact, 0u);
-        passed &= expect(lower && above && !whole && !galaxy::render::render_hud_at_output(exact),
-                         "a scene of another size than the output's has the 2D layer drawn over it at the output's, but with a "
-                         "scaler that enlarges the finished picture");
+        passed &= expect(!hud_at_output(exact, output, {960u, 540u}) && hud_at_output(exact, {1280u, 720u}, {640u, 360u}) &&
+                             hud_at_output(exact, {3840u, 2160u}, {1920u, 1080u}),
+                         "a scaler that enlarges the finished picture to the output takes the layer with it; one that makes another size "
+                         "has it drawn over the output's picture");
+        passed &= picture_sizes();
         passed &= expect(preset.vsync_interval == 1u && preset.curved_surfaces && preset.post_process,
                          "the performance preset keeps the present path and choices that are no pass");
     }
@@ -1661,7 +1755,7 @@ int main() {
         const char* const keys[] = {
             "vsync_interval", "msaa_samples", "max_fps", "texture_lod_bias", "anisotropic_filtering",
             "per_pixel_lighting", "curved_surfaces", "enhanced_lighting", "ambient_occlusion", "ambient_occlusion_ssao",
-            "wide_scene", "bloom", "post_process", "internal_height", "dynamic_resolution", 
+            "wide_scene", "bloom", "post_process", "internal_height", "internal_resolution", "dynamic_resolution",
             "look", "render_scale", "rt_preset", "rt_denoiser", "reflex", "present_mode", "output_lines",
             "ray_tracing_enabled", "ray_tracing_quality", "ray_tracing_custom", "ray_tracing_sun", "ray_tracing_denoiser",
             "ray_tracing_reconstruction", "ray_tracing_landing_shadow", "hud_output_resolution", "hdr", "paper_white", "hdr_peak", "hdr_black", "ten_bit_output", "aa",

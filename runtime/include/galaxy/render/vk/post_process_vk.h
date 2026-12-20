@@ -81,6 +81,19 @@ public:
     // The last prepare_scene_aa traded the scene's image: its finish writes all of the scene target that is read (the
     // picture's part).
     [[nodiscard]] bool scene_traded() const noexcept { return scene_traded_; }
+    // The 3D scene at the output's size, before the 2D layer is drawn (RendererVk::enter_output_scene): `source`, a whole
+    // `scene` sized picture a fragment shader reads. prepare_finish, with no pass open, has the spatial upscaler make `target`
+    // (the internal resolution) where one is chosen and the target is not the output; finish_scene fits that, or the scene, to
+    // the output with the box filter in the open single-sample scene target pass. No pipeline: nothing can be drawn.
+    struct FinishStep {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkImageView input = VK_NULL_HANDLE;
+        PostConstants constants{};
+        Extent output{};
+    };
+    FinishStep prepare_finish(VkCommandBuffer commands, const Texture& source, Extent scene, Extent target, Extent output,
+                              const SetAllocator& allocate);
+    void finish_scene(VkCommandBuffer commands, const FinishStep& step, const SetAllocator& allocate) const;
     // The scaling chain from `source` (shader-readable) to a `target_width` x `target_height` picture: prepare
     // records the passes outside the target's render pass (into the window-sized intermediate); finish draws the
     // last one in the target's pass (the present pass when `present`, else the RGBA8 pass, dithered either way) at `viewport`, whose
@@ -192,6 +205,7 @@ private:
     // The same last passes writing every channel, after a trade (prepare_scene_aa).
     VkPipeline smaa_blend_scene_ = VK_NULL_HANDLE;
     VkPipeline fxaa_scene_ = VK_NULL_HANDLE;
+    VkPipeline resample_scene_ = VK_NULL_HANDLE;  // the box filter into the scene target pass (finish_scene)
     // FXAA's, SMAA's last pass over MSAA: per sample count (log2).
     VkPipeline scene_pass_ms_[2][4]{};
     unsigned scene_pass_failed_ = 0u;  // scene_pass_ms_ entries the device would not make: bit smaa * 4 + log2 samples
@@ -206,6 +220,7 @@ private:
     Target stencil_;  // shared by edges and weights
     Target antialiased_;
     Target scaled_;
+    Target internal_;  // the spatial upscaler's picture where the internal resolution is not the output's (prepare_finish)
     // The scene's image traded out this frame (prepare_scene_aa with a trade): the passes' source, the next trade's spare.
     std::shared_ptr<Texture> traded_;
     std::uint64_t traded_used_ = 0;  // idle_clock() at the last trade

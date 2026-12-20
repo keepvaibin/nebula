@@ -57,8 +57,8 @@ SETTING_CONFIG(TenBitOutput, render.ten_bit_output, "ten_bit_output", Bool(), Di
 
 // ---- config.ini: the GRAPHICS page
 SETTING_CONFIG(Look, render.chosen.look, "look", Named(kLookNames), Graphics, Look, Now, "-yy", "Look", "enhanced with Direct3D 12, Vulkan and Metal; ray_traced where the device can trace (Direct3D 12 and Vulkan)")
+SETTING_CONFIG(InternalResolution, render.internal_height, "internal_resolution", InternalHeights(), Graphics, InternalResolution, Now, "-yy", "Internal resolution", "the lines the scene is enlarged to, 0 the output's own; the row steps 0, 480 to 4320, and a file's 144, 240 and 360 stand")
 SETTING_CONFIG(RenderScale, render.chosen.render_scale, "render_scale", Whole(kRenderScaleMin, kRenderScaleMax, 1u), Graphics, RenderScale, Now, "-yy", "Render scale", "above 100 without an upscaler only")
-SETTING_CONFIG(InternalHeight, render.internal_height, "internal_height", InternalHeights(), Graphics, RenderScale, Now, "-yy", "Render scale", "upscaling off: an exact height the first start measured or 2.0.0 saved, until the row is changed; else what 2.0.0 reads as this scale")
 SETTING_CONFIG(Upscaler, render.chosen.upscaler, "upscaler", Upscalers(), Graphics, Upscaler, Now, "-yy", "Upscaling", "what the renderer and the device run; DLSS on NVIDIA RTX, MetalFX on Apple's systems, SGSR 2 with Vulkan and Metal and never ray traced")
 SETTING_CONFIG(Sharpness, render.sharpness, "sharpness", Whole(0u, 100u, 10u), Graphics, Sharpness, Now, "-yy", "Sharpening (0-100)", "")
 SETTING_CONFIG(DynamicResolution, render.dynamic_resolution, "dynamic_resolution", Bool(), Graphics, DynamicResolution, Now, "-y-", "Dynamic resolution", "the renderer offers it (dynamic_resolution_offered), upscaling off; the render scale is its upper limit")
@@ -92,7 +92,7 @@ SETTING_CONFIG(TexturePackBudget, render.texture_pack_budget_mb, "texture_pack_b
 SETTING_CONFIG(TextureLodBias, render.texture_lod_bias, "texture_lod_bias", Whole(0u, 8u, 1u), None, None, Now, "---", "-", "read by every renderer (Metal before macOS 26 and iOS 26: by the programs, the settings part only)")
 SETTING_CONFIG(WideScene, render.wide_scene, "wide_scene", Bool(), None, None, Now, "---", "-", "")
 SETTING_CONFIG(PostProcess, render.post_process, "post_process", Bool(), None, None, Now, "-s-", "-", "")
-SETTING_CONFIG(OutputLines, output_lines, "output_lines", Whole(0u, 65535u, 1u), None, None, Now, "---", "-", "written by the game: the output's lines when it saved, which internal_height above is worked out from")
+SETTING_CONFIG(OutputLines, output_lines, "output_lines", Whole(0u, 65535u, 1u), None, None, Now, "---", "-", "written by the game: the output's lines when it saved, which internal_height below is worked out from")
 
 // ---- config.ini: the SYSTEM page, for the next start
 SETTING_CONFIG(Gpu, start.gpu, "gpu", FixedText(), System, Gpu, NextStart, "-y-", "Graphics card", "more than one GPU; applies at the next start")
@@ -128,6 +128,7 @@ SETTING_OLD(Config, "enhanced_lighting", "look", "0|1", "look enhanced")
 SETTING_OLD(Config, "per_pixel_lighting", "look", "0|1", "look enhanced")
 SETTING_OLD(Config, "temporal_quality", "render_scale", "native|quality|balanced|performance|ultra_performance|ultra_quality", "render_scale 100, 67, 58, 50, 33, 77 with a temporal upscaler")
 SETTING_OLD(Config, "spatial_quality", "render_scale", "manual|quality|balanced|performance|ultra_performance|ultra_quality", "render_scale 100, 67, 58, 50, 33, 77 with FSR 1")
+SETTING_OLD(Config, "internal_height", "internal_resolution", "0|144|240|360|480|720|1080|1440|2160", "upscaling off: the lines 2.0.0 draws at; read from a file with no internal_resolution, where it is the render scale's lines (output_lines) or an exact height at render_scale 100")
 SETTING_OLD(Config, "ray_tracing_quality", "rt_preset", "low|medium|high|ultra", "rt_preset")
 SETTING_OLD(Config, "ray_tracing_custom", "rt_preset", "0|1", "1: rt_preset custom, with the six levels below each as it is")
 SETTING_OLD(Config, "ray_tracing_sun", "rt_sun", "off|low|medium|high|ultra", "with ray_tracing_custom 1; a missing one high")

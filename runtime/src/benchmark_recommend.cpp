@@ -11,6 +11,9 @@
 namespace galaxy::bench {
 namespace {
 
+// The most lines a recommendation asks for above the panel's: larger internal resolutions are the player's to choose.
+constexpr unsigned kRecommendedMost = 2160u;
+
 bool measured(const Measured& m, Feature feature) {
     const double price = m.price_per_mpixel[static_cast<std::size_t>(feature)];
     return price >= 0.0 && std::isfinite(price);
@@ -111,7 +114,7 @@ Recommendation recommend_at(const Measured& m, unsigned frames) noexcept {
         const double cap = pixels_at(height);
         unsigned best = lines <= render::kFitLowestHeight ? 0u : render::kFitLowestHeight;  // the fit's floor
         for (const unsigned h : render::kInternalHeights) {
-            if (h != 0u && h >= render::kFitLowestHeight && pixels_at(h) < cap && memory_fits(c, pixels_at(h))) {
+            if (h >= render::kFitLowestHeight && h <= std::max(kRecommendedMost, lines) && pixels_at(h) < cap && memory_fits(c, pixels_at(h))) {
                 best = h;
             }
         }
@@ -153,7 +156,7 @@ Recommendation recommend_at(const Measured& m, unsigned frames) noexcept {
 
     // Steps 1-6: with the passes still on, the largest height not below the panel's that fits (above it up to twice its
     // lines, 2160 at most); when none, the next pass goes.
-    const unsigned above = std::min(2u * lines, render::kInternalHeights.back());
+    const unsigned above = std::min(2u * lines, kRecommendedMost);
     for (const GiveUp step : kGiveUp) {
         if (step == GiveUp::HeightBelowPanel) {
             break;
@@ -216,7 +219,11 @@ bool parse_recommendation(std::string_view text, render::RenderConfig& config) {
         if (key == "internal_height") {
             if (std::find(render::kInternalHeights.begin(), render::kInternalHeights.end(), value) ==
                 render::kInternalHeights.end()) return false;
+            // A recommended height is the scene's size: the 3D is drawn at all of it.
             c.internal_height = value;
+            if (c.upscaler == 0u) c.chosen.render_scale = 100u;
+        } else if (key == "render_scale" && value == 100u) {
+            if (c.upscaler == 0u) c.chosen.render_scale = value;
         } else if (key == "msaa_samples") {
             if (value != 1u && value != 2u && value != 4u && value != 8u) return false;
             c.msaa_samples = value;

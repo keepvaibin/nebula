@@ -117,8 +117,7 @@ inline Normalized normalize(render::RenderConfig& render, const Capabilities& ca
     }
     const Normalized rest = contradictions(render.chosen, upscaler_run(render, can));
     if (rest.frames_off) render.chosen.frame_generation = render::FrameGeneration::Off;
-    // An exact height stands in for the scale (RENDER SCALE sets one or the other).
-    if (rest.scale_to_100 || (render.chosen.upscaler == render::UpscalerChoice::Off && render.internal_height != 0u)) render.chosen.render_scale = 100u;
+    if (rest.scale_to_100) render.chosen.render_scale = 100u;
     done.frames_off = rest.frames_off;
     done.scale_to_100 = rest.scale_to_100;
     render::derive_engine_fields(render, render::auto_upscaler());

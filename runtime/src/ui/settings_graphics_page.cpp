@@ -18,7 +18,7 @@ constexpr const char* kUpscalers[] = {"OFF", "FSR 1", "FSR 3", "DLSS", "XESS", "
 // A row's change to the choices: the rules settled, and the fields the renderers read with them.
 void settle(RenderConfig& draft, const GraphicsPageState& state) { (void)normalize(draft, state.can); }
 
-// RENDER SCALE's steps. Above the output's size only without an upscaler.
+// RENDER SCALE's steps. Above the internal resolution only without an upscaler.
 std::vector<unsigned> scale_steps(const RenderConfig& render) {
     std::vector<unsigned> steps(kRenderScaleSteps.begin(), kRenderScaleSteps.end());
     if (render.chosen.upscaler == UpscalerChoice::Off) steps.insert(steps.end(), {125u, 150u, 200u});
@@ -210,25 +210,35 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                                                               : "")});
     }
     {
-        const unsigned scale = render_scale_shown(render, state.output_size.second);
-        const auto drawn = [&state](unsigned size) {
-            return static_cast<unsigned>(std::lround(static_cast<float>(size) * state.render_fraction));
-        };
-        const auto [width, height] = state.output_size;
-        if (width != 0u && height != 0u) {
-            std::snprintf(text, sizeof(text), "%u%% (%uX%u TO %uX%u)", scale, drawn(width), drawn(height), width, height);
+        // Two settings that stand apart: the resolution the picture is made at, and the part of it the 3D is drawn at.
+        // Both say the sizes the device gives them.
+        const bool sized = state.output_size.first != 0u && state.output_size.second != 0u;
+        const auto [width, height] = state.sizes.target;
+        const std::string name = render.internal_height == 0u ? std::string("NATIVE") : std::to_string(render.internal_height) + "P";
+        if (sized) {
+            std::snprintf(text, sizeof(text), "%s (%uX%u)", name.c_str(), width, height);
+        } else {
+            std::snprintf(text, sizeof(text), "%s", name.c_str());
+        }
+        rows.push_back({"INTERNAL RESOLUTION", text,
+                        [&host](RenderConfig& draft, int delta) {
+                            static const std::vector<unsigned> kSteps(kInternalHeightSteps.begin(), kInternalHeightSteps.end());
+                            draft.internal_height = next_step(kSteps, normalized_internal_height(draft.internal_height), delta);
+                            settle(draft, host.query(draft));
+                        },
+                        "THE RESOLUTION THE PICTURE IS MADE AT BEFORE IT IS FITTED TO THE SCREEN. NATIVE IS THE SCREEN'S OWN"});
+        const unsigned scale = render.chosen.render_scale;
+        if (sized) {
+            std::snprintf(text, sizeof(text), "%u%% (%uP -> %uP)", scale, height, state.sizes.scene.second);
         } else {
             std::snprintf(text, sizeof(text), "%u%%", scale);
         }
         rows.push_back({"RENDER SCALE", text,
                         [&host](RenderConfig& draft, int delta) {
-                            const GraphicsPageState now = host.query(draft);
-                            const unsigned shown = render_scale_shown(draft, now.output_size.second);
-                            draft.chosen.render_scale = next_step(scale_steps(draft), shown, delta);
-                            draft.internal_height = 0u;  // the exact height it stood for goes with the first change
-                            settle(draft, now);
+                            draft.chosen.render_scale = next_step(scale_steps(draft), draft.chosen.render_scale, delta);
+                            settle(draft, host.query(draft));
                         },
-                        "THE RESOLUTION THE GAME RENDERS AT BEFORE SCALING TO THE SCREEN. HIGHER LOOKS SHARPER, LOWER RUNS FASTER"});
+                        "THE PART OF THE INTERNAL RESOLUTION THE 3D SCENE IS DRAWN AT. HIGHER LOOKS SHARPER, LOWER RUNS FASTER"});
     }
     if (state.dynamic_resolution_offered) {
         rows.push_back({"DYNAMIC RESOLUTION", render.dynamic_resolution ? "ON" : "OFF",

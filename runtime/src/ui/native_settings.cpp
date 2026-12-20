@@ -267,18 +267,24 @@ std::vector<unsigned> available_upscalers() {
     return choices;
 }
 
-// The fraction of the output's size the scene renders at: the render scale, whatever enlarges it. DLSS's mode has a
-// narrowest render width. An exact height standing in for the scale (render_internal_height) is the caller's.
-float upscaler_render_fraction(const RenderConfig& render, unsigned output_width, unsigned output_height) {
-    if (render_internal_height(render) != 0u) return 1.0f;
+// The fraction of the internal resolution the scene renders at: the render scale, whatever enlarges it. DLSS's mode has a
+// narrowest render width for the size it makes, which is the internal resolution's and never the window's.
+float upscaler_render_fraction(const RenderConfig& render, Extent target) {
     const unsigned temporal = temporal_upscaler(render);
     const unsigned engine = ui::render_scale_engine(render.upscaler, temporal);
     float fraction = render_scale_fraction(render_scale_run(render.chosen.render_scale, engine));
-    if (temporal == 3u && output_width != 0u) {
-        const unsigned narrowest = host_window::dlss_min_width(render.temporal_quality, output_width, output_height);
-        fraction = std::min(std::max(fraction, static_cast<float>(narrowest) / static_cast<float>(output_width)), 1.0f);
+    if (temporal == 3u && target.first != 0u) {
+        const unsigned narrowest = host_window::dlss_min_width(render.temporal_quality, target.first, target.second);
+        fraction = std::min(std::max(fraction, static_cast<float>(narrowest) / static_cast<float>(target.first)), 1.0f);
     }
     return fraction;
+}
+
+SceneExtents scene_extents(const RenderConfig& render, Extent output, unsigned largest) {
+    SceneExtents sizes;
+    sizes.target = internal_extent(output.first, output.second, render.internal_height, largest);
+    sizes.scene = scaled_extent(sizes.target, upscaler_render_fraction(render, sizes.target), largest);
+    return sizes;
 }
 
 // What this device and this build run, each named with its reason when it does not (ui/graphics_rules.h).
@@ -570,14 +576,6 @@ std::pair<unsigned, unsigned> settings_output_size(const RenderConfig& render) {
     default:
         return {render.window_width, render.window_height};
     }
-}
-
-// The largest internal resolution the selected display can show.
-float settings_render_fraction(const RenderConfig& render) {
-    const host_window::SettingsMonitor* monitor = settings_monitor(render);
-    unsigned width = monitor ? monitor->width : host_window::backbuffer_width;
-    unsigned height = monitor ? monitor->height : host_window::backbuffer_height;
-    return upscaler_render_fraction(render, width, height);
 }
 
 // Window client sizes that fit the monitor's work area, smallest first: those
@@ -2189,14 +2187,9 @@ class WindowGraphicsPageHost final : public ui::GraphicsPageHost {
 public:
     ui::GraphicsPageState query(const RenderConfig& render) const override {
         ui::GraphicsPageState state{.can = graphics_capabilities(), .upscalers = available_upscalers(),
-                                    .output_size = settings_output_size(render), .render_fraction = 1.0f};
+                                    .output_size = settings_output_size(render), .sizes = {}};
         if (const unsigned most = get_render_feature_caps().msaa_max_samples; most != 0u) state.msaa_max_samples = most;
-        // The share of the output the scene is drawn at, an exact height's too.
-        if (const unsigned lines = render_internal_height(render); lines != 0u && state.output_size.second != 0u) {
-            state.render_fraction = static_cast<float>(lines) / static_cast<float>(state.output_size.second);
-        } else {
-            state.render_fraction = settings_render_fraction(render);
-        }
+        state.sizes = scene_extents(render, state.output_size, max_dimension());
         state.dlss_supported = host_window::upscaler_caps().dlss;
         state.dlss_installed = dlss_installed_now();
         state.xess_supported = host_window::upscaler_caps().xess;
@@ -7553,13 +7546,14 @@ bool flush_native_settings_if_dirty() {
     return s_settings_save.queue();
 }
 
-float upscaler_render_fraction(const RenderConfig& render, unsigned output_width, unsigned output_height) {
-    note_output_lines(output_height);
+SceneExtents scene_extents(const RenderConfig& render, Extent output, unsigned largest) {
+    note_output_lines(output.second);
+    note_max_dimension(largest);
     // AUTO follows what the device turns out to run (an upscaler loads after the first frames).
     if (render.chosen.upscaler == UpscalerChoice::Auto) {
         set_auto_upscaler(ui::best_upscaler(graphics_capabilities(), render.ray_tracing_enabled));
     }
-    return render::upscaler_render_fraction(render, output_width, output_height);
+    return render::scene_extents(render, output, largest);
 }
 
 // Exit paths: the save asked of the model's thread and waited for, at most 5 s; nothing is written beside it (P-306).

@@ -10,6 +10,8 @@
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/resolution_fit.h"
+#include "galaxy/render/rt/rt_shaders.h"
 #include "render/core/frame_core.h"
 
 #include <nebula_frame_list.h>
@@ -393,18 +395,32 @@ bool RendererMtl::video_memory(std::uint64_t& usage, std::uint64_t& budget) cons
     return mtl::Context::get().device_memory_budget(usage, budget);
 }
 
-// The scale-dependent memory a new internal resolution adds must fit 90% of the device's budget (the other
-// renderers' rule): scene colour (4 bytes a pixel), depth with stencil (8) and, at most, the display picture pair plus
-// one full-picture copy (12).
-bool RendererMtl::scene_fits_memory(const FrameMap& map) const {
+// What the picture's sizes add must fit the device's budget (resolution_fit.h picture_fits, the one rule of the renderers).
+bool RendererMtl::scene_fits_memory(const FrameMap& scene, const FrameMap& target, unsigned samples) const {
     std::uint64_t usage = 0u;
     std::uint64_t budget = 0u;
     if (!mtl::Context::get().device_memory_budget(usage, budget) || budget == 0u) {
         return true;
     }
-    const auto bytes = [](const FrameMap& m) { return (4.0 + 8.0 + 12.0) * m.width * m.height; };
-    const double needed = bytes(map) - bytes(scene_extent_);
-    return static_cast<double>(usage) + needed <= 0.9 * static_cast<double>(budget);
+    if (const std::uint64_t asked = galaxy::extensions::vram_budget_bytes(); asked != 0u) {
+        budget = asked;
+    }
+    const auto extent = [](const FrameMap& m) { return Extent{m.width, m.height}; };
+    PictureMemory now;
+    now.scene = extent(scene_extent_);
+    now.target = extent(upscale_output_.empty() ? scene_extent_ : upscale_output_);
+    now.output = extent(content_output_);
+    now.samples = live_->samples;
+    now.temporal = temporal_ != nullptr;
+    now.spatial = get_render_config().upscaler != 0u && !temporal_mode();
+    now.tracer_held = static_cast<double>(g_rt_scaled_bytes.load(std::memory_order_relaxed));
+    now.tracer_pixels = static_cast<double>(g_rt_scaled_pixels.load(std::memory_order_relaxed));
+    PictureMemory then = now;
+    then.scene = extent(scene);
+    then.target = extent(target);
+    then.samples = samples;
+    then.temporal = temporal_mode();
+    return picture_fits(now, then, usage, budget);
 }
 
 // A changed internal resolution, between frames: the GPU finishes with the old targets and every scaled copy.
@@ -419,25 +435,36 @@ void RendererMtl::apply_window_size() {
     if (output.empty()) {
         return;
     }
-    FrameMap wanted = output;
-    upscale_output_ = wanted;
+    content_output_ = output;
     const auto config = get_render_config();
-    const auto [render_width, render_height] = internal_extent(
-        wanted.width, wanted.height, render_internal_height(config), mtl::Context::get().caps().max_texture_size,
-        host_window::upscaler_render_fraction(config, wanted.width, wanted.height));
-    wanted = FrameMap(render_width, render_height);
+    const SceneExtents sizes =
+        host_window::scene_extents(config, {output.width, output.height}, mtl::Context::get().caps().max_texture_size);
+    const FrameMap target(sizes.target.first, sizes.target.second);
+    const FrameMap wanted(sizes.scene.first, sizes.scene.second);
     const unsigned samples = wanted_msaa_samples();
     const bool light_wanted = denoiser_takes_light() && !scene_wide(config);  // RendererVk::apply_window_size
     // Not while the output scene target holds the scene target's place (its scale is the window's).
-    if ((wanted == scene_extent_ && samples == live_->samples && light_wanted == light_scene_) || !live_->color || output_scene_active_) {
+    const bool same_scene = wanted == scene_extent_ && samples == live_->samples && light_wanted == light_scene_;
+    if ((same_scene && target == upscale_output_) || !live_->color || output_scene_active_) {
         return;
     }
-    if (wanted.width * wanted.height > scene_extent_.width * scene_extent_.height && !scene_fits_memory(wanted)) {
+    // The internal resolution and the scene are taken together or not at all (RendererD3D12::apply_window_size).
+    if (!scene_fits_memory(wanted, target, samples)) {
         if (galaxy::steady_ms() >= window_size_refused_ms_) {
             window_size_refused_ms_ = galaxy::steady_ms() + 10'000u;
-            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " exceeds the video-memory budget; staying at "
-                      << scene_extent_.width << "x" << scene_extent_.height << '\n';
+            std::cerr << "[Renderer] " << wanted.width << "x" << wanted.height << " of " << target.width << "x" << target.height
+                      << " exceeds the video-memory budget; staying at " << scene_extent_.width << "x" << scene_extent_.height
+                      << " of " << upscale_output_.width << "x" << upscale_output_.height << '\n';
         }
+        return;
+    }
+    if (same_scene) {
+        // The scene keeps its size: the upscaler alone is made again (prepare_temporal_upscaler).
+        if (!upscale_output_.empty()) {  // else the first one taken, the scene's own
+            std::cout << "[Renderer] internal resolution of " << target.width << "x" << target.height << ", the scene still "
+                      << wanted.width << "x" << wanted.height << '\n';
+        }
+        upscale_output_ = target;
         return;
     }
     // Frames in flight keep reading the old targets (a command buffer keeps what it names until it completes): they go with the frame slot
@@ -452,9 +479,14 @@ void RendererMtl::apply_window_size() {
         light_scene_ = light_before;
         return;
     }
+    upscale_output_ = target;
     reset_draw_bindings();
     std::cout << "[Renderer] internal resolution " << previous.width << "x" << previous.height << " -> " << wanted.width << "x"
-              << wanted.height << '\n';
+              << wanted.height;
+    if (target != wanted) {
+        std::cout << " of " << target.width << "x" << target.height;
+    }
+    std::cout << '\n';
 }
 
 // ---- the scene pass ----

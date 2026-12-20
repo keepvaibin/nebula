@@ -732,11 +732,10 @@ unsigned output_lines() {
                : 480u;
 }
 
-// The scene's pixels at a configuration on a `width` x `lines` output, as the renderers size it: an exact internal height,
-// else the render scale of the output, whatever enlarges it.
+// The scene's pixels at a configuration on a `width` x `lines` output, as the renderers size it: the render scale's part of
+// the internal resolution, whatever enlarges it, within the running device's largest picture.
 double scene_pixels(const render::RenderConfig& cfg, unsigned width, unsigned lines) {
-    const auto [w, h] = render::internal_extent(width, lines, render::render_internal_height(cfg), 16384u,
-                                                render::host_window::upscaler_render_fraction(cfg, width, lines));
+    const auto [w, h] = render::host_window::scene_extents(cfg, {width, lines}, render::max_dimension()).scene;
     return static_cast<double>(w) * static_cast<double>(h);
 }
 
@@ -1799,7 +1798,12 @@ void write_result(bool complete) {
             j.whole("recommended", recommended);
             j.end_object();
         };
-        if (!rec.height_left_out) row("internal_height", now.internal_height, c.internal_height);
+        if (!rec.height_left_out) {
+            row("internal_height", now.internal_height, c.internal_height);
+            // The height is the scene's own: a render scale of the player's is told, since it goes back to 100.
+            const unsigned drawn_at = run.chosen.chosen.render_scale;
+            if (drawn_at != 100u) row("render_scale", drawn_at, 100u);
+        }
         row("msaa_samples", now.msaa_samples, c.msaa_samples);
         row("ambient_occlusion", now.ambient_occlusion ? 1u : 0u, c.ambient_occlusion ? 1u : 0u);
         row("enhanced_lighting", now.enhanced_lighting ? 1u : 0u, c.enhanced_lighting ? 1u : 0u);

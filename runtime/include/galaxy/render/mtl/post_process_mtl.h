@@ -67,6 +67,19 @@ public:
     void finish_scene_aa(Object encoder, AaRun pass, unsigned width, unsigned height, unsigned samples);
     [[nodiscard]] bool scene_traded() const noexcept { return scene_traded_; }
 
+    // The 3D scene at the output's size, before the 2D layer is drawn (RendererMtl::enter_output_scene): `source`, a whole
+    // `scene` sized picture. prepare_finish, with no pass open, has the spatial upscaler make `target` (the internal
+    // resolution) where one is chosen and the target is not the output; finish_scene fits that, or the scene, to the output
+    // with the box filter in the open single-sample scene pass. No pipeline: nothing can be drawn.
+    struct FinishStep {
+        Object pipeline = nullptr;  // id<MTLRenderPipelineState>
+        Object input = nullptr;     // id<MTLTexture>
+        PostConstants constants{};
+        Extent output{};
+    };
+    FinishStep prepare_finish(Object commands, const Texture& source, Extent scene, Extent target, Extent output);
+    void finish_scene(Object encoder, const FinishStep& step);
+
     // The scaling chain from `source` to a `target_width` x `target_height` picture: prepare records the passes
     // before the target's own pass (into the window-sized intermediate); finish draws the last one in the target's
     // pass `encoder` at `viewport`, whose origin is the picture's in the target, dithered for an 8-bit window or
@@ -162,6 +175,7 @@ private:
     Target stencil_;  // shared by edges and weights
     Target antialiased_;
     Target scaled_;
+    Target internal_;  // FSR 1's picture where the internal resolution is not the output's (prepare_finish)
     // The scene's image traded out (prepare_scene_aa with a trade): the passes' source, the next trade's spare.
     std::shared_ptr<Texture> traded_;
     std::uint64_t traded_used_ = 0;  // idle_clock() at the last trade

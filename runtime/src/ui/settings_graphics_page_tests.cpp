@@ -64,12 +64,11 @@ public:
     UpscalerStart upscaler_start = UpscalerStart::Expected;
     unsigned upscaler_seen = 0;
     mutable int opened = -1;
+    unsigned largest = 16384u;  // the device's largest picture
     GraphicsPageState query(const RenderConfig& render) const override {
-        GraphicsPageState state{.can = can, .upscalers = upscalers, .output_size = output};
-        const unsigned lines = render_internal_height(render);
-        state.render_fraction = lines != 0u && output.second != 0u
-                                    ? static_cast<float>(lines) / static_cast<float>(output.second)
-                                    : render_scale_fraction(render_scale_run(render.chosen.render_scale, render.upscaler));
+        GraphicsPageState state{.can = can, .upscalers = upscalers, .output_size = output, .sizes = {}};
+        state.sizes.target = internal_extent(output.first, output.second, render.internal_height, largest);
+        state.sizes.scene = scaled_extent(state.sizes.target, render_scale_fraction(render_scale_run(render.chosen.render_scale, render.upscaler)), largest);
         state.dlss_supported = can.upscalers[kEngineDlss].runs;
         state.xess_supported = can.upscalers[kEngineXess].runs;
         state.msaa_max_samples = msaa_max;
@@ -143,7 +142,7 @@ void look_rows() {
     check(config.chosen.look == Look::Enhanced, "no step to a look the device cannot show");
     auto rows = graphics_page(config, host);
     check(!has(rows, "RAY TRACING PRESET") && !has(rows, "  DENOISER") && !has(rows, "  LANDING SHADOW"), "no ray tracing rows without it");
-    for (const char* gone : {"LIGHTING", "INTERNAL RESOLUTION", "QUALITY MODE", "SGSR 2 MODE", "  SUN SHADOWS", "  LOCAL LIGHTS",
+    for (const char* gone : {"LIGHTING", "QUALITY MODE", "SGSR 2 MODE", "  SUN SHADOWS", "  LOCAL LIGHTS",
                              "  GLOBAL ILLUMINATION", "  REFLECTIONS", "  WATER, GLASS AND CRYSTALS", "  FOG AND LIGHT BEAMS"}) {
         check(!has(rows, gone), std::string(gone) + " is another row now");
     }
@@ -363,11 +362,51 @@ void resolution_rows() {
     Host host;
     RenderConfig config = config_of(UpscalerChoice::Off);
     auto rows = graphics_page(config, host);
-    check(at(rows, "RENDER SCALE") == at(rows, "UPSCALING") + 1u, "the render scale is under the upscaler");
-    check(value_of(host, config, "UPSCALING") == "OFF" && value_of(host, config, "RENDER SCALE") == "100% (1920X1080 TO 1920X1080)",
+    check(at(rows, "INTERNAL RESOLUTION") == at(rows, "UPSCALING") + 1u && at(rows, "RENDER SCALE") == at(rows, "UPSCALING") + 2u,
+          "the internal resolution and the render scale are under the upscaler");
+    check(value_of(host, config, "UPSCALING") == "OFF" && value_of(host, config, "INTERNAL RESOLUTION") == "NATIVE (1920X1080)" &&
+              value_of(host, config, "RENDER SCALE") == "100% (1080P -> 1080P)",
           "no upscaler, full size");
+    // The internal resolution's steps, each with the size it is; the render scale stays as it is at every one of them.
+    config.chosen.render_scale = 50u;
+    const std::pair<unsigned, const char*> kSteps[] = {{480u, "480P (853X480)"}, {720u, "720P (1280X720)"}, {1080u, "1080P (1920X1080)"},
+                                                       {1440u, "1440P (2560X1440)"}, {2160u, "2160P (3840X2160)"},
+                                                       {4320u, "4320P (7680X4320)"}, {4320u, "4320P (7680X4320)"}};
+    for (const auto& [height, shown] : kSteps) {
+        step(host, config, "INTERNAL RESOLUTION", 1);
+        check(config.internal_height == height && config.chosen.render_scale == 50u && value_of(host, config, "INTERNAL RESOLUTION") == shown,
+              std::string(shown) + ", and the scale its own: " + value_of(host, config, "INTERNAL RESOLUTION"));
+    }
+    check(value_of(host, config, "RENDER SCALE") == "50% (4320P -> 2160P)", "half of 8K");
+    host.largest = 4096u;
+    check(value_of(host, config, "INTERNAL RESOLUTION") == "4320P (4096X2304)" && value_of(host, config, "RENDER SCALE") == "50% (2304P -> 1152P)",
+          "a device whose pictures end at 4096 says what it makes");
+    host.largest = 16384u;
+    for (const unsigned expected : {2160u, 1440u, 1080u, 720u, 480u, 0u, 0u}) {
+        step(host, config, "INTERNAL RESOLUTION", -1);
+        check(config.internal_height == expected && config.chosen.render_scale == 50u, "and back down to native");
+    }
+    // A height of a file's between two steps stands until the row is changed, and goes to the next one that way.
+    config.internal_height = 360u;
+    check(value_of(host, config, "INTERNAL RESOLUTION") == "360P (640X360)", "360 lines from an old file");
+    step(host, config, "INTERNAL RESOLUTION", 1);
+    check(config.internal_height == 480u, "up from 360 to 480");
+    config.internal_height = 240u;
+    step(host, config, "INTERNAL RESOLUTION", -1);
+    check(config.internal_height == 0u, "down from 240 to native");
+    // With an upscaler too: the scale is a part of what it makes.
+    config.chosen.upscaler = UpscalerChoice::Fsr3;
+    config.chosen.render_scale = 33u;
+    derive_engine_fields(config, 0u);
+    step(host, config, "INTERNAL RESOLUTION", 1);
+    check(config.internal_height == 480u && config.chosen.render_scale == 33u && config.upscaler == 2u &&
+              value_of(host, config, "RENDER SCALE") == "33% (480P -> 160P)",
+          "480 lines made of a third: " + value_of(host, config, "RENDER SCALE"));
+    step(host, config, "RENDER SCALE", 1);
+    check(config.internal_height == 480u && config.chosen.render_scale == 50u, "a new scale leaves the internal resolution");
+    config = config_of(UpscalerChoice::Off);
     step(host, config, "RENDER SCALE", -1);
-    check(config.chosen.render_scale == 77u && value_of(host, config, "RENDER SCALE") == "77% (1477X831 TO 1920X1080)", "77 % and what it is");
+    check(config.chosen.render_scale == 77u && value_of(host, config, "RENDER SCALE") == "77% (1080P -> 831P)", "77 % and what it is");
     for (const unsigned expected : {67u, 58u, 50u, 33u, 33u}) {
         step(host, config, "RENDER SCALE", -1);
         check(config.chosen.render_scale == expected, "the scales going down, and their end");
@@ -388,14 +427,17 @@ void resolution_rows() {
     config.chosen.render_scale = 71u;
     step(host, config, "RENDER SCALE", -1);
     check(config.chosen.render_scale == 67u, "and down to 67 %");
-    // An exact height from the first start or 2.0.0 shows as the scale it is, until the row is changed.
+    // A height from the first start or 2.0.0 is the internal resolution, and a scale beside it a part of that.
     config = config_of(UpscalerChoice::Off);
     config.internal_height = 720u;
-    check(value_of(host, config, "RENDER SCALE") == "67% (1280X720 TO 1920X1080)", "720 lines of 1080 shown as 67 %");
+    check(value_of(host, config, "INTERNAL RESOLUTION") == "720P (1280X720)" && value_of(host, config, "RENDER SCALE") == "100% (720P -> 720P)",
+          "720 lines, drawn whole");
     step(host, config, "RENDER SCALE", -1);
-    check(config.internal_height == 0u && config.chosen.render_scale == 58u, "changed, the scale takes its place");
+    check(config.internal_height == 720u && config.chosen.render_scale == 77u && value_of(host, config, "RENDER SCALE") == "77% (720P -> 554P)",
+          "changed, the scale is of the 720 lines: " + value_of(host, config, "RENDER SCALE"));
     host.output = {0u, 0u};
-    check(value_of(host, config, "RENDER SCALE") == "58%", "before the output's size is known, the scale alone");
+    check(value_of(host, config, "RENDER SCALE") == "77%" && value_of(host, config, "INTERNAL RESOLUTION") == "720P",
+          "before the output's size is known, the settings alone");
 
     // UPSCALING: AUTO first, then the ones listed; AUTO names what it runs.
     host = Host{};

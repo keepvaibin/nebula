@@ -1,0 +1,143 @@
+{
+  "harness": 1,
+  "name": "internal-resolution-low-memory",
+  "about": "An internal resolution the card's memory cannot hold (a budget of 1200 MB, GALAXY_TEST_VRAM_BUDGET_MB): 4320 lines chosen by the player are refused with one line in the log, the picture stays whole at the sizes it had, the settings still answer, and 480 lines, which need less, are taken at once. No device is lost.",
+  "renderers": [
+    "d3d12",
+    "vulkan",
+    "d3d11",
+    "metal"
+  ],
+  "systems": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "HeavenlyBeachGalaxy",
+    "scenario": 1
+  },
+  "window": [
+    1920,
+    1080
+  ],
+  "limit_seconds": 300,
+  "settings": [
+    "GALAXY_LOOK=original",
+    "GALAXY_UPSCALER=off",
+    "GALAXY_INTERNAL_RESOLUTION=0",
+    "GALAXY_RENDER_SCALE=100",
+    "GALAXY_DYNAMIC_RESOLUTION=0",
+    "GALAXY_TEST_VRAM_BUDGET_MB=1200"
+  ],
+  "steps": [
+    {
+      "at": 600,
+      "settings": "graphics"
+    },
+    {
+      "at": 630,
+      "row": "INTERNAL RESOLUTION"
+    },
+    {
+      "at": 650,
+      "key": "right"
+    },
+    {
+      "at": 662,
+      "key": "right"
+    },
+    {
+      "at": 674,
+      "key": "right"
+    },
+    {
+      "at": 686,
+      "key": "right"
+    },
+    {
+      "at": 698,
+      "key": "right"
+    },
+    {
+      "at": 710,
+      "key": "right"
+    },
+    {
+      "at": 722,
+      "key": "enter"
+    },
+    {
+      "at": 812,
+      "key": "esc"
+    },
+    {
+      "at": 872,
+      "picture": "refused"
+    },
+    {
+      "at": 900,
+      "settings": "graphics"
+    },
+    {
+      "at": 930,
+      "row": "INTERNAL RESOLUTION"
+    },
+    {
+      "at": 950,
+      "key": "left"
+    },
+    {
+      "at": 962,
+      "key": "left"
+    },
+    {
+      "at": 974,
+      "key": "left"
+    },
+    {
+      "at": 986,
+      "key": "left"
+    },
+    {
+      "at": 998,
+      "key": "left"
+    },
+    {
+      "at": 1010,
+      "key": "enter"
+    },
+    {
+      "at": 1100,
+      "key": "esc"
+    },
+    {
+      "at": 1160,
+      "picture": "480"
+    },
+    {
+      "at": 1180,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "\\[settings\\] INTERNAL RESOLUTION: 4320P"
+    },
+    {
+      "log": "\\[Renderer\\] 7680x4320 of 7680x4320 exceeds the video-memory budget; staying at 1920x1080 of 1920x1080"
+    },
+    {
+      "no_log": "internal resolution [0-9x]+ -> 7680x4320"
+    },
+    {
+      "log": "\\[Renderer\\] internal resolution 1920x1080 -> 85[34]x480(\\s|$)"
+    },
+    {
+      "no_log": "DEVICE REMOVED"
+    }
+  ]
+}

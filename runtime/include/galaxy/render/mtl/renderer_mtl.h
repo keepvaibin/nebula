@@ -566,7 +566,8 @@ private:
     // The renderer's own pipelines every frame can ask for, made at the start on a worker (initialize).
     void prepare_utility_pipelines();
     void resolve_scene_depth();
-    [[nodiscard]] bool scene_fits_memory(const FrameMap& map) const;
+    // RendererD3D12::scene_fits_memory.
+    [[nodiscard]] bool scene_fits_memory(const FrameMap& scene, const FrameMap& target, unsigned samples) const;
     void apply_window_size();
     [[nodiscard]] mtl::Object utility_pipeline(const UtilityKey& key);          // id<MTLRenderPipelineState>
     [[nodiscard]] mtl::Object utility_function(mtl::UtilityShader shader);     // id<MTLFunction>
@@ -742,7 +743,9 @@ private:
     bool target_pass_active_ = false;
     bool output_scene_active_ = false;
     [[nodiscard]] FrameMap output_frame_for_window() const;
-    bool enter_output_scene(const FrameMap& output);
+    // How the output scene's first draw makes its picture (RendererVk::OutputPicture).
+    enum class OutputPicture { Converted, Finished, Upscaled };
+    bool enter_output_scene(const FrameMap& output, OutputPicture from = OutputPicture::Converted);
     void swap_scene_sets();
     // The open pass's attachments: the slot's set, or the scene's again.
     void name_target_attachments(TargetSlot& slot);
@@ -777,7 +780,10 @@ private:
     void report_upscaler();  // upscaler_status.h, once a frame
     // Whether the settings and this device have MetalFX's denoised scaler take the scene as light.
     [[nodiscard]] bool denoiser_takes_light() const;
-    [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
+    // The upscaler's picture of the live scene into `picture`, `output` large.
+    [[nodiscard]] bool record_temporal_upscale(const mtl::Texture& picture, const FrameMap& output);
+    // The upscaler's own picture (upscaled_), where the internal resolution is not the output's.
+    [[nodiscard]] bool ensure_upscaled(const FrameMap& map, bool storage);
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);
     std::unique_ptr<mtl::TemporalUpscaler> temporal_;
     // The denoised scaler being made on a worker (its first compile takes seconds); the plain one upscales until it is ready.
@@ -790,7 +796,10 @@ private:
     bool denoised_refused_ = false;   // and refused: the plain scaler and the built-in filters, until the sizes change
     bool light_scene_ = false;
     rt::LightBack rt_light_back_;
-    FrameMap upscale_output_{};
+    FrameMap upscale_output_{};  // the internal resolution, taken with the scene's size (RendererD3D12)
+    FrameMap content_output_{};  // the output the pictures are made for, as apply_window_size last saw it
+    gpu::TextureRef upscaled_;
+    std::uint64_t upscaled_used_step_ = 0u;  // idle_clock() when it was last asked for
     unsigned temporal_render_w_ = 0u;
     unsigned temporal_render_h_ = 0u;
     unsigned temporal_output_w_ = 0u;

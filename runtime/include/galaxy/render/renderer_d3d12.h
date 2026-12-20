@@ -506,7 +506,9 @@ public:
     [[nodiscard]] bool output_scene_active() const noexcept { return output_scene_active_; }
     // Whether the targets for `scale` fit the adapter's video-memory budget
     // next to everything already resident.
-    [[nodiscard]] bool scene_fits_memory(const FrameMap& map) const;
+    // Whether the device's memory takes the picture's sizes (resolution_fit.h picture_fits): the scene, the internal
+    // resolution an upscaler makes and the output together.
+    [[nodiscard]] bool scene_fits_memory(const FrameMap& scene, const FrameMap& target, unsigned samples) const;
 
     // A temporal upscaler (FSR 3 or DLSS) is selected and available.
     [[nodiscard]] bool temporal_mode() const;
@@ -787,7 +789,13 @@ private:
     void resolve_scene_on(ID3D12GraphicsCommandList* list, bool color, bool depth);
     [[nodiscard]] FrameMap output_frame_for_window() const;
     [[nodiscard]] bool ensure_motion_target();
-    [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
+    // The upscaler's picture of the live scene into `picture`, `output` large.
+    [[nodiscard]] bool record_temporal_upscale(ID3D12Resource* picture, const FrameMap& output);
+    // The upscaler's own picture (upscaled_), where the internal resolution is not the output's.
+    [[nodiscard]] bool ensure_upscaled(const FrameMap& map);
+    // `source` (`size` large, a colour target) through the box filter into the output scene target (alt_scene_), by way of the
+    // spatial upscaler's internal resolution where one is chosen.
+    [[nodiscard]] bool record_scene_finish(ID3D12Resource* source, const FrameMap& size);
     [[nodiscard]] bool ensure_output_scene(const FrameMap& map);
     void swap_scene_sets();
     // The open pass's attachments: the slot's set, or the scene's again.
@@ -805,9 +813,13 @@ private:
     void drop_pending_upscaler();
     // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
     void retire_upscaler();
-    // The INTERNAL RESOLUTION row's scale, taken by apply_window_size: the
-    // temporal upscaler's output (its quality mode renders below it).
+    // The internal resolution, taken by apply_window_size with the scene's size, once the device has both: what an upscaler
+    // makes (the scene is the render scale's part of it).
     FrameMap upscale_output_{};
+    // The output the pictures are made for: the window's content, as apply_window_size last saw it (an edge drag settles first).
+    FrameMap content_output_{};
+    Microsoft::WRL::ComPtr<ID3D12Resource> upscaled_;  // a colour target and unordered access, ColorWrite between uses
+    std::uint64_t upscaled_used_step_ = 0u;            // idle_clock() when it was last asked for
     // Hands changed presentation settings (overlay or config) to the
     // post-processor at the frame boundary.
     void sync_post_process_settings();

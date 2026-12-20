@@ -740,7 +740,8 @@ private:
     // Before the scene target's single-sample depth is read: the multisampled depth drawn since the last resolve, resolved
     // into it (each pixel's sample 0). The colour resolves as each scene target pass ends.
     void resolve_scene_depth(VkCommandBuffer commands);
-    [[nodiscard]] bool scene_fits_memory(const FrameMap& map) const;
+    // RendererD3D12::scene_fits_memory.
+    [[nodiscard]] bool scene_fits_memory(const FrameMap& scene, const FrameMap& target, unsigned samples) const;
     void apply_window_size();
     // Records `record` into a one-time command buffer, submits it and waits (start and a device restore only).
     void run_one_time(const std::function<void(VkCommandBuffer)>& record);
@@ -1096,7 +1097,10 @@ private:
     // end_output_scene gives it back its attachment layout.
     bool output_source_sampled_ = false;
     [[nodiscard]] FrameMap output_frame_for_window() const;
-    bool enter_output_scene(const FrameMap& output);
+    // How the output scene's first draw makes its picture: the conversion's one tap (a scene no larger than the output, or a
+    // rectangle of one), or the post chain's finish (PostProcessorVk::prepare_finish) of the scene or of the upscaler's picture.
+    enum class OutputPicture { Converted, Finished, Upscaled };
+    bool enter_output_scene(const FrameMap& output, OutputPicture from = OutputPicture::Converted);
     void swap_scene_sets();
     // The open pass's attachments: the slot's set, or the scene's again.
     void name_target_attachments(TargetSlot& slot);
@@ -1167,13 +1171,20 @@ private:
     void drop_pending_upscaler();
     // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
     void retire_upscaler();
-    [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
+    // The upscaler's picture of the live scene into `picture`, `output` large.
+    [[nodiscard]] bool record_temporal_upscale(const vk::Texture& picture, const FrameMap& output);
+    // The upscaler's own picture (upscaled_), where the internal resolution is not the output's.
+    [[nodiscard]] bool ensure_upscaled(const FrameMap& map, bool storage);
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);
     std::unique_ptr<vk::TemporalUpscaler> temporal_;
     std::future<std::unique_ptr<vk::TemporalUpscaler>> temporal_pending_;
     UpscalerReport upscaler_report_{UpscalerApi::Vulkan};
     bool scene_denoised_ = false;  // the last scene's light went through the upscaler's denoiser
-    FrameMap upscale_output_{};
+    FrameMap upscale_output_{};  // the internal resolution, taken with the scene's size (RendererD3D12)
+    FrameMap content_output_{};  // the output the pictures are made for, as apply_window_size last saw it
+    gpu::TextureRef upscaled_;
+    bool upscaled_storage_ = false;
+    std::uint64_t upscaled_used_step_ = 0u;  // idle_clock() when it was last asked for
     unsigned temporal_render_w_ = 0u;
     unsigned temporal_render_h_ = 0u;
     unsigned temporal_output_w_ = 0u;

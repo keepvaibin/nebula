@@ -44,6 +44,7 @@ RENDER = [
     ("GALAXY_RAY_TRACING_LANDING_SHADOW", "ray_tracing_landing_shadow"),
     ("GALAXY_RAY_TRACING_RECONSTRUCTION", "ray_tracing_reconstruction"),
     ("GALAXY_LOOK", "look"), ("GALAXY_RENDER_SCALE", "render_scale"), ("GALAXY_INTERNAL_HEIGHT", "internal_height"),
+    ("GALAXY_INTERNAL_RESOLUTION", "internal_resolution"),
     ("GALAXY_PRESENT_MODE", "present_mode"), ("GALAXY_REFLEX", "reflex"), ("GALAXY_RT_PRESET", "rt_preset"),
     ("GALAXY_RT_SUN", "rt_sun"), ("GALAXY_RT_LIGHTS", "rt_lights"), ("GALAXY_RT_SKY", "rt_sky"),
     ("GALAXY_RT_REFLECTIONS", "rt_reflections"), ("GALAXY_RT_CLEAR", "rt_clear"), ("GALAXY_RT_VOLUMETRICS", "rt_volumetrics"),
@@ -58,7 +59,7 @@ OLD = {
     "ray_tracing_custom": "rt_preset", "ray_tracing_sun": "rt_sun", "ray_tracing_lights": "rt_lights",
     "ray_tracing_gi": "rt_sky", "ray_tracing_reflections": "rt_reflections", "ray_tracing_clear": "rt_clear",
     "ray_tracing_volume": "rt_volumetrics", "ray_tracing_denoiser": "rt_denoiser", "ray_tracing_reconstruction": "rt_denoiser",
-    "audio_sound_output": "audio_speakers",
+    "audio_sound_output": "audio_speakers", "internal_height": "internal_resolution",
 }
 RUNTIME = [
     ("GALAXY_INPUT_MODE", "input_mode"), ("GALAXY_AUDIO_MASTER_GAIN", "audio_master_gain"),
@@ -108,9 +109,9 @@ def other_names(key, wanted):
     """The keys that say the same setting as `key` by its other name, without those the run itself sets."""
     others = {old for old, now in OLD.items() if now == key} | ({OLD[key]} if key in OLD else set())
     if key == "render_scale":
-        others.add("internal_height")  # a height stands in for the scale while there is one
+        others.add("internal_height")  # 2.0.0's one height for both; the internal resolution stays as the folder has it
     elif key == "internal_height":
-        others.add("render_scale")
+        others.add("render_scale")  # an exact height, as 2.0.0 drew it
     return others - set(wanted)
 
 
