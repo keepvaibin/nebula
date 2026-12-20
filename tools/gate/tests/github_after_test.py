@@ -80,8 +80,9 @@ PLATFORM_WORDS = ("metal", "apple", "macos", "darwin", "linux")
 
 def platform_file(path):
     """The files the brief names: a name ending in .mm or .m, or a folder of the path named metal, apple, macos, darwin or linux;
-    never a document (docs/**: scope.tsv gives documents the repo checks only, so docs/plan/apple/ waits for no GitHub run)."""
-    if path.startswith("docs/"):
+    never a document (docs/**: scope.tsv gives documents the repo checks only, so docs/plan/apple/ waits for no GitHub run),
+    nor an engine test's reference image (tests/engine/*/refs/metal/: GitHub's jobs run no engine test)."""
+    if path.startswith("docs/") or (path.startswith("tests/engine/") and "/refs/" in path):
         return False
     folders = path.split("/")[:-1]
     return path.endswith((".mm", ".m")) or any(f.lower() in PLATFORM_WORDS for f in folders)

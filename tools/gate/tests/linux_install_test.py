@@ -183,8 +183,8 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
     portable.rename(moved)
     again = play(moved)
     logs = [read(p) for p in moved.rglob("game.log")]
-    check(played.returncode == 0 and again.returncode == 0 and any(str(moved) in log for log in logs) and
-          not any((str(portable) + "/") in log for log in logs),
+    check(played.returncode == 0 and again.returncode == 0 and any(("/%s/content/" % moved.relative_to(tmp).as_posix()) in log for log in logs) and
+          not any(("/%s/" % portable.relative_to(tmp).as_posix()) in log for log in logs),
           "portable: it starts from the folder it was moved to, with that folder's game: %r %r %r" % (played.returncode, again.returncode, logs))
     (top / "support" / "VERSION").write_text("2.0.1\n", encoding="utf-8")
     done = run(top, "--portable", str(moved), xdg=xdg)
