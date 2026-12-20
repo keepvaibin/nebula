@@ -105,6 +105,9 @@ inline std::atomic<double> g_resolution_budget_ms{0.0};
 // side (both 16 while it is off).
 inline std::atomic<unsigned> g_resolution_sixteenths{16u};
 inline std::atomic<unsigned> g_resolution_floor{16u};
+// The size the renderer's scene targets are made at, before dynamic resolution's share of it: width in the high half,
+// height in the low; 0 before the first scene. Written as each scene picture's share is chosen, read by the benchmark.
+inline std::atomic<std::uint64_t> g_scene_extent{0u};
 // The detail level the renderer last chose, eased between levels (detail_governor.h, G10.15: 0 draws Nebula's far
 // scenery and refined surfaces whole), read where the scene's items are walked.
 inline std::atomic<float> g_detail_eased{0.0f};

@@ -50,11 +50,11 @@ std::string hex_of(const std::array<std::uint8_t, N>& b) {
 // telemetry tool's tests read too. Read by main before the tests run.
 std::string kBenchmark;
 
-std::string read_fixture() {
-    std::ifstream in(NEBULA_BENCHMARK_FIXTURE, std::ios::binary);
+std::string read_fixture(const char* path = NEBULA_BENCHMARK_FIXTURE) {
+    std::ifstream in(path, std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-    check(!text.empty(), "the benchmark fixture " NEBULA_BENCHMARK_FIXTURE " is readable");
+    check(!text.empty(), "a benchmark fixture is readable");
     return text;
 }
 
@@ -279,6 +279,56 @@ void schema() {
           "a report without a log");
 }
 
+// A result of the menu's run as played, with what it says beside the older fields: each field by its own type, and one
+// that is not written (an older result's) no fault.
+void played_schema() {
+    const std::string played = read_fixture(NEBULA_BENCHMARK_PLAYED_FIXTURE);
+    const std::string error = diag::schema_error(played);
+    check(error.empty(), ("a run as played passes: " + error).c_str());
+    const auto refused = [&](std::string_view from, std::string_view to, const char* what) {
+        check(!diag::schema_error(replaced(played, from, to)).empty(), what);
+    };
+    const auto taken = [&](std::string_view from, std::string_view to, const char* what) {
+        check(diag::schema_error(replaced(played, from, to)).empty(), what);
+    };
+    refused("\"test_mode\":\"as_played\"", "\"test_mode\":\"fast\"", "a test mode that is none");
+    refused("\"look\":\"ray_traced\"", "\"look\":2", "a look as a number");
+    refused("\"look\":\"ray_traced\"", "\"look\":\"C:/x\"", "a look that is none");
+    refused("\"render_scale\":100", "\"render_scale\":100000", "a render scale past the most");
+    refused("\"render_scale\":100", "\"render_scale\":66.5", "a render scale that is no whole number");
+    refused("\"upscaler_chosen\":\"dlss\"", "\"upscaler_chosen\":\"DLSS\"", "an upscaler by another name");
+    refused("\"rt_levels\":[3,2,1,4,0,2]", "\"rt_levels\":[3,2,1,4,0]", "five ray tracing levels");
+    refused("\"rt_levels\":[3,2,1,4,0,2]", "\"rt_levels\":[3,2,1,4,0,5]", "a level past Ultra");
+    refused("\"rt_levels\":[3,2,1,4,0,2]", "\"rt_levels\":[3,2,1,4,0,2,2]", "seven levels");
+    refused("\"present_mode\":\"vsync\"", "\"present_mode\":true", "a present mode that is no name");
+    refused("\"scene_size\":[1280,720]", "\"scene_size\":[1280]", "half a size");
+    refused("\"scene_size\":[1280,720]", "\"scene_size\":[1280,720,1]", "a size of three");
+    taken("\"scene_size\":[1280,720]", "\"scene_size\":[]", "no size told");
+    refused("\"lowest\":0.75", "\"lowest\":1.5", "a share over the whole");
+    refused("\"denoiser\":\"ray reconstruction\"", "\"denoiser\":\"DLSS\"", "a denoiser that is none");
+    taken("\"denoiser\":\"ray reconstruction\"", "\"denoiser\":\"metalfx denoised\"", "MetalFX's denoiser by its name");
+    refused("\"upscaler\":\"DLSS\"", "\"upscaler\":\"dlss\"", "what upscaled by another name");
+    refused("\"limiter_basis\":\"measured\"", "\"limiter_basis\":\"sure\"", "a basis that is none");
+    refused("\"simulation\":\"holds\"", "\"simulation\":false", "the simulation as a flag");
+    refused("\"frame_limited\":true", "\"frame_limited\":1", "a flag as a number");
+    refused("\"one_configuration\":true", "\"one_configuration\":\"yes\"", "a flag as a text");
+    refused("\"max_fps\":60", "\"max_fps\":\"60\"", "a limit as a text");
+    taken("\"max_fps\":60", "\"max_fps\":null", "an unlimited frame rate");
+    refused("\"waits_for_refresh\":true", "\"waits_for_refresh\":true,\"user\":\"x\"", "a field beside what ran");
+    taken("\"one_configuration\":true,", "", "a field an older result has not");
+    // What a run writes when none of it was told: no picture, no scene drawn.
+    const std::size_t at = played.find("\"observed\":{");
+    std::size_t end = at, depth = 0u;
+    do {
+        ++end;
+        if (played[end] == '{') ++depth;
+        if (played[end] == '}') --depth;
+    } while (depth != 0u || played[end] != '}');
+    std::string none = played;
+    none.replace(at, end + 1u - at, "\"observed\":null");
+    check(diag::schema_error(none).empty(), "nothing observed");
+}
+
 // What an answer means: only the server's own (204, or 200 with no body) is a sent report.
 void answers() {
     check(diag::answered(204, 10u, 0).exit == diag::kOk && diag::answered(204, 10u, -1).exit == diag::kOk, "a 204 is sent");
@@ -463,6 +513,7 @@ int main() {
         envelope_format();
         envelope();
         schema();
+        played_schema();
         answers();
         stripping();
 #if defined(_WIN32)

@@ -133,9 +133,15 @@ def average(spread):
 STUTTER_MS = 25.0  # benchmark_stats.h kStutterMs
 
 
+# benchmark_stats.h kTestModeNames. A result of before a run wrote its mode was measured with no frame rate limit.
+AS_PLAYED, THROUGHPUT = "as_played", "throughput"
+MODES = {AS_PLAYED: "as played", THROUGHPUT: "no frame rate limit"}
+
+
 def scene_rows(report_id, bench):
     """One row per measured scene of each part: the facts the summary and the CSV are made of."""
     device = bench.get("device") or {}
+    mode = AS_PLAYED if bench.get("test_mode") == AS_PLAYED else THROUGHPUT
     rows = []
     for run in bench.get("runs") or []:
         settings = run.get("measured_with") or {}
@@ -155,6 +161,7 @@ def scene_rows(report_id, bench):
             rows.append({
                 "report": report_id,
                 "part": run.get("part", ""),
+                "test_mode": mode,
                 "gpu": device.get("gpu", ""),
                 "vendor_id": device.get("vendor_id"),
                 "device_id": device.get("device_id"),
@@ -198,23 +205,23 @@ def number(value):
 
 
 def summarise(reports, top=20):
-    """Text of the summary, and the CSV's rows. Devices are compared on the part at the player's settings, uncapped:
-    per GPU class and back end, the median 1% low, what limits the frame and the worst scene; then the
-    top costs (GPU passes by their share of the GPU's frame, and what the stutters came with); then the slowest devices
-    first."""
+    """Text of the summary, and the CSV's rows. Devices are compared on the part at the player's settings, a run as played
+    (the player's frame rate limit and VSync stand) never with one that had no limit: per GPU class, back end and test
+    mode, the median 1% low, what limits the frame and the worst scene; then the top costs (GPU passes by their share of
+    the GPU's frame, and what the stutters came with); then the slowest devices first."""
     rows = [row for report_id, bench in reports for row in scene_rows(report_id, bench)]
     yours = [row for row in rows if row["part"] == "yours"]
     lines = [f"{len(reports)} reports, {len(rows)} scenes ({len(yours)} at the player's settings)"]
     groups = defaultdict(list)
     for row in yours:
-        groups[(row["gpu_class"], row["backend"])].append(row)
+        groups[(row["gpu_class"], row["backend"], row["test_mode"])].append(row)
 
     def group_low(item):
         return statistics.median(number(r["low_1_fps"]) for r in item[1])
 
     lines.append("")
-    lines.append("By GPU class and back end, the player's settings (lowest median 1% low first):")
-    for (klass, backend), members in sorted(groups.items(), key=group_low):
+    lines.append("By GPU class, back end and test mode, the player's settings (lowest median 1% low first):")
+    for (klass, backend, mode), members in sorted(groups.items(), key=group_low):
         limiters = defaultdict(int)
         for r in members:
             limiters[r["limiter"] or "-"] += 1
@@ -222,7 +229,7 @@ def summarise(reports, top=20):
         worst = min(members, key=lambda r: number(r["low_1_fps"]))
         devices = len({r["report"] for r in members})
         lines.append(
-            f"  {klass} / {backend}: {devices} devices, median 1% low {group_low(((klass, backend), members)):.1f} FPS,"
+            f"  {klass} / {backend} / {MODES[mode]}: {devices} devices, median 1% low {group_low((None, members)):.1f} FPS,"
             f" median average {statistics.median(number(r['average_fps']) for r in members):.1f} FPS;"
             f" limited by {limiter} in {limiters[limiter]} of {len(members)} scenes;"
             f" worst scene {worst['stage']}, 1% low {number(worst['low_1_fps']):.1f} FPS,"
@@ -263,7 +270,7 @@ def summarise(reports, top=20):
             f"  {number(row['low_1_fps']):7.1f} FPS  {row['gpu']} ({row['backend']}), {row['cpu']},"
             f" {row['logical_cores']} threads, {row['ram_mb']} MB, {row['output']}: {row['stage']},"
             f" average {number(row['average_fps']):.1f} FPS, GPU {number(row['gpu_ms']):.2f} ms"
-            f" (top pass {row['top_pass'] or '-'}), limited by {row['limiter'] or '-'}"
+            f" (top pass {row['top_pass'] or '-'}), limited by {row['limiter'] or '-'}, {MODES[row['test_mode']]}"
         )
     return "\n".join(lines), [{key: value for key, value in row.items() if key != "passes"} for row in rows]
 

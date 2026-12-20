@@ -191,11 +191,12 @@ int main() {
               "nothing to apply before a run");
         bench.has_result = true;
         bench.last_when = "2026-11-15 01:43";
-        bench.last_outcome = "SMOOTH AT 60 FPS";
+        bench.last_outcome = "MEETS 60 FPS TARGET";
         bench.apply = galaxy::ui::BenchmarkApply::Offer;
         bench.send = galaxy::ui::BenchmarkSend::Offer;
         auto offered = bench_page();
-        check(row(offered, "LAST RESULT").help == "2026-11-15 01:43: SMOOTH AT 60 FPS", "the last result's time and outcome");
+        check(row(offered, "LAST RESULT").help == "2026-11-15 01:43: MEETS 60 FPS TARGET", "the last result's time and outcome");
+        check(row(offered, "RUN BENCHMARK").help == "MEASURES THIS DEVICE ON 8 STAGES, FROM THE TITLE SCREEN", "how many stages it measures");
         row(offered, "LAST RESULT").press(config, 0);
         row(offered, "APPLY RECOMMENDED").press(config, 0);
         row(offered, "SEND TO DEVELOPER").press(config, 0);
@@ -211,6 +212,16 @@ int main() {
         auto send_failed = bench_page();
         row(send_failed, "SEND TO DEVELOPER").press(config, 0);
         check(sends == 2 && row(send_failed, "SEND TO DEVELOPER").buttons.front() == "TRY AGAIN", "a failed send tries again");
+        // A finished run that measured the player's settings alone recommends none: nothing to apply, and nothing said of it.
+        bench.apply = galaxy::ui::BenchmarkApply::NotMeasured;
+        auto played = bench_page();
+        check(std::none_of(played.begin(), played.end(), [](const auto& r) { return r.label == "APPLY RECOMMENDED"; }) &&
+                  std::none_of(played.begin(), played.end(), [](const auto& r) { return r.help == "THE LAST RUN DID NOT FINISH"; }) &&
+                  row(played, "LAST RESULT").value == "VIEW",
+              "a run as played: its result to view, no recommendation row");
+        bench.apply = galaxy::ui::BenchmarkApply::NoResult;
+        auto unfinished = bench_page();
+        check(row(unfinished, "APPLY RECOMMENDED").help == "THE LAST RUN DID NOT FINISH", "a run that stopped says so");
         bench.can_run = false;
         auto no_run = bench_page();
         check(std::none_of(no_run.begin(), no_run.end(), [](const auto& r) { return r.label == "RUN BENCHMARK"; }) &&

@@ -4,6 +4,7 @@
 #include "galaxy/ui/settings_benchmark_page.h"
 
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -98,14 +99,40 @@ int main() {
         const std::vector<bench::ResultView> runs = {result("2026-11-15T09:43:00Z", "d3d12"),
                                                     result("2026-11-14T09:43:00Z", "vulkan")};
         const std::vector<ui::BenchmarkPage> pages = ui::benchmark_pages(runs, 0u, clock);
-        check(pages.size() == 5u, "four pages and the comparison with the other run");
+        check(pages.size() == 6u, "five pages and the comparison with the other run");
         check(pages[0].title == "SUMMARY" && pages[0].graph, "the summary has the graph");
         check(pages[1].title == "STAGES" && !pages[1].graph, "the stages page has none");
-        check(pages[2].title == "WHERE THE TIME GOES" && pages[3].title == "EARLIER RUNS", "the other pages");
+        check(pages[2].title == "WHERE THE TIME GOES" && pages[3].title == "SETTINGS" && pages[4].title == "EARLIER RUNS", "the other pages");
 
         // Summary: two columns, the outcome and the numbers.
         check_marks(pages[0].table, 2u, "summary marks");
-        check(pages[0].table.find("RESULT\tSMOOTH AT 60 FPS") != std::string::npos, "the outcome");
+        check(pages[0].table.find("RESULT\tMEETS 60 FPS TARGET\nTARGET\t60 FPS, 1% LOW OF 58 OR MORE\n") != std::string::npos,
+              "the outcome, and what it means");
+        check(pages[0].table.find("TEST MODE") == std::string::npos && pages[0].table.find("GAME SPEED") == std::string::npos,
+              "an older result says no more than it knows");
+        {
+            std::vector<bench::ResultView> one = {runs[0]};
+            const auto summary = [&] { return ui::benchmark_pages(one, 0u, clock)[0].table; };
+            const auto says = [&](const char* what) { return summary().find(what) != std::string::npos; };
+            one[0].test_mode = "as_played";
+            one[0].yours.simulation = "holds";
+            one[0].yours.limiter = "waiting";
+            one[0].yours.frame_limited = true;
+            one[0].yours.limiter_basis = "measured";
+            check(says("\nTEST MODE\tAS PLAYED\n") && says("\nGAME SPEED\tFULL SPEED\n") && says("\nLIMITED BY\tFRAME RATE LIMIT"),
+                  "a run as played, held by the player's own limit");
+            one[0].test_mode = "throughput";
+            one[0].yours.simulation = "behind";
+            one[0].yours.frame_limited = false;
+            one[0].yours.limiter_basis = "undetermined";
+            check(says("\nTEST MODE\tNO FRAME RATE LIMIT\n") && says("\nGAME SPEED\tSLOWED DOWN\n") && says("\nLIMITED BY\tNOT DETERMINED"),
+                  "a run with no limit whose steps fell behind, its limiter not known");
+            one[0].yours.limiter = "render thread";
+            one[0].yours.limiter_basis = "estimated";
+            check(says("\nLIMITED BY\tTHE RENDER THREAD\n\tESTIMATED: THIS DEVICE TELLS NO GPU TIMES"), "an estimate says it is one");
+            one[0].one_configuration = false;
+            check(says("RESULT\tTHE SETTINGS CHANGED DURING THE RUN\n"), "figures of no one configuration are no verdict");
+        }
         check(pages[0].table.find("AVERAGE\t143 FPS") != std::string::npos, "whole above 100 FPS");
         check(pages[0].table.find("GAME STEPS A SECOND\t60.0") != std::string::npos &&
                   pages[0].table.find("GAME STEPS, 1% LOW\t58.4") != std::string::npos,
@@ -142,11 +169,99 @@ int main() {
         check(pages[2].table.find("\nAMBIENT OCCLUSION\t0.75 MS (13%)") != std::string::npos, "one feature's passes together");
         check(pages[2].table.find("SCREEN OUTPUT") == std::string::npos, "a feature under 0.005 ms left out");
 
+        // The settings: the player's beside what ran. An older result's, the little it knows.
+        {
+            check_marks(pages[3].table, 3u, "settings marks");
+            std::vector<bench::ResultView> one = {runs[0]};
+            bench::ResultView& r = one[0];
+            const auto table = [&] { return ui::benchmark_pages(one, 0u, clock)[3].table; };
+            const auto says = [&](const std::string& what) { return ("\n" + table() + "\n").find("\n" + what + "\n") != std::string::npos; };
+            check(table() == "NO STAGE WAS MEASURED", "no settings known: said, with no made-up line");
+            r.yours.settings.known = true;
+            r.yours.settings.msaa_samples = 4u;
+            check(says("\t#YOUR SETTINGS\t#IN USE") && says("ANTI-ALIASING\t\"MSAA 4x\t\"-") && says("INTERNAL RESOLUTION\tNATIVE\t\"-"),
+                  "an older result: its choices, and what ran not known");
+            check(table().find("LOOK") == std::string::npos && table().find("UPSCALING") == std::string::npos, "no line for what it never wrote");
+
+            bench::SettingsView s;
+            s.known = true;
+            s.look = "ray_traced";
+            s.render_scale = 67u;
+            s.dynamic_resolution = true;
+            s.upscaler_chosen = "dlss";
+            s.aa = 1u;
+            s.rt_preset = "custom";
+            s.rt_levels = {3u, 2u, 1u, 4u, 0u, 2u};
+            s.rt_denoiser = "auto";
+            s.present_mode = "vsync";
+            s.vsync_interval = 1u;
+            s.max_fps = 120.0;
+            s.hdr = true;
+            r.test_mode = "throughput";
+            r.settings = s;
+            r.yours.settings = s;  // what a run with no limit sets over them
+            r.yours.settings.present_mode = "immediate";
+            r.yours.settings.vsync_interval = 0u;
+            r.yours.settings.max_fps = std::numeric_limits<double>::infinity();
+            bench::ObservedView& ran = r.yours.observed;
+            ran.known = true;
+            ran.scene_width = 2560u;
+            ran.scene_height = 1440u;
+            ran.resolution_share = 0.875;
+            ran.msaa_samples = 1u;
+            ran.upscaler = "DLSS";
+            ran.denoiser = "ray reconstruction";
+            ran.dynamic_resolution = true;
+            ran.ray_tracing = true;
+            ran.frame_generation = false;
+            ran.hdr = false;
+            ran.waits_for_refresh = false;
+            check_marks(table(), 3u, "settings marks");
+            check(says("TEST MODE\tNO FRAME RATE LIMIT") && says("LOOK\tRAY TRACED\tRAY TRACED") && says("INTERNAL RESOLUTION\t67%\t2560X1440") &&
+                      says("DYNAMIC RESOLUTION\tON\t88%") && says("UPSCALING\t\"DLSS\t\"DLSS") && says("ANTI-ALIASING\t\"SMAA\t\"SMAA"),
+                  "the picture's settings");
+            check(says("RAY TRACING PRESET\tCUSTOM\tCUSTOM") && says("SUN SHADOWS\tHIGH\tHIGH") && says("LOCAL AND EMISSIVE LIGHTS\tMEDIUM\tMEDIUM") &&
+                      says("SKY AND INDIRECT LIGHTING\tLOW\tLOW") && says("REFLECTIONS\tULTRA\tULTRA") &&
+                      says("WATER, GLASS AND CRYSTALS\tOFF\tOFF") && says("VOLUMETRICS\tMEDIUM\tMEDIUM") &&
+                      says("DENOISER\tAUTO\tRAY RECONSTRUCTION"),
+                  "the six ray tracing levels and the denoiser that ran");
+            check(says("VSYNC\tON\tOFF") && says("FRAME RATE LIMIT\t120 FPS\tUNLIMITED") && says("HDR\tON\tOFF"),
+                  "what the run set over them, and what the display did not take");
+            // What was asked for and did not run.
+            ran.upscaler = "none";
+            ran.denoiser = "none";
+            ran.ray_tracing = false;
+            check(says("UPSCALING\t\"DLSS\tOFF") && says("LOOK\tRAY TRACED\tNOT RUNNING") && says("RAY TRACING PRESET\tCUSTOM\tNOT RUNNING") &&
+                      says("SUN SHADOWS\tHIGH\tOFF") && says("DENOISER\tAUTO\tNOT RUNNING"),
+                  "a fallback is seen");
+            ran.denoiser = "metalfx denoised";
+            check(says("DENOISER\tAUTO\tMETALFX"), "MetalFX's denoiser is never called Ray Reconstruction");
+            ran.upscaler.clear();
+            ran.varied = true;
+            check(says("UPSCALING\t\"DLSS\tVARIED"), "stages that ran another thing");
+            // A display that always waits for its refresh does so whatever was chosen.
+            ran.waits_for_refresh = true;
+            check(says("VSYNC\tON\tON"), "what the display does");
+        }
+
         // Earlier runs: the renderer left aligned, the shown run marked on every cell.
-        check_marks(pages[3].table, 5u, "runs marks");
-        check(split(pages[3].table, '\n').size() == 3u, "a heading and a line each");
-        const std::vector<std::string> lines = split(ui::benchmark_pages(runs, 1u, clock)[3].table, '\n');
-        check(lines[0] == "#DATE\t#<RENDERER\t#AVERAGE\t#10% LOW\t#1% LOW", "the runs heading");
+        check_marks(pages[4].table, 6u, "runs marks");
+        check(split(pages[4].table, '\n').size() == 3u, "a heading and a line each");
+        const std::vector<std::string> lines = split(ui::benchmark_pages(runs, 1u, clock)[4].table, '\n');
+        check(lines[0] == "#DATE\t#<RENDERER\t#<TEST MODE\t#AVERAGE\t#10% LOW\t#1% LOW", "the runs heading");
+        {
+            // Each run by its test; two of different tests are not set side by side.
+            std::vector<bench::ResultView> two = runs;
+            two[0].test_mode = "as_played";
+            const std::vector<ui::BenchmarkPage> mixed = ui::benchmark_pages(two, 0u, clock);
+            const std::vector<std::string> rows = split(mixed[4].table, '\n');
+            check(rows[1].find("\t*<AS PLAYED\t") != std::string::npos && rows[2].find("\t<\"-\t") != std::string::npos, "each run's test");
+            check(mixed.size() == 5u, "runs of two tests are not compared");
+            two[1].test_mode = "as_played";
+            check(ui::benchmark_pages(two, 0u, clock).size() == 6u, "two of one test are");
+            two[1].one_configuration = false;
+            check(ui::benchmark_pages(two, 0u, clock).size() == 5u, "but not one whose settings changed");
+        }
         check(lines[1].rfind("\"2026-11-15 01:43\t<\"Direct3D 12\t", 0) == 0, "a run not shown: no mark");
         check(lines[2].rfind("*\"2026-11-15 01:43\t*<\"Vulkan\t*", 0) == 0, "the shown run: marked, renderer left aligned");
 
@@ -156,9 +271,9 @@ int main() {
             two[1].yours = part(130.0, 2u);
             two[1].yours.stutters = 0u;
             two[1].yours.game_ms = 1.0;
-            ui::BenchmarkPage page = ui::benchmark_pages(two, 0u, clock)[4];
+            ui::BenchmarkPage page = ui::benchmark_pages(two, 0u, clock)[5];
             check(page.title == "TWO RUNS COMPARED" && page.against == 1 && !page.graph, "the comparison's page");
-            check(pages[0].against == -1 && pages[3].against == -1, "the other pages compare nothing");
+            check(pages[0].against == -1 && pages[3].against == -1 && pages[4].against == -1, "the other pages compare nothing");
             check_marks(page.table, 4u, "comparison marks");
             for (const std::string& line : split(page.table, '\n')) {
                 const std::vector<std::string> cells = split(line, '\t');
@@ -176,7 +291,7 @@ int main() {
             ui::add_export_line(page, "");
             check(page.table.find("\nTHE FILE COULD NOT BE WRITTEN") != std::string::npos, "or that it was not");
             two[1].status = "aborted";
-            check(ui::benchmark_pages(two, 0u, clock).size() == 4u, "a stopped run is not compared");
+            check(ui::benchmark_pages(two, 0u, clock).size() == 5u, "a stopped run is not compared");
         }
 
         // Outcomes.

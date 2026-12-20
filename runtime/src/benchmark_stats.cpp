@@ -200,4 +200,51 @@ const char* verdict_of(const FrameStats& pictures, const FrameStats& steps, bool
     return thread_bound ? "cpu_bound" : "below_target";
 }
 
+Ceiling ceiling_of(const FrameStats& frames, const RateLimits& limits) noexcept {
+    if (!(frames.p50_ms > 0.0) || !(frames.average_fps > 0.0)) return {};
+    const auto at = [&](double hz) {
+        return hz > 0.0 && std::isfinite(hz) && std::abs(frames.average_fps - hz) <= kRateTolerance * hz &&
+               std::abs(1000.0 / frames.p50_ms - hz) <= kRateTolerance * hz;
+    };
+    constexpr double kGameRate = 60.0;
+    const bool waits = limits.vsync_interval != 0u;
+    const Ceiling limited = limits.game_paced ? Ceiling{"game frames", false} : Ceiling{"waiting", true};
+    // A limit and the refresh rate can be the same number: the display holds the pictures only when they wait for it.
+    if (!waits && at(limits.frame_limit)) return limited;
+    if (at(waits ? limits.refresh_hz / limits.vsync_interval : limits.refresh_hz)) return {"display", false};
+    if (at(limits.frame_limit)) return limited;
+    if (!limits.generated && at(kGameRate)) return {"game frames", false};
+    return {};
+}
+
+const char* limiter_of(double frame_ms, double gpu_ms, double render_ms, double game_ms, const Ceiling& ceiling) noexcept {
+    if (ceiling.limiter != nullptr) return ceiling.limiter;
+    const char* name = "waiting";
+    double busiest = 0.5 * frame_ms;
+    if (gpu_ms >= busiest) {
+        name = "gpu";
+        busiest = gpu_ms;
+    }
+    if (render_ms >= busiest) {
+        name = "render thread";
+        busiest = render_ms;
+    }
+    if (game_ms >= busiest) name = "game thread";
+    return name;
+}
+
+LimiterBasis limiter_basis(std::string_view limiter, bool gpu_timed, bool frame_limit) noexcept {
+    if (gpu_timed || frame_limit || limiter == "display" || limiter == "game frames" || limiter == "gpu") return LimiterBasis::Measured;
+    return limiter == "waiting" || limiter.empty() ? LimiterBasis::Undetermined : LimiterBasis::Estimated;
+}
+
+bool thread_bound(std::string_view limiter, LimiterBasis basis) noexcept {
+    return basis == LimiterBasis::Measured && (limiter == "game thread" || limiter == "render thread");
+}
+
+Simulation simulation_of(const FrameStats& step_spans) noexcept {
+    if (step_spans.frames == 0u) return Simulation::Unknown;
+    return step_spans.low_1_fps >= kFitsLowFps ? Simulation::Holds : Simulation::Behind;
+}
+
 }  // namespace galaxy::bench

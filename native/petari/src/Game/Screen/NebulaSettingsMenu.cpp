@@ -7025,7 +7025,7 @@ private:
         measure(mPartValues[0], 4000.0f, &words.mTime, &height);
         NebulaRunPanel::place(mPlaces, wide, words);
 
-        translateLine(text, "FRAME TIME", false);
+        translateLine(text, "FRAME RATE", false);
         setText(mTimeName, text.c_str());
         const NebulaRunGraph::Box& rTime = mPlaces.mTime.mInk;
         mTimeName->mTranslate = Vec3f(rTime.mLeft, textCentre(mPlaces.mTime.mMiddle, cRunSmallSize), 0.0f);
@@ -7063,8 +7063,15 @@ private:
     }
 
     void fillTimes(const NebulaBenchmarkState& rState) {
-        const bool shown = rState.stopping == 0 && rState.fps_tenths > 0;
-        setTime(mTimeValue, shown ? 10000.0f / static_cast< f32 >(rState.fps_tenths) : -1.0f);
+        // The last second's rate, as the title's, to a tenth: the line beside it is the moments it is made of.
+        MR::Text16 text;
+        text.room(1)[0] = 0;
+        if (rState.stopping == 0 && rState.fps_tenths > 0) {
+            const MR::FormattedName value("%u.%u FPS", static_cast< unsigned >(rState.fps_tenths / 10),
+                                          static_cast< unsigned >(rState.fps_tenths % 10));
+            translateLine(text, value.c_str(), false);
+        }
+        setText(mTimeValue, text.c_str());
         for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
             setTime(mPartValues[i], rState.bucket_ms[i]);
         }
@@ -7082,8 +7089,8 @@ private:
         for (u32 i = 0; i < NEBULA_BENCHMARK_BUCKETS; i++) {
             NebulaRunGraph::bar(mGraph->mQuads, mPlaces.mBars[i], mBars[i], most, NebulaRunGraph::isCpu(i));
         }
-        const f32 budget = NebulaRunGraph::lineY(mPlaces.mPlot, NebulaRunGraph::cBudgetMs,
-                                                 NebulaRunGraph::plotMs(rState.frame_ms, NEBULA_BENCHMARK_COLUMNS));
+        const f32 budget = NebulaRunGraph::lineY(mPlaces.mPlot, NebulaRunGraph::cTargetFps,
+                                                 NebulaRunGraph::plotFps(rState.frame_ms, NEBULA_BENCHMARK_COLUMNS));
         mBudgetName->mTranslate =
             Vec3f(mPlaces.mBudget.right(), textCentre(NebulaRunPanel::budgetMiddle(mPlaces, budget, cCapHeight), cRunSmallSize), 0.0f);
     }

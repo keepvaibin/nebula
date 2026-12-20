@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <limits>
 #include <system_error>
 
 namespace galaxy::bench {
@@ -103,8 +104,19 @@ bool bool_at(const Value* v, std::string_view key) {
     return item != nullptr && item->type == Value::Bool && item->boolean;
 }
 
+std::optional<bool> known_bool(const Value* v, std::string_view key) {
+    const Value* item = v != nullptr ? v->find(key) : nullptr;
+    return item != nullptr && item->type == Value::Bool ? std::optional<bool>(item->boolean) : std::nullopt;
+}
+
+std::optional<unsigned> known_whole(const Value* v, std::string_view key) {
+    const Value* item = v != nullptr ? v->find(key) : nullptr;
+    return item != nullptr && item->type == Value::Number ? std::optional<unsigned>(whole_at(v, key)) : std::nullopt;
+}
+
 SettingsView settings_of(const Value* s) {
     SettingsView view;
+    view.known = s != nullptr && s->type == Value::Object;
     view.internal_height = whole_at(s, "internal_height");
     view.upscaler = whole_at(s, "upscaler");
     view.msaa_samples = std::max(1u, whole_at(s, "msaa_samples"));
@@ -114,7 +126,81 @@ SettingsView settings_of(const Value* s) {
     view.aspect_mode = whole_at(s, "aspect_mode");
     view.ambient_occlusion = bool_at(s, "ambient_occlusion");
     view.enhanced_lighting = bool_at(s, "enhanced_lighting");
+    view.vsync_interval = whole_at(s, "vsync_interval");
+    view.frame_generation = whole_at(s, "frame_generation");
+    if (const Value* most = s != nullptr ? s->find("max_fps") : nullptr; most != nullptr) {
+        if (most->type == Value::Null) view.max_fps = std::numeric_limits<double>::infinity();
+        if (most->type == Value::Number) view.max_fps = most->number_or(0.0);
+    }
+    view.look = text_at(s, "look");
+    view.upscaler_chosen = text_at(s, "upscaler_chosen");
+    view.present_mode = text_at(s, "present_mode");
+    view.reflex = text_at(s, "reflex");
+    view.rt_preset = text_at(s, "rt_preset");
+    view.rt_denoiser = text_at(s, "rt_denoiser");
+    view.render_scale = known_whole(s, "render_scale");
+    view.temporal_quality = known_whole(s, "temporal_quality");
+    view.spatial_quality = known_whole(s, "spatial_quality");
+    view.anisotropic_filtering = known_whole(s, "anisotropic_filtering");
+    view.sharpness = known_whole(s, "sharpness");
+    view.dynamic_resolution = known_bool(s, "dynamic_resolution");
+    view.hdr = known_bool(s, "hdr");
+    view.curved_surfaces = known_bool(s, "curved_surfaces");
+    if (const Value* levels = s != nullptr ? s->find("rt_levels") : nullptr; levels != nullptr && levels->type == Value::Array) {
+        for (const Value& level : levels->items) {
+            view.rt_levels.push_back(static_cast<unsigned>(std::clamp(level.number_or(0.0), 0.0, 255.0)));
+        }
+    }
     return view;
+}
+
+// What one stage ran.
+ObservedView observed_of(const Value* o) {
+    ObservedView view;
+    if (o == nullptr || o->type != Value::Object) return view;
+    view.known = true;
+    if (const Value* size = o->find("scene_size"); size != nullptr && size->items.size() == 2u) {
+        view.scene_width = static_cast<unsigned>(std::clamp(size->items[0].number_or(0.0), 0.0, 65535.0));
+        view.scene_height = static_cast<unsigned>(std::clamp(size->items[1].number_or(0.0), 0.0, 65535.0));
+    }
+    if (const Value* share = o->find("resolution_share"); share != nullptr && share->type == Value::Object) {
+        view.resolution_share = number_at(share, "average", 1.0);
+    }
+    view.msaa_samples = whole_at(o, "msaa_samples");
+    view.upscaler = text_at(o, "upscaler");
+    view.denoiser = text_at(o, "denoiser");
+    view.dynamic_resolution = known_bool(o, "dynamic_resolution");
+    view.ray_tracing = known_bool(o, "ray_tracing");
+    view.frame_generation = known_bool(o, "frame_generation");
+    view.hdr = known_bool(o, "hdr");
+    view.waits_for_refresh = known_bool(o, "waits_for_refresh");
+    return view;
+}
+
+// `all` with one more stage's: what differs between them is no longer given.
+void add_observed(ObservedView& all, const ObservedView& one) {
+    if (!one.known) return;
+    if (!all.known) {
+        all = one;
+        return;
+    }
+    const auto same = [&](auto& kept, const auto& seen) {
+        if (kept == seen) return;
+        kept = {};
+        all.varied = true;
+    };
+    if (all.scene_width != one.scene_width || all.scene_height != one.scene_height) {
+        all.scene_width = all.scene_height = 0u;
+        all.varied = true;
+    }
+    same(all.msaa_samples, one.msaa_samples);
+    same(all.upscaler, one.upscaler);
+    same(all.denoiser, one.denoiser);
+    same(all.dynamic_resolution, one.dynamic_resolution);
+    same(all.ray_tracing, one.ray_tracing);
+    same(all.frame_generation, one.frame_generation);
+    same(all.hdr, one.hdr);
+    same(all.waits_for_refresh, one.waits_for_refresh);
 }
 
 // A per-frame cost's average, or -1 for null.
@@ -138,11 +224,14 @@ PartView part_of(const Value& run) {
     part.steps_per_s = number_at(steps, "average_per_s");
     part.steps_low_1 = number_at(steps, "low_1_per_s");
     part.limiter = text_at(summary, "limiter");
+    part.limiter_basis = text_at(summary, "limiter_basis");
+    part.simulation = text_at(summary, "simulation");
+    part.frame_limited = bool_at(summary, "frame_limited");
     part.display_limited = bool_at(summary, "display_limited");
     part.settings = settings_of(run.find("measured_with"));
     const Value* scenes = run.find("scenes");
-    double game = 0.0, render = 0.0, audio = 0.0;
-    unsigned game_n = 0u, render_n = 0u, audio_n = 0u;
+    double game = 0.0, render = 0.0, audio = 0.0, share = 0.0;
+    unsigned game_n = 0u, render_n = 0u, audio_n = 0u, share_n = 0u;
     if (scenes != nullptr && scenes->type == Value::Array) {
         for (const Value& scene : scenes->items) {
             StageView stage;
@@ -155,6 +244,12 @@ PartView part_of(const Value& run) {
             stage.steps_per_s = number_at(scene.find("game_steps"), "average_per_s");
             stage.steps_low_1 = number_at(scene.find("game_steps"), "low_1_per_s");
             stage.settings_held = bool_at(&scene, "settings_held");
+            const ObservedView seen = observed_of(scene.find("observed"));
+            add_observed(part.observed, seen);
+            if (seen.resolution_share) {
+                share += *seen.resolution_share;
+                ++share_n;
+            }
             stage.load_ms = number_at(scene.find("load"), "ms");
             stage.gpu_ms = average_of(scene.find("gpu_ms"));
             const Value* cpu = scene.find("cpu_ms");
@@ -193,6 +288,7 @@ PartView part_of(const Value& run) {
         for (auto& pass : part.gpu_passes) pass.second /= static_cast<double>(part.stages.size());
         std::sort(part.gpu_passes.begin(), part.gpu_passes.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     }
+    if (share_n != 0u) part.observed.resolution_share = share / static_cast<double>(share_n);
     part.game_ms = game_n != 0u ? game / static_cast<double>(game_n) : -1.0;
     part.render_ms = render_n != 0u ? render / static_cast<double>(render_n) : -1.0;
     part.audio_ms = audio_n != 0u ? audio / static_cast<double>(audio_n) : -1.0;
@@ -200,6 +296,54 @@ PartView part_of(const Value& run) {
 }
 
 }  // namespace
+
+std::vector<std::pair<std::string, std::string>> settings_fields(const SettingsView& s) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!s.known) return out;
+    const auto whole = [&](const char* name, unsigned value) { out.emplace_back(name, std::to_string(value)); };
+    const auto flag = [&](const char* name, bool value) { out.emplace_back(name, value ? "true" : "false"); };
+    const auto text = [&](const char* name, const std::string& value) {
+        if (!value.empty()) out.emplace_back(name, value);
+    };
+    const auto maybe = [&](const char* name, const std::optional<unsigned>& value) {
+        if (value) whole(name, *value);
+    };
+    const auto maybe_flag = [&](const char* name, const std::optional<bool>& value) {
+        if (value) flag(name, *value);
+    };
+    text("look", s.look);
+    maybe("render_scale", s.render_scale);
+    whole("internal_height", s.internal_height);
+    maybe_flag("dynamic_resolution", s.dynamic_resolution);
+    text("upscaler_chosen", s.upscaler_chosen);
+    whole("upscaler", s.upscaler);
+    maybe("temporal_quality", s.temporal_quality);
+    maybe("spatial_quality", s.spatial_quality);
+    maybe("sharpness", s.sharpness);
+    whole("msaa_samples", s.msaa_samples);
+    whole("aa", s.aa);
+    whole("smaa_quality", s.smaa_quality);
+    maybe("anisotropic_filtering", s.anisotropic_filtering);
+    flag("ambient_occlusion", s.ambient_occlusion);
+    flag("enhanced_lighting", s.enhanced_lighting);
+    whole("bloom", s.bloom);
+    maybe_flag("curved_surfaces", s.curved_surfaces);
+    text("rt_preset", s.rt_preset);
+    if (!s.rt_levels.empty()) {
+        std::string levels;
+        for (const unsigned level : s.rt_levels) levels += (levels.empty() ? "" : " ") + std::to_string(level);
+        out.emplace_back("rt_levels", levels);
+    }
+    text("rt_denoiser", s.rt_denoiser);
+    text("present_mode", s.present_mode);
+    whole("vsync_interval", s.vsync_interval);
+    if (s.max_fps) out.emplace_back("max_fps", std::isfinite(*s.max_fps) ? std::to_string(std::lround(*s.max_fps)) : "unlimited");
+    whole("frame_generation", s.frame_generation);
+    text("reflex", s.reflex);
+    maybe_flag("hdr", s.hdr);
+    whole("aspect_mode", s.aspect_mode);
+    return out;
+}
 
 bool parse_result(std::string_view text, ResultView& out) {
     out = ResultView{};
@@ -234,8 +378,17 @@ bool parse_result(std::string_view text, ResultView& out) {
             }
         }
     }
+    out.test_mode = text_at(&root, "test_mode");
+    out.settings = settings_of(root.find("settings"));
     const Value* summary = root.find("summary");
     out.verdict = text_at(summary, "verdict");
+    // A result written before the run said so itself tells it by its stages.
+    if (const std::optional<bool> one = known_bool(summary, "one_configuration")) {
+        out.one_configuration = *one;
+    } else {
+        out.one_configuration = std::all_of(out.yours.stages.begin(), out.yours.stages.end(),
+                                            [](const StageView& stage) { return stage.settings_held; });
+    }
     out.spare_percent = number_at(summary, "spare_percent");
     if (const Value* rec = root.find("recommendation"); rec != nullptr && rec->type == Value::Object) {
         if (const Value* rows = rec->find("settings"); rows != nullptr && rows->type == Value::Array) {

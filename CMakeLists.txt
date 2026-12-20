@@ -877,7 +877,8 @@ galaxy_refused(token_kept "deleted function|deleted constructor")
 # Run benchmark: started from its question, refused with its reason under a mod's live pause.
 galaxy_test(galaxy_benchmark_menu_tests SOURCES ${rt}/ui/benchmark_menu_tests.cpp LIBS galaxy_render)
 target_compile_definitions(galaxy_benchmark_menu_tests PRIVATE
-    NEBULA_BENCHMARK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry/testdata/benchmark.json")
+    NEBULA_BENCHMARK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry/testdata/benchmark.json"
+    NEBULA_BENCHMARK_PLAYED_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry/testdata/benchmark_played.json")
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
 galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphics_page_tests.cpp
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)

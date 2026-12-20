@@ -4,7 +4,8 @@
 // The benchmark (Nebula --benchmark 1, docs/using-nebula/command-line-arguments.md, or the settings menu's Run benchmark
 // in the running game): real stages entered through the game's own stage change (the settings' galaxy select path,
 // svc_galaxy_travel), measured from the sources the host already has, then a probe of each optional pass and the
-// recommended settings (benchmark_recommend.h), into one JSON document in the data folder's diagnostics. It runs on a
+// recommended settings (benchmark_recommend.h), into one JSON document in the data folder's diagnostics. The settings
+// menu's run measures the stages alone, as the player plays them (Options::mode, Options::probes). It runs on a
 // blank save held in memory and never writes a setting, a save, a counter or an achievement: a crash or a quit at any
 // point leaves the player's files as they were. A start with --benchmark 1 applies no mod; a run in the running game
 // keeps the mods it started with and its result says so (mods_loaded).
@@ -35,6 +36,13 @@ namespace galaxy::bench {
 inline std::atomic<bool> g_running{false};
 [[nodiscard]] inline bool running() noexcept {
     return g_running.load(std::memory_order_relaxed);
+}
+
+// True while the run presents what the device can draw (TestMode::Throughput): the frame schedule then keeps to no budget.
+// A run as played (TestMode::AsPlayed) schedules its pictures as play does.
+inline std::atomic<bool> g_uncapped{false};
+[[nodiscard]] inline bool uncapped() noexcept {
+    return running() && g_uncapped.load(std::memory_order_relaxed);
 }
 
 // The render thread at each new picture shown (RenderCore::note_picture_shown), with the frame-tails cadence sample's
@@ -649,13 +657,21 @@ inline std::string cold_compile_text(const ColdCompile& c) {
 }
 
 struct Options {
-    std::filesystem::path pak_folder;  // benchmark.tsv beside game.pak replaces the built-in stage list
+    std::filesystem::path pak_folder;  // game.pak's
+    // benchmark.tsv beside game.pak, where there is one, replaces the built-in stage list: the command line's runs and a
+    // diagnostic one. The menu's never take it: they measure the built-in stages whatever lies beside the pak.
+    bool stage_file = false;
     std::filesystem::path out_file;    // --benchmark-out; empty: a new file in results_folder() (benchmark_results.h)
     // A run in the running game (the settings menu's Run benchmark, the home screen's Benchmark): the game goes back to
     // its title through its own reset, its saves read again from the run's blank ones, and does so again at the end
     // with the player's saves; then `ended` gets the result file (empty when none was written). Else the run ends the
     // game (--benchmark 1).
     bool here = false;
+    // How it presents (benchmark_stats.h). --benchmark 1 measures the throughput, the menu's run play as it is played.
+    TestMode mode = TestMode::Throughput;
+    // The probe steps too, which the recommended settings are worked out from. Without them the run measures its stages
+    // alone and recommends nothing.
+    bool probes = true;
     bool mods_loaded = false;  // mods are loaded in the game the run measures
     void (*ended)(const std::filesystem::path& result) = nullptr;
 };
@@ -683,9 +699,11 @@ struct LiveState {
 bool start(const Options& options);
 // The renderer this build runs: d3d12, d3d11, vulkan or metal, as a result's "backend" names it.
 [[nodiscard]] const char* running_backend() noexcept;
-// The game, each frame no reset of its own runs (NEBULA_HOME_MENU_RESET): true once for each reset a run in the running
-// game asks for (its start and its end).
-[[nodiscard]] bool take_reset() noexcept;
+// The game, each frame no reset of its own runs (NEBULA_HOME_MENU_RESET): once for each reset a run in the running game
+// asks for, its start's (Fade: the game fades out as for any reset) and its end's (Black: the run left the picture black and
+// the sound silent, so the reset starts from black and nothing of the last stage shows again).
+enum class Reset : unsigned { None, Fade, Black };  // as the game is told them (nebula_game_api.h NEBULA_HOME_RESET_*)
+[[nodiscard]] Reset take_reset() noexcept;
 // The game's reset is done and its saves read (NEBULA_HOME_MENU_RESET_DONE): the start's begins the run at the title,
 // the end's hands the result to Options::ended.
 void reset_done() noexcept;

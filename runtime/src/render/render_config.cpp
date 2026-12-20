@@ -111,7 +111,6 @@ static constexpr auto FrameGenerations() noexcept {
 
 // The upscalers by name. 2.0.0 read "bilinear" and "fsr" and the names' places in its own list, and takes any other text for
 // bilinear: "off" and "auto" are that to it, and FSR 1 is written as it knows it.
-static constexpr const char* kUpscalerNames[kUpscalerChoices] = {"auto", "off", "dlss", "fsr3", "xess", "metalfx", "sgsr2", "fsr"};
 static bool read_upscaler(std::string_view text, UpscalerChoice& out) {
     for (unsigned i = 0; i < kUpscalerChoices; ++i) {
         if (settings::detail::same_text(text, kUpscalerNames[i])) return out = static_cast<UpscalerChoice>(i), true;

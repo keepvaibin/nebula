@@ -17,9 +17,14 @@ namespace NebulaLauncher {
     // The notice's texts (0 the update's version, 1 its notes) into `pText` as UTF-16, at most `capacity` units with the end;
     // the length.
     s32 readText(u32 which, char16_t* pText, s32 capacity);
-    // Each frame no reset runs, past the boot: true once when the host asks the game back to its title (the benchmark in
-    // the running game; GameSystemRestartProcess).
-    bool takeReset();
+    // Each frame no reset runs, past the boot: once when the host asks the game back to its title (the benchmark in the
+    // running game; GameSystemRestartProcess), how that reset begins.
+    enum Reset {
+        Reset_None,
+        Reset_Fade,   // the picture fades out first
+        Reset_Black,  // from black: the host has the picture black already
+    };
+    Reset takeReset();
     // That reset's saves are read.
     void resetDone();
 };  // namespace NebulaLauncher

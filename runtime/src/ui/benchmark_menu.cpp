@@ -384,7 +384,8 @@ BenchmarkView rows(const render::RenderConfig& draft, std::string_view adapter,
         render::derive_engine_fields(recommended, render::auto_upscaler());
     }
     if (!parsed) {
-        view.apply = BenchmarkApply::NoResult;
+        // The newest run's alone: an older run's recommendation is never offered for it.
+        view.apply = last.status == "complete" ? BenchmarkApply::NotMeasured : BenchmarkApply::NoResult;
     } else if (!last.gpu.empty() && !adapter.empty() && last.gpu != adapter) {
         view.apply = BenchmarkApply::OtherGpu;
     } else if (!last.backend.empty() && last.backend != bench::running_backend()) {

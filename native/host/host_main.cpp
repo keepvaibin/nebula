@@ -5615,7 +5615,8 @@ void start_achievement_hook() {
 
 // The benchmark in the running game (bench::Options::here), from the settings menu's Run benchmark or the home screen's
 // Benchmark: the game goes back to its title for it (NEBULA_HOME_MENU_RESET) and again at its end, then the settings
-// menu opens on its result.
+// menu opens on its result. It measures the built-in stages as the player plays them, and nothing else: no probe, and no
+// benchmark.tsv that may lie beside the pak.
 std::filesystem::path gPakFolder;
 bool start_benchmark_here() {
     // A mod's live pause holds: the benchmark would measure a game the mod keeps playing (luma_system.h set_live_pause).
@@ -5626,6 +5627,9 @@ bool start_benchmark_here() {
     galaxy::bench::Options options;
     options.pak_folder = gPakFolder;
     options.here = true;
+    options.mode = galaxy::bench::TestMode::AsPlayed;
+    options.probes = false;
+    options.stage_file = false;
     options.mods_loaded = !galaxy::mods::session_mods().active.empty();
     options.ended = [](const std::filesystem::path& result) {
         log_line("host:", "the benchmark ended: its results open at the title");
@@ -5709,7 +5713,15 @@ int svc_home_menu(void*, uint32_t what, uint32_t value) {
     case NEBULA_HOME_MENU_LAUNCHER_TEXT:
         return static_cast<int>(galaxy::ui::launcher_text(value >> 16, value & 0xFFFFu));
     case NEBULA_HOME_MENU_RESET:
-        return galaxy::bench::take_reset() ? 1 : 0;
+        switch (galaxy::bench::take_reset()) {
+        case galaxy::bench::Reset::Fade:
+            return NEBULA_HOME_RESET_FADE;
+        case galaxy::bench::Reset::Black:
+            return NEBULA_HOME_RESET_BLACK;
+        case galaxy::bench::Reset::None:
+            break;
+        }
+        return NEBULA_HOME_RESET_NONE;
     case NEBULA_HOME_MENU_RESET_DONE:
         galaxy::bench::reset_done();
         return 0;
@@ -8258,6 +8270,7 @@ int main(int argc, char** argv) {
         seconds = 0;
         galaxy::bench::Options options;
         options.pak_folder = pak.parent_path();
+        options.stage_file = true;
         options.out_file = benchmark_out;
         (void)galaxy::bench::start(options);
     }

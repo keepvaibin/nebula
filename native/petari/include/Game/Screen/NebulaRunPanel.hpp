@@ -20,7 +20,7 @@ namespace NebulaRunPanel {
     const f32 cLineSize = 13.0f;
     const f32 cRowGap = 10.0f;    // one band to the next
     const f32 cProgressHeight = 6.0f;
-    const f32 cPlotGap = 6.0f;    // "Frame time" to the plot
+    const f32 cPlotGap = 6.0f;    // "Frame rate" to the plot
     const f32 cPlotHeight = 34.0f;
     const f32 cListGap = 7.0f;    // a list's name to its first part
     const f32 cPartHeight = 19.0f;  // a part's word and its bar under it, and the room to the next
@@ -47,7 +47,7 @@ namespace NebulaRunPanel {
         Line mTitle;     // the stage, the frame rate
         Line mStep;      // the step, what it measures
         Box mProgress;
-        Line mTime;      // "Frame time", the time
+        Line mTime;      // "Frame rate", the rate
         Box mPlot;
         Box mBudget;     // the room of the 60 FPS line's name, right of the plot
         Line mLists[2];  // "Processor", "Graphics card"

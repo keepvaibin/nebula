@@ -102,16 +102,45 @@ std::string names_json(const std::vector<std::string>& names) {
     return out + "]";
 }
 
+// What each run ran (ObservedView), its names as the result's; a value that was not the same in every stage left out.
+std::vector<std::pair<std::string, std::string>> observed_fields(const ObservedView& o) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!o.known) return out;
+    const auto flag = [&](const char* name, const std::optional<bool>& value) {
+        if (value) out.emplace_back(name, *value ? "true" : "false");
+    };
+    if (o.scene_width != 0u) out.emplace_back("scene_size", std::to_string(o.scene_width) + "x" + std::to_string(o.scene_height));
+    flag("dynamic_resolution", o.dynamic_resolution);
+    if (o.resolution_share) out.emplace_back("resolution_share", number(*o.resolution_share));
+    if (o.msaa_samples != 0u) out.emplace_back("msaa_samples", std::to_string(o.msaa_samples));
+    if (!o.upscaler.empty()) out.emplace_back("upscaler", o.upscaler);
+    flag("ray_tracing", o.ray_tracing);
+    if (!o.denoiser.empty()) out.emplace_back("denoiser", o.denoiser);
+    flag("frame_generation", o.frame_generation);
+    flag("hdr", o.hdr);
+    flag("waits_for_refresh", o.waits_for_refresh);
+    return out;
+}
+
+// Names and values as a JSON object: true, false and whole numbers as they are, anything else a text.
+std::string fields_json(const std::vector<std::pair<std::string, std::string>>& fields) {
+    std::string out = "{";
+    for (const auto& [name, value] : fields) {
+        const bool plain = value == "true" || value == "false" ||
+                           (!value.empty() && value.size() < 10u && value.find_first_not_of("0123456789") == std::string::npos);
+        out += (out.size() > 1u ? ", " : "") + json_quoted(name) + ": " + (plain ? value : json_quoted(value));
+    }
+    return out + "}";
+}
+
 std::string run_json(const ResultView& r) {
-    const SettingsView& s = r.yours.settings;
     return "{\"created_utc\": " + json_quoted(r.created_utc) + ", \"renderer\": " + json_quoted(r.backend) + ", \"gpu\": " + json_quoted(r.gpu) +
            ", \"driver\": " + json_quoted(r.driver) + ", \"cpu\": " + json_quoted(r.cpu) + ", \"os\": " + json_quoted(r.os) + ", \"output\": [" +
-           std::to_string(r.yours.output_width) + ", " + std::to_string(r.yours.output_height) + "], \"settings\": {\"internal_height\": " +
-           std::to_string(s.internal_height) + ", \"upscaler\": " + std::to_string(s.upscaler) + ", \"msaa_samples\": " +
-           std::to_string(s.msaa_samples) + ", \"aa\": " + std::to_string(s.aa) + ", \"smaa_quality\": " +
-           std::to_string(s.smaa_quality) + ", \"bloom\": " + std::to_string(s.bloom) + ", \"aspect_mode\": " +
-           std::to_string(s.aspect_mode) + ", \"ambient_occlusion\": " + (s.ambient_occlusion ? "true" : "false") +
-           ", \"enhanced_lighting\": " + (s.enhanced_lighting ? "true" : "false") + "}}";
+           std::to_string(r.yours.output_width) + ", " + std::to_string(r.yours.output_height) + "], \"test_mode\": " +
+           (r.test_mode.empty() ? std::string("null") : json_quoted(r.test_mode)) + ", \"limiter\": " + json_quoted(r.yours.limiter) +
+           ", \"limiter_basis\": " + (r.yours.limiter_basis.empty() ? std::string("null") : json_quoted(r.yours.limiter_basis)) +
+           ", \"settings\": " + fields_json(settings_fields(r.yours.settings)) + ", \"player_settings\": " +
+           fields_json(settings_fields(r.settings)) + ", \"observed\": " + fields_json(observed_fields(r.yours.observed)) + "}";
 }
 
 void csv_lines(std::string& out, std::string_view part, const std::vector<Compared>& figures) {
@@ -137,8 +166,10 @@ Better Compared::better() const noexcept {
 }
 
 bool can_compare(const ResultView& first, const ResultView& second) noexcept {
-    const auto measured = [](const ResultView& r) { return r.status == "complete" && r.yours.present && !r.yours.stages.empty(); };
-    return measured(first) && measured(second);
+    const auto measured = [](const ResultView& r) {
+        return r.status == "complete" && r.yours.present && !r.yours.stages.empty() && r.one_configuration;
+    };
+    return measured(first) && measured(second) && first.test_mode == second.test_mode;
 }
 
 Comparison compare_results(const ResultView& first, const ResultView& second) {
@@ -212,14 +243,31 @@ std::string comparison_json(const Comparison& c, const ResultView& first, const 
 std::string comparison_csv(const Comparison& c, const ResultView& first, const ResultView& second) {
     // A byte order mark: a spreadsheet then reads the names as UTF-8.
     std::string out = "\xEF\xBB\xBFpart,name,unit,first,second,difference,percent,better\r\n";
-    const auto text_line = [&](const char* name, const std::string& a, const std::string& b) {
-        out += std::string("about,") + name + ",," + field(a) + ',' + field(b) + ",,,\r\n";
+    const auto line_of = [&](const char* part, const std::string& name, const std::string& a, const std::string& b) {
+        out += std::string(part) + "," + field(name) + ",," + field(a) + ',' + field(b) + ",,,\r\n";
+    };
+    const auto text_line = [&](const char* name, const std::string& a, const std::string& b) { line_of("about", name, a, b); };
+    // Every name either run knows, the first's in order; one it does not know stays empty.
+    const auto text_lines = [&](const char* part, const std::vector<std::pair<std::string, std::string>>& a,
+                                const std::vector<std::pair<std::string, std::string>>& b) {
+        const auto value_in = [](const std::vector<std::pair<std::string, std::string>>& fields, const std::string& name) {
+            const auto at = std::find_if(fields.begin(), fields.end(), [&](const auto& f) { return f.first == name; });
+            return at != fields.end() ? at->second : std::string();
+        };
+        for (const auto& [name, value] : a) line_of(part, name, value, value_in(b, name));
+        for (const auto& [name, value] : b) {
+            if (value_in(a, name).empty()) line_of(part, name, std::string(), value);
+        }
     };
     text_line("created_utc", first.created_utc, second.created_utc);
     text_line("renderer", first.backend, second.backend);
     text_line("gpu", first.gpu, second.gpu);
     text_line("driver", first.driver, second.driver);
     text_line("cpu", first.cpu, second.cpu);
+    text_line("test_mode", first.test_mode, second.test_mode);
+    text_line("limiter", first.yours.limiter, second.yours.limiter);
+    text_lines("settings", settings_fields(first.yours.settings), settings_fields(second.yours.settings));
+    text_lines("observed", observed_fields(first.yours.observed), observed_fields(second.yours.observed));
     csv_lines(out, "run", c.run);
     for (const ComparedStage& stage : c.stages) csv_lines(out, stage.stage, stage.figures);
     csv_lines(out, "gpu_passes", c.passes);

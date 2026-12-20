@@ -13,6 +13,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import diag_reports  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "benchmark.json")
+PLAYED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "benchmark_played.json")
+# The results the round trip seals and opens: one of before the benchmark wrote its test mode, its settings whole and what
+# ran, one with all of them, and any named in NEBULA_DIAG_RESULTS (a run's own files, apart by the path separator).
+RESULTS = [FIXTURE, PLAYED] + [path for path in os.environ.get("NEBULA_DIAG_RESULTS", "").split(os.pathsep) if path]
 
 
 def bench(gpu, vendor, shared, budget, backend, low, passes, limiter, stutter_cause=None, render_parts=None):
@@ -61,11 +65,11 @@ class Summary(unittest.TestCase):
         lines = text.splitlines()
         by = lines.index(next(l for l in lines if l.startswith("By GPU class")))
         groups = lines[by + 1:by + 3]
-        self.assertTrue(groups[0].startswith("  Intel integrated <2GB / d3d12: 2 devices, median 1% low 40.0 FPS"),
+        self.assertTrue(groups[0].startswith("  Intel integrated <2GB / d3d12 / no frame rate limit: 2 devices, median 1% low 40.0 FPS"),
                         groups[0])
         self.assertIn("limited by gpu in 4 of 4 scenes", groups[0])
         self.assertIn("worst scene AstroGalaxy, 1% low 20.0 FPS", groups[0])
-        self.assertTrue(groups[1].startswith("  NVIDIA discrete 8GB+ / vulkan: 1 devices"), groups[1])
+        self.assertTrue(groups[1].startswith("  NVIDIA discrete 8GB+ / vulkan / no frame rate limit: 1 devices"), groups[1])
         self.assertIn("limited by game thread", groups[1])
         costs = lines[lines.index(next(l for l in lines if l.startswith("Top costs"))) + 1:]
         self.assertTrue(costs[0].startswith("  Intel integrated <2GB / d3d12: passes scene 78%, bloom 22%"), costs[0])
@@ -79,6 +83,17 @@ class Summary(unittest.TestCase):
         self.assertIn("Intel UHD 600", slowest[1])
         self.assertIn("RTX 3060", slowest[2])
         self.assertIn("(top pass scene), limited by gpu", slowest[0])
+
+    def test_modes_apart(self):
+        """A run held at the player's limit is in no group with one that had none, and both say which they are."""
+        report_id, free = self.reports[0]
+        played = dict(free, test_mode="as_played")
+        text, rows = diag_reports.summarise([(report_id, free), ("played", played)])
+        self.assertEqual({(row["report"], row["test_mode"]) for row in rows}, {(report_id, "throughput"), ("played", "as_played")})
+        groups = [line for line in text.splitlines() if " devices, median 1% low " in line]
+        self.assertEqual(len(groups), 2, text)
+        self.assertTrue(all(": 1 devices" in line for line in groups), text)
+        self.assertEqual(sorted("as played" in line for line in groups), [False, True])
 
     def test_csv(self):
         _, rows = diag_reports.summarise(self.reports)
@@ -167,6 +182,35 @@ class Opening(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("NEBULA_DIAG_EXE"), "NEBULA_DIAG_EXE names no executable")
 class RoundTrip(unittest.TestCase):
     """keygen, --save-sealed with the generated public key, open: the game's own code end to end."""
+
+    def test_every_result(self):
+        """Each result sealed and opened again is the same, and one with a field the game does not write is refused."""
+        exe = os.environ["NEBULA_DIAG_EXE"]
+        for result in RESULTS:
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as folder:
+                ours = subprocess.run([exe, "--report-keygen", os.path.join(folder, "ours")], capture_output=True, text=True)
+                self.assertEqual(ours.returncode, 0, ours.stderr)
+                public = ours.stdout.split("public key: ")[1].split()[0]
+                inbox = os.path.join(folder, "inbox")
+                os.makedirs(inbox)
+                sealed = subprocess.run([exe, "--send-report", result, "--save-sealed", os.path.join(inbox, "a.nbdr"),
+                                         "--public-key", public], capture_output=True, text=True)
+                self.assertEqual(sealed.returncode, 0, sealed.stderr)
+                out = os.path.join(folder, "opened")
+                key = os.path.join(folder, "ours", "nebula-diag-private.key")
+                self.assertEqual(diag_reports.open_folder(inbox, out, diag_reports.exe_opener(exe, key)),
+                                 {"opened": 1, "junk": 0, "duplicate": 0})
+                with open(result, encoding="ascii") as handle:
+                    document = json.load(handle)
+                self.assertEqual(diag_reports.load_reports(out)[0][0][1], document)
+                document["summary"]["path"] = "x"
+                bad = os.path.join(folder, "bad.json")
+                with open(bad, "w", encoding="ascii") as handle:
+                    json.dump(document, handle)
+                refused = subprocess.run([exe, "--send-report", bad, "--save-sealed", os.path.join(folder, "bad.nbdr"),
+                                          "--public-key", public], capture_output=True, text=True)
+                self.assertNotEqual(refused.returncode, 0, "a field that is not in the schema is refused")
+                self.assertFalse(os.path.exists(os.path.join(folder, "bad.nbdr")))
 
     def test_round_trip(self):
         exe = os.environ["NEBULA_DIAG_EXE"]

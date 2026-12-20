@@ -94,8 +94,15 @@ namespace NebulaLauncher {
         return sHolding;
     }
 
-    bool takeReset() {
-        return request(NEBULA_HOME_MENU_RESET, 0) != 0;
+    Reset takeReset() {
+        switch (request(NEBULA_HOME_MENU_RESET, 0)) {
+        case NEBULA_HOME_RESET_FADE:
+            return Reset_Fade;
+        case NEBULA_HOME_RESET_BLACK:
+            return Reset_Black;
+        default:
+            return Reset_None;
+        }
     }
 
     void resetDone() {

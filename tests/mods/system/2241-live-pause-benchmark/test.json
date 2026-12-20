@@ -52,7 +52,7 @@
       "log": "\\[settings\\] Run benchmark refused: a mod's live pause holds"
     },
     {
-      "no_log": "\\[benchmark\\] 15 steps"
+      "no_log": "\\[benchmark\\] [1-9][0-9]* steps"
     },
     {
       "no_log": "the benchmark starts"

@@ -894,7 +894,7 @@ void RenderCore::ScheduleView::reset_generated_gpu_ms() {
 }
 
 bool RenderCore::ScheduleView::benchmark() const {
-    return galaxy::bench::running();
+    return galaxy::bench::uncapped();  // a run as played keeps play's schedule
 }
 
 bool RenderCore::ScheduleView::tracing() const {

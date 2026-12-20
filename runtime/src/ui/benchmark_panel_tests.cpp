@@ -132,7 +132,7 @@ void check_drawing(const Layout& at, const std::string& where, float frame_ms) {
         }
     }
     // The line's name stands level with the line and never leaves the graph's height.
-    const float line = NebulaRunGraph::lineY(at.mPlot, NebulaRunGraph::cBudgetMs, NebulaRunGraph::plotMs(frames, NEBULA_BENCHMARK_COLUMNS));
+    const float line = NebulaRunGraph::lineY(at.mPlot, NebulaRunGraph::cTargetFps, NebulaRunGraph::plotFps(frames, NEBULA_BENCHMARK_COLUMNS));
     const float middle = NebulaRunPanel::budgetMiddle(at, line, kCapHeight);
     const float half = NebulaRunPanel::cRunSmallSize * kCapHeight * 0.5f;
     expect(middle + half + NebulaRunPanel::cRunSmallSize * NebulaRunPanel::cInkAbove <= at.mPlot.mTop + 0.01f &&

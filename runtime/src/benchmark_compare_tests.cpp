@@ -93,6 +93,44 @@ int main() {
     bench::ResultView empty = second;
     empty.yours.stages.clear();
     expect(!bench::can_compare(first, empty), "a run that measured nothing cannot");
+    bench::ResultView moved = second;
+    moved.one_configuration = false;
+    expect(!bench::can_compare(first, moved) && !bench::can_compare(moved, first), "a run whose settings changed cannot");
+    bench::ResultView played = second;
+    played.test_mode = "as_played";
+    expect(!bench::can_compare(first, played), "a run as played and one that does not say its test cannot");
+    bench::ResultView open = second;
+    open.test_mode = "throughput";
+    expect(!bench::can_compare(played, open), "a run as played and one with no limit cannot");
+    expect(bench::can_compare(played, played), "two of one test can");
+
+    // A result read back: what it does not say is not known, and an older one is judged by its stages.
+    {
+        const std::string older = text_of(NEBULA_BENCHMARK_FIXTURE), whole = text_of(NEBULA_BENCHMARK_PLAYED_FIXTURE);
+        bench::ResultView r;
+        expect(bench::parse_result(older, r) && r.test_mode.empty() && r.one_configuration && r.settings.known && r.settings.look.empty() &&
+                   !r.settings.render_scale && !r.yours.observed.known && r.yours.limiter_basis.empty() && r.yours.simulation.empty(),
+               "an older result: no test, no look, nothing observed");
+        std::string unheld = older;
+        const std::string held = "\"settings_held\":true";
+        unheld.replace(unheld.find(held), held.size(), "\"settings_held\":false");
+        expect(bench::parse_result(unheld, r) && !r.one_configuration, "an older result whose settings were not held is of no one configuration");
+        expect(bench::parse_result(whole, r) && r.test_mode == "as_played" && r.one_configuration && r.settings.look == "ray_traced" &&
+                   r.settings.rt_levels == std::vector<unsigned>{3u, 2u, 1u, 4u, 0u, 2u} && r.settings.render_scale == 100u &&
+                   r.yours.settings.upscaler_chosen == "dlss" && r.yours.frame_limited && r.yours.limiter_basis == "measured" &&
+                   r.yours.simulation == "holds" && r.recommendation.empty(),
+               "a run as played, its settings whole");
+        const bench::ObservedView& ran = r.yours.observed;
+        expect(ran.known && !ran.varied && ran.scene_width == 1280u && ran.scene_height == 720u && ran.upscaler == "DLSS" &&
+                   ran.denoiser == "ray reconstruction" && ran.resolution_share && std::fabs(*ran.resolution_share - 0.95) < 1e-9,
+               "and what ran");
+        std::string varied = whole;
+        const std::string upscaler = "\"upscaler\":\"DLSS\"";
+        varied.replace(varied.rfind(upscaler), upscaler.size(), "\"upscaler\":\"none\"");
+        expect(bench::parse_result(varied, r) && r.yours.observed.varied && r.yours.observed.upscaler.empty() &&
+                   r.yours.observed.denoiser == "ray reconstruction",
+               "an upscaler that stopped before the last stage: not named, the rest kept");
+    }
 
     const bench::Comparison c = bench::compare_results(first, second);
     const bench::Compared* average = find(c.run, "average_fps");
@@ -149,6 +187,25 @@ int main() {
     }
     expect(found, "the average is in it");
     expect(root.find("first") != nullptr && root.find("first")->find("gpu")->text == "Card, \"fast\"", "a name with a quote whole");
+    {
+        // Both runs' settings whole, and what ran, in both files.
+        bench::ResultView r;
+        expect(bench::parse_result(text_of(NEBULA_BENCHMARK_PLAYED_FIXTURE), r), "the fixture reads");
+        const bench::Comparison same = bench::compare_results(r, r);
+        json::Value told;
+        expect(json::parse(bench::comparison_json(same, r, r), told), "its JSON reads");
+        const json::Value* const run_told = told.find("first");
+        expect(run_told != nullptr && run_told->find("test_mode")->text == "as_played" &&
+                   run_told->find("settings")->find("rt_levels")->text == "3 2 1 4 0 2" &&
+                   run_told->find("settings")->find("render_scale")->number_or(0.0) == 100.0 &&
+                   run_told->find("observed")->find("denoiser")->text == "ray reconstruction",
+               "the settings and what ran");
+        const std::string lines = bench::comparison_csv(same, r, r);
+        expect(lines.find("about,test_mode,,as_played,as_played,,,\r\n") != std::string::npos &&
+                   lines.find("settings,rt_levels,,3 2 1 4 0 2,3 2 1 4 0 2,,,\r\n") != std::string::npos &&
+                   lines.find("observed,upscaler,,DLSS,DLSS,,,\r\n") != std::string::npos,
+               "and in the CSV");
+    }
     expect(root.find("stages") != nullptr && root.find("stages")->items.size() == 1u, "its stage");
 
     const std::string csv = text_of(std::filesystem::path(base).concat(".csv"));
@@ -166,7 +223,7 @@ int main() {
         ++lines;
         at = end + 2u;
     }
-    expect(lines == 1u + 5u + c.run.size() + c.stages[0].figures.size() + c.passes.size(), "a line a figure " + std::to_string(lines));
+    expect(lines == 1u + 7u + c.run.size() + c.stages[0].figures.size() + c.passes.size(), "a line a figure " + std::to_string(lines));
     bench::ResultView formula = first;
     formula.gpu = "=1+1";
     expect(bench::comparison_csv(c, formula, second).find("about,gpu,,'=1+1,") != std::string::npos, "a name is never a formula");

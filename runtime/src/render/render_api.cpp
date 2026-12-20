@@ -120,6 +120,18 @@ bool video_memory(std::uint64_t& usage, std::uint64_t& budget) noexcept {
     return backend().video_memory(usage, budget);
 }
 
+unsigned running_scene_samples() noexcept {
+    return backend().running_scene_samples();
+}
+
+const char* running_denoiser() noexcept {
+    return backend().running_denoiser();
+}
+
+unsigned running_temporal_upscaler() noexcept {
+    return backend().running_temporal_upscaler();
+}
+
 std::uint64_t pictures_made() noexcept {
     return backend().pictures_made();
 }

@@ -69,6 +69,36 @@ galaxy::render::NativeSettingsView shown() {
     return view;
 }
 
+// The newest run's recommendation, and no other's: a run as played finished and recommends nothing, whatever an older run
+// beside it recommended.
+void recommendation() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "nebula_benchmark_menu_tests_apply";
+    std::error_code error;
+    fs::remove_all(root, error);
+    galaxy::g_launch_args.data = root;
+    const fs::path folder = galaxy::bench::results_folder();
+    fs::create_directories(folder, error);
+    const auto copy = [&](const char* from, const char* name) {
+        std::ifstream in(from, std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        expect(!text.empty(), "a fixture reads");
+        std::ofstream(folder / name, std::ios::binary) << text;
+    };
+    const auto apply = [] { return menu::rows(galaxy::render::RenderConfig{}, "", {}); };
+    copy(NEBULA_BENCHMARK_FIXTURE, "benchmark-20261116T192938Z.json");
+    menu::refresh();
+    expect(soon([&] { return apply().has_result; }), "the older run read");
+    const galaxy::ui::BenchmarkApply older = apply().apply;
+    expect(older != galaxy::ui::BenchmarkApply::NotMeasured && older != galaxy::ui::BenchmarkApply::NoResult, "which recommends settings");
+    copy(NEBULA_BENCHMARK_PLAYED_FIXTURE, "benchmark-20261117T192938Z.json");
+    menu::refresh();
+    expect(soon([&] { return apply().apply == galaxy::ui::BenchmarkApply::NotMeasured; }), "the newest, as played, recommends none");
+    expect(apply().recommend == nullptr && apply().last_outcome == "MEETS 60 FPS TARGET", "and it is a whole run with its outcome");
+    menu::close();
+    fs::remove_all(root, error);
+}
+
 void comparison() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "nebula_benchmark_menu_tests";
@@ -87,7 +117,7 @@ void comparison() {
     expect(menu::open_results({}), "the results open");
     expect(soon([] { return shown().status == galaxy::render::NativeSettingsStatus::BenchmarkResults; }), "their pages read");
     int pages = shown().status_number & 0xFF;
-    expect(pages == 5, "four pages and the comparison");
+    expect(pages == 6, "five pages and the comparison");
     expect((shown().status_number & galaxy::ui::kBenchmarkResultsExport) == 0, "the summary has nothing to export");
     for (int i = 1; i < pages; ++i) (void)menu::key(VK_RIGHT, false, {});
     galaxy::render::NativeSettingsView view = shown();
@@ -111,7 +141,7 @@ void comparison() {
     fs::remove(fs::path(base).concat(".json"), error);
     fs::remove(fs::path(base).concat(".csv"), error);
     fs::create_directories(fs::path(base).concat(".json") / "kept", error);
-    expect(menu::open_results({}) && soon([] { return (shown().status_number & 0xFF) == 5; }), "opened again");
+    expect(menu::open_results({}) && soon([] { return (shown().status_number & 0xFF) == 6; }), "opened again");
     for (int i = 1; i < pages; ++i) (void)menu::key(VK_RIGHT, false, {});
     (void)menu::key(VK_SPACE, false, {});
     expect(soon([] { return shown().long_text.find("\nTHE FILE COULD NOT BE WRITTEN") != std::string::npos; }), "a file that cannot be written: said");
@@ -142,6 +172,7 @@ int main() {
     said = run_once();
     expect(g_starts == 3 && said.empty(), "no live pause question: the run starts");
 
+    recommendation();
     comparison();
 
     if (s_failures == 0) std::printf("benchmark menu: all passed\n");

@@ -257,6 +257,31 @@ public:
         return renderer_.video_memory(usage, budget);
     }
     [[nodiscard]] DisplayPresentStats display_present_stats() const noexcept;
+    // What the renderer runs now (render_api.h); the render thread.
+    [[nodiscard]] unsigned running_scene_samples() const noexcept { return 1u << renderer_.scene_samples_log2(); }
+    [[nodiscard]] const char* running_denoiser() noexcept {
+        if (!rt::rt_active()) return "none";
+#if !defined(NEBULA_GPU_D3D11)
+        // One outside tier to an API (rt_denoiser.h DenoiserTier): MetalFX's denoised scaler on Metal, else DLSS's.
+        if (const rt::Denoiser* const outside = renderer_.rt_denoiser(); outside != nullptr && outside->raw_signals() != 0u) {
+#if defined(NEBULA_GPU_METAL)
+            return "metalfx denoised";
+#else
+            return "ray reconstruction";
+#endif
+        }
+#endif
+        return "built-in";
+    }
+    [[nodiscard]] unsigned running_temporal_upscaler() const noexcept {
+#if defined(NEBULA_GPU_METAL)
+        return renderer_.temporal_running();
+#elif defined(NEBULA_GPU_D3D11)
+        return 0u;  // it has none
+#else
+        return temporal_upscaler_running();
+#endif
+    }
 
 private:
 

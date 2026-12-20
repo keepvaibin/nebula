@@ -1,10 +1,11 @@
-// The benchmark's run panel (NebulaRunGraph.hpp): the frame times' line at its height, as thick wherever it goes, red at
+// The benchmark's run panel (NebulaRunGraph.hpp): the frame rate's line at its height, as thick wherever it goes, red at
 // a stutter and broken where nothing was shown; its scale in whole steps; the bars to one scale, the processor's and the
 // graphics card's apart; and everything inside its place and its room.
 #include "Game/Screen/NebulaRunGraph.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace {
     int sFailures = 0;
@@ -36,14 +37,17 @@ int main() {
     for (f32& ms : frames) {
         ms = cBudgetMs;
     }
-    expect(near(plotMs(frames, NEBULA_BENCHMARK_COLUMNS), cBudgetMs * 2.0f), "two frames of 60 high");
+    expect(near(plotFps(frames, NEBULA_BENCHMARK_COLUMNS), 120.0f), "twice 60 FPS high");
+    expect(lineY(plot, 30.0f, 120.0f) < lineY(plot, 60.0f, 120.0f) && lineY(plot, 60.0f, 120.0f) < lineY(plot, 120.0f, 120.0f),
+           "a faster frame is higher");
+    expect(near(lineY(plot, 120.0f, 120.0f), plot.mTop) && near(lineY(plot, 0.0f, 120.0f), plot.bottom()), "from 0 to the top");
     static Quads steady;
     line(steady, plot, frames, NEBULA_BENCHMARK_COLUMNS);
     expect(steady.count() == 2 + (NEBULA_BENCHMARK_COLUMNS - 1) * 4, "a whole line", steady.count());
     const Corner* pCorners = steady.corners();
     // The plot, then for each piece what lies under it, the line, its two soft edges; the 60 FPS line last.
     const Corner* pFirst = pCorners + 2 * 4;
-    expect(near((pFirst[0].y + pFirst[3].y) * 0.5f, 30.0f), "the line at its time's height", pFirst[0].y, pFirst[3].y);
+    expect(near((pFirst[0].y + pFirst[3].y) * 0.5f, 30.0f), "the line at its rate's height", pFirst[0].y, pFirst[3].y);
     expect(near(pFirst[0].y - pFirst[3].y, cLineHalf * 2.0f), "as thick as it should be", pFirst[0].y - pFirst[3].y);
     expect(pFirst[0].color == cLine, "the line's colour");
     const Corner* pBudget = pCorners + (steady.count() - 1) * 4;
@@ -52,15 +56,26 @@ int main() {
     const Corner* pLast = pCorners + (1 + (NEBULA_BENCHMARK_COLUMNS - 2) * 4) * 4;
     expect(near(pLast[1].x, plot.right()), "the newest piece ends at the plot's right", pLast[1].x);
 
-    // A stutter: the scale goes up a whole step, the pieces at it are red and stay as thick as the flat ones.
+    // A faster frame takes the scale up whole steps, and 60 FPS goes down with it; one at a step's own rate does not.
+    frames[40] = 1000.0f / 120.0f;
+    expect(near(plotFps(frames, NEBULA_BENCHMARK_COLUMNS), 120.0f), "120 FPS is the first step's top");
+    frames[40] = 1000.0f / 144.0f;
+    expect(near(plotFps(frames, NEBULA_BENCHMARK_COLUMNS), 240.0f), "a faster frame: the next step");
+    expect(near(lineY(plot, cTargetFps, 240.0f), plot.bottom() + plot.mHeight * 0.25f), "60 FPS at 60 of the top");
+    frames[40] = 0.0001f;
+    expect(near(plotFps(frames, NEBULA_BENCHMARK_COLUMNS), 60.0f * 64.0f), "never past the last step");
+
+    // A stutter: the scale stays, its point is low, the pieces at it are red and stay as thick as the flat ones.
     frames[40] = 48.0f;
-    expect(near(plotMs(frames, NEBULA_BENCHMARK_COLUMNS), cBudgetMs * 4.0f), "a longer frame: the next step");
+    expect(near(plotFps(frames, NEBULA_BENCHMARK_COLUMNS), 120.0f), "a longer frame changes no scale");
     static Quads stutter;
     line(stutter, plot, frames, NEBULA_BENCHMARK_COLUMNS);
     const auto piece = [&](const Quads& rQuads, u32 i) { return rQuads.corners() + (1 + i * 4 + 1) * 4; };
     expect(piece(stutter, 39)[0].color == cSlow && piece(stutter, 40)[0].color == cSlow, "a stutter is red");
     expect(piece(stutter, 38)[0].color == cLine && piece(stutter, 41)[0].color == cLine, "the frames beside it are not");
     const Corner* pSteep = piece(stutter, 39);
+    expect(near((pSteep[1].y + pSteep[2].y) * 0.5f, plot.bottom() + plot.mHeight * (1000.0f / 48.0f) / 120.0f), "a stutter goes down",
+           pSteep[1].y, pSteep[2].y);
     const f32 dx = pSteep[0].x - pSteep[3].x;
     const f32 dy = pSteep[0].y - pSteep[3].y;
     expect(near(std::sqrt(dx * dx + dy * dy), cLineHalf * 2.0f), "a steep piece as thick as a flat one", dx, dy);
@@ -70,6 +85,11 @@ int main() {
     for (u32 i = 10; i < 20; i++) {
         frames[i] = 0.0f;
     }
+    // A value that is no time is the same: nothing to show.
+    frames[12] = std::numeric_limits<f32>::infinity();
+    frames[13] = std::numeric_limits<f32>::quiet_NaN();
+    frames[14] = -3.0f;
+    expect(near(plotFps(frames, NEBULA_BENCHMARK_COLUMNS), 120.0f), "what is no time has no say in the scale");
     static Quads broken;
     line(broken, plot, frames, NEBULA_BENCHMARK_COLUMNS);
     expect(broken.count() == 2 + (NEBULA_BENCHMARK_COLUMNS - 1 - 11) * 4, "broken where nothing was shown", broken.count());

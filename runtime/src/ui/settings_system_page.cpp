@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/ui/settings_system_page.h"
 
+#include "galaxy/benchmark_plan.h"
 #include "galaxy/ui/gpu_pass_label.h"
 
 #include <algorithm>
@@ -105,8 +106,9 @@ void benchmark_rows(std::vector<SettingsRow>& rows, const BenchmarkView& view) {
     rows.push_back({"BENCHMARK", {}, nullptr, {}, true});
     if (view.can_run) {
         const std::function<void()> run = view.run;
+        static_assert(bench::kBuiltInStageCount == 8u, "the row's help names how many stages the menu's run measures");
         rows.push_back(button_row("RUN BENCHMARK", {"RUN"}, [run](RenderConfig&, unsigned) { if (run) run(); },
-                                  "MEASURES THIS DEVICE ON 5 STAGES, FROM THE TITLE SCREEN"));
+                                  "MEASURES THIS DEVICE ON 8 STAGES, FROM THE TITLE SCREEN"));
     }
     if (!view.has_result) {
         rows.push_back({"LAST RESULT", "NONE", nullptr, "RUN THE BENCHMARK TO SEE HOW THIS DEVICE RUNS THE GAME"});
@@ -117,16 +119,18 @@ void benchmark_rows(std::vector<SettingsRow>& rows, const BenchmarkView& view) {
     if (!view.last_when.empty()) seen = view.last_when + ": " + seen;
     rows.push_back(button_row("LAST RESULT", {"VIEW"}, [show](RenderConfig&, unsigned) { if (show) show(); }, seen));
 
-    const std::function<void()> recommend = view.recommend;
-    const bool offered = view.apply == BenchmarkApply::Offer;
-    const char* const apply_help = view.apply == BenchmarkApply::Offer    ? "THE SETTINGS THE BENCHMARK RECOMMENDS, AS CHANGES TO APPLY"
-                                   : view.apply == BenchmarkApply::InUse  ? "THE RECOMMENDED SETTINGS ARE IN USE"
-                                   : view.apply == BenchmarkApply::OtherGpu ? "THE LAST RESULT IS FROM ANOTHER GRAPHICS CARD"
-                                   : view.apply == BenchmarkApply::OtherRenderer ? "THE LAST RESULT IS FROM ANOTHER RENDERER"
-                                                                          : "THE LAST RUN DID NOT FINISH";
-    rows.push_back(button_row("APPLY RECOMMENDED", {offered ? "APPLY" : "-APPLY"},
-                              [recommend, offered](RenderConfig&, unsigned) { if (offered && recommend) recommend(); },
-                              apply_help));
+    if (view.apply != BenchmarkApply::NotMeasured) {
+        const std::function<void()> recommend = view.recommend;
+        const bool offered = view.apply == BenchmarkApply::Offer;
+        const char* const apply_help = view.apply == BenchmarkApply::Offer    ? "THE SETTINGS THE BENCHMARK RECOMMENDS, AS CHANGES TO APPLY"
+                                       : view.apply == BenchmarkApply::InUse  ? "THE RECOMMENDED SETTINGS ARE IN USE"
+                                       : view.apply == BenchmarkApply::OtherGpu ? "THE LAST RESULT IS FROM ANOTHER GRAPHICS CARD"
+                                       : view.apply == BenchmarkApply::OtherRenderer ? "THE LAST RESULT IS FROM ANOTHER RENDERER"
+                                                                              : "THE LAST RUN DID NOT FINISH";
+        rows.push_back(button_row("APPLY RECOMMENDED", {offered ? "APPLY" : "-APPLY"},
+                                  [recommend, offered](RenderConfig&, unsigned) { if (offered && recommend) recommend(); },
+                                  apply_help));
+    }
 
     const std::function<void()> send = view.send_report;
     switch (view.send) {

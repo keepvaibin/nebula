@@ -118,10 +118,10 @@ Completed benchmark runs exit with code `0` and write `"status":"complete"` alon
 
 You can also run benchmarks from **Settings** > **System** > **Benchmark**:
 
-* **Run benchmark:** Returns to the title screen and runs the benchmark on a blank in-memory save (unsaved progress in the current session is discarded). A top-left overlay displays the stage, step, and frame rate. Press <kbd>Esc</kbd>, **B** on a controller, or **Back** on Android to abort. When finished, Nebula returns to the title screen with your saves intact and opens the results.
+* **Run benchmark:** Returns to the title screen and measures eight built-in stages at your settings, frame rate limit and V-Sync included, on a blank in-memory save (unsaved progress in the current session is discarded). It does not read `benchmark.tsv` and recommends no settings; `--benchmark 1` does both. A top-left overlay displays the stage, step, and frame rate. Press <kbd>Esc</kbd>, **B** on a controller, or **Back** on Android to abort. When finished, Nebula returns to the title screen with your saves intact and opens the results.
 * **Benchmark** (on the `--home 1` home screen): Runs the same benchmark flow.
-* **Last result:** Displays the summary, frame-rate graph, per-stage breakdown, timing breakdown, hardware info, and previous runs.
-* **Apply recommended:** Stages the recommended settings for you to apply.
+* **Last result:** Displays the summary, frame-rate graph, per-stage breakdown, timing breakdown, hardware info, the settings you chose and what ran, and previous runs. Two runs of the same test can be compared.
+* **Apply recommended:** Stages the recommended settings for you to apply, when the last run was a `--benchmark 1` run.
 * **Send to developer:** Submits the latest result once (available in builds with reporting enabled).
 
 ## Diagnostics reports

@@ -400,12 +400,20 @@ enum {
        launcher's view, page 1). LAUNCHER_POLL then answers 0 for Later (the game goes on) or 3 for Update. Once a
        session. */
     NEBULA_HOME_MENU_LAUNCHER_NOTICE,
-    /* Each frame no reset of the game's own runs, past the boot: 1 once when the host asks the game back to its title
+    /* Each frame no reset of the game's own runs, past the boot: once when the host asks the game back to its title
        through its reset (GameSystemRestartProcess), the saves read again and the file in play left blank (the benchmark
-       in the running game, at its start and at its end); else 0. */
+       in the running game, at its start and at its end), how it begins (NEBULA_HOME_RESET_*); else
+       NEBULA_HOME_RESET_NONE. */
     NEBULA_HOME_MENU_RESET,
     /* That reset's saves are read: the title comes next. */
     NEBULA_HOME_MENU_RESET_DONE,
+};
+
+/* How the reset NEBULA_HOME_MENU_RESET asks for begins. */
+enum {
+    NEBULA_HOME_RESET_NONE = 0, /* none asked */
+    NEBULA_HOME_RESET_FADE,     /* the picture fades to black first, as for any reset (the benchmark's start) */
+    NEBULA_HOME_RESET_BLACK,    /* from black: the host has the picture black and the sound silent already (its end) */
 };
 
 /* What the settings' galaxy select asks of the scene (galaxy_travel). */

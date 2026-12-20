@@ -25,6 +25,13 @@ inline constexpr unsigned kResultSchema = 4u;  // 4: the recommendation's predic
 
 inline constexpr double kStutterMs = 25.0;
 
+// How a run presents its pictures. AsPlayed: as the player's settings do (their frame rate limit, VSync, the pictures
+// between the game's and frame generation), so a rate a limit holds is said to be held. Throughput: without VSync, with
+// no limit and no frame generation (render_config.h apply_benchmark_presenting), what the device can draw. The two
+// measure different things: a result names its mode, and one is never read as the other.
+enum class TestMode : unsigned { AsPlayed, Throughput };
+inline constexpr const char* kTestModeNames[] = {"as_played", "throughput"};
+
 struct FrameStats {
     std::size_t frames = 0u;      // frame times
     double seconds = 0.0;         // their sum
@@ -55,6 +62,42 @@ inline constexpr double kFitsLowFps = 58.0;
 // spans overlapping, from the times between steps in order; none when there are fewer than kStepSpan.
 inline constexpr std::size_t kStepSpan = 6u;
 [[nodiscard]] std::vector<double> step_spans(const std::vector<double>& step_ms);
+
+// What bounds the pictures' rate, by the name a result gives it ("gpu", "render thread", "game thread", "display", "game
+// frames", "waiting"), from one part's own figures.
+struct RateLimits {
+    double refresh_hz = 0.0;       // the display's; 0 not known
+    unsigned vsync_interval = 0u;  // 0 the presents do not wait for the display; 2 they wait for every second refresh
+    double frame_limit = 0.0;      // the frame rate limit in use, in pictures a second; 0 none
+    bool game_paced = false;       // that limit is the game's own 60 under frame generation, not the player's
+    bool generated = false;        // pictures came between the game's own
+};
+// The rate the pictures stood at (average and median alike) when it is one they cannot pass. A limit the player set at 60 is
+// theirs: without it the renderer would make pictures between the game's. "game frames" is for the 60 nobody chose: no limit
+// or a higher one, and no picture came between two steps (or frame generation makes the others).
+struct Ceiling {
+    const char* limiter = nullptr;  // "display", "game frames" (60, the game's steps), "waiting" (frame_limit); nullptr none
+    bool frame_limit = false;       // the player's frame rate limit holds it
+};
+inline constexpr double kRateTolerance = 0.03;  // a frame rate this close to a limit is at it
+[[nodiscard]] Ceiling ceiling_of(const FrameStats& frames, const RateLimits& limits) noexcept;
+// The ceiling's, else the busiest of the GPU and the two threads when it took at least half the average frame, as cause_of
+// judges a frame, else "waiting". A cost below 0 is not known.
+[[nodiscard]] const char* limiter_of(double frame_ms, double gpu_ms, double render_ms, double game_ms, const Ceiling& ceiling) noexcept;
+// How far a limiter can be trusted: Measured; Estimated, a thread named while the GPU told no times, so the GPU may be
+// the busier; Undetermined, nothing named and the GPU told no times.
+enum class LimiterBasis : unsigned { Measured, Estimated, Undetermined };
+inline constexpr const char* kLimiterBasisNames[] = {"measured", "estimated", "undetermined"};
+[[nodiscard]] LimiterBasis limiter_basis(std::string_view limiter, bool gpu_timed, bool frame_limit) noexcept;
+// Whether a limiter says that a thread holds the pictures back: one named from measured times. The steps falling behind say
+// nothing of why (Simulation), and a thread named while the GPU told no times may stand beside a busier GPU.
+[[nodiscard]] bool thread_bound(std::string_view limiter, LimiterBasis basis) noexcept;
+
+// Whether the game's own steps kept their 60 a second, judged on step_spans: apart from the pictures and from what limits
+// them.
+enum class Simulation : unsigned { Unknown, Holds, Behind };
+inline constexpr const char* kSimulationNames[] = {"unknown", "holds", "behind"};
+[[nodiscard]] Simulation simulation_of(const FrameStats& step_spans) noexcept;
 
 // The nearest-rank percentile `p` (0 to 1) of `sorted` (ascending); 0 when empty.
 [[nodiscard]] double percentile(const std::vector<double>& sorted, double p) noexcept;

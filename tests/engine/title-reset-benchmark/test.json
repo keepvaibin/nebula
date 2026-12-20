@@ -31,10 +31,16 @@
       "log": "\\[settings\\] RUN BENCHMARK: RUN"
     },
     {
-      "log": "\\[benchmark\\] 15 steps, in the running game"
+      "log": "\\[benchmark\\] 8 steps, in the running game"
     },
     {
-      "log": "\\[benchmark\\] 1/15 "
+      "log": "\\[benchmark\\] its steps: AstroGalaxy grand6; CosmosGardenGalaxy; HeavenlyBeachGalaxy; SandClockGalaxy; OceanFloaterLandGalaxy; IceVolcanoGalaxy; BattleShipGalaxy; HoneyBeeKingdomGalaxy;\\s*$"
+    },
+    {
+      "log": "\\[benchmark\\] 1/8 AstroGalaxy"
+    },
+    {
+      "no_log": "\\[benchmark\\].*probe"
     }
   ]
 }

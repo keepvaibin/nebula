@@ -191,6 +191,8 @@ public:
     bool begin_wide_scene(bool wanted, const SceneClearValues* initial_clear = nullptr);
     void end_wide_scene();
     [[nodiscard]] bool temporal_mode() const;
+    // The temporal upscaler that runs (RenderConfig::upscaler's numbering), 0 none, whatever the settings ask.
+    [[nodiscard]] unsigned temporal_running() const noexcept { return temporal_ ? temporal_kind_ : 0u; }
     // The upscaler reads the motion but no reactive mask (SGSR 2): every draw of the scene shares the motion pass.
     [[nodiscard]] bool motion_pass_only() const;
     [[nodiscard]] bool has_layer_targets() const noexcept { return draw_layout_.layer_targets; }

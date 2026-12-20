@@ -228,6 +228,9 @@ target_include_directories(galaxy_benchmark_panel_tests PRIVATE "${galaxy_root}/
 target_compile_definitions(galaxy_benchmark_panel_tests PRIVATE NEBULA_GAME_SCREEN="${galaxy_root}/native/petari")
 galaxy_test(galaxy_benchmark_compare_tests SOURCES ${rt}/benchmark_compare_tests.cpp ${rt}/benchmark_compare.cpp
     ${rt}/benchmark_results.cpp ${rt}/benchmark_stats.cpp ${rt}/strict_json.cpp ${rt}/atomic_file.cpp)
+target_compile_definitions(galaxy_benchmark_compare_tests PRIVATE
+    NEBULA_BENCHMARK_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark.json"
+    NEBULA_BENCHMARK_PLAYED_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark_played.json")
 if(WIN32)
     target_link_libraries(galaxy_benchmark_compare_tests PRIVATE shell32)
 endif()
@@ -237,7 +240,8 @@ galaxy_test(galaxy_benchmark_tests SOURCES ${rt}/benchmark_tests.cpp ${rt}/bench
 galaxy_test(galaxy_diag_report_tests SOURCES ${rt}/diag_report_tests.cpp ${rt}/diag_report.cpp ${rt}/diag_seal.cpp ${rt}/strict_json.cpp
     ${render_src}/gpu_pass_times.cpp LIBS nebula_archive nebula_bssl_crypto)
 target_compile_definitions(galaxy_diag_report_tests PRIVATE
-    NEBULA_BENCHMARK_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark.json")
+    NEBULA_BENCHMARK_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark.json"
+    NEBULA_BENCHMARK_PLAYED_FIXTURE="${galaxy_root}/tools/telemetry/testdata/benchmark_played.json")
 galaxy_test(galaxy_settings_model_tests SOURCES ${rt}/ui/settings_model_tests.cpp ${rt}/ui/settings_model.cpp)
 galaxy_test(galaxy_settings_save_model_tests SOURCES ${rt}/ui/settings_save_model_tests.cpp ${rt}/ui/settings_save_model.cpp)
 galaxy_test(galaxy_settings_access_page_tests SOURCES ${rt}/ui/settings_access_page_tests.cpp

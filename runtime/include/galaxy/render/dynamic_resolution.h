@@ -73,6 +73,7 @@ public:
     FrameMap picture_step(const RenderConfig& cfg, const ResolutionInputs& inputs, const FrameMap& extent,
                           unsigned floor, double gpu_ms, std::uint64_t frame, std::size_t samplers) noexcept {
         const unsigned before = sixteenths();
+        g_scene_extent.store(std::uint64_t{extent.width} << 32u | extent.height, std::memory_order_relaxed);
         set_detail_auto(cfg.far_scenery_governor);
         set_detail_walk(inputs.walk_detail, inputs.fixed_steps);
         set_walk(inputs.offered && inputs.walk_resolution);

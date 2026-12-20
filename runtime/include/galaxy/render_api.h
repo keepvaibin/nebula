@@ -402,6 +402,14 @@ void set_gpu_timing(bool on) noexcept;
 // the device cannot say). The render thread: the renderer keeps its last reading unguarded.
 [[nodiscard]] bool video_memory(std::uint64_t& usage, std::uint64_t& budget) noexcept;
 
+// What the renderer runs now, whatever the settings ask (the benchmark's result says both). The render thread: the scene
+// targets' samples a pixel; what cleans the traced light's noise: "ray reconstruction", "metalfx denoised", "built-in" (the
+// tracer's own filters), or "none" where nothing is traced; and the temporal upscaler (RenderConfig::upscaler's numbering, 0
+// none).
+[[nodiscard]] unsigned running_scene_samples() noexcept;
+[[nodiscard]] const char* running_denoiser() noexcept;
+[[nodiscard]] unsigned running_temporal_upscaler() noexcept;
+
 // The frames the game has shown (display copies) and how the presents met them.
 [[nodiscard]] std::uint64_t pictures_made() noexcept;
 [[nodiscard]] DisplayPresentStats display_present_stats() noexcept;

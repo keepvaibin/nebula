@@ -49,6 +49,7 @@ inline constexpr const char* kLookNames[] = {"original", "enhanced", "ray_traced
 // What enlarges the scene to the output. Auto: the best one the device runs (set_auto_upscaler). Off: a plain resample.
 enum class UpscalerChoice : std::uint8_t { Auto, Off, Dlss, Fsr3, Xess, MetalFx, Sgsr2, Fsr1 };
 inline constexpr unsigned kUpscalerChoices = 8u;
+inline constexpr const char* kUpscalerNames[kUpscalerChoices] = {"auto", "off", "dlss", "fsr3", "xess", "metalfx", "sgsr2", "fsr"};
 // The ray tracing presets by their stable ids, as config.ini's rt_preset holds them: 0 to 3 the tracer at four levels (by
 // name or id), High by default; and Custom, the player's own six levels (GraphicsChoices::rt_custom_levels), by its name
 // alone. Custom is a choice of the preset row and never a part's level: a named preset sets the six parts from

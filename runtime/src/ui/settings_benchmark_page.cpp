@@ -3,6 +3,8 @@
 #include "galaxy/ui/settings_benchmark_page.h"
 
 #include "galaxy/benchmark_compare.h"
+#include "galaxy/benchmark_stats.h"
+#include "galaxy/render/render_config.h"
 #include "galaxy/ui/gpu_pass_label.h"
 
 #include <algorithm>
@@ -92,13 +94,21 @@ std::string left_heading(std::string_view text) {
     return "#<" + std::string(text);
 }
 
-const char* limiter_text(const std::string& limiter) {
-    if (limiter == "gpu") return "THE GRAPHICS CARD";
-    if (limiter == "render thread") return "THE RENDER THREAD";
-    if (limiter == "game thread") return "THE GAME THREAD";
-    if (limiter == "display") return "THE DISPLAY'S REFRESH RATE";
-    if (limiter == "game frames") return "THE GAME'S 60 FPS LIMIT";
-    return "WAITING ON THE SYSTEM";
+const char* limiter_text(const bench::PartView& part) {
+    if (part.frame_limited) return "FRAME RATE LIMIT";
+    if (part.limiter == "gpu") return "THE GRAPHICS CARD";
+    if (part.limiter == "render thread") return "THE RENDER THREAD";
+    if (part.limiter == "game thread") return "THE GAME THREAD";
+    if (part.limiter == "display") return "THE DISPLAY'S REFRESH RATE";
+    if (part.limiter == "game frames") return "THE GAME'S 60 FPS LIMIT";
+    return part.limiter_basis == "undetermined" ? "NOT DETERMINED" : "WAITING ON THE SYSTEM";
+}
+
+// The test a result ran; "-" for one that does not say.
+const char* test_text(const std::string& mode) {
+    if (mode == bench::kTestModeNames[static_cast<std::size_t>(bench::TestMode::AsPlayed)]) return "AS PLAYED";
+    if (mode == bench::kTestModeNames[static_cast<std::size_t>(bench::TestMode::Throughput)]) return "NO FRAME RATE LIMIT";
+    return "\"-";
 }
 
 const char* renderer_name(const std::string& backend) {
@@ -122,6 +132,12 @@ BenchmarkPage summary_page(const bench::ResultView& r, const BenchmarkClock& clo
     }
     const bench::PartView& part = main_part(r);
     if (part.present && !part.stages.empty()) {
+        // What "target" means here: the verdict's own rule (benchmark_stats.h verdict_of).
+        static_assert(bench::kFitsLowFps == 58.0);
+        if (r.verdict == "fits" || r.verdict == "below_target" || r.verdict == "cpu_bound") {
+            line(page.table, {"TARGET", "60 FPS, 1% LOW OF 58 OR MORE"});
+        }
+        if (!r.test_mode.empty()) line(page.table, {"TEST MODE", test_text(r.test_mode)});
         line(page.table, {"AVERAGE", fps(part.average_fps)});
         if (part.low_10_fps > 0.0) line(page.table, {"10% LOW", fps(part.low_10_fps)});
         line(page.table, {"1% LOW", fps(part.low_1_fps)});
@@ -130,9 +146,13 @@ BenchmarkPage summary_page(const bench::ResultView& r, const BenchmarkClock& clo
             line(page.table, {"GAME STEPS A SECOND", fixed(part.steps_per_s, 1u)});
             line(page.table, {"GAME STEPS, 1% LOW", fixed(part.steps_low_1, 1u)});
         }
+        // The same judged on its own, whatever the pictures did.
+        if (part.simulation == "holds") line(page.table, {"GAME SPEED", "FULL SPEED"});
+        if (part.simulation == "behind") line(page.table, {"GAME SPEED", "SLOWED DOWN"});
         line(page.table, {"99TH PERCENTILE FRAME TIME", ms(part.p99_ms)});
         line(page.table, {"STUTTERS (OVER 25 MS)", std::to_string(part.stutters)});
-        line(page.table, {"LIMITED BY", limiter_text(part.limiter)});
+        line(page.table, {"LIMITED BY", limiter_text(part)});
+        if (part.limiter_basis == "estimated") line(page.table, {"", "ESTIMATED: THIS DEVICE TELLS NO GPU TIMES"});
     }
     if (const std::string when = clock ? clock(r.created_utc) : std::string(); !when.empty()) {
         line(page.table, {"RUN ON", name_cell(when)});
@@ -228,10 +248,118 @@ BenchmarkPage time_page(const bench::ResultView& r) {
     return page;
 }
 
+const char* on_off(bool on) {
+    return on ? "ON" : "OFF";
+}
+
+// A name of one of render_config.h's lists as the menu's rows say it: `shown` beside `names`, "-" for one not known.
+template <std::size_t N>
+const char* choice_text(const std::string& name, const char* const (&names)[N], const char* const (&shown)[N]) {
+    for (std::size_t i = 0u; i < N; ++i) {
+        if (name == names[i]) return shown[i];
+    }
+    return "\"-";
+}
+
+// The settings: the player's beside what ran. What ran is what the renderer told (ObservedView) where it tells it, else the
+// settings the run measured with (a run with no frame rate limit presents its own way). A setting the result does not know
+// has no line.
+BenchmarkPage settings_page(const bench::ResultView& r) {
+    BenchmarkPage page{"SETTINGS", {}, false};
+    const bench::PartView& part = main_part(r);
+    const bench::SettingsView& asked = r.settings.known ? r.settings : part.settings;
+    const bench::SettingsView& with = part.settings.known ? part.settings : asked;
+    const bench::ObservedView& ran = part.observed;
+    if (!asked.known) {
+        line(page.table, {"NO STAGE WAS MEASURED"});
+        return page;
+    }
+    if (!r.test_mode.empty()) line(page.table, {"TEST MODE", test_text(r.test_mode)});
+    line(page.table, {"", heading("YOUR SETTINGS"), heading("IN USE")});
+    // What ran: its value, or that the stages did not all run the same.
+    const auto seen = [&](bool known, std::string value) {
+        return known ? std::move(value) : std::string(ran.varied ? "VARIED" : "\"-");
+    };
+    const auto row = [&](std::string_view label, const std::string& chosen, const std::string& used) {
+        line(page.table, {label, chosen, used});
+    };
+    const bool measured = part.present && !part.stages.empty();
+    const bool traced = asked.look == "ray_traced";
+    static constexpr const char* kLooks[] = {"ORIGINAL", "ENHANCED", "RAY TRACED"};
+    if (!asked.look.empty()) {
+        const std::string look = choice_text(asked.look, render::kLookNames, kLooks);
+        row("LOOK", look, !measured ? "\"-" : !traced || !ran.known ? look : seen(ran.ray_tracing.has_value(), ran.ray_tracing.value_or(false) ? "RAY TRACED" : "NOT RUNNING"));
+    }
+    const std::string lines = asked.internal_height != 0u ? "\"" + std::to_string(asked.internal_height) + "p"
+                              : asked.render_scale        ? std::to_string(*asked.render_scale) + "%"
+                                                          : std::string("NATIVE");
+    row("INTERNAL RESOLUTION", lines,
+        seen(ran.scene_width != 0u, std::to_string(ran.scene_width) + "X" + std::to_string(ran.scene_height)));
+    if (asked.dynamic_resolution) {
+        const bool runs = ran.dynamic_resolution.value_or(false);
+        row("DYNAMIC RESOLUTION", on_off(*asked.dynamic_resolution),
+            seen(ran.dynamic_resolution.has_value(),
+                 runs && ran.resolution_share ? fixed(*ran.resolution_share * 100.0, 0u) + "%" : std::string(on_off(runs))));
+    }
+    if (!asked.upscaler_chosen.empty()) {
+        static constexpr const char* kUpscalers[] = {"AUTO", "OFF", "\"DLSS", "\"FSR 3.1", "\"XeSS", "\"MetalFX", "\"SGSR 2", "\"FSR 1"};
+        row("UPSCALING", choice_text(asked.upscaler_chosen, render::kUpscalerNames, kUpscalers),
+            seen(!ran.upscaler.empty(), ran.upscaler == "none" ? std::string("OFF") : name_cell(ran.upscaler)));
+    }
+    const auto smoothing = [](const bench::SettingsView& s, unsigned samples) {
+        // SMAA is off with MSAA (the menu's own rule).
+        return samples > 1u ? "\"MSAA " + std::to_string(samples) + "x" : std::string(s.aa != 0u ? "\"SMAA" : "OFF");
+    };
+    row("ANTI-ALIASING", smoothing(asked, asked.msaa_samples), seen(ran.msaa_samples != 0u, smoothing(with, ran.msaa_samples)));
+    row("AMBIENT OCCLUSION", on_off(asked.ambient_occlusion), measured ? on_off(with.ambient_occlusion) : "\"-");
+    if (traced) {
+        static constexpr const char* kPresets[] = {"LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
+        static constexpr const char* kLevels[] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"};
+        static constexpr const char* kParts[render::kRtParts] = {"SUN SHADOWS", "LOCAL AND EMISSIVE LIGHTS", "SKY AND INDIRECT LIGHTING",
+                                                                "REFLECTIONS", "WATER, GLASS AND CRYSTALS", "VOLUMETRICS"};
+        static constexpr const char* kDenoisers[] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN"};
+        const bool runs = ran.ray_tracing.value_or(measured);
+        if (!asked.rt_preset.empty()) {
+            row("RAY TRACING PRESET", choice_text(asked.rt_preset, render::kRtPresetNames, kPresets),
+                !measured ? "\"-" : !runs ? "NOT RUNNING" : choice_text(with.rt_preset, render::kRtPresetNames, kPresets));
+        }
+        const auto level = [](const bench::SettingsView& s, std::size_t at) {
+            return at < s.rt_levels.size() && s.rt_levels[at] < std::size(kLevels) ? kLevels[s.rt_levels[at]] : "\"-";
+        };
+        for (std::size_t p = 0u; p < asked.rt_levels.size() && p < std::size(kParts); ++p) {
+            row(kParts[p], level(asked, p), !measured ? "\"-" : runs ? level(with, p) : "OFF");
+        }
+        if (!asked.rt_denoiser.empty()) {
+            const std::string used = ran.denoiser == "ray reconstruction" ? "RAY RECONSTRUCTION"
+                                     : ran.denoiser == "metalfx denoised" ? "METALFX"
+                                     : ran.denoiser == "built-in"         ? "BUILT-IN"
+                                                                          : "NOT RUNNING";
+            row("DENOISER", choice_text(asked.rt_denoiser, render::kRtDenoiserNames, kDenoisers), seen(!ran.denoiser.empty(), used));
+        }
+    }
+    if (!asked.present_mode.empty()) {
+        static constexpr const char* kModes[] = {"ON", "HALF THE REFRESH RATE", "FAST", "OFF"};
+        const std::string used = choice_text(with.present_mode, render::kPresentModeNames, kModes);
+        // A display that always waits does so whatever was chosen.
+        row("VSYNC", choice_text(asked.present_mode, render::kPresentModeNames, kModes),
+            !measured ? "\"-" : with.vsync_interval == 0u && ran.waits_for_refresh.value_or(false) ? "ON"
+                              : with.vsync_interval == 0u && with.present_mode != "fast"           ? "OFF"
+                                                                                                  : used);
+    }
+    const auto limit = [](const bench::SettingsView& s) {
+        return !s.max_fps ? std::string("\"-") : !std::isfinite(*s.max_fps) ? "UNLIMITED" : *s.max_fps > 0.0 ? fixed(*s.max_fps, 0u) + " FPS" : "MATCH REFRESH";
+    };
+    if (asked.max_fps) row("FRAME RATE LIMIT", limit(asked), measured ? limit(with) : "\"-");
+    row("FRAME GENERATION", asked.frame_generation == 0u ? "OFF" : asked.frame_generation == 2u ? "\"FSR" : "\"DLSS",
+        seen(ran.frame_generation.has_value(), on_off(ran.frame_generation.value_or(false))));
+    if (asked.hdr) row("HDR", on_off(*asked.hdr), seen(ran.hdr.has_value(), on_off(ran.hdr.value_or(false))));
+    return page;
+}
+
 BenchmarkPage runs_page(const std::vector<bench::ResultView>& runs, std::size_t shown, const BenchmarkClock& clock) {
     BenchmarkPage page{"EARLIER RUNS", {}, false};
-    line(page.table,
-         {heading("DATE"), left_heading("RENDERER"), heading("AVERAGE"), heading("10% LOW"), heading("1% LOW")});
+    line(page.table, {heading("DATE"), left_heading("RENDERER"), left_heading("TEST MODE"), heading("AVERAGE"), heading("10% LOW"),
+                      heading("1% LOW")});
     for (std::size_t i = 0u; i < runs.size() && i < bench::kKeptResults; ++i) {
         const bench::ResultView& r = runs[i];
         const bench::PartView& part = main_part(r);
@@ -239,7 +367,7 @@ BenchmarkPage runs_page(const std::vector<bench::ResultView>& runs, std::size_t 
         std::string when = clock ? clock(r.created_utc) : std::string();
         if (when.empty()) when = "-";
         const bool measured = r.status == "complete" && part.present && !part.stages.empty();
-        line(page.table, {mark + name_cell(when), mark + "<" + name_cell(renderer_name(r.backend)),
+        line(page.table, {mark + name_cell(when), mark + "<" + name_cell(renderer_name(r.backend)), mark + "<" + test_text(r.test_mode),
                           mark + (measured ? fps(part.average_fps) : benchmark_outcome(r)),
                           mark + (measured ? low_fps(part.low_10_fps) : std::string("\"-")),
                           mark + (measured ? fps(part.low_1_fps) : std::string("\"-"))});
@@ -346,7 +474,9 @@ std::string benchmark_local_time(const std::string& created_utc) {
 std::string benchmark_outcome(const bench::ResultView& r) {
     if (r.status == "aborted") return r.failure == "stopped" ? "STOPPED BEFORE THE END" : "CLOSED BEFORE THE END";
     if (r.status != "complete") return "DID NOT FINISH";
-    if (r.verdict == "fits") return "SMOOTH AT 60 FPS";
+    // Figures of no one configuration are no verdict, whatever an older result called it.
+    if (r.yours.present && !r.yours.stages.empty() && !r.one_configuration) return "THE SETTINGS CHANGED DURING THE RUN";
+    if (r.verdict == "fits") return "MEETS 60 FPS TARGET";
     if (r.verdict == "cpu_bound") return "LIMITED BY THE PROCESSOR";
     if (r.verdict == "below_target") return "DROPS BELOW 60 FPS";
     return "NOTHING WAS MEASURED";
@@ -360,6 +490,7 @@ std::vector<BenchmarkPage> benchmark_pages(const std::vector<bench::ResultView>&
     pages.push_back(summary_page(r, clock));
     pages.push_back(stages_page(r));
     pages.push_back(time_page(r));
+    pages.push_back(settings_page(r));
     pages.push_back(runs_page(runs, shown, clock));
     for (std::size_t other = 0u; other < runs.size() && other < bench::kKeptResults; ++other) {
         if (other != shown && bench::can_compare(r, runs[other])) pages.push_back(compare_page(runs, shown, other, clock));

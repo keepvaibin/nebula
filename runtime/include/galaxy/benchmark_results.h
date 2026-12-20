@@ -13,7 +13,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace galaxy::bench {
@@ -31,8 +33,10 @@ inline constexpr std::size_t kKeptResults = 5u;
 // Deletes all but the newest `count` results in `folder`, each with its frame lists and sent marker.
 void keep_newest(const std::filesystem::path& folder, std::size_t count);
 
-// The settings a run measured with, as the results screen names them.
+// The settings of a result, as the results screen names them. What its version of the benchmark did not write is not known:
+// no value, or an empty name.
 struct SettingsView {
+    bool known = false;             // the result has them
     unsigned internal_height = 0u;  // 0: the display's
     unsigned upscaler = 0u;
     unsigned msaa_samples = 1u;
@@ -42,6 +46,28 @@ struct SettingsView {
     unsigned aspect_mode = 0u;
     bool ambient_occlusion = false;
     bool enhanced_lighting = false;
+    unsigned vsync_interval = 0u;
+    unsigned frame_generation = 0u;
+    std::optional<double> max_fps;  // the frame rate limit: 0 the display's rate, infinite unlimited
+    // As render_config.h names them: kLookNames, kUpscalerNames, kPresentModeNames, kReflexNames, kRtPresetNames, kRtDenoiserNames.
+    std::string look, upscaler_chosen, present_mode, reflex, rt_preset, rt_denoiser;
+    std::optional<unsigned> render_scale, temporal_quality, spatial_quality, anisotropic_filtering, sharpness;
+    std::optional<bool> dynamic_resolution, hdr, curved_surfaces;
+    std::vector<unsigned> rt_levels;  // the six parts' levels (render_config.h kRtParts), or none
+};
+// The settings' names and values as the result file writes them, the known ones only: what a comparison's file tells of them.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> settings_fields(const SettingsView& settings);
+
+// What the renderer ran (benchmark.cpp write_observed), over the stages: a value that was not the same in every one is
+// not given, and `varied` is set.
+struct ObservedView {
+    bool known = false;
+    bool varied = false;
+    unsigned scene_width = 0u, scene_height = 0u;
+    std::optional<double> resolution_share;  // dynamic resolution's average share of a side, over the stages
+    unsigned msaa_samples = 0u;
+    std::string upscaler, denoiser;
+    std::optional<bool> dynamic_resolution, ray_tracing, frame_generation, hdr, waits_for_refresh;
 };
 
 struct StageView {
@@ -61,11 +87,15 @@ struct PartView {
     double steps_per_s = 0.0, steps_low_1 = 0.0;  // the game's own steps a second and their 1% low
     std::uint32_t stutters = 0u;
     std::string limiter;            // "gpu", "render thread", "game thread", "display", "game frames", "waiting"
-    bool display_limited = false;   // the frame rate stood at a rate it cannot pass (benchmark.cpp ceiling_of)
+    std::string limiter_basis;      // benchmark_stats.h kLimiterBasisNames; empty: not known
+    std::string simulation;         // benchmark_stats.h kSimulationNames; empty: not known
+    bool frame_limited = false;     // the player's own frame rate limit held it
+    bool display_limited = false;   // the frame rate stood at a rate it cannot pass (benchmark_stats.h ceiling_of)
     std::vector<StageView> stages;
     std::vector<std::pair<std::string, double>> gpu_passes;  // each pass's average milliseconds, over the stages
     double game_ms = -1.0, render_ms = -1.0, audio_ms = -1.0;
-    SettingsView settings;
+    SettingsView settings;          // what the run measured with
+    ObservedView observed;
     unsigned output_width = 0u, output_height = 0u;
 };
 
@@ -83,6 +113,11 @@ struct ResultView {
     unsigned ram_mb = 0u, gpu_memory_peak_mb = 0u, logical_cores = 0u;
     unsigned output_width = 0u, output_height = 0u;  // the display's pixels
     double refresh_hz = 0.0;
+    std::string test_mode;    // benchmark_stats.h kTestModeNames; empty: not known
+    SettingsView settings;    // the player's, as the run found them
+    // Every stage measured at one size with the settings asked for, and the same thing run in each. False: its figures are of
+    // no one configuration, and nothing is concluded from them.
+    bool one_configuration = true;
     std::string verdict;      // fits, cpu_bound, below_target, none
     double spare_percent = 0.0;
     PartView yours;

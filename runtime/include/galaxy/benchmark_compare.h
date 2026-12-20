@@ -44,7 +44,8 @@ struct Comparison {
     std::vector<std::string> first_only, second_only;  // stages one run alone measured: not compared
 };
 
-// Whether two results can be put side by side: both finished and measured something.
+// Whether two results can be put side by side: both finished, each measured one configuration (ResultView), and both ran
+// the same test: what a device can render and what a player sees at their own limit are not one figure.
 [[nodiscard]] bool can_compare(const ResultView& first, const ResultView& second) noexcept;
 // A figure one of them does not know is left out.
 [[nodiscard]] Comparison compare_results(const ResultView& first, const ResultView& second);

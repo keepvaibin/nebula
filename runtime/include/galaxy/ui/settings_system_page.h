@@ -51,7 +51,8 @@ enum class BenchmarkSend : unsigned {
     Failed,
 };
 enum class BenchmarkApply : unsigned {
-    NoResult,      // no finished run with recommended settings
+    NoResult,      // the last run did not finish
+    NotMeasured,   // it finished and recommends nothing: it measured the player's settings alone (no row)
     OtherGpu,      // the last result is from another graphics card
     OtherRenderer, // the last result is from another renderer: its costs and limits are not this one's
     InUse,         // the settings in use (with the changes waiting) are the recommended ones

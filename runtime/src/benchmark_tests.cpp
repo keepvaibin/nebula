@@ -3,12 +3,15 @@
 // planted fault its check must refuse. A check that a fault passes is no check: the last test runs them all and fails
 // when any is let through.
 #include "galaxy/benchmark.h"
+#include "galaxy/benchmark_plan.h"
+#include "galaxy/benchmark_settings.h"
 #include "galaxy/strict_json.h"
 
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -52,6 +55,107 @@ std::vector<double> known_frames() {
     for (std::size_t i = 0; i < 10u; ++i) frames[i * 97u + 3u] = 20.0;
     frames[500] = 100.0;
     return frames;
+}
+
+// ---- the steps ----
+
+std::string steps_of(const std::vector<bench::Item>& items) {
+    std::string out;
+    for (const bench::Item& item : items) {
+        out += (out.empty() ? "" : " ") + item.stage.id;
+        if (item.stage.grand) out += "+grand6";
+        if (item.kind == bench::Kind::Probe) out += "+probe" + std::to_string(static_cast<unsigned>(item.probe));
+        if (item.kind == bench::Kind::Thermal) out += "+again";
+    }
+    return out;
+}
+
+void plan_tests() {
+    const std::string built_in = "AstroGalaxy+grand6 CosmosGardenGalaxy HeavenlyBeachGalaxy SandClockGalaxy OceanFloaterLandGalaxy "
+                                 "IceVolcanoGalaxy BattleShipGalaxy HoneyBeeKingdomGalaxy";
+    // The menu's run: the eight stages in order and no probe, whatever lies beside the pak.
+    const std::string file = "CosmosGardenGalaxy 1 stage 5\nBattleShipGalaxy 1 probe 3\nCosmosGardenGalaxy 1 again 5\n";
+    for (const std::optional<std::string>& beside : {std::optional<std::string>(), std::optional<std::string>(file), std::optional<std::string>("")}) {
+        const bench::ChosenList menu = bench::choose_stages(false, beside);
+        check(!menu.from_file && !menu.file_refused, "the menu's run takes no file");
+        check(steps_of(bench::plan_steps(menu.list, false)) == built_in, "the menu's steps: " + steps_of(bench::plan_steps(menu.list, false)));
+        check(bench::plan_steps(menu.list, false).size() == bench::kBuiltInStageCount, "as many as it says");
+    }
+    // The command line's: the file where one names a stage, its probe and its stage again; else the built-in stages and probe.
+    const bench::ChosenList own = bench::choose_stages(true, file);
+    check(own.from_file && steps_of(bench::plan_steps(own.list, true)) ==
+                               "CosmosGardenGalaxy BattleShipGalaxy+probe0 BattleShipGalaxy+probe1 BattleShipGalaxy+probe2 BattleShipGalaxy+probe3 "
+                               "BattleShipGalaxy+probe4 BattleShipGalaxy+probe5 BattleShipGalaxy+probe6 CosmosGardenGalaxy+again",
+          "the file's steps: " + steps_of(bench::plan_steps(own.list, true)));
+    const bench::ChosenList malformed = bench::choose_stages(true, "no such stage\nBattleShipGalaxy 1 probe 3\n");
+    check(malformed.file_refused && !malformed.from_file, "a file that names no stage is refused");
+    const std::vector<bench::Item> whole = bench::plan_steps(malformed.list, true);
+    check(whole.size() == 15u, "and the built-in stages run with the probe");
+    // The probe follows its own stage, so no travel parts them; Honeyhive stays last.
+    check(whole[6].stage.id == "BattleShipGalaxy" && whole[6].kind == bench::Kind::Scene && whole[7].kind == bench::Kind::Probe &&
+              whole[13].kind == bench::Kind::Probe && whole[14].stage.id == "HoneyBeeKingdomGalaxy",
+          "the probe right after its stage");
+    // One row, a row written twice, and a list with no probe row.
+    check(steps_of(bench::plan_steps(bench::parse_stages("SandClockGalaxy 1 stage 5\n"), true)) == "SandClockGalaxy", "one row, no probe");
+    const bench::StageList twice = bench::parse_stages("BattleShipGalaxy 1 stage 5\nBattleShipGalaxy 1 stage 5\nBattleShipGalaxy 1 probe 3\n");
+    const std::vector<bench::Item> repeated = bench::plan_steps(twice, true);
+    check(repeated.size() == 9u && repeated[1].kind == bench::Kind::Probe && repeated[8].kind == bench::Kind::Scene,
+          "a stage twice is measured twice, the probe once");
+    check(bench::plan_steps(twice, false).size() == 2u, "and no probe when none is asked for");
+    check(bench::plan_steps(bench::parse_stages(""), true).empty(), "no list, no steps");
+}
+
+// ---- the settings a step asks for ----
+
+void settings_tests() {
+    render::RenderConfig player;
+    player.chosen.look = render::Look::RayTraced;
+    player.chosen.upscaler = render::UpscalerChoice::Dlss;
+    player.chosen.render_scale = 50u;
+    player.chosen.rt_preset = render::RtPreset::Custom;
+    player.chosen.present_mode = render::PresentMode::Vsync;
+    player.dynamic_resolution = true;
+    render::derive_engine_fields(player, 0u);
+    check(bench::same_settings(player, player), "the same settings");
+    render::RenderConfig other = player;
+    other.window_width += 100u;
+    other.window_height += 100u;
+    check(bench::same_settings(other, player), "the window's size is not a setting of the run's");
+    const auto differs = [&](const char* what, auto&& change) {
+        render::RenderConfig changed = player;
+        change(changed);
+        check(!bench::same_settings(changed, player), std::string("another ") + what + " is seen");
+    };
+    differs("render scale", [](render::RenderConfig& c) { c.chosen.render_scale = 67u; });
+    differs("exact height", [](render::RenderConfig& c) { c.internal_height = 1080u; });
+    differs("frame rate limit", [](render::RenderConfig& c) { c.max_fps = 30.0f; });
+    differs("present mode", [](render::RenderConfig& c) { c.chosen.present_mode = render::PresentMode::Immediate; });
+    differs("dynamic resolution", [](render::RenderConfig& c) { c.dynamic_resolution = false; });
+    differs("denoiser", [](render::RenderConfig& c) { c.chosen.rt_denoiser = render::RtDenoiser::BuiltIn; });
+    for (unsigned part = 0; part < render::kRtParts; ++part) {
+        differs("ray tracing level", [part](render::RenderConfig& c) {
+            c.chosen.rt_custom_levels[part] = static_cast<std::uint8_t>((c.chosen.rt_custom_levels[part] + 1u) % render::kRtPartLevels);
+        });
+    }
+
+    // A probe draws at its exact lines whatever the player renders at.
+    for (unsigned p = 0; p < static_cast<unsigned>(bench::ProbeCase::Count); ++p) {
+        const auto which = static_cast<bench::ProbeCase>(p);
+        const render::RenderConfig probe = bench::probe_config(player, which);
+        check(probe.chosen.render_scale == 100u && probe.upscaler == 0u && probe.chosen.upscaler == render::UpscalerChoice::Off &&
+                  !probe.dynamic_resolution && probe.frame_generation == 0u,
+              "a probe at the whole render scale, nothing enlarging it");
+        check(probe.internal_height == (which == bench::ProbeCase::Large ? 720u : 480u), "its lines");
+        check((probe.msaa_samples == 4u) == (which == bench::ProbeCase::Msaa) && probe.ambient_occlusion == (which == bench::ProbeCase::Ao) &&
+                  (probe.aa_mode == 1u) == (which == bench::ProbeCase::Smaa) && (probe.bloom != 0u) == (which == bench::ProbeCase::Bloom) &&
+                  probe.enhanced_lighting == (which == bench::ProbeCase::Enhanced),
+              "the one pass it prices, alone");
+    }
+
+    // The pixels as drawn: the targets' size and dynamic resolution's share of a side.
+    const std::uint64_t extent = std::uint64_t{1920u} << 32u | 1080u;
+    check(bench::drawn_pixels(extent, 16u) == 1920u * 1080u && bench::drawn_pixels(extent, 8u) == 960u * 540u, "the pixels drawn");
+    check(bench::drawn_pixels(0u, 16u) == 0u, "no scene yet: none");
 }
 
 // ---- frame times ----
@@ -429,6 +533,8 @@ void hook_tests() {
 
 int main() {
     try {
+        plan_tests();
+        settings_tests();
         frame_stats_tests();
         missed_slot_tests();
         breakdown_tests();

@@ -6,6 +6,7 @@
 #include "galaxy/diag_endpoint.h"
 #include "galaxy/strict_json.h"
 #include "galaxy/platform_paths.h"
+#include "galaxy/render/render_config.h"
 
 #include <algorithm>
 #include <cctype>
@@ -62,8 +63,21 @@ Rule integer() {
                    : std::string("not a whole number");
     };
 }
+// A whole number from `least` to `most`.
+Rule whole(double least, double most) {
+    return [least, most](const Value& v) {
+        if (v.type != Value::Number || !v.integer) return std::string("not a whole number");
+        return v.number >= least && v.number <= most ? std::string() : std::string("out of its range");
+    };
+}
 Rule number() {
     return [](const Value& v) { return v.type == Value::Number ? std::string() : std::string("not a number"); };
+}
+// A number from 0 to 1.
+Rule share() {
+    return [](const Value& v) {
+        return v.type == Value::Number && v.number >= 0.0 && v.number <= 1.0 ? std::string() : std::string("not a share");
+    };
 }
 Rule boolean() {
     return [](const Value& v) { return v.type == Value::Bool ? std::string() : std::string("not true or false"); };
@@ -77,6 +91,15 @@ Rule text(std::size_t max, bool quotes = false) {
 }
 Rule one_of(std::initializer_list<const char*> names) {
     std::vector<std::string> allowed(names.begin(), names.end());
+    return [allowed](const Value& v) {
+        if (v.type == Value::String && std::find(allowed.begin(), allowed.end(), v.text) != allowed.end()) return std::string();
+        return std::string("not one of the known values");
+    };
+}
+// One of a setting's names, from the table its file and the benchmark write it from.
+template <std::size_t N>
+Rule named(const char* const (&names)[N]) {
+    std::vector<std::string> allowed(std::begin(names), std::end(names));
     return [allowed](const Value& v) {
         if (v.type == Value::String && std::find(allowed.begin(), allowed.end(), v.text) != allowed.end()) return std::string();
         return std::string("not one of the known values");
@@ -103,6 +126,14 @@ Rule list(Rule item, std::size_t max) {
         return std::string();
     };
 }
+// A list of `count` entries, or of none where `or_none`.
+Rule exactly(std::size_t count, Rule item, bool or_none = false) {
+    const Rule each = list(std::move(item), count);
+    return [count, or_none, each](const Value& v) {
+        if (std::string error = each(v); !error.empty()) return error;
+        return v.items.size() == count || (or_none && v.items.empty()) ? std::string() : std::string("not its number of entries");
+    };
+}
 // An object whose keys are names (pass names, probe cases): short printable keys, each value by `item`.
 Rule names_to(Rule item, std::size_t max) {
     const Rule key_rule = text(48);
@@ -127,6 +158,7 @@ std::vector<Field> with(std::vector<Field> a, const std::vector<Field>& b) {
 
 const Rule& benchmark_schema() {
     static const Rule schema = [] {
+        // A field a result does not have is one its version of the benchmark did not write: the reader knows nothing of it.
         const Rule n = nullable(number());
         const Rule settings = object({{"internal_height", integer()}, {"aspect_mode", integer()}, {"upscaler", integer()},
                                       {"msaa_samples", integer()}, {"aa", integer()}, {"smaa_quality", integer()},
@@ -134,7 +166,36 @@ const Rule& benchmark_schema() {
                                       {"enhanced_lighting", boolean()}, {"per_pixel_lighting", boolean()},
                                       {"bloom", integer()}, {"vsync_interval", integer()}, {"max_fps", n},
                                       {"frame_generation", integer()},
-                                      {"display_mode", integer()}});
+                                      {"display_mode", integer()},
+                                      {"look", named(render::kLookNames)},
+                                      {"render_scale", whole(0.0, render::kRenderScaleMax)},
+                                      {"upscaler_chosen", named(render::kUpscalerNames)},
+                                      {"temporal_quality", whole(0.0, 100.0)},
+                                      {"spatial_quality", whole(0.0, 100.0)},
+                                      {"dynamic_resolution", boolean()},
+                                      {"hdr", boolean()},
+                                      {"anisotropic_filtering", whole(0.0, 16.0)},
+                                      {"curved_surfaces", boolean()},
+                                      {"sharpness", whole(0.0, 100.0)},
+                                      {"present_mode", named(render::kPresentModeNames)},
+                                      {"reflex", named(render::kReflexNames)},
+                                      {"rt_preset", named(render::kRtPresetNames)},
+                                      {"rt_levels", exactly(render::kRtParts, whole(0.0, render::kRtPartLevels - 1u))},
+                                      {"rt_denoiser", named(render::kRtDenoiserNames)}});
+        // What ran (benchmark.cpp write_observed), null where no picture told.
+        const Rule observed = nullable(object(
+            {{"scene_size", exactly(2u, whole(1.0, 65535.0), true)},
+             {"dynamic_resolution", boolean()},
+             {"resolution_share", nullable(object({{"lowest", share()}, {"highest", share()}, {"average", share()}}))},
+             {"msaa_samples", whole(0.0, 64.0)},
+             {"upscaler", one_of({"none", "FSR 1", "FSR 3.1", "DLSS", "XeSS", "SGSR 2", "MetalFX"})},
+             {"ray_tracing", boolean()},
+             {"denoiser", one_of({"none", "built-in", "ray reconstruction", "metalfx denoised"})},
+             {"frame_generation", boolean()},
+             {"hdr", boolean()},
+             {"waits_for_refresh", boolean()}}));
+        const Rule simulation = named(bench::kSimulationNames);
+        const Rule basis = named(bench::kLimiterBasisNames);
         const Rule spread = nullable(object({{"average", n}, {"p99", n}, {"worst", n}}));
         const Rule limiter = one_of({"gpu", "render thread", "game thread", "display", "game frames", "waiting"});
         // benchmark_stats.h: average FPS, the 10%, 1% and 0.1% lows, the frame-time percentiles and the stutters.
@@ -202,11 +263,16 @@ const Rule& benchmark_schema() {
              {"scenario", integer()},
              {"grand_stars", integer()},
              {"settings_held", boolean()},
+             {"settings_moved", boolean()},
+             {"observed", observed},
              {"output", list(integer(), 2)},
              {"output_moved", boolean()},
              {"pixels", n},
              {"load", object({{"ms", n}, {"read_mb", n}, {"pipelines", integer()}, {"textures", integer()}})},
              {"limiter", limiter},
+             {"frame_limited", boolean()},
+             {"limiter_basis", basis},
+             {"simulation", simulation},
              {"gpu_ms", spread},
              {"gpu_passes", names_to(object({{"average", n}, {"p99", n}, {"share", n}}), 32)},
              {"cpu_ms", object({{"game", spread}, {"render", spread}, {"audio", n}})},
@@ -223,7 +289,8 @@ const Rule& benchmark_schema() {
         const Rule run = object({
             {"part", one_of({"yours"})},
             {"measured_with", settings},
-            {"summary", object(with({{"limiter", limiter}, {"display_limited", boolean()}}, frames))},
+            {"summary", object(with({{"limiter", limiter}, {"frame_limited", boolean()}, {"limiter_basis", basis},
+                                     {"simulation", simulation}, {"display_limited", boolean()}}, frames))},
             {"scenes", list(scene, 16)},
         });
         const Rule probe_run = object({{"case", text(48)}, {"settings_held", boolean()}, {"pixels", n},
@@ -245,9 +312,10 @@ const Rule& benchmark_schema() {
                                {"ram_mb", integer()}, {"os", text(96)}, {"output", list(integer(), 2)},
                                {"refresh_hz", n}})},
             {"mods_loaded", boolean()},
+            {"test_mode", named(bench::kTestModeNames)},
             {"settings", settings},
             {"cold_compile", cold_compile},
-            {"limits", list(text(256), 8)},
+            {"limits", list(text(256), 16)},
             {"runs", list(run, 2)},
             {"probe", object({{"stage", text(64)},
                               {"runs", list(probe_run, 16)},
@@ -264,6 +332,8 @@ const Rule& benchmark_schema() {
                                                         {"recommended", integer()}}),
                                                 16)}}))},
             {"summary", object({{"verdict", one_of({"fits", "cpu_bound", "below_target", "none"})},
+                                {"one_configuration", boolean()}, {"simulation", simulation},
+                                {"frame_limited", boolean()}, {"limiter_basis", basis},
                                 {"average_fps", n}, {"low_10_fps", n}, {"low_1_fps", n}, {"game_steps_per_s", n},
                                 {"game_steps_low_1_per_s", n}, {"spare_percent", n},
                                 {"limiter", limiter}, {"worst_stage", text(64)}})},

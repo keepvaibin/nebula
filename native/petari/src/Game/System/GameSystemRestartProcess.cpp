@@ -135,10 +135,13 @@ void GameSystemRestartProcess::exeIdle() {
             mHoldSteps = 0;
         }
     }
-    if (!MR::isCurrentScene(SceneKind_Boot) && NebulaLauncher::takeReset()) {
+    const NebulaLauncher::Reset reset =
+        MR::isCurrentScene(SceneKind_Boot) ? NebulaLauncher::Reset_None : NebulaLauncher::takeReset();
+    if (reset != NebulaLauncher::Reset_None) {
         mResetOperation = ResetOperation_ApplicationReset;
         mReloadSaves = true;
-        beginFadeOut(false);
+        // A run's end has faded to black itself: fading out again would show its last stage once more.
+        beginFadeOut(reset == NebulaLauncher::Reset_Black);
     }
 }
 

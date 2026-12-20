@@ -66,10 +66,78 @@ void step_span_tests() {
           "a span is its six steps' time per step");
 }
 
+// What holds the pictures: a rate they cannot pass, else the busiest part, and how far the name can be trusted.
+void limiter_tests() {
+    namespace bench = galaxy::bench;
+    const auto steady = [](double hz) { return bench::frame_stats(std::vector<double>(1200u, 1000.0 / hz)); };
+    const auto limits = [](double refresh, unsigned interval, double limit, bool game_paced, bool generated) {
+        bench::RateLimits l;
+        l.refresh_hz = refresh;
+        l.vsync_interval = interval;
+        l.frame_limit = limit;
+        l.game_paced = game_paced;
+        l.generated = generated;
+        return l;
+    };
+    const auto is = [](const bench::Ceiling& c, const char* limiter, bool frame_limit) {
+        return c.limiter != nullptr && std::string(c.limiter) == limiter && c.frame_limit == frame_limit;
+    };
+    // The player's own 60: theirs whether pictures are made between the game's steps or not.
+    check(is(bench::ceiling_of(steady(60.0), limits(144.0, 0u, 60.0, false, true)), "waiting", true),
+          "a 60 limit with interpolation is the player's limit, never the game's frames");
+    check(is(bench::ceiling_of(steady(60.0), limits(144.0, 0u, 60.0, false, false)), "waiting", true),
+          "a 60 limit without pictures between is the player's too");
+    check(is(bench::ceiling_of(steady(120.0), limits(240.0, 0u, 120.0, false, true)), "waiting", true), "a 120 limit");
+    check(is(bench::ceiling_of(steady(60.0), limits(144.0, 1u, 60.0, false, true)), "waiting", true),
+          "a 60 limit under VSync on a faster display");
+    // The 60 nobody chose.
+    check(is(bench::ceiling_of(steady(60.0), limits(144.0, 0u, 0.0, false, false)), "game frames", false),
+          "no limit and no pictures between: the game's own 60");
+    check(is(bench::ceiling_of(steady(60.0), limits(240.0, 0u, 60.0, true, false)), "game frames", false),
+          "the 60 that frame generation runs on is the game's");
+    check(bench::ceiling_of(steady(60.0), limits(144.0, 0u, 0.0, false, true)).limiter == nullptr,
+          "60 with pictures made between and no limit is no ceiling");
+    // The display.
+    check(is(bench::ceiling_of(steady(60.0), limits(60.0, 1u, 60.0, false, true)), "display", false), "VSync at 60 is the display's");
+    check(is(bench::ceiling_of(steady(72.0), limits(144.0, 2u, 0.0, false, true)), "display", false), "every second refresh");
+    check(is(bench::ceiling_of(steady(60.0), limits(60.0, 0u, 60.0, false, true)), "waiting", true),
+          "the limit and the refresh alike without VSync: the limit");
+    check(bench::ceiling_of(steady(97.0), limits(144.0, 1u, 120.0, false, true)).limiter == nullptr, "under every limit: none");
+    check(bench::ceiling_of(bench::FrameStats{}, limits(60.0, 1u, 60.0, false, false)).limiter == nullptr, "no pictures: none");
+
+    const bench::Ceiling open;
+    const auto named = [&](double frame, double gpu, double render, double game) {
+        return std::string(bench::limiter_of(frame, gpu, render, game, open));
+    };
+    check(named(10.0, 9.0, 4.0, 3.0) == "gpu" && named(10.0, 4.0, 9.0, 3.0) == "render thread" && named(10.0, 4.0, 3.0, 9.0) == "game thread",
+          "the busiest part");
+    check(named(10.0, 1.0, 1.0, 1.0) == "waiting", "nothing busy half the frame: waiting");
+    check(named(10.0, -1.0, 9.0, 2.0) == "render thread", "no GPU times: the busiest of what is known");
+
+    using Basis = bench::LimiterBasis;
+    check(bench::limiter_basis("render thread", true, false) == Basis::Measured && bench::limiter_basis("render thread", false, false) == Basis::Estimated,
+          "a thread named without the GPU's times is an estimate");
+    check(bench::limiter_basis("waiting", false, false) == Basis::Undetermined, "nothing busy and no GPU times: not determined");
+    check(bench::limiter_basis("waiting", false, true) == Basis::Measured && bench::limiter_basis("display", false, false) == Basis::Measured,
+          "a rate that held is measured without GPU times");
+    // The verdict's processor: a measured thread alone. A busier GPU may stand beside an estimate.
+    check(bench::thread_bound("game thread", Basis::Measured) && bench::thread_bound("render thread", Basis::Measured), "a measured thread");
+    check(!bench::thread_bound("render thread", Basis::Estimated) && !bench::thread_bound("gpu", Basis::Measured) &&
+              !bench::thread_bound("waiting", Basis::Measured) && !bench::thread_bound("display", Basis::Measured),
+          "an estimate, the GPU, a limit and the display are not the processor");
+    // Steps that fall behind are told on their own, and name no cause.
+    check(bench::simulation_of(steady(60.0)) == bench::Simulation::Holds && bench::simulation_of(steady(50.0)) == bench::Simulation::Behind &&
+              bench::simulation_of(bench::FrameStats{}) == bench::Simulation::Unknown,
+          "the game's steps judged apart");
+    check(std::string(bench::verdict_of(steady(140.0), steady(50.0), bench::thread_bound("gpu", Basis::Measured))) == "below_target",
+          "steps behind while the GPU is the limit: never called the processor's");
+}
+
 int main() {
     namespace bench = galaxy::bench;
     try {
         verdict_tests();
+        limiter_tests();
         step_span_tests();
         {
             // 990 frames of 10 ms and 10 of 50 ms: 10.4 s in all.
