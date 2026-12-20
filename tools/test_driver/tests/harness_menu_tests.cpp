@@ -3,12 +3,14 @@
 // plan in a process of its own (the harness keeps one run's state), so the program starts itself once for each.
 #include "harness.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -22,8 +24,26 @@ bool s_quit = false;
 int s_refusals = 0;  // how many times a step is not done yet before it is
 int s_refused = 0;
 
+// Another thread of the host's, as its window's is: it writes a log line before it does what it was asked, and the call waits
+// for it, 2 s at most. The harness's own log_line must take that line meanwhile (a lock held over the call never lets it).
+bool s_logs = false;
+int s_late = 0;  // how many calls waited their 2 s out
+std::vector<std::thread> s_threads;
+void other_thread_logs(const char* line) {
+    if (!s_logs) return;
+    const auto taken = std::make_shared<std::atomic<bool>>(false);
+    s_threads.emplace_back([taken, text = std::string(line)] {
+        harness::log_line("[power]", text.c_str());
+        taken->store(true);
+    });
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!taken->load() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    s_late += taken->load() ? 0 : 1;
+}
+
 uint32_t menu_step(void*, const char* step, char* shown, uint32_t size) {
     const std::string text = step;
+    other_thread_logs("the menu answers");
     std::snprintf(shown, size, "the menu is at \"import_result\"; its rows: >[\"IMPORTED\"]");
     if (text == "shown") return 0u;
     if (text == "press\tS.NO_SUCH") return 0u;
@@ -65,6 +85,7 @@ struct Case {
     const char* never;    // not in the facts
     const char* asked;    // the steps done, ',' between them
     int most_ms;
+    bool logs = false;    // another of the host's threads writes a log line during each call
 };
 
 int run(const Case& c, const std::filesystem::path& folder) {
@@ -73,10 +94,18 @@ int run(const Case& c, const std::filesystem::path& folder) {
     NebulaHostForExtension host{};
     host.size = sizeof(host);
     host.menu_open = [](void*) -> uint32_t { return s_open ? NEBULA_EXT_MENU_SETTINGS : NEBULA_EXT_MENU_NONE; };
-    host.menu_key = [](void*, uint32_t) { s_asked.push_back("key"); };
+    host.menu_key = [](void*, uint32_t) {
+        other_thread_logs("the window's thread took the key");
+        s_asked.push_back("key");
+    };
+    host.resize_window = [](void*, uint32_t, uint32_t) {
+        other_thread_logs("the window has its size");
+        s_asked.push_back("size");
+    };
     if (c.steps) host.menu_step = menu_step;
     s_open = c.open;
     s_refusals = c.refusals;
+    s_logs = c.logs;
     const auto began = std::chrono::steady_clock::now();
     (void)harness::start(&host, (folder / "plan.txt").string(), [](const std::string&) {}, [] { s_quit = true; });
     bool title = false;
@@ -90,6 +119,7 @@ int run(const Case& c, const std::filesystem::path& folder) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+    for (std::thread& thread : s_threads) thread.join();
     const std::string facts = read(folder / "facts.jsonl");
     std::string asked;
     for (const std::string& step : s_asked) asked += (asked.empty() ? "" : ",") + step;
@@ -103,6 +133,7 @@ int run(const Case& c, const std::filesystem::path& folder) {
     std::istringstream wanted(c.facts);
     for (std::string part; std::getline(wanted, part, '|');) expect(facts.find(part) != std::string::npos, "its facts have " + part);
     expect(c.never[0] == '\0' || facts.find(c.never) == std::string::npos, std::string("its facts do not have ") + c.never);
+    expect(s_late == 0, "no call waits for a thread that waits for the harness");
     expect(asked == c.asked, std::string("the menu did ") + c.asked);
     expect(ms <= c.most_ms, "it ended in " + std::to_string(c.most_ms) + " ms, not " + std::to_string(ms));
     return failed;
@@ -134,6 +165,8 @@ int main(int argc, char** argv) {
         {"a limit past 10 s is refused", "step menu 10001 do " + hex("press\tS.DONE") + "\nstep 20 end\n", false, true, 0,
          "\"verdict\":\"harness-error\"|waits 1 to 10000 ms", "harness.end", "", 3000},
         {"no limit is refused", "step menu x do 00\nstep 20 end\n", false, true, 0, "\"verdict\":\"harness-error\"", "harness.end", "", 3000},
+        {"another thread's log line is taken while the host is asked", "step 1 key up\nstep 2 window 640 360\n" + done + "step after key up\ncond log the menu answers\ntimeout 60\nstep 60 end\n",
+         false, true, 2, "\"did\":\"press S.DONE\"|\"key\":\"harness.end\"", "\"verdict\":\"fail\"", "key,size,press\tS.DONE,key", 1900, true},
         {"a fact step with no fact is refused", "step menu 400 fact\nstep 20 end\n", false, true, 0, "waits for no fact", "harness.end", "", 3000},
     };
     const std::filesystem::path root = std::filesystem::temp_directory_path() / "nebula_harness_menu_tests";

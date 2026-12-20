@@ -502,6 +502,7 @@ struct State {
     // The log lines since a step last ran (cleared there, kept to 4096): an after step armed later matches its log
     // conditions against them, so a line its step before wrote (a take-out's mod saying it went) is not missed.
     std::deque<std::string> since_step;
+    std::size_t log_lines = 0u;  // every line since_step was given
     std::vector<std::regex*> log_watch;
     bool finished = false;
     // The end step's frame while a picture it follows is still to be taken by a present (picture_path ends the run).
@@ -513,6 +514,19 @@ struct State {
 
 std::recursive_mutex g_lock;
 LumaHarness g_service{};
+
+// The host asked for something by a thread that holds g_lock (frame), which gives it up for the call and has it back
+// after. The host may wait there for another of its threads (a key, a window's size: 2 s at most) or take a lock of its
+// own (the settings menu's), while that other thread, or the one that holds that lock, writes a log line, which waits for
+// g_lock (log_line): each waited for the other, for 2 s or for good (consent/6402b-escape, 12-20).
+template <class Call>
+auto ask_host(Call&& call) {
+    struct GivenUp {
+        GivenUp() { g_lock.unlock(); }
+        ~GivenUp() { g_lock.lock(); }
+    } given_up;
+    return call();
+}
 
 std::int64_t test_frame() {
     return g.base ? static_cast<std::int64_t>(g.game_frame) - static_cast<std::int64_t>(*g.base) : -1;
@@ -1141,21 +1155,21 @@ void run_step(Step& s, std::int64_t now) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host takes no menu keys");
             return;
         }
-        g.host->menu_key(g.host->host, s.key);
+        ask_host([&] { g.host->menu_key(g.host->host, s.key); });
         break;
     case Action::Window:
         if (g.host == nullptr || g.host->resize_window == nullptr) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot size its window");
             return;
         }
-        g.host->resize_window(g.host->host, s.width, s.height);
+        ask_host([&] { g.host->resize_window(g.host->host, s.width, s.height); });
         break;
     case Action::LoseDevice:
         if (g.host == nullptr || g.host->lose_gpu_device == nullptr) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot lose its graphics device");
             return;
         }
-        g.host->lose_gpu_device(g.host->host);
+        ask_host([&] { g.host->lose_gpu_device(g.host->host); });
         break;
     case Action::Text:
         if (g.host == nullptr || g.host->size < offsetof(NebulaHostForExtension, type_text) + sizeof(g.host->type_text) ||
@@ -1163,7 +1177,7 @@ void run_step(Step& s, std::int64_t now) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host has no text entry");
             return;
         }
-        g.host->type_text(g.host->host, s.text.c_str());
+        ask_host([&] { g.host->type_text(g.host->host, s.text.c_str()); });
         break;
     case Action::Settings:
         if (g.host == nullptr || g.host->size < offsetof(NebulaHostForExtension, open_settings) + sizeof(g.host->open_settings) ||
@@ -1171,7 +1185,7 @@ void run_step(Step& s, std::int64_t now) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot open its Settings");
             return;
         }
-        g.host->open_settings(g.host->host, s.key);
+        ask_host([&] { g.host->open_settings(g.host->host, s.key); });
         break;
     case Action::SettingsRow:
         if (g.host == nullptr ||
@@ -1180,7 +1194,7 @@ void run_step(Step& s, std::int64_t now) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot choose a Settings row");
             return;
         }
-        if (g.host->choose_settings_row(g.host->host, s.text.c_str()) == 0u) {
+        if (ask_host([&] { return g.host->choose_settings_row(g.host->host, s.text.c_str()); }) == 0u) {
             finish("fail", "step " + std::to_string(s.number) + ": the open Settings page has no row " + s.text);
             return;
         }
@@ -1210,7 +1224,7 @@ void run_step(Step& s, std::int64_t now) {
         }
         const auto seen = g.writes.find("takeout." + s.mod);
         s.writes_before = seen != g.writes.end() ? seen->second : 0u;
-        g.host->take_out_mod(g.host->host, s.mod.c_str());
+        ask_host([&] { g.host->take_out_mod(g.host->host, s.mod.c_str()); });
         if (s.wait_fact) {
             s.waiting = true;
             s.wait_from = now;
@@ -1226,7 +1240,7 @@ void run_step(Step& s, std::int64_t now) {
         }
         const auto seen = g.writes.find("reload." + s.mod);
         s.writes_before = seen != g.writes.end() ? seen->second : 0u;
-        g.host->reload_mod(g.host->host, s.mod.c_str());
+        ask_host([&] { g.host->reload_mod(g.host->host, s.mod.c_str()); });
         if (s.wait_fact) {
             s.waiting = true;
             s.wait_from = now;
@@ -1240,7 +1254,7 @@ void run_step(Step& s, std::int64_t now) {
             finish("harness-error", "step " + std::to_string(s.number) + ": this host cannot forget a mod");
             return;
         }
-        g.host->forget_mod(g.host->host, s.mod.c_str());
+        ask_host([&] { g.host->forget_mod(g.host->host, s.mod.c_str()); });
         break;
     }
     s.done = true;
@@ -1512,7 +1526,8 @@ static std::string menu_shown(const char* step = "shown", std::uint32_t* result 
         return "this host takes no steps in its settings menu";
     }
     std::vector<char> shown(8192u, '\0');
-    const std::uint32_t done = g.host->menu_step(g.host->host, step, shown.data(), static_cast<std::uint32_t>(shown.size()));
+    const std::uint32_t done =
+        ask_host([&] { return g.host->menu_step(g.host->host, step, shown.data(), static_cast<std::uint32_t>(shown.size())); });
     if (result != nullptr) *result = done;
     return shown.data();
 }
@@ -1524,6 +1539,7 @@ static void run_menu_step(Step& s) {
     const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(now - *s.menu_from);
     std::string did, shown;
     bool done = false;
+    const std::size_t lines_before = g.log_lines;
     if (s.action == Action::Menu) {
         did = s.text;
         std::replace(did.begin(), did.end(), '\t', ' ');
@@ -1539,9 +1555,14 @@ static void run_menu_step(Step& s) {
         done = std::all_of(s.conds.begin(), s.conds.end(), [](const Cond& c) { return holds(c); });
         if (!done) shown = menu_shown();
     }
+    if (g.finished) {
+        return;  // ended by another thread while the host was asked
+    }
     if (done) {
         s.done = true;
-        g.since_step.clear();
+        // The lines written while the host did it are the next step's to wait for.
+        const std::size_t newer = std::min(g.log_lines - lines_before, g.since_step.size());
+        g.since_step.erase(g.since_step.begin(), g.since_step.end() - static_cast<std::ptrdiff_t>(newer));
         write_fact("menu.step", "{\"step\":" + std::to_string(s.number) + ",\"did\":" + json_string(did) + ",\"ms\":" +
                                     std::to_string(waited.count()) + "}");
     } else if (waited >= s.limit) {
@@ -1553,7 +1574,8 @@ static void run_menu_step(Step& s) {
 // Frame 0 waits for the title screen, and the start waits under an open menu for the player's answer. With no step left
 // to give it, the run would stand there until its limit: it ends after 10 s and says what the menu shows.
 static void watch_held_start() {
-    const bool open = g.host != nullptr && g.host->menu_open != nullptr && g.host->menu_open(g.host->host) != NEBULA_EXT_MENU_NONE;
+    const bool open = g.host != nullptr && g.host->menu_open != nullptr &&
+                      ask_host([&] { return g.host->menu_open(g.host->host); }) != NEBULA_EXT_MENU_NONE;
     if (!open || g.title_seen) {
         g.held_from.reset();
         return;
@@ -1792,6 +1814,7 @@ void log_line(const char* tag, const char* line) {
     const std::string text = std::string(tag) + " " + line;
     g.last_log = text;
     g.since_step.push_back(text);
+    ++g.log_lines;
     if (g.since_step.size() > 4096u) {
         g.since_step.pop_front();
     }
