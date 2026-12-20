@@ -74,7 +74,7 @@ float2 pixel_of(float3 q) {
     return float2((slope.x - g_ray.y) / g_ray.x, (slope.y - g_ray.w) / g_ray.z);
 }
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);

@@ -39,7 +39,7 @@ float4 stored(float3 light, float frames) {
     return g_pass.z != 0u ? float4(light, 1.0f) : float4(light.x, frames, light.y, light.z);
 }
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);

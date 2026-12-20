@@ -37,7 +37,7 @@ groupshared uint s_away[kTile * kTile];   // the distance; 1 over it where a sur
 groupshared uint s_slot[kTile * kTile];   // the object's slot
 groupshared uint s_face[kTile * kTile];   // the shading normal and the roughness
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);

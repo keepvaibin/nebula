@@ -39,7 +39,7 @@ groupshared uint s_slot[kTile * kTile];      // the object's slot
 groupshared uint s_facing[kTile * kTile];    // its packed normal (0 where no surface)
 groupshared float s_variance[kTile * kTile];
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_deviation.GetDimensions(width, height);

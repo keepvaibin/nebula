@@ -720,8 +720,17 @@ bool a_passes_groups_are_its_grids() {
             return 0;
         }
         const std::string size = text.substr(at + 12u, text.find(')', at) - at - 12u);
-        return size == "16, 16, 1" || (size == "kGroupSide, kGroupSide, 1" && (holds(text, "kGroupSide = 16,") || holds(text, "kGroupSide = 16;") || holds(text, "kGroupSide = 16u,"))) ? 16 : size == "8, 8, 1" ? 8 : 0;
+        // In numbers: Metal's translation (tools/dev/translate_rt_shaders_msl.py threads_of) reads them from the source and refuses a name.
+        // The name the pass counts by is the same number.
+        const bool named = holds(text, "kGroupSide = "), sixteen = holds(text, "kGroupSide = 16,") || holds(text, "kGroupSide = 16;") || holds(text, "kGroupSide = 16u,");
+        return size == "16, 16, 1" && (!named || sixteen) ? 16 : size == "8, 8, 1" && !named ? 8 : 0;
     };
+    const std::string in_numbers = "static const int kGroupSide = 16;\n[numthreads(16, 16, 1)]";
+    if (!expect(side_of(in_numbers) == 16 && side_of("static const int kGroupSide = 16;\n[numthreads(kGroupSide, kGroupSide, 1)]") == 0 &&
+                    side_of("static const int kGroupSide = 8;\n[numthreads(16, 16, 1)]") == 0,
+                "a group's size is told in numbers, and a name or another number beside it is refused")) {
+        return false;
+    }
     int nodes = 0, wide = 0, wrong = 0, told = 0;
     for (std::size_t at = walk.find("{RtShader::"); at != std::string::npos; at = walk.find("{RtShader::", at + 1u)) {
         const std::size_t end = walk.find(',', at), grid_at = walk.find("RtGrid::", at), next = walk.find("{RtShader::", at + 1u);

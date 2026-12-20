@@ -71,7 +71,7 @@ int taps_of(float footprint, int step_) {
     return int(min(ceil(footprint / float(step_)), 3.0f)) - 1;
 }
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);

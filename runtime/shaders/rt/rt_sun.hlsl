@@ -180,7 +180,7 @@ float4 sun_unpacked(uint2 packed) {
     return f16tof32(uint4(packed.x, packed.x >> 16u, packed.y, packed.y >> 16u));
 }
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_sun_raw.GetDimensions(width, height);

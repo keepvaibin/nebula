@@ -50,7 +50,7 @@ float4 near_seen(int here, float4 guide, float3 normal) {
     return weight > 0.0f ? sum / weight : float4(1.0f, 0.0f, 0.0f, 0.0f);
 }
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height, half_width, half_height;
     g_out.GetDimensions(width, height);

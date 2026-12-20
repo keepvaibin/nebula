@@ -81,7 +81,7 @@ float was_at(int2 at, float4 near, int2 size) {
     return was.a > 0.0f ? dot(was.rgb, (1.0f / 3.0f).xxx) : -1.0f;
 }
 
-[numthreads(kGroupSide, kGroupSide, 1)]
+[numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint flat : SV_GroupIndex) {
     uint width, height;
     g_out.GetDimensions(width, height);
