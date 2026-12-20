@@ -471,8 +471,9 @@ void entries(const void* file, std::uint32_t offset, std::uint32_t stride, std::
     }
 }
 
-// The forms of material `material` (FORM, nebula_model.h NebulaModelFormEntry) whose first stage reads a map as its
-// colour, or that read its painted reflection's map (`environment`, the material's slot: RtLook::environment): each
+// The forms of material `material` (FORM, nebula_model.h NebulaModelFormEntry) that read a map: as the first stage's
+// colour, as its painted reflection (`environment`, the material's slot: RtLook::environment) or in any other way (one
+// that takes only a map's alpha): its surface record reads its maps by them (rt_glue.cpp rt_record_of). Each
 // map's place in the draw's texture table (the form's map numbers, FTEX, in order: Material.cpp builds the table so)
 // and, for an alpha-tested form, its one compare. A test the program makes by itself (NEBULA_FORM_ALPHA_PROGRAM) is
 // none here: a ray meets that draw whole.
@@ -500,7 +501,7 @@ void form_maps_of(const void* file, const NebulaModelView& view, std::uint32_t m
                 found.environment = static_cast<std::uint8_t>(k);
             }
         }
-        if (found.map == 0xFFu && found.environment == 0xFFu) {
+        if (!found.names_a_map()) {
             continue;
         }
         const bool tested = found.map != 0xFFu && form.kind == NEBULA_FORM_KIND_ALPHA_TESTED &&

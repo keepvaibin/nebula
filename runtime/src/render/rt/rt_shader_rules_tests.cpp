@@ -609,6 +609,32 @@ bool maps_are_read_at_their_footprint() {
     return ok;
 }
 
+// Every draw a ray meets has its maps, whatever the raster did with it: the two places that read a draw's table walk it
+// first (rt_draw_maps.h; the walk itself on the registries' tables: gpu_sampler_tests.cpp), and no class of draw is left out.
+bool every_traced_draw_has_its_maps() {
+    std::ifstream glue_in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream glue_text;
+    glue_text << glue_in.rdbuf();
+    const std::string glue = glue_text.str();
+    const std::string sprites = body(glue, "void RenderCore::rt_mirror_sprites(");
+    const std::size_t items_at = glue.find(" RenderCore::rt_scene_items(");
+    bool ok = expect(!sprites.empty() && items_at != std::string::npos, "rt_mirror_sprites and rt_scene_items are read");
+    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);");
+    ok &= expect(sprite_walk != std::string::npos && sprite_walk < sprites.find("core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap)") &&
+                     sprites.find("list_pairs") == std::string::npos,
+                 "a mirrored particle's table is walked before its maps are read");
+    if (items_at != std::string::npos) {
+        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer,", items_at);
+        const std::size_t map = glue.find("draw_map_of(registries_, item, drawn_material)", items_at);
+        const std::size_t site = glue.find("site_maps.list_pairs", items_at);
+        const std::size_t record = glue.find("rt_record_of(registries_, item, material", items_at);
+        ok &= expect(walk != std::string::npos && map != std::string::npos && site != std::string::npos && record != std::string::npos && walk < map &&
+                         walk < site && walk < record,
+                     "a traced draw's table is walked before its map, a code-drawn part's or its surface record is read");
+    }
+    return ok;
+}
+
 // E2E P0-6: a stage between two wide suns across from each other (Melty Molten's lava) lights every surface by the one it
 // faces (rt_frame.hlsli rt_sun_about): by one alone, the ground Mario starts on there had its back to it and took none.
 // No surface's shading reads g_sun.xyz itself; the air alone does, and the filter's width, the same either way.
@@ -1755,6 +1781,7 @@ int main(int argc, char** argv) {
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
     ok &= maps_are_read_at_their_footprint();
+    ok &= every_traced_draw_has_its_maps();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
     ok &= a_groups_taps_are_its_tiles();
