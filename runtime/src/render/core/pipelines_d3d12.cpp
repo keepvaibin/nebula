@@ -588,8 +588,16 @@ gpu::Pipeline* Pipelines::build_fast(const PipelineEntry&, unsigned, unsigned) {
 }
 
 void Pipelines::destroy_all() noexcept {
+    const auto began = std::chrono::steady_clock::now();
+    const std::size_t count = owned_.size();
     owned_.clear();
+    const auto released = std::chrono::steady_clock::now();
     release_driver_cache();
+    const auto ms = [](auto from, auto to) { return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count()); };
+    if (const auto done = std::chrono::steady_clock::now(); done - began > std::chrono::milliseconds(250)) {
+        std::fprintf(stderr, "[pipelines] the release of %zu pipelines took %lld ms, the cache %lld ms\n", count,
+                     ms(began, released), ms(released, done));
+    }
 }
 
 std::size_t Pipelines::save_cache() noexcept {

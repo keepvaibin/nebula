@@ -51,11 +51,4 @@ water_ripple_fused	../water/water_ripple_fused.hlsl	ripple_fused	extra
 water_displace_clipmap	../water/water_displace_clipmap.hlsl	displace_clipmap	extra
 water_displace_surface	../water/water_displace_clipmap.hlsl	displace_surface	extra
 water_gather_blas	../water/water_displace_clipmap.hlsl	gather_blas	extra
-water_caustics_clear	../water/water_caustics_splat.hlsl	caustics_clear	extra
-water_caustics_splat	../water/water_caustics_splat.hlsl	caustics_splat	extra
-water_caustics_resolve	../water/water_caustics_splat.hlsl	caustics_resolve	extra
-water_ribbon_material	../water/waterfall_ribbon.hlsl	ribbon_material	extra
 water_ribbon_plunge	../water/waterfall_ribbon.hlsl	ribbon_plunge	extra
-water_froxel_inject	../water/water_froxels.hlsl	froxel_inject	extra
-water_froxel_integrate	../water/water_froxels.hlsl	froxel_integrate	extra
-water_enhanced	../water/water_enhanced.hlsl	water_enhanced	extra

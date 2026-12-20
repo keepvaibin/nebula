@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Where a mirror's picture moves from frame to frame: the motion the denoiser's guides give a reflection (rt_rr_guides.hlsl).
+// Plain arithmetic on what it is handed, so the same text runs on the processor (rt/rt_rr_motion_tests.cpp).
+//
+// What a flat mirror shows stands behind it: the point O its ray met, seen across the mirror's plane. The eye sees that
+// image V at the surface point plus the ray's length along its own ray. V is a place of its own, not a place on the mirror:
+// while neither mirror nor O moves it stays put in the world, whatever the eye does, and so moves over the surface as the
+// eye goes by. Its place in the frame before is therefore that frame's camera's view of it, its step as well as its turn.
+// Where the mirror itself moved, V is O seen across the plane where the mirror was then.
+#ifndef NEBULA_RT_RR_MOTION_HLSLI
+#define NEBULA_RT_RR_MOTION_HLSLI
+
+#ifndef RT_OUT
+#define RT_OUT(type) out type
+#endif
+
+static const float kRrFarImage = 100000.0f;  // what a mirror shows of the open sky, or of nothing known: this far along the eye's ray
+
+// A row of the camera's move (a 3x4 matrix, rt_frame.hlsli g_before) on a direction.
+float rr_row(float4 row, float3 way) {
+    return row.x * way.x + row.y * way.y + row.z * way.z;
+}
+// A place of this frame's eye space in the frame before's, by the camera's move.
+float3 rr_before(float4 row0, float4 row1, float4 row2, float3 at) {
+    return float3(rr_row(row0, at) + row0.w, rr_row(row1, at) + row1.w, rr_row(row2, at) + row2.w);
+}
+
+// The pixel the frame before saw a place of its eye space at (`ray_before`: rt_eye_ray's terms then). False behind its eye.
+bool rr_seen_before(float4 ray_before, float3 at, RT_OUT(float2) pixel) {
+    pixel = float2(0.0f, 0.0f);
+    if (at.z >= -1.0f) {
+        return false;
+    }
+    pixel = float2((at.x / -at.z - ray_before.y) / ray_before.x, (at.y / -at.z - ray_before.w) / ray_before.z);
+    return true;
+}
+
+// The image across a mirror of what stands at `seen`; the mirror passes `on` and faces along the unit `normal`.
+float3 rr_image(float3 seen, float3 on, float3 normal) {
+    return seen - normal * (2.0f * dot(seen - on, normal));
+}
+
+// A direction carried as a triangle was, from its corners now to its corners then (both turning the same way): its whole turn,
+// about its own normal too. The direction itself where either has no area.
+float3 rr_carried(float3 now0, float3 now1, float3 now2, float3 then0, float3 then1, float3 then2, float3 way) {
+    const float3 a1 = now1 - now0, b1 = then1 - then0;
+    const float3 a3 = cross(a1, now2 - now0), b3 = cross(b1, then2 - then0);
+    if (dot(a3, a3) <= 0.0f || dot(b3, b3) <= 0.0f) {
+        return way;
+    }
+    const float3 ax = normalize(a1), az = normalize(a3), ay = cross(az, ax);
+    const float3 bx = normalize(b1), bz = normalize(b3), by = cross(bz, bx);
+    return bx * dot(way, ax) + by * dot(way, ay) + bz * dot(way, az);
+}
+
+// Where the image stood in the frame before (its eye's space), for a mirror carried as its triangle was: `on` the mirror's point
+// and `normal` its facing now; `seen` what it shows, already in that frame's eye space.
+float3 rr_image_before(float3 now0, float3 now1, float3 now2, float3 then0, float3 then1, float3 then2, float3 on, float3 normal, float3 seen) {
+    const float3 on_then = then0 + rr_carried(now0, now1, now2, then0, then1, then2, on - now0);
+    return rr_image(seen, on_then, normalize(rr_carried(now0, now1, now2, then0, then1, then2, normal)));
+}
+
+// How much of what a face mirrors still moves as a mirror's picture does, the rest staying with the face: 1 for a mirror, 0 for
+// chalk. The share by which the middle of a rough lobe leaves the normal for the mirror's way (Lagarde and de Rousiers, "Moving
+// Frostbite to Physically Based Rendering", 2014).
+float rr_mirror_share(float roughness) {
+    const float smooth_ = 1.0f - saturate(roughness);
+    return smooth_ * (sqrt(smooth_) + saturate(roughness));
+}
+
+#endif

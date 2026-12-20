@@ -56,6 +56,7 @@
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
+#include "rt_warming.h"
 
 #include <nebula_frame_list.h>
 #include <nebula_game_api.h>
@@ -116,8 +117,9 @@ enum class RtRes : std::uint8_t {
     PathT, PathTBefore,  // the clear layer's T, the path tracer's (rt_transmit_ref.hlsl): rgb the mean, a its paths
     // The guides of an outside denoiser that takes the composited picture (DLSS Ray Reconstruction: rt_rr_guides.hlsl),
     // made only while one asks (RtFrameInput::guides): the diffuse and specular albedos, the world normal and
-    // roughness, the reflection ray's length, the bounce ray's length, the reflection's motion.
-    RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion,
+    // roughness, the reflection ray's length, the bounce ray's length, the reflection's motion; the roughness apart, for a
+    // denoiser that takes it so and neither of the two before it (rt_guide_made).
+    RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion, RrRoughness,
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
     // traced, SunSoft2 as rt_transmit.hlsl filters it), T
@@ -318,8 +320,9 @@ inline constexpr RtNode kRtNodes[] = {
     // this frame (rt_optional_read): rt_rr_guides.hlsl.
     {RtShader::RrGuides, "rr-guides",
      {RtRes::Material, RtRes::Base, RtRes::Guide, RtRes::ReflectRaw, RtRes::Normals, RtRes::IndirectRaw, RtRes::Guide2, RtRes::Normals2,
-      RtRes::Material2, RtRes::LayerItem, RtRes::Motion},
-     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion},
+      RtRes::Material2, RtRes::LayerItem, RtRes::Motion, RtRes::Motion2},
+     {RtRes::RrDiffuse, RtRes::RrSpecular, RtRes::RrNormalRoughness, RtRes::RrHit, RtRes::RrDiffuseHit, RtRes::RrSpecularMotion,
+      RtRes::RrRoughness},
      RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The traced colour, and on a frame with the game's lamps what they add (rt_plan takes one of the two). I (t16)
     // and the specular picture (t17) are read where they were written this frame (rt_optional_read).
@@ -369,7 +372,13 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecAverage)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
-                                                  res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem));
+                                                  res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem ||
+                                                  res == RtRes::Motion2));
+}
+// Whether the guides pass writes this image in the form asked for (rt::GuideForm::roughness_apart); every other image: yes.
+// RrDiffuseHit holds the bounce ray's length, or in that form the mask of what the denoiser leaves alone (u4 in both).
+[[nodiscard]] constexpr bool rt_guide_made(RtRes res, bool roughness_apart) noexcept {
+    return res == RtRes::RrRoughness ? roughness_apart : res != RtRes::RrSpecularMotion || !roughness_apart;
 }
 // The reference picture's samples a pixel (even: the last mean is in MeanB).
 inline constexpr std::uint32_t kRtReferenceSamples = 1024u;
@@ -849,6 +858,28 @@ struct RtReactiveInput {
     RtAllocate allocate;
 };
 
+// One frame of the warming (RtWalk::warm), in the raster's frame: what the first traced frame will be asked for.
+struct RtWarmInput {
+    void* commands = nullptr;
+    void* descriptors = nullptr;
+    void* graphics_queue = nullptr;
+    unsigned frame_slot = 0u;
+    std::uint64_t frame_index = 0u;
+    std::uint64_t device = 0u;  // the device's generation
+    unsigned width = 0u, height = 0u;
+    std::uint32_t parts = 0u;
+    bool guides = false;
+    rt::GuideForm guide_form{};
+    bool lamps = true;   // the frame has emitters: the lights' images
+    bool air = false;    // the stage has air, or the camera is under water: the light volume's images
+    bool clear = false;  // the list draws water or glass: the clear layer's images (the stage's traced water asks for them too)
+    bool water = false;  // the stage's water is traced
+    water::Vec3 eye{};   // the camera, in the world
+    std::uint64_t budget_triangles = 0u;
+    double share_ms = kRtWarmMsMost;
+    RtAllocate allocate;
+};
+
 // The light boundary's calls (RtWalk::light_to_denoiser and light_to_scene), around an outside denoiser that takes light.
 struct RtLightInput {
     void* commands = nullptr;
@@ -856,6 +887,7 @@ struct RtLightInput {
     unsigned frame_slot = 0u;
     std::uint64_t frame_index = 0u;
     rt::ScenePicture scene{};
+    bool rec709 = false;  // the light in Rec.709 (rt::GuideForm::rec709)
     RtAllocate allocate;
 };
 
@@ -951,6 +983,7 @@ struct RtFrameInput {
     bool paths = false;                    // the path-traced reference (--diagnostics rt-paths): every signal traced
     bool paths_held = false;               // with it, kRtPathsEach only while the world is held (--diagnostics rt-paths-held)
     bool guides = false;                   // an outside denoiser asks for its guides (rt_denoiser.h: DLSS Ray Reconstruction)
+    rt::GuideForm guide_form{};            // and in what form
     bool under_water = false;
     float water_clear = 1770.0f;           // green's 1/e way under water, units (the stage's row, g_look.w)
     float wave_scale = 1.0f;               // the code-drawn water's waves (the stage's row, g_water.x)
@@ -1088,12 +1121,14 @@ struct RtFrameReport {
     // With `guides`: an outside denoiser's guides (RtRes::RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit,
     // RrSpecularMotion), in the use the draws' programs sample (rt_denoiser.h DenoiseGuides).
     bool guides = false;
-    void* guide_textures[6]{};
+    void* guide_textures[6]{};  // with the roughness apart: [4] what the denoiser leaves alone, [5] null
+    void* guide_roughness = nullptr;
     const char* why = nullptr;       // the frame recorded no pass: why (null: it did)
     std::array<std::uint8_t, kRtNodeCount> ran{};  // per node: 1 recorded
 };
 
 struct RtPlan;
+struct RtPlanInput;
 // An image's life over a plan's schedule (rt_image_lives, below).
 struct RtImageLife {
     RtRes res = RtRes::None;
@@ -1181,6 +1216,16 @@ public:
     // The texture store's pack key the cooked micromaps were last decided under (TextureStore::texture_pack_replace_key,
     // RenderCore's: a change decides every mesh's again).
     std::uint64_t micromap_pack_key = 0u;
+
+    // Ray tracing turned on in play (rt_warming.h): begun once the back end's passes are made, then once a frame while the raster
+    // draws, in place of frame(); true once the next frame can be traced. cancel_warming: the setting went off.
+    void begin_warming() noexcept { warming_.begin(); }
+    void cancel_warming() noexcept {
+        warming_.cancel();
+        (void)backend_.heap_ready(0u);  // one made ahead goes
+    }
+    [[nodiscard]] const RtWarming& warming() const noexcept { return warming_; }
+    bool warm(const RtWarmInput& in);
 
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
@@ -1462,7 +1507,20 @@ public:
 private:
     // The images the plan's nodes name, at this size: those it does not name go (freed once nothing recorded reads
     // them), those it names and lacks are made. False when one could not be made.
-    bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index);
+    bool ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
+                                     const std::chrono::steady_clock::time_point* until = nullptr);
+    // The plan the images are laid out for: the frame's, with the clear layer and the air once a frame of this stage and these parts
+    // had them. Laid out for each frame's own plan, water leaving the view or a beam coming into it made the heap and its images anew
+    // (12 to 21 ms at 3840x2160 on Direct3D 12) and began every signal's history again.
+    [[nodiscard]] RtPlan layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept;
+    std::uint32_t layout_parts_ = 0u;
+    std::uint64_t layout_stage_ = 0u;  // water_changes_
+    bool layout_clear_ = false, layout_volume_ = false;
+    bool images_left_ = false;  // ensure_images stopped at its `until`: some are still to make
+    double image_ms_per_byte_ = 0.0;  // the slowest so far: what the next one may take
+    [[nodiscard]] bool follow_water_stage();
+    RtWarming warming_;
+    bool first_told_ = false;   // the first traced frame's parts, told once a start
     // The radiance cache's buffers while a planned pass reads them (made again, and cleared, when a part needs them
     // back); retired when none does.
     bool ensure_cache(bool wanted, std::uint64_t frame_index);
@@ -1490,7 +1548,7 @@ private:
     void free_images(std::uint64_t frame_index) noexcept;
     void retire_heap(std::uint64_t frame_index) noexcept;  // the transient heap and its placed images, as retired
     void release_retired(std::uint64_t frame_index) noexcept;
-    bool bind_node(const RtNode& node, rt::PassBinds& binds) const;
+    bool bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_apart) const;
     bool fill_noise(const RtFrameInput& in, const rt::PassBinds& common);
 
     rt::Backend backend_;
@@ -1578,6 +1636,7 @@ private:
     rt::PassBinds reactive_binds_{};
     std::uint64_t reactive_frame_ = ~std::uint64_t{0};
     std::uint32_t reactive_bits_ = 0u;
+    float reactive_clear_ = 0.0f;  // rt::GuideForm::clear_reactive, this frame's
     unsigned reactive_size_[2]{};
     bool reactive_told_ = false;  // the log has said once what the reactive pass takes
     // The light boundary's images (rt_light_boundary.hlsl), kept while an outside denoiser takes light: 0 what it takes, 1 what
@@ -1645,6 +1704,7 @@ struct RtPlanInput {
     bool reference = false;
     bool paths = false;  // the path-traced reference (over `reference`)
     bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
+    bool roughness_apart = false;  // rt::GuideForm::roughness_apart
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights passes and the apply that adds their light
     bool indirect = false;  // the sky and bounce light's part is on: the gather, its filters, I
     bool reflect = false;   // the reflections' part is on: R traced and filtered
@@ -1661,6 +1721,7 @@ struct RtPlan {
     bool reference = false;
     bool paths = false;
     bool guides = false;
+    bool roughness_apart = false;
     bool lamps = false;
     bool indirect = false;
     bool reflect = false;
@@ -1689,6 +1750,9 @@ struct RtSchedule {
     std::uint32_t levels = 0u;
 };
 [[nodiscard]] RtSchedule rt_schedule(const RtPlan& plan) noexcept;
+// A plan's nodes at the levels they have in the schedule of `layout`, a plan that holds them all: what the images laid out for
+// `layout` (rt_image_lives) need of the order, so a frame without its water or its air keeps the images and the heap.
+[[nodiscard]] RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept;
 
 // The walk's images' lives over a real-time plan's schedule (rt_schedule's levels): each image the plan names (by its
 // resource's base), the first and last level a node of the plan reads or writes it, and whether it may share memory in

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The shared Vulkan device, its submissions and deferred destruction (vk_context.h).
 #include "galaxy/render/vk/vk_context.h"
+#include "../core/restore_threads.h"
 #include "galaxy/path_text.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/launch_args.h"
@@ -37,6 +38,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <utility>
 #include <vector>
 #include <cstdio>
@@ -47,6 +49,7 @@
 #include <set>
 
 #include <string>
+#include <thread>
 
 #if !defined(_WIN32)
 #include <time.h>
@@ -497,6 +500,10 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     if (device_ != VK_NULL_HANDLE) {
         return true;
     }
+    const struct LetGo {  // a lost device goes now, whether or not this one was made
+        Context& context;
+        ~LetGo() { context.let_retired_go(); }
+    } let_go{*this};
     failure_.clear();
 #if defined(_WIN32)
     if (!::galaxy::launch_args().software_device) {
@@ -868,9 +875,8 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     enabled.pipelineStatisticsQuery = available.pipelineStatisticsQuery;
     enabled.shaderStorageImageExtendedFormats = available.shaderStorageImageExtendedFormats;
     storage_extended_formats_ = available.shaderStorageImageExtendedFormats == VK_TRUE;
-    // The enhanced picture's passes write images whose format is the image's alone (pbr/sky_post_vk.h).
+    // A compute pass may write an image whose format is the image's alone.
     enabled.shaderStorageImageWriteWithoutFormat = available.shaderStorageImageWriteWithoutFormat;
-    storage_any_format_ = available.shaderStorageImageWriteWithoutFormat == VK_TRUE;
     sampler_anisotropy_ = available.samplerAnisotropy == VK_TRUE;
     bc_textures_ = available.textureCompressionBC == VK_TRUE;
     astc_textures_ = available.textureCompressionASTC_LDR == VK_TRUE;
@@ -1715,9 +1721,11 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     }
 #if defined(_WIN32)
     if (dlss_device) {
-        (void)streamline_vk::attach(instance_, physical_, device_, queue_family_, 1u, generation_device, optical_flow_family);
+        const bool attached =
+            streamline_vk::attach(instance_, physical_, device_, queue_family_, 1u, generation_device, optical_flow_family);
         // The surface again, through Streamline: it finds the window from it. The window and its queue support stay the same.
-        if ((generation_device || streamline_vk::presents_through_streamline()) && create_surface && window_surface != VK_NULL_HANDLE) {
+        // Never where it did not take the device: the swap chain is the driver's own then.
+        if (attached && streamline_vk::presents_through_streamline() && create_surface && window_surface != VK_NULL_HANDLE) {
             streamline_vk::hook_surface_calls(instance_);
             vkDestroySurfaceKHR(instance_, window_surface, nullptr);
             window_surface = create_surface(instance_);
@@ -1830,16 +1838,22 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     return true;
 }
 
-void Context::shutdown() noexcept {
+void Context::shutdown(bool lost) noexcept {
+    const auto began = std::chrono::steady_clock::now();
+    const auto since = [](std::chrono::steady_clock::time_point then) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - then).count();
+    };
     rt_caps_ = RtCaps{};
     set_rt_caps(rt_caps_);
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         release_shared_pipeline_cache();
     }
+    const double idle_ms = since(began);
 #if defined(_WIN32)
     streamline_vk::shutdown();
 #endif
+    const double streamline_ms = since(began) - idle_ms;
     release_wait();  // what collect() gave the release worker, before the allocator and the device go
     {
         std::lock_guard<std::mutex> lock(deferred_mutex_);
@@ -1884,18 +1898,33 @@ void Context::shutdown() noexcept {
         vmaDestroyAllocator(allocator_);
         allocator_ = nullptr;
     }
-    if (device_ != VK_NULL_HANDLE && retiring()) {
+    const double memory_ms = since(began) - idle_ms - streamline_ms;
+    if (device_ != VK_NULL_HANDLE && (retiring() || lost)) {
+        const bool compiles = retiring();
         // The old device's own functions: volk's are the new device's once it is made.
         const auto destroy_cache = reinterpret_cast<PFN_vkDestroyPipelineCache>(vkGetDeviceProcAddr(device_, "vkDestroyPipelineCache"));
         const auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device_, "vkDestroyDevice"));
-        std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made beside it\n");
-        retired_.emplace_back([finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
+        if (compiles) {
+            std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made %s\n",
+                         kLostDeviceFirst ? "after it" : "beside it");
+        }
+        std::promise<void> go, rested;
+        retired_.emplace_back([go = go.get_future(), rested = rested.get_future(), finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
                                instance = instance_, messenger = messenger_, destroy_cache, destroy_device,
-                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance] {
-            const auto began = std::chrono::steady_clock::now();
+                               destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance, &ended = retired_ended_] {
             for (const std::function<void()>& step : finish) {
                 step();
             }
+            // Only once the new device is made (but see kLostDeviceFirst). NVIDIA's driver ends with a process's last
+            // device, and waits for threads of its own then: up to 26 s with every processor busy, and no instance is made
+            // meanwhile (F-003). Beside another device the same end takes a tenth of a second.
+            go.wait();
+            (void)rested.wait_for(kLostDeviceRest);
+            const auto began = std::chrono::steady_clock::now();
+            core::RestoreThreads lifted;  // the new device's calls wait behind what follows
+#if defined(_WIN32)
+            (void)SetThreadPriority(GetCurrentThread(), core::RestoreThreads::kLifted);
+#endif
             for (const VkPipelineCache cache : caches) {
                 destroy_cache(device, cache, nullptr);
             }
@@ -1904,13 +1933,21 @@ void Context::shutdown() noexcept {
                 destroy_messenger(instance, messenger, nullptr);
             }
             destroy_instance(instance, nullptr);
-            std::fprintf(stderr, "[vulkan] the lost device is gone, %.1f s after the new one's start\n",
-                         std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+            const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            std::fprintf(stderr, "[vulkan] the lost device is gone, its end took %.0f ms (%zu threads lifted)\n", took, lifted.end());
+            ended.fetch_add(1u, std::memory_order_release);
         });
+        held_.push_back(std::move(go));
+        resting_.push_back(std::move(rested));
+        std::fprintf(stderr, "[vulkan] the lost device's end: idle and cache %.0f ms, Streamline %.0f, its memory %.0f; it goes %s\n",
+                     idle_ms, streamline_ms, memory_ms, kLostDeviceFirst ? "now" : "once the new one is made");
         device_ = VK_NULL_HANDLE;
         instance_ = VK_NULL_HANDLE;
         messenger_ = VK_NULL_HANDLE;
         pipeline_barrier2_ = nullptr;
+        if constexpr (kLostDeviceFirst) {
+            join_retired();
+        }
     }
     if (device_ != VK_NULL_HANDLE) {
         vkDestroyDevice(device_, nullptr);
@@ -1934,7 +1971,19 @@ void Context::shutdown() noexcept {
 
 void Context::retire_with(std::function<void()> finish) { finish_retired_.push_back(std::move(finish)); }
 
+void Context::let_retired_go() noexcept {
+    for (std::promise<void>& go : held_) {
+        go.set_value();
+    }
+    held_.clear();
+}
+
 void Context::join_retired() noexcept {
+    let_retired_go();
+    for (std::promise<void>& rested : resting_) {
+        rested.set_value();
+    }
+    resting_.clear();
     for (std::thread& thread : retired_) {
         thread.join();
     }
@@ -2614,6 +2663,25 @@ std::string Context::driver_heaps() const {
         out += row;
     }
     return out;
+}
+
+std::uint64_t Context::driver_usage_now() const {
+    if (!memory_budget_ || physical_ == VK_NULL_HANDLE) {
+        return 0u;
+    }
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT extension{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 memory2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    memory2.pNext = &extension;
+    vkGetPhysicalDeviceMemoryProperties2(physical_, &memory2);
+    std::uint64_t used = 0u, largest = 0u;
+    for (std::uint32_t i = 0; i < memory2.memoryProperties.memoryHeapCount; ++i) {
+        const VkMemoryHeap& heap = memory2.memoryProperties.memoryHeaps[i];
+        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u && heap.size > largest) {
+            largest = heap.size;
+            used = extension.heapUsage[i];
+        }
+    }
+    return used;
 }
 
 std::string Context::memory_type_stats() const {

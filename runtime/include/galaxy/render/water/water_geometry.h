@@ -112,6 +112,10 @@ struct ClipmapOptions {
 // is split at it, the disc's arc followed within its tolerance.
 [[nodiscard]] std::array<ClipmapRing, kClipmapRings> build_clipmap(const Boundary& boundary, Vec2 eye,
                                                                    const ClipmapOptions& options = {});
+// One of them, and whether the one built for an eye at `was` is another for an eye at `now`: a ring changes with its own centre
+// and, for its hole, with the centre of the ring inside it.
+[[nodiscard]] ClipmapRing build_clipmap_ring(const Boundary& boundary, Vec2 eye, std::uint32_t ring, const ClipmapOptions& options = {});
+[[nodiscard]] bool clipmap_ring_moved(std::uint32_t ring, Vec2 was, Vec2 now) noexcept;
 
 // The region's bounds in the frame plane (the far apron's reach); false for an unbounded region (an open sea).
 [[nodiscard]] bool region_bounds(const Boundary& boundary, Vec2& lo, Vec2& hi) noexcept;

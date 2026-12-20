@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's optics (audit 03 §5.4-§5.6, §6.2-§6.3, R1): what a surface sample does with light. Shared by the
-// surface's hit shading, the caustics splat and the waterfall's material pass.
+// surface's hit shading and the tracer's clear layer.
 //
 //   fresnel_dielectric       the exact unpolarized dielectric Fresnel (water n = 1.333; total internal reflection
 //                            past 48.6 degrees from below), as water_plan.cpp's.
@@ -237,7 +237,7 @@ static const float kFallFlowPeriod = 1.0f;
 static const float kFallFlowSpeed = 1800.0f;
 
 // The water as the passes show it (the owner's bar, 12-08: clearer each pass, never bluer). The stage's clear way (its
-// green 1/e way: rt_common.hlsli rt_water_clear, the raster's EnhancedConstants clear_way) sets how far one sees; the
+// green 1/e way: rt_common.hlsli rt_water_clear) sets how far one sees; the
 // pak's medium (NFLD v1) sets its hue within the calibrated water's bounds (kClearAbsorbRatio's absorption, pure water's
 // as the stage's water shows it, and its particles): its whole green extinction (absorption and scattering) held to the
 // calibrated water's, 1 + 1 / kClearParticleWays per clear way, so no medium the pak gives reads murkier; its red

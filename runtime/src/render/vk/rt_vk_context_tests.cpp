@@ -18,6 +18,12 @@
 
 #include "rt_vk_backend.h"
 
+#if defined(_WIN32)
+#include "galaxy/render/render_config.h"
+#include "galaxy/render/streamline_bridge.h"
+#include "galaxy/render/vk/streamline_vk.h"
+#endif
+
 #include <vk_mem_alloc.h>
 
 #include <algorithm>
@@ -399,7 +405,8 @@ bool vsync_off_presents_at_once() {
 }
 
 // A lost device still in the driver's hands (a compile that cannot be cut short) holds nobody (F-027): shutdown() returns, the
-// next device is made beside it, and the old one goes once `finish` is done.
+// next device is made beside it, and the old one goes once `finish` is done. Linux (Context::kLostDeviceFirst): shutdown()
+// waits for that compile, which ends by itself, and the old device is gone before the next is made.
 bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
     const VkDevice old = context.device();
     const auto destroy = reinterpret_cast<PFN_vkDestroySampler>(vkGetDeviceProcAddr(old, "vkDestroySampler"));
@@ -417,6 +424,20 @@ bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
         finished.store(true);
     });
     ok &= expect(context.retiring(), "the device is to be left behind");
+    if constexpr (vk::Context::kLostDeviceFirst) {
+        const std::uint32_t before = context.retired_ended();
+        std::thread compile([&] {  // the compile ends by itself, whatever the renderer does
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            release.store(true);
+        });
+        context.shutdown();
+        ok &= expect(release.load() && finished.load() && !gave_up.load(), "the shutdown waited for the compile");
+        ok &= expect(context.retired_ended() == before + 1u, "and the old device went with it");
+        compile.join();
+        ok &= expect(!context.retiring() && context.device() == VK_NULL_HANDLE, "the context holds the old device no more");
+        ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device after the old one");
+        return ok && start_with_the_setting_on(context);
+    }
     context.shutdown();
     ok &= expect(!finished.load() && !gave_up.load(), "the shutdown did not wait for the compile");
     ok &= expect(!context.retiring() && context.device() == VK_NULL_HANDLE, "the context holds the old device no more");
@@ -429,9 +450,147 @@ bool a_device_that_still_compiles_is_left_behind(vk::Context& context) {
     return ok;
 }
 
+// A lost device's end holds up the next instance for seconds where every processor is busy (F-003): it waits for the new device.
+// Linux (Context::kLostDeviceFirst): it is over before shutdown() returns.
+bool a_lost_device_goes_after_the_new_one_is_made(vk::Context& context) {
+    const std::uint32_t before = context.retired_ended();
+    context.shutdown(true);
+    bool ok = expect(context.device() == VK_NULL_HANDLE, "the context holds the lost device no more");
+    if constexpr (vk::Context::kLostDeviceFirst) {
+        ok &= expect(context.retired_ended() == before + 1u, "the lost device is gone before a new one can be made");
+        return expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "the new device") && ok;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));  // several times what the end takes on an idle machine
+    ok &= expect(context.retired_ended() == before, "the lost device is kept until there is a new one");
+    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "the new device");
+    const auto began = std::chrono::steady_clock::now();
+    while (context.retired_ended() == before && std::chrono::steady_clock::now() - began < std::chrono::seconds(20)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ok &= expect(context.retired_ended() == before + 1u, "the lost device goes by itself then");
+    ok &= expect(std::chrono::steady_clock::now() - began >= vk::Context::kLostDeviceRest, "but leaves the new device alone at first");
+    context.join_retired();
+    if constexpr (vk::Context::kLostDeviceRest > std::chrono::milliseconds(0)) {  // the end of the program waits for no rest
+        context.shutdown(true);
+        ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "one more new device");
+        const auto asked = std::chrono::steady_clock::now();
+        context.join_retired();
+        ok &= expect(context.retired_ended() == before + 2u, "the lost device ends when the end is waited for");
+        ok &= expect(std::chrono::steady_clock::now() - asked < vk::Context::kLostDeviceRest, "and at once");
+    }
+    if constexpr (vk::Context::kLostDeviceRest > std::chrono::milliseconds(0)) {
+        // Two losses, both old devices at rest, and the program ends on another thread than the render thread's
+        // (RenderCore::save_pipelines_at_exit): both end at once, and a second wait finds nothing.
+        const std::uint32_t before_two = context.retired_ended();
+        for (int loss = 0; loss < 2; ++loss) {
+            context.shutdown(true);
+            ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device after each of two losses");
+        }
+        const auto asked = std::chrono::steady_clock::now();
+        std::thread([&] { context.join_retired(); }).join();
+        ok &= expect(context.retired_ended() == before_two + 2u, "both lost devices end when the end is waited for");
+        ok &= expect(std::chrono::steady_clock::now() - asked < 2 * vk::Context::kLostDeviceRest, "and neither rests first");
+        context.join_retired();
+        ok &= expect(context.retired_ended() == before_two + 2u && context.device() != VK_NULL_HANDLE, "a second wait changes nothing");
+    }
+    const std::uint32_t ended = context.retired_ended();
+    // No new device comes: the end of the program lets the old one go.
+    context.shutdown(true);
+    context.join_retired();
+    ok &= expect(context.retired_ended() == ended + 1u, "nothing is left behind at the end");
+    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a device for what follows");
+    return ok;
+}
+
+#if defined(_WIN32)
+// Streamline starts again with each new device: nvngx_dlssg.dll outlives slShutdown with a pointer into sl.common.dll, which the
+// next start calls, so that library comes back to its old address each time (streamline_common.h CommonPlace). Another thread's
+// memory, asked for at that address between the two, goes elsewhere.
+bool streamline_starts_again(vk::Context& context) {
+    namespace streamline = galaxy::render::streamline;
+    if (!streamline::dlss_supported()) {
+        std::cout << "streamline: NOT RUN (no DLSS on this device, or its files are not installed)\n";
+        return true;
+    }
+    const galaxy::render::RenderConfig chosen = galaxy::render::get_render_config();
+    const bool rr = streamline::dlss_rr_supported();
+    void* const common = GetModuleHandleW(L"sl.common.dll");
+    bool ok = expect(common != nullptr, "sl.common.dll is loaded");
+    std::uint32_t generations = 0u, with_generation = 0u;
+    for (const unsigned generation : {1u, 0u, 1u, 0u}) {  // each start with another set of plugins
+        for (const bool lost : {false, true}) {
+            galaxy::render::RenderConfig config = chosen;
+            config.frame_generation = generation;
+            galaxy::render::set_render_config(config);
+            context.shutdown(lost);
+            void* const taken = VirtualAlloc(common, 1u, MEM_RESERVE, PAGE_NOACCESS);
+            ok &= expect(taken == nullptr, "the library's addresses are kept for it");
+            const bool made = context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME});
+            ok &= expect(made && streamline::dlss_supported(), "DLSS again on the next device");
+            ok &= expect(GetModuleHandleW(L"sl.common.dll") == common, "its library where it was");
+            ok &= expect(streamline::dlss_rr_supported() == rr, "and Ray Reconstruction, where it was");
+            ++generations;
+            with_generation += streamline::frame_generation_supported() ? 1u : 0u;
+            if (taken != nullptr) {
+                VirtualFree(taken, 0u, MEM_RELEASE);
+            }
+            if (!ok) {
+                break;
+            }
+        }
+        if (!ok) {
+            break;
+        }
+    }
+    context.join_retired();
+    std::cout << "streamline: " << generations << " starts after the first, " << with_generation << " with frame generation, Ray Reconstruction "
+              << (rr ? "yes" : "no") << '\n';
+    galaxy::render::set_render_config(chosen);
+    return ok;
+}
+
+// Streamline refuses a device, or (`elsewhere`) its library finds its old addresses taken, where the next call could crash: the
+// device is made all the same, without DLSS and with nothing of Streamline in its calls, and no later device asks Streamline again.
+bool a_device_plays_without_streamline(vk::Context& context, bool elsewhere) {
+    namespace streamline = galaxy::render::streamline;
+    if (!streamline::dlss_supported()) {
+        return true;
+    }
+    auto* const common = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(L"sl.common.dll"));
+    context.shutdown();
+    bool ok = true;
+    if (elsewhere) {  // what CommonPlace keeps is given away, and the second 64 KB taken
+        ok &= expect(VirtualFree(common, 0u, MEM_RELEASE) != 0, "the addresses were kept");
+        ok &= expect(VirtualAlloc(common + 0x10000, 1u, MEM_RESERVE, PAGE_NOACCESS) != nullptr, "and are taken now");
+    } else {
+        vk::streamline_vk::fail_next_attach();
+    }
+    ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a device without Streamline");
+    const auto without = [&] {
+        const auto own = vkGetDeviceProcAddr(context.device(), "vkQueuePresentKHR");
+        bool none = expect(!streamline::dlss_supported() && !streamline::dlss_rr_supported() && !streamline::frame_generation_supported() &&
+                               !streamline::latency_ready(),
+                           "nothing of Streamline's is offered");
+        none &= expect(!vk::streamline_vk::presents_through_streamline(), "no present goes through it");
+        none &= expect(reinterpret_cast<void*>(vkQueuePresentKHR) == reinterpret_cast<void*>(own), "the present is the driver's own");
+        none &= expect(galaxy::render::dlss_min_render_width(1u, 1920u, 1080u) == 0u, "the settings' question has no answer");
+        return none;
+    };
+    ok &= without();
+    for (const bool lost : {true, false}) {
+        context.shutdown(lost);
+        ok &= expect(!vk::streamline_vk::start(), "Streamline is not asked again");
+        ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "the next device");
+        ok &= without();
+    }
+    context.join_retired();
+    return ok;
+}
+#endif
+
 }  // namespace
 
-int main() {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
     if (!vsync_off_presents_at_once() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot()) {
         return 1;
     }
@@ -450,6 +609,12 @@ int main() {
     ok &= start_makes_nothing_while_the_setting_is_off(context);
     ok &= start_with_the_setting_on(context);
     ok &= a_device_that_still_compiles_is_left_behind(context);
+    ok &= a_lost_device_goes_after_the_new_one_is_made(context);
+#if defined(_WIN32)
+    ok &= streamline_starts_again(context);
+    // One of the two: Streamline is off in this program after it ("elsewhere": the second test of cmake's).
+    ok &= a_device_plays_without_streamline(context, argc > 1 && std::strcmp(argv[1], "elsewhere") == 0);
+#endif
     context.shutdown();
     ok &= expect(!galaxy::render::rt_caps().enabled, "shutting the device down clears the record");
     if (ok) {

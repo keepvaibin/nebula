@@ -23,7 +23,7 @@ using namespace mtl_detail;
 // SMAA or FXAA of the 3D scene in the scene target, before the 2D layer draws.
 void RendererMtl::record_scene_aa() {
     // A temporal upscaler antialiases the jittered scene itself.
-    if (!post_.ready() || scene_temporal_ || !live_->color || live_->wide || target_pass_active_ ||
+    if (!post_.ready() || scene_temporal_ || !live_->color || live_->half || target_pass_active_ ||
         post_.settings().aa == PostProcessSettings::Aa::kOff) {
         return;
     }
@@ -73,7 +73,7 @@ void RendererMtl::record_scene_ao() {
     gpu_pass(GpuPass::AoApply);
     begin_scene_pass();
     if (made) {
-        ao_.finish(pass_, live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color, live_->samples);
+        ao_.finish(pass_, live_->half ? draw_layout_.wide_color : draw_layout_.scene_color, live_->samples);
     }
     reset_draw_bindings();
 }
@@ -129,7 +129,7 @@ void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
             p.ring_x = p.ring_y = 1.0f;
         }
         p.strength = strength;
-        const mtl::Format color_format = live_->wide ? draw_layout_.wide_color : draw_layout_.scene_color;
+        const mtl::Format color_format = live_->half ? draw_layout_.wide_color : draw_layout_.scene_color;
         if (kind == NEBULA_PASS_BLOOM_NORMAL && live_->samples <= 1u && bloom_.kept_by_trade(in)) {
             gpu::TextureRef glow = swap_scene_color(bloom_.take_kept_back());
             in.color = live_->color.get();
@@ -181,11 +181,13 @@ bool RendererMtl::ensure_wide_set(SceneSet& set) {
     set.samples = live_->samples;
     set.depth_serial = live_->depth_serial;
     set.wide = true;
+    set.half = true;
     return true;
 }
 
 bool RendererMtl::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
-    if (!wanted || live_->wide || !scene_camera_.ready() || !live_->color || output_scene_active_ || target_pass_active_) {
+    if (!wanted || live_->wide || !live_->color || output_scene_active_ || target_pass_active_ ||
+        !scene_camera_.can_show(draw_layout_.scene_color, draw_layout_.wide_color, live_->samples)) {
         return false;
     }
     end_scene_pass();

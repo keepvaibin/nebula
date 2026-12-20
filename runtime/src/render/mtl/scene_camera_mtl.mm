@@ -115,6 +115,12 @@ void SceneCamera::prepare_pipelines(std::span<const ScenePassFormat> scene_passe
     }
 }
 
+bool SceneCamera::can_show(Format scene_color, Format wide_color, unsigned samples) {
+    return ready_ && pipeline(kWiden, wide_color, samples) != nullptr &&
+           pipeline(samples > 1u ? kCameraSamples : kCamera, scene_color, samples) != nullptr &&
+           (samples <= 1u || pipeline(kCameraResolve, scene_color, 1u) != nullptr);
+}
+
 Object SceneCamera::pipeline(Kind kind, Format color_format, unsigned samples) {
     for (const Made& made : pipelines_) {
         if (made.kind == kind && made.color == color_format && made.samples == samples) {

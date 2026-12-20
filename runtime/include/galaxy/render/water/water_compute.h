@@ -8,7 +8,7 @@
 // Where the work runs (audit 05 §13.10, measured on the 5090). Compute beside the raster and shadow passes runs 59-76%
 // free; beside the denoiser it costs 15-17% more; acceleration-structure refits beside raster are 89-99% free. So every
 // water pass (the batched FFT, the fused ripple and wake step, the clipmap and surface displacement, the BLAS refits, the
-// light-space caustics, the falls' material and plunge) is submitted on the async compute queue as soon as the game step
+// falls' plunge) is submitted on the async compute queue as soon as the game step
 // reaches the render thread, overlapped with Pass 2 (visibility) and the shadow maps, and never beside the denoiser.
 // The graphics queue waits on one fence (AsyncWait) before frame N's TLAS build; where the queues are separate
 // families, each output the graphics queue reads is acquired there (GraphicsAcquire) before its first use. The outputs
@@ -25,22 +25,14 @@
 // (water_geometry.h ring_centre) is the ring's TLAS instance translation, so the vertices stay on a world-fixed lattice
 // as the eye moves (no swim) and the translation moves only in whole steps of two quads (no flicker): ring_instance,
 // ring_blas_slots and the tests prove all three.
-//
-// The caustics (O5) take the stage's one sun, Celestial::toward in stage space (galaxy/render/pbr/celestial.h): never
-// the camera's light, never a second sun. Their two light-space cascades are snapped to their texels about the focus.
 
 #include "galaxy/render/water/water_geometry.h"
 #include "galaxy/render/water/water_types.h"
 
 #include <array>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
-
-namespace galaxy::pbr {
-struct Celestial;
-}
 
 namespace galaxy::render::water {
 
@@ -50,7 +42,7 @@ enum class WaterQueue : std::uint8_t { AsyncCompute, Graphics };
 enum class GraphicsPhase : std::uint8_t {
     VisibilityAndShadows,  // Pass 2: the visibility buffer and the shadow maps
     TlasBuild,             // frame N's top-level structure
-    Lighting,              // the traced and raster lighting
+    Lighting,
     Denoise,               // the denoiser (the previous frame's overlaps the next frame's start)
     Composite,
 };
@@ -64,10 +56,6 @@ enum class WaterPass : std::uint8_t {
     DisplaceSurface,
     BlasGather,
     BlasRefit,
-    CausticsClear,
-    CausticsSplat,
-    CausticsResolve,
-    RibbonMaterial,
     RibbonPlunge,
 };
 [[nodiscard]] const char* water_pass_name(WaterPass pass) noexcept;
@@ -82,13 +70,10 @@ enum class WaterResource : std::uint8_t {
     RippleShade,
     DisplacedVertices,
     Blas,             // the water BLAS (refitted)
-    CausticsAccum,
-    Caustics,
-    RibbonAtlas,
     Splashes,
     BlasVertices,     // the ring BLAS's slot corners (gather_blas), read by its refit
 };
-inline constexpr std::uint32_t kWaterResources = 10;
+inline constexpr std::uint32_t kWaterResources = 7;
 
 struct ComputeDispatch {
     WaterPass pass = WaterPass::FftRows;
@@ -99,7 +84,6 @@ struct ComputeDispatch {
     std::array<std::uint32_t, 3> groups{};
     std::uint32_t body = kNoBody;   // the body (displacement, refit, falls); kNoBody for stage-wide work
     std::uint32_t ring = 0;         // the clipmap ring (DisplaceClipmap, BlasRefit of a clipmap body)
-    std::uint32_t cascade = 0;      // the caustics cascade (0 fine, 1 coarse)
     std::uint32_t buffer = 0;       // the copy written
     std::vector<WaterResource> reads;
     std::vector<WaterResource> writes;
@@ -137,31 +121,6 @@ struct TlasInstanceSnap {
     Vec2 plane_translation{};
     Vec3 world_translation{};
 };
-
-// The caustics' light space: the stage's sun (Celestial::toward, stage space) and the two cascades about the focus.
-struct CausticsCascade {
-    float texel = 1.0f;          // units
-    std::uint32_t size = 1024;   // texels across
-    Vec2 origin{};               // light-space coordinate of texel (0, 0)'s corner, snapped to the texel
-    bool run = false;            // recomputed this frame (O5: fine every frame, coarse every second)
-};
-struct CausticsLight {
-    Vec3 toward{};      // toward the sun, unit, stage space (Celestial::toward)
-    Vec3 sun_dir{};     // the light's way, toward the bed: -toward
-    Vec3 right{};       // light space's axes, perpendicular to sun_dir, fixed by the sun alone
-    Vec3 up{};
-    std::array<CausticsCascade, 2> cascades{};
-};
-inline constexpr float kCausticsFineTexel = 1.0f;
-inline constexpr float kCausticsCoarseTexel = 4.0f;
-inline constexpr std::uint32_t kCausticsSize = 1024;
-
-// The stage's sun for the caustics: the brightest body of the record (by its illuminance's luminance), none for an
-// interior stage or one with no body.
-[[nodiscard]] std::optional<Vec3> caustics_toward(const galaxy::pbr::Celestial& celestial) noexcept;
-// The light space of a sun `toward` (unit, stage space) about `focus` (the player): the axes from the sun alone, each
-// cascade's origin snapped to its texel.
-[[nodiscard]] CausticsLight caustics_light(Vec3 toward, Vec3 focus) noexcept;
 
 // A clipmap ring's TLAS instance for the eye (the body's frame-plane coordinates): ring_centre's snap.
 [[nodiscard]] TlasInstanceSnap ring_instance(const FluidBodyDesc& body, std::uint32_t body_index, std::uint32_t ring, Vec2 eye) noexcept;
@@ -215,8 +174,6 @@ struct WaterComputeBody {
     std::array<std::uint32_t, kClipmapRings> ring_blas_triangles{};   // their RingBlasLayout::triangles()
     std::uint32_t surface_triangles = 0;                     // a surface body's (fixed: its mesh never clips)
     bool fall = false;
-    std::uint32_t fall_atlas_across = 0;
-    std::uint32_t fall_atlas_along = 0;
     std::uint32_t fall_plunge_samples = 0;
 };
 // Which of its two copies each lasting state was written to last. A state that a frame leaves as it is stays there, however
@@ -234,24 +191,16 @@ struct WaterComputeInput {
     bool async_compute = true;        // the device has an async compute queue
     bool separate_families = true;    // and it is another queue family (Vulkan) than graphics
     std::vector<Vec2> body_eyes;      // per body (index into bodies), the eye in its frame plane
-    Vec3 focus{};                     // the caustics' focus (Mario), stage space
-    std::optional<Vec3> sun;          // caustics_toward's (none: no caustics)
-    // Whether anything this frame reads the caustics image: the raster path's water does (water_enhanced.hlsl,
-    // water_froxels.hlsl: WaterGpuPass::record_rt_off); the tracer does not, it lights its water's caustics itself
-    // (rt_common.hlsli). False: no caustics pass is planned.
-    bool caustics_read = true;
-    bool falls_read = true;   // and the falls' material atlas (the raster path's)
 };
 
 // Planted faults for the invariant tests (never set in the engine).
 struct ComputeFaults {
-    bool beside_denoiser = false;    // the FFT and caustics put beside the denoiser
+    bool beside_denoiser = false;    // the FFT put beside the denoiser
     bool rebuild_blas = false;       // a BLAS rebuilt instead of refitted
     bool drop_async_wait = false;
     bool drop_acquire = false;
     bool stale_buffer = false;       // frame N writes the buffer frame N-1 read
     bool state_by_frame = false;     // the lasting states' copy chosen by the frame's number
-    bool unread_caustics = false;    // the caustics planned for a frame that reads none
 };
 
 struct WaterComputePlan {
@@ -265,11 +214,10 @@ struct WaterComputePlan {
     std::vector<BlasUpdate> blas;
     std::vector<WaterBarrier> barriers;        // in order
     std::vector<TlasInstanceSnap> instances;   // the clipmap rings' TLAS instances this frame
-    std::optional<CausticsLight> caustics;
 };
 
 // The frame's plan from the water frame plan (water_plan.h WaterPlanner: the waves, the ripple
-// step, the bodies displaced and refitted, the caustics cascades) and the bodies.
+// step, the bodies displaced and refitted) and the bodies.
 [[nodiscard]] WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vector<WaterComputeBody>& bodies,
                                                   const WaterComputeInput& input, const ComputeFaults& faults = {});
 
@@ -277,13 +225,12 @@ struct WaterComputePlan {
 //   every water dispatch beside Pass 2 (VisibilityAndShadows) and never the denoiser; on the async queue unless serial;
 //   every BLAS update a refit of the ring's fixed slot count, one a displaced body's ring, after that ring's
 //   displacement and its slot gather;
-//   the passes in their dependency order (rows, columns, mips before displacement and caustics; ripple before
-//   displacement; clear, splat, resolve; the falls' material before their plunge);
+//   the passes in their dependency order (rows, columns, mips before displacement; a fall's plunge before the ripple step,
+//   that before displacement);
 //   one ComputeSignal after the last compute dispatch and one AsyncWait for that fence value before the TLAS build
 //   (serial: UavToRead barriers instead, no fence);
 //   a GraphicsAcquire before the TLAS build for every resource the compute family wrote, where the families differ;
-//   every dispatch writing this frame's buffer (frame parity), not the one the previous frame read;
-//   no caustics pass in a frame that reads no caustics (WaterComputeInput::caustics_read).
+//   every dispatch writing this frame's buffer (frame parity), not the one the previous frame read.
 [[nodiscard]] std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, const std::vector<WaterComputeBody>& bodies,
                                                             const WaterComputeInput& input);
 

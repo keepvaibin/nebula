@@ -375,11 +375,6 @@ WaterFramePlan WaterPlanner::plan(const WaterFrameInput& input, const std::vecto
         }
         out.wake_substep = out.ripple_step && (input.game_step_index % 2u) == 0u;
     }
-    // O5.
-    if (input.sun_lit && input.bed_seen_last_frame) {
-        out.caustics_fine = true;
-        out.caustics_coarse = true;  // both in the frame's own copy: a coarse one every second frame left the other copy without
-    }
     return out;
 }
 

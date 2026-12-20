@@ -195,8 +195,8 @@ struct PassBinds {
 };
 
 // ---- Programs of their own layout: shaders.tsv's `extra` rows (rt_shaders.h rt_extra_shader), each binding what its
-// HLSL declares rather than rt_bindings.hlsli's registers: the water's simulation, its caustics and the raster path's
-// shafts and composite (render/water/water_gpu_pass.h, through rt/rt_water_device.h).
+// HLSL declares rather than rt_bindings.hlsli's registers: the water's simulation (render/water/water_gpu_pass.h,
+// through rt/rt_water_device.h).
 //
 // A layout is its bindings in order: constants (b, a root CBV / uniform buffer), textures (t, read), buffers (t,
 // structured with `stride` bytes an element, raw with 0), read-write textures (u), read-write buffers (u), samplers (s,
@@ -307,8 +307,8 @@ public:
     [[nodiscard]] bool start(gpu::Device* device, void* texture_layout = nullptr);
     void stop() noexcept;
     [[nodiscard]] bool started() const noexcept;
-    // The tracer can no longer run (Vulkan: a pass the driver refused when begin brought another texture layout): the
-    // caller stops it. False on the other APIs, whose passes are all made at the start.
+    // The tracer can no longer run (a pass the driver refused; Vulkan: also when begin brought another texture layout): the
+    // caller stops it.
     [[nodiscard]] bool failed() const noexcept;
     // The start's pipelines all made: from then (and only then) the tracer counts as started (rt_active.h) and its
     // passes run. False while they are being made, or when one was refused (`failed`). `wait`: until they are made or
@@ -398,6 +398,13 @@ public:
     [[nodiscard]] ImageFootprint image_footprint(ImageFormat format, std::uint32_t width, std::uint32_t height,
                                                  std::uint32_t depth = 1u) const;
     [[nodiscard]] std::uint32_t make_heap(std::uint64_t bytes, const char* name);
+    // Whether make_heap of these bytes returns at once. On Direct3D 12 a heap takes 20 us a MB, 10 ms and more for the tracer's
+    // at 3840x2160: false while a thread makes it, begun by the first call; make_heap then takes it. Another size, or 0, drops
+    // what was made ahead. The others' heaps take a few ms at the most: always true.
+    [[nodiscard]] bool heap_ready(std::uint64_t bytes);
+    // Whether sizes() returns at once. NVIDIA's Direct3D 12 driver takes 80 ms for a device's first answer: a thread asks that
+    // one from the start on, and this is false until it has it. The others answer at once: always true.
+    [[nodiscard]] bool sizes_ready() const;
     void free_heap(std::uint32_t heap) noexcept;
     [[nodiscard]] std::uint32_t make_placed_image(std::uint32_t heap, std::uint64_t offset, ImageFormat format, std::uint32_t width,
                                                   std::uint32_t height, const char* name, std::uint32_t depth = 1u);

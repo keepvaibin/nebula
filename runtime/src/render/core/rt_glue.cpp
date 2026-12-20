@@ -1028,13 +1028,16 @@ std::uint32_t RenderCore::picture_takes(bool tracing) const {
 // The flag is read at the start of every render chunk: a change in config.ini, or the device gone and come back, starts or
 // stops the tracer here, between frames.
 void RenderCore::rt_follow_setting() {
+    const auto chunk_from = std::chrono::steady_clock::now();
+    rt_chunk_interval_ms_ = std::chrono::duration<double, std::milli>(chunk_from - rt_chunk_from_).count();
+    rt_chunk_from_ = chunk_from;
     // The game told, as each chunk starts, whether the tracer draws (rt_game_bridge.h): its draw code leaves out what the
     // tracer shows itself (the ocean sphere's inner wall, Mario's drawn shadow). Untold, the game drew the water ball's
     // inner wall under the trace, and the traced surface met it just under the water: Bonefin's ball a milky shell with
     // Kingfin and the sunken ship gone, where the game shows them through the water.
     // And what the picture takes from the list (P0-5, picture_takes): the tracer puts the footprints' decals on its
-    // surfaces (rt_surface.hlsl); a picture without it gets the game's own quads. The occlusion too (P0-4). The screen effects' record no live picture takes
-    // (hdr_lens.hlsl runs in the enhanced deferred list alone, sky_post_gpu.cpp): the game draws its own effects.
+    // surfaces (rt_surface.hlsl); a picture without it gets the game's own quads. The occlusion too (P0-4). The screen effects' record no picture takes:
+    // the game draws its own effects.
     const auto tell_game = [this] {
         const bool tracing = rt_ != nullptr && rt_ready_ && rt::rt_active();
         galaxy::rt_game_set_tracing(tracing);
@@ -1127,6 +1130,9 @@ void RenderCore::rt_start() {
     // time, a cold Vulkan cache held rt-arrival's start 14.1 s at frame 9, read as NEB-N05 (TO-PEER 33).
     rt_ready_ = false;
     rt_hold_start_ = ::galaxy::launch_args().started_hidden && (::galaxy::extensions::flags() & NEBULA_EXT_FIXED_STEPS) != 0u;
+    // Turned on in play, it warms before it draws (rt_warming.h): said before its back end is first polled, which starts it. A run
+    // of fixed steps does not (its pictures are by the frame), nor a start out of play, whose first traced frame is a load's.
+    rt::set_rt_warming(!rt_hold_start_ && core::gPresentGate.in_play());
     rt_ready_told();
     if (!rt_ready_) {
         std::fprintf(stderr, "[rt] the tracer's pipelines are being made: the raster draws until they are\n");
@@ -1203,6 +1209,27 @@ void RenderCore::rt_ready_told() {
         waiting |= rt::kRtWaitPasses;
     }
     if (made && waiting == 0u) {
+        if (rt::rt_warming()) {
+            const core::RtWarming& warming = rt_->warming();
+            if (warming.state() == core::RtWarming::State::Off) {
+                rt_->begin_warming();
+                rt_waiting_told_ = 0u;
+                std::fprintf(stderr, "[rt] the tracer's passes are made: its structures, images and water are made ahead, the raster drawing\n");
+                return;
+            }
+            if (warming.running()) {
+                return;
+            }
+            rt::set_rt_warming(false);
+            using Step = core::RtWarmStep;
+            static constexpr const char* kSteps[] = {"programs", "images", "water", "structures"};
+            std::fprintf(stderr, "[rt] warmed over %u frames: %.1f ms, the longest %.1f, most of it %s (programs %.1f, images %.1f, water %.1f, structures %.1f); "
+                         "begun again %u times%s\n",
+                         warming.frames(), warming.total_ms(), warming.longest_ms(),
+                         kSteps[static_cast<std::size_t>(warming.longest_step())], warming.step_ms(Step::Programs), warming.step_ms(Step::Images),
+                         warming.step_ms(Step::Water), warming.step_ms(Step::Structures), warming.restarts(),
+                         warming.gave_up() ? "; some is left for the first traced frame" : "");
+        }
         rt_ready_ = true;
         rt_waiting_told_ = 0u;
         std::fprintf(stderr, "[rt] ray tracing started\n");
@@ -1265,6 +1292,7 @@ bool RenderCore::rt_spare_vis_forms() const noexcept {
 }
 
 void RenderCore::rt_stop() noexcept {
+    rt::set_rt_warming(false);
     rt_hold_start_ = false;
     if (rt_ != nullptr) {
         rt_->stop();
@@ -1342,11 +1370,53 @@ void RenderCore::rt_meshes(const core::RegistryOps& ops) {
     }
 }
 
+// A frame of the warming, in the raster's: what the first traced frame would be asked for with the settings as they are.
+void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned width, unsigned height, const std::array<float, 12>& camera) {
+    core::RtWarmInput in;
+    Affine34 world_from_eye{};
+    (void)affine_inverse(camera, world_from_eye);
+    in.eye = {world_from_eye[3], world_from_eye[7], world_from_eye[11]};
+    in.commands = commands.commands;
+    in.descriptors = commands.descriptors;
+    in.graphics_queue = commands.queue;
+    in.frame_slot = renderer_.frame_slot();
+    in.frame_index = frame_index_;
+    in.device = device_losses_;
+    in.width = width;
+    in.height = height;
+    in.parts = rt_requested_parts();
+    if (!rt_->clear_ready()) {
+        in.parts = core::rt_parts_without(in.parts, 4u);
+    }
+    in.guides = renderer_.rt_denoiser_ahead();
+#if defined(__APPLE__)
+    in.guide_form.roughness_apart = in.guides;  // MetalFX's
+#endif
+    // The images of the parts this picture needs, as the first traced frame finds them: another set would be laid out anew.
+    const NebulaFrameList& list = *walk_.now->list;
+    in.air = core::rt_stage_row(core::rt_stage_now()).air > 0.0f || (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
+    for (std::uint32_t i = 0; i < list.item_count && !in.clear; ++i) {
+        const NebulaFrameItem& item = list.items[i];
+        in.clear = (item.flags & (kRtItemNotPlaced | NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) == 0u && item.mesh < registries_.mesh_count() &&
+                   rt_class_clear(registries_.mesh(item.mesh).look.look & 255u);
+    }
+    in.water = true;
+    in.budget_triangles = kRtBuildBudget;
+    in.allocate = [this](std::size_t bytes, std::size_t alignment) {
+        const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
+        return core::RtUpload{at.cpu, at.gpu};
+    };
+    const double work_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_chunk_from_).count();
+    in.share_ms = core::rt_warm_share(rt_chunk_interval_ms_, work_ms);
+    (void)rt_->warm(in);
+}
+
 // The frame at the scene's opaque end, where its depth is final: the structures' builds, the scene, the passes, then the
 // factor the passes made over the scene's colour. With the tracer started but without what the passes read (see
 // RtFrameReport::why) it still builds structures ahead and records no pass.
 void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
-    if (rt_ == nullptr || !rt::rt_active() || !scene_phase_ || pass.scene_view == NEBULA_NONE32 || pass.scene_camera == NEBULA_NONE32) {
+    const bool warms = rt_ != nullptr && rt::rt_warming() && rt_->warming().running();
+    if (rt_ == nullptr || (!rt::rt_active() && !warms) || !scene_phase_ || pass.scene_view == NEBULA_NONE32 || pass.scene_camera == NEBULA_NONE32) {
         return;
     }
     const NebulaFrameList& list = *walk_.now->list;
@@ -1368,11 +1438,19 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         rt_curved_ = curved_refine_;
         registries_.for_each_placed_mesh([this](std::uint32_t id, const core::GpuMesh& mesh) { rt_want(id, mesh); });
     }
-    rt_sky_capture(pass);
+    if (!warms) {
+        rt_sky_capture(pass);
+    }
     const Renderer::RtCommands commands = renderer_.rt_commands_begin();
     rt::TextureView depth{};
     unsigned width = 0u, height = 0u;
     if (!renderer_.rt_depth_begin(depth, width, height)) {
+        renderer_.rt_commands_end();
+        return;
+    }
+    if (warms) {
+        renderer_.rt_depth_end();
+        rt_warm_frame(commands, width, height, walk_cameras_[pass.scene_camera]);
         renderer_.rt_commands_end();
         return;
     }
@@ -1437,16 +1515,24 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.paths_held = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePathsHeld);
         const rt::Denoiser* const outside = renderer_.rt_denoiser();
         in.guides = outside != nullptr && outside->raw_signals() != 0u;
+        in.guide_form = in.guides ? outside->guide_form() : rt::GuideForm{};
         // The denoiser that draws the traced light, named in the log when it changes (a capture says which drew it).
         // A Ray Reconstruction asked for that does not run is named with its reason (never a silent fallback).
         const char* const refusal = in.guides ? nullptr : renderer_.rt_denoiser_refusal();
         const int denoiser_now = in.guides ? 1 : refusal != nullptr ? 2 : 0;
         if (denoiser_now != rt_->denoiser_told) {
             rt_->denoiser_told = denoiser_now;
-            std::fprintf(stderr, "[rt] denoiser: %s%s%s\n",
-                         in.guides ? "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)"
-                                   : "the tracer's own filters (space and time, per signal)",
-                         refusal != nullptr ? "; DLSS Ray Reconstruction was asked for: " : "", refusal != nullptr ? refusal : "");
+#if defined(__APPLE__)
+            constexpr bool metalfx = true;  // Metal's one outside denoiser (rt_denoiser.h)
+#else
+            constexpr bool metalfx = false;
+#endif
+            std::fprintf(stderr, "[rt] denoiser: %s%s%s%s\n",
+                         !in.guides ? "the tracer's own filters (space and time, per signal)"
+                         : metalfx  ? "MetalFX's denoised scaler (the signals raw, five guides, the reactive mask)"
+                                    : "DLSS Ray Reconstruction (the signals raw, six guides, the reactive mask as its bias)",
+                         refusal == nullptr ? "" : metalfx ? "; MetalFX's denoised scaler was asked for" : "; DLSS Ray Reconstruction was asked for",
+                         refusal != nullptr ? ": " : "", refusal != nullptr ? refusal : "");
         }
         in.no_history = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoHistory);
         in.budget_triangles = kRtBuildBudget;
@@ -1524,15 +1610,6 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             w.near_plane = projection.near_z > 0.0f ? projection.near_z : 10.0f;
             w.water_drawn = rt_->frame_water_drawn;
             w.focus = rt_->frame_cue_on ? water::Vec3{rt_->frame_cue[0][0], rt_->frame_cue[0][1], rt_->frame_cue[0][2]} : w.eye;
-            if (rt_->sun_traced) {
-                const water::Vec3 toward{
-                    world_from_eye[0] * in.sun[0] + world_from_eye[1] * in.sun[1] + world_from_eye[2] * in.sun[2],
-                    world_from_eye[4] * in.sun[0] + world_from_eye[5] * in.sun[1] + world_from_eye[6] * in.sun[2],
-                    world_from_eye[8] * in.sun[0] + world_from_eye[9] * in.sun[1] + world_from_eye[10] * in.sun[2]};
-                if (water::length(toward) > 1e-6f) {
-                    w.sun = water::normalize(toward);
-                }
-            }
             // A run of fixed steps: the game's own frames, standing while the world is held.
             const bool water_moved = core::rt_water_moves(fixed_steps, in.reference || in.paths, in.stage_seconds, rt_->water_stage_seconds);
             rt_->water_stage_seconds = in.stage_seconds;
@@ -2087,8 +2164,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<unsigned long long>(frame_index_), rt_->frame_cutout_states, rt_->frame_cutouts,
                          counts ? counted[63] : 0u, counts ? counted[21] : 0u);
         }
-        // The renderer's outside denoiser (DLSS Ray Reconstruction, present only with the plug-in installed): this frame's
-        // guides where the graph made them; none, and it evaluates as DLSS alone.
+        // The renderer's outside denoiser (DLSS Ray Reconstruction, with its plug-in installed; MetalFX's denoised scaler):
+        // this frame's guides where the graph made them; none, and it evaluates as the upscaler alone.
         if (rt::Denoiser* denoiser = renderer_.rt_denoiser(); denoiser != nullptr) {
             rt::DenoiseGuides guides{};
             if (report.guides) {
@@ -2096,8 +2173,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 guides.specular_albedo = report.guide_textures[1];
                 guides.normal_roughness = report.guide_textures[2];
                 guides.hit_distance = report.guide_textures[3];
-                guides.diffuse_hit_distance = report.guide_textures[4];
+                // The fifth image is the bounce ray's length, or with the roughness apart what the denoiser leaves alone.
+                (report.guide_roughness != nullptr ? guides.left_alone : guides.diffuse_hit_distance) = report.guide_textures[4];
                 guides.specular_motion = report.guide_textures[5];
+                guides.roughness = report.guide_roughness;
                 // The absolute view, as Streamline's camera is given (streamline_common.h cameraPos): in.eye_from_world
                 // is the radiance cache's anchored world, and each snap of its anchor (15,360 units) moved the guides'
                 // world against the camera's (C3).
@@ -2921,6 +3000,7 @@ void RenderCore::rt_light_to_denoiser() {
     core::RtLightInput in;
     in.frame_slot = renderer_.frame_slot();
     in.frame_index = frame_index_;
+    in.rec709 = denoiser->guide_form().rec709;
     in.allocate = [this](std::size_t bytes, std::size_t alignment) {
         const UploadRing::Allocation at = renderer_.constant_ring().allocate(bytes, alignment);
         return core::RtUpload{at.cpu, at.gpu};

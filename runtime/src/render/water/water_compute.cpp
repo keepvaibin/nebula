@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's compute work of one frame, scheduled (water_compute.h): every pass on the async compute queue beside
 // Pass 2 and the shadow maps, one fence before the TLAS build, the outputs acquired by the graphics queue, the BLAS
-// refitted in place under the clipmap's TLAS snap, the caustics in the stage sun's light space.
+// refitted in place under the clipmap's TLAS snap.
 #include "galaxy/render/water/water_compute.h"
-
-#include "galaxy/render/pbr/celestial.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,10 +19,6 @@ constexpr std::uint32_t kFftSize = WaveSpectrum::kSize;     // 256: one group a 
 constexpr std::uint32_t kFftMipGroups = 16;                 // a cascade's 64^2 blocks
 constexpr std::uint32_t kRippleGroups = 512 / 16;           // a grid's 16 x 16 tiles across
 constexpr std::uint32_t kVertexGroup = 64;                  // displace_*, ribbon_plunge
-constexpr std::uint32_t kCausticsTileGroups = kCausticsSize / 16;   // clear, resolve: 16 x 16 texels a group
-constexpr std::uint32_t kCausticsSplatGroups = 2 * kCausticsSize / 16;   // two photons a texel each way
-constexpr std::uint32_t kCausticsSlices = 3;                // fixed-point red, green, blue accumulators
-constexpr std::uint32_t kRibbonGroup = 8;
 
 constexpr std::uint32_t ceil_div(std::uint32_t a, std::uint32_t b) noexcept {
     return (a + b - 1u) / b;
@@ -37,9 +31,8 @@ bool uses_clipmap(FluidBodyKind k) noexcept {
            k == FluidBodyKind::Pool;
 }
 
-constexpr std::array<WaterResource, 6> kGraphicsReads{WaterResource::Cascades,  WaterResource::RippleShade,
-                                                      WaterResource::DisplacedVertices, WaterResource::Blas,
-                                                      WaterResource::Caustics, WaterResource::RibbonAtlas};
+constexpr std::array<WaterResource, 4> kGraphicsReads{WaterResource::Cascades,  WaterResource::RippleShade,
+                                                      WaterResource::DisplacedVertices, WaterResource::Blas};
 
 bool graphics_reads(WaterResource r) noexcept {
     return std::find(kGraphicsReads.begin(), kGraphicsReads.end(), r) != kGraphicsReads.end();
@@ -52,9 +45,6 @@ const char* resource_name(WaterResource r) noexcept {
     case WaterResource::RippleShade: return "ripple shade";
     case WaterResource::DisplacedVertices: return "displaced vertices";
     case WaterResource::Blas: return "water BLAS";
-    case WaterResource::CausticsAccum: return "caustics accumulators";
-    case WaterResource::Caustics: return "caustics";
-    case WaterResource::RibbonAtlas: return "ribbon atlas";
     case WaterResource::Splashes: return "splashes";
     case WaterResource::BlasVertices: return "BLAS slot corners";
     }
@@ -70,10 +60,6 @@ const char* phase_name(GraphicsPhase p) noexcept {
     case GraphicsPhase::Composite: return "composite";
     }
     return "?";
-}
-
-float dot3(Vec3 a, Vec3 b) noexcept {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
 std::string format(const char* f, auto... args) {
@@ -94,10 +80,6 @@ const char* water_pass_name(WaterPass pass) noexcept {
     case WaterPass::DisplaceSurface: return "displace_surface";
     case WaterPass::BlasGather: return "gather_blas";
     case WaterPass::BlasRefit: return "blas_refit";
-    case WaterPass::CausticsClear: return "caustics_clear";
-    case WaterPass::CausticsSplat: return "caustics_splat";
-    case WaterPass::CausticsResolve: return "caustics_resolve";
-    case WaterPass::RibbonMaterial: return "ribbon_material";
     case WaterPass::RibbonPlunge: return "ribbon_plunge";
     }
     return "?";
@@ -109,46 +91,6 @@ bool is_wave_pass(WaterPass pass) noexcept {
 
 bool is_water_simulation(WaterPass) noexcept {
     return true;  // every water pass: none may share the GPU with the denoiser (audit 05 §13.10)
-}
-
-std::optional<Vec3> caustics_toward(const galaxy::pbr::Celestial& celestial) noexcept {
-    if (celestial.interior()) {
-        return std::nullopt;  // light comes in through the portals alone: no sun on any water
-    }
-    std::optional<Vec3> best;
-    float most = 0.0f;
-    for (const galaxy::pbr::CelestialBody& b : celestial.bodies()) {
-        const float lum = 0.2126f * b.illuminance.x + 0.7152f * b.illuminance.y + 0.0722f * b.illuminance.z;
-        const Vec3 t{b.toward.x, b.toward.y, b.toward.z};
-        const float l = length(t);
-        if (lum > most && l > 0.0f && std::isfinite(l)) {
-            most = lum;
-            best = t * (1.0f / l);
-        }
-    }
-    return best;
-}
-
-CausticsLight caustics_light(Vec3 toward, Vec3 focus) noexcept {
-    CausticsLight c;
-    c.toward = normalize(toward);
-    c.sun_dir = c.toward * -1.0f;
-    // The axes from the sun alone (the stage's up where the sun is not overhead, its x where it is), so they never
-    // turn with the camera or the player: the photon grid stands still on the bed.
-    const Vec3 reference = std::fabs(c.toward.y) < 0.99f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
-    c.right = normalize(cross(reference, c.sun_dir));
-    c.up = cross(c.sun_dir, c.right);
-    const Vec2 at{dot3(focus, c.right), dot3(focus, c.up)};
-    const float texels[2] = {kCausticsFineTexel, kCausticsCoarseTexel};
-    for (std::uint32_t k = 0; k < 2; ++k) {
-        CausticsCascade& cascade = c.cascades[k];
-        cascade.texel = texels[k];
-        cascade.size = kCausticsSize;
-        const float half = 0.5f * static_cast<float>(kCausticsSize);
-        cascade.origin = {(std::floor(at.x / cascade.texel) - half) * cascade.texel,
-                          (std::floor(at.y / cascade.texel) - half) * cascade.texel};
-    }
-    return c;
 }
 
 RingBlasLayout ring_blas_layout(const Boundary& boundary, std::uint32_t ring) noexcept {
@@ -327,7 +269,7 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
         }
     }
 
-    // 2. The falls of visible bodies: their material atlas, then their plunge splashes, which the ripple step takes.
+    // 2. The falls of visible bodies: their plunge splashes, which the ripple step takes.
     const auto body_plan = [&](std::uint32_t index) -> const WaterBodyPlan* {
         for (const WaterBodyPlan& p : frame.bodies) {
             if (p.body == index) {
@@ -342,12 +284,6 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
             continue;
         }
         const char* ribbon = "waterfall_ribbon.hlsl";
-        if (input.falls_read) {
-            add(WaterPass::RibbonMaterial, ribbon, "ribbon_material",
-                {ceil_div(b.fall_atlas_across, kRibbonGroup), ceil_div(b.fall_atlas_along, kRibbonGroup), 1u}, {},
-                {WaterResource::RibbonAtlas})
-                .body = b.index;
-        }
         if (frame.ripple_step) {
             add(WaterPass::RibbonPlunge, ribbon, "ribbon_plunge", {ceil_div(b.fall_plunge_samples, kVertexGroup), 1u, 1u}, {},
                 {WaterResource::Splashes})
@@ -422,37 +358,7 @@ WaterComputePlan plan_water_compute(const WaterFramePlan& frame, const std::vect
         }
     }
 
-    // 5. The caustics (O5) in the stage sun's light space: fine every frame, coarse every second, none without a sun, and
-    // none in a frame whose picture reads none (the tracer's).
-    if (input.sun.has_value() && (frame.caustics_fine || frame.caustics_coarse) && (input.caustics_read || faults.unread_caustics)) {
-        CausticsLight light = caustics_light(*input.sun, input.focus);
-        light.cascades[0].run = frame.caustics_fine;
-        light.cascades[1].run = frame.caustics_coarse;
-        const std::size_t first = plan.dispatches.size();
-        const char* caustics = "water_caustics_splat.hlsl";
-        for (std::uint32_t c = 0; c < 2; ++c) {
-            if (!light.cascades[c].run) {
-                continue;
-            }
-            add(WaterPass::CausticsClear, caustics, "caustics_clear", {kCausticsTileGroups, kCausticsTileGroups, kCausticsSlices}, {},
-                {WaterResource::CausticsAccum})
-                .cascade = c;
-            add(WaterPass::CausticsSplat, caustics, "caustics_splat", {kCausticsSplatGroups, kCausticsSplatGroups, 1u},
-                {WaterResource::Cascades, WaterResource::RippleShade}, {WaterResource::CausticsAccum})
-                .cascade = c;
-            add(WaterPass::CausticsResolve, caustics, "caustics_resolve", {kCausticsTileGroups, kCausticsTileGroups, 1u},
-                {WaterResource::CausticsAccum}, {WaterResource::Caustics})
-                .cascade = c;
-        }
-        if (faults.beside_denoiser) {
-            for (std::size_t k = first; k < plan.dispatches.size(); ++k) {
-                plan.dispatches[k].overlaps = GraphicsPhase::Denoise;
-            }
-        }
-        plan.caustics = light;
-    }
-
-    // 6. The barriers. What the compute work wrote that the graphics queue reads.
+    // 5. The barriers. What the compute work wrote that the graphics queue reads.
     std::vector<WaterResource> handed;
     for (const ComputeDispatch& d : plan.dispatches) {
         for (const WaterResource r : d.writes) {
@@ -553,7 +459,7 @@ std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, co
     for (std::size_t i = 0; i < plan.dispatches.size(); ++i) {
         const ComputeDispatch& d = plan.dispatches[i];
         const auto at = static_cast<std::ptrdiff_t>(i);
-        if (d.pass == WaterPass::DisplaceClipmap || d.pass == WaterPass::DisplaceSurface || d.pass == WaterPass::CausticsSplat) {
+        if (d.pass == WaterPass::DisplaceClipmap || d.pass == WaterPass::DisplaceSurface) {
             before(mips_last, at, "a pass reads the cascades before fft_mips wrote them");
         }
         if (d.pass == WaterPass::DisplaceClipmap || d.pass == WaterPass::DisplaceSurface) {
@@ -561,21 +467,6 @@ std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, co
         }
         if (d.pass == WaterPass::RibbonPlunge) {
             before(at, ripple, "the ripple step before a fall's plunge splashes");
-            before(first_of(WaterPass::RibbonMaterial, [&](const ComputeDispatch& x) { return x.body == d.body; }), at,
-                   "a fall's plunge before its material");
-        }
-        if (d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve) {
-            const auto same = [&](const ComputeDispatch& x) { return x.cascade == d.cascade; };
-            const std::ptrdiff_t clear = first_of(WaterPass::CausticsClear, same);
-            if (clear < 0 || clear > at) {
-                v.push_back("caustics splatted or resolved before their clear");
-            }
-            if (d.pass == WaterPass::CausticsResolve) {
-                const std::ptrdiff_t splat = first_of(WaterPass::CausticsSplat, same);
-                if (splat < 0 || splat > at) {
-                    v.push_back("caustics resolved before their splat");
-                }
-            }
         }
     }
     // The BLAS: refits only, each after its ring's displacement, one a ring.
@@ -682,30 +573,6 @@ std::vector<std::string> validate_water_compute(const WaterComputePlan& plan, co
                     v.push_back("the GraphicsAcquire before the AsyncWait");
                 }
             }
-        }
-    }
-    // The caustics: only for a picture that reads them, and from the stage's sun, never another.
-    if (!input.caustics_read) {
-        for (const ComputeDispatch& d : plan.dispatches) {
-            if (d.pass == WaterPass::CausticsClear || d.pass == WaterPass::CausticsSplat || d.pass == WaterPass::CausticsResolve) {
-                v.push_back(format("%s runs in a frame that reads no caustics", d.entry));
-                break;
-            }
-        }
-    }
-    if (plan.caustics.has_value()) {
-        const CausticsLight& c = *plan.caustics;
-        if (!input.sun.has_value()) {
-            v.push_back("caustics with no sun");
-        } else {
-            const Vec3 t = normalize(*input.sun);
-            if (std::fabs(c.toward.x - t.x) > 1e-6f || std::fabs(c.toward.y - t.y) > 1e-6f || std::fabs(c.toward.z - t.z) > 1e-6f ||
-                std::fabs(dot3(c.sun_dir, c.toward) + 1.0f) > 1e-5f) {
-                v.push_back("the caustics' light is not the stage's sun");
-            }
-        }
-        if (std::fabs(dot3(c.right, c.sun_dir)) > 1e-5f || std::fabs(dot3(c.up, c.sun_dir)) > 1e-5f || std::fabs(dot3(c.right, c.up)) > 1e-5f) {
-            v.push_back("the caustics' light space is not orthonormal");
         }
     }
     return v;

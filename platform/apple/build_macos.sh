@@ -24,12 +24,8 @@
 #            turns it into the tracer's MSL (SPIRV-Cross, then Apple's compiler over every shader): the app traces on a
 #            Mac that can (macOS 14, Apple silicon or a GPU with ray tracing). Without it, or a dxc with SPIR-V code
 #            generation on the PATH (the Vulkan SDK's), the app holds no tracer shaders and ray tracing does not start.
-#            Its pbr folder, where there is one (`runtime/shaders/pbr/compile_pbr_shaders.py bound DXC WORK/pbr`:
-#            pbr_bound.tsv in it), gives the enhanced picture's programs the same way.
 #   -T       after the build, the tests on this Mac's GPU: the tracer's (galaxy_rt_mtl_context_tests: every pass and water
-#            program made, none refused, a program run and timed on the GPU) and the enhanced picture's list walked
-#            (galaxy_sky_post_mtl_tests, and through the renderer's seat), where -R gave its programs; a failure stops
-#            the build.
+#            program made, none refused, a program run and timed on the GPU); a failure stops the build.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -59,20 +55,17 @@ while getopts "t:w:a:rs:j:x:m:nR:T" option; do
     n) nomods=1 ;;
     R) rt_spirv=$OPTARG ;;
     T) rt_test=1 ;;
-    *) sed -n '6,34p' "$0" >&2; exit 2 ;;
+    *) sed -n '6,30p' "$0" >&2; exit 2 ;;
     esac
 done
 if [ -z "$tools" ] || [ -z "$work" ]; then
-    sed -n '6,34p' "$0" >&2
+    sed -n '6,30p' "$0" >&2
     exit 2
 fi
 rt_option=
 if [ -n "$rt_spirv" ]; then
     [ -f "$rt_spirv/bound.tsv" ] || { echo "build_macos.sh: -R $rt_spirv has no bound.tsv (a whole translate_rt_shaders_msl.py bound run makes it)" >&2; exit 2; }
     rt_option="-DGALAXY_RT_SPIRV_FOR_METAL=$(cd "$rt_spirv" && pwd)"
-    if [ -f "$rt_spirv/pbr/pbr_bound.tsv" ]; then
-        rt_option="$rt_option -DGALAXY_PBR_SPIRV_FOR_METAL=$(cd "$rt_spirv/pbr" && pwd)"
-    fi
 fi
 if [ -n "$nomods" ]; then
     # Every CMake project reads this (cmake/nebula_options.cmake).
@@ -136,12 +129,6 @@ for arch in $ordered; do
         # shellcheck disable=SC2086
         cmake --build "$tree" --target galaxy_rt_mtl_context_tests $jobs
         "$tree/galaxy_rt_mtl_context_tests"
-        if [ -f "$rt_spirv/pbr/pbr_bound.tsv" ]; then
-            # shellcheck disable=SC2086
-            cmake --build "$tree" --target galaxy_sky_post_mtl_tests galaxy_sky_post_seat_mtl_tests $jobs
-            "$tree/galaxy_sky_post_mtl_tests" "$root/runtime/src/render/pbr"
-            "$tree/galaxy_sky_post_seat_mtl_tests" "$root/runtime/src/render/pbr"
-        fi
     fi
 done
 

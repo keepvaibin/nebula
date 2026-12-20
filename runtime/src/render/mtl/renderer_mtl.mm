@@ -499,6 +499,9 @@ void RendererMtl::shutdown() {
             mirrored_store_->backend().set_upload_list(nullptr);
         }
         mirrored_store_ = nullptr;
+        upscaler_report_.cleared();
+        temporal_pending_ = {};  // waits for a scaler being made: its device goes next
+        temporal_dropped_.clear();
         temporal_.reset();
         post_.shutdown();
         bloom_.shutdown();
@@ -759,6 +762,7 @@ void RendererMtl::begin_frame_in_pool() {
     apply_window_size();
     grow_rings();
     prepare_temporal_upscaler();
+    report_upscaler();
     apply_dynamic_resolution();
     // A hold of the temporal upscaler on generated frames: decided again when its settings changed, tried again
     // when its wait passed (the governor then measures generated frames again, not by the cost that held it).

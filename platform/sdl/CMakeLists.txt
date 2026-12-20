@@ -311,12 +311,8 @@ if(TARGET nebula_fidelityfx_vk)
         COMPILE_OPTIONS "-include;${rt}/render/vk/ffx_portable.h")
 endif()
 
-# The shared shading (galaxy_pbr: the surfaces and suns, the sky, the bloom and the HDR post) and the native water engine
-# (galaxy_water), as the Windows renderers and Apple's (platform/apple/metal.cmake) have them. pbr_sources.cmake puts the
-# sky's Vulkan back end and its seat in the renderer into galaxy_render_vk. Their programs: GALAXY_PBR_SHADER_DIR_SPIRV,
-# the folder of pbr_shaders_spirv.h (runtime/shaders/pbr/compile_pbr_shaders.py spirv); without it the list holds no
-# programs and the sky's back end says so when it starts.
-set(GALAXY_PBR_SHADER_DIR_SPIRV "" CACHE PATH "Folder of pbr_shaders_spirv.h (runtime/shaders/pbr/compile_pbr_shaders.py)")
+# The shared shading (galaxy_pbr: the surfaces and suns) and the native water engine (galaxy_water), as the Windows
+# renderers and Apple's (platform/apple/metal.cmake) have them.
 # Linux runs the tests of what this build holds on its own GPUs: `cmake --build <build> --target nebula_sdl_tests`, then
 # ctest. They are not part of the program's build. The shared lists (pbr_sources.cmake) add theirs through galaxy_test, as
 # the main project's tests are made (cmake/unit_tests.cmake).
@@ -405,9 +401,6 @@ if(COMMAND galaxy_test)
             galaxy_vk_stage_interface_tests)
         target_compile_options(${test} PRIVATE -Wall -Wextra -Werror)
     endforeach()
-endif()
-if(GALAXY_PBR_SHADER_DIR_SPIRV AND NOT EXISTS "${GALAXY_PBR_SHADER_DIR_SPIRV}/pbr_shaders_spirv.h")
-    message(FATAL_ERROR "GALAXY_PBR_SHADER_DIR_SPIRV (${GALAXY_PBR_SHADER_DIR_SPIRV}) holds no pbr_shaders_spirv.h")
 endif()
 
 # SDL3: the window, Vulkan surface, audio, gamepads and touch. Android loads libSDL3.so from SDL's Java activity.

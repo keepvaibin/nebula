@@ -196,6 +196,26 @@ bool what_is_drawn_is_built_first_the_nearest_first() {
     return ok;
 }
 
+// Hundreds of small meshes fit one frame's triangles and held the processor 73 to 95 ms (F-025): a frame's time ends its builds too,
+// after one at least.
+bool a_frames_time_spreads_builds() {
+    Run run;
+    const fake::Log& log = fake::log();
+    for (std::uint64_t key = 1u; key <= 200u; ++key) {
+        run.geometry.want(key, mesh(10u, key * 0x10000u));
+    }
+    const auto over = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    ++run.frame;
+    run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 32000u, &over);
+    bool ok = expect(log.builds == 1u && run.geometry.stats().waiting == 199u, "a frame with no time left builds one");
+    const auto later = std::chrono::steady_clock::now() + std::chrono::hours(1);
+    ++run.frame;
+    run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 32000u, &later);
+    ok &= expect(log.builds == 200u && run.geometry.stats().waiting == 0u, "one with time builds what its triangles allow");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
 bool scratch_is_used_again_only_after_a_barrier() {
     Run run;
     // Builds whose scratch together is several pages of it.
@@ -1490,6 +1510,7 @@ int main() {
     ok &= a_queued_mesh_is_built_from_its_last_form();
     ok &= a_budget_spreads_builds();
     ok &= what_is_drawn_is_built_first_the_nearest_first();
+    ok &= a_frames_time_spreads_builds();
     ok &= scratch_is_used_again_only_after_a_barrier();
     ok &= a_moving_mesh_is_refitted_and_forgotten();
     ok &= moving_meshes_that_arrive_together_are_rebuilt_apart();

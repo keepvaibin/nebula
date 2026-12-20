@@ -100,6 +100,12 @@ void SceneCameraVk::shutdown() noexcept {
     set_layout_ = VK_NULL_HANDLE;
 }
 
+bool SceneCameraVk::can_show(VkRenderPass scene, VkRenderPass output, VkRenderPass wide, unsigned samples_log2) {
+    return ready_ && pipeline(kWiden, wide, samples_log2) != VK_NULL_HANDLE &&
+           pipeline(samples_log2 != 0u ? kCameraSamples : kCamera, scene, samples_log2) != VK_NULL_HANDLE &&
+           (samples_log2 == 0u || pipeline(kCameraResolve, output, 0u) != VK_NULL_HANDLE);
+}
+
 VkPipeline SceneCameraVk::pipeline(Kind kind, VkRenderPass pass, unsigned samples_log2) {
     samples_log2 = std::min(samples_log2, 3u);
     for (const Made& made : made_) {

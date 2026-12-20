@@ -23,7 +23,6 @@
 
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
-#include "galaxy/render/pbr/sky_post_seat_d3d12.h"
 #include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/fsr_frame_generation.h"
 #include "galaxy/render/utility_shaders.h"
@@ -49,6 +48,7 @@
 #include "render/core/draw_record.h"
 #include "render/core/retire_ring.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/window_owner.h"
@@ -481,6 +481,9 @@ public:
     void rt_wait_idle() { wait_for_gpu(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
+    // Whether a denoiser outside the tracer will take its light once the tracer draws, by the settings and the device: the warming
+    // makes that denoiser's guides ahead (core/rt_warming.h).
+    [[nodiscard]] bool rt_denoiser_ahead() const;
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's image array layout; none here
     // The tracer's async compute queue (rt_backend.h use_async_queue) and its family, null where the back end makes its
     // own (Direct3D 12) or the device has none; the next frame submission's wait for the async queue's timeline
@@ -490,10 +493,6 @@ public:
         return nullptr;
     }
     void rt_wait_async(void*, std::uint64_t) noexcept {}  // the back end's wait_async waits on the queue itself
-    // The enhanced picture's list (pbr/sky_post_gpu.h) over this renderer's rings, its pipelines made here when first asked
-    // for; null, with why, where this build or this device cannot. Between rt_commands_begin and rt_commands_end the caller
-    // begins it and records each step of the renderer's that `next` hands back.
-    [[nodiscard]] pbr::SkyPostSeatD3D12* sky_post(std::string& why);
     // The game's bloom (game_bloom.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return game_bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -801,6 +800,7 @@ private:
     // Creates, replaces or releases the temporal upscaler for the live render
     // and output scales, from begin_frame before its command list records.
     void prepare_temporal_upscaler();
+    void report_upscaler();  // upscaler_status.h, once a frame
     // A creation still running (temporal_pending_) is handed to the release worker to finish and be dropped.
     void drop_pending_upscaler();
     // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
@@ -1093,6 +1093,8 @@ private:
     // An FSR 3 context being created off the render thread (its pipelines take seconds on an
     // integrated GPU), for the sizes and mode recorded below.
     std::future<std::unique_ptr<TemporalUpscaler>> temporal_pending_;
+    UpscalerReport upscaler_report_{UpscalerApi::D3D12};
+    bool scene_denoised_ = false;  // the last scene's light went through the upscaler's denoiser
     unsigned temporal_kind_ = 0;       // upscaler setting it was made for (2 FSR 3, 3 DLSS)
     bool temporal_wide_ = false;       // made for the float scene (HDR output): colour past white
     bool temporal_rr_ = false;         // DLSS made as Ray Reconstruction (the tracer running)
@@ -1291,7 +1293,6 @@ private:
     PostProcessor post_process_;
     AmbientOcclusion ambient_occlusion_;
     GameBloom game_bloom_;
-    std::unique_ptr<pbr::SkyPostSeatD3D12> sky_post_;  // sky_post; none until asked for
     unsigned scene_jitter_index_ = 0u, scene_jitter_phases_ = 0u;
     // A scene colour that could not take the scene's place, kept until the GPU is done with it.
     struct OldSceneTarget {

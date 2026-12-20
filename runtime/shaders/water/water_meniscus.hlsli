@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The waterline (audit 03 §5.5-§5.6): the meniscus, the shore's foam and the wet sand, one model for the tracer's
-// clear layer (runtime/shaders/rt: rt_clear.hlsl, rt_transmit.hlsl) and the raster's water (water_enhanced.hlsl).
+// clear layer (runtime/shaders/rt: rt_clear.hlsl, rt_transmit.hlsl).
 #ifndef NEBULA_WATER_MENISCUS_HLSLI
 #define NEBULA_WATER_MENISCUS_HLSLI
 

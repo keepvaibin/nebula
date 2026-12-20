@@ -36,6 +36,10 @@ struct PakStage {
     Celestial celestial;
     StageSky sky;
 };
+// A sky's texels, cells and stars: what the importer cooked for the enhanced picture that v2.0 left out. A pak that holds
+// them is still held to its own numbers and read.
+inline constexpr std::uint32_t kPakSkySideMost = 4096;
+inline constexpr std::uint32_t kPakStarCells = 64;  // a face's cells a side (sky_core.hlsli kSkyStarCells)
 struct PakSky {
     char name[32];
     std::uint32_t side, form;         // 1: texels of one shared exponent

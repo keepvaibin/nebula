@@ -79,7 +79,7 @@ bool the_players_choice_narrows_the_tier() {
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None,
                  "Ray Reconstruction chosen without DLSS upscaling: the built-in denoiser");
     c.api = DenoiserApi::Metal;
-    c.metalfx_denoised = true;
+    c.metalfx_denoised = c.player_chose_metalfx = true;
     c.choice = kDenoiseBuiltIn;
     ok &= expect(select_denoiser_tier(full(), c) == DenoiserTier::None, "Metal too takes the built-in choice");
     return ok;
@@ -90,9 +90,11 @@ bool metal_has_its_own_tiers() {
     DenoiserCaps m;
     m.api = DenoiserApi::Metal;
     m.dlss_rr_supported = m.player_chose_dlss = true;  // never Metal's
-    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::None, "Metal on macOS 14 and 15: the fallback, never DLSS");
+    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::None, "Metal before macOS 26: the fallback, never DLSS");
     m.metalfx_denoised = true;
-    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::MetalFxDenoised, "macOS 16 with the scaler: tier 3");
+    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::None, "the scaler without MetalFX upscaling chosen: the built-in denoiser");
+    m.player_chose_metalfx = true;
+    ok &= expect(select_denoiser_tier(full(), m) == DenoiserTier::MetalFxDenoised, "macOS 26 with the scaler: tier 3");
     ok &= expect(std::strcmp(denoiser_tier_name(DenoiserTier::MetalFxDenoised), "MTLFXTemporalDenoisedScaler") == 0,
                  "tier 3 is named for its class");
     ok &= expect(std::strstr(kMetalFallbackName, "spatiotemporal") != nullptr && std::strstr(kMetalFallbackName, "MTLFXTemporalScaler") != nullptr,
@@ -269,10 +271,6 @@ bool the_missing_upscaler_falls_back_to_fsr3() {
     ok &= expect(std::strcmp(temporal_upscaler_name(2u), "FSR 3.1") == 0 && std::strcmp(temporal_upscaler_name(3u), "DLSS") == 0 &&
                      std::strcmp(temporal_upscaler_name(4u), "XeSS") == 0 && std::strcmp(temporal_upscaler_name(0u), "none") == 0,
                  "the upscalers' names");
-    note_temporal_upscaler_running(2u);
-    ok &= expect(temporal_upscaler_running() == 2u, "what runs is noted");
-    note_temporal_upscaler_running(0u);
-    ok &= expect(temporal_upscaler_running() == 0u, "and noted again when none runs");
     return ok;
 }
 
@@ -349,20 +347,32 @@ bool the_backend_runs_micromaps_with_the_69_table(const std::string& base) {
     return ok;
 }
 
-// The Direct3D 12 renderer asks temporal_upscaler_run for what it creates and logs a fallback (a source check: the
-// renderer needs a device to run).
-bool the_renderer_runs_and_logs_the_fallback(const std::string& base) {
+// Each renderer that has a temporal upscaler asks temporal_upscaler_run for what it creates, logs a fallback, and says what drew
+// each scene (a source check: the renderers need a device to run). Vulkan ran no upscaler at all where DLSS was chosen and its
+// files were missing: the scene at half size, enlarged by nothing, under the name of FSR 3.1 in the settings.
+bool the_renderers_run_and_log_the_fallback(const std::string& base) {
     bool ok = true;
-    const std::string text = read_file(base + "/runtime/src/render/renderer_d3d12.cpp");
-    ok &= expect(text.find("temporal_upscaler_run(upscaler, fsr3_available(), streamline::dlss_supported(), xess_library::available())") !=
-                     std::string::npos,
-                 "the renderer asks what runs from what is installed");
-    ok &= expect(text.find("const unsigned kind = temporal_upscaler_here(cfg.upscaler);") != std::string::npos,
-                 "the upscaler created is the one that runs, not the one chosen");
-    ok &= expect(text.find("return temporal_upscaler_here(get_render_config().upscaler) != 0u;") != std::string::npos,
-                 "the render size is the chosen scale wherever a temporal upscaler runs");
-    ok &= expect(text.find("runs instead at the same render size") != std::string::npos && text.find("note_temporal_upscaler_running(kind);") != std::string::npos,
-                 "a fallback is logged and noted");
+    struct Renderer {
+        const char* file;
+        const char* asks;
+    };
+    for (const Renderer& renderer :
+         {Renderer{"/runtime/src/render/renderer_d3d12.cpp",
+                   "temporal_upscaler_run(upscaler, fsr3_available(), streamline::dlss_supported(), xess_library::available())"},
+          Renderer{"/runtime/src/render/vk/renderer_vk_frame.cpp",
+                   "temporal_upscaler_run(upscaler, fsr3_available() && context.temporal_upscaling(), dlss, context.xess_upscaling())"}}) {
+        const std::string text = read_file(base + renderer.file);
+        const auto holds = [&text](const char* what) { return text.find(what) != std::string::npos; };
+        ok &= expect(holds(renderer.asks), "the renderer asks what runs from what is installed");
+        ok &= expect(holds("const unsigned kind = temporal_upscaler_here(cfg.upscaler);"),
+                     "the upscaler created is the one that runs, not the one chosen");
+        ok &= expect(holds("return temporal_upscaler_here(get_render_config().upscaler) != 0u;"),
+                     "the render size is the chosen scale wherever a temporal upscaler runs");
+        ok &= expect(holds("runs instead at the same render size"), "a fallback is logged");
+        ok &= expect(holds("upscaler_report_.frame(cfg.upscaler, temporal_upscaler_here(cfg.upscaler), temporal_ != nullptr,") &&
+                         holds("upscaler_report_.scene(recorded, in.render_height, in.output_height);"),
+                     "and the settings are told what drew the scene (upscaler_status.h)");
+    }
     return ok;
 }
 
@@ -379,7 +389,7 @@ int main(int argc, char** argv) {
     ok &= the_histories_start_over_once_a_shot();
     ok &= the_retired_tier_is_gone(root);
     ok &= the_missing_upscaler_falls_back_to_fsr3();
-    ok &= the_renderer_runs_and_logs_the_fallback(root);
+    ok &= the_renderers_run_and_log_the_fallback(root);
     ok &= the_dxil_shader_model_is_read();
     ok &= the_backend_runs_micromaps_with_the_69_table(root);
     if (ok) {

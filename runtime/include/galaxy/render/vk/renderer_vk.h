@@ -17,7 +17,6 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/render/temporal_hold.h"
 #include "galaxy/render/game_bloom_shape.h"
-#include "galaxy/render/pbr/sky_post_seat_vk.h"
 #include "galaxy/render/scene_camera_shape.h"
 #include "galaxy/render/frame_pass.h"
 #include "galaxy/render/gpu_pass_times.h"
@@ -32,6 +31,7 @@
 #include "galaxy/render/scene_view.h"
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/gpu_upload_ring.h"
 #include "galaxy/render/vk/ambient_occlusion_vk.h"
@@ -232,15 +232,15 @@ public:
     void rt_wait_idle() { wait_for_gpu_idle(); }
     // The tracer's outside denoiser this frame (rt_denoiser.h: DLSS Ray Reconstruction), null for the built-in filters.
     [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
+    // Whether a denoiser outside the tracer will take its light once the tracer draws, by the settings and the device: the warming
+    // makes that denoiser's guides ahead (core/rt_warming.h).
+    [[nodiscard]] bool rt_denoiser_ahead() const;
     [[nodiscard]] void* rt_texture_layout() const noexcept;  // the image array's set layout the tracer's passes name
     // The tracer's async compute queue (rt_backend.h use_async_queue) and its family, null where the back end makes its
     // own (Direct3D 12) or the device has none; the next frame submission's wait for the async queue's timeline
     // (Backend::async_semaphore at its value: Vulkan alone orders a wait only inside the submission that names it).
     [[nodiscard]] void* rt_async_queue(std::uint32_t& family) const noexcept;
     void rt_wait_async(void* semaphore, std::uint64_t value) noexcept;
-    // The enhanced picture's list (renderer_d3d12.h sky_post): null, with why, also where the textures are not one
-    // array (bindless) or the device lacks what the passes use.
-    [[nodiscard]] pbr::SkyPostSeatVk* sky_post(std::string& why);
     // The game's bloom (game_bloom_vk.h): `kind` a NEBULA_PASS_BLOOM_*, `a` and `b` its values.
     [[nodiscard]] bool game_bloom_ready() const noexcept { return bloom_.ready(); }
     void game_bloom(std::uint32_t kind, const bloom::Values& v);
@@ -815,7 +815,6 @@ private:
     // Presentation post-processing: SMAA or FXAA of the scene, FSR 1 or the box resample, RCAS.
     vk::PostProcessorVk post_;
     vk::GameBloomVk bloom_;
-    std::unique_ptr<pbr::SkyPostSeatVk> sky_post_;  // sky_post; none until asked for
     vk::AmbientOcclusionVk ao_;
     SceneView scene_ao_view_{};
     std::vector<ao::ObjectOccluder> scene_ao_objects_;
@@ -1163,6 +1162,7 @@ private:
     void destroy_motion_framebuffers();
     [[nodiscard]] VkFramebuffer motion_framebuffer(unsigned aux);
     void prepare_temporal_upscaler();
+    void report_upscaler();  // upscaler_status.h, once a frame
     // A creation still running (temporal_pending_) is handed to the release worker to finish and be dropped.
     void drop_pending_upscaler();
     // The upscaler replaced (temporal_kind_ its kind): to the retire ring with the frame slot last recorded.
@@ -1171,6 +1171,8 @@ private:
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);
     std::unique_ptr<vk::TemporalUpscaler> temporal_;
     std::future<std::unique_ptr<vk::TemporalUpscaler>> temporal_pending_;
+    UpscalerReport upscaler_report_{UpscalerApi::Vulkan};
+    bool scene_denoised_ = false;  // the last scene's light went through the upscaler's denoiser
     FrameMap upscale_output_{};
     unsigned temporal_render_w_ = 0u;
     unsigned temporal_render_h_ = 0u;

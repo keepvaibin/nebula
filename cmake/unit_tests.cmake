@@ -342,6 +342,8 @@ galaxy_test(galaxy_ffx_memory_type_tests SOURCES ${render_src}/vk/ffx_memory_typ
 # Set 0's constant buffers on Vulkan: one no draw named since a reset is the renderer's stand-in, never null.
 galaxy_test(galaxy_constants_standin_tests SOURCES ${render_src}/core/constants_standin_tests.cpp)
 # The dynamic state of each part of a graphics pipeline library: a fading draw's stencil reference is the fragment part's.
+# A stop that goes on without a pipeline worker the driver holds (render/core/pipeline_crew.h).
+galaxy_test(galaxy_pipeline_crew_tests SOURCES ${render_src}/core/pipeline_crew_tests.cpp)
 galaxy_test(galaxy_pipeline_part_state_tests SOURCES ${render_src}/core/pipeline_part_state_tests.cpp)
 # The pipeline cache files' headers (header-only; both backends' caches).
 galaxy_test(galaxy_pipeline_cache_file_tests SOURCES ${render_src}/core/pipeline_cache_file_tests.cpp)
@@ -361,6 +363,13 @@ target_compile_definitions(galaxy_temporal_continuity_tests PRIVATE
 # Which Streamline plugins a start loads: DLSS Frame Generation and its swap chain proxy only when it is chosen
 # (render/streamline_plugins.h).
 galaxy_test(galaxy_streamline_plugins_tests SOURCES ${render_src}/streamline_plugins_tests.cpp)
+# Which upscaler and denoiser drew the last frames, as the settings name them (render/upscaler_status.h).
+galaxy_test(galaxy_upscaler_status_tests SOURCES ${render_src}/upscaler_status_tests.cpp)
+# Streamline's end while the game's thread and the settings still call its plugins (render/streamline_teardown.h).
+galaxy_test(galaxy_streamline_teardown_tests SOURCES ${render_src}/streamline_teardown_tests.cpp)
+target_compile_definitions(galaxy_streamline_teardown_tests PRIVATE
+    GALAXY_STREAMLINE_D3D12_CPP="${galaxy_root}/runtime/src/render/streamline_bridge.cpp"
+    GALAXY_STREAMLINE_VK_CPP="${galaxy_root}/runtime/src/render/vk/streamline_vk.cpp")
 # Direct3D 12's present choices: the swap queue follows ALLOW_TEARING (PW2) and the presents' proof keeps the game's
 # steps (PW1), as Vulkan's do (renderer_d3d12.h and .cpp, read as text).
 galaxy_test(galaxy_present_choice_tests SOURCES ${render_src}/core/present_choice_tests.cpp)
@@ -373,30 +382,8 @@ galaxy_test(galaxy_audio_dsp_tests SOURCES ${rt}/audio_dsp_tests.cpp ${rt}/audio
 # (cmake/runtime_libs.cmake, the integration patch W2-AD-build-lists); a library member already defined is never pulled.
 target_sources(galaxy_audio_mixer_tests PRIVATE ${rt}/audio_dsp.cpp)
 target_sources(galaxy_speaker_law_tests PRIVATE ${rt}/audio_dsp.cpp)
-# MV1-MV5: the movie pass's colour, upscale and blue-noise quantization (its reference beside runtime/shaders/movie/movie_upscale.hlsl)
-# and the frame each picture shows against the sound (galaxy/render/movie_upscale.h).
+# MV1-MV5: a movie's colour, upscale and blue-noise quantization, and the frame each picture shows against the sound (galaxy/render/movie_upscale.h).
 galaxy_test(galaxy_movie_upscale_tests SOURCES ${render_src}/movie_upscale_tests.cpp ${render_src}/movie_upscale.cpp)
-target_compile_definitions(galaxy_movie_upscale_tests PRIVATE
-    GALAXY_MOVIE_UPSCALE_HLSL="${galaxy_root}/runtime/shaders/movie/movie_upscale.hlsl")
-# The movie pass compiles as a compute shader for D3D12 (dxc, DXIL cs_6_6, every warning an error) and for Vulkan
-# (glslang's HLSL front end, the renderer's own compiler, SPIR-V for Vulkan 1.2). The Windows build has both: dxc is
-# found before this file, glslang (cmake/vulkan_deps.cmake, outside `all`) after it, so its test is registered at the
-# end of the configure, and the movie test's build builds the glslang it runs.
-if(GALAXY_DXC)
-    add_test(NAME galaxy_movie_upscale_shader_dxil
-        COMMAND "${GALAXY_DXC}" -T cs_6_6 -E main -WX -HV 2021 -Fo "${CMAKE_CURRENT_BINARY_DIR}/movie_upscale_test.dxil"
-            "${galaxy_root}/runtime/shaders/movie/movie_upscale.hlsl")
-endif()
-function(galaxy_movie_upscale_spirv_test)
-    if(TARGET glslang-standalone)
-        add_dependencies(galaxy_movie_upscale_tests glslang-standalone)
-        add_test(NAME galaxy_movie_upscale_shader_spirv
-            COMMAND glslang-standalone -D -V -S comp -e main --target-env vulkan1.2 -DNEBULA_VULKAN=1
-                -o "${CMAKE_CURRENT_BINARY_DIR}/movie_upscale_test.spv"
-                "${galaxy_root}/runtime/shaders/movie/movie_upscale.hlsl")
-    endif()
-endfunction()
-cmake_language(DEFER CALL galaxy_movie_upscale_spirv_test)
 
 # What the written materials draw, from their own files on Windows' software device (material_shader_harness.h).
 if(WIN32)

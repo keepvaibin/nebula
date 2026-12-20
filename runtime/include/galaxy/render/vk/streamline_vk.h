@@ -36,7 +36,7 @@ struct Needs {
 };
 
 // Before the instance: loads and initializes it on a machine with an RTX adapter and its files. False otherwise; the
-// reason is logged.
+// reason is logged. Once it has failed to start or to take a device, false until the program ends.
 [[nodiscard]] bool start() noexcept;
 [[nodiscard]] const Needs& needs() noexcept;
 // The device can give what DLSS needs (a device with Vulkan 1.2).
@@ -45,13 +45,16 @@ struct Needs {
 // one: frame generation's own (the first queue of the first family that does optical flow alone).
 [[nodiscard]] bool device_meets_generation_needs(VkPhysicalDevice physical, std::uint32_t& optical_flow_family) noexcept;
 // Right after the device: hands it over, and the swap chain's calls go through Streamline from here on (it reads each frame's
-// present; VK_NULL_HANDLE family for no native optical flow). True when DLSS runs on it.
-bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std::uint32_t queue_family,
+// present; VK_NULL_HANDLE family for no native optical flow). True when DLSS runs on it. False: no call goes through
+// Streamline, and where it did not take the device it has been shut down.
+[[nodiscard]] bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std::uint32_t queue_family,
             std::uint32_t first_extra_queue, bool frame_generation, std::uint32_t optical_flow_family) noexcept;
 // The window's surface goes through Streamline as well, which finds the window from it: the proxies go in here, with the
 // instance Streamline has. The caller makes its surface again after this.
 void hook_surface_calls(VkInstance instance) noexcept;
 void shutdown() noexcept;
+// The next attach() fails as if Streamline had refused the device (the unit test's).
+void fail_next_attach() noexcept;
 
 // quality: 0 DLAA, 1 quality, 2 balanced, 3 performance, 4 ultra performance. Null when DLSS is not available.
 // With `ray_reconstruction` (streamline::dlss_rr_supported, the tracer running): DLSS Ray Reconstruction, the tracer's outside

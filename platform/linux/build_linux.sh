@@ -14,10 +14,9 @@
 #            .github/actions/ffx-vk-shaders): with them the program holds AMD's FSR 3. Without them it does not, and says so once.
 #            A build that makes a package (the environment variable NEBULA_REQUIRE_FSR3=ON, as release.yml and check.yml set it)
 #            stops without them.
-#   -r       the folder of rt_shaders_spirv.h and pbr_shaders_spirv.h, the ray tracer's and the shared shading's programs
-#            (tools/dev/compile_rt_shaders.py spirv, runtime/shaders/pbr/compile_pbr_shaders.py spirv; dxc makes them on
-#            any system). Without -r they are made here by a dxc on PATH that writes SPIR-V; with neither the program
-#            holds no tracer and no Enhanced programs, and says so.
+#   -r       the folder of rt_shaders_spirv.h, the ray tracer's programs (tools/dev/compile_rt_shaders.py spirv; dxc makes
+#            them on any system). Without -r they are made here by a dxc on PATH that writes SPIR-V; with neither the
+#            program holds no tracer, and says so.
 #   -j       how many compiles run at once (default: the build tool's own choice)
 #   -n       a build with no mod support (CMake NEBULA_MODS=OFF; the environment variable NEBULA_MODS=OFF does the same): only
 #            the plain game module (libsmg_game_plain.so), no function rows, no self-description
@@ -73,25 +72,22 @@ if [ -z "$shaders" ] && [ -n "$require_fsr3" ]; then
     exit 2
 fi
 if [ -n "$spirv" ]; then
-    for header in rt_shaders_spirv.h pbr_shaders_spirv.h; do
-        [ -f "$spirv/$header" ] || { echo "build_linux.sh: $spirv holds no $header (-r: the tracer's and the shared shading's SPIR-V)" >&2; exit 2; }
-    done
+    [ -f "$spirv/rt_shaders_spirv.h" ] || { echo "build_linux.sh: $spirv holds no rt_shaders_spirv.h (-r: the tracer's SPIR-V)" >&2; exit 2; }
 fi
 mkdir -p "$work"
 deps=$(cd "$deps" && pwd)
 [ -z "$shaders" ] || shaders=$(cd "$shaders" && pwd)
 llvm=$(cd "$llvm" && pwd)
 work=$(cd "$work" && pwd)
-# The tracer's and the shared shading's programs: the folder -r names, else made here by a dxc that writes SPIR-V.
+# The tracer's programs: the folder -r names, else made here by a dxc that writes SPIR-V.
 if [ -n "$spirv" ]; then
     spirv=$(cd "$spirv" && pwd)
 elif command -v dxc >/dev/null 2>&1; then
     spirv="$work/spirv"
     mkdir -p "$spirv"
     python3 -X utf8 -I "$root/tools/dev/compile_rt_shaders.py" spirv "$(command -v dxc)" "$spirv/rt_shaders_spirv.h"
-    python3 -X utf8 -I "$root/runtime/shaders/pbr/compile_pbr_shaders.py" spirv "$(command -v dxc)" "$spirv/pbr_shaders_spirv.h"
 else
-    echo "build_linux.sh: no -r and no dxc on PATH: this build holds no ray tracer and no Enhanced programs" >&2
+    echo "build_linux.sh: no -r and no dxc on PATH: this build holds no ray tracer" >&2
 fi
 
 # Every platform's release items (permissions, usage texts, file and link associations) are in the tree.
@@ -105,7 +101,7 @@ toolchain="-DCMAKE_TOOLCHAIN_FILE=$here/llvm-toolchain.cmake"
 # The host: the SDL program, which makes its shader tools first (platform/sdl/CMakeLists.txt NEBULA_HOST_TOOLS).
 # shellcheck disable=SC2086
 cmake -S "$root/platform/sdl" -B "$work/host" -G Ninja -DCMAKE_BUILD_TYPE=Release $toolchain "-DNEBULA_DEPS=$deps" ${shaders:+"-DNEBULA_FFX_VK_SHADERS=$shaders"} \
-    ${spirv:+"-DGALAXY_RT_SHADER_DIR_SPIRV=$spirv"} ${spirv:+"-DGALAXY_PBR_SHADER_DIR_SPIRV=$spirv"}
+    ${spirv:+"-DGALAXY_RT_SHADER_DIR_SPIRV=$spirv"}
 # shellcheck disable=SC2086
 cmake --build "$work/host" --target main $jobs
 

@@ -13,9 +13,8 @@
 //     bit 0 says it ran; 65504 where it met nothing and where no surface is, the guide's sky value);
 //   the bounce ray's length (I raw's g at half size, rt_indirect.hlsl, where g_pass.w bit 2 says it ran and is bound at t14;
 //     65504 where none and at the sky): DLSS-RR's diffuse hit distance;
-//   the reflection's motion (rg: where the reflected point, seen at the surface's distance plus the reflection ray's
-//     length along the eye's ray, stood in the picture before, less where it stands: the mirror's own image moves as
-//     the camera does, not as the surface): DLSS-RR's specular motion vectors, so water and mirrors stay sharp.
+//   the reflection's motion (rg: where what the mirror shows stood in the picture before, less where it stands:
+//     rt_rr_motion.hlsli): DLSS-RR's specular motion vectors, so water and mirrors stay sharp.
 // Where the clear layer covers (water, glass, ice in front of the opaque surface: g_pass.w bit 3, its guide's a), the
 // picture the denoiser takes holds that layer drawn over the opaque one (RenderCore::rt_clear_over, before the
 // upscaler), so the guides there are the layer's: its shading normal (the waves') and roughness, its specular albedo
@@ -26,15 +25,19 @@
 // albedo the sky's white seen through the rest: the sky's guides there told the denoiser there was no surface, and it
 // smeared the film and the glass with the sky behind.
 // Built as rt_metalfx_guides.hlsl (RT_GUIDES_METALFX) for MetalFX's MTLFXTemporalDenoisedScaler: the normal (rgb) and
-// the roughness (u6) apart, the rest the same.
+// the roughness (u6) apart, and neither the reflection's motion nor the bounce ray's length, which it does not take; in the
+// length's place (u4) its denoise strength mask, 1 where it leaves the picture alone: the clear layer (g_pass.w bit 5). Waves
+// move over the water with no motion of their own to give, and its history smoothed them away; the tracer's own filter of
+// that layer runs instead (rt_clear_time.hlsl). On Metal this pass is that build always (NEBULA_METAL).
 // The rows of audit 05 5.4 each guide answers:
 //   R1 the colour the denoiser takes is linear HDR light, the sky's and the effects' too (rt_light_boundary.hlsl), in
-//      Rec.2020; the albedos are given in the same primaries;
+//      Rec.2020; the albedos are given in the same primaries (g_pass.w bit 4: both in Rec.709);
 //   R2 a mirror ray that met nothing (its length kNoOccluder) has motion: its image stands at infinity and moves with
 //      the camera's turn (kRrFarImage), never zero;
-//   R3 the reflection's motion follows the mirror itself (its point's own motion, S.motion at t19: a turning saucer, a
-//      moving platform) as well as the camera, the image standing the ray's length past that point along the eye's
-//      ray of the frame before;
+//   R3 the reflection's motion is that of the image behind the mirror: the camera's whole move, its step too, for a mirror at
+//      rest; across the plane the mirror's triangle lay in then, for one that moved. (It once stood past the surface's point
+//      on the ray to that point, so it moved as the surface did and never over it.) Where no ray was traced or it has no
+//      length, the surface's own motion, and toward that as the lobe widens;
 //   R4 under a clear layer the guides are the layer's that carries more of the light: the clear layer's where its
 //      mirror share (Fresnel at its index) is the larger, else the opaque surface's seen through it by the rest, with
 //      its own hit distance and motion;
@@ -44,8 +47,11 @@
 //      range is not eight bits' darkest levels;
 //   R7 no exposure is claimed (rt_denoiser_dlssd.h);
 //   R8 while these guides are written no built-in filter filters (rt_denoiser.h raw_signals).
-#include "rt_bindings.hlsli"
-#include "rt_frame.hlsli"
+#if defined(NEBULA_METAL) && !defined(RT_GUIDES_METALFX)
+#define RT_GUIDES_METALFX 1  // Metal's own program of this pass: MetalFX's denoiser is the only one there
+#endif
+#include "rt_shade.hlsli"  // the item table, the triangle a pixel names (rt_corners)
+#include "rt_rr_motion.hlsli"
 #include "../pbr/display_transform.hlsli"
 
 Texture2D<float4> g_material : register(t9);   // S.material: r roughness, b the class and its flags (bytes)
@@ -58,56 +64,76 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_normal_roughness : register(u2);
 RT_FORMAT(r16f) RWTexture2D<float> g_hit : register(u3);
 Texture2D<float4> g_indirect_raw : register(t14);  // I raw: g the bounce ray's length, where g_pass.w bit 2
+#if RT_GUIDES_METALFX
+RT_FORMAT(r16f) RWTexture2D<float> g_left_alone : register(u4);  // 1: the denoiser passes the pixel by
+RT_FORMAT(r16f) RWTexture2D<float> g_roughness : register(u6);   // and no u5: MetalFX does not take it
+#else
 RT_FORMAT(r16f) RWTexture2D<float> g_diffuse_hit : register(u4);
 RT_FORMAT(rg16f) RWTexture2D<float2> g_specular_motion : register(u5);
-#if RT_GUIDES_METALFX
-RT_FORMAT(r16f) RWTexture2D<float> g_roughness : register(u6);
 #endif
-ByteAddressBuffer g_items : register(t1);      // the item table (rt_common.hlsli's): word 15 bits 12-19 the index
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of, as the composite has it
-Texture2D<uint2> g_item_map : register(t6);    // the pixel's item, from 1
 Texture2D<float4> g_guide2 : register(t15);    // the clear layer's guide (a 0: none), where g_pass.w bit 3
 Texture2D<float4> g_normals2 : register(t16);  // its shading normal (rg rt_oct, the waves')
 Texture2D<float4> g_material2 : register(t17); // its material: r roughness
 Texture2D<float2> g_layer_item2 : register(t18);  // its item from 1, in two halves (rt_surface.hlsl g_layer_item)
 Texture2D<float4> g_motion : register(t19);       // S.motion: xy the point's move in pixels to the frame before, z its
                                                   // distance there (0: not known)
+Texture2D<float4> g_motion2 : register(t20);      // the same of the clear layer's point, where g_pass.w bit 3
 
-static const float kRrFarImage = 100000.0f;  // a reflection of unknown length, or of nothing: its image this far along the eye's ray
-
-// Where a point `at` (this frame's eye space) stood in the frame before's picture, less where it stands (`pixel`): by
-// the camera's move alone. False (and no motion) where it stood behind the frame before's eye.
-bool rr_camera_motion(float3 at, float2 pixel, out float2 motion) {
-    const float4 h = float4(at, 1.0f);
-    const float3 before = float3(dot(g_before[0], h), dot(g_before[1], h), dot(g_before[2], h));
-    motion = float2(0.0f, 0.0f);
-    if (before.z >= -1.0f) {
-        return false;
-    }
-    const float away_before = -before.z;
-    motion = float2((before.x / away_before - g_ray_before.y) / g_ray_before.x, (before.y / away_before - g_ray_before.w) / g_ray_before.z) -
-             pixel;
-    return true;
+// What the mirrors show, from frame to frame (rt_rr_motion.hlsli). Every motion here is in pixels, from this frame to the one
+// before. Where the camera alone carried `at` (this frame's eye space), or 0 where it stood behind the eye then.
+float2 rr_camera_motion(float3 at, float2 pixel) {
+    float2 was;
+    return rr_seen_before(g_ray_before, rr_before(g_before[0], g_before[1], g_before[2], at), was) ? was - pixel : float2(0.0f, 0.0f);
 }
 
-// R3: the mirror image's motion where the mirror's own point moved (S.motion: its pixel and distance in the frame
-// before, its own motion and the camera's): the image stands `image_at` past that point along the frame before's eye ray
-// through it, as it stands now past the point along this frame's. False where the point's frame-before place is unknown.
-bool rr_mirror_motion(float4 motion, float image_at, float2 pixel, out float2 out_motion) {
-    out_motion = float2(0.0f, 0.0f);
+// A surface's own motion (S.motion: xy its move, z its distance then, 0 where that is not known): the camera's alone there.
+float2 rr_surface_motion(float4 motion, float3 at, float2 pixel) {
+    return motion.z > 1.0f ? motion.xy : rr_camera_motion(at, pixel);
+}
+
+// R3: whether a surface point moved by more than the camera's move explains: further than S.motion's half floats could be out.
+bool rr_moved(float4 motion, float3 at, float2 pixel) {
     if (motion.z <= 1.0f) {
         return false;
     }
-    const float2 was = pixel + motion.xy;  // the point's pixel in the frame before
-    const float3 ray_before = float3(was.x * g_ray_before.x + g_ray_before.y, was.y * g_ray_before.z + g_ray_before.w, -1.0f);
-    const float3 image_before = ray_before * motion.z + normalize(ray_before) * image_at;
-    const float away = -image_before.z;
-    if (away <= 1.0f) {
+    const float3 still = rr_before(g_before[0], g_before[1], g_before[2], at);
+    float2 was;
+    if (!rr_seen_before(g_ray_before, still, was)) {
         return false;
     }
-    out_motion = float2((image_before.x / away - g_ray_before.y) / g_ray_before.x, (image_before.y / away - g_ray_before.w) / g_ray_before.z) -
-                 pixel;
-    return true;
+    const float2 off = abs(was - pixel - motion.xy);
+    const float slack = 1.0f / 16.0f + max(abs(motion.x), abs(motion.y)) * (1.0f / 512.0f);
+    return max(off.x, off.y) > slack || abs(motion.z + still.z) > motion.z * (1.0f / 512.0f);
+}
+
+// The motion of what the opaque surface mirrors: `at` its point, `look` the unit eye ray, `n` its shading normal, `image_at` the
+// length of the ray it sent off. A mirror at rest shows an image at rest; one that moved (a platform, a saucer, a tilting or
+// skinned plate) shows it across the plane its own triangle lay in then. What the mirror shows may move itself: no pass
+// says what a reflection ray met, so that image counts as at rest, and the reactive mask carries the change (rt_reactive.hlsl).
+float2 rr_mirror_motion(int2 pixel, float4 motion, float3 at, float3 look, float3 n, float image_at) {
+    const float2 centre = float2(pixel) + 0.5f;
+    const float3 image = at + look * image_at;
+    const uint2 named = g_item_map.Load(int3(pixel, 0));
+    [branch] if (named.x != 0u && named.y != kItemNoTriangle && rr_moved(motion, at, centre)) {
+        const uint item = g_at.x + (named.x - 1u) * kItemBytes;
+        const uint4 w0 = g_items.Load4(item);
+        if ((w0.y & kItemSurface) != 0u && w0.z < kMeshNone) {
+            const RtCorners c = rt_corners(w0, g_items.Load4(item + 16u), g_items.Load(item + 40u), g_items.Load(item + 76u), named.y);
+            const uint first_row = g_items.Load(item + 52u);
+            float3 then_[3];
+            [loop] for (uint k = 0u; k < 3u; ++k) {  // as rt_surface.hlsl surface_before
+                const uint row = mesh_at(8u) + first_row * 16u + c.matrix_[k] * 96u;
+                const float4 p = float4(c.own[k], 1.0f);
+                then_[k] = float3(dot(asfloat(g_rows.Load4(row)), p), dot(asfloat(g_rows.Load4(row + 16u)), p), dot(asfloat(g_rows.Load4(row + 32u)), p));
+            }
+            const float3 seen = rr_before(g_before[0], g_before[1], g_before[2], at + reflect(look, n) * image_at);
+            const float3 before = rr_image_before(c.place[0], c.place[1], c.place[2], then_[0], then_[1], then_[2], at, n, seen);
+            float2 was;
+            return rr_seen_before(g_ray_before, before, was) ? was - centre : motion.xy;
+        }
+    }
+    return rr_camera_motion(image, centre);
 }
 
 // R5: the bounce ray's length at a full-size pixel from the half-size I raw (g): bilinear over the four nearest half
@@ -148,10 +174,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_specular[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_normal_roughness[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         g_hit[id.xy] = kNoOccluder;  // the sky: FP16_MAX (DLSS-RR Integration Guide 3.4.9)
-        g_diffuse_hit[id.xy] = kNoOccluder;
-        g_specular_motion[id.xy] = float2(0.0f, 0.0f);
 #if RT_GUIDES_METALFX
         g_roughness[id.xy] = 1.0f;
+        g_left_alone[id.xy] = 0.0f;
+#else
+        g_diffuse_hit[id.xy] = kNoOccluder;
+        // The sky turns with the camera: no motion of 0 for what is not known.
+        const float2 open = float2(id.xy) + 0.5f;
+        g_specular_motion[id.xy] = rt_finite(rr_camera_motion(normalize(rt_eye_ray(g_ray, open)) * kRrFarImage, open));
 #endif
         return;
     }
@@ -162,9 +192,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 guide_normal = float3(0.0f, 0.0f, 0.0f);
     float guide_roughness = 1.0f;
     float hit = kNoOccluder;
-    float image_at = 0.0f;  // the reflected image's distance past the surface, for its motion
-    float surface_at = guide.r;
-    bool mirror_moves = false;  // the image follows the opaque surface's own motion (R3)
+    const float2 centre = float2(id.xy) + 0.5f;
+    float2 specular_motion = float2(0.0f, 0.0f);
     float diffuse_hit = kNoOccluder;
     if (guide.a != 0.0f) {
         const float4 material = g_material.Load(here);
@@ -181,10 +210,20 @@ void main(uint3 id : SV_DispatchThreadID) {
         guide_normal = normalize(float3(dot(g_pass_value[0].xyz, eye_normal), dot(g_pass_value[1].xyz, eye_normal),
                                         dot(g_pass_value[2].xyz, eye_normal)));
         guide_roughness = pbr_mirrors_rough(made, shares);
+#if !RT_GUIDES_METALFX
         // R2: a ray that met nothing (kNoOccluder) has an image at infinity, moving with the camera's turn.
-        image_at = hit >= kNoOccluder ? kRrFarImage : hit;
-        mirror_moves = true;
+        // A ray of no length, or none traced, has no image: the surface's own motion stands alone. The wider the lobe the
+        // more what it shows stays with the surface too.
+        const float image_at = hit >= kNoOccluder ? kRrFarImage : hit;
+        const float3 at = rt_eye_ray(g_ray, centre) * guide.r;
+        const float4 motion = g_motion.Load(here);
+        specular_motion = rr_surface_motion(motion, at, centre);
+        const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) : 0.0f;
+        if (share > 0.0f) {
+            specular_motion = lerp(specular_motion, rr_mirror_motion(int2(id.xy), motion, at, look, eye_normal, image_at), share);
+        }
         diffuse_hit = (g_pass.w & 4u) != 0u ? rr_diffuse_hit(id.xy) : kNoOccluder;
+#endif
     }
     if (layer) {
         const float3 n2 = rt_unoct(g_normals2.Load(here).rg);
@@ -206,48 +245,36 @@ void main(uint3 id : SV_DispatchThreadID) {
             guide_normal = normalize(float3(dot(g_pass_value[0].xyz, n2), dot(g_pass_value[1].xyz, n2), dot(g_pass_value[2].xyz, n2)));
             guide_roughness = saturate(g_material2.Load(here).r);
             hit = kNoOccluder;
-            image_at = kRrFarImage;
-            surface_at = guide2.r;
-            mirror_moves = false;
             diffuse_hit = kNoOccluder;
+#if !RT_GUIDES_METALFX
+            // The layer's own point and its own motion (a bubble, a lens, the sea), its image far off; nothing of what lies behind.
+            const float3 at2 = rt_eye_ray(g_ray, centre) * guide2.r;
+            specular_motion = lerp(rr_surface_motion(g_motion2.Load(here), at2, centre), rr_camera_motion(at2 + look * kRrFarImage, centre),
+                                   rr_mirror_share(guide_roughness));
+#endif
         } else {
             specular *= 1.0f - f;
         }
     }
     // In linear light, as the specular guide and the radiance they divide (S.base holds the colour encoded); half floats
     // (R6).
-#if RT_GUIDES_METALFX
-    g_diffuse[id.xy] = rt_finite(float4(diffuse, 1.0f));
-    g_specular[id.xy] = rt_finite(float4(specular, 1.0f));
-#else
-    g_diffuse[id.xy] = rt_finite(float4(pbr_rec709_to_rec2020(diffuse), 1.0f));
-    g_specular[id.xy] = rt_finite(float4(pbr_rec709_to_rec2020(specular), 1.0f));
-#endif
+    // In the light's own primaries (rt_light_boundary.hlsl g_pass.y bit 2): one word for both (rt_denoiser.h GuideForm).
+    const bool rec709 = (g_pass.w & 16u) != 0u;
+    g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), 1.0f));
+    g_specular[id.xy] = rt_finite(float4(rec709 ? specular : pbr_rec709_to_rec2020(specular), 1.0f));
 #if RT_GUIDES_METALFX
     g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, 0.0f));
     g_roughness[id.xy] = rt_finite(guide_roughness);
+    g_left_alone[id.xy] = layer && (g_pass.w & 32u) != 0u ? 1.0f : 0.0f;
 #else
     g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, guide_roughness));
 #endif
     // A miss is kNoOccluder in R raw (rt_reflect.hlsl), FP16_MAX: the guide's own sky value (DLSS-RR 3.4.9).
     g_hit[id.xy] = rt_finite(min(hit, kNoOccluder));
+#if !RT_GUIDES_METALFX
     // I raw is at half size (rt_indirect.hlsl): upsampled (R5).
     g_diffuse_hit[id.xy] = rt_finite(diffuse_hit);
-    // The reflected point's motion: the virtual image of what the mirror shows stands along the eye's ray at the
-    // surface's distance plus the ray's length; where it stood the frame before, less where it stands. The surface's
-    // point is the eye's ray times its distance along -z (guide r, as rt_surface.hlsl S.at), the image `image_at` past
-    // it along the unit ray (C3). On the opaque surface the image follows the surface point's own motion (R3: S.motion,
-    // the mirror's and the camera's), the image the same length past it along the frame before's eye ray; where that
-    // is not known, and for the clear layer's far image, the camera's move alone. kRrFarImage (a ray that met nothing,
-    // the clear layer's mirror) moves as the far scene does, with the camera's turn: never zero (R2).
-    float2 specular_motion = float2(0.0f, 0.0f);
-    if (image_at > 0.0f) {
-        const float2 centre = float2(id.xy) + 0.5f;
-        bool known = mirror_moves && image_at < kRrFarImage && rr_mirror_motion(g_motion.Load(here), image_at, centre, specular_motion);
-        if (!known) {
-            const float3 seen_at = rt_eye_ray(g_ray, centre) * surface_at + look * image_at;
-            rr_camera_motion(seen_at, centre, specular_motion);
-        }
-    }
+    // What the mirror shows, not the mirror (rt_rr_motion.hlsli): worked out above with the surface that gives the other guides.
     g_specular_motion[id.xy] = rt_finite(specular_motion);
+#endif
 }

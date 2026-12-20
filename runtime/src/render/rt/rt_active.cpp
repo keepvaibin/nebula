@@ -12,6 +12,7 @@ namespace {
 
 std::atomic<bool> s_wanted{false};
 std::atomic<int> s_started{0};
+std::atomic<bool> s_warming{false};
 
 }  // namespace
 
@@ -20,9 +21,13 @@ void set_rt_wanted(bool wanted) noexcept { s_wanted.store(wanted, std::memory_or
 bool rt_wanted() noexcept { return s_wanted.load(std::memory_order_relaxed); }
 
 bool rt_active() noexcept {
-    return s_started.load(std::memory_order_relaxed) > 0 && s_wanted.load(std::memory_order_relaxed) &&
+    return s_started.load(std::memory_order_relaxed) > 0 && !s_warming.load(std::memory_order_relaxed) && s_wanted.load(std::memory_order_relaxed) &&
            rt_capable(rt_caps());
 }
+
+void set_rt_warming(bool warming) noexcept { s_warming.store(warming, std::memory_order_relaxed); }
+
+bool rt_warming() noexcept { return s_warming.load(std::memory_order_relaxed) && s_started.load(std::memory_order_relaxed) > 0; }
 
 bool rt_will_trace() noexcept { return s_wanted.load(std::memory_order_relaxed) && rt_capable(rt_caps()); }
 

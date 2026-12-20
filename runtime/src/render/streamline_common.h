@@ -8,13 +8,64 @@
 #include <sl_dlss.h>
 
 #include "galaxy/render/halton.h"
+#include "galaxy/windows_later.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace galaxy::render::streamline_common {
+
+// Where sl.common.dll lies, from one start of Streamline to the next. It gives NVIDIA's libraries a function of its own, and
+// nvngx_dlssg.dll stays loaded over slShutdown with that pointer while sl.common.dll goes: the next start calls the old address.
+// That is right where Windows loads sl.common.dll there again, else a crash (slSetVulkanInfo: 24) or a wait without end. So its
+// image and its addresses are kept for it, and a start that finds it elsewhere stops before the first call that could use the
+// pointer. (Kept loaded instead, it keeps its state too, and the next start finds no DLSS.)
+class CommonPlace {
+public:
+    // Before slShutdown.
+    void note() noexcept {
+        HMODULE const module = GetModuleHandleW(L"sl.common.dll");
+        if (module == nullptr) {
+            return;
+        }
+        base_ = module;
+        const auto* const bytes = reinterpret_cast<const std::uint8_t*>(module);
+        size_ = reinterpret_cast<const IMAGE_NT_HEADERS*>(bytes + reinterpret_cast<const IMAGE_DOS_HEADER*>(bytes)->e_lfanew)->OptionalHeader.SizeOfImage;
+        if (section_ == nullptr) {  // while one is open, Windows gives the image the same address again
+            static wchar_t path[32768];  // any length
+            path[GetModuleFileNameW(module, path, 32767u)] = L'\0';
+            const HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0u, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                section_ = CreateFileMappingW(file, nullptr, PAGE_READONLY | SEC_IMAGE, 0u, 0u, nullptr);
+                CloseHandle(file);
+            }
+        }
+    }
+    // After slShutdown: nothing else takes the addresses.
+    void keep() noexcept {
+        if (base_ != nullptr && kept_ == nullptr && GetModuleHandleW(L"sl.common.dll") == nullptr) {
+            kept_ = VirtualAlloc(base_, size_, MEM_RESERVE, PAGE_NOACCESS);
+        }
+    }
+    // Right before slInit.
+    void give() noexcept {
+        if (kept_ != nullptr) {
+            (void)VirtualFree(std::exchange(kept_, nullptr), 0u, MEM_RELEASE);
+        }
+    }
+    // After slInit: it lies where it lay, or this is the first start.
+    [[nodiscard]] bool same() const noexcept { return base_ == nullptr || GetModuleHandleW(L"sl.common.dll") == base_; }
+
+private:
+    void* base_ = nullptr;
+    std::size_t size_ = 0u;
+    HANDLE section_ = nullptr;
+    void* kept_ = nullptr;
+};
+inline CommonPlace common_place;  // the render thread's, of both renderers
 
 inline sl::DLSSMode dlss_mode(unsigned quality) {
     switch (quality) {

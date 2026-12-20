@@ -85,8 +85,9 @@ public:
     void use_textures(mtl::Object render_encoder, const mtl::Object* targets = nullptr, std::size_t target_count = 0u) const;
     // The same for `compute_encoder` (an id<MTLComputeCommandEncoder>: the tracer's passes, which read the array).
     void use_textures_compute(mtl::Object compute_encoder) const;
-    // The render pass that is open and draws with the game's programs (null: none): a heap made, and a picture given
-    // a slot, while it is open are named to it at once. Render thread.
+    // The render pass that is open and draws with the game's programs (null: none): a texture or a picture given a slot
+    // while it is open is named to it at once, a texture by its heap. Render thread: a heap a load worker makes is named
+    // when the render thread gives a texture of it its slot (write_view), never from the worker.
     void set_open_pass(mtl::Object render_encoder) noexcept { open_pass_ = render_encoder; }
     // How many times the array was replaced by a longer one: its last slot, the null texture's, moved each time.
     [[nodiscard]] std::uint32_t array_generation() const noexcept { return array_generation_; }

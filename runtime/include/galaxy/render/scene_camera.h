@@ -29,6 +29,10 @@ public:
     // frame records with the pass.
     void prepare_pipelines(unsigned max_samples);
     [[nodiscard]] bool ready() const noexcept { return ready_; }
+    // Asked before the scene goes into the wide colour: every pipeline that brings it back out is there at this sample count.
+    // Without one the scene would stay in the wide target and the picture be black behind the game's own 2D; so the camera stays
+    // off, as where it has no meter. One the device refused is not asked for again.
+    [[nodiscard]] bool can_show(unsigned samples);
 
     struct Inputs {
         ID3D12Resource* wide = nullptr;     // single-sample, resolved, in RENDER_TARGET

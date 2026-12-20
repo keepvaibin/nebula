@@ -141,6 +141,7 @@ void Backend::stop() noexcept {
 
 BuildSizes Backend::sizes(const TriangleInput& input, BuildKind) const {
     const std::uint32_t triangles = input.triangles();
+    g_log.sizes_held += g_log.sizes_wait != 0u ? 1u : 0u;
     return {fake::structure_bytes(triangles), std::uint64_t{triangles} * 16u + 100u, std::uint64_t{triangles} * 4u + 100u};
 }
 
@@ -307,6 +308,22 @@ ImageFootprint Backend::image_footprint(ImageFormat format, std::uint32_t width,
     return width == 0u || height == 0u ? ImageFootprint{} : ImageFootprint{(bytes + 65535u) & ~std::uint64_t{65535u}, 65536u};
 }
 
+bool Backend::sizes_ready() const {
+    if (g_log.sizes_wait == 0u) {
+        return true;
+    }
+    --g_log.sizes_wait;
+    return false;
+}
+
+bool Backend::heap_ready(std::uint64_t bytes) {
+    if (bytes == 0u || g_log.heap_wait == 0u) {
+        return true;
+    }
+    --g_log.heap_wait;
+    return false;
+}
+
 std::uint32_t Backend::make_heap(std::uint64_t bytes, const char*) {
     if (state_ == nullptr || bytes == 0u || g_log.refuse_heap) {
         return kNoHeap;
@@ -434,6 +451,7 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, s
     }
     if (static_cast<unsigned>(shader) < static_cast<unsigned>(RtShader::Count)) {
         ++g_log.shader_passes[static_cast<unsigned>(shader)];
+        g_log.shader_constants[static_cast<unsigned>(shader)] = binds.constants.at;
     }
     const std::uint32_t reads[2] = {binds.sharc_hash_read, binds.sharc_data_read};
     const std::uint32_t writes[2] = {binds.sharc_hash_write, binds.sharc_data_write};

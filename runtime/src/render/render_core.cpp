@@ -34,6 +34,7 @@
 #include "render/core/frame_plan.h"
 #include "render/core/compose_plan.h"
 #include "render/core/picture_eye.h"
+#include "render/core/restore_threads.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/present_pointer.h"
 #include "galaxy/render/render_queue.h"
@@ -44,6 +45,8 @@
 #include "galaxy/render/device_memory.h"
 #if defined(NEBULA_GPU_METAL)
 #include "galaxy/render/mtl/mtl_context.h"
+#elif defined(NEBULA_GPU_VULKAN)
+#include "galaxy/render/vk/vk_context.h"  // a lost device's end at the program's (save_pipelines_at_exit)
 #endif
 
 #include "galaxy/display_aspect.h"
@@ -770,25 +773,36 @@ bool RenderCore::save_pipelines_at_exit(std::chrono::milliseconds limit) {
     struct Answer {
         std::mutex lock;
         std::condition_variable done;
-        bool ended = false;
+        bool ended = false, devices_ended = false;
         std::size_t bytes = 0u;
     };
     try {
+        const auto until = std::chrono::steady_clock::now() + limit;
         const auto answer = std::make_shared<Answer>();  // outlives a wait given up
         std::thread([this, answer] {
-            std::size_t bytes = 0u;
+            const auto hold = device_gate_.hold();  // never beside a card's remake, which lets the cache go
+            const std::size_t bytes = pipelines_.save_at_exit();
             {
-                const auto hold = device_gate_.hold();  // never beside a card's remake, which lets the cache go
-                bytes = pipelines_.save_at_exit();
+                const std::lock_guard<std::mutex> guard(answer->lock);
+                answer->bytes = bytes;
+                answer->ended = true;
+                answer->done.notify_all();
             }
+#if defined(NEBULA_GPU_VULKAN)
+            // A lost device still at rest, or in its end, ends here: the process goes without the renderer's shutdown. Under
+            // the gate, as no remake hands another one over meanwhile.
+            vk::Context::get().join_retired();
+#endif
             const std::lock_guard<std::mutex> guard(answer->lock);
-            answer->bytes = bytes;
-            answer->ended = true;
+            answer->devices_ended = true;
             answer->done.notify_all();
         }).detach();
         std::unique_lock<std::mutex> wait(answer->lock);
-        if (!answer->done.wait_for(wait, limit, [&] { return answer->ended; })) {
+        if (!answer->done.wait_until(wait, until, [&] { return answer->ended; })) {
             return false;
+        }
+        if (!answer->done.wait_until(wait, until, [&] { return answer->devices_ended; })) {
+            std::fprintf(stderr, "[render] a lost device had not ended when the game did\n");  // a compile cannot be cut short
         }
         if (answer->bytes != 0u) {
             std::fprintf(stderr, "[pipelines] cache %zu bytes written at the end of the run\n", answer->bytes);
@@ -1540,6 +1554,7 @@ void RenderCore::render_thread_main() {
 #if defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
+    core::RestoreThreads::prepare();
     {
         // Opt the process out of EcoQoS throttling, so hybrid CPUs do not park the
         // simulation, render or audio threads on efficiency cores.
@@ -1688,7 +1703,9 @@ bool RenderCore::restart_device() {
     struct RebuildMark {
         ~RebuildMark() { g_device_rebuilding.store(false, std::memory_order_release); }
     } rebuild_mark;
+    std::size_t lifted = 0u;
     try {
+        core::RestoreThreads restore_threads;  // every thread a step below may wait for (DUO1/F-003)
         std::unique_lock<std::shared_mutex> rebuilding = device_gate_.begin_rebuild();
         if (const std::uint32_t delay = galaxy::extensions::device_rebuild_delay_ms(); delay != 0u) {
             std::this_thread::sleep_for(std::chrono::milliseconds(delay));  // a test's slow driver
@@ -1749,6 +1766,7 @@ bool RenderCore::restart_device() {
         cap_texture_packs();
         lap(steps.starts);
         device_gate_.end_rebuild(rebuilding);
+        lifted = restore_threads.end();
     } catch (...) {
         device_gate_.give_up();
         const std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -1762,8 +1780,8 @@ bool RenderCore::restart_device() {
     std::cerr << "[render] a new device in " << (galaxy::qpc_now() - started) * 1000 / galaxy::qpc_frequency()
               << " ms (the gate " << steps.waited << ", the tracer stopped " << steps.tracer << ", pipeline workers stopped " << steps.pipelines << ", movies and textures "
               << steps.textures << ", the rest " << steps.rest << ", the device " << steps.device << ", started again "
-              << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " with " << stop.in_jobs
-              << " in a build, the last of them done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << ")\n";
+              << steps.starts << "; the pipeline stop: joins " << stop.joins_ms << " (the queue's lock " << stop.lock_ms << ", the workers " << stop.crew_ms << ") with " << stop.in_jobs
+              << " in a build, " << stop.left << " left in the driver, the last of the others done at " << stop.jobs_ms << ", cache " << stop.cache_ms << "; of the device, the lost one's end " << steps.ended << "; threads lifted " << lifted << ")\n";
     if (asked_loss_frame_ != 0u) {
         std::cerr << "[gpu] recovered from the device loss asked at frame " << asked_loss_frame_ << " (rendering goes on)\n";
         asked_loss_frame_ = 0u;
@@ -2010,6 +2028,9 @@ void RenderCore::render_loop() {
         }
 
         render_work_ends();
+        if (have_chunk) {
+            core::RestoreThreads::frame_done();
+        }
         if (have_chunk && chunk.present_only) {
             std::lock_guard<std::mutex> lock(queue_mutex_);
             if (present_chunks_in_flight_ != 0u) {

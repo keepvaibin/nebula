@@ -37,6 +37,7 @@
 #include "galaxy/render/mtl/utility_msl.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/renderer_common.h"
@@ -125,7 +126,9 @@ public:
     [[nodiscard]] bool draws_vis() const noexcept { return true; }
     // HDR output keeps the scene in the wide format, in every look (prepared_scene_variants): not here.
     [[nodiscard]] bool float_scene() const noexcept { return false; }
-    [[nodiscard]] bool light_scene() const noexcept { return false; }  // no outside denoiser takes its scene as light
+    // The 3D scene's target in half floats, its values the display's still, for a denoiser that takes light (MetalFX's
+    // denoised scaler): the traced light past white is kept (RendererD3D12::light_scene).
+    [[nodiscard]] bool light_scene() const noexcept { return light_scene_; }
     [[nodiscard]] bool rt_water_vis_begin();
     void rt_water_vis_end();
     [[nodiscard]] bool rt_vis_begin(rt::TextureView& vis, rt::TextureView& water_vis);
@@ -136,11 +139,14 @@ public:
     // What the tracer adds over the factor's product (renderer_d3d12.h rt_add): every traced surface's colour where
     // the factor is 0, the lamps' and the glows' light: `added` its mtl::Texture, drawn after the factor.
     void rt_add(void* added, unsigned width, unsigned height) noexcept;
-    [[nodiscard]] bool rt_reactive_begin(rt::TextureView&) noexcept { return false; }  // the mask is the raster's alone
+    // The upscaler's reactive mask as the tracer's pass writes it (RendererD3D12::rt_reactive_begin), in a temporal scene with one.
+    [[nodiscard]] bool rt_reactive_begin(rt::TextureView& reactive);
     void rt_reactive_end() noexcept {}
-    [[nodiscard]] bool rt_scene_color_begin(rt::ScenePicture&) noexcept { return false; }  // rt_denoiser: none
+    // The scene's target as the tracer's pass reads it, and what shows the denoised light right after the upscaler
+    // (RendererD3D12::rt_scene_color_begin, set_rt_light_back).
+    [[nodiscard]] bool rt_scene_color_begin(rt::ScenePicture& scene);
     void rt_scene_color_end() noexcept {}
-    void set_rt_light_back(const rt::LightBack&) noexcept {}
+    void set_rt_light_back(rt::LightBack back) { rt_light_back_ = std::move(back); }
     // A target the walk drew as a pass, read by the tracer's passes (renderer_d3d12.h rt_target_read_begin: the sky
     // picture, kRtSkyPicture): its colour's MTLTexture, the scene pass ended; Metal orders the reads after its writes.
     // False with no such target, or while its own pass is open.
@@ -151,7 +157,11 @@ public:
     void rt_over(void* picture, unsigned width, unsigned height);
     [[nodiscard]] bool rt_over_ready() const noexcept;
     void rt_wait_idle() { wait_for_gpu_idle(); }
-    [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return nullptr; }  // the built-in filters alone
+    // MetalFX's denoised scaler while it upscales (rt::DenoiserTier::MetalFxDenoised); else null: the built-in filters.
+    [[nodiscard]] rt::Denoiser* rt_denoiser() noexcept { return temporal_ ? temporal_->denoiser() : nullptr; }
+    // Whether a denoiser outside the tracer will take its light once the tracer draws, by the settings and the device: the warming
+    // makes that denoiser's guides ahead (core/rt_warming.h).
+    [[nodiscard]] bool rt_denoiser_ahead() const;
     [[nodiscard]] void* rt_texture_layout() const noexcept { return nullptr; }  // Vulkan's alone
     // The tracer's async compute queue (rt_backend.h use_async_queue) and its family, null where the back end makes its
     // own (Direct3D 12) or the device has none; the next frame submission's wait for the async queue's timeline
@@ -173,7 +183,9 @@ public:
     [[nodiscard]] bool temporal_interpolation() const noexcept { return temporal_interp_; }
     [[nodiscard]] unsigned temporal_output_width() const noexcept { return temporal_output_w_; }
     [[nodiscard]] unsigned temporal_output_height() const noexcept { return temporal_output_h_; }
-    [[nodiscard]] const char* rt_denoiser_refusal() const noexcept { return nullptr; }  // no DLSS on Metal
+    // Why MetalFX's denoised scaler does not take the traced light though the settings ask for it; null when they do not, or
+    // when it does.
+    [[nodiscard]] const char* rt_denoiser_refusal() const;
     // The settings' level bias the samplers cannot take (before macOS 26 and iOS 26), for the programs to add.
     [[nodiscard]] float program_mip_bias() const;
     void set_scene_view(const std::array<float, 12>* view) noexcept {
@@ -369,7 +381,7 @@ public:
         return static_cast<std::uint8_t>(std::countr_zero(live_->samples));
     }
     [[nodiscard]] std::uint8_t scene_variant() const noexcept {
-        return static_cast<std::uint8_t>(scene_samples_log2() | (live_->wide ? kSceneVariantHdr : 0u) |
+        return static_cast<std::uint8_t>(scene_samples_log2() | (live_->half ? kSceneVariantHdr : 0u) |
                                          (target_pass_active_ ? kSceneVariantTarget : 0u));
     }
     [[nodiscard]] void* pipeline_root() noexcept { return &draw_layout_; }
@@ -477,7 +489,8 @@ private:
         gpu::TextureRef ms_depth;
         bool depth_dirty = false;
         std::uint64_t depth_serial = 0;  // its depth target's
-        bool wide = false;               // the wide scene's colour (kSceneVariantHdr), over the scene target's own depth
+        bool wide = false;               // the wide scene's colour, over the scene target's own depth
+        bool half = false;               // half floats: the wide scene's, and the light scene's (kSceneVariantHdr)
         bool samples_dead = false;       // its multisampled colour was left unstored: the next pass on it writes it whole
     };
     struct TargetSlot {
@@ -761,9 +774,22 @@ private:
     void retire_vis_targets();
     void clear_vis_word(const mtl::Texture& target);
     void prepare_temporal_upscaler();
+    void report_upscaler();  // upscaler_status.h, once a frame
+    // Whether the settings and this device have MetalFX's denoised scaler take the scene as light.
+    [[nodiscard]] bool denoiser_takes_light() const;
     [[nodiscard]] bool record_temporal_upscale(const FrameMap& output);
     [[nodiscard]] bool ensure_output_set(const FrameMap& output, bool storage);
     std::unique_ptr<mtl::TemporalUpscaler> temporal_;
+    // The denoised scaler being made on a worker (its first compile takes seconds); the plain one upscales until it is ready.
+    std::future<std::unique_ptr<mtl::TemporalUpscaler>> temporal_pending_;
+    UpscalerReport upscaler_report_{UpscalerApi::Metal};
+    bool scene_denoised_ = false;  // the last scene's light went through the upscaler's denoiser
+    std::vector<std::future<std::unique_ptr<mtl::TemporalUpscaler>>> temporal_dropped_;  // for sizes no longer wanted: let go once made
+    mtl::Format temporal_color_ = mtl::Format::None;  // the scene's, which the upscaler was made for
+    bool temporal_denoises_ = false;  // the denoised scaler asked for at these sizes
+    bool denoised_refused_ = false;   // and refused: the plain scaler and the built-in filters, until the sizes change
+    bool light_scene_ = false;
+    rt::LightBack rt_light_back_;
     FrameMap upscale_output_{};
     unsigned temporal_render_w_ = 0u;
     unsigned temporal_render_h_ = 0u;

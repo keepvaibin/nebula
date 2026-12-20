@@ -28,6 +28,8 @@ inline void set_rt_wanted(bool) noexcept {}
 [[nodiscard]] constexpr bool rt_active() noexcept { return false; }
 [[nodiscard]] constexpr bool rt_start_allowed(const char*) noexcept { return false; }
 [[nodiscard]] constexpr bool rt_will_trace() noexcept { return false; }
+inline void set_rt_warming(bool) noexcept {}
+[[nodiscard]] constexpr bool rt_warming() noexcept { return false; }
 inline void note_backend_started() noexcept {}
 inline void note_backend_stopped() noexcept {}
 #else
@@ -35,7 +37,13 @@ inline void note_backend_stopped() noexcept {}
 void set_rt_wanted(bool wanted) noexcept;
 [[nodiscard]] bool rt_wanted() noexcept;
 
-// True while a back end is started, the device's record (set_rt_caps) says it can trace, and the setting is on.
+// The back end is started and makes its structures, images and water ahead while the raster draws (core/rt_warming.h): held from
+// before the back end starts until that is done, so no renderer takes a frame for a traced one before. Off when it stops.
+void set_rt_warming(bool warming) noexcept;
+[[nodiscard]] bool rt_warming() noexcept;
+
+// True while a back end is started and no longer warming, the device's record (set_rt_caps) says it can trace, and the setting
+// is on.
 [[nodiscard]] bool rt_active() noexcept;
 
 // A back end's start() asks this first: the setting is on and the device's record says it can trace. False logs why (once

@@ -311,7 +311,7 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
                                  (node.shader == RtShader::RrGuides &&
                                   (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
-                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
+                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                                  (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
@@ -1065,6 +1065,73 @@ bool active_runs_the_graph() {
     return ok;
 }
 
+// Ray tracing turned on in play (rt_warming.h): the images and structures are made over the frames before, no pass recorded, and the
+// first traced frame finds them all; the same frame without the warming makes them itself.
+bool the_first_traced_frame_finds_its_things_made() {
+    bool ok = true;
+    const rt::fake::Log& log = rt::fake::log();
+    const auto first_frame = [&](bool warmed) {
+        rt::fake::ScopedRtOn on;
+        rt::fake::reset_log();
+        World world;
+        RtWalk walk;
+        rt::set_rt_warming(warmed);
+        ok &= expect(walk.start(nullptr, nullptr), "warming: the walk starts");
+        for (std::uint64_t key = 1u; key <= 40u; ++key) {
+            walk.want(key, triangle_mesh(0x10000u * key));
+        }
+        unsigned frames = 0u;
+        if (warmed) {
+            walk.begin_warming();
+            rt::fake::log().heap_wait = 5u;  // a thread makes the shared heap meanwhile
+            rt::fake::log().sizes_wait = 9u;  // and another has the driver's first answer about sizes
+            std::uint32_t images = 0u, builds = 0u;
+            bool finished = false;
+            while (!finished && frames < 2000u) {
+                ++world.frame_index;
+                const RtFrameInput in = world.input();
+                RtWarmInput warm;
+                warm.commands = in.commands;
+                warm.descriptors = in.descriptors;
+                warm.frame_slot = in.frame_slot;
+                warm.frame_index = in.frame_index;
+                warm.width = in.width;
+                warm.height = in.height;
+                warm.parts = in.parts;
+                warm.budget_triangles = 32000u;
+                warm.share_ms = 0.0;  // no time to spare: one thing a step
+                warm.lamps = in.emitters != nullptr && !in.emitters->emitters().empty();
+                warm.air = in.air > 0.0f;
+                warm.clear = in.clear;
+                warm.allocate = in.allocate;
+                finished = walk.warm(warm);
+                ok &= expect(log.heap_wait == 0u || (log.heaps == 0u && log.images == 0u), "warming: nothing waits for the heap, and no image is placed before it");
+                ok &= expect(log.images <= images + 1u && log.builds <= builds + 1u, "warming: a frame with no time makes one thing a step");
+                images = log.images;
+                builds = log.builds;
+                ++frames;
+            }
+            ok &= expect(finished && frames > 40u && log.passes == 0u && log.faults == 0u, "warming: over many frames, no pass recorded");
+            ok &= expect(log.sizes_wait == 0u && log.sizes_held == 0u, "warming: no structure is asked for before the driver answers at once");
+            ok &= expect(log.heap_wait == 0u && log.heaps == 1u, "warming: one shared heap, taken once it is made");
+            ok &= expect(walk.warming().restarts() == 0u && !walk.warming().gave_up(), "warming: once, to its end");
+            rt::set_rt_warming(false);
+        }
+        const std::uint32_t images = log.images, builds = log.builds;
+        ++world.frame_index;
+        const RtFrameReport first = walk.frame(world.input());
+        ok &= expect(first.scene && first.factor && first.refused == 0u && log.faults == 0u, "the first traced frame is whole");
+        return std::pair<std::uint32_t, std::uint32_t>{log.images - images, log.builds - builds};
+    };
+    const auto cold = first_frame(false), warm = first_frame(true);
+    ok &= expect(cold.first > 20u && cold.second == 40u, "without the warming it makes every image and structure itself");
+    ok &= expect(warm.first <= 1u && warm.second == 0u, "with it, the noise at most");
+    if (!ok) {
+        std::cerr << "  cold " << cold.first << " images " << cold.second << " builds, warm " << warm.first << ' ' << warm.second << '\n';
+    }
+    return ok;
+}
+
 // The stage's water traced (RtWalk refit_water, find_water_items, place_water): the golden fluid pak's bowl, its rings
 // refitted from the streams its async work wrote (rt::Geometry::move_refitted, once built only refitted), placed at their
 // snapped translations (rt::kPlaceFromViewAt), and the ring channel's sweep by its index list, each under the item of
@@ -1161,7 +1228,6 @@ bool the_water_rings_are_traced_under_their_draw() {
         }
         v.eye = eye;
         v.focus = {eye.x, 0.0f, eye.z - 300.0f};
-        v.sun = water::normalize(water::Vec3{0.3f, 0.8f, -0.2f});
         v.time = 2.0 + static_cast<double>(world.frame_index) / 60.0;
         v.game_step = true;
         v.game_step_index = world.frame_index;
@@ -1528,12 +1594,94 @@ bool the_transient_images_share_memory_by_their_lives() {
     const RtFrameReport second = walk.frame(in);
     ok &= expect(second.refused == 0u && log.heaps == 1u && log.aliases == aliases + plan.barriers.size() && log.alias_faults == 0u,
                  "the next frame keeps the heap and issues its barriers again (the frame before's last holder first)");
-    // Another mix of parts packs the heap again: the old one goes with its images.
+    // Water out of the view: the heap and the images stay for its return, none of the clear layer's passes runs, and what stays
+    // reads its history (the filters' constants say so) as if nothing had gone.
+    const std::uint32_t made = log.images;
+    const RtFrameReport before_dry = second;
+    for (int frame = 0; frame < 4; ++frame) {
+        ++world.frame_index;
+        RtFrameInput dry = world.input();
+        dry.clear = frame % 2 != 0;
+        const RtFrameReport report = walk.frame(dry);
+        ok &= expect(report.refused == 0u && report.factor && log.heaps == 1u && log.images == made && log.alias_faults == 0u && log.faults == 0u,
+                     "water leaving the view and coming back makes no image and no heap");
+        ok &= expect((report.clear_texture != nullptr) == dry.clear && (dry.clear ? report.recorded == before_dry.recorded : report.recorded < before_dry.recorded),
+                     "without water none of the clear layer's passes runs");
+    }
+    // The air's first frame lays the images out once more; from then on it may come and go too.
+    for (int frame = 0; frame < 4; ++frame) {
+        ++world.frame_index;
+        RtFrameInput airy = world.input();
+        airy.beams = frame % 2 == 0;
+        const RtFrameReport report = walk.frame(airy);
+        ok &= expect(report.refused == 0u && log.heaps == 2u && log.alias_faults == 0u && log.faults == 0u,
+                     "a beam lays the images out once, not at each coming");
+    }
+    // Other parts pack a heap of their own: the old one goes with its images.
     ++world.frame_index;
-    RtFrameInput dry = world.input();
-    dry.clear = false;
-    const RtFrameReport third = walk.frame(dry);
-    ok &= expect(third.refused == 0u && log.heaps == 2u && log.alias_faults == 0u, "another plan packs a heap of its own");
+    RtFrameInput other = world.input();
+    other.parts = rt_parts_without(other.parts, 4u);
+    const RtFrameReport third = walk.frame(other);
+    ok &= expect(third.refused == 0u && log.heaps == 3u && log.alias_faults == 0u, "another mix of parts packs a heap of its own");
+    // Over every mix of the parts and the outside denoiser's guides, the water and the air coming and going: no pass touches memory another image took, and each mix
+    // packs its heap once for all four.
+    std::uint32_t shifted = 0u, empty_levels = 0u;
+    for (unsigned mix = 0u; mix < 128u; ++mix) {
+        std::uint32_t parts = kRtPartsHigh;
+        for (unsigned part = 0u; part < 6u; ++part) {
+            parts = (mix >> part & 1u) != 0u ? rt_parts_without(parts, part) : parts;
+        }
+        std::uint32_t heaps = 0u;
+        for (int frame = 0; frame < 6; ++frame) {
+            ++world.frame_index;
+            RtFrameInput some = world.input();
+            some.parts = parts;
+            some.guides = (mix & 64u) != 0u;
+            some.clear = frame == 0 || (frame & 1) != 0;
+            some.beams = frame == 0 || (frame & 2) != 0;
+            (void)walk.frame(some);
+            heaps = frame == 0 ? log.heaps : heaps;
+            ok &= expect(log.heaps == heaps && log.alias_faults == 0u && log.faults == 0u, "every mix of parts: water and air come and go over one heap, no memory taken early");
+        }
+    }
+    for (unsigned mix = 0u; mix < 128u; ++mix) {
+        RtPlanInput in_mix{true, true, true};
+        in_mix.sun = (mix & 1u) != 0u;
+        in_mix.lamps = (mix & 2u) != 0u;
+        in_mix.indirect = (mix & 4u) != 0u;
+        in_mix.reflect = (mix & 8u) != 0u;
+        in_mix.clear = (mix & 16u) != 0u;
+        in_mix.volume = (mix & 32u) != 0u;
+        in_mix.guides = (mix & 64u) != 0u;
+        RtPlanInput wide = in_mix;
+        wide.clear = wide.volume = true;
+        const RtPlan layout = rt_plan(wide), as_run = rt_plan(in_mix);
+        const RtSchedule own = rt_schedule(as_run), within = rt_schedule_in(layout, as_run);
+        std::array<bool, 64> has{};
+        for (std::uint32_t n = 0; n < within.count; ++n) {
+            has[within.level[n]] = true;
+        }
+        const std::vector<RtImageLife> lives = rt_image_lives(layout);
+        // The shared images a schedule's passes touch at a level their memory is another's.
+        const auto outside = [&lives](const RtSchedule& schedule, const auto& wrong) {
+            std::uint32_t found = 0u;
+            for (std::uint32_t n = 0; n < schedule.count; ++n) {
+                const RtNode& node = kRtNodes[schedule.nodes[n]];
+                for (const RtImageLife& life : lives) {
+                    const auto names = [&life](RtRes res) { return res != RtRes::None && rt_res_base(res) == life.res; };
+                    const bool touched = std::any_of(std::begin(node.reads), std::end(node.reads), names) || std::any_of(std::begin(node.writes), std::end(node.writes), names);
+                    found += life.shared && touched && wrong(life, schedule.level[n]) ? 1u : 0u;
+                }
+            }
+            return found;
+        };
+        const auto not_in_life = [](const RtImageLife& life, std::uint32_t level) { return level < life.first || level > life.last; };
+        ok &= expect(own.count == within.count && outside(within, not_in_life) == 0u, "each pass of a frame without water or air finds its images in their lives of the layout");
+        shifted += outside(own, not_in_life);
+        empty_levels += outside(within, [&has](const RtImageLife& life, std::uint32_t) { return !has[life.first]; });
+    }
+    std::cout << "water and air gone: " << shifted << " touches outside an image's life at the frame's own levels, " << empty_levels
+              << " of images begun at a level without a pass\n";
     walk.stop();
     ok &= expect(::galaxy::bench::g_transient_heap.load() == 0u && ::galaxy::bench::g_transient_unaliased.load() == 0u,
                  "stopping tells the benchmark the heap is gone");
@@ -2342,6 +2490,24 @@ bool the_guides_are_made_when_asked() {
         all = all && texture != nullptr;
     }
     ok &= expect(asked.factor && all && walk.image(RtRes::RrSpecularMotion) != rt::kNoImage, "asked: the six guides handed over");
+    ok &= expect(asked.guide_roughness == nullptr && walk.image(RtRes::RrRoughness) == rt::kNoImage, "with the roughness in the normal's a, none apart");
+    // MetalFX's form: the roughness apart and no reflection's motion; the fifth image is the mask of what it leaves alone.
+    ++world.frame_index;
+    in = world.input();
+    in.guides = true;
+    in.guide_form.roughness_apart = true;
+    const RtFrameReport apart = walk.frame(in);
+    bool four = apart.guides && apart.guide_roughness != nullptr;
+    for (int g = 0; g < 6; ++g) {
+        four = four && (apart.guide_textures[g] != nullptr) == (g < 5);
+    }
+    ok &= expect(apart.factor && four && walk.image(RtRes::RrRoughness) != rt::kNoImage, "the roughness apart: five guides and the mask handed over");
+    ok &= expect(walk.image(RtRes::RrSpecularMotion) == rt::kNoImage, "and no image for what such a denoiser does not take");
+    ++world.frame_index;
+    in = world.input();
+    in.guides = true;
+    const RtFrameReport again = walk.frame(in);
+    ok &= expect(again.guides && again.guide_textures[5] != nullptr && again.guide_roughness == nullptr, "and back to the six");
     ++world.frame_index;
     const RtFrameReport after = walk.frame(world.input());
     ok &= expect(!after.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "no longer asked: its images go");
@@ -2384,6 +2550,37 @@ bool the_signals_go_raw_only_with_the_guides() {
     ok &= expect((flags(false) & kRtRawSignals) == 0u, "no outside denoiser: the built-in filters run");
     ok &= expect((flags(true) & kRtRawSignals) != 0u, "an outside denoiser: the signals go raw");
     ok &= expect((flags(false) & kRtRawSignals) == 0u, "no longer: filtered again");
+    // The clear layer's filter: copied through as the others for a denoiser that takes every pixel, running for one that leaves
+    // that layer alone (rt::GuideForm::clear_apart); the others' signals go raw either way.
+    const auto raw_to = [&](RtShader shader, bool guides, bool apart) -> bool {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = guides;
+        in.clear = true;
+        in.guide_form.roughness_apart = in.guide_form.clear_apart = apart;
+        std::vector<std::pair<std::uint64_t, const RtFrameConstants*>> given;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&](std::size_t bytes, std::size_t alignment) {
+            const RtUpload up = inner(bytes, alignment);
+            if (bytes == kRtFrameConstantBytes) {
+                given.emplace_back(up.gpu, static_cast<const RtFrameConstants*>(up.cpu));
+            }
+            return up;
+        };
+        ok &= expect(walk.frame(in).factor, "a frame with a clear layer");
+        const std::uint64_t at = rt::fake::log().shader_constants[static_cast<unsigned>(shader)];
+        for (const auto& [gpu, constants] : given) {
+            if (gpu == at) {
+                return (constants->more[2] & kRtRawSignals) != 0u;
+            }
+        }
+        ok &= expect(false, "the pass ran on constants of its frame");
+        return false;
+    };
+    ok &= expect(!raw_to(RtShader::ClearTime, false, false), "no denoiser: the water's filter runs");
+    ok &= expect(raw_to(RtShader::ClearTime, true, false), "one that takes every pixel: the water goes raw");
+    ok &= expect(!raw_to(RtShader::ClearTime, true, true), "one that leaves the water alone: its filter runs");
+    ok &= expect(raw_to(RtShader::ReflectTime, true, true), "and the opaque picture's signals still go raw");
     // The sun both ways (rt_frame.hlsli rt_sun_about): the frame says so only of a sun it traces.
     ok &= expect((flags(false) & kRtSunBothWays) == 0u, "one sun: one way");
     ok &= expect((flags(false, true, true) & (kRtSunBothWays | kRtSunTraced)) == (kRtSunBothWays | kRtSunTraced), "two across from each other: both");
@@ -3268,6 +3465,7 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
     World world;
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    int most_more = 0;  // levels a frame takes past its own at a wider plan's
     for (unsigned mix = 0u; mix < 128u; ++mix) {
         RtPlanInput in{true, true, true};
         in.sun = (mix & 1u) != 0u;
@@ -3304,6 +3502,31 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
                 }
             }
         }
+        // The same nodes at the levels of a plan that has the clear layer and the air too (RtWalk::layout_plan): each once, every need
+        // kept, at the cost of a few levels more.
+        RtPlanInput wide = in;
+        wide.clear = wide.volume = true;
+        const RtSchedule within = rt_schedule_in(rt_plan(wide), plan);
+        std::array<int, kRtNodeCount> level{};
+        level.fill(-1);
+        std::uint32_t own_levels = 0u, levels_within = 0u;
+        for (std::uint32_t n = 0; n < within.count; ++n) {
+            level[within.nodes[n]] = within.level[n];
+            levels_within += n == 0u || within.level[n] != within.level[n - 1u] ? 1u : 0u;
+        }
+        for (std::uint32_t n = 0; n < schedule.count; ++n) {
+            own_levels += n == 0u || schedule.level[n] != schedule.level[n - 1u] ? 1u : 0u;
+        }
+        bool within_kept = within.count == plan.count;
+        for (std::uint32_t a = 0; a < plan.count; ++a) {
+            within_kept = within_kept && level[plan.nodes[a]] >= 0;
+            for (std::uint32_t b = a + 1u; b < plan.count; ++b) {
+                within_kept = within_kept && (!rt_node_needs(kRtNodes[plan.nodes[b]], kRtNodes[plan.nodes[a]]) ||
+                                              level[plan.nodes[b]] > level[plan.nodes[a]]);
+            }
+        }
+        most_more = std::max(most_more, static_cast<int>(levels_within) - static_cast<int>(own_levels));
+        ok &= expect(within_kept, "at a wider plan's levels, every node once and past what it needs");
         // In the scheduled order every read (optional ones too) of an image this plan writes comes after its write.
         std::array<bool, kRtResCount> writes{}, written{};
         for (std::uint32_t n = 0; n < plan.count; ++n) {
@@ -3359,6 +3582,10 @@ bool the_schedule_keeps_every_need_and_batches_levels() {
         ok &= expect(level_free, "no node of a level needs another of the same level");
         ok &= expect(reads_written, "every image is written before a node of the schedule reads it");
         ok &= expect(plan.count < 4u || schedule.levels < plan.count, "a plan of several parts takes fewer levels than passes");
+        if (mix == 127u) {
+            std::cout << "a plan without water or air at the levels of one with them: at most " << most_more << " levels more\n";
+            ok &= expect(most_more <= 4, "which are few");
+        }
     }
     // The rules alone, on nodes made for it (today's real-time graph has no edge that is a write after a read alone, so
     // the graph cannot show that rule): a later writer of what an earlier node reads or writes waits for it; readers of
@@ -3750,6 +3977,7 @@ int main(int argc, char** argv) {
     ok &= the_transient_images_share_memory_by_their_lives();
     ok &= the_queues_spans_are_told_while_timed();
     ok &= the_timed_passes_tile_the_walk();
+    ok &= the_first_traced_frame_finds_its_things_made();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();
     ok &= a_skinned_draw_is_posed_on_the_gpu();

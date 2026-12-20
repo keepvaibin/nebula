@@ -110,6 +110,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Guide Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Diffuse Hit", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Guide Specular Motion", ImageFormat::Rg16f, RtSize::Guides, false},
+    {"Nebula RT Guide Roughness", ImageFormat::R16f, RtSize::Guides, false},
     {"Nebula RT Clear Item Map", ImageFormat::Rg32ui, RtSize::Full, false},
     {"Nebula RT Clear Guide", ImageFormat::Rgba16f, RtSize::Full, true},
     {"clear-guide-before", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -312,6 +313,7 @@ bool RtWalk::reactive(const RtReactiveInput& in) {
     }
     RtPassConstants pc{};
     pc.pass[3] = reactive_bits_;
+    pc.value[0][0] = reactive_clear_;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
     rt::PassBinds binds = reactive_binds_;
     binds.pass_constants = {pass.gpu, 256u};
@@ -355,7 +357,7 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     }
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
-    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u);
+    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -413,7 +415,7 @@ bool RtWalk::light_to_scene(const RtLightInput& in) {
 
 RtPlan rt_plan(const RtPlanInput& in) noexcept {
     RtPlan plan;
-    if (!rt::rt_active()) {
+    if (!rt::rt_active() && !rt::rt_warming()) {  // the warming asks for the first traced frame's plan before it is active
         plan.why = "ray tracing is not active";
         return plan;
     }
@@ -451,6 +453,7 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.sun = in.sun || in.reference;
     plan.cache = plan.indirect || plan.reflect || plan.clear;
     plan.guides = in.guides && !in.reference;
+    plan.roughness_apart = plan.guides && in.roughness_apart;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
             continue;
@@ -542,12 +545,46 @@ RtSchedule rt_schedule(const RtPlan& plan) noexcept {
     return schedule;
 }
 
+RtSchedule rt_schedule_in(const RtPlan& layout, const RtPlan& plan) noexcept {
+    RtSchedule schedule = rt_schedule(layout);
+    std::array<bool, kRtNodeCount> runs{};
+    for (std::uint32_t n = 0; n < plan.count; ++n) {
+        runs[plan.nodes[n]] = true;
+    }
+    std::uint32_t kept = 0u;
+    for (std::uint32_t n = 0; n < schedule.count; ++n) {
+        if (runs[schedule.nodes[n]]) {
+            schedule.level[kept] = schedule.level[n];
+            schedule.nodes[kept++] = schedule.nodes[n];
+        }
+    }
+    schedule.count = kept;
+    return schedule;
+}
+
+RtPlan RtWalk::layout_plan(const RtPlanInput& in, std::uint32_t parts) noexcept {
+    if (in.reference || in.paths) {
+        return rt_plan(in);  // not scheduled, nothing shared
+    }
+    if (parts != layout_parts_ || water_changes_ != layout_stage_) {
+        layout_parts_ = parts;
+        layout_stage_ = water_changes_;
+        layout_clear_ = layout_volume_ = false;
+    }
+    layout_clear_ = layout_clear_ || in.clear;
+    layout_volume_ = layout_volume_ || in.volume;
+    RtPlanInput all = in;
+    all.clear = layout_clear_;
+    all.volume = layout_volume_;
+    return rt_plan(all);
+}
+
 bool rt_res_read_after_walk(RtRes res) noexcept {
     switch (rt_res_base(res)) {
     case RtRes::ItemMap: case RtRes::ItemMap2:  // every later pass binds them at t6, the reactive pass too
     case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearAverage:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
-    case RtRes::RrSpecularMotion:
+    case RtRes::RrSpecularMotion: case RtRes::RrRoughness:
     case RtRes::Moments: case RtRes::ReflectMoved:  // the reactive pass (reactive())
         return true;
     default:
@@ -751,6 +788,8 @@ void RtWalk::stop() noexcept {
     if (!backend_.started()) {
         return;
     }
+    warming_.cancel();
+    first_told_ = false;
     scene_.clear();
     micromaps_.clear();
     water_scene_.clear(water_device_);
@@ -892,7 +931,10 @@ void RtWalk::free_images(std::uint64_t frame_index) noexcept {
 // The images the plan's nodes name, at this size, and the noise: what a part no longer names goes (retired, freed once
 // no recorded frame reads it), what it names and lacks is made, so a part off holds no memory and one turned on makes
 // its own. A frame that made any image reads no history (the new images hold none). The noise is filled once made.
-bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index) {
+// `until`: no image is made past it but the first (the warming); images_left_ then says some are still to make.
+bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
+                           const std::chrono::steady_clock::time_point* until) {
+    images_left_ = false;
     std::array<bool, kRtResCount> need{};
     need[static_cast<std::size_t>(RtRes::BlueNoise)] = true;
     for (std::uint32_t n = 0; n < plan.count; ++n) {
@@ -903,7 +945,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
             }
         }
         for (const RtRes res : node.writes) {
-            if (res != RtRes::None) {
+            if (res != RtRes::None && rt_guide_made(res, plan.roughness_apart)) {
                 need[static_cast<std::size_t>(rt_res_base(res))] = true;
             }
         }
@@ -961,6 +1003,13 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         }
         if (transients.size() >= 2u) {
             rt::TransientHeapPlan packed = rt::pack_transient_heap(std::move(transients), {});
+            if (until != nullptr && !backend_.heap_ready(packed.heap_bytes)) {
+                alias_lives_.clear();  // packed again by the next call, which asks for the same heap
+                images_width_ = width;
+                images_height_ = height;
+                images_left_ = true;
+                return true;
+            }
             const std::uint32_t heap = backend_.make_heap(packed.heap_bytes, "Nebula RT Walk Transient Heap");
             if (heap != rt::kNoHeap) {
                 alias_heap_ = heap;
@@ -968,6 +1017,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
                 for (const rt::HeapPlacement& placed : alias_plan_.placed) {
                     aliased_[placed.image] = true;
                 }
+                made = made || until != nullptr;  // the heap is a frame's share of its own
                 for (const rt::AliasBarrier& barrier : alias_plan_.barriers) {
                     alias_at_.push_back({barrier.step, static_cast<RtRes>(barrier.image)});
                 }
@@ -982,42 +1032,49 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         alias_lives_ = lives;  // (retire_heap cleared it)
     }
     bool all = true;
-    for (std::size_t r = 1; r < kRtResCount && all; ++r) {
+    // A pair's images one at a time: both at once held a frame of the warming 5 ms at 3840x2160 on Direct3D 12.
+    for (std::size_t k = 2; k < kRtResCount * 2u && all; ++k) {
+        const std::size_t r = k / 2u, set = k % 2u;
         const RtResInfo& info = kInfo[r];
-        if (is_before(static_cast<RtRes>(r))) {
+        if (is_before(static_cast<RtRes>(r)) || (set != 0u && !info.history)) {
             continue;
         }
+        std::uint32_t& image = images_[set][r];
         if (!need[r]) {
-            for (auto& set : images_) {
-                if (set[r] != rt::kNoImage) {
-                    retired_.emplace_back(frame_index, set[r]);
-                    set[r] = rt::kNoImage;
-                }
+            if (image != rt::kNoImage) {
+                retired_.emplace_back(frame_index, image);
+                image = rt::kNoImage;
             }
             continue;
         }
-        if (images_[0][r] != rt::kNoImage) {
+        if (image != rt::kNoImage) {
             continue;
+        }
+        unsigned w = 0u, h = 0u, d = 1u;
+        extent(info, w, h, d);
+        const double bytes = until != nullptr && !aliased_[r] ? static_cast<double>(backend_.image_footprint(info.format, w, h, d).bytes) : 0.0;
+        const auto from = std::chrono::steady_clock::now();
+        // Left for the next call where it would end past the time given, by what the ones before took.
+        if (made && until != nullptr &&
+            from + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double, std::milli>(bytes * image_ms_per_byte_)) >= *until) {
+            images_left_ = true;
+            break;
         }
         made = true;
         if (static_cast<RtRes>(r) == RtRes::BlueNoise) {
             noise_filled_ = false;
         }
-        unsigned w = 0u, h = 0u, d = 1u;
-        extent(info, w, h, d);
         if (aliased_[r]) {
             const auto placed = std::find_if(alias_plan_.placed.begin(), alias_plan_.placed.end(),
                                              [&](const rt::HeapPlacement& p) { return p.image == r; });
-            images_[0][r] = placed != alias_plan_.placed.end()
-                                ? backend_.make_placed_image(alias_heap_, placed->offset, info.format, w, h, info.name, d)
-                                : rt::kNoImage;
-            all = images_[0][r] != rt::kNoImage;
-            continue;
-        }
-        for (unsigned set = 0; set < (info.history ? 2u : 1u) && all; ++set) {
-            std::uint32_t& image = images_[set][r];
+            image = placed != alias_plan_.placed.end() ? backend_.make_placed_image(alias_heap_, placed->offset, info.format, w, h, info.name, d)
+                                                       : rt::kNoImage;
+        } else {
             image = backend_.make_image(info.format, w, h, info.name, d);
-            all = image != rt::kNoImage;
+        }
+        all = image != rt::kNoImage;
+        if (bytes >= 1048576.0) {
+            image_ms_per_byte_ = std::max(image_ms_per_byte_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() / bytes);
         }
     }
     if (!all) {
@@ -1028,6 +1085,11 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     }
     if (made) {
         history_ = false;
+    }
+    if (images_left_) {
+        images_width_ = width;  // those made stay for the next call
+        images_height_ = height;
+        return true;
     }
     if (made || width != images_width_ || height != images_height_) {
         // The scene-sized images' bytes for the renderers' memory fit (rt_shaders.h g_rt_scaled_bytes): each made one by
@@ -1587,7 +1649,7 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
     }
 }
 
-bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
+bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_apart) const {
     for (unsigned i = 0; i < rt::kPassReads; ++i) {
         if (node.reads[i] == RtRes::None) {
             continue;
@@ -1599,7 +1661,7 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds) const {
         binds.reads[i] = image_name;
     }
     for (unsigned i = 0; i < rt::kPassWrites; ++i) {
-        if (node.writes[i] == RtRes::None) {
+        if (node.writes[i] == RtRes::None || !rt_guide_made(node.writes[i], roughness_apart)) {
             continue;
         }
         const std::uint32_t image_name = image(node.writes[i]);
@@ -1641,6 +1703,108 @@ bool RtWalk::fill_noise(const RtFrameInput& in, const rt::PassBinds& common) {
     return backend_.dispatch(RtShader::NoiseFill, binds, kRtBlueNoiseSize / 8u, kRtBlueNoiseSize / 8u);
 }
 
+// Another stage: the stage before's water goes at once (its resources freed once no frame in flight reads them), and its water is
+// taken once the preload worker has it ready (rt_fluid_stage.h): the render thread never reads a pak, and a frame before it
+// is read draws the stage with no traced water. True while it is not read yet.
+bool RtWalk::follow_water_stage() {
+    std::string stage;
+    const std::uint64_t change = rt::rt_fluid_stage(stage);
+    if (change == water_changes_) {
+        return false;
+    }
+    if (water_scene_.loaded()) {
+        water_scene_.clear(water_device_);
+    }
+    rt::RtFluidStage ready;
+    if (!rt::rt_fluid_ready(change, ready)) {
+        return true;
+    }
+    water_changes_ = change;
+    if (ready.error != water::PakError::None) {
+        std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
+                     water::pak_error_name(ready.error));
+    }
+    water_scene_.load(water_device_, std::move(ready.water));
+    return false;
+}
+
+// What the first traced frame would make, some of it (rt_warming.h). Every step asks the same makers that frame does, so what is
+// made here is what it finds; what it wants besides, it makes itself.
+bool RtWalk::warm(const RtWarmInput& in) {
+    if (!backend_.started() || in.commands == nullptr || in.width == 0u || in.height == 0u || !in.allocate) {
+        return warming_.state() == RtWarming::State::Finished;
+    }
+    struct Work final : RtWarmWork {
+        RtWalk& walk;
+        const RtWarmInput& in;
+        RtPlan plan;
+        bool stage_waits = false;
+        Work(RtWalk& w, const RtWarmInput& i) : walk(w), in(i) {}
+        RtWarmResult warm(RtWarmStep step, const RtWarmUntil& until) override {
+            switch (step) {
+                case RtWarmStep::Programs:
+                    if (!in.water || !walk.water_scene_.loaded()) {
+                        return RtWarmResult::Done;
+                    }
+                    if (const bool whole = walk.water_device_.make_programs(&until.at); walk.water_device_.programs_left()) {
+                        return RtWarmResult::More;
+                    } else {
+                        return whole ? RtWarmResult::Done : RtWarmResult::Refused;
+                    }
+                case RtWarmStep::Images:
+                    if (!walk.ensure_cache(plan.cache, in.frame_index) ||
+                        !walk.ensure_images(in.width, in.height, plan, in.frame_index, &until.at)) {
+                        return RtWarmResult::Refused;
+                    }
+                    return walk.images_left_ ? RtWarmResult::More : RtWarmResult::Done;
+                case RtWarmStep::Water: {
+                    if (!in.water || stage_waits) {
+                        return stage_waits ? RtWarmResult::More : RtWarmResult::Done;
+                    }
+                    if (!walk.water_scene_.loaded()) {
+                        return RtWarmResult::Done;
+                    }
+                    walk.water_device_.begin_frame(rt::RtWaterFrame{in.commands, in.frame_slot, in.descriptors, in.graphics_queue, in.frame_index,
+                                                                    [this](std::size_t bytes, std::size_t alignment) {
+                                                                        const RtUpload at = in.allocate(bytes, alignment);
+                                                                        return rt::RtWaterUpload{at.cpu, at.gpu};
+                                                                    },
+                                                                    {}});
+                    const bool made = walk.water_scene_.warm(walk.water_device_, in.eye, &until.at);
+                    walk.water_device_.end_frame();
+                    return made ? RtWarmResult::Done : RtWarmResult::More;
+                }
+                case RtWarmStep::Structures:
+                    walk.geometry_.frame(in.commands, in.frame_slot, in.frame_index, in.budget_triangles, &until.at);
+                    walk.backend_.begin(in.commands, in.frame_slot, in.descriptors);
+                    return walk.geometry_.stats().waiting != 0u ? RtWarmResult::More : RtWarmResult::Done;
+                case RtWarmStep::Count: break;
+            }
+            return RtWarmResult::Done;
+        }
+    } work{*this, in};
+    RtPlanInput plan_in;
+    plan_in.scene = plan_in.depth = plan_in.rows = true;
+    plan_in.guides = in.guides;
+    plan_in.roughness_apart = in.guide_form.roughness_apart;
+    plan_in.lamps = in.lamps && lights_level(in.parts) != 0u;
+    plan_in.sun = sun_level(in.parts) != 0u;
+    plan_in.indirect = indirect_level(in.parts) != 0u;
+    plan_in.reflect = reflect_level(in.parts) != 0u;
+    plan_in.volume = in.air && volume_level(in.parts) != 0u;
+    release_retired(in.frame_index);
+    last_frame_ = in.frame_index;
+    backend_.frame(in.frame_slot);
+    backend_.begin(in.commands, in.frame_slot, in.descriptors);
+    work.stage_waits = in.water && follow_water_stage();
+    plan_in.clear = (in.clear || (in.water && water_scene_.loaded())) && transmit_level(in.parts) != 0u;
+    work.plan = layout_plan(plan_in, in.parts);
+    const RtWarmKey key{in.device, water_changes_, in.width, in.height, in.parts, in.guides};
+    const bool finished = warming_.frame(key, in.share_ms, work);
+    backend_.end();
+    return finished;
+}
+
 RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     RtFrameReport report;
     if (!rt::rt_active() || !backend_.started()) {
@@ -1670,6 +1834,17 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     backend_.frame(slot);
     // The pass times (rt-pass-times, and a benchmark's windows): the real-time graph's alone (the references run a pass
     // many times a frame); the slot's last finished frame's times into the window first.
+    // The first traced frame's time by its parts, told once a start: what it still had to make itself (F-025, rt_warming.h).
+    const bool first = !first_told_;
+    std::array<double, 6> first_ms{};
+    auto first_last = std::chrono::steady_clock::now();
+    const auto first_mark = [&](std::size_t part) {
+        if (first) {
+            const auto now = std::chrono::steady_clock::now();
+            first_ms[part] += std::chrono::duration<double, std::milli>(now - first_last).count();
+            first_last = now;
+        }
+    };
     timing_ = (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes) || ::galaxy::bench::tracer_timed()) && !in.reference && !in.paths;
     if (timing_) {
         cpu_parts_.start();
@@ -1683,6 +1858,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // The structures first: the builds the frame can afford, so a mesh built here can be named below. The geometry opens
     // the commands itself, without the frame's descriptors; the passes' begin below gives them.
     geometry_.frame(in.commands, slot, in.frame_index, in.budget_triangles);
+    first_mark(0u);
     if (timing_) {
         cpu_parts_.mark(0u);
     }
@@ -1692,6 +1868,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
     pose_skins(in, report);
+    first_mark(1u);
     if (timing_) {
         cpu_parts_.mark(1u);
     }
@@ -1700,22 +1877,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // medium for the clear layer below.
     falls_now_ = in.falls;
     std::memcpy(water_medium_now_, in.water_medium, sizeof(water_medium_now_));
-    if (std::string stage; in.water && rt::rt_fluid_stage(stage) != water_changes_) {
-        // Another stage: the stage before's water goes at once (its resources freed once no frame in flight reads them),
-        // and its water is taken once the preload worker has it ready (rt_fluid_stage.h): the render thread never reads a pak,
-        // and a frame before it is read draws the stage with no traced water.
-        const std::uint64_t change = rt::rt_fluid_stage(stage);
-        if (water_scene_.loaded()) {
-            water_scene_.clear(water_device_);
-        }
-        if (rt::RtFluidStage ready; rt::rt_fluid_ready(change, ready)) {
-            water_changes_ = change;
-            if (ready.error != water::PakError::None) {
-                std::fprintf(stderr, "[rt] water: %s's fluid pak was refused (%s): its water is the calibrated water's\n", stage.c_str(),
-                             water::pak_error_name(ready.error));
-            }
-            water_scene_.load(water_device_, std::move(ready.water));
-        }
+    if (in.water) {
+        (void)follow_water_stage();
     }
     if (in.water && water_scene_.loaded()) {
         if (!water_programs_) {
@@ -1755,6 +1918,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
 
     // The scene: every instance whose mesh has a structure, placed by the GPU from the frame's rows. One whose mesh
     // waits is asked for (the geometry builds what was drawn first).
+    first_mark(2u);
     if (timing_) {
         cpu_parts_.mark(2u);
     }
@@ -1868,6 +2032,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.reference = in.reference;
     plan_in.paths = in.paths;
     plan_in.guides = in.guides;
+    plan_in.roughness_apart = in.guide_form.roughness_apart;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     if (timing_) {
@@ -1881,17 +2046,20 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // beam's cone shines (its own dust lit in a stage with no air).
     plan_in.volume = ((in.air > 0.0f && std::isfinite(in.air)) || in.under_water || in.beams) && volume_level(in.parts) != 0u;
     const RtPlan plan = rt_plan(plan_in);
+    first_mark(3u);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
         finish();
         return report;
     }
-    if (!ensure_cache(plan.cache || plan.paths, in.frame_index) || !ensure_images(in.width, in.height, plan, in.frame_index)) {
+    const RtPlan layout = layout_plan(plan_in, in.parts);
+    if (!ensure_cache(plan.cache || plan.paths, in.frame_index) || !ensure_images(in.width, in.height, layout, in.frame_index)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
         finish();
         return report;
     }
+    first_mark(4u);
     image_failures_ = 0u;
     parity_ = static_cast<std::uint32_t>(in.frame_index & 1u);
     const bool history = history_ && !in.cut && !in.no_history && last_frame_ + 1u == in.frame_index;
@@ -2228,7 +2396,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                    node.shader == RtShader::TransmitReference) {
             binds.textures[3] = falls_now_;  // t8: the stage's falls (rt_waves.hlsli g_falls); none: a null view, its height 0
         }
-        ready = ready && bind_node(node, binds);
+        ready = ready && bind_node(node, binds, plan.roughness_apart);
         if (ready && node.cache != RtCache::None) {
             const int want = node.cache == RtCache::Read ? 1 : 0;
             if (cache_use != want) {
@@ -2333,11 +2501,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = 2u | 4u;  // the surface's normals (t13) and the frames the average holds (t14) are bound
             } else if (node.shader == RtShader::RrGuides) {
                 // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
-                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18); the values' rows the world's turn
-                // from the eye's.
+                // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18, t20), 4 the albedos in Rec.709, 5 the
+                // clear layer left alone (filtered by its own pass); the values' rows the world's turn from the eye's.
                 pc.pass[3] = (written[static_cast<std::size_t>(RtRes::ReflectRaw)] != 0u ? 1u : 0u) | 2u |
                              (written[static_cast<std::size_t>(RtRes::IndirectRaw)] != 0u ? 4u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::Guide2)] != 0u ? 8u : 0u);
+                             (written[static_cast<std::size_t>(RtRes::Guide2)] != 0u ? 8u : 0u) | (in.guide_form.rec709 ? 16u : 0u) |
+                             (in.guide_form.clear_apart ? 32u : 0u);
                 for (int row = 0; row < 3; ++row) {
                     for (int col = 0; col < 3; ++col) {
                         pc.value[row][col] = in.world_from_eye[row][col];
@@ -2451,7 +2620,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             report.ran[node_index] = 1u;
             ++report.recorded;
             for (const RtRes res : node.writes) {
-                if (res != RtRes::None) {
+                if (res != RtRes::None && rt_guide_made(res, plan.roughness_apart)) {
                     written[static_cast<std::size_t>(res)] = 1u;
                 }
             }
@@ -2506,13 +2675,30 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             lamp_constants = {fresh.gpu, kRtFrameConstantBytes};
         }
     }
+    // The clear layer's filter runs where the outside denoiser leaves that layer alone (rt::GuideForm::clear_apart).
+    auto clear_constants = common.constants;
+    if (plan.guides && plan.roughness_apart && in.guide_form.clear_apart && plan.clear) {
+        const RtUpload filtered = in.allocate(kRtFrameConstantBytes, 256u);
+        if (filtered.cpu != nullptr) {
+            RtFrameConstants clear_fc = fc;
+            clear_fc.more[2] &= ~kRtRawSignals;
+            std::memcpy(filtered.cpu, &clear_fc, sizeof(clear_fc));
+            clear_constants = {filtered.gpu, kRtFrameConstantBytes};
+        }
+    }
+    const auto constants_of = [&](const RtNode& node, bool half_size) -> const auto& {
+        return node.shader == RtShader::ClearTime ? clear_constants
+               : for_lamps(node)                  ? lamp_constants
+               : half_size                        ? half_constants
+                                                  : common.constants;
+    };
     bool reference_whole = true;  // every sample of the reference went into its mean
     // The real-time graph by levels (rt_schedule): each level staged, its images prepared in one batch of barriers,
     // then its passes recorded back to back. The radiance cache's clear only where it is due, tried again next frame
     // where it was not recorded.
     const bool scheduled = !plan.reference && !plan.paths;
     if (scheduled) {
-        const RtSchedule schedule = rt_schedule(plan);
+        const RtSchedule schedule = rt_schedule_in(layout, plan);
         pass_times_.levels = schedule.levels;
         pass_times_.passes = schedule.count;
         if (timing_) {
@@ -2521,6 +2707,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         std::array<Staged, kRtNodeCount> staged{};
         std::array<rt::PassBinds, kRtNodeCount> level_binds{};
         bool clear_tried = false;
+        std::uint32_t alias_from = 0u;  // the levels from here to this one: one without a pass this frame begins its images too
         for (std::uint32_t at = 0; at < schedule.count;) {
             const std::uint32_t this_level = schedule.level[at];
             std::uint32_t count = 0u;
@@ -2534,8 +2721,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     clear_tried = true;
                 }
                 const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
-                const Staged one = stage(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants,
-                                         level_binds[count]);
+                const Staged one = stage(node_index, node.step, constants_of(node, half_size), level_binds[count]);
                 if (!one.ready) {
                     record(one, level_binds[count]);  // refused: counted, nothing recorded
                     continue;
@@ -2552,10 +2738,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // The images that take memory another held (the transient heap) begin here: their aliasing barriers, before
             // the level's own barriers put them in the use its passes have.
             for (const AliasAt& at_level : alias_at_) {
-                if (at_level.level == this_level) {
+                if (at_level.level >= alias_from && at_level.level <= this_level) {
                     backend_.alias(images_[0][static_cast<std::size_t>(at_level.image)]);
                 }
             }
+            alias_from = this_level + 1u;
             backend_.prepare(level_binds.data(), count);
             for (std::uint32_t k = 0; k < count; ++k) {
                 record(staged[k], level_binds[k], k == 0u);
@@ -2582,7 +2769,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 continue;
             }
             const bool half_size = node.indirect && node.grid == RtGrid::Half && node.shader != RtShader::Indirect;
-            run(node_index, node.step, for_lamps(node) ? lamp_constants : half_size ? half_constants : common.constants);
+            run(node_index, node.step, constants_of(node, half_size));
             continue;
         }
         // The reference picture: the sun pass once for each sample, the frame's constants with that sample's number
@@ -2635,8 +2822,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                                  RtRes::RrHit,     RtRes::RrDiffuseHit,   RtRes::RrSpecularMotion};
         report.guides = true;
         for (int g = 0; g < 6; ++g) {
-            report.guide_textures[g] = backend_.image_to_sample(image(guides[g]));
-            report.guides = report.guides && report.guide_textures[g] != nullptr;
+            if (rt_guide_made(guides[g], plan.roughness_apart)) {
+                report.guide_textures[g] = backend_.image_to_sample(image(guides[g]));
+                report.guides = report.guides && report.guide_textures[g] != nullptr;
+            }
+        }
+        if (plan.roughness_apart) {
+            report.guide_roughness = backend_.image_to_sample(image(RtRes::RrRoughness));
+            report.guides = report.guides && report.guide_roughness != nullptr;
         }
     }
     // The clear layer's colour over time where its filter ran, else as traced (the path-traced reference's).
@@ -2674,6 +2867,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (written[static_cast<std::size_t>(RtRes::ItemMap2)] != 0u && clear_items.texture != nullptr) {
             reactive_binds_.textures[1] = clear_items;
             reactive_bits_ |= 2u;
+            reactive_clear_ = plan.guides && in.guide_form.clear_apart ? std::clamp(in.guide_form.clear_reactive, 0.0f, 1.0f) : 0.0f;
+            reactive_bits_ |= reactive_clear_ > 0.0f ? 8u : 0u;
         }
         if (reactive_bits_ != 0u) {
             reactive_frame_ = in.frame_index;
@@ -2686,6 +2881,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");
     } else {
         told_ = nullptr;
+    }
+    first_mark(5u);
+    if (first && report.recorded != 0u) {
+        first_told_ = true;
+        std::fprintf(stderr, "[rt] the first traced frame: structures %.1f ms, skins %.1f, water %.1f, scene %.1f, images %.1f, passes %.1f\n",
+                     first_ms[0], first_ms[1], first_ms[2], first_ms[3], first_ms[4], first_ms[5]);
     }
     if (timing_) {
         cpu_parts_.mark(5u);

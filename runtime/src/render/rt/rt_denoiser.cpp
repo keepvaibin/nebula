@@ -12,7 +12,7 @@ DenoiserTier select_denoiser_tier(const RtCaps& caps, const DenoiserCaps& denois
     case DenoiserApi::Vulkan:
         return denoiser.dlss_rr_supported && denoiser.player_chose_dlss ? DenoiserTier::RayReconstruction : DenoiserTier::None;
     case DenoiserApi::Metal:
-        return denoiser.metalfx_denoised ? DenoiserTier::MetalFxDenoised : DenoiserTier::None;
+        return denoiser.metalfx_denoised && denoiser.player_chose_metalfx ? DenoiserTier::MetalFxDenoised : DenoiserTier::None;
     }
     return DenoiserTier::None;
 }

@@ -80,6 +80,29 @@ void RendererMtl::rt_draw_over(const mtl::Texture& picture, UtilityBlend blend, 
     bind_scene();
 }
 
+bool RendererMtl::rt_reactive_begin(rt::TextureView& reactive) {
+    if (!reactive_scene_ || !motion_.reactive || (motion_.reactive->use & mtl::kUseWrite) == 0u) {
+        return false;
+    }
+    reactive = {motion_.reactive->texture, 0u};  // Metal orders the pass between the draws before and after it
+    return true;
+}
+
+bool RendererMtl::rt_scene_color_begin(rt::ScenePicture& scene) {
+    if (!scene_temporal_ || !live_->color || live_->samples > 1u || output_scene_active_ || live_->wide || temporal_output_w_ == 0u) {
+        return false;
+    }
+    const mtl::Texture& color = *live_->color;
+    scene.picture = {color.texture, 0u};
+    scene.width = live_map_->width;
+    scene.height = live_map_->height;
+    scene.image_width = color.width;
+    scene.image_height = color.height;
+    scene.output_width = temporal_output_w_;
+    scene.output_height = temporal_output_h_;
+    return true;
+}
+
 bool RendererMtl::rt_over_ready() const noexcept {
     return live_->color && live_->samples <= 1u;
 }

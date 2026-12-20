@@ -36,6 +36,7 @@
 #include "galaxy/render/mod_post.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/render_config.h"
+#include "galaxy/render/upscaler_status.h"
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render/present_slots.h"
 #include "galaxy/render/renderer_common.h"
@@ -461,6 +462,7 @@ private:
     void resolve_scene_color();
     void resolve_scene_depth();
     void apply_window_size();
+    UpscalerReport upscaler_report_{UpscalerApi::D3D11};  // the spatial upscaler alone
     [[nodiscard]] FrameMap output_frame_for_window() const;
     void swap_scene_sets();
     // The open pass's attachments: the slot's set, or the scene's again.

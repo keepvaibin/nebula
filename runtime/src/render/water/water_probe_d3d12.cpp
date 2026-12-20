@@ -2,8 +2,8 @@
 // galaxy_water_probe: follows one water contact from the pass's input to the displaced surface, without the game.
 //
 // The product's own pass (water_gpu_pass.cpp) and its compiled shaders run on a headless Direct3D 12 device (the software
-// adapter unless --hardware), over the cook's golden stage. The waves' transforms, the caustics and the falls' material
-// are left out, so what moves the surface is the ripples alone. Each case's ripple grids are read back and held against
+// adapter unless --hardware), over the cook's golden stage. The waves' transforms are
+// left out, so what moves the surface is the ripples alone. Each case's ripple grids are read back and held against
 // the CPU reference (water_waves.cpp inject_ripples, ripple_substep) given the same contacts once each, so a link that
 // drops, repeats or delays a contact is named:
 //
@@ -160,8 +160,6 @@ Result play(ProbeDevice& device, const Case& c, const std::string& plant, bool p
                 b.desc = data.body_desc(i);
                 if ((data.bodies()[i].flags & kNfldBodyFall) != 0u) {
                     b.fall = true;
-                    b.fall_atlas_across = 16u;
-                    b.fall_atlas_along = 16u;
                     b.fall_plunge_samples = 64u;
                     plan.bodies.push_back({i, c.fall, false, false, 0.0f});
                 } else if (b.desc.kind == FluidBodyKind::Bowl) {
@@ -189,7 +187,6 @@ Result play(ProbeDevice& device, const Case& c, const std::string& plant, bool p
             input.fence_value = frame + 1u;
             input.async_compute = false;
             input.separate_families = false;
-            input.focus = {centre.x, 0.0f, centre.y};
             state.time = static_cast<float>(step) / kGameStepRate;
             state.ripple_centre = centre;   // the contacts are given on the bowl's plane
             for (std::uint32_t i = 0; i < bodies.size(); ++i) {

@@ -200,6 +200,13 @@ galaxy_test(galaxy_rt_reference_tests SOURCES "${galaxy_rt_dir}/rt_reference_tes
 # How reservoirs are shared, the shaders' own text: bounce light round a wall and lamps past a plate, frame after frame, against
 # their light worked out whole; refused when what a neighbour sees is left out.
 galaxy_test(galaxy_rt_reuse_tests SOURCES "${galaxy_rt_dir}/rt_reuse_tests.cpp" LIBS galaxy_pbr)
+# Where a reflection moves, the denoiser's guides' own text: a mirror and what it shows worked out whole in both frames, the eye
+# stepping and turning, the mirror rising, sliding, turning and tilting; the text it replaced is refused.
+galaxy_test(galaxy_rt_rr_motion_tests SOURCES "${galaxy_rt_dir}/rt_rr_motion_tests.cpp" LIBS galaxy_pbr)
+# The HDR target's colour into light and back round a denoiser, the shader's own text.
+galaxy_test(galaxy_rt_light_wide_tests SOURCES "${galaxy_rt_dir}/rt_light_wide_tests.cpp" LIBS galaxy_pbr)
+# Ray tracing turned on in play: its work spread over frames, started over, cancelled, always ended (rt_warming.h).
+galaxy_test(galaxy_rt_warming_tests SOURCES "${galaxy_rt_dir}/../core/rt_warming_tests.cpp")
 # The denoiser's tiers, the built-in denoiser's passes and shot rule, the retired tier gone from the sources (the tree's
 # root its argument).
 galaxy_test(galaxy_rt_denoiser_tests SOURCES "${galaxy_rt_dir}/rt_denoiser_tests.cpp" "${galaxy_rt_dir}/rt_denoiser.cpp"
@@ -210,6 +217,10 @@ target_include_directories(galaxy_rt_denoiser_tests SYSTEM PRIVATE "${CMAKE_CURR
 if(TARGET galaxy_render_vk)
     galaxy_test(galaxy_rt_vk_context_tests SOURCES "${galaxy_rt_render_dir}/vk/rt_vk_context_tests.cpp" LIBS galaxy_render_vk)
     set_tests_properties(galaxy_rt_vk_context_tests PROPERTIES SKIP_RETURN_CODE 77)
+    if(WIN32)  # its end once more, with Streamline's library kept from its old address (streamline_common.h CommonPlace)
+        add_test(NAME galaxy_rt_vk_context_elsewhere_tests COMMAND galaxy_rt_vk_context_tests elsewhere)
+        set_tests_properties(galaxy_rt_vk_context_elsewhere_tests PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 endif()
 galaxy_test(galaxy_rt_particles_tests SOURCES "${galaxy_rt_render_dir}/core/rt_particles_tests.cpp")
 target_include_directories(galaxy_rt_particles_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")

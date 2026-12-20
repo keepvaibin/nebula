@@ -106,6 +106,11 @@ void SceneCamera::shutdown() {
     device_ = nullptr;
 }
 
+bool SceneCamera::can_show(unsigned samples) {
+    return ready_ && widen_pipeline(samples) != nullptr && camera_pipeline(samples, false) != nullptr &&
+           (samples <= 1u || camera_pipeline(samples, true) != nullptr);
+}
+
 ID3D12PipelineState* SceneCamera::camera_pipeline(unsigned samples, bool resolve) {
     const unsigned index = std::min(static_cast<unsigned>(std::countr_zero(std::max(samples, 1u))), 3u);
     auto& output = resolve ? camera_resolve_ : camera_[index];

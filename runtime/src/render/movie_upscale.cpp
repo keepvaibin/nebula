@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The movie pass's reference and constants, and the movie cadence (movie_upscale.h).
+// The movie's reference and its constants, and the movie cadence (movie_upscale.h).
 #include "galaxy/render/movie_upscale.h"
 
 #include <algorithm>
@@ -301,10 +301,6 @@ MovieUpscaleConstants make_movie_constants(const MovieSource& source, std::uint3
     c.frame = frame;
     c.anti_ringing = anti_ringing ? 1u : 0u;
     return c;
-}
-
-std::array<std::uint32_t, 3> movie_dispatch(std::uint32_t output_width, std::uint32_t output_height) noexcept {
-    return {(output_width + 7u) / 8u, (output_height + 7u) / 8u, 1u};
 }
 
 std::array<float, 4> movie_reference_pixel(const MovieUpscaleConstants& c, const float* y_plane, const float* cb_plane,

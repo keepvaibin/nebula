@@ -318,51 +318,18 @@ void test_dither() {
 // ---- The pass ----
 
 void test_constants_and_reference() {
-    static_assert(offsetof(MovieUpscaleConstants, decode_row0) == 0u && offsetof(MovieUpscaleConstants, decode_row1) == 16u &&
-                  offsetof(MovieUpscaleConstants, decode_row2) == 32u && offsetof(MovieUpscaleConstants, luma_size) == 48u &&
-                  offsetof(MovieUpscaleConstants, chroma_size) == 56u && offsetof(MovieUpscaleConstants, output_size) == 64u &&
-                  offsetof(MovieUpscaleConstants, chroma_siting) == 72u && offsetof(MovieUpscaleConstants, transfer) == 80u &&
-                  offsetof(MovieUpscaleConstants, output) == 84u && offsetof(MovieUpscaleConstants, paper_white_nits) == 88u &&
-                  offsetof(MovieUpscaleConstants, frame) == 92u && offsetof(MovieUpscaleConstants, anti_ringing) == 96u,
-                  "the constants' offsets are HLSL's packing (no member crosses a 16-byte row)");
     const MovieSource source = video_movie_source(640u, 480u, true, false);
     const MovieUpscaleConstants c = make_movie_constants(source, 3840u, 2160u, MovieOutput::Hdr10, 203.0f, 9u);
     const YcbcrDecode d = ycbcr_decode(YcbcrMatrix::Bt709, YcbcrRange::Studio);
     check(c.decode_row0[0] == d.matrix[0] && c.decode_row1[1] == d.matrix[4] && c.decode_row2[2] == d.matrix[8] &&
               c.decode_row0[3] == d.offset[0] && c.decode_row2[3] == d.offset[2],
-          "the matrix rows and offsets go where the shader reads them");
+          "the matrix rows and offsets go where the reference reads them");
     check(c.luma_size[0] == 640u && c.chroma_size[0] == 320u && c.output_size[1] == 2160u && c.transfer == 1u && c.output == 3u &&
               c.frame == 9u && c.anti_ringing == 1u && c.chroma_siting[0] == 0.25f,
           "sizes, transfer, output, frame and siting carried");
     check(make_movie_constants(source, 8u, 8u, MovieOutput::Sdr8, std::nanf(""), 0u).paper_white_nits == 203.0f &&
               make_movie_constants(source, 8u, 8u, MovieOutput::Sdr8, 5000.0f, 0u).paper_white_nits == 1000.0f,
           "paper white: 203 nits when not a number, 80..1000");
-    const std::array<std::uint32_t, 3> groups = movie_dispatch(3840u, 2160u);
-    check(groups[0] == 480u && groups[1] == 270u && groups[2] == 1u, "4K is 480 x 270 groups of 8 x 8");
-    const std::array<std::uint32_t, 3> odd = movie_dispatch(2561u, 1081u);
-    check(odd[0] == 321u && odd[1] == 136u, "a size not a multiple of 8 takes one more group");
-
-#ifdef GALAXY_MOVIE_UPSCALE_HLSL
-    // The shader declares the same constants in the same order, and the same noise size.
-    std::ifstream in(GALAXY_MOVIE_UPSCALE_HLSL, std::ios::binary);
-    const std::string hlsl{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    check(!hlsl.empty(), "the shader is read");
-    std::size_t at = hlsl.find("struct MovieUpscaleConstants");
-    bool ordered = at != std::string::npos;
-    for (const char* member : {"float4 decode_row0;", "float4 decode_row1;", "float4 decode_row2;", "uint2 luma_size;",
-                               "uint2 chroma_size;", "uint2 output_size;", "float2 chroma_siting;", "uint transfer;",
-                               "uint output;", "float paper_white_nits;", "uint frame;", "uint anti_ringing;", "uint pad0;",
-                               "uint pad1;", "uint pad2;"}) {
-        const std::size_t next = ordered ? hlsl.find(member, at) : std::string::npos;
-        ordered = next != std::string::npos;
-        at = next;
-    }
-    check(ordered, "the shader's constants are the C++ struct's, in its order");
-    check(hlsl.find("static const uint kNoiseSize = 64u;") != std::string::npos, "the shader's noise map is 64 x 64");
-    check(hlsl.find("0.6180339887f") != std::string::npos && hlsl.find("uint2(21u, 43u), uint2(42u, 21u)") != std::string::npos,
-          "the shader moves the noise by the golden ratio and shifts each channel as the reference does");
-#endif
-
     // The reference pixel: a flat movie grey is one value at every output pixel; a flat white is white in every output.
     constexpr std::uint32_t w = 16u, h = 12u;
     std::vector<float> y(w * h, 126.0f / 255.0f), cb((w / 2u) * (h / 2u), 128.0f / 255.0f), cr = cb;

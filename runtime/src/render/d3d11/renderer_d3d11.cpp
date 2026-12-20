@@ -527,6 +527,7 @@ void RendererD3D11::shutdown() {
             mirrored_store_->backend().set_upload_list(nullptr);
         }
         mirrored_store_ = nullptr;
+        upscaler_report_.cleared();
         post_.shutdown();
         bloom_.shutdown();
         ao_.shutdown();
@@ -678,6 +679,7 @@ void RendererD3D11::begin_frame() {
     host_window::watch_render_config_file();
     follow_window_and_resize();
     apply_window_size();
+    upscaler_report_.frame(get_render_config().upscaler, 0u, false, false, true);
     apply_dynamic_resolution();
     frame_slot_ = static_cast<unsigned>(frame_index_ % kFramesInFlight);
     Frame& frame = frames_[frame_slot_];

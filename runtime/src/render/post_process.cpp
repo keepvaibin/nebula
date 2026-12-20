@@ -4,6 +4,7 @@
 #include "galaxy/render/renderer_d3d12.h"
 #include "render/core/utility_pipeline_d3d12.h"
 #include "galaxy/render/idle_clock.h"
+#include "galaxy/render/upscaler_status.h"
 
 #include <algorithm>
 #include <bit>
@@ -1046,6 +1047,7 @@ void PostProcessor::record(ID3D12GraphicsCommandList* list,
     };
 
     if (plan.easu) {
+        note_spatial_upscale(1u, source_height, target_height);
         Constants e = c;
         set_fsr_easu_constants(e, static_cast<float>(source_width), static_cast<float>(source_height),
                                static_cast<float>(target_width), static_cast<float>(target_height));

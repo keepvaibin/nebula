@@ -44,7 +44,6 @@ unit/windows	galaxy_dev_tools_tests
 unit/windows	galaxy_device_presence_tests
 unit/windows	galaxy_diag_report_tests
 unit/windows	galaxy_discord_presence_tests
-unit/windows	galaxy_enhanced_pbr_tests
 unit/windows	galaxy_fast_build_tests
 unit/windows	galaxy_ffx_memory_type_tests
 unit/windows	galaxy_first_start_note_tests

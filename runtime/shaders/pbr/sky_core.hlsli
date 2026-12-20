@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The sky's arithmetic, one text for the shaders (celestial_sky.hlsl, sky_stars.hlsl, rt/rt_sky.hlsli) and for C++
-// (galaxy/render/pbr/sky_cube.h): where a direction lies on the stage's cube and in the tracer's picture of the sky, a
+// The sky's arithmetic, one text for the shaders (rt/rt_sky.hlsli) and for C++
+// (pbr_pak_tests.cpp): where a direction lies on the stage's cube and in the tracer's picture of the sky, a
 // star's spot and a body's disc.
 #ifndef NEBULA_PBR_SKY_CORE_HLSLI
 #define NEBULA_PBR_SKY_CORE_HLSLI

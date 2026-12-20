@@ -841,17 +841,7 @@ inline unsigned auto_upscaler() noexcept { return detail::auto_upscaler_running.
     default: return 0u;
     }
 }
-// What the log, the settings and the benchmark name: the temporal upscaler the renderer runs now (temporal_upscaler_run's
-// answer, 0 none), set by the renderer each time it makes one.
-namespace detail {
-inline std::atomic<unsigned> temporal_upscaler_running{0u};
-}  // namespace detail
-inline void note_temporal_upscaler_running(unsigned engine) noexcept {
-    detail::temporal_upscaler_running.store(engine, std::memory_order_relaxed);
-}
-[[nodiscard]] inline unsigned temporal_upscaler_running() noexcept {
-    return detail::temporal_upscaler_running.load(std::memory_order_relaxed);
-}
+// Which one drew the last frames is the renderer's to say (upscaler_status.h).
 [[nodiscard]] constexpr const char* temporal_upscaler_name(unsigned engine) noexcept {
     return engine == 2u ? "FSR 3.1" : engine == 3u ? "DLSS" : engine == 4u ? "XeSS" : engine == 5u ? "SGSR 2" : engine == 6u ? "MetalFX" : "none";
 }

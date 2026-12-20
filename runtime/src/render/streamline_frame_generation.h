@@ -108,9 +108,19 @@ public:
                   << (vsync_ ? ", vsync" : "") << ")\n";
     }
 
+    // The plugins go: their functions with them, and what they were told (the next start's plugins know none of it, so
+    // the same choice is told again: kept, generation stayed off after a lost device). The frame's number goes on.
     void shutdown() noexcept {
-        supported_ = false;
-        markers_ = false;
+        supported_ = markers_ = dynamic_ = vsync_ = tagged_ = false;
+        set_options_ = nullptr;
+        get_state_ = nullptr;
+        reflex_sleep_ = nullptr;
+        pcl_set_marker_ = nullptr;
+        max_ = 0u;
+        applied_ = ~0u;
+        applied_target_ = -1.0f;
+        presented_ = 1u;
+        status_ = 0u;
     }
 
     [[nodiscard]] bool supported() const noexcept { return supported_; }

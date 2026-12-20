@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The pixel's place on the triangle the raster drew there, worked out in closed form: the eye's ray met with the
 // triangle's plane, the place's weights among the corners, and how the place and its coordinates change a pixel right and
-// down. The one text for the tracer's surface pass (rt/rt_surface.hlsl), the enhanced raster's shading
-// (enhanced_shade.hlsl) and C++ (galaxy/render/pbr/enhanced_pbr.h); rt/vis_resolve.hlsl and rt/vis_buffer.h have the same
-// arithmetic for a pass of its own, and enhanced_pbr_tests.cpp holds this to them.
+// down. The one text for the tracer's surface pass (rt/rt_surface.hlsl) and C++;
+// rt/vis_resolve.hlsl and rt/vis_buffer.h have the same arithmetic for a pass of its own, and surface_hit_tests.cpp holds
+// this to them.
 //
 // It always has an answer: the raster places a triangle to 1/256 of a pixel, so on a sliver or at a grazing look the
 // pixel's middle is past the triangle's edge by the exact plane, and then the place is the triangle's own nearest by its

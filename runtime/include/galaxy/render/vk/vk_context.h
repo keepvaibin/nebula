@@ -16,9 +16,11 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -140,16 +142,37 @@ public:
                     std::vector<const char*> instance_extensions,
                     const std::function<VkSurfaceKHR(VkInstance)>& create_surface = {},
                     VkSurfaceKHR* surface = nullptr);
-    void shutdown() noexcept;
+    // On Linux a lost device and its instance end before the next are made, and shutdown() waits for a compile still in the
+    // driver: NVIDIA's driver there calls address 0 in the new device's vkCreateSwapchainKHR once the old instance, alive when
+    // the new one was made, has gone (driver 620.85.02).
+#if defined(__linux__) && !defined(__ANDROID__)
+    static constexpr bool kLostDeviceFirst = true;
+#else
+    static constexpr bool kLostDeviceFirst = false;
+#endif
+    // On Windows a lost device ends so long after the next is made. Its end waits in the kernel for threads of the system's,
+    // which starve beside busy processors (0.2 s, once 4.6 s), and the calls that fill the new device waited behind it. With
+    // the first pictures out, the end is half as long and costs one frame of 40 to 90 ms.
+#if defined(_WIN32)
+    static constexpr std::chrono::milliseconds kLostDeviceRest{1500};
+#else
+    static constexpr std::chrono::milliseconds kLostDeviceRest{0};
+#endif
+    // `lost`: a new device is wanted at once. The old one is kept until the next initialize() has made that one, then ends on
+    // a thread of its own (after kLostDeviceRest), as a retired one does (kLostDeviceFirst: at once).
+    void shutdown(bool lost = false) noexcept;
     // A lost device whose driver still compiles (the tracer's passes: a compile cannot be cut short, 23 s on a cold driver, F-027):
     // `finish` waits for that and frees what it used, on a thread of its own. The next shutdown() leaves the device, its
-    // pipeline cache and its instance to that thread, which frees them after `finish`, and returns at once: the new device is
-    // made beside the old one. `finish` calls nothing but functions it holds (volk's pointers are the new device's by then).
+    // pipeline cache and its instance to that thread, which frees them after `finish`, and returns at once (kLostDeviceFirst:
+    // once that is done): the new device is made beside the old one. `finish` calls nothing but functions it holds (volk's
+    // pointers are the new device's by then).
     void retire_with(std::function<void()> finish);
     [[nodiscard]] bool retiring() const noexcept { return !finish_retired_.empty(); }
     void retire_cache(VkPipelineCache cache) { retired_caches_.push_back(cache); }  // while retiring()
-    // Waits for every device retired so (the end: nothing may run in the driver when the process goes).
+    // Ends every device retired so now, and waits for it (the end: nothing may run in the driver when the process goes).
     void join_retired() noexcept;
+    // The devices ended so, since the start.
+    [[nodiscard]] std::uint32_t retired_ended() const noexcept { return retired_ended_.load(std::memory_order_acquire); }
     [[nodiscard]] bool bc_textures() const noexcept { return bc_textures_; }
     [[nodiscard]] bool astc_textures() const noexcept { return astc_textures_; }
     [[nodiscard]] bool ready() const noexcept { return device_ != VK_NULL_HANDLE; }
@@ -206,8 +229,6 @@ public:
     [[nodiscard]] bool pipeline_statistics() const noexcept { return pipeline_statistics_; }
     [[nodiscard]] bool inherited_queries() const noexcept { return inherited_queries_; }
     [[nodiscard]] bool depth_clamp() const noexcept { return depth_clamp_; }
-    // Whether a compute program may write an image without naming its format (shaderStorageImageWriteWithoutFormat).
-    [[nodiscard]] bool storage_any_format() const noexcept { return storage_any_format_; }
     // VK_EXT_depth_clip_enable: clamping without giving up clipping (D3D's rasterizer).
     [[nodiscard]] bool depth_clip_enable() const noexcept { return depth_clip_enable_; }
     // What FSR 3's compute passes need, enabled (temporal_upscaler_vk.cpp).
@@ -306,6 +327,8 @@ public:
     // process's whole use, the driver's own memory too, which the allocator's figures leave out), as
     // "h<heap> <local|host> <used MB>/<budget MB>" joined by " | ". Empty without the extension.
     [[nodiscard]] std::string driver_heaps() const;
+    // The driver's usage figure of the largest device-local heap, asked now (no ten reads a second): 0 where it gives none.
+    [[nodiscard]] std::uint64_t driver_usage_now() const;
 
     // Submits command buffers in order (waiting on `wait_semaphore` at `wait_stage` and signalling `signal_semaphore`
     // when given; `transfer_wait`, when not 0, also waits for the transfer queue to pass that value before the fragment
@@ -398,6 +421,10 @@ private:
     std::vector<std::function<void()>> finish_retired_;  // retire_with's, until shutdown()
     std::vector<VkPipelineCache> retired_caches_;
     std::vector<std::thread> retired_;  // the render thread's
+    std::vector<std::promise<void>> held_;  // one for each of retired_ that still waits for the new device
+    std::vector<std::promise<void>> resting_;  // one for each of retired_: no rest (kLostDeviceRest) any more
+    std::atomic<std::uint32_t> retired_ended_{0u};
+    void let_retired_go() noexcept;
     VkQueue queue_ = VK_NULL_HANDLE;
     VkQueue generation_present_queue_ = VK_NULL_HANDLE;
     VkQueue generation_acquire_queue_ = VK_NULL_HANDLE;
@@ -457,7 +484,6 @@ private:
     bool loss_was_simulated_ = false;          // the last loss was a simulated one: no fault to ask the driver for
     PFN_vkCmdPipelineBarrier2 pipeline_barrier2_ = nullptr;
     bool depth_clamp_ = false;
-    bool storage_any_format_ = false;
     bool depth_clip_enable_ = false;
     bool temporal_upscaling_ = false;
     bool bindless_ = false;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A material's height map at a pixel (the cooked record's word 15: surface_record.hlsli), one text for the tracer's surface
-// pass (rt/rt_surface.hlsl) and the enhanced raster's shading (enhanced_shade.hlsl): the parallax hit (height_core.hlsli)
+// A material's height map at a pixel (the cooked record's word 15: surface_record.hlsli), for the tracer's surface pass
+// (rt/rt_surface.hlsl): the parallax hit (height_core.hlsli)
 // with the surface's own coordinates, the level of the field that lies on the mesh (the mesh stays where it is drawn, the
 // field rises over it and falls under it by the same numbers the geometry tier moves vertices by: rt/height_displace.h),
 // the normal of the field where the material brought no normal map, and the field's own shadow.

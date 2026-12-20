@@ -5,7 +5,6 @@
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
-#include "galaxy/render/pbr/pbr_shaders.h"
 #include "galaxy/render/program_table.h"
 #include "renderer_vk_internal.h"
 #include "galaxy/render/vk/renderer_vk.h"
@@ -1118,16 +1117,27 @@ bool RendererVk::publish_frame_pass(const FramePassRequest& params, gpu::Texture
                            textures);
 }
 
-bool RendererVk::temporal_mode() const {
-    const unsigned upscaler = get_render_config().upscaler;
-#if defined(_WIN32)
-    if (upscaler == 3u && streamline::dlss_supported()) {
-        return true;
+namespace {
+
+// The temporal upscaler that runs here for the configured one, 0 none: as Direct3D 12's, DLSS or XeSS that cannot run on this
+// device with what is installed gives way to FSR 3.1 at the same render scale (render_config.h temporal_upscaler_run).
+unsigned temporal_upscaler_here(unsigned upscaler) {
+    const vk::Context& context = vk::Context::get();
+    if (upscaler == 5u) {
+        return context.independent_blend() ? 5u : 0u;  // SGSR 2's motion pass blends the scene colour apart from the motion target
     }
+#if defined(_WIN32)
+    const bool dlss = streamline::dlss_supported();
+#else
+    const bool dlss = false;
 #endif
-    // SGSR 2's motion pass blends the scene colour apart from the motion target: independent blending.
-    return (upscaler == 2u && fsr3_available() && vk::Context::get().temporal_upscaling()) ||
-           (upscaler == 4u && vk::Context::get().xess_upscaling()) || (upscaler == 5u && vk::Context::get().independent_blend());
+    return temporal_upscaler_run(upscaler, fsr3_available() && context.temporal_upscaling(), dlss, context.xess_upscaling());
+}
+
+}  // namespace
+
+bool RendererVk::temporal_mode() const {
+    return temporal_upscaler_here(get_render_config().upscaler) != 0u;
 }
 
 // The settings ask for DLSS Ray Reconstruction when DLSS upscales and the denoiser is DLSS or Auto (Auto: it, where it
@@ -1158,10 +1168,12 @@ const char* RendererVk::rt_denoiser_refusal() const {
 #endif
 }
 
-bool RendererVk::denoiser_takes_light() const {
+bool RendererVk::denoiser_takes_light() const { return rt::rt_active() && rt_denoiser_ahead(); }
+
+bool RendererVk::rt_denoiser_ahead() const {
 #if defined(NEBULA_RT_HOST) && defined(_WIN32)
     const RenderConfig cfg = get_render_config();
-    return cfg.upscaler == 3u && streamline::dlss_supported() && rt::rt_active() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
+    return cfg.upscaler == 3u && streamline::dlss_supported() && streamline::dlss_rr_supported() && cfg.ray_tracing_denoiser_allows_rr();
 #else
     return false;
 #endif
@@ -1182,7 +1194,6 @@ void RendererVk::prepare_temporal_upscaler() {
         temporal_render_w_ = temporal_render_h_ = 0u;
         temporal_output_w_ = temporal_output_h_ = 0u;
         temporal_history_valid_ = false;
-        note_temporal_upscaler_running(0u);  // the settings say what runs (render_config.h), as Direct3D 12's (D-29)
         return;
     }
     const unsigned rw = render_map.width;
@@ -1190,7 +1201,7 @@ void RendererVk::prepare_temporal_upscaler() {
     const unsigned ow = output_map.width;
     const unsigned oh = output_map.height;
     const RenderConfig cfg = get_render_config();
-    const unsigned kind = cfg.upscaler;
+    const unsigned kind = temporal_upscaler_here(cfg.upscaler);
     const unsigned quality = std::min(cfg.temporal_quality, 5u);
     // DLSS as Ray Reconstruction while the tracer runs, where it is installed and supported (it falls back to DLSS alone for a frame
     // the tracer left no guides for).
@@ -1225,7 +1236,12 @@ void RendererVk::prepare_temporal_upscaler() {
     temporal_quality_ = quality;
     temporal_rr_ = rr;
     temporal_wide_ = wide;
-    note_temporal_upscaler_running(kind);
+    if (kind != cfg.upscaler) {
+        std::cout << "[upscaler] " << temporal_upscaler_name(cfg.upscaler)
+                  << " was chosen and cannot run here (its files are not installed, or not for this graphics card): "
+                  << temporal_upscaler_name(kind) << " runs instead at the same render size, " << rw << "x" << rh << " -> " << ow
+                  << "x" << oh << "\n";
+    }
 #if defined(_WIN32)
     if (kind == 3u) {
         temporal_ = vk::streamline_vk::create_dlss_upscaler(rw, rh, ow, oh, quality, rr, wide);
@@ -1248,6 +1264,23 @@ void RendererVk::prepare_temporal_upscaler() {
         return kind == 4u ? vk::create_xess_upscaler(instance, physical, device, ow, oh, quality, wide)
                           : vk::create_fsr3_upscaler(device, physical, rw, rh, ow, oh, wide);
     });
+}
+
+void RendererVk::report_upscaler() {
+    const RenderConfig cfg = get_render_config();
+    const bool sized = !upscale_output_.empty();
+    upscaler_report_.frame(cfg.upscaler, temporal_upscaler_here(cfg.upscaler), temporal_ != nullptr, temporal_pending_.valid() || !sized,
+                           !sized || scene_extent_.width <= upscale_output_.width);
+    if (!rt::rt_active()) {
+        scene_denoised_ = false;
+        upscaler_report_.denoiser(TracedDenoiser::None, TracedDenoiser::None, UpscalerReason::None);
+        return;
+    }
+    const bool refused = rt_denoiser_refusal() != nullptr;
+    const TracedDenoiser wanted = refused || denoiser_takes_light() ? TracedDenoiser::RayReconstruction : TracedDenoiser::Own;
+    const bool seen = upscaler_status().state == UpscalerState::Running;
+    const TracedDenoiser ran = !seen && !refused ? TracedDenoiser::None : scene_denoised_ ? TracedDenoiser::RayReconstruction : TracedDenoiser::Own;
+    upscaler_report_.denoiser(ran, wanted, refused ? UpscalerReason::NotHere : UpscalerReason::None);
 }
 
 // Every kind goes to the retire ring: DLSS's contexts each have their own viewport (P-049, P-057), so freeing an old
@@ -1335,7 +1368,7 @@ void RendererVk::trim_idle_effect_targets() {
         retire_vis_targets();
     }
     // The tracer stopped: its visibility targets go (a scene draws none until it runs again).
-    if (motion_.vis && !rt::rt_active() && !vis_scene_) {
+    if (motion_.vis && !rt::rt_active() && !rt::rt_warming() && !vis_scene_) {
         retire_vis_targets();
     }
     // The output set and the wide set are the live scene target while a swap holds them; between scenes they are idle
@@ -1481,6 +1514,13 @@ bool RendererVk::begin_motion_scene() {
     // The tracer reads the raster's visibility buffer, drawn in the motion pass: while it runs on a device that draws it
     // the scene has one, with a temporal upscaler or without (the motion target then drawn for the tracer alone).
     const bool vis = rt::rt_active() && draw_layout_.vis_passes && live_->samples <= 1u;
+    if (rt::rt_warming() && draw_layout_.vis_passes && live_->samples <= 1u) {
+        // The tracer starts soon: what its first frame draws into is made in the frames before, one part a frame.
+        const bool motion_made = motion_.motion && motion_.map == *live_extent_;
+        if (ensure_motion_targets() && motion_made) {
+            (void)ensure_vis_targets();
+        }
+    }
     if ((!scene_motion_ && !vis) || !ensure_motion_targets()) {
         return false;
     }
@@ -1758,7 +1798,8 @@ vk::TemporalUpscaleInputs RendererVk::temporal_inputs(const vk::Texture& color, 
     in.depth = image(depth, depth_format_, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     in.depth.barrier_aspects = depth_aspects(depth_format_);
     in.motion = image(motion, VK_FORMAT_R16G16_SFLOAT, kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    in.reactive = image(reactive, vk::kReactiveFormat, kColor);
+    // The usage the mask was made with (ensure_motion_targets): Streamline is told what the image is, not less.
+    in.reactive = image(reactive, vk::kReactiveFormat, kColor | (reactive_storable_ ? VK_IMAGE_USAGE_STORAGE_BIT : 0u));
     in.output = image(output, output.format, kColor | VK_IMAGE_USAGE_STORAGE_BIT);
     in.output.view = output.target_view;
     in.camera_near = scene_lens_[0];
@@ -1826,6 +1867,8 @@ bool RendererVk::record_temporal_upscale(const FrameMap& output) {
     // The upscaler binds its own pipelines and descriptor sets.
     reset_draw_bindings();
     temporal_history_valid_ = recorded;
+    scene_denoised_ = recorded && light_back;
+    upscaler_report_.scene(recorded, in.render_height, in.output_height);
     return recorded;
 }
 
@@ -2246,23 +2289,6 @@ RendererVk::RtCommands RendererVk::rt_commands_begin() {
     return {commands_, &rt_textures_};
 }
 
-pbr::SkyPostSeatVk* RendererVk::sky_post(std::string& why) {
-    if (!sky_post_) {
-        sky_post_ = std::make_unique<pbr::SkyPostSeatVk>(
-            pbr::SkyPostSeatVk::Renderer{[this](VkDescriptorSetLayout layout) { return allocate_frame_set(layout); }, &constant_ring_});
-    }
-    if (!bindless_) {
-        why = "this device's textures are not one array";
-        return nullptr;
-    }
-    if (const vk::Context& context = vk::Context::get(); !context.depth_clamp() || !context.storage_any_format() || !context.storage_extended_formats()) {
-        why = "this device cannot write or clamp as the passes do";
-        return nullptr;
-    }
-    return sky_post_->started() || sky_post_->start(pbr::pbr_shader_spirv, draw_layout_.sets[1], vk::shared_pipeline_cache(), why) ? sky_post_.get()
-                                                                                                                                  : nullptr;
-}
-
 bool RendererVk::rt_reactive_begin(rt::TextureView& reactive) {
     if (!reactive_scene_ || !motion_.reactive || !reactive_storable_) {
         return false;
@@ -2538,8 +2564,13 @@ bool RendererVk::ensure_wide_set(SceneSet& set, VkFormat format) {
 
 bool RendererVk::begin_wide_scene(bool wanted, const SceneClearValues* initial_clear) {
     end_layer_2d();  // a scene begins: the 2D layer before it goes back into the float scene
-    if (!wanted || wide_live_ || float_scene_ || !scene_camera_.ready() || !live_->color || output_scene_active_ ||
-        target_pass_active_) {
+    if (!wanted || wide_live_ || float_scene_ || !live_->color || output_scene_active_ || target_pass_active_) {
+        return false;
+    }
+    const unsigned samples = scene_samples_log2();
+    const unsigned hdr = scene_variant() & kSceneVariantHdr;
+    if (!scene_camera_.can_show(draw_layout_.pass_for(samples | hdr, false), draw_layout_.pass_for(hdr, false),
+                                draw_layout_.pass_for(samples | kSceneVariantHdr, false), samples)) {
         return false;
     }
     end_scene_pass();

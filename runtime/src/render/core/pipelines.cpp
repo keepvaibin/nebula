@@ -69,6 +69,11 @@ std::uint64_t available_physical_bytes() noexcept {
 thread_local bool tl_out_of_memory = false;
 thread_local bool tl_cached_only = false, tl_not_cached = false;
 thread_local bool tl_device_lost = false;
+thread_local PipelineSeat tl_seat;
+
+// How long a stop waits for a creation in the driver before it goes on without its worker (pipeline_crew.h). Most end within
+// 20 ms once the workers are raised; those that did not took seconds.
+constexpr std::chrono::milliseconds kStopPatience{100};
 
 std::int64_t steady_ticks() noexcept {
     return std::chrono::steady_clock::now().time_since_epoch().count();
@@ -107,6 +112,10 @@ std::string record_hex(const PipelineEntry& entry) {
 
 }  // namespace
 
+PipelineSeat& pipeline_seat() noexcept {
+    return tl_seat;
+}
+
 bool pipeline_from_cache_only() noexcept {
     return tl_cached_only;
 }
@@ -135,8 +144,11 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     reported_.store(false, std::memory_order_relaxed);
     scene_drawn_.store(false, std::memory_order_relaxed);  // a new device's play begins at its own first scene
     scene_shown_.store(false, std::memory_order_relaxed);
+    restored_ = std::exchange(initialized_, true);
     gPresentGate.set_in_play(false);
     later_.store(0u, std::memory_order_relaxed);
+    pending_.store(0u, std::memory_order_relaxed);  // the jobs a stop dropped were counted: kept, this device's set never drained
+    in_jobs_.store(0u, std::memory_order_seq_cst);  // a worker the last stop left behind never counts itself out
     // A stop drops the jobs left for a load: none of the last device's counts as left, or no start would ever end its wait.
     vis_left_.store(0u, std::memory_order_relaxed);
     vis_cold_queued_.store(0u, std::memory_order_relaxed);
@@ -154,9 +166,14 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
                  static_cast<unsigned long long>(available >> 20u));
     workers_ = count;
     worker_raised_ = std::make_unique<std::atomic<bool>[]>(count);
+    crew_ = std::make_shared<PipelineCrew>(count);
     const std::lock_guard raising(raise_lock_);
     for (unsigned i = 0; i < count; ++i) {
-        threads_.emplace_back([this, i] { worker(worker_raised_[i]); });
+        threads_.emplace_back([this, i, crew = crew_] {
+            pipeline_seat() = PipelineSeat{crew.get(), i};
+            worker(worker_raised_[i]);
+            crew->ended(i);
+        });
     }
 }
 
@@ -199,7 +216,7 @@ void Pipelines::shutdown() noexcept {
     last_stop_ = StopTimes{};
     last_stop_.in_jobs = in_jobs_.load(std::memory_order_seq_cst);
     last_job_end_.store(0, std::memory_order_relaxed);
-    {
+    const auto raise = [this] {
         const std::lock_guard raising(raise_lock_);
         for (std::thread& thread : threads_) {
             galaxy::host::raise_waited_thread(thread);
@@ -207,9 +224,10 @@ void Pipelines::shutdown() noexcept {
             (void)SetThreadPriority(static_cast<HANDLE>(thread.native_handle()), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
         }
-    }
+    };
+    raise();
     {
-        std::lock_guard guard(lock_);
+        const std::unique_lock guard = lock_raising(lock_, raise);
         quit_ = true;
         jobs_.clear();
         later_.fetch_sub(static_cast<std::uint32_t>(left_jobs_.size()), std::memory_order_relaxed);  // a running one counts down
@@ -218,9 +236,23 @@ void Pipelines::shutdown() noexcept {
     }
     wake_.notify_all();
     made_.notify_all();
-    for (std::thread& thread : threads_) {
-        thread.join();
+    const auto told = std::chrono::steady_clock::now();
+    last_stop_.lock_ms = std::chrono::duration_cast<std::chrono::milliseconds>(told - stop_began).count();
+    // On Vulkan a worker still in the driver after a moment is left to it (DUO1/F-003: raised as they are, the second of two
+    // losses beside a busy CPU still waited 5 to 6 s for one call). Its thread goes with the lost device (destroy_all).
+    const std::vector<std::size_t> left = crew_ != nullptr ? crew_->stop(kStopPatience, raise) : std::vector<std::size_t>{};
+    last_stop_.crew_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - told).count();
+    for (std::size_t i = 0u, next = 0u; i < threads_.size(); ++i) {
+        if (next < left.size() && left[next] == i) {
+            ++next;
+            // No more than any other thread now, but no less: it may hold a lock of the driver's that the new device needs.
+            galaxy::host::raise_waited_thread(threads_[i]);
+            left_threads_.push_back(std::move(threads_[i]));
+        } else {
+            threads_[i].join();
+        }
     }
+    last_stop_.left = static_cast<std::uint32_t>(left.size());
     {
         const std::lock_guard raising(raise_lock_);
         threads_.clear();
@@ -550,7 +582,18 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
     for (const Prepared& prepared : entries) {
         const std::uint32_t id = prepared.id;
         const PipelineEntry& entry = *prepared.entry;
-        const auto add = [&](unsigned variant, unsigned aux) { now.push_back(Job{id, prepared.entry, variant, aux}); };
+        // A form already made is asked for no more (settings turned back in play queue every entry again): a worker would pass
+        // its job over. A draw's miss and the optimised link are jobs of their own (note_missed), never made here.
+        const auto add = [&](unsigned variant, unsigned aux) {
+            if (made(id, variant, aux) == nullptr) {
+                now.push_back(Job{id, prepared.entry, variant, aux});
+            }
+        };
+        const auto leave = [&](unsigned variant, unsigned aux) {
+            if (made(id, variant, aux) == nullptr) {
+                later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+            }
+        };
         for (const unsigned variant : variants) {
             add(variant, 0u);
             const bool scene = (variant & kSceneVariantTarget) == 0u && (variant & kSceneVariantSamplesMask) == 0u;
@@ -565,7 +608,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
                 const unsigned in_window = layer ? vis_form(true) : out_of_window;
                 for (const unsigned aux : {out_of_window, in_window}) {
                     if (aux != 0u && (aux == out_of_window || in_window != out_of_window)) {
-                        later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+                        leave(variant, aux);
                     }
                 }
             }
@@ -592,7 +635,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
                     return;
                 }
                 if (left) {
-                    later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+                    leave(variant, aux);
                 } else {
                     add(variant, aux);
                 }
@@ -628,9 +671,15 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
 // At a worker's start too: one a busy CPU had not yet run when the next stop raised it lowered itself after that, and the
 // second of two device losses four frames apart waited 11 s for workers with no job (DUO1/F-003). True where raised.
 bool Pipelines::set_worker_priority(bool waited) noexcept {
+    // Asked before, so one already waited for never lowers itself: beside busy threads it would not run again to raise itself.
+    // And asked after, for who began to wait in between; a stop raises again until all have ended (PipelineCrew::stop).
+    const auto needed = [this] {
+        return stopping_.load(std::memory_order_seq_cst) || hurried_.load(std::memory_order_seq_cst) ||
+               draws_waiting_.load(std::memory_order_seq_cst) != 0u;
+    };
+    waited = waited || needed();
     galaxy::host::set_current_thread_waited_for(waited);
-    if (!waited && (stopping_.load(std::memory_order_seq_cst) || hurried_.load(std::memory_order_seq_cst) ||
-                    draws_waiting_.load(std::memory_order_seq_cst) != 0u)) {
+    if (!waited && needed()) {
         galaxy::host::set_current_thread_waited_for(true);
         waited = true;
     }
@@ -674,7 +723,11 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
         }
         struct JobEnd {
             Pipelines& of;
+            bool left = false;  // the stop went on without this worker: nothing here is its own any more
             ~JobEnd() {
+                if (left) {
+                    return;
+                }
                 of.in_jobs_.fetch_sub(1u, std::memory_order_seq_cst);
                 if (of.stopping_.load(std::memory_order_relaxed)) {
                     of.last_job_end_.store(steady_ticks(), std::memory_order_relaxed);
@@ -743,6 +796,9 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
                     }
                 }
             }
+        } catch (const PipelineWorkerLeft&) {
+            job_end.left = true;
+            return;
         } catch (const std::bad_alloc&) {
             // Out of memory in our own code around the build: as the driver's (pipeline_workers.h).
             try {

@@ -85,8 +85,7 @@ CANDIDATE_ONLY = (
     "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_reflect_space.hlsl", "runtime/shaders/rt/rt_reflect_time.hlsl",
     "runtime/shaders/rt/rt_rr_guides.hlsl", "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
     "runtime/shaders/rt/rt_sun_time.hlsl", "runtime/shaders/rt/rt_transmit_glass.hlsl", "runtime/shaders/rt/rt_transmit_under.hlsl",
-    "runtime/shaders/water/water_caustics_splat.hlsl", "runtime/shaders/water/water_displace_clipmap.hlsl",
-    "runtime/shaders/water/water_fft_batched.hlsl", "runtime/shaders/water/water_froxels.hlsl",
+    "runtime/shaders/water/water_displace_clipmap.hlsl", "runtime/shaders/water/water_fft_batched.hlsl",
     "runtime/shaders/water/water_ripple_fused.hlsl",
 )
 REFERENCE_ENTRIES = (

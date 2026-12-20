@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A surface's decals in the enhanced and traced looks (W4d): a print pressed into the ground (FootPrint, the game's
+// A surface's decals in the traced look (W4d): a print pressed into the ground (FootPrint, the game's
 // footprints in snow and sand), changing the surface before any light reaches it: its colour darker, its roughness by
-// a step, its normal tilted along the walls of the dent. surface_decals.hlsl and enhanced_shade.hlsl `whole` run it in
-// the enhanced picture, rt_surface.hlsl in the traced one, and galaxy/render/pbr/surface_decal.h gives the same text to
-// the tests.
+// a step, its normal tilted along the walls of the dent. rt_surface.hlsl runs it, and
+// galaxy/render/pbr/surface_decal.h gives the same text to the tests.
 //
 // A decal is a box in the eye's space: three rows taking a point of it to the unit box (x across the print, y along it
 // heel to toe, z out of the ground; inside where each is within 1), and its look: x the share of the colour taken at the
