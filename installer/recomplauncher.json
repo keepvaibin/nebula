@@ -5,7 +5,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Super Mario Galaxy disc image (RMGE01, RMGP01 or RMGJ01)",
+      "label": "Your Super Mario Galaxy disc image (.rvz, .iso, .wbfs, .wia, .gcz or .ciso), disc RMGE01, RMGP01 or RMGJ01",
       "help": "A disc image (.iso, .rvz, .wbfs, .ciso, .gcz or .wia) or an extracted game folder. North America, Europe and Japan discs work.",
       "formats": [
         { "type": "file", "extensions": ["iso", "rvz", "wbfs", "ciso", "gcz", "wia"] },
