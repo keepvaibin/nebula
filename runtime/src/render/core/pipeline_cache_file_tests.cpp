@@ -219,6 +219,8 @@ void visibility_form_tests() {
 // 64 MB a compile, at least one.
 void worker_tests() {
     constexpr std::uint64_t mb = 1ull << 20u;
+    check(!play_begins(false, false, true) && play_begins(true, false, false), "play begins at the first picture with a scene");
+    check(!play_begins(true, true, false) && play_begins(true, true, true), "after a device loss not before the new device's set is made");
     check(pipeline_worker_count(32u, 0u) == 30u, "memory not known: the cores less two");
     check(pipeline_worker_count(32u, 64000u * mb) == 30u, "a desktop with memory to spare: the cores less two");
     check(pipeline_worker_count(32u, 2048u * mb) == 8u, "2 GB free: a quarter of it at 64 MB a compile");

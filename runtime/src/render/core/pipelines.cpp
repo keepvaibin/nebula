@@ -144,6 +144,7 @@ void Pipelines::initialize(gpu::Device* device, RootLayout root, void* backend) 
     reported_.store(false, std::memory_order_relaxed);
     scene_drawn_.store(false, std::memory_order_relaxed);  // a new device's play begins at its own first scene
     scene_shown_.store(false, std::memory_order_relaxed);
+    restored_ = std::exchange(initialized_, true);
     gPresentGate.set_in_play(false);
     later_.store(0u, std::memory_order_relaxed);
     pending_.store(0u, std::memory_order_relaxed);  // the jobs a stop dropped were counted: kept, this device's set never drained

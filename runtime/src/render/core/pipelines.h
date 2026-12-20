@@ -7,6 +7,7 @@
 #include "galaxy/render/program_table.h"
 #include "render/core/frame_core.h"
 #include "render/core/pipeline_crew.h"
+#include "render/core/pipeline_workers.h"
 
 #include <array>
 #include <atomic>
@@ -138,7 +139,8 @@ public:
     // creation (present_gate.h) while no load waits.
     void scene_drawn() noexcept { scene_drawn_.store(true, std::memory_order_relaxed); }
     void picture_shown() noexcept {
-        if (scene_drawn_.load(std::memory_order_relaxed) && !scene_shown_.load(std::memory_order_relaxed)) {
+        if (!scene_shown_.load(std::memory_order_relaxed) &&
+            play_begins(scene_drawn_.load(std::memory_order_relaxed), restored_, reported_.load(std::memory_order_relaxed))) {
             enter_play();
         }
     }
@@ -298,6 +300,7 @@ private:
     std::deque<Job> left_jobs_;
     std::atomic<std::uint32_t> later_{0u};
     std::atomic<bool> scene_drawn_{false}, scene_shown_{false};
+    bool initialized_ = false, restored_ = false;  // restored_: this device was made after another (initialize; the render thread)
     std::atomic<bool> hurried_{false}, wait_for_missing_{false};
     // The forms (id << 9 | key) of the urgent jobs queued and not finished (under lock_); made_ is told when one finishes.
     std::unordered_set<std::uint64_t> urgent_;

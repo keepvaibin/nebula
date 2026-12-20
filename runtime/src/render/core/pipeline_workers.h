@@ -49,6 +49,14 @@ inline constexpr unsigned kPipelineMemoryTries = 4u;
     return vis_form && !urgent && (!wanted || (!left && start_waits && in_play));
 }
 
+// Whether play begins at this picture: the first with a scene in it, and on a device made after a loss (`restored`) not before
+// its set is made (`set_made`). No load waits for that set, and from play on a draw that misses its pipeline is left out: a
+// draw that came into the view 0.3 s after a restore was missing from the picture while its pipeline stood in the queue.
+// Until then it waits for its own pipeline, put at the queue's front.
+[[nodiscard]] constexpr bool play_begins(bool scene_drawn, bool restored, bool set_made) noexcept {
+    return scene_drawn && (!restored || set_made);
+}
+
 // So few left that a start in play makes them at once, beside the frames, instead of waiting for a load: a millisecond or
 // two each, and a Present waits only for the ones in flight. A cache that lacks more holds the start for the next load.
 inline constexpr std::uint32_t kVisFormsInPlayMost = 64u;
