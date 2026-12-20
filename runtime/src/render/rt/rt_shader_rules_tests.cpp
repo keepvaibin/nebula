@@ -686,7 +686,7 @@ bool a_groups_taps_are_its_tiles() {
                   {"rt_lights_space.hlsl", "const int margin = 2 * step_, side = kGroupSide + 2 * margin;", 2, 24 * 24}};
     for (const auto& pass : passes) {
         const std::string text = shader(pass.file);
-        ok &= expect(holds(text, pass.margin) && holds(text, "abs(x) + abs(y) > 2") && holds(text, "const int e = here + (y * side + x) * step_;") &&
+        ok &= expect(holds(text, pass.margin) && holds(text, "const int e = here + (y * side + x) * step_;") &&
                          holds(text, "for (int e = int(flat); e < side * side; e += kGroupThreads)") &&
                          holds(text, "const int here = (int(local.y) + margin) * side + int(local.x) + margin;") &&
                          holds(text, "const int2 at = clamp(corner + int2(e % side, e / side)") && holds(text, "kGroupSide = 16,"),
@@ -697,6 +697,14 @@ bool a_groups_taps_are_its_tiles() {
         ok &= expect(!reads_right(2, 1, pass.most) && !reads_right(2 * pass.widest, 2 * pass.widest, pass.most), "a margin too small, or a step too wide, is told");
     }
     const std::string lights = shader("rt_lights_space.hlsl"), mirrors = shader("rt_reflect_space.hlsl");
+    // Every tap of the five by five is taken: the thirteen of its diamond left a grain on the Observatory's lamp-lit metal (12-19).
+    const auto whole_square = [](const std::string& text) { return !holds(text, "abs(x) + abs(y) >") && holds(text, "x == 0 && y == 0"); };
+    for (const std::string& text : {lights, mirrors, shader("rt_spec_space.hlsl")}) {
+        std::string planted = text;
+        const size_t at = planted.find("x == 0 && y == 0");
+        ok &= expect(whole_square(text), "a filter of five by five takes every tap");
+        ok &= expect(at != std::string::npos && !whole_square(planted.insert(at, "abs(x) + abs(y) > 2 || ")), "a filter that takes its diamond alone is told");
+    }
     ok &= expect(holds(lights, "kTileMost = (kGroupSide + 4 * kWidestKept) * (kGroupSide + 4 * kWidestKept)") && constant(lights, "kWidestKept") == 2.0 &&
                      holds(lights, "const bool kept = step_ <= kWidestKept;") && holds(lights, "if (kept && s_wanted != 0u) {"),
                  "rt_lights_space.hlsl: the widest step reads the images, not a tile that does not hold its taps");
@@ -847,12 +855,24 @@ bool a_beds_fill_is_by_its_linear_colour() {
 // A bed under water is shaded by a normal that leans toward the surface (bed_leaned): put in the hit only once the radiance cache and
 // the lamps' rays have gone by the bed's own. As it was, bed_light turned the hit's normal itself, before both.
 bool a_beds_rays_leave_by_its_own_normal() {
-    const std::string text = shader("rt_transmit.hlsl");
-    const std::size_t cache = text.find("rt_sharc_find_drawn(last.l.h.at, last.l.h.ns"), lamps = text.find("rt_grid_whole_begin(last.l.h.at, last.l.h.ns"),
-                      lean = text.find("last.l.h.ns = bed_leaned(last.l.h.ns, n);"), shade = text.find("rt_hit_radiance_sun_d(last.l.h,");
-    bool ok = expect(cache != std::string::npos && lamps != std::string::npos && lean != std::string::npos && shade != std::string::npos && cache < lamps &&
-                         lamps < lean && lean < shade,
-                     "rt_transmit.hlsl: the lean comes after the cache's read and the lamps' rays, before the shading");
+    const std::string text = shader("rt_transmit.hlsl"), lean_ = "last.l.h.ns = bed_leaned(last.l.h.ns, n);";
+    const auto in_order = [&](const std::string& t) {
+        const std::size_t cache = t.find("rt_sharc_find_drawn(last.l.h.at, last.l.h.ns"), lamp = t.find("rt_grid_one(last.l.h.at, last.l.h.ns,", cache), took = t.find("rt_grid_whole_took(lamps, light, through);", lamp),
+                          sun = t.find("rt_hit_sun_way(last.l.h, sun_from, sun_self);", cache), lean = t.find(lean_), shade = t.find("rt_hit_radiance_sun_d(last.l.h,");
+        return cache != std::string::npos && sun != std::string::npos && lamp != std::string::npos && took != std::string::npos && lean != std::string::npos && shade != std::string::npos &&
+               sun < lamp && took < lean && lean < shade && t.find(lean_, lean + 1u) == std::string::npos;
+    };
+    bool ok = expect(in_order(text), "rt_transmit.hlsl: the lean comes after the cache's read, the sun's ray and the lamps', before the shading");
+    // Planted: the lean before the cache's read, before the lamps' rays, and after the shading.
+    const auto moved = [&](const std::string& before) {
+        std::string t = text;
+        t.erase(t.find(lean_), lean_.size());
+        return t.insert(t.find(before), lean_);
+    };
+    ok &= expect(!in_order(moved("rt_sharc_find_drawn(last.l.h.at, last.l.h.ns")) && !in_order(moved("rt_grid_one(last.l.h.at, last.l.h.ns,")), "the lean before a ray is seen");
+    std::string late = text;
+    late.erase(late.find(lean_), lean_.size());
+    ok &= expect(!in_order(late) && !in_order(late + lean_), "and left out, or after the shading");
     ok &= expect(!holds(body(text, "float3 bed_light("), ".ns = ") && !holds(text, "float3 bed_light(inout"), "rt_transmit.hlsl bed_light changes nothing of the hit");
     ok &= expect(!holds(text, "RT_REAR_NEAR") && !holds(shader("rt_shade.hlsli"), "RT_REAR_NEAR"), "a leaf seen through water or glass takes its far side's own light");
     return ok;
@@ -1498,11 +1518,21 @@ bool a_hard_shadows_edge_stays_dark() {
 // A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it
 // would have seen without that ray is not laid over it, and a lamp that ray meets is seen there, for no other way brings it.
 bool a_traced_mirror_takes_the_skys_place() {
+    // What a hit of a mirror ray is asked for: the metal itself its lamps' rays and that its mirror is given, what its mirror met the lamps it
+    // shows, both the sun's ray. Planted: each of the two words left out.
+    const auto metals_flags = [](const std::string& text) {
+        const std::string call = text.substr(std::min(text.find("rt_hit_radiance_with(bounce,"), text.size()), 400u), ask = call.substr(0u, call.find("metal_hit ? o : bounce_o"));
+        return holds(ask, "metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown");
+    };
+    const auto without = [](std::string text, const std::string& word) {
+        const std::size_t at = text.find(word, text.find("rt_hit_radiance_with(bounce,"));
+        return at == std::string::npos ? text : text.erase(at, word.size());
+    };
     const std::string shade = shader("rt_shade.hlsli"), mirror = shader("rt_reflect.hlsl"), lit = body(shade, "float3 rt_hit_lit(");
     const std::string bounce = body(mirror, "void main(uint3 id");
     return expect(holds(lit, "const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(") && holds(lit, "given = (options & kRtShadeMirrorGiven) != 0u;"),
                   "rt_shade.hlsli: the light a mirror's ray brought is what the mirror shows") &
-           expect(holds(mirror, "given = kRtShadeMirrorGiven;") && holds(mirror, "metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown,"),
+           expect(holds(mirror, "given = kRtShadeMirrorGiven;") && metals_flags(mirror) && !metals_flags(without(mirror, "kRtShadeLightRay | given")) && !metals_flags(without(mirror, " | kRtShadeLampsShown")),
                   "rt_reflect.hlsl: a metal whose mirror way was traced says so, and the lamps on it are seen") &
            expect(constant(shade, "kRtShadeMirrorGiven") == 64.0 && constant(shade, "kRtShadeLampsShown") == 128.0 && !bounce.empty(), "each option its own bit");
 }
@@ -1540,6 +1570,163 @@ bool a_tints_other_way_is_asked() {
     return expect(!at.empty() && !holds(at, "return 0.0f;") && holds(at, "return asked ? least : 0.0f;"), "rt_sun_tiles.hlsl: each way is asked for itself");
 }
 
+// One light drawn for many (rt_lights.hlsl lamp_shows, rt_shade.hlsli rt_grid_one): however near the chance it is drawn by comes to what it
+// shows, the mean is what they all show, for the kept one is shown whole over its own chance. Three lights, the second in shadow, the third's
+// highlight four times its body's light and left out of the chance (a broad lobe's). Planted: the chance taken for what is shown.
+bool one_light_stands_for_all() {
+    const std::string lights = shader("rt_lights.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(lights, "facing <= 1e-3f || (!whole && on.broad)") && holds(lights, "on.s.roughness > kLampBroad && !(on.s.coat > 0.0f && on.s.coat_roughness <= kLampBroad)") &&
+                         holds(lights, "lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight") && constant(lights, "kLampBroad") == 0.55,
+                     "rt_lights.hlsl: a broad highlight is left out of the draw alone, never of the light shown");
+    ok &= expect(holds(body(shade, "bool rt_grid_one("), "light *= sum / rt_lum(light) * rt_lamp_water(place.xyz - at);") && holds(transmit, "lit = rt_grid_one(last.l.h.at,") &&
+                     holds(transmit, "lit = rt_grid_whole_light(lamps, k, lamp_self,") && holds(transmit, "rt_grid_whole_took(lamps, light, through);"),
+                 "rt_shade.hlsli rt_grid_one: the light drawn carries all of theirs");
+    const double chance[3] = {1.0, 2.0, 1.5}, shows[3] = {1.0, 0.0, 2.5}, all = chance[0] + chance[1] + chance[2];
+    double mean = 0.0, planted = 0.0;
+    std::uint32_t seed = 11u;
+    const int tries = 400000;
+    for (int n = 0; n < tries; ++n) {
+        double sum = 0.0;
+        int kept = 0;
+        for (int k = 0; k < 3; ++k) {
+            seed = seed * 1664525u + 1013904223u;
+            sum += chance[k];
+            kept = static_cast<double>(seed >> 8u) / 16777216.0 * sum < chance[k] ? k : kept;
+        }
+        mean += shows[kept] * sum / chance[kept] / tries;
+        planted += chance[kept] * sum / chance[kept] / tries;
+    }
+    return ok & expect(std::abs(mean - 3.5) < 0.03, "their light is what all of them show") & expect(std::abs(planted - all) < 0.03 && std::abs(planted - 3.5) > 0.2, "the chance taken for it is not");
+}
+
+// The clear layer's soft sun (rt_sun_soft.hlsl): 7 taps along the rows, then 7 down the columns, bring a penumbra of single rays as near its
+// mean as rt_sun_soft's square of 49 does (a fifth more error at most). Planted: one step alone, half again the error and more.
+bool two_steps_soften_as_the_square() {
+    const std::string soft = shader("rt_sun_soft.hlsl"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
+    bool ok = expect(constant(soft, "kTaps") == 3.0 && holds(soft, "const int2 way = rows ? int2(1, 0) : int2(0, 1);") && holds(soft, "const bool rows = g_pass.y == 1u;") &&
+                         holds(soft, "float4(sum / weight, caster)"),
+                     "rt_sun_soft.hlsl: the rows, then the columns, the caster handed on");
+    ok &= expect(!holds(clear, "rt_sun_soft(") && holds(clear, "v = saturate(g_sun_soft.Load(here).rgb);") && holds(body(transmit, "float3 sun_on_surface("), "g_sun_seen.Load(int3(px, 0)).rgb"),
+                 "both passes of the clear layer read the one filter");
+    const int side = 160;
+    const double penumbra = 24.0, step = 4.0, sigma2 = 0.25 * penumbra * penumbra;
+    std::vector<double> raw(side * side), rows(side * side), both(side * side), square(side * side), truth(side * side);
+    std::uint32_t seed = 3u;
+    const auto lit = [&](int x) { return std::clamp((x - side / 2) / penumbra + 0.5, 0.0, 1.0); };
+    for (int n = 0; n < side * side; ++n) {
+        seed = seed * 1664525u + 1013904223u;
+        truth[n] = lit(n % side);
+        raw[n] = static_cast<double>(seed >> 8u) / 16777216.0 < truth[n] ? 1.0 : 0.0;
+    }
+    const auto filter = [&](const std::vector<double>& in, std::vector<double>& out, bool across, bool down) {
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                double sum = 0.0, weight = 0.0;
+                for (int v = down ? -3 : 0; v <= (down ? 3 : 0); ++v) {
+                    for (int u = across ? -3 : 0; u <= (across ? 3 : 0); ++u) {
+                        const double dx = u * step, dy = v * step, w = std::exp(-0.5 * (dx * dx + dy * dy) / sigma2);
+                        const int tx = std::clamp(x + static_cast<int>(dx), 0, side - 1), ty = std::clamp(y + static_cast<int>(dy), 0, side - 1);
+                        sum += w * in[static_cast<std::size_t>(ty * side + tx)];
+                        weight += w;
+                    }
+                }
+                out[static_cast<std::size_t>(y * side + x)] = sum / weight;
+            }
+        }
+    };
+    filter(raw, rows, true, false);
+    filter(rows, both, false, true);
+    filter(raw, square, true, true);
+    const auto error = [&](const std::vector<double>& v) {
+        double sum = 0.0;
+        int count = 0;
+        for (int y = 16; y < side - 16; ++y) {
+            for (int x = side / 2 - 8; x < side / 2 + 8; ++x, ++count) {
+                const double d = v[static_cast<std::size_t>(y * side + x)] - truth[static_cast<std::size_t>(y * side + x)];
+                sum += d * d;
+            }
+        }
+        return std::sqrt(sum / count);
+    };
+    return ok & expect(error(both) < 1.2 * error(square), "the two steps are as near as the square") & expect(error(rows) > 1.5 * error(square), "one step alone is not");
+}
+
+// What the hot passes no longer ask for (the reductions of 12-19, each where it shows least), and what they must not lose with it.
+bool the_hot_passes_ask_for_less() {
+    const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), near_ = shader("rt_near.hlsl"), sun = shader("rt_sun.hlsl");
+    const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
+    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = level >= 2u ? (rt_part_ultra(kPartLights) ? 3u : 2u) : 1u;") && holds(lights, "j < asked; ++j"),
+                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked (one alone showed its grain, 12-19)");
+    ok &= expect(holds(lights, "min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
+    ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |") && holds(near_, "| rt_sun_solid(), o, seed)"),
+                 "rt_reflect.hlsl, rt_near.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
+    // Every lobe shows the shells and the particles on its way, however broad: without them past a roughness of 0.35 Beach Bowl's leaves lost a
+    // seventh of their blue (films of 12-19). Planted: the two of them asked by the roughness.
+    const auto every_lobe = [](const std::string& text) {
+        return holds(text, "g_look_shells = true;") &&
+               holds(text, "seen_sum += lobe_weight * mirror_sprites(from, dir, look_.met ? look_.far_ : kReflectReach, cone, look_.added + look_.tint * end);");
+    };
+    const auto swapped = [](std::string text, const std::string& from, const std::string& to) {
+        const size_t at = text.find(from);
+        return at == std::string::npos ? std::string() : text.replace(at, from.size(), to);
+    };
+    const std::string no_shells = swapped(mirror, "g_look_shells = true;", "g_look_shells = roughness < 0.35f;");
+    const std::string no_sprites = swapped(mirror, "seen_sum += lobe_weight * mirror_sprites(", "seen_sum += lobe_weight * crisp_sprites(");
+    ok &= expect(every_lobe(mirror), "rt_reflect.hlsl: the shells and the particles in every lobe");
+    ok &= expect(!no_shells.empty() && !every_lobe(no_shells) && !no_sprites.empty() && !every_lobe(no_sprites), "a lobe without them is told");
+    ok &= expect(holds(shade, "if ((g_more.z & kRtHasWater) == 0u) {") && holds(indirect, "rt_water_way(from, dir,"), "rt_indirect.hlsl: no water in the scene, none walked for");
+    ok &= expect(holds(near_, "return g_average_before.Load(int3(from, 0)).y < kNearYoung;") && holds(near_, "(g_pass.z & 2u) == 0u || (g_more.z & 2048u) != 0u") && holds(near_, "const float each = 1.0f / float(rays);"),
+                 "rt_near.hlsl: one ray where the history is held, the mean over the rays cast");
+    ok &= expect(holds(sun, "rt_step_on_triangle(a.item - 1u, own_triangle, s.at, step_, kWithinEdge) * step_;") && holds(sun, "if (rt_part(kPartSun) >= 3u || (g_more.z & 4096u) != 0u)"),
+                 "rt_sun.hlsl: the corners read once, and both layers keep the tint and the caustics on their sun's way");
+    // What was tried and showed on the films of 12-19 stays as it was: the sun's colour through water, every lamp through glass, three neighbours
+    // of the bounce, the faint glints. Planted: the sun by solid things alone whatever the scene, one lamp for glass.
+    const auto keeps_colour = [](const std::string& text) { return holds(text, "return (g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u;"); };
+    const auto whole_in_glass = [](const std::string& text) { return holds(text, "const bool one_lamp = way_kind == kWayWater;") && holds(text, "const uint turns = one_lamp ? 1u : lamps.run.y;"); };
+    const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
+    ok &= expect(keeps_colour(shade) && !keeps_colour(changed(shade, "(g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u", "kRtShadeSunSolid")), "a scene with water keeps its colour in the mirrored sun");
+    ok &= expect(whole_in_glass(transmit) && !whole_in_glass(changed(transmit, "one_lamp = way_kind == kWayWater", "one_lamp = true")) && holds(clear, "(water ? kRtShadeLightOne : kRtShadeLightWhole)"),
+                 "one lamp stands for all in water alone");
+    ok &= expect(holds(indirect, "rt_part_ultra(kPartIndirect) ? 3u : mode == kModeHigh ? 2u : 1u;") && holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"), "the bounce's three neighbours and the faint glints stay");
+    ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
+                 "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
+    ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "own_met = sheet;") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
+                     constant(clear, "kShellsLeast") == 0.08,
+                 "the water's passes: an open sheet's own faces and a faint mirror's shells are not asked");
+    // The textures a hit is read with are as they were (a hit's maps at their footprint).
+    return ok & expect(constant(shade, "kRtHitTaps") == 4.0, "rt_shade.hlsli: a hit's maps keep their four taps");
+}
+
+// The light cache's first surface (rt_sharc.hlsl sharc_first): the pixel's ray met with its triangle's plane stands where the weights say.
+// Planted: the second and third corners' weights the other way round.
+bool a_paths_first_surface_is_the_pixels() {
+    const double a[3] = {-3.0, -1.0, -20.0}, b[3] = {4.0, -2.0, -24.0}, c[3] = {0.5, 5.0, -18.0}, want[2] = {0.3, 0.45};
+    double p[3], dir[3], size = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        p[k] = a[k] * (1.0 - want[0] - want[1]) + b[k] * want[0] + c[k] * want[1];
+        size += p[k] * p[k];
+    }
+    size = std::sqrt(size);
+    const auto cross = [](const double u[3], const double v[3], double out[3]) {
+        out[0] = u[1] * v[2] - u[2] * v[1], out[1] = u[2] * v[0] - u[0] * v[2], out[2] = u[0] * v[1] - u[1] * v[0];
+    };
+    const auto dot = [](const double u[3], const double v[3]) { return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]; };
+    double ab[3], ac[3], across[3];
+    for (int k = 0; k < 3; ++k) {
+        dir[k] = p[k] / size, ab[k] = b[k] - a[k], ac[k] = c[k] - a[k];
+    }
+    cross(ab, ac, across);
+    const double far_ = dot(across, a) / dot(across, dir);
+    double off[3], one[3], two[3];
+    for (int k = 0; k < 3; ++k) {
+        off[k] = dir[k] * far_ - a[k];
+    }
+    cross(off, ac, one);
+    cross(ab, off, two);
+    const double whole = dot(across, across), v = dot(one, across) / whole, w = dot(two, across) / whole;
+    return expect(std::abs(far_ - size) < 1e-9 && std::abs(v - want[0]) < 1e-9 && std::abs(w - want[1]) < 1e-9 && std::abs(w - want[0]) > 0.1, "the pixel's place on its triangle");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -1568,6 +1755,10 @@ int main(int argc, char** argv) {
     ok &= a_bending_surface_keeps_its_history();
     ok &= the_seldom_is_built_apart();
     ok &= a_tints_other_way_is_asked();
+    ok &= one_light_stands_for_all();
+    ok &= two_steps_soften_as_the_square();
+    ok &= the_hot_passes_ask_for_less();
+    ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_new_highlight_is_its_surfaces_mean();
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();

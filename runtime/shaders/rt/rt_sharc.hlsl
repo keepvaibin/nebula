@@ -2,7 +2,7 @@
 // The world's radiance cache's three passes (rt_sharc.hlsli), RtShader SharcClear, SharcUpdate, SharcResolve:
 //   sharc_clear   every slot and cell to 0: on a new stage (g_sharc.x changed) and when the cache is made. One thread a
 //                 slot, kSharcCells / 64 groups.
-//   sharc_update  rays from the eye, one pixel in g_sharc.z by g_sharc.z (a pixel of the block chosen anew each
+//   sharc_update  paths from what the eye sees (the visibility buffer's, no ray), one pixel in g_sharc.z by g_sharc.z (a pixel of the block chosen anew each
 //                 frame), each a path of up to kSharcBounces surfaces; every static surface on it is given what came to
 //                 it from the next one (its indirect light), and the last reads the cache itself, so the cache holds
 //                 many bounces over time. Pass constants: g_pass.w the shading frame's first byte in t4.
@@ -83,6 +83,35 @@ float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
     return pbr_gather(s, look, pbr_flesh_light(front, s.scatter), pbr_flesh_light(behind, s.scatter), front, front, none, none);
 }
 
+// What the eye's ray through the pixel meets first: the item and triangle the visibility buffer names there, met by the ray where it crosses
+// that triangle's plane. False where it names none (the sky).
+bool sharc_first(int2 px, float3 dir, out uint item, out uint triangle_, out float2 where_, out float far_) {
+    const uint2 named = g_item_map.Load(int3(px, 0));
+    item = named.x - 1u;
+    triangle_ = named.y;
+    where_ = float2(0.0f, 0.0f);
+    far_ = 0.0f;
+    if (named.x == 0u || triangle_ == 0xFFFFFFFFu) {
+        return false;
+    }
+    const uint at = g_at.x + item * kItemBytes;
+    float3 place[3];
+    if (!triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+        return false;
+    }
+    const float3 across = cross(place[1] - place[0], place[2] - place[0]);
+    const float slant = dot(across, dir);
+    far_ = abs(slant) > 1e-12f ? dot(across, place[0]) / slant : 0.0f;
+    if (!(far_ > 0.0f)) {
+        return false;
+    }
+    // Within the triangle: a pixel's middle may lie just past an edge the raster's grid took it inside of.
+    float3 weight = max(triangle_weights(place, dir * far_), 0.0f);
+    weight /= max(weight.x + weight.y + weight.z, 1e-6f);
+    where_ = weight.yz;
+    return true;
+}
+
 [numthreads(8, 8, 1)]
 void sharc_update(uint3 id : SV_DispatchThreadID) {
     if ((g_sharc.y & 3u) != 3u) {
@@ -110,8 +139,12 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
         uint item, triangle_;
         float2 where_;
         float far_;
-        const uint met = k == 0u ? (rt_closest(from, dir, kDomeReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_) ? 2u : 0u)
-                                 : rt_gather(from, dir, item, triangle_, where_, far_);
+        uint met;
+        [branch] if (k == 0u) {
+            met = sharc_first(int2(g_viewport.xy + pixel), dir, item, triangle_, where_, far_) ? 2u : 0u;
+        } else {
+            met = rt_gather(from, dir, item, triangle_, where_, far_);
+        }
         if (met == 0u) {
             last = rt_sky_mean();
             break;

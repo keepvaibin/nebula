@@ -96,7 +96,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     [loop] for (int y = -2; y <= 2; ++y) {
         [loop] for (int x = -2; x <= 2; ++x) {
             const int2 at = pixel + int2(x, y) * step_;
-            if ((x == 0 && y == 0) || abs(x) + abs(y) > 2 || at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
+            if ((x == 0 && y == 0) || at.x < 0 || at.y < 0 || at.x >= int(width) || at.y >= int(height)) {
                 continue;
             }
             const int e = here + y * kTile + x;

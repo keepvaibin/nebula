@@ -219,6 +219,8 @@ static const uint kRtCountItems = 1u << 20u;
 static const uint kRtFarGlow = 1u << 21u;
 // The glows light nothing (rt_walk.h kRtNoGlowLight, --diagnostics rt-no-glow): rt_shade.hlsli rt_hit_emission.
 static const uint kRtNoGlowLight = 1u << 24u;
+// The frame's scene holds water (rt_walk.h kRtHasWater): a gathered ray looks for it on its way (rt_shade.hlsli rt_water_way).
+static const uint kRtHasWater = 1u << 26u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
@@ -515,6 +517,16 @@ bool rt_on_triangle(uint item, uint triangle_, float3 p, float edge) {
     }
     const float3 weight = triangle_weights(place, p);
     return min(weight.x, min(weight.y, weight.z)) >= edge;
+}
+// The share of `step_` from `at` that stays on the triangle so: whole, half, or none; its corners read once for both.
+float rt_step_on_triangle(uint item, uint triangle_, float3 at_, float3 step_, float edge) {
+    const uint at = g_at.x + item * kItemBytes;
+    float3 place[3];
+    if (triangle_ == 0xFFFFFFFFu || !triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), triangle_, place)) {
+        return 0.0f;
+    }
+    const float3 whole = triangle_weights(place, at_ + step_), half_ = triangle_weights(place, at_ + 0.5f * step_);
+    return min(whole.x, min(whole.y, whole.z)) >= edge ? 1.0f : min(half_.x, min(half_.y, half_.z)) >= edge ? 0.5f : 0.0f;
 }
 
 // How far behind the opaque depth a clear sheet may stand and still be the clear layer's: a share of the depth (in front of

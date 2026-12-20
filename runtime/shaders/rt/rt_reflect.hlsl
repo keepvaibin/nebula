@@ -302,7 +302,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     if (metal_hit) {
                         bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
                     }
-                    const float3 sent = rt_hit_radiance_with(bounce, metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown,
+                    const float3 sent = rt_hit_radiance_with(bounce, rt_sun_solid() | (metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown),
                                                              metal_hit ? o : bounce_o, metal_hit && d_known, d_seen, seed);
                     if (metal_hit) {
                         end = sent;

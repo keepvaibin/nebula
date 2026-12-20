@@ -46,6 +46,7 @@ signals	rt_signals.hlsl	main	table
 spec_space	rt_spec_space.hlsl	main	table
 surface_clear	rt_surface_clear.hlsl	main	table
 apply_lens	rt_apply_lens.hlsl	main	table
+sun_soft	rt_sun_soft.hlsl	main	table
 metalfx_guides	rt_metalfx_guides.hlsl	main	extra
 vis_resolve	vis_resolve.hlsl	main	extra
 water_fft_rows	../water/water_fft_batched.hlsl	fft_rows	extra

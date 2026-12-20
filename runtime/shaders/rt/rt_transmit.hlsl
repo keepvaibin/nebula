@@ -53,12 +53,9 @@
 Texture2D<float4> g_guide : register(t9);     // the second layer's guide (r its eye distance, a 0 where none)
 Texture2D<float4> g_normals : register(t10);  // the second layer's normals
 Texture2D<float4> g_motion : register(t11);   // the second layer's motion (w: the smooth surface's lift)
-Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibility V, raw (rt_sun_soft), where traced
+Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibility V, where traced: filtered (rt_sun_soft.hlsl); the reference's raw
 Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (rt_surface.hlsl g_base: a the game's alpha)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
-#if !RT_TRANSMIT_REFERENCE
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_sun_soft : register(u1);  // V at the surface as filtered here, for rt_clear.hlsl
-#endif
 #if !RT_TRANSMIT_REFERENCE
 // The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_shade): its guide and its I,
 // as rt_reflect.hlsl reads them for its hits.
@@ -491,6 +488,15 @@ float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed)
 #endif
 }
 
+// The sun's visibility at the pixel's surface.
+float3 sun_on_surface(int2 px) {
+#if RT_TRANSMIT_REFERENCE
+    return rt_sun_soft(g_sun_seen, g_guide, px);
+#else
+    return g_sun_seen.Load(int3(px, 0)).rgb;
+#endif
+}
+
 // The nearest face of instance `self` on the ray past `least` (blended, both sides), its distance; false where none (an
 // open mesh). `exit_only`: a ray inside a body leaves by a face it meets from behind (its back, the face's winding as the
 // draw's culling reads it): the neighbouring front faces of a bevelled ridge, met at once by a ray just inside, are
@@ -753,7 +759,7 @@ void transmit_pixel(uint3 id, bool lone) {
         const float3 out_dir = dot(out_bent, out_bent) > 0.0f ? out_bent
                                : dot(along, along) > 1e-8f ? normalize(normalize(along) - 0.05f * un) : -un;
         uint under_seed = rt_seed(id.xy, g_more.y, 53u);
-        const float under_sun = (g_more.z & 1u) != 0u ? saturate(rt_sun_soft(g_sun_seen, g_guide, int2(id.xy)).g) : 1.0f;
+        const float under_sun = (g_more.z & 1u) != 0u ? saturate(sun_on_surface(int2(id.xy)).g) : 1.0f;
         float3 under = float3(0.0f, 0.0f, 0.0f);
         // Out through the window the look leaves this body of water (g_water_left: its own sheet not met again); turned
         // back, it goes on in the water (g_look_under: its way to what it meets, the far side of the water's surface
@@ -911,10 +917,7 @@ void transmit_pixel(uint3 id, bool lone) {
     float3 t = float3(0.0f, 0.0f, 0.0f);
     // The sun's visibility at the surface for the water's own light (g_more.z bit 0: the sun traced; else all of it,
     // as the light pass takes a stage without one).
-    const float3 sun_v = (g_more.z & 1u) != 0u ? saturate(rt_sun_soft(g_sun_seen, g_guide, int2(id.xy))) : float3(1.0f, 1.0f, 1.0f);
-#if !RT_TRANSMIT_REFERENCE
-    g_sun_soft[id.xy] = float4(sun_v, 1.0f);
-#endif
+    const float3 sun_v = (g_more.z & 1u) != 0u ? saturate(sun_on_surface(int2(id.xy))) : float3(1.0f, 1.0f, 1.0f);
     // rt_dev transmit_why (g_more.z bit 16): water's way shown in place of T, by how its walk ended: green the bed met
     // (darker by the way under water, e^(-way / the stage's water clear)), blue out through the body's own far face onto
     // something, red out through it onto nothing (deep), yellow no face but the open sheet's own (deep), magenta no T.
@@ -1114,6 +1117,7 @@ void transmit_pixel(uint3 id, bool lone) {
         if (foam || gem_sheet) {
             phase = kStepLast;
         }
+        const bool open_sheet = way_kind == kWayWater && !rt_eye_under() && rt_item_ring(at) != 0u;
         [loop] for (uint step = 0u; step < walk_steps; ++step) {
             // The step's own face: the first step's along the walk's ray (water's from under the surface), the
             // sheet's along the eye's ray through the surface; the last step has none.
@@ -1132,8 +1136,14 @@ void transmit_pixel(uint3 id, bool lone) {
             // after another starts from that traced hit and passes none.
             if (phase != kStepLast) {
                 const float least = !sheet && segment == 0u && phase == kStepFirst ? kOwnLeastSkins * s.skin : 0.0f;
-                own_met = own_face(self, own_from, sheet ? look : dir, least, own_reach, own_triangle, own_where, own_far,
-                                   kMeetsGlass && way_kind == kWayBody && !sheet);
+                // A code-drawn water (a sea, a pool, a river: traced by its rings) seen from the air is one open sheet: nothing of its own
+                // stands under it, and the sheet itself is the pixel's.
+                if (open_sheet) {
+                    own_met = sheet;
+                } else {
+                    own_met = own_face(self, own_from, sheet ? look : dir, least, own_reach, own_triangle, own_where, own_far,
+                                       kMeetsGlass && way_kind == kWayBody && !sheet);
+                }
                 if (kMeetsGlass && way_kind == kWayBody && segment == 0u && phase == kStepFirst && own_met) {
                     chord = own_far;
                 }
@@ -1420,23 +1430,32 @@ void transmit_pixel(uint3 id, bool lone) {
                     sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
                 }
-                // The cell's lights (rt_grid_light_whole's walk, every one shadowed: kRtShadeLightRay, kRtShadeLightWhole)
-                // and then the sun as turns of one loop, their rays by one textual shadow walk (each textual ray query
-                // is another copy of the walk in the pass: RTQA-051).
+                // Through water one of the cell's lights, standing for all by what each lays there (rt_grid_one: the layer's filter over
+                // time averages which); through glass and crystal, which show its grain, every one (rt_grid_light_whole's walk). Then the
+                // sun. All of them turns of one loop, their rays by one textual shadow walk (each textual ray query is another copy of the
+                // walk in the pass: RTQA-051).
                 RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, true);
+                const bool one_lamp = way_kind == kWayWater;
+                const uint turns = one_lamp ? 1u : lamps.run.y;
                 const uint lamp_self = last.l.h.glow_body ? last.l.h.slot : 0xFFFFFFFFu;
-                [loop] for (uint k = 0u; k <= lamps.run.y; ++k) {
-                    const bool sun_turn = k == lamps.run.y;
+                [loop] for (uint k = 0u; k <= turns; ++k) {
+                    const bool sun_turn = k == turns;
                     float3 light = float3(0.0f, 0.0f, 0.0f), ray_from = sun_from, ray_dir = toward;
                     float ray_reach = sun_reach;
                     uint ray_self = sun_self, ray_mask = rt_sun_mask((last.l.h.item_flags & kItemLit) != 0u);
                     float4 place = float4(0.0f, 0.0f, 0.0f, 0.0f);
                     bool ray = sun_ray;
                     if (!sun_turn) {
-                        if (!rt_grid_whole_light(lamps, k, lamp_self, light, ray_dir, ray_reach, ray_self, place)) {
+                        bool lit = false;
+                        [branch] if (one_lamp) {
+                            lit = rt_grid_one(last.l.h.at, last.l.h.ns, lamp_self, seed, light, ray_from, ray_dir, ray_reach, ray_self, place);
+                        } else {
+                            lit = rt_grid_whole_light(lamps, k, lamp_self, light, ray_dir, ray_reach, ray_self, place);
+                            ray_from = lamps.from;
+                        }
+                        if (!lit) {
                             continue;
                         }
-                        ray_from = lamps.from;
                         ray_mask = kMaskSolid | kMaskCutout;
                         ray = ray_reach > 1.0f;  // rt_grid_light_whole's: a reach of 1 or less lets the light through
                     }

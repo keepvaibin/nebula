@@ -312,7 +312,7 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::RrGuides &&
                                   (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                    res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem)) ||
-                                 (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
+                                 (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
                                  (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
@@ -365,7 +365,7 @@ bool the_indirect_light_plans_its_passes() {
             at_ground = node.shader == RtShader::Surface && !node.clear ? n : at_ground;
             at_apply = node.shader == RtShader::Apply ? n : at_apply;
         }
-        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "transmit", "clear", "clear-time"};
+        const std::vector<std::string_view> expected{"primary-vis-clear", "surface-clear", "sun-clear", "sun-soft-1", "sun-soft-2", "transmit", "clear", "clear-time"};
         // The ground's surfaces are named after the water's: the ground water hides whole is lit by no pass.
         ok &= expect(at_over != 0u && at_over < at_ground && rt_node_needs(kRtNodes[clear_plan.nodes[at_ground]], kRtNodes[clear_plan.nodes[at_over]]),
                      "the clear layer's surfaces come before the opaque layer's, which reads them");
@@ -375,8 +375,8 @@ bool the_indirect_light_plans_its_passes() {
         }
         ok &= expect(clear_plan.clear && clear_plan.cache && cache && clear_names == expected && at_clear < at_clear_time &&
                          at_clear < at_apply,
-                     with_indirect ? "water or glass: the clear layer's six passes (its colour then its filter over time) before the apply"
-                                   : "water or glass without the sky and bounce light: the same six, the radiance cache for them");
+                     with_indirect ? "water or glass: the clear layer's eight passes (its colour then its filter over time) before the apply"
+                                   : "water or glass without the sky and bounce light: the same eight, the radiance cache for them");
     }
     RtPlanInput clear_reference{true, true, true};
     clear_reference.reference = true;
@@ -1012,8 +1012,8 @@ bool active_runs_the_graph() {
     RtFrameInput with_clear = world.input();
     with_clear.clear = true;
     const RtFrameReport clear = walk.frame(with_clear);
-    ok &= expect(clear_nodes() == 6u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
-                 "water or glass: the clear layer's visibility, surfaces, sun, T, colour and its filter over time, then the apply");
+    ok &= expect(clear_nodes() == 8u && clear.recorded == nodes - 1u + clear_nodes() && clear.refused == 0u && clear.clear_texture != nullptr,
+                 "water or glass: the clear layer's visibility, surfaces, sun and its two softening steps, T, colour and its filter over time, then the apply");
     const void* const raw_clear = reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::Clear)} + 1u);
     ok &= expect(walk.image(RtRes::Clear) != rt::kNoImage && walk.image(RtRes::ClearAverage) != rt::kNoImage &&
                      clear.clear_texture == reinterpret_cast<void*>(std::uintptr_t{walk.image(RtRes::ClearShown)} + 1u) && clear.clear_texture != raw_clear,
@@ -1081,6 +1081,17 @@ bool active_runs_the_graph() {
 const unsigned char kWalkGoldenPak[] = {
 #include "render/water/water_pak_golden.inc"
 };
+// A frame's items with water are told (kRtHasWater), so no gathered ray walks the scene's glass for water that is not there. Planted: glass
+// taken for it.
+bool water_is_told_by_the_items() {
+    std::vector<std::uint32_t> items(3u * kRtItemWords, 0u);
+    items[kRtItemWords + kRtItemClassWord] = kRtItemClassGlass | 0x00AB0000u;
+    bool ok = expect(!rt_items_hold_water(items) && rt_items_hold_glass(items), "glass is no water");
+    items[2u * kRtItemWords + kRtItemClassWord] = kRtItemClassWater | 0x12340000u;
+    ok &= expect(rt_items_hold_water(items) && !rt_items_hold_water({}), "an item of water is, whatever its other bytes");
+    return ok;
+}
+
 // The build of its shader each node takes (rt_node_shader): the waves' normals in the clear layer's surfaces, or the opaque's where no clear
 // layer takes the water; the lens where a black hole is in view; every other node its own.
 bool each_layer_takes_its_own_build() {
@@ -1836,7 +1847,7 @@ bool the_paths_trace_once_a_frame() {
         const std::vector<std::string_view> expected{"primary-vis",       "primary-vis-clear", "surface-clear", "surface",
                                                      "sharc-clear",       "sharc-update",
                                                      "sharc-resolve",     "paths",          "paths-out",   "reflect-out",
-                                                     "volume-paths",      "scatter",        "sun-clear",   "transmit-paths",
+                                                     "volume-paths",      "scatter",        "sun-clear",   "sun-soft-1", "sun-soft-2", "transmit-paths",
                                                      "clear",             "apply-lit"};
         std::string got;
         for (const std::string_view name : names) {
@@ -1861,7 +1872,7 @@ bool the_paths_trace_once_a_frame() {
         for (std::uint32_t n = 0; n < dry_plan.count; ++n) {
             clear_node = clear_node || kRtNodes[dry_plan.nodes[n]].clear;
         }
-        ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 5u,
+        ok &= expect(dry_plan.paths && !dry_plan.clear && !clear_node && dry_plan.count == expected.size() - 7u,
                      "without water or glass, none of the clear layer's");
         RtPlanInput real_time{true, true, true};
         real_time.indirect = real_time.reflect = real_time.lamps = true;
@@ -3973,6 +3984,7 @@ int main(int argc, char** argv) {
     ok &= the_transient_images_share_memory_by_their_lives();
     ok &= the_queues_spans_are_told_while_timed();
     ok &= the_timed_passes_tile_the_walk();
+    ok &= water_is_told_by_the_items();
     ok &= each_layer_takes_its_own_build();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();

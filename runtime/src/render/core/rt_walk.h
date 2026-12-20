@@ -122,7 +122,7 @@ enum class RtRes : std::uint8_t {
     RrDiffuse, RrSpecular, RrNormalRoughness, RrHit, RrDiffuseHit, RrSpecularMotion,
     // The clear layer (water, glass, ice: the nearest such blended surface in front of the opaque depth): its visibility
     // buffer, its surfaces (rt_surface.hlsl's second layer), the item each pixel names, the sun's visibility on it (SunRaw2 as
-    // traced, SunSoft2 as rt_transmit.hlsl filters it), T
+    // traced, SunSoftRows2 and SunSoft2 as rt_sun_soft.hlsl filters it, along the rows and then down the columns), T
     // (rt_transmit.hlsl: what comes through it toward the eye), and its colour, which the renderer draws over the scene by
     // its alpha (rt_clear.hlsl: a 1 where it covers; RenderCore::rt_clear_over): rgb light where its filter over time follows, which
     // averages light (ClearAverage: rgb, a the frames held and the cover) and writes it toned and under the fog
@@ -130,7 +130,7 @@ enum class RtRes : std::uint8_t {
     // guide keeps the frame before's for its test of the same surface. Shape2 is the surface's smooth normal whole
     // (octahedral, two halves): the guide's packed one is 1.5 degree steps, and a fall's sheet bent by its ribs against
     // that shape turned its way out in those steps, a staircase in what its curved lip shows (Beach Bowl, 12-17).
-    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoft2, Transmit, Clear,
+    ItemMap2, Guide2, Guide2Before, Normals2, Motion2, Material2, Base2, LayerItem, Shape2, SunRaw2, SunSoftRows2, SunSoft2, Transmit, Clear,
     ClearAverage, ClearAverageBefore, ClearShown,
     // The light in the air (rt_volume.hlsl, froxels of the scene camera's view: kRtFroxels): the stage's light reaching
     // each cell (rgb, a the sun's V) and its lamps' part apart (rgb, a the sky's openness), each with the frame before's;
@@ -204,7 +204,7 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunTiles}, {RtRes::SunOut},
      RtCache::None, RtGrid::Tiles, 1u, 1u},
-    {RtShader::NearRays, "near", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material}, {RtRes::NearRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
+    {RtShader::NearRays, "near", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::NearAverageBefore, RtRes::GuideBefore}, {RtRes::NearRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::NearTime, "near-time",
      {RtRes::NearRaw, RtRes::NearAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::NearLightBefore},
      {RtRes::NearAverage, RtRes::NearLight}, RtCache::None, RtGrid::Tiles, 0u, 0u},
@@ -302,18 +302,20 @@ inline constexpr RtNode kRtNodes[] = {
      false, false, false, false, true},
     {RtShader::Sun, "sun-clear", {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Material2}, {RtRes::SunRaw2}, RtCache::None,
      RtGrid::Tiles, 0u, 0u, false, false, false, true},
+    {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::Pixels, 1u, 0u, false, false, false, true},
+    {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::Pixels, 2u, 1u, false, false, false, true},
     // T's last hit through glass takes the opaque layer's I where the screen shows it (t15 the guide, t16 I where it ran
     // this frame: rt_optional_read), as a mirror's hit does.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunRaw2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
-     {RtRes::Transmit, RtRes::SunSoft2}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::Indirect},
+     {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
     {RtShader::TransmitReference, "transmit-paths",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::SunRaw2, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::None, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
       RtRes::None, RtRes::Scatter},
      {RtRes::Clear},
      RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
@@ -416,7 +418,7 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
     return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter ||
                                                res == RtRes::NearAverage || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
-           (node.shader == RtShader::Clear && (res == RtRes::Scatter || res == RtRes::SunSoft2)) ||
+           (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
            (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecOut)) ||
@@ -586,6 +588,16 @@ inline constexpr std::uint32_t kRtItemClassGlass = 3u;
     }
     return false;
 }
+// Whether an item of the table is water (rt_frame.hlsli kClassWater): a gathered ray looks for it (kRtHasWater).
+inline constexpr std::uint32_t kRtItemClassWater = 9u;
+[[nodiscard]] inline bool rt_items_hold_water(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
+        if ((items[at] & 255u) == kRtItemClassWater) {
+            return true;
+        }
+    }
+    return false;
+}
 // Item word 29 of such a draw: the first ring standing under it, from 1 (rt_common.hlsli rt_item_ring). Set by the walk too.
 inline constexpr std::size_t kRtItemRingWord = 29u;
 // The clear layer's visibility word for a pixel on the rings (rt_frame.hlsli kVisRingHit): y bit 31, the ray's distance
@@ -670,6 +682,8 @@ inline constexpr std::uint32_t kRtSunTraced = 1u, kRtRawSignals = 1u << 11u, kRt
 inline constexpr std::uint32_t kRtNoGlowLight = 1u << 24u;
 // The frame before is longer ago than kRtIntervalLongest (RtFrameInput::long_gap; rt_frame.hlsli rt_revalidated).
 inline constexpr std::uint32_t kRtLongGap = 1u << 25u;
+// The frame's items hold water, or the water's rings stand in the scene: a gathered ray looks for it (rt_shade.hlsli rt_water_way).
+inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the exposure is the stage's, so the pictures differ by the light the glows give alone.
@@ -684,7 +698,7 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
 //   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): a second
 //           reflection ray where the average over time is short of frames (kRtPartsTwoRays: rt_reflect.hlsl
-//           second_ray_wanted), two rays to the sun's disc, 16 lamp candidates, five bounce neighbours, four segments
+//           second_ray_wanted), two rays to the sun's disc, 16 lamp candidates (8 where the pixel's own are held), four segments
 //           inside a crystal, two sun rays in the air.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;

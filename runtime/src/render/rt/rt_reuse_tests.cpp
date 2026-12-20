@@ -231,7 +231,7 @@ static void room(int frames) {
             const GiReservoir fresh = meets(at.x, rt_cosine(kUp, rt_random2(seed)));
             GiOther others[kGiOthers];
             uint count = 0u;
-            for (uint k = 0; k < 3u && f > 0; ++k) {  // High's: its own and two neighbours
+            for (uint k = 0; k < 2u && f > 0; ++k) {  // the pass's: its own and one neighbour
                 const int j = k == 0u ? i : i + static_cast<int>(std::floor((rt_random(seed) * 2.0f - 1.0f) * 16.0f + 0.5f));
                 if (j < 0 || j >= kRow) {
                     continue;

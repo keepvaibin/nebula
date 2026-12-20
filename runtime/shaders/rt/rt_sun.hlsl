@@ -112,9 +112,7 @@ float4 sun_ray(int2 pixel, bool second) {
             const float size = length(moved);
             const float3 step_ = size > most ? moved * (most / size) : moved;
             const uint own_triangle = g_item_map.Load(int3(pixel, 0)).y;
-            within_pixel = rt_on_triangle(a.item - 1u, own_triangle, s.at + step_, kWithinEdge)          ? step_
-                           : rt_on_triangle(a.item - 1u, own_triangle, s.at + 0.5f * step_, kWithinEdge) ? 0.5f * step_
-                                                                                                         : float3(0.0f, 0.0f, 0.0f);
+            within_pixel = rt_step_on_triangle(a.item - 1u, own_triangle, s.at, step_, kWithinEdge) * step_;
         }
     }
     // Past the edge of the shade (`edge`) from outside the body, over its round (rt_wander_lift), and by a lit place's rule from there.

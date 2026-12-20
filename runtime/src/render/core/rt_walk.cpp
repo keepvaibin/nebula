@@ -124,6 +124,7 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Clear Layer Item", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Shape", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Clear Sun Raw", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Clear Sun Soft Rows", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear Sun Soft", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Transmit", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Clear", ImageFormat::Rgba16f, RtSize::Full, false},
@@ -191,7 +192,7 @@ constexpr bool in_reference(const RtNode& node) noexcept {
 // and the radiance cache its colour's mirror ray ends in (rt_plan takes the clear layer's only with water or glass).
 constexpr bool in_paths(const RtNode& node) noexcept {
     return node.paths || (!node.reference && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface)) ||
-           (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
+           (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::SunSoft || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
            node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve || node.shader == RtShader::ReflectOut ||
            (node.shader == RtShader::Apply && !node.reference && node.reads[5] == RtRes::LightsOut) || node.shader == RtShader::Scatter;
 }
@@ -2161,7 +2162,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.landing_cue ? kRtLandingCue : 0u) |
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
                   (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
-                  (in.long_gap ? kRtLongGap : 0u);
+                  (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold_water(in.items) ? kRtHasWater : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];
@@ -2344,7 +2345,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.y the checkerboard's phase (0 every pixel); z 1: the shading frame is there (t4 at g_pass.w): the
                 // near rays' hits are shaded, else V_near alone.
                 pc.pass[1] = near_checker;
-                pc.pass[2] = shading_frame ? 1u : 0u;
+                pc.pass[2] = (shading_frame ? 1u : 0u) | (history ? 2u : 0u);  // bit 1: the walk before's V_near and guide are there
                 pc.pass[3] = shading_frame ? shade_at : 0u;
             } else if (node.shader == RtShader::Surface && !node.clear) {
                 // g_pass.y 1: the ground water hides whole is named no surface, where the water's own picture is sure to be there (it
@@ -2358,10 +2359,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[3] = vis_table_at;  // g_pass.w: the visibility table's first byte in t3
             } else if (node.shader == RtShader::Clear) {
                 pc.pass[1] = checker;
-                // g_pass.z bit 1: the air's scatter is bound (t18); bit 2: transmit's soft sun is (t16); bit 3: its filter over
-                // time follows and takes light (not the path-traced reference's).
-                pc.pass[2] = (scatter_ran ? 2u : 0u) | (written[static_cast<std::size_t>(RtRes::SunSoft2)] != 0u ? 4u : 0u) |
-                             (plan.paths ? 0u : 8u);
+                // g_pass.z bit 1: the air's scatter is bound (t18); bit 3: its filter over time follows and takes light (not the
+                // path-traced reference's).
+                pc.pass[2] = (scatter_ran ? 2u : 0u) | (plan.paths ? 0u : 8u);
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
                 pc.pass[2] = history && volume_before_ && (node.shader == RtShader::Volume || paths_history) ? 1u : 0u;

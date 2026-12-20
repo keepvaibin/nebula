@@ -13,7 +13,8 @@
 // even), each thread one traced pixel of a half-width grid, so the waves are whole and the cost halves; Medium two rays
 // a traced pixel (one a pixel over the picture), Low one. The pixel each thread leaves out beside it is marked (a -1),
 // and the filter over time (rt_near_time.hlsl) fills it from the traced pixels of its surface around it.
-// Pass constants: g_pass.y the checkerboard's phase (0 every pixel, High and Ultra); g_pass.z 1 the shading frame is
+// Pass constants: g_pass.y the checkerboard's phase (0 every pixel, High and Ultra); g_pass.z bit 1 the walk before's near field is
+// there (t13, t14: second_ray_wanted), bit 0 the shading frame is
 // there (t4 at g_pass.w): hits are shaded; 0 V_near alone (near light 0).
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
@@ -23,11 +24,29 @@ Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_motion : register(t11);   // w the lift (rt_surface)
 Texture2D<float4> g_material : register(t12);
+Texture2D<float4> g_average_before : register(t13);  // the walk before's V_near over time (rt_near_time.hlsl g_out: y its frames over the most)
+Texture2D<float4> g_guide_before : register(t14);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u0);  // rgb the near light, a V_near
 
 // One sample's most light, by its luminance (light units): a glowing thing or a sunlit white wall a few units away is
 // light the filter averages over 16 frames, not a firefly that fills them.
 static const float kNearLightMost = 32.0f;
+
+#include "rt_same_surface.hlsli"
+// High's and Ultra's second ray: while the pixel's average holds few frames (just uncovered, or none of it known); from kNearYoung frames of
+// the sixteen it keeps, one ray. The place read is the nearest of rt_near_time.hlsl's taps.
+static const float kNearYoung = 4.0f / 16.0f;
+bool second_ray_wanted(int2 px, float4 guide, int2 size) {
+    if ((g_pass.z & 2u) == 0u || (g_more.z & 2048u) != 0u) {
+        return true;  // no history, or raw signals
+    }
+    const float4 motion = g_motion.Load(int3(px, 0));
+    const int2 from = int2(floor(float2(px) + motion.xy + 0.5f));
+    if (motion.z <= 0.0f || any(from < 0) || any(from >= size) || !rt_same_surface_before(guide, g_guide_before.Load(int3(from, 0)), motion.z)) {
+        return true;
+    }
+    return g_average_before.Load(int3(from, 0)).y < kNearYoung;
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID) {
@@ -52,7 +71,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         g_raw[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         return;
     }
-    const bool shaded = g_pass.z != 0u;
+    const bool shaded = (g_pass.z & 1u) != 0u;
     if (shaded) {
         rt_shade_begin(g_pass.w);
     }
@@ -66,7 +85,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     uint seed = rt_seed(id.xy, g_more.y, 67u);
     float open_ = 0.0f;
     float3 light = float3(0.0f, 0.0f, 0.0f);
-    const uint rays = phase != 0u && rt_part(kPartIndirect) <= 1u ? 1u : 2u;  // Low: one ray a traced pixel
+    // Low: one ray a traced pixel; Medium two; from High up, every pixel traced, as its history asks.
+    const bool two = phase != 0u ? rt_part(kPartIndirect) > 1u : second_ray_wanted(int2(id.xy), guide, int2(width, height));
+    const uint rays = two ? 2u : 1u;
     [loop] for (uint k = 0u; k < rays; ++k) {
         float3 dir = rt_cosine(s.smooth_, rt_sample(id.xy, g_more.y, kSampleNear + (k != 0u ? kSampleSecond : 0u)));
         if (dot(dir, s.normal) <= 0.0f) {
@@ -91,7 +112,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         if (rt_sharc_find(h.at, h.ns, seed, seen)) {
             o = seen;
         }
-        float3 sent = max(rt_hit_radiance(h, kRtShadeSunRay | kRtShadeLighting, o, seed), 0.0f);
+        float3 sent = max(rt_hit_radiance(h, kRtShadeSunRay | kRtShadeLighting | rt_sun_solid(), o, seed), 0.0f);
         const float lum = rt_lum(sent);
         sent *= lum > kNearLightMost ? kNearLightMost / lum : 1.0f;
         light += sent;
