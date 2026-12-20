@@ -7,6 +7,7 @@
 #include <map>
 #include "render/core/pipelines.h"
 #include "render/core/present_gate.h"
+#include "render/core/rt_draw_maps.h"
 #include "render/core/sampler_renewal.h"
 #include "galaxy/render/release_worker.h"
 #include "galaxy/render/idle_clock.h"
@@ -17,6 +18,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -55,8 +57,10 @@ bool expect(bool value, const char* reason) {
 }
 
 // A model file of `meshes` meshes and `geometry` bytes, each `fill`; every mesh's positions are the geometry's first byte
-// plus its number times 16.
-std::vector<std::uint32_t> model_file(std::uint32_t meshes, std::uint32_t geometry, unsigned char fill) {
+// plus its number times 16. With `forms`, one material has them, their map numbers in `maps`, and every mesh is of it.
+std::vector<std::uint32_t> model_file(std::uint32_t meshes, std::uint32_t geometry, unsigned char fill,
+                                      const std::vector<NebulaModelFormEntry>& forms = {}, const std::vector<std::uint8_t>& maps = {}) {
+    const std::uint32_t materials = forms.empty() ? 0u : 1u;
     std::vector<unsigned char> bytes(sizeof(NebulaModelHeader));
     std::vector<NebulaModelSection> table;
     for (std::uint32_t k = 0; k < NEBULA_MODEL_SECTION_COUNT; ++k) {
@@ -64,8 +68,16 @@ std::vector<std::uint32_t> model_file(std::uint32_t meshes, std::uint32_t geomet
         const std::uint32_t count = use.name == NEBULA_MODEL_SECTION('M', 'E', 'S', 'H')   ? meshes
                                     : use.name == NEBULA_MODEL_SECTION('G', 'E', 'O', 'M') ? geometry
                                     : use.name == NEBULA_MODEL_SECTION('M', 'O', 'D', 'L') ? 1u
+                                    : use.name == NEBULA_MODEL_SECTION('M', 'A', 'T', 'L') ? materials
+                                    : use.name == NEBULA_MODEL_SECTION('M', 'S', 'R', 'C') ? materials
+                                    : use.name == NEBULA_MODEL_SECTION('F', 'O', 'R', 'M') ? static_cast<std::uint32_t>(forms.size())
+                                    : use.name == NEBULA_MODEL_SECTION('F', 'T', 'E', 'X') ? static_cast<std::uint32_t>(maps.size())
                                                                                            : 0u;
-        const std::uint32_t stride = use.name == NEBULA_MODEL_SECTION('M', 'E', 'S', 'H') ? sizeof(NebulaModelMesh) : use.stride;
+        const std::uint32_t stride = use.name == NEBULA_MODEL_SECTION('M', 'E', 'S', 'H')   ? sizeof(NebulaModelMesh)
+                                     : use.name == NEBULA_MODEL_SECTION('M', 'A', 'T', 'L') ? sizeof(NebulaModelMatl)
+                                     : use.name == NEBULA_MODEL_SECTION('M', 'S', 'R', 'C') ? sizeof(NebulaModelSources)
+                                     : use.name == NEBULA_MODEL_SECTION('F', 'O', 'R', 'M') ? sizeof(NebulaModelFormEntry)
+                                                                                            : use.stride;
         bytes.resize((bytes.size() + 15u) & ~std::size_t{15u});
         table.push_back({use.name, NEBULA_MODEL_SECTION_REQUIRED, static_cast<std::uint32_t>(bytes.size()), count * stride, count, stride});
         bytes.resize(bytes.size() + std::size_t{count} * stride);
@@ -80,9 +92,16 @@ std::vector<std::uint32_t> model_file(std::uint32_t meshes, std::uint32_t geomet
         NebulaModelMesh one{};
         one.positions_at = geom.at + m * 16u;
         one.single_matrix = 0u;
-        one.material = NEBULA_MODEL_NONE;
+        one.material = materials != 0u ? 0u : NEBULA_MODEL_NONE;
         one.index_bytes = 4u;
         std::memcpy(bytes.data() + mesh.at + std::size_t{m} * mesh.stride, &one, sizeof(one));
+    }
+    if (materials != 0u) {
+        NebulaModelMatl matl{};
+        matl.form_count = static_cast<std::uint32_t>(forms.size());
+        std::memcpy(bytes.data() + section(NEBULA_MODEL_SECTION('M', 'A', 'T', 'L')).at, &matl, sizeof(matl));
+        std::memcpy(bytes.data() + section(NEBULA_MODEL_SECTION('F', 'O', 'R', 'M')).at, forms.data(), forms.size() * sizeof(forms[0]));
+        std::copy(maps.begin(), maps.end(), bytes.begin() + section(NEBULA_MODEL_SECTION('F', 'T', 'E', 'X')).at);
     }
     bytes.resize((bytes.size() + 15u) & ~std::size_t{15u});
     NebulaModelHeader header{};
@@ -97,6 +116,156 @@ std::vector<std::uint32_t> model_file(std::uint32_t meshes, std::uint32_t geomet
     std::vector<std::uint32_t> words((bytes.size() + 3u) / 4u);
     std::memcpy(words.data(), bytes.data(), bytes.size());
     return words;
+}
+
+// The look-ups of a walk (texture_lists.h walk_list) without a renderer: texture t's slot is t + 100.
+struct MapWalk {
+    using Handle = std::uint32_t;
+    galaxy::render::core::TextureLists lists;
+    galaxy::render::core::TargetSlots targets;
+    std::vector<std::unique_ptr<std::uint32_t[]>> chunks;
+    std::vector<Handle> handles;
+    std::vector<std::uint32_t> pairs;
+    std::uint64_t serial = 1u;  // the walk
+    unsigned lookups = 0u;
+
+    [[nodiscard]] std::uint64_t walk() const { return serial; }
+    [[nodiscard]] std::uint64_t state() const { return serial; }
+    [[nodiscard]] std::uint32_t generation() const { return 0u; }
+    [[nodiscard]] std::uint64_t revision() const { return 0u; }
+    [[nodiscard]] static bool is_target(std::uint32_t texture) { return (texture & 0x80000000u) != 0u; }
+    Handle handle(std::uint32_t texture) {
+        ++lookups;
+        return texture + 100u;
+    }
+    [[nodiscard]] static std::uint32_t texture_slot(Handle handle) { return handle; }
+    [[nodiscard]] static std::uint32_t sampler_slot(const NebulaFrameTexture&, Handle) { return 0u; }
+    [[nodiscard]] static std::uint32_t target_slot(std::uint32_t) { return 7u; }
+    [[nodiscard]] static std::uint64_t completed() { return 0u; }
+    [[nodiscard]] static std::uint64_t submitted() { return 0u; }
+    galaxy::render::core::TextureLists::Chunk make(std::uint32_t room) {
+        chunks.push_back(std::make_unique<std::uint32_t[]>(std::size_t{room} * 2u));
+        galaxy::render::core::TextureLists::Chunk chunk;
+        chunk.mapped = chunks.back().get();
+        chunk.address = std::uint64_t{chunks.size()} << 32u;
+        chunk.pairs = room;
+        return chunk;
+    }
+    // RenderCore::walk_tables, at game frame `frame`.
+    bool operator()(galaxy::render::core::TextureTable& table, std::uint64_t frame) {
+        table.last_frame = frame;
+        table.retired = false;
+        std::uint32_t first = 0u;
+        return galaxy::render::core::walk_list(table, *this, lists, targets, handles, pairs, first);
+    }
+};
+
+// The maps ray tracing reads of a draw (rt_draw_maps.h), from the registries' own tables: of a solid or a cutout the raster
+// never walked or stopped walking, and of a particle whose pass comes after the tracer's point. Without them a reflection
+// had no texture, a cutout's shadow was a solid sheet and a mirrored particle a plain white square.
+bool traced_maps(ID3D12Device* device) {
+    using namespace galaxy::render;
+    constexpr std::uint32_t kMost = 0x000FFFFFu, kNoMap = ~0u, kTarget = 0x80000005u;
+    bool passed = true;
+    DeviceGate gate;
+    gate.set_device(device);
+    core::Registries registry;
+    registry.initialize(device, gate);
+    NebulaFrameTexture cutout[2]{}, particle[2]{}, unseen[2]{};
+    cutout[0].texture = 5u; cutout[1].texture = 6u;
+    particle[0].texture = 7u; particle[1].texture = 8u;
+    unseen[0].texture = 9u; unseen[1].texture = kTarget;
+    const std::uint32_t cut = registry.texture_table(cutout, 2u), spark = registry.texture_table(particle, 2u), hidden = registry.texture_table(unseen, 2u);
+    core::RegistryOps ops = registry.take_ops();
+    registry.apply(ops, 1u);
+    MapWalk walker;
+    std::uint64_t frame = 1u;
+    bool walked = true;
+    const auto walk = [&](std::uint32_t id) { walked &= walker(registry.table(id), frame); };
+    // The map at `entry` of `table` as a ray reads it of a draw of no clear class.
+    const auto read = [&](std::uint32_t table, std::uint32_t entry) {
+        return core::rt_table_map(core::rt_walked_table(registry, table, true, false, walk), entry, kMost, kNoMap);
+    };
+
+    // A table registered and never walked: a solid beyond the camera's sight, a new effect's particles.
+    passed &= expect(registry.table(hidden).list_pairs.empty() && registry.table(spark).list_pairs.empty(), "a table no walk has named has no pairs");
+    passed &= expect(read(hidden, 0u) == 109u, "a solid draw the raster never walked has its map in the traced scene");
+    passed &= expect(read(hidden, 1u) == kNoMap, "a target's picture is no map of a ray");
+    passed &= expect(read(spark, 0u) == 107u && read(spark, 1u) == 108u, "a new particle's maps are found before its own pass is walked");
+    passed &= expect(read(hidden, 2u) == kNoMap && read(0u, 0u) == kNoMap, "an entry past the list and a draw with no table have no map");
+
+    // A cutout the raster walked, then out of sight for the registries' idle frames: the table retires, and the tracer walks it.
+    walk(cut);
+    frame += core::Registries::kTableIdleFrames + 1u;
+    ++walker.serial;
+    std::vector<gpu::Table> retired;
+    registry.retire_idle_tables(frame, retired);
+    for (const std::uint32_t id : {cut, spark}) {
+        passed &= expect(registry.table(id).retired && registry.table(id).list_pairs.empty(), "a table idle past its frames gives its pairs up");
+    }
+    passed &= expect(read(cut, 0u) == 105u && read(cut, 1u) == 106u, "an idle-retired cutout has its maps again in the traced scene");
+    passed &= expect(read(spark, 0u) == 107u, "an idle-retired particle has its map again");
+    passed &= expect(!registry.table(cut).retired && registry.table(cut).last_frame == frame, "a table the tracer reads is in use");
+    registry.retire_idle_tables(frame + core::Registries::kTableIdleFrames, retired);
+    passed &= expect(!registry.table(cut).list_pairs.empty() && !registry.table(spark).list_pairs.empty(), "and stays for its idle frames");
+
+    // Read again in the same walk, by the tracer or by the raster after it: nothing is looked up or written again.
+    const unsigned lookups = walker.lookups;
+    const std::uint64_t writes = walker.lists.writes();
+    for (int i = 0; i < 8; ++i) {
+        passed &= expect(read(cut, 1u) == 106u, "the same map");
+    }
+    passed &= expect(walker.lookups == lookups && walker.lists.writes() == writes, "a table walked in this walk costs no second look-up");
+    passed &= expect(walked, "every walk made its list");
+
+    // Without an array of every texture the draws' own walk writes the pairs (walk_bound_tables): the tracer walks only the
+    // draws it leaves out of the raster.
+    passed &= expect(!core::rt_walks_table(cut, false, false) && core::rt_walks_table(cut, false, true) && core::rt_walks_table(cut, true, false) &&
+                         !core::rt_walks_table(0u, true, true),
+                     "which tables the tracer walks");
+    registry.shutdown();
+    return passed;
+}
+
+// The forms a model keeps for ray tracing (registries.cpp form_maps_of): one whose stages take only a map's alpha names no
+// colour map and no painted reflection, but its surface record still reads its maps by its entries.
+bool alpha_only_forms(ID3D12Device* device) {
+    using namespace galaxy::render;
+    bool passed = true;
+    DeviceGate gate;
+    gate.set_device(device);
+    core::Registries registry;
+    registry.initialize(device, gate);
+    registry.restart(device);
+    std::vector<NebulaModelFormEntry> forms(3u);
+    for (std::uint32_t f = 0; f < 3u; ++f) {
+        forms[f].vertex = 10u + f;
+        forms[f].pixel = 20u + f;
+        forms[f].base_slot = forms[f].glow_row = 0xFFu;  // none
+    }
+    forms[0].first_texture = 0u; forms[0].texture_count = 2u;  // its maps 2 and 0, for their alpha
+    forms[1].first_texture = 2u; forms[1].texture_count = 1u; forms[1].base_slot = 1u;
+    // forms[2] reads no map at all.
+    const std::vector<std::uint32_t> file = model_file(1u, 4096u, 0x11u, forms, {2u, 0u, 1u});
+    std::uint32_t first = 0u;
+    const std::uint32_t model = registry.model_register(file.data(), &first);
+    core::RegistryOps ops = registry.take_ops();
+    passed &= expect(model != 0u && ops.models.size() == 1u && ops.meshes.size() == 1u, "a model with three forms registers");
+    if (ops.models.size() == 1u && ops.meshes.size() == 1u) {
+        const std::vector<core::FormMap>& kept = ops.models.front().second.form_maps;
+        const core::GpuMesh& mesh = ops.meshes.front().second;
+        passed &= expect(mesh.form_maps_first == 0u && mesh.form_maps_count == 2u && kept.size() == 2u, "the two forms that read a map are kept, the one that reads none is not");
+        if (kept.size() == 2u) {
+            passed &= expect(kept[0].vertex == 10u && kept[0].pixel == 20u && kept[0].map == 0xFFu && kept[0].environment == 0xFFu,
+                             "a form that takes only a map's alpha has no colour map and no painted reflection");
+            passed &= expect(kept[0].entries[2] == 0u && kept[0].entries[0] == 1u && kept[0].entries[1] == 0xFFu, "and its maps by their entries");
+            passed &= expect(kept[0].cutoff == 0.0f && kept[0].alpha == NEBULA_FORM_ALPHA_NONE, "and it cuts nothing out of a ray");
+            passed &= expect(kept[1].vertex == 11u && kept[1].map == 0u && kept[1].entries[1] == 0u, "a form with a colour map is as before");
+        }
+    }
+    registry.apply(ops, 1u);
+    registry.shutdown();
+    return passed;
 }
 
 // What ray tracing holds of the registries' meshes past a frame (Registries::follow_meshes): no address of memory given
@@ -737,6 +906,8 @@ int main() {
         }
         registry.shutdown();
         passed &= followed_meshes(device.Get());
+        passed &= traced_maps(device.Get());
+        passed &= alpha_only_forms(device.Get());
         UploadRing ring;
         constexpr std::size_t initial = 1u << 20u, requested = 2u << 20u;
         passed &= expect(ring.initialize(device.Get(), "preflight-test", UploadRing::budget(initial, 2u), 2u, initial), "upload ring setup");

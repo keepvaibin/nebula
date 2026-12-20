@@ -1,5 +1,5 @@
-# The files of the tree that each unit test opened when it ran, traced by tools/fleet/tests/independent/reads_audit.py (Agent 4, 711722fba).
-# traced at 711722fba38a6bc04c1e843807c79d1d51c1b0f5
+# The files of the tree that each unit test opened when it ran, traced by tools/fleet/tests/independent/reads_audit.py (Agent 4; traced again for 2.0.0).
+# traced at 73047a2297afc9f6fd90b51ae899c8312abe4042
 # route.py adds these to what it sees in the programs, and takes nothing away for them. Trace again when tests change what they read.
 dav1d_checkasm	.git
 dav1d_checkasm	cmake/dav1d_checkasm_run.cmake
@@ -48,7 +48,9 @@ galaxy_mods_tests	tests/hostile/m143-zip-escape/Escape.zip
 galaxy_mods_tests	tests/hostile/m143-zip-ratio/Ratio.zip
 galaxy_mods_tests	tests/hostile/m143-zip-twice/Twice.zip
 galaxy_native_settings_mods_tests	runtime/tests/pack-fixture.lumas
+galaxy_pbr_tests	runtime/shaders/pbr/surface_record.hlsli
 galaxy_pbr_tests	runtime/shaders/rt/rt_apply.hlsl
+galaxy_pbr_tests	runtime/shaders/rt/rt_shade.hlsli
 galaxy_pbr_tests	runtime/src/render/materials/big_bubble.hlsl
 galaxy_pbr_tests	runtime/src/render/materials/frame_ripple.hlsl
 galaxy_pbr_tests	runtime/src/render/materials/fur.hlsl
@@ -66,8 +68,11 @@ galaxy_rt_bindings_tests	runtime/src/render/rt/rt_backend_d3d12.cpp
 galaxy_rt_bindings_tests	runtime/src/render/rt/rt_backend_fake.cpp
 galaxy_rt_bindings_tests	runtime/src/render/rt/rt_bindings.hlsli
 galaxy_rt_bindings_tests	runtime/src/render/vk/rt_vk_backend.cpp
+galaxy_rt_bindings_tests	runtime/src/render/vk/rt_vk_backend.h
 galaxy_rt_denoiser_tests	runtime/include/galaxy/render/rt/rt_denoiser.h
 galaxy_rt_denoiser_tests	runtime/shaders/rt/shaders.tsv
+galaxy_rt_denoiser_tests	runtime/src/render/renderer_d3d12.cpp
+galaxy_rt_denoiser_tests	runtime/src/render/rt/rt_backend_d3d12.cpp
 galaxy_rt_denoiser_tests	runtime/src/render/rt/rt_denoiser.cpp
 galaxy_rt_denoiser_tests	runtime/src/render/streamline_bridge.cpp
 galaxy_rt_denoiser_tests	runtime/src/render/vk/streamline_vk.cpp
@@ -87,13 +92,20 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_counters.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_environment.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_frame.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_fur.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_history.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_indirect.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_indirect_reuse.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_indirect_up.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_instances.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_light_boundary.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_light_wide.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_lights.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_lights_reuse.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_lights_space.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_lights_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_lights_variance.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_lobe.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_material.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_metalfx_guides.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_mirror.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_mirror_sprites.hlsli
@@ -115,9 +127,11 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_reflect_out.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_reflect_space.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_reflect_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_rr_guides.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_rr_motion.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_safe.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_same_surface.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sample.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sampling.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_scatter.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sea.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_shade.hlsli
@@ -160,13 +174,18 @@ galaxy_rt_shader_rules_tests	runtime/shaders/water/waterfall_ribbon.hlsl
 galaxy_rt_shader_rules_tests	runtime/src/render/core/rt_glue.cpp
 galaxy_rt_shader_rules_tests	runtime/src/render/core/rt_record.h
 galaxy_rt_shader_rules_tests	runtime/src/render/core/rt_walk.h
+galaxy_rt_shader_rules_tests	runtime/src/render/rt/rt_backend_d3d12.cpp
+galaxy_rt_shader_rules_tests	runtime/src/render/streamline_bridge.cpp
+galaxy_rt_shader_rules_tests	runtime/src/render/vk/streamline_vk.cpp
 galaxy_rt_walk_tests	runtime/src/render/materials/program.hlsli
 galaxy_settings_refused_allowed_tests	native/include/nebula_mod_api.h
+galaxy_settings_refused_allowed_tests	native/include/nebula_mod_id.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/atomic_file.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/c_locale_number.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/game_step.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/input_bindings.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/luma.h
+galaxy_settings_refused_allowed_tests	runtime/include/galaxy/mod_identity.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/mod_plugins.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/mods.h
 galaxy_settings_refused_allowed_tests	runtime/include/galaxy/render/render_config.h
@@ -184,8 +203,10 @@ galaxy_settings_refused_member_without_setting_tests	runtime/include/galaxy/c_lo
 galaxy_settings_refused_member_without_setting_tests	runtime/include/galaxy/ui/settings_schema.h
 galaxy_settings_refused_member_without_setting_tests	runtime/src/ui/refused/member_without_setting.cpp
 galaxy_settings_refused_mods_setter_without_token_tests	native/include/nebula_mod_api.h
+galaxy_settings_refused_mods_setter_without_token_tests	native/include/nebula_mod_id.h
 galaxy_settings_refused_mods_setter_without_token_tests	runtime/include/galaxy/atomic_file.h
 galaxy_settings_refused_mods_setter_without_token_tests	runtime/include/galaxy/luma.h
+galaxy_settings_refused_mods_setter_without_token_tests	runtime/include/galaxy/mod_identity.h
 galaxy_settings_refused_mods_setter_without_token_tests	runtime/include/galaxy/mod_plugins.h
 galaxy_settings_refused_mods_setter_without_token_tests	runtime/include/galaxy/mods.h
 galaxy_settings_refused_mods_setter_without_token_tests	runtime/include/galaxy/texture_categories.h
@@ -255,6 +276,7 @@ galaxy_water_tests	runtime/include/galaxy/render/rt/rt_backend.h
 galaxy_water_tests	runtime/shaders/rt/rt_clear.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_clear_time.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_common.hlsli
+galaxy_water_tests	runtime/shaders/rt/rt_frame.hlsli
 galaxy_water_tests	runtime/shaders/rt/rt_sea.hlsli
 galaxy_water_tests	runtime/shaders/rt/rt_surface.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit.hlsl
@@ -271,3 +293,4 @@ galaxy_water_tests	runtime/shaders/water/water_optics.hlsli
 galaxy_water_tests	runtime/shaders/water/water_ripple_fused.hlsl
 galaxy_water_tests	runtime/shaders/water/waterfall_ribbon.hlsl
 galaxy_water_tests	runtime/src/render/core/rt_walk.cpp
+galaxy_water_tests	runtime/src/render/rt/rt_water_scene.cpp

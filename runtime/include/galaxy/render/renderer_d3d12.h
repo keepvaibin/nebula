@@ -306,6 +306,8 @@ public:
     void finish_pictures();
     // A persistently mapped upload buffer; empty when it cannot be created.
     [[nodiscard]] UploadBuffer create_upload_buffer(std::size_t bytes, const char* name);
+    // The draws' textures: every one in one array at its slot, on every Direct3D 12 device.
+    [[nodiscard]] static constexpr bool bindless() noexcept { return true; }
     // A texture's place in the draws' texture array: its view's index; the null view's place for an empty handle.
     [[nodiscard]] std::uint32_t texture_slot(const TextureHandle& handle) const noexcept;
     // A sampler's place in the sampler heap, made the first time it is asked for (until the heap starts again:

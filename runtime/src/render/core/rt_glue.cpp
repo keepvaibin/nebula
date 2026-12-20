@@ -19,6 +19,7 @@
 #include "render/core/material_block.h"
 #include "render/core/pipeline_workers.h"
 #include "render/core/present_gate.h"
+#include "render/core/rt_draw_maps.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_records.h"
@@ -3124,6 +3125,11 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
         return;
     }
     const Affine34& eye = walk_cameras_[pass.scene_camera];
+    const auto walk_table = [this](std::uint32_t id) {
+        gpu::Address lists = 0u;
+        std::uint32_t list_first = 0u, list_targets = 0u;
+        walk_tables(id, lists, list_first, list_targets);
+    };
     for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (p != begin && draws.kind == NEBULA_PASS_SCENE_BEGIN) {
@@ -3157,18 +3163,11 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                     light = core::rt_sprite_light(constants.rows[kRtParticleSubstanceRow], eye.data());
                 }
             }
-            // A map of the draw's table at `slot`, kRtNoMap where it binds none or a target.
-            const auto map_at = [&](std::uint32_t slot) {
-                if (item.textures == 0u) {
-                    return kRtNoMap;
-                }
-                const core::TextureTable& table = registries_.table(item.textures);
-                const std::size_t at = std::size_t{slot} * 2u;
-                return slot < table.count && at + 1u < table.list_pairs.size() && (table.list_pairs[at] & core::kTargetMap) == 0u &&
-                               table.list_pairs[at] <= kRtMapIndex
-                           ? table.list_pairs[at]
-                           : kRtNoMap;
-            };
+            // A map of the draw's table at `slot`, kRtNoMap where it binds none or a target. The particles' passes are walked
+            // after this point: a new effect's table, or one that came back after its idle frames, has no pairs before that,
+            // and its particles were mirrored as plain white squares. So it is walked here (rt_draw_maps.h).
+            const core::TextureTable& maps = core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);
+            const auto map_at = [&](std::uint32_t slot) { return core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap); };
             const std::uint32_t map = map_at((flags & 8u) != 0u ? 1u : 0u);
             const std::uint32_t mask = (flags & 2u) != 0u ? map_at(3u) : kRtNoMap;
             const std::uint32_t look_bits = (adds ? kRtSpriteAdds : 0u) | (alpha_mode != 0u ? kRtSpriteAlphaPrm : 0u) |
@@ -4259,16 +4258,17 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             const core::GpuMesh& drawn_mesh = registries_.mesh(item.mesh);
             const core::GpuMesh& drawn_material = rt_material_mesh(registries_, *rt_, item, item.mesh, drawn_mesh);
             const bool water_body = rt_class_water(drawn_material.look.look & 255u);
-            // A draw of the clear layer is left out of the raster once its structure is built (frame_clear_draws): no walk
-            // writes its texture list, and after the registries' idle frames its table retires, its maps' places gone.
-            // Space Junk's crystals and bubbles then read no colour map and no painted reflection (the census: entry 0
-            // past the draw's list), its crystal a black-striped cylinder. Its list is walked here, as the raster's walk
-            // walks a drawn one.
-            if (blended || water_body || (drawn_material.look.look & 255u) == kRtClassGlass) {
+            // Its texture list is walked here, as the raster's walk walks a drawn one (rt_draw_maps.h), whatever its class. A
+            // draw of the clear layer is left out of the raster once its structure is built (frame_clear_draws): Space
+            // Junk's crystals and bubbles read no colour map and no painted reflection (the census: entry 0 past the draw's
+            // list), its crystal a black-striped cylinder. And a solid, a cutout or a code-drawn part the raster culls, fades
+            // out or draws after the tracer's point lost its map and its surface record in the same way.
+            const bool clear_layer = blended || water_body || (drawn_material.look.look & 255u) == kRtClassGlass;
+            (void)core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer, [this](std::uint32_t table) {
                 gpu::Address lists = 0u;
                 std::uint32_t list_first = 0u, list_targets = 0u;
-                walk_tables(item.textures, lists, list_first, list_targets);
-            }
+                walk_tables(table, lists, list_first, list_targets);
+            });
             // Glass the game draws opaque over a copy of the frame (its colour map a target's picture: a crystal cage's
             // IndTex lays the warped frame copy under its constant by the vertex's colour) shows what is behind it, so it
             // is the second layer's as water drawn opaque is: met as a solid, Freezeflame's crystals read as mauve stone.

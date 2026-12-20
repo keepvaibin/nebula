@@ -78,10 +78,10 @@ struct WalkTime {
     bool reset = false;       // motion history starts again
 };
 
-// A form of a model's material whose first stage reads a map as its colour: what a ray that meets its draw samples
-// (a hit's colour), and for a form that tests alpha with one compare (NEBULA_FORM_KIND_ALPHA_TESTED; FORM's
-// alpha_mode NEBULA_FORM_ALPHA_GREATER to _LEQUAL) where it is there (a leaf, a fence, a flower card). The form is known
-// by its programs' hashes (a draw's pipeline); its colour map by its place in the draw's texture table.
+// A form of a model's material that reads a map, as its first stage's colour or in any other way: what a ray that meets
+// its draw samples (a hit's colour), and for a form that tests alpha with one compare (NEBULA_FORM_KIND_ALPHA_TESTED;
+// FORM's alpha_mode NEBULA_FORM_ALPHA_GREATER to _LEQUAL) where it is there (a leaf, a fence, a flower card). The form is
+// known by its programs' hashes (a draw's pipeline); its colour map by its place in the draw's texture table.
 struct FormMap {
     std::uint64_t vertex = 0u, pixel = 0u;
     float cutoff = 0.0f;
@@ -91,6 +91,12 @@ struct FormMap {
     // The entry of each of the material's maps 0-7 (0xFF: the form samples it not): its map numbers (FTEX) are in the
     // order its program samples them (programs.rs: a warp map, read first, is entry 0), not the material's.
     std::uint8_t entries[8]{0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+
+    // Whether the form reads any map. One whose stages take only a map's alpha has neither a colour map nor a painted
+    // reflection, yet its surface record needs its entries.
+    [[nodiscard]] bool names_a_map() const noexcept {
+        return map != 0xFFu || environment != 0xFFu || std::any_of(std::begin(entries), std::end(entries), [](std::uint8_t entry) { return entry != 0xFFu; });
+    }
 };
 
 // Whether a model mesh takes a spine (registries.cpp mesh_spine_of), by its box's sides (sorted, least first), its
