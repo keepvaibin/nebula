@@ -77,6 +77,7 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_accumulate.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_air.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_ambient.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_apply.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_apply_lens.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_bindings.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_checker.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_clear.hlsl
@@ -118,16 +119,22 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_safe.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_same_surface.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sample.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_scatter.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sea.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_shade.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sharc.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sharc.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_signals.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_skin.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sky.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_spec_space.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_blur.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_soft.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_tiles.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_sun_time.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_surface_clear.hlsl
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_tile.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_tone.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_transmit_glass.hlsl
@@ -137,6 +144,7 @@ galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_volume.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_volume_ref.hlsl
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_water_vis.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_waves.hlsli
+galaxy_rt_shader_rules_tests	runtime/shaders/rt/rt_wide.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/shade_core.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/shade_dfg.hlsli
 galaxy_rt_shader_rules_tests	runtime/shaders/rt/shaders.tsv
@@ -247,6 +255,7 @@ galaxy_water_tests	runtime/include/galaxy/render/rt/rt_backend.h
 galaxy_water_tests	runtime/shaders/rt/rt_clear.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_clear_time.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_common.hlsli
+galaxy_water_tests	runtime/shaders/rt/rt_sea.hlsli
 galaxy_water_tests	runtime/shaders/rt/rt_surface.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit.hlsl
 galaxy_water_tests	runtime/shaders/rt/rt_transmit_glass.hlsl

@@ -83,8 +83,10 @@ CANDIDATE_ONLY = (
     "runtime/shaders/rt/rt_lights_time.hlsl", "runtime/shaders/rt/rt_lights_variance.hlsl", "runtime/shaders/rt/rt_metalfx_guides.hlsl",
     "runtime/shaders/rt/rt_near.hlsl", "runtime/shaders/rt/rt_near_time.hlsl", "runtime/shaders/rt/rt_reactive.hlsl",
     "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_reflect_space.hlsl", "runtime/shaders/rt/rt_reflect_time.hlsl",
-    "runtime/shaders/rt/rt_rr_guides.hlsl", "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
-    "runtime/shaders/rt/rt_sun_time.hlsl", "runtime/shaders/rt/rt_transmit_glass.hlsl", "runtime/shaders/rt/rt_transmit_under.hlsl",
+    "runtime/shaders/rt/rt_rr_guides.hlsl", "runtime/shaders/rt/rt_signals.hlsl", "runtime/shaders/rt/rt_spec_space.hlsl",
+    "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
+    "runtime/shaders/rt/rt_sun_time.hlsl", "runtime/shaders/rt/rt_tile.hlsli", "runtime/shaders/rt/rt_transmit_glass.hlsl",
+    "runtime/shaders/rt/rt_transmit_under.hlsl",
     "runtime/shaders/water/water_displace_clipmap.hlsl", "runtime/shaders/water/water_fft_batched.hlsl",
     "runtime/shaders/water/water_ripple_fused.hlsl",
 )
@@ -93,6 +95,7 @@ REFERENCE_ENTRIES = (
     "runtime/shaders/rt/rt_reference_out.hlsl", "runtime/shaders/rt/rt_reflect_out.hlsl", "runtime/shaders/rt/rt_apply.hlsl",
     "runtime/shaders/rt/rt_sun.hlsl", "runtime/shaders/rt/rt_clear.hlsl", "runtime/shaders/rt/rt_transmit_ref.hlsl",
     "runtime/shaders/rt/rt_volume_ref.hlsl", "runtime/shaders/rt/rt_scatter.hlsl", "runtime/shaders/rt/rt_sharc.hlsl",
+    "runtime/shaders/rt/rt_surface_clear.hlsl", "runtime/shaders/rt/rt_apply_lens.hlsl", "runtime/shaders/rt/rt_sun_soft.hlsl",
 )
 # Files no build reads: they change neither look.
 NOT_BUILT = ("docs/", "tests/", "tools/", ".github/")
