@@ -51,7 +51,13 @@ rm -f "$data/identify.log"
 echo "progress 0.05 Preparing the game. This takes a few minutes."
 # The old game.pak's source is forgotten first, so a build cut short never looks finished.
 rm -f "$data/game-source.txt"
-if ! "$importer" import "$disc" --output "$data/content.new" || [ ! -f "$data/content.new/game.pak" ]; then
+# The importer's "PROGRESS <read> <total>" lines become the launcher's progress; the rest is passed on. The pipeline's
+# status is awk's, which ends with the importer's.
+if ! { "$importer" import "$disc" --output "$data/content.new" 2>&1; echo "nebula-import-exit $?"; } | awk '
+    /^PROGRESS [0-9]+ [0-9]+$/ { if ($3 > 0) { printf "progress %.3f Preparing the game\n", 0.05 + 0.9 * $2 / $3; fflush() } next }
+    /^nebula-import-exit [0-9]+$/ { code = $2; next }
+    { print; fflush() }
+    END { exit code }' || [ ! -f "$data/content.new/game.pak" ]; then
     rm -rf "$data/content.new"
     echo "The disc image could not be prepared (the importer's message is above)."
     exit 1
