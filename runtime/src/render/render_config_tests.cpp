@@ -2,6 +2,7 @@
 #include "galaxy/render/renderer_common.h"
 #include "galaxy/render/post_process_settings.h"
 #include "galaxy/render/resolution_fit.h"
+#include "galaxy/render/first_start.h"
 #include "galaxy/render/dynamic_resolution.h"
 #include "galaxy/render/interval_bins.h"
 #include "galaxy/render/resolution_governor.h"
@@ -1266,6 +1267,116 @@ int main() {
                              even_first_frame_rate(galaxy::render::kUnlimitedFrameRate, 144.0, RefreshKind::kFixed) ==
                                  galaxy::render::kUnlimitedFrameRate,
                          "a rate other than the default is never changed");
+    }
+    {
+        // The window a first start measures against: settled, and a phone's turned.
+        using galaxy::render::SettledSize;
+        SettledSize size;
+        const auto frames = [&size](unsigned width, unsigned height, unsigned count) {
+            bool settled = false;
+            for (unsigned i = 0; i < count; ++i) {
+                settled = size.note(width, height);
+            }
+            return settled;
+        };
+        passed &= expect(!frames(853u, 480u, SettledSize::kSame - 1u), "a size a few frames old is not settled");
+        passed &= expect(!frames(1080u, 2400u, SettledSize::kSame), "a phone still upright is not measured");
+        passed &= expect(!frames(2400u, 1080u, 1u) && frames(2400u, 1080u, SettledSize::kSame - 1u), "turned and steady, it is");
+        passed &= expect(!frames(2340u, 1080u, 1u) && !size.settled(), "a change of size starts the count again");
+        passed &= expect(frames(1080u, 1920u, SettledSize::kUpright), "a window that stays taller than wide is the player's");
+        passed &= expect(!frames(0u, 0u, 1000u), "no window is never settled");
+        // The same phone: what its passing sizes would have been given, and what its own is.
+        using galaxy::render::first_heights;
+        passed &= expect(!first_heights(true, 480u).measures && first_heights(true, 480u).start == 0u,
+                         "480 lines leave nothing to measure: the phone's first size must not be the one judged");
+        passed &= expect(first_heights(true, 1080u).measures && first_heights(true, 1080u).start == 480u && first_heights(true, 1080u).other == 0u &&
+                             first_heights(true, 1440u).other == 1080u && first_heights(false, 2160u).start == 1080u &&
+                             first_heights(false, 2160u).other == 480u,
+                         "the two heights timed");
+        // The resolution the player chose stands: the render scale is a choice as the height and the upscaler are.
+        using galaxy::render::RenderConfig;
+        using galaxy::render::same_resolution;
+        const RenderConfig plain{};
+        RenderConfig scaled = plain, high = plain, enlarged = plain, other = plain;
+        scaled.chosen.render_scale = 75u;
+        high.internal_height = 720u;
+        enlarged.chosen.upscaler = galaxy::render::UpscalerChoice::Fsr1;
+        enlarged.upscaler = 1u;
+        other.bloom = other.bloom == 0u ? 100u : 0u;
+        passed &= expect(galaxy::render::resolution_unchosen(plain) && !galaxy::render::resolution_unchosen(scaled) &&
+                             !galaxy::render::resolution_unchosen(high) && !galaxy::render::resolution_unchosen(enlarged),
+                         "a render scale, a height or an upscaler of the player's is measured over by nothing");
+        passed &= expect(same_resolution(plain, other) && !same_resolution(plain, scaled) && !same_resolution(plain, high) &&
+                             !same_resolution(plain, enlarged),
+                         "another resolution ends the measuring, another setting does not");
+    }
+    {
+        // choose_even_rate, as RenderCore calls it each frame: what it sets and what it saves.
+        using galaxy::render::EvenRate;
+        using galaxy::render::RefreshKind;
+        using galaxy::render::RenderConfig;
+        const std::filesystem::path root = galaxy::test_temp_path("galaxy_even_rate_tests");
+        constexpr std::int64_t kSecond = 1'000'000'000;
+        struct Display {
+            double hz;
+            double even_hz;
+            RefreshKind kind;
+            bool takes;  // shows even_hz a second after it is asked
+        };
+        struct Outcome {
+            float rate = 0.0f;
+            bool saved = false, asked = false, asking = false, done = false;
+        };
+        const auto start = [&](float chosen_rate, bool first, const Display& display, bool measuring) {
+            std::filesystem::remove_all(root);
+            const ScopedSettingsFolder config_folder(root);
+            RenderConfig cfg{};
+            cfg.max_fps = chosen_rate;
+            galaxy::render::set_render_config(cfg);
+            EvenRate state;
+            Outcome out;
+            for (std::int64_t second = 0; second < 20 && !out.done; ++second) {
+                const bool taken = out.asked && display.takes;
+                // The display's kind is not known in the first two seconds.
+                out.done = galaxy::render::choose_even_rate(
+                    state,
+                    {.first_start = first, .hz = taken ? display.even_hz : display.hz,
+                     .kind = second < 2 ? RefreshKind::kUnknown : display.kind, .even_hz = display.even_hz, .now_ns = second * kSecond},
+                    measuring, [](const RenderConfig& chosen) { galaxy::render::set_render_config(chosen); },
+                    [] { (void)galaxy::render::save_render_config_to_file(); });
+                out.asked |= state.asking();
+            }
+            out.asking = state.asking();
+            out.rate = galaxy::render::get_render_config_chosen().max_fps;
+            galaxy::render::load_render_config_from_file();
+            out.saved = !galaxy::render::render_config_first_start();
+            galaxy::render::set_render_config(RenderConfig{});
+            return out;
+        };
+        const Outcome even = start(60.0f, true, {120.0, 60.0, RefreshKind::kFixed, true}, false);
+        passed &= expect(even.done && even.rate == 60.0f && !even.asked && !even.saved, "an even display is asked for nothing");
+        const Outcome taken = start(60.0f, true, {90.0, 60.0, RefreshKind::kFixed, true}, false);
+        passed &= expect(taken.done && taken.rate == 60.0f && taken.asking && !taken.saved,
+                         "a 90 Hz display that has 60 shows it, and the frame rate stays 60");
+        const Outcome refused = start(60.0f, true, {90.0, 60.0, RefreshKind::kFixed, false}, false);
+        passed &= expect(refused.done && refused.rate == 0.0f && refused.asked && !refused.asking && refused.saved,
+                         "one that does not take it is asked no longer, and its own rate is set and saved");
+        const Outcome alone = start(60.0f, true, {144.0, 0.0, RefreshKind::kFixed, false}, false);
+        passed &= expect(alone.done && alone.rate == 0.0f && !alone.asked && alone.saved, "a display with no even rate: its own, as before");
+        const Outcome measuring = start(60.0f, true, {144.0, 0.0, RefreshKind::kFixed, false}, true);
+        passed &= expect(measuring.done && measuring.rate == 0.0f && !measuring.saved, "nothing is saved while a height is being timed");
+        const Outcome later = start(60.0f, false, {90.0, 60.0, RefreshKind::kFixed, true}, false);
+        passed &= expect(later.done && later.rate == 60.0f && later.asking && !later.saved, "a later start asks the display the same");
+        const Outcome later_refused = start(60.0f, false, {90.0, 60.0, RefreshKind::kFixed, false}, false);
+        passed &= expect(later_refused.done && later_refused.rate == 60.0f && !later_refused.asking && !later_refused.saved,
+                         "and never changes the player's 60");
+        const Outcome thirty = start(30.0f, true, {90.0, 60.0, RefreshKind::kFixed, true}, false);
+        passed &= expect(thirty.done && thirty.rate == 30.0f && !thirty.asked, "a rate the player set asks for nothing");
+        const Outcome varies = start(60.0f, true, {90.0, 60.0, RefreshKind::kVariable, true}, false);
+        passed &= expect(varies.done && varies.rate == 60.0f && !varies.asked, "a display that varies asks for nothing");
+        const Outcome unknown = start(60.0f, true, {90.0, 60.0, RefreshKind::kUnknown, true}, false);
+        passed &= expect(!unknown.done && unknown.rate == 60.0f && !unknown.asked, "one not known yet is waited for");
+        std::filesystem::remove_all(root);
     }
     {
         galaxy::render::RenderConfig preset{};

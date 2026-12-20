@@ -28,6 +28,7 @@
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/frame_interpolation.h"
 #include "galaxy/render/frame_snapshot.h"
+#include "galaxy/render/first_start.h"
 #include "galaxy/render/frame_schedule.h"
 #include "galaxy/render_api.h"
 #include "galaxy/frame_telemetry.h"
@@ -974,14 +975,17 @@ private:
         unsigned heights[2]{};
         unsigned start = 0u;          // the table's height, kept when nothing can be measured or the CPU is the limit
         unsigned frames = 0u;         // frames of the current height
-        unsigned width = 0u, lines = 0u;
+        unsigned width = 0u, lines = 0u;  // the picture's size on the window, the heights' output
+        SettledSize size;                 // the window's, frame by frame: nothing is timed or kept before it settles
+        bool shared = false;              // device_unified_memory
+        bool measures = false;            // the output is taller than the lowest height
         bool timing_was_on = false;
         std::vector<double> pixels, ms;
         double cpu_over = 0.0;        // samples with the walk near the frame time or the game late on its own
         std::int64_t list_qpc = 0;
         std::uint64_t list_wait = 0u;
-        // The chosen settings as the calibration last saw them. It owns internal_height alone: a change there or to the
-        // upscaler ends it with nothing set; a change to any other field is taken in and the heights timed again.
+        // The chosen settings as the calibration last saw them. It owns internal_height alone: a change there, to the render
+        // scale or to the upscaler ends it with nothing set; a change to any other field is taken in and the heights timed again.
         RenderConfig armed{};
         bool changed = false;         // a field changed since arming: no PERFORMANCE preset at the end, only the height
         bool first_height = true;     // heights[0] is the height set (a restart sets it again before the timing)
@@ -991,7 +995,10 @@ private:
     // The first start's frame rate (render_config.h even_first_frame_rate, G10.8): taken once the display's kind is known;
     // true after it is taken or where it is not to be (not a first start, a benchmark, a test's start). Render thread.
     bool even_rate_done_ = false;
+    EvenRate even_rate_;
     void choose_even_first_rate();
+    void arm_first_start(unsigned width, unsigned lines);
+    bool restart_first_start_timing(unsigned height_now);
     void calibrate_first_start(bool scene, double walk_ms);
     // G10.13 (list_still.h): the runs of the same picture, for the pacing record. Render thread.
     [[nodiscard]] std::uint64_t list_still_run(const FrameChunk& chunk);

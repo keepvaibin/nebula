@@ -100,7 +100,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native void nativeSurfaceWithdrawn();
     static native void nativeSurfaceReturned();
     static native void nativePhoneMotion(float ax, float ay, float az, float gx, float gy, float gz, long timeNs);
-    static native void nativePanelRate(float hz);
+    static native void nativePanelRate(float hz, float evenHz);
+    static native boolean nativeEvenRefreshAsked();
     static native float nativeStepRate();
     static native void nativeDisplayVaries(int sdk, boolean hasArrSupport);
     static native void nativePlatformOffers(int gameMode, boolean powerKnown, boolean sustainedSupported);
@@ -219,14 +220,16 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     // The display mode for a frame-rate setting (max_fps; 0: the display's own; infinite: unlimited, the fastest
     // mode). Interpolated rates take the mode that
     // shows them (DisplayRate.modeFor): without the request most variable-rate panels hold the game at 60 Hz. The
-    // game's own frames (FrameRates.own: up to the step rate) leave the mode to the system.
+    // game's own frames (FrameRates.own: up to the step rate) leave the mode to the system, unless the game has seen it
+    // stay at a rate that shows them unevenly (nativeEvenRefreshAsked): then the slowest even mode is asked for.
     private void applyDisplayRate(float maxFps) {
         final Display display = windowDisplay();
         if (display == null) {
             return;
         }
         final boolean own = FrameRates.own(maxFps, nativeStepRate());
-        final Display.Mode mode = own ? null : DisplayRate.modeFor(display, maxFps);
+        final Display.Mode mode = !own ? DisplayRate.modeFor(display, maxFps)
+            : nativeEvenRefreshAsked() ? DisplayRate.evenMode(display, nativeStepRate()) : null;
         final int wanted = mode != null ? mode.getModeId() : 0;
         final WindowManager.LayoutParams attributes = getWindow().getAttributes();
         if (attributes.preferredDisplayModeId == wanted) {
@@ -243,7 +246,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     private void reportPanelRate() {
         final Display display = windowDisplay();
         if (display != null) {
-            nativePanelRate(DisplayRate.fastestMode(display).getRefreshRate());
+            final Display.Mode even = DisplayRate.evenMode(display, nativeStepRate());
+            nativePanelRate(DisplayRate.fastestMode(display).getRefreshRate(), even != null ? even.getRefreshRate() : 0.0f);
             final int sdk = android.os.Build.VERSION.SDK_INT;
             nativeDisplayVaries(sdk, sdk >= 36 && display.hasArrSupport());
         }

@@ -86,6 +86,11 @@ inline std::atomic<bool> g_variable_refresh{false};
 // What the display is, as far as it is known (a RefreshKind: the system's answer, else the presents' proof; 0 not known):
 // the first start's even frame rate reads it (render_config.h even_first_frame_rate).
 inline std::atomic<std::uint8_t> g_refresh_kind{0};
+// The slowest rate of the display's own, at its resolution, that shows a whole number of refreshes a game step (0: it has
+// none, or the system does not say), and whether the game asks for it: where 60 is seen to be uneven (first_start.h
+// EvenRate). Android's activity says the first and reads the second (GameActivity.applyDisplayRate).
+inline std::atomic<float> g_even_refresh_hz{0.0f};
+inline std::atomic<bool> g_even_refresh_asked{false};
 // Android's game mode (GameManager.getGameMode: 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom; -1 not
 // known or not Android), from the activity at start and on each change (G10.9); the picture arbiter maps it to a ceiling.
 inline std::atomic<int> g_game_mode{-1};

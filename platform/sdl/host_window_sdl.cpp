@@ -502,6 +502,7 @@ void vote_frame_rate(ANativeWindow* native, float max_fps) {
 
 // The setting last given to the display (-1: none yet).
 float g_display_rate_applied = -1.0f;
+bool g_even_refresh_applied = false;  // and whether an even rate was asked for with it (render/first_start.h EvenRate)
 
 // --diagnostics vote-late (G10.8's planted fault, G10.5m): the vote is made after the first windows, the old time: no vote
 // with the surface, and the first pump's vote waits kVoteLateSeconds from the first time one was asked.
@@ -523,7 +524,8 @@ std::int64_t g_vote_late_until = 0;
 // (GameActivity.displayRateChanged). Once a pump; while the surface is away the change waits for it.
 void sync_display_rate() {
     const float max_fps = galaxy::render::get_render_config().max_fps;
-    if (max_fps == g_display_rate_applied || g_window == nullptr || vote_held_late() ||
+    const bool even = galaxy::render::g_even_refresh_asked.load(std::memory_order_relaxed);
+    if ((max_fps == g_display_rate_applied && even == g_even_refresh_applied) || g_window == nullptr || vote_held_late() ||
         galaxy::render::host_window::surface_withdrawn.load(std::memory_order_acquire)) {
         return;
     }
@@ -533,6 +535,7 @@ void sync_display_rate() {
         return;
     }
     g_display_rate_applied = max_fps;
+    g_even_refresh_applied = even;
     vote_frame_rate(native, max_fps);
     call_activity("displayRateChanged");
     std::fprintf(stderr, "[display] frame rate setting %.0f (0: the display's own); panel's fastest %.0f Hz\n",
@@ -2542,9 +2545,16 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeSoun
     galaxy::sdl::stop_at_home_menu();
 }
 
-// The panel's fastest refresh rate at its resolution (on start and whenever the display changes).
-extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePanelRate(JNIEnv*, jclass, jfloat hz) {
+// The panel's fastest refresh rate at its resolution, and its slowest that shows the game's step evenly (0: none), on start and
+// whenever the display changes.
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePanelRate(JNIEnv*, jclass, jfloat hz, jfloat even_hz) {
     galaxy::sdl::g_panel_fastest_hz.store(hz > 1.0f ? hz : 0.0f, std::memory_order_relaxed);
+    galaxy::render::g_even_refresh_hz.store(even_hz > 1.0f ? even_hz : 0.0f, std::memory_order_relaxed);
+}
+
+// Whether the game asks the display for that even rate (render/first_start.h EvenRate).
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_nebula_galaxy_GameActivity_nativeEvenRefreshAsked(JNIEnv*, jclass) {
+    return galaxy::render::g_even_refresh_asked.load(std::memory_order_relaxed) ? JNI_TRUE : JNI_FALSE;
 }
 
 // The touch controls as the activity drew them (TouchControlsView, G10.12), whenever they change: a sheet of premultiplied

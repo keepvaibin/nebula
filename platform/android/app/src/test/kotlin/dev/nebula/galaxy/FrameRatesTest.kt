@@ -34,6 +34,14 @@ class FrameRatesTest {
     }
 
     @Test
+    fun evenRatesShowAWholeNumberOfRefreshes() {
+        for (rate in floatArrayOf(60.0f, 59.94f, 60.000004f, 120.0f, 119.88f, 240.0f)) assertTrue(FrameRates.even(rate, 60.0f))
+        for (rate in floatArrayOf(90.0f, 144.0f, 48.0f, 30.0f, 24.0f, 61.0f)) assertFalse(FrameRates.even(rate, 60.0f))
+        assertTrue(FrameRates.even(50.0f, 50.0f))
+        assertFalse(FrameRates.even(60.0f, 50.0f))
+    }
+
+    @Test
     fun theGamesOwnRatesFollowTheStepRate() {
         assertTrue(FrameRates.own(60.0f, 60.0f))
         assertTrue(FrameRates.own(30.0f, 60.0f))

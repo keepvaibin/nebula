@@ -39,6 +39,7 @@
 #include "galaxy/render/render_queue.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/host_window.h"
+#include "galaxy/render/first_start.h"
 #include "galaxy/render/resolution_fit.h"
 #include "galaxy/render/device_memory.h"
 #if defined(NEBULA_GPU_METAL)
@@ -221,6 +222,14 @@ static_assert(queue_wait_ns(1'000u + 900'000'000u, 1'000u, kQueueWaitSliceNs) ==
 static_assert(queue_wait_ns(500u, 1'000u, kQueueWaitSliceNs) == 0u);
 static_assert(kQueueWaitSliceNs == 250'000'000u);
 
+namespace {
+// The picture on a window of this size: its exact size, square pixels.
+galaxy::ContentViewport window_content(int width, int height) {
+    const auto aspect = galaxy::drawn_display_aspect();
+    return galaxy::fit_content_viewport(width, height, aspect ? aspect->content_aspect : galaxy::kDesignContentAspect);
+}
+}  // namespace
+
 bool RenderCore::initialize(int w, int h) {
     if (initialized_) {
         return true;
@@ -229,10 +238,7 @@ bool RenderCore::initialize(int w, int h) {
     reset_session_state();
 
     boot_step("begins");
-    // The scene at the window's picture: its exact size, square pixels.
-    const auto start_aspect = galaxy::drawn_display_aspect();
-    const galaxy::ContentViewport start_content =
-        galaxy::fit_content_viewport(w, h, start_aspect ? start_aspect->content_aspect : galaxy::kDesignContentAspect);
+    const galaxy::ContentViewport start_content = window_content(w, h);
     const FrameMap start_frame = start_content.width > 0 && start_content.height > 0
                                      ? FrameMap(static_cast<unsigned>(start_content.width), static_cast<unsigned>(start_content.height))
                                      : FrameMap{};
@@ -285,27 +291,16 @@ bool RenderCore::initialize(int w, int h) {
     cap_texture_packs();
 
     // The first start (no config.ini, and no back end chose for it; or --diagnostics first-start): a conservative height
-    // now, measured in the first 3D scene. Not in a benchmark (it sets every height itself; bench::start runs before this,
-    // with the arguments).
+    // now, for the window as it opened, and the one to keep measured in the first 3D scene against the window as it stays
+    // (calibrate_first_start). Not in a benchmark (it sets every height itself; bench::start runs before this, with the
+    // arguments).
     if (const RenderConfig chosen = get_render_config_chosen();
         ((render_config_first_start() && galaxy::ordinary_start()) || galaxy::diagnosing(galaxy::kDiagnoseFirstStart)) &&
-        chosen.upscaler == 0u && chosen.internal_height == 0u && start_frame.height > 0u && !galaxy::bench::running()) {
-        const bool shared = device_unified_memory();
+        resolution_unchosen(chosen) && !galaxy::bench::running()) {
         calibration_ = {};
-        // The picture's size on the window (the renderer's output, which internal_extent scales).
-        calibration_.width = start_frame.width;
-        calibration_.lines = start_frame.height;
-        calibration_.start = first_start_internal_height(shared, calibration_.lines);
-        // The other height timed: 480 lines against 1080 or the panel.
-        calibration_.heights[0] = calibration_.start;
-        calibration_.heights[1] = calibration_.start == kFitLowestHeight ? (calibration_.lines > 1080u ? 1080u : 0u) : kFitLowestHeight;
-        calibration_.stage = calibration_.lines > kFitLowestHeight ? 1u : 0u;
-        RenderConfig start = chosen;
-        start.internal_height = calibration_.start;
-        set_render_config(start);
-        calibration_.armed = get_render_config_chosen();
-        std::fprintf(stderr, "[settings] first start: %s memory, %ux%u: internal height %u until measured\n",
-                     shared ? "shared" : "dedicated", calibration_.width, calibration_.lines, calibration_.start);
+        calibration_.shared = device_unified_memory();
+        calibration_.stage = 1u;
+        arm_first_start(start_frame.width, start_frame.height);
     }
 
     initialized_ = true;
@@ -1079,34 +1074,41 @@ void plant_gpu_ramp() {
 
 }  // namespace
 
-// A first start on a display where the game's 60 cannot be even takes the display's own rate (brief AD point 3), once the
-// display's kind is known (the system's answer or the presents' proof, g_refresh_kind), and saves it, as the first start's
-// height is saved: it is then the player's setting, shown on the menu and theirs to change. A player who chose a rate
-// before (config.ini) is never changed.
+// The game's 60 on a display that cannot show it evenly (brief AD point 3), once the display's kind is known (the system's
+// answer or the presents' proof, g_refresh_kind): the display is asked for an even rate of its own where it has one
+// (g_even_refresh_hz, g_even_refresh_asked), and on a first start whose display does not take it the frame rate becomes the
+// display's own (first_start.h EvenRate). That is saved as the first start's height is: the player's setting then, shown on
+// the menu and theirs to change. A rate the player chose before (config.ini) is never changed.
 void RenderCore::choose_even_first_rate() {
-    if (!render_config_first_start() || !galaxy::ordinary_start() || galaxy::bench::running()) {
+    const bool first = render_config_first_start();
+    const double even_hz = g_even_refresh_hz.load(std::memory_order_relaxed);
+    if (!galaxy::ordinary_start() || galaxy::bench::running() || (!first && !(even_hz > 1.0))) {
         even_rate_done_ = true;
+        g_even_refresh_asked.store(false, std::memory_order_relaxed);
         return;
     }
-    const auto kind = static_cast<RefreshKind>(g_refresh_kind.load(std::memory_order_relaxed));
     const double hz = renderer_.display_refresh_hz();
-    if (kind == RefreshKind::kUnknown || !(hz > 1.0)) {
-        return;
+    const float before = get_render_config_chosen().max_fps;
+    const bool was_asking = even_rate_.asking();
+    even_rate_done_ = choose_even_rate(
+        even_rate_,
+        {.first_start = first, .hz = hz, .kind = static_cast<RefreshKind>(g_refresh_kind.load(std::memory_order_relaxed)),
+         .even_hz = even_hz, .now_ns = galaxy::qpc_to_ns(galaxy::qpc_now())},
+        calibration_.stage != 0u, [](const RenderConfig& chosen) { set_render_config(chosen); },
+        [] { (void)save_render_config_to_file(); });
+    g_even_refresh_asked.store(even_rate_.asking(), std::memory_order_relaxed);
+    if (even_rate_.asking() && !was_asking) {
+        std::fprintf(stderr, "[display] %.2f Hz, a fixed refresh 60 is uneven on: %.2f asked for\n", hz, even_hz);
+    } else if (was_asking && !even_rate_.asking()) {
+        std::fprintf(stderr, "[display] %.2f Hz still, %.2f not taken: no longer asked for\n", hz, even_hz);
     }
-    even_rate_done_ = true;
-    RenderConfig chosen = get_render_config_chosen();
-    const float rate = even_first_frame_rate(chosen.max_fps, hz, kind);
-    if (rate == chosen.max_fps) {
-        return;
+    if (get_render_config_chosen().max_fps != before) {
+        if (calibration_.stage != 0u) {
+            calibration_.armed.max_fps = 0.0f;  // the calibration's own copy: not a change of the player's
+        }
+        std::fprintf(stderr, "[settings] first start: %.2f Hz, a fixed refresh 60 is uneven on: frame rate the display's own "
+                     "(in-between pictures)\n", hz);
     }
-    chosen.max_fps = rate;
-    set_render_config(chosen);
-    if (calibration_.stage != 0u) {
-        calibration_.armed.max_fps = rate;  // the calibration's own copy: not a change of the player's
-    }
-    (void)save_render_config_to_file();
-    std::fprintf(stderr, "[settings] first start: %.2f Hz, a fixed refresh 60 is uneven on: frame rate the display's own "
-                 "(in-between pictures)\n", hz);
 }
 
 void RenderCore::advance_interp_sequence(bool flush) {
@@ -2927,7 +2929,47 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
 }
 
 
-// The first start's calibration, once a real list: in its first 3D scene, once the start's pipelines are made, each of two
+// The first start's settings for a picture of this size, until measured: the conservative height, and the two to time.
+void RenderCore::arm_first_start(unsigned width, unsigned lines) {
+    FirstStartCalibration& c = calibration_;
+    const FirstHeights heights = first_heights(c.shared, lines);
+    c.width = width;
+    c.lines = lines;
+    c.start = heights.start;
+    c.heights[0] = heights.start;
+    c.heights[1] = heights.other;
+    c.measures = heights.measures;
+    RenderConfig start = get_render_config_chosen();
+    start.internal_height = c.start;
+    set_render_config(start);
+    c.armed = get_render_config_chosen();
+    c.first_height = true;
+    std::fprintf(stderr, "[settings] first start: %s memory, %ux%u: internal height %u until measured\n",
+                 c.shared ? "shared" : "dedicated", width, lines, c.start);
+}
+
+// The heights timed again from the first: the pictures so far were another size's or another setting's. False where none
+// were being timed.
+bool RenderCore::restart_first_start_timing(unsigned height_now) {
+    FirstStartCalibration& c = calibration_;
+    if (c.stage < 2u) {
+        return false;
+    }
+    if (!c.timing_was_on) {
+        renderer_.set_gpu_timing(false);
+    }
+    c.stage = 1u;
+    c.first_height = height_now == c.heights[0];
+    c.frames = 0u;
+    c.pixels.clear();
+    c.ms.clear();
+    c.cpu_over = 0.0;
+    c.list_qpc = 0;
+    return true;
+}
+
+// The first start's calibration, once a real list: in its first 3D scene, once the window's size has settled (first_start.h
+// SettledSize; a change of it starts over) and the start's pipelines are made, each of two
 // internal heights is shown kCalibrationSettle frames (the resize and the pass timers' 0.1 average settle) and timed
 // kCalibrationSamples frames (the pass timers' sum); the fit's largest height that fits a heavy stage is kept. What is kept:
 //   no GPU timestamps, the CPU the limit, no fit      the start's height
@@ -2948,7 +2990,7 @@ void RenderCore::calibrate_first_start(bool scene, double walk_ms) {
     }
     const RenderConfig chosen = get_render_config_chosen();
     if (!(chosen == c.armed)) {
-        if (chosen.internal_height != c.armed.internal_height || chosen.upscaler != c.armed.upscaler) {
+        if (!same_resolution(chosen, c.armed)) {
             // The player chose the resolution (the menu, Nebula Settings): theirs stands, and nothing is set or saved.
             end_first_start_calibration(0u, nullptr);
             return;
@@ -2957,23 +2999,30 @@ void RenderCore::calibrate_first_start(bool scene, double walk_ms) {
         // pictures timed so far were another config's: timed again from the first height.
         c.armed = chosen;
         c.changed = true;
-        if (c.stage >= 2u) {
-            if (!c.timing_was_on) {
-                renderer_.set_gpu_timing(false);
-            }
+        if (restart_first_start_timing(chosen.internal_height)) {
             ++c.restarts;
-            c.stage = 1u;
-            c.first_height = chosen.internal_height == c.heights[0];
-            c.frames = 0u;
-            c.pixels.clear();
-            c.ms.clear();
-            c.cpu_over = 0.0;
-            c.list_qpc = 0;
             if (c.restarts <= kCalibrationRestarts) {
                 std::fprintf(stderr, "[settings] first start: a setting changed while measuring: measured again (%u of %u)\n",
                              c.restarts, kCalibrationRestarts);
             }
         }
+    }
+    const int window_width = host_window::backbuffer_width, window_height = host_window::backbuffer_height;
+    const galaxy::ContentViewport content = window_content(window_width, window_height);
+    const auto content_width = static_cast<unsigned>(std::max(content.width, 0));
+    const auto content_lines = static_cast<unsigned>(std::max(content.height, 0));
+    const bool settled = c.size.note(static_cast<unsigned>(std::max(window_width, 0)), static_cast<unsigned>(std::max(window_height, 0)));
+    if (!settled || content_width != c.width || content_lines != c.lines) {
+        (void)restart_first_start_timing(chosen.internal_height);
+        if (!settled) {
+            return;
+        }
+        arm_first_start(content_width, content_lines);
+    }
+    if (!c.measures) {
+        // An output no taller than the lowest height: match display, with nothing to choose.
+        end_first_start_calibration(0u, nullptr);
+        return;
     }
     // The settings menu over the scene: its pictures are not the scene's alone, and a height set while it is open would not
     // be the one its draft holds (an apply would write the draft's back as the player's). Held, then settled again.
@@ -3091,7 +3140,7 @@ void RenderCore::end_first_start_calibration(unsigned height, const char* why, b
         return;
     }
     RenderConfig chosen = get_render_config_chosen();
-    if (chosen.internal_height != c.armed.internal_height || chosen.upscaler != c.armed.upscaler) {
+    if (!same_resolution(chosen, c.armed)) {
         std::fprintf(stderr, "[settings] first start: the player chose the resolution, nothing kept\n");
         return;
     }
