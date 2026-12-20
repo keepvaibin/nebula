@@ -2236,6 +2236,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
     const bool indirect_history = history && indirect_before_;
+    const bool near_history = history && near_before_;  // the near rays' (a second one or not) and their filter's
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
@@ -2315,7 +2316,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             const bool near_ran = written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u;
             const bool sun_ran = written[static_cast<std::size_t>(RtRes::SunOut)] != 0u;
             // The apply: bit 4 the air's scatter is bound (t18, rt_scatter.hlsl); bit 5 the sun's V (t11: its part is on).
-            pc.pass[3] = node.shader == RtShader::NearTime                    ? (history ? 1u : 0u)
+            pc.pass[3] = node.shader == RtShader::NearTime                    ? (near_history ? 1u : 0u)
                          : node.shader == RtShader::Apply && !node.reference ? (near_ran ? 1u : 0u) | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
                                                                                    (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u) |
                                                                                    (scatter_ran ? 16u : 0u) | (sun_ran ? 32u : 0u)
@@ -2345,7 +2346,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // g_pass.y the checkerboard's phase (0 every pixel); z 1: the shading frame is there (t4 at g_pass.w): the
                 // near rays' hits are shaded, else V_near alone.
                 pc.pass[1] = near_checker;
-                pc.pass[2] = (shading_frame ? 1u : 0u) | (history ? 2u : 0u);  // bit 1: the walk before's V_near and guide are there
+                pc.pass[2] = (shading_frame ? 1u : 0u) | (near_history ? 2u : 0u);  // bit 1: the walk before's V_near and guide are there
                 pc.pass[3] = shading_frame ? shade_at : 0u;
             } else if (node.shader == RtShader::Surface && !node.clear) {
                 // g_pass.y 1: the ground water hides whole is named no surface, where the water's own picture is sure to be there (it
@@ -2730,6 +2731,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
     reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
+    // Its filter writes both averages or none. A frame that ran without it (its program not made yet or refused, the reference, the
+    // path tracer) left an older frame's in its images, which this frame's motion would not find.
+    near_before_ = history_ && written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u &&
+                   written[static_cast<std::size_t>(RtRes::NearLight)] != 0u;
     clear_before_ = clear_timed;
     indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;

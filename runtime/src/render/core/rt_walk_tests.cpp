@@ -2382,6 +2382,113 @@ bool the_cache_ages_only_while_the_view_moves() {
     return ok;
 }
 
+// The near field's two readers of the walk before (rt_near.hlsl's second ray, rt_near_time.hlsl's average) are told it is there only
+// where the walk before ran the near field's filter whole: never after a frame without it, whose images are an older frame's.
+bool the_near_field_reads_only_its_own_history() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    const unsigned rays = static_cast<unsigned>(RtShader::NearRays), filter = static_cast<unsigned>(RtShader::NearTime);
+    struct Told {
+        bool ran = false, rays = false, filter = false;  // the near field ran; what each was told
+        std::uint32_t phase = 0u;                        // the rays' checkerboard
+    };
+    const auto frame = [&](const std::function<void(RtFrameInput&)>& change) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.parts = kRtPartsHigh;
+        change(in);
+        std::vector<RtUpload> uploads;
+        const RtAllocate inner = in.allocate;
+        in.allocate = [&uploads, inner](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        std::uint32_t before[2] = {rt::fake::log().shader_passes[rays], rt::fake::log().shader_passes[filter]};
+        (void)walk.frame(in);
+        const auto words = [&](unsigned shader) {
+            RtPassConstants pc{};
+            for (const RtUpload& up : uploads) {
+                if (up.cpu != nullptr && up.gpu == rt::fake::log().shader_constants[shader]) {
+                    std::memcpy(&pc, up.cpu, sizeof(pc));
+                }
+            }
+            return pc;
+        };
+        Told told;
+        told.ran = rt::fake::log().shader_passes[rays] == before[0] + 1u && rt::fake::log().shader_passes[filter] == before[1] + 1u;
+        if (told.ran) {
+            told.rays = (words(rays).pass[2] & 2u) != 0u;
+            told.filter = words(filter).pass[3] == 1u;
+            told.phase = words(rays).pass[1];
+        }
+        return told;
+    };
+    const auto plain = [](RtFrameInput&) {};
+    const auto there = [](const Told& t) { return t.ran && t.rays && t.filter; };
+    const auto none = [](const Told& t) { return t.ran && !t.rays && !t.filter; };
+    ok &= expect(none(frame(plain)), "the first frame has no near field before it");
+    ok &= expect(there(frame(plain)), "the next reads it");
+    // The sky and bounce light off and on again: the near field runs on, on its own history.
+    const auto no_sky = [](RtFrameInput& in) { in.parts = rt_parts_without(in.parts, 2u); };
+    for (int k = 0; k < 2; ++k) {
+        (void)frame(no_sky);
+        ok &= expect(there(frame(no_sky)), "the sky and bounce light off: the near field goes on");
+        (void)frame(plain);
+        ok &= expect(there(frame(plain)), "and on again");
+    }
+    // Frames that ran none of it, each with a surface of its own: the reference, the path tracer.
+    const std::pair<const char*, std::function<void(RtFrameInput&)>> without[] = {
+        {"the reference", [](RtFrameInput& in) { in.reference = true; }},
+        {"the path tracer", [](RtFrameInput& in) { in.paths = true; }},
+    };
+    for (const auto& [name, change] : without) {
+        ok &= expect(!frame(change).ran, (std::string(name) + " runs no near field").c_str());
+        ok &= expect(none(frame(plain)), (std::string(name) + ": the frame after it starts the near field again").c_str());
+        ok &= expect(there(frame(plain)), (std::string(name) + ": and the one after that reads it").c_str());
+    }
+    // Its rays or its filter refused, every other pass as before (so the walk keeps its history): its averages are an older frame's.
+    for (const unsigned refused : {filter, rays}) {
+        rt::fake::log().refuse_shader = refused;
+        ok &= expect(!frame(plain).ran, "a refused pass does not run");
+        (void)frame(plain);
+        rt::fake::log().refuse_shader = ~0u;
+        ok &= expect(none(frame(plain)), "a refused near field leaves no history");
+        ok &= expect(there(frame(plain)), "then it is there again");
+    }
+    // Raw signals for an outside denoiser, then the filter again: both readers are told the same on every frame, and read on.
+    const auto raw = [](RtFrameInput& in) { in.guides = true; };
+    for (const auto& change : {std::function<void(RtFrameInput&)>(raw), std::function<void(RtFrameInput&)>(plain)}) {
+        const Told turned = frame(change);
+        ok &= expect(turned.ran && turned.rays == turned.filter, "raw signals on or off: both readers are told the same");
+        ok &= expect(there(frame(change)), "and the next frame reads it");
+    }
+    ok &= expect(none(frame([](RtFrameInput& in) { in.cut = true; })), "a cut starts it again");
+    ok &= expect(there(frame(plain)), "once");
+    // Another size makes the images anew.
+    const auto larger = [](RtFrameInput& in) { in.width = 1280u; in.height = 720u; };
+    ok &= expect(none(frame(larger)) && there(frame(larger)), "another size starts it again, once");
+    // Below High the checkerboard goes on whatever the history: the pixels it leaves out are filled from this frame's.
+    const auto low = [](RtFrameInput& in) { in.parts = rt_parts_of_quality(0u); in.cut = true; };
+    const Told first = frame(low), second = frame(low);
+    ok &= expect(none(first) && none(second) && first.phase != 0u && second.phase != 0u && first.phase != second.phase,
+                 "a checkerboard without history still alternates");
+    // The device lost: the walk starts again with nothing before it.
+    (void)frame(plain);
+    walk.stop();
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts on the next device");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    ok &= expect(none(frame(plain)) && there(frame(plain)), "a new device has no near field before it, then its own");
+    walk.stop();
+    return ok;
+}
+
 // An outside denoiser's guides (DLSS Ray Reconstruction): the guides pass and its six images only while one asks, after
 // the specular picture; the report hands the four the denoiser reads.
 bool the_guides_are_made_when_asked() {
@@ -4000,6 +4107,7 @@ int main(int argc, char** argv) {
     ok &= the_cache_traces_1440ps_paths_at_4k();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= the_paths_trace_once_a_frame();
+    ok &= the_near_field_reads_only_its_own_history();
     ok &= the_guides_are_made_when_asked();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();

@@ -1655,6 +1655,7 @@ private:
     bool lamps_seen_before_ = false;  // the frame before wrote LampsSeen (the lamps' light read at hits the screen shows)
     bool sun_before_ = false;         // the frame before ran the sun's filter: its average is the sun pass's to read
     bool reflect_before_ = false;     // the frame before ran the reflections: their average and its frames are its
+    bool near_before_ = false;        // the frame before ran the near field's filter: its averages and guide are its
     bool clear_before_ = false;       // the frame before ran the clear layer's filter: its average and guide are its
     bool indirect_before_ = false;  // the frame before ran the sky and bounce light: its reservoirs, filters and I are its
     bool volume_before_ = false;    // the frame before ran the light volume: its volumes are its history
