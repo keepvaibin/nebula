@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -43,7 +44,11 @@ const std::uint32_t pipeline_states[] = {kNoDepth, kDepthTest, kDepthWrite, kSte
 const std::vector<std::vector<std::uint32_t>> tables = {{}, {kTargetA}, {kTargetB}, {5u, kTargetC}, {7u}};
 
 struct Lookup {
-    std::uint32_t state(std::uint32_t pipeline) const { return pipeline_states[pipeline]; }
+    std::uint32_t state(std::uint32_t pipeline) const {
+        const bool held = pipeline < std::size(pipeline_states);
+        check(held, "a draw names a pipeline the test has");
+        return held ? pipeline_states[pipeline] : kNoDepth;
+    }
     template <class Fn>
     void textures(std::uint32_t table, Fn&& fn) const {
         for (const std::uint32_t texture : tables[table]) {
@@ -821,7 +826,7 @@ void test_empty_bloom() {
         l.pass(NEBULA_PASS_DRAW, NEBULA_LAYER_SCENE);  // 3: no items
         l.draw({{3u, 0u}}, NEBULA_LAYER_SCENE);     // 4: another
         l.pass(NEBULA_PASS_BLOOM_NORMAL);           // 5
-        l.draw({{4u, 0u}}, NEBULA_LAYER_SCENE);     // 6
+        l.draw({{2u, 0u}}, NEBULA_LAYER_SCENE);     // 6
         l.pass(NEBULA_PASS_BLOOM_SIMPLE);           // 7
         l.draw({{0u, 0u}});                         // 8
         l.pass(NEBULA_PASS_SHOW);                   // 9
