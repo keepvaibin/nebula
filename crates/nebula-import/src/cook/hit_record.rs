@@ -1073,7 +1073,10 @@ pub fn unlit_tone_rule(m: &MaterialIr, r: &mut Reading) {
     }
     r.class = Class::Painted;
     r.metal = 0.0;
-    r.roughness = 0.9;
+    // A roughness its review row gives stands: the surface record takes what is decided (Decided), and 0.9 is this rule's guess.
+    if !r.decided.roughness {
+        r.roughness = 0.9;
+    }
     r.rule = UNLIT_TONE;
 }
 
@@ -2646,6 +2649,13 @@ lake	Body	painted				0.24 0.51 0.68
         };
         let arena = as_gloss(&tone(10, 2));
         assert_eq!((arena.class, arena.rule), (Class::Painted, UNLIT_TONE), "the offset tone shows as the game draws it");
+        // Gateway Galaxy's green pipes and CubeBubble's plastics: polished by their rows, and packed at the rule's 0.9 as if decided.
+        assert_eq!(arena.roughness, 0.9, "no row: the rule's own");
+        let mut pipe = read(&tone(10, 2));
+        review("model\tmaterial\tclass\troughness\nanything\tpipe_v\tgloss\t0.06\n", "anything", "pipe_v", &mut pipe);
+        unlit_tone_rule(&tone(10, 2), &mut pipe);
+        assert_eq!((pipe.class, pipe.rule, pipe.decided.roughness), (Class::Painted, UNLIT_TONE, true));
+        assert!((pipe.roughness - 0.06).abs() < 1e-6, "the row's roughness stands, not {}", pipe.roughness);
         assert_eq!(as_gloss(&tone(10, 0)).class, Class::Gloss, "the vertex colour added whole is a colour, not an offset");
         assert_eq!(as_gloss(&tone(0, 2)).class, Class::Gloss, "no raster colour added");
         // A review's bare metal of any kind stays a metal (Tier A); a rule's metal is the tone.

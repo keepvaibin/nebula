@@ -593,7 +593,7 @@ signature	only	substance	set	state	reason	seen on
 2bfe0ef3d79dfa65		eye		verified		kanina/KaninaEye_Mat_v +1
 2bfff16a76621745		star	emission=180	verified		koopabattlesunplanet/SunMat +2
 2c082a4f2895a9ea		brick		verified		phantomholeplanet/lambert2_v +1
-2c21aac88773dadd		glass-frosted		verified		peachcastlegardenplanet/Peach_v
+2c21aac88773dadd		glass-frosted	through=0,0,0	verified	the castle's picture window from outside: no room stands behind it, so nothing is seen through it	peachcastlegardenplanet/Peach_v
 2c2bd8ef13669b20		brick		verified		hitwalltimerswitch/lambert5_v
 2c2c9219ae5dcac0		cotton		verified		astrodomebedroom/BedStarMat_v
 2c2c9219ae5dcac0	astrodomebedroom/BedStarMat_v	cotton		verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -802,7 +802,7 @@ signature	only	substance	set	state	reason	seen on
 3a8acc7e8321a62d		cake		verified		choconveyorplanetdlow/outside_Low_v
 3aadfc75f7175db4		rock		verified		holeplanetlow/lambert156_v
 3abbb947e519e385		earth		verified		beewallclimbplaneta/soil03_v +3
-3ace30b6676da1eb		glass-pane		verified		miniphantomgalaxy/soto_08_mado_v
+3ace30b6676da1eb		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	miniphantomgalaxy/soto_08_mado_v
 3ad389433872fd27		wood		verified		bossbazookatower/Wood_v
 3addf9ae453a73b5		painted-metal		verified		koopabattlemapplanet/MetalRingMat_v
 3adf34f1a868626d		brass		verified		astrobasekitchen/gaito_v
@@ -1112,7 +1112,7 @@ signature	only	substance	set	state	reason	seen on
 50d19506c0b618a1		fur		verified		trickrabbit/TrickRabbit_m_v
 50eab08e0b2ce68a		wood		verified		diskflowerplanet/Wood_v +1
 50edc4d850f295db		sky		verified		vrdarkspace/SunMat
-50fab18c80063962		lamp	emission=1000	verified		peachcastlegardenplanet/mado_v +2
+50fab18c80063962		lamp	emission=1000 through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	peachcastlegardenplanet/mado_v +2
 5126a10ef6d98b57		rock		verified		teardropplanet/lambert18_v
 5127a4403d25bfef		steel		verified		narutoswitch/lambert4_v +1
 5130a48b550a2097		luma	albedo=0.5,0.4,0.25 emission=40	verified	a Luma's inside, seen at the edge	ticocomet/Inside_v +5
@@ -1594,7 +1594,7 @@ signature	only	substance	set	state	reason	seen on
 713ad9ed2d5916ce		lava	emission=300	verified		asteroidblockplanet/Lava_v
 7155c916f239cc8e		earth		verified		minieggstargalaxy/StarYellow_v
 7161cdc6739d3914		wood		verified		teresamansionplanetb/ki_01_v +1
-718f997d7166ed2a		glass-pane		verified		miniphantomgalaxy/soto_013_mado1_v
+718f997d7166ed2a		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	miniphantomgalaxy/soto_013_mado1_v
 71961141bb334e96		brick		verified		koopavs2partsrestclipc/stone_v +1
 71a84999e842a424		painted-metal		verified		warppod/MetalMat_v(2)
 71b0ebdd12b4a9cb		hair		verified		rosettalow/RosettaHairMat_v
@@ -1899,7 +1899,7 @@ signature	only	substance	set	state	reason	seen on
 87b8147b76b5a9b5	tripodplanetlow/lambert25_v	rock		verified	C-03: the coarse model numbers its parts anew: this one is its dark stone, not the fine one's wood
 87c7d1087e8aae7e		petal		verified		trialballplanet/parpleflower_v
 87d003132bfaa52c		painted-metal		verified		begomanspringhead/lambert85_v
-87d5893e57103cec		glass-pane		verified		teresamansionplaneta/soto_013_mado_v +1
+87d5893e57103cec		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	teresamansionplaneta/soto_013_mado_v +1
 87ea8425f3ad5c3f		tile		verified		holediskdeathsandplanet/lambert9_v
 87ec28c8123a07d7		brick		verified		koopavs3battleplanetb/block01_v
 87fb339d27722967		petal		verified		creeperflower/FlowerMat_v
@@ -2591,7 +2591,7 @@ b9a697ea1cbcec8c		brick		verified		koopavs1partsspiralroad/stone03_v
 b9a8f20a17c1da2e		rock		verified		broadbeanplanetlow/lambert4_v
 b9aaaa4b8b533309		foam		verified		heavenlybeachplanetwater/ExFallMatSplash_v
 b9abf81f3eae7bb2		rock		verified		gravestoneb/lambert22_v +3
-b9b8db49e4db4779		glass-pane		verified		starmanfort/Window_v
+b9b8db49e4db4779		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	starmanfort/Window_v
 b9bb371c0bde069c		brick		verified		miniphantomgalaxy/soto_00_mm_v
 b9bb8bf2ecf97d81		iron		verified		darknessroomdoora/lambert5_v +7
 b9d2fa0d584bd653		wood		verified		phantomshipb/Wood_v
@@ -2772,7 +2772,7 @@ c5ad74141a8f0331		iron		verified		minioceanfloaterlandgalaxy/akasabiLod_v
 c5b3dc50cd534781		wood		verified		minioceanringgalaxy/WoodB_v
 c61cde190d9ab945		painted-metal		verified		waterbazooka/Mat_Mat_v
 c63d32f0035a0b02		painted-metal		verified		lavahomeplanet/Color01_v
-c64078acbcf52c65		glass-pane		verified		teresamansionplaneta/soto_08_mado_v
+c64078acbcf52c65		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	teresamansionplaneta/soto_08_mado_v
 c66dbd228cc36a3e		painted-metal		verified		mechakoopapartsbody/lambert47_v +1
 c66e5e62e6966992		eye		verified		fileselectdatakinopio/EyeMat_v
 c675b37c74233a48		felt		verified		teresamario/Cap_v
