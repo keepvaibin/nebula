@@ -335,12 +335,13 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// Koopa Jr.'s ship and Hell Prominence read yellow-white through clear crystal; RTQA-044 on m10: Freezeflame's cages,
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
+/// The cages' second IndTex (crystalcagem, crystalcages) is their cracks, a picture of its own: no cast.
 pub const CRYSTAL_CASTS: [(&str, &str); 9] = [
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcagel", "IndTex*"),
     ("crystalcagelbreak", "IndTex*"),
-    ("crystalcagem", "IndTex*"),
-    ("crystalcages", "IndTex*"),
+    ("crystalcagem", "IndTex"),
+    ("crystalcages", "IndTex"),
     ("crystalcagesbreak", "IndTex*"),
     ("crystalcagestick", "IndTex*"),
     ("starduststartplanet", "CryA_v"),

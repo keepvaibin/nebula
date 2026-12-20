@@ -419,6 +419,9 @@ pub struct Split {
     pub mixed: bool,
     /// Whether the stages mixed by the light toward a shade colour, which is left out.
     pub shade: bool,
+    /// Whether `art` holds a painted reflection where a picture lays it over a plain colour, read as `split_under` was
+    /// given (1 by `split`): there the picture is the art, and the reflection's level how bright.
+    pub under_read: bool,
     /// Every tag the colour (and, where used, the alpha) holds.
     pub tags: u8,
     /// The maps read by the view (removed), and those of the surface (kept).
@@ -458,6 +461,9 @@ struct Splitter<'a> {
     mixed: bool,
     shade: bool,
     seen: BTreeSet<Fetch>,
+    /// What a painted reflection is read as in `art` where a picture lays it over a plain colour (Keeps::MixToOne).
+    under: f64,
+    under_read: bool,
 }
 
 /// What a stage's mix keeps of its two sides once the painted reflection is out.
@@ -466,6 +472,8 @@ enum Keeps {
     First,
     Second,
     Mix,
+    /// `lerp(a, 1, c)`: a reflection laid over a plain colour by a picture, the reflection taken as white.
+    MixToOne,
 }
 
 /// The texture matrix modes that project from the camera (view projection, with and without the effect matrix).
@@ -589,7 +597,9 @@ impl Splitter<'_> {
         Ok(self.add(a, &part))
     }
     /// The mix with no view-dependent part. Where one side is a painted reflection alone and the other is the art, the
-    /// art is whole: the mask says where the reflection lay, not where the art is missing.
+    /// art is whole: the mask says where the reflection lay, not where the art is missing. But where the other side has no
+    /// picture and the mask is one, the mask is the art (a floor's tiles, a plate's scratches): it stays, over the plain
+    /// side or toward white as the stage laid it.
     fn kept_lerp(&mut self, a: &Value, b: &Value, c: &Value) -> Result<(Sum, Keeps), String> {
         let only_seen = |v: &Value| v.kept.is_empty() && !v.whole.is_empty();
         if c.whole.is_empty() {
@@ -608,11 +618,21 @@ impl Splitter<'_> {
         // lerp(reflection, art, vertex or surface mask), and its mirror image.
         if only_seen(b) && !a.kept.is_empty() {
             self.mixed = true;
-            return Ok((a.kept.clone(), Keeps::First));
+            if self.has_map(&a.kept) || !self.has_map(&c.kept) {
+                return Ok((a.kept.clone(), Keeps::First));
+            }
+            let one = self.arena.number(1.0);
+            let white = self.surface(one);
+            // A side that is white itself has the picture in what the reflection leaves of it: the plain mix below.
+            if a.kept != white {
+                return Ok((self.lerp(&a.kept, &white, &c.kept)?, Keeps::MixToOne));
+            }
         }
         if only_seen(a) && !b.kept.is_empty() {
             self.mixed = true;
-            return Ok((b.kept.clone(), Keeps::Second));
+            if self.has_map(&b.kept) || !self.has_map(&c.kept) {
+                return Ok((b.kept.clone(), Keeps::Second));
+            }
         }
         Ok((self.lerp(&a.kept, &b.kept, &c.kept)?, Keeps::Mix))
     }
@@ -647,6 +667,11 @@ impl Splitter<'_> {
             Keeps::First => a.art,
             Keeps::Second => b.art,
             Keeps::Mix => self.full.lerp(a.art, b.art, c.art),
+            Keeps::MixToOne => {
+                self.under_read = true;
+                let under = self.full.number(self.under);
+                self.full.lerp(a.art, under, c.art)
+            }
         };
         let sign = if op == 1 { -1.0 } else { 1.0 };
         let offset = match bias % 3 {
@@ -774,7 +799,28 @@ fn constant_row(sel: u8, channel: u8) -> Result<Option<Row>, String> {
 
 /// The material's stages split.
 pub fn split(m: &MaterialIr) -> Result<Split, String> {
-    let mut s = Splitter { m, arena: Arena::default(), full: Arena::default(), bounded: Vec::new(), gates: Vec::new(), review: BTreeSet::new(), mixed: false, shade: false, seen: BTreeSet::new() };
+    split_under(m, 1.0)
+}
+
+/// `split` with the painted reflection a picture lays over a plain colour read in `art` as `under` (0 to 1), not as white.
+/// A metal's art is its reflectance, all the reflection there is: white. A paint's is its colour under a reflection the
+/// tracer draws itself, and the stage shows it at the reflection's own level: white there doubles and clips a navy or a
+/// brown plate to white, where the game shows it dark (Battlerock's dark metal, a saucer's brown hull). The sums, and so
+/// the signature, are the same whatever `under` is.
+pub fn split_under(m: &MaterialIr, under: f64) -> Result<Split, String> {
+    let mut s = Splitter {
+        m,
+        arena: Arena::default(),
+        full: Arena::default(),
+        bounded: Vec::new(),
+        gates: Vec::new(),
+        review: BTreeSet::new(),
+        mixed: false,
+        shade: false,
+        seen: BTreeSet::new(),
+        under,
+        under_read: false,
+    };
     // Node 0, the empty value's.
     s.full.number(0.0);
     let mut registers: Vec<[Value; 4]> = Vec::with_capacity(4);
@@ -1014,6 +1060,7 @@ fn finish(mut s: Splitter, out: [Value; 4], cover: Cover) -> Result<Split, Strin
         lit,
         mixed: s.mixed,
         shade: s.shade,
+        under_read: s.under_read,
         tags: used | if surface_maps.is_empty() { 0 } else { SURFACE },
         view_maps,
         surface_maps,
@@ -1558,6 +1605,75 @@ mod tests {
         assert!((at(&s, &m, &s.base[0], &maps) - 0.5).abs() < 1e-9);
         assert_eq!(s.reachable_view(), 0);
         assert!(matches!(check(&m, &s, 64, 11).unwrap(), Checked::Agrees { trials: 8.., .. }));
+    }
+
+    /// A floor, a plate: the reflection read first, then a stage that lays it by a picture over a side with none.
+    fn laid_by_a_picture(colour: [u8; 4], register: i16) -> MaterialIr {
+        let mut m = material(vec![stage(1, 1, [15, 15, 15, 8], [7, 7, 7, 7]), stage(0, 0, colour, [7, 7, 7, 7])]);
+        m.registers = [[register; 4]; 4];
+        m
+    }
+
+    /// The base a split gives where map 0 is `picture`, at full light; the maps of the mesh it reads.
+    fn base_of(m: &MaterialIr, picture: f64) -> (f64, BTreeSet<u8>) {
+        let s = split(m).unwrap();
+        assert!(s.mixed && s.reachable_view() == 0);
+        assert!(matches!(check(m, &s, 64, 5).unwrap(), Checked::Agrees { trials: 8.., .. }));
+        let maps = |n: u8| if n == 0 { [picture; 4] } else { [0.9; 4] };
+        let base = at(&s, m, &s.base[0], &maps) + at(&s, m, &s.glow[0], &maps);
+        // The art a record is fitted to says the same as the base.
+        let art = s.full.run(s.art[0], &Numbers { m, maps: &maps, lit: &|_, _| 1.0, vertex: &|_, _| 1.0 });
+        assert!((art - base).abs() < 1e-9, "the art {art}, the base {base}");
+        let mut read = BTreeSet::new();
+        s.art[..3].iter().for_each(|&id| s.full.maps(id, &mut read));
+        (base, read.into_iter().map(|f| f.map).collect())
+    }
+
+    #[test]
+    fn a_picture_that_lays_a_reflection_over_a_plain_colour_is_the_art() {
+        // lerp(C1, reflection, picture): the picture over black, and over a grey toward white by the picture.
+        for (register, picture, want) in [(0, 0.25, 0.25), (0, 0.75, 0.75), (51, 0.25, 0.2 + 0.8 * 0.25)] {
+            let (base, read) = base_of(&laid_by_a_picture([4, 0, 8, 15], register), picture);
+            assert!((base - want).abs() < 1e-9, "C1 {register}, the picture {picture}: {base}, not {want}");
+            assert_eq!(read, BTreeSet::from([0]), "the picture is read");
+        }
+        // Over white itself the picture is in what the reflection leaves of it.
+        let (base, read) = base_of(&laid_by_a_picture([12, 0, 8, 15], 0), 0.25);
+        assert!((base - 0.75).abs() < 1e-9 && read == BTreeSet::from([0]), "{base} {read:?}");
+    }
+
+    #[test]
+    fn a_paint_reads_the_reflection_a_picture_lays_over_it_at_its_level() {
+        // lerp(C1 0.2, reflection, picture 0.5): white gives 0.6, a reflection at 0.25 gives 0.225. The sums stay.
+        let m = laid_by_a_picture([4, 0, 8, 15], 51);
+        let (white, dim) = (split(&m).unwrap(), split_under(&m, 0.25).unwrap());
+        assert!(white.under_read && dim.under_read);
+        assert_eq!((&white.base, &white.glow, &white.whole), (&dim.base, &dim.glow, &dim.whole), "the sums, and so the signature, stay");
+        let maps = |n: u8| if n == 0 { [0.5; 4] } else { [0.9; 4] };
+        let art = |s: &Split| s.full.run(s.art[0], &Numbers { m: &m, maps: &maps, lit: &|_, _| 1.0, vertex: &|_, _| 1.0 });
+        assert!((art(&white) - 0.6).abs() < 1e-9 && (art(&dim) - 0.225).abs() < 1e-9, "{} {}", art(&white), art(&dim));
+        // A mix with no picture over a plain colour reads no reflection.
+        assert!(!split_under(&laid_by_a_picture([0, 10, 8, 15], 0), 0.25).unwrap().under_read);
+    }
+
+    #[test]
+    fn a_picture_that_lays_light_over_a_reflection_is_the_art() {
+        // lerp(reflection, light, picture): the light times the picture.
+        for picture in [0.25, 0.75] {
+            let (base, read) = base_of(&laid_by_a_picture([0, 10, 8, 15], 0), picture);
+            assert!((base - picture).abs() < 1e-9, "the picture {picture}: {base}");
+            assert_eq!(read, BTreeSet::from([0]), "the picture is read");
+        }
+    }
+
+    #[test]
+    fn a_side_with_its_own_picture_stays_whole_under_a_reflection() {
+        // lerp(reflection, picture, the light) and lerp(picture, reflection, a constant): the share is where the reflection
+        // lay, no art, so the picture is whole.
+        let (base, read) = base_of(&laid_by_a_picture([0, 8, 14, 15], 0), 0.25);
+        assert!((base - 0.25).abs() < 1e-9 && read == BTreeSet::from([0]), "{base} {read:?}");
+        let (base, read) = base_of(&laid_by_a_picture([8, 0, 14, 15], 0), 0.25);
+        assert!((base - 0.25).abs() < 1e-9 && read == BTreeSet::from([0]), "{base} {read:?}");
     }
 
     #[test]

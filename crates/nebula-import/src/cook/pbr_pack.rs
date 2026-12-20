@@ -552,11 +552,11 @@ fn shows_pictures(family: Family) -> bool {
 }
 
 /// Whether a record has lost the picture its art draws: a lake of mud or lava in one flat colour. The cook stops on one
-/// (made_of). `coloured`: a row gives its colour in the art's place.
-fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Family, map: Option<[u64; 2]>, coloured: bool) -> bool {
+/// (made_of). `flat`: its signature's row gives one colour in the art's place (albedo=).
+fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Family, map: Option<[u64; 2]>, flat: bool) -> bool {
     let mut maps = BTreeSet::new();
     split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut maps));
-    map.is_none() && !coloured && shows_pictures(family) && maps.iter().any(|f| pictures(laid, m, f.map, f.coord))
+    map.is_none() && !flat && shows_pictures(family) && maps.iter().any(|f| pictures(laid, m, f.map, f.coord))
 }
 
 /// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
@@ -748,22 +748,48 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     if let Some(i) = found.iter().position(Option::is_none) {
         bail!("{model}/{}: no row of materials.tsv is its", ir.materials[i].name);
     }
-    let clean = clean_model(laid, &splits, &|i| albedo_range(found[i].as_ref()?.2));
     let vertex = rt_measure::vertex_means(ir, &laid.meshes);
     let metal = |name: &str| tables.substances.get(name).map(|s| (s.surface.f0, s.surface.edge_tint));
+    // What it is made of settles how its art is read: a record has room for a metal's reflectance or a base, not both.
+    let made: Vec<Option<_>> = ir
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let (Some(_), Some((_, row, substance))) = (&splits[i], &found[i]) else { return None };
+            let reading = rt_measure::reading_of(ir, model, i, &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
+            let mut s = materials_table::surface(row, substance, ArtColour::MAP);
+            by_review(&mut s, &reading, &metal);
+            Some((reading, s))
+        })
+        .collect();
+    // A paint shows a picture's painted reflection over its colour at the reflection's own level, a metal at all of it
+    // (art_split::split_under).
+    let splits: Vec<Option<Split>> = splits
+        .into_iter()
+        .zip(&made)
+        .zip(&ir.materials)
+        .map(|((split, made), m)| match (split, made) {
+            (Some(x), Some((_, s))) if x.under_read && s.metalness == 0.0 => {
+                let again = reflection_level(laid, m, &x).and_then(|level| art_split::split_under(m, level).ok());
+                Some(again.unwrap_or(x))
+            }
+            (split, _) => split,
+        })
+        .collect();
+    let clean = clean_model(laid, &splits, &|i| albedo_range(found[i].as_ref()?.2));
     let mut out = Vec::new();
     for (i, m) in ir.materials.iter().enumerate() {
-        let (Some(split), Some((signature, row, substance))) = (&splits[i], &found[i]) else { continue };
-        let reading = rt_measure::reading_of(ir, model, i, &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
-        // What it is made of settles how its art is read: a record has room for a metal's reflectance or a base, not both.
-        let mut s = materials_table::surface(row, substance, ArtColour::MAP);
-        by_review(&mut s, &reading, &metal);
+        let (Some(split), Some((signature, row, substance)), Some((reading, s))) = (&splits[i], &found[i], &made[i]) else { continue };
+        let mut s = s.clone();
         let based = s.metalness == 0.0 || s.f0_from_art;
         let colour = colour_of(&Art { laid, m, split }, i, clean[i].level, clean[i].over, based, albedo_range(substance).is_some(), shows_pictures(substance.family));
-        // A row's own colour stands in the art's place. The art lays its light out as it does its colour: one map is both.
-        let own = reading.decided.colour.is_some() || row.set.albedo.is_some();
-        s.art = if own { s.art } else { colour.art };
-        s.texture[0] = if own { NO_TEXTURE } else { colour.slot };
+        // A row's own colour stands in the place of the art's gain and base. A review row's is a tint: the picture the art
+        // draws stays under it (Gearmo's face, a window's frame), and an art with none is that one colour. A signature's
+        // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
+        let flat = row.set.albedo.is_some();
+        s.art = if flat || reading.decided.colour.is_some() { s.art } else { colour.art };
+        s.texture[0] = if flat { NO_TEXTURE } else { colour.slot };
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
@@ -779,12 +805,23 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some([long(record, 32), long(record, 40)])
         };
         let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
-        if picture_lost(laid, m, split, substance.family, maps[0], own) {
+        if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+}
+
+/// A material's painted reflection at its own level: the mean of the maps it reads by the view, as a stage reads them.
+fn reflection_level(laid: &Laid, m: &super::model_ir::MaterialIr, split: &Split) -> Option<f64> {
+    let means: Vec<f64> = split
+        .view_maps
+        .iter()
+        .filter_map(|&n| laid.picture(m, n))
+        .map(|(p, _)| p.texels.iter().map(|t| (f64::from(t[0]) + f64::from(t[1]) + f64::from(t[2])) / 765.0).sum::<f64>() / p.texels.len().max(1) as f64)
+        .collect();
+    (!means.is_empty()).then(|| means.iter().sum::<f64>() / means.len() as f64)
 }
 
 /// A wrap's step (program_lit.hlsli kEnhWrapStep).
@@ -1190,6 +1227,39 @@ mod tests {
                 assert_eq!((lost(family, None, false), lost(family, None, true), lost(family, Some([1, 2]), false)), (kept, false, false));
             }
             assert!(!lost(Family::Water, None, false));
+        }
+    }
+
+    /// A review row's colour is laid over the picture an art draws, and stands alone where it draws none; only a
+    /// signature's albedo= leaves the picture out. Gearmo's own row (rt_materials.tsv), on a ball that bears his names.
+    #[test]
+    fn a_reviewed_colour_keeps_the_picture_under_it() {
+        use super::super::census_invariants::tests::{asset, ball, Asset};
+        use super::super::census_invariants::shipped;
+        use super::super::debake_map::Picture;
+        use super::super::rt_census::ATLAS_PAINT_FACE;
+        const PICTURE: [u64; 2] = [0x1122_3344_5566_7788, 0x99AA_BBCC_DDEE_FF01];
+        let atlas = asset("caretaker", [[200, 180, 120], [40, 40, 40]], |_| 1.0, "painted-metal", "");
+        // What the art is, the signature's settings, whether the record has the picture.
+        for (what, set, kept) in [(atlas.clone(), "", true), (atlas.clone(), "albedo=0.07,0.045,0.035", false), (Asset { seen: true, ..atlas }, "", false)] {
+            let (mut ir, pictures, mesh, posed): (_, Vec<Option<Picture>>, _, _) = ball(&what);
+            ir.materials[0].name = "BodyMat2_v".into();
+            let mut record = vec![0; super::super::texture::HEADER];
+            record[32..40].copy_from_slice(&PICTURE[0].to_le_bytes());
+            record[40..48].copy_from_slice(&PICTURE[1].to_le_bytes());
+            (ir.records, ir.textures[0].record) = (vec![record], 0);
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let split = art_split::split(m).unwrap();
+            let mut tables = shipped().unwrap();
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{:016x}\t\tpainted-metal\t{set}\tverified\tone colour\tcaretaker\n", laid.signature(m, &split).0);
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            let (made, _) = made_of("caretaker", &laid, &tables, &Written::default()).unwrap();
+            let s = &made[0].surface;
+            assert_eq!(s.art.gain, ATLAS_PAINT_FACE, "the row's colour, {set:?}");
+            assert_eq!((s.texture[0] & NO_TEXTURE != NO_TEXTURE, s.texture[3] == s.texture[0], made[0].maps[0]), (kept, true, kept.then_some(PICTURE)), "{set:?}");
+            // A record that drops the picture all the same stops the cook, the row's colour or not.
+            assert_eq!(picture_lost(&laid, m, &split, Family::Metal, None, !set.is_empty()), kept);
         }
     }
 
