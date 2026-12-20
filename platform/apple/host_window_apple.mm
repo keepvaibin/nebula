@@ -232,14 +232,24 @@ void set_key(int vk, int position, bool down) {
     if (vk == VK_LMENU || vk == VK_RMENU) g_input.keys.set_key(VK_MENU, down);
 }
 
+// The picture's pixels along one point of the window: 2 on a Retina display. A hidden test window has 1 on every display, as on
+// Windows and Linux (host_window_sdl.cpp), so a test's pictures have the size it names.
+CGFloat pixels_per_point(NSWindow* window) {
+    if (galaxy::render::host_window::hidden_window_mode_enabled() || window == nil || window.backingScaleFactor <= 0.0) {
+        return 1.0;
+    }
+    return window.backingScaleFactor;
+}
+
 // The window's picture in pixels, and its place for the renderer (host_window.h).
 void update_window_size() {
     if (g_view == nil) {
         return;
     }
-    const NSSize pixels = [(NSView*)g_view convertSizeToBacking:((NSView*)g_view).bounds.size];
-    const int width = static_cast<int>(std::lround(pixels.width));
-    const int height = static_cast<int>(std::lround(pixels.height));
+    const NSSize points = ((NSView*)g_view).bounds.size;
+    const CGFloat scale = pixels_per_point(((NSView*)g_view).window);
+    const int width = static_cast<int>(std::lround(points.width * scale));
+    const int height = static_cast<int>(std::lround(points.height * scale));
     if (width <= 0 || height <= 0) {
         return;
     }
@@ -258,9 +268,9 @@ void mouse_at(NSEvent* event) {
         return;
     }
     NSView* const view = (NSView*)g_view;
-    const NSPoint place = [view convertPointToBacking:[view convertPoint:event.locationInWindow fromView:nil]];
-    const NSSize pixels = [view convertSizeToBacking:view.bounds.size];
-    const bool inside = NSPointInRect([view convertPoint:event.locationInWindow fromView:nil], view.bounds);
+    const NSPoint place = [view convertPoint:event.locationInWindow fromView:nil];
+    const CGFloat scale = pixels_per_point(view.window);
+    const bool inside = NSPointInRect(place, view.bounds);
     const std::lock_guard<std::mutex> lock(g_input_mutex);
     if (g_mouse_look_held) {
         // Held for a first-person look: the cursor stays where it is; its motion is the look's (y down). A GCMouse gives
@@ -273,8 +283,8 @@ void mouse_at(NSEvent* event) {
         g_input.mouse_inside = true;
         return;
     }
-    g_input.finger_x = static_cast<float>(place.x);
-    g_input.finger_y = static_cast<float>(pixels.height - place.y);
+    g_input.finger_x = static_cast<float>(place.x * scale);
+    g_input.finger_y = static_cast<float>((view.bounds.size.height - place.y) * scale);
     g_input.finger_ms = galaxy::steady_ms();
     g_input.mouse_pointer = true;
     g_input.mouse_inside = inside;
@@ -1084,7 +1094,7 @@ bool text_wanted() {
 }
 - (void)viewDidChangeBackingProperties {
     [super viewDidChangeBackingProperties];
-    self.layer.contentsScale = self.window != nil ? self.window.backingScaleFactor : 1.0;
+    self.layer.contentsScale = galaxy::sdl::pixels_per_point(self.window);
 }
 // Files dropped on the window: a save to the save import, mods to the importer, Mii files to the Mii import
 // (native_settings_files_dropped).
@@ -1821,8 +1831,10 @@ void make_window(int width, int height) {
         screen = named;
     }
     const NSRect visible = screen.visibleFrame;
-    const NSRect content = NSMakeRect(0, 0, std::min<double>(std::max(width, 320), visible.size.width),
-                                      std::min<double>(std::max(height, 240), visible.size.height));
+    // A window someone sees fits the screen; a hidden test window is made as large as the test asks.
+    const bool hidden = hidden_window_mode_enabled();
+    const NSRect content = NSMakeRect(0, 0, std::min<double>(std::max(width, 320), hidden ? width : visible.size.width),
+                                      std::min<double>(std::max(height, 240), hidden ? height : visible.size.height));
     const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                                     NSWindowStyleMaskResizable;
     NSWindow* const window = [[NSWindow alloc] initWithContentRect:content styleMask:style backing:NSBackingStoreBuffered defer:NO
@@ -1842,7 +1854,7 @@ void make_window(int width, int height) {
     // In the middle of the screen's free area.
     const NSRect frame = window.frame;
     [window setFrameOrigin:NSMakePoint(NSMidX(visible) - frame.size.width / 2.0, NSMidY(visible) - frame.size.height / 2.0)];
-    ((NSView*)view).layer.contentsScale = window.backingScaleFactor;
+    ((NSView*)view).layer.contentsScale = pixels_per_point(window);
     g_window = window;
     g_view = view;
     g_layer.store((__bridge void*)((NSView*)view).layer, std::memory_order_release);
@@ -2006,7 +2018,7 @@ void resize_window_client(unsigned width, unsigned height) noexcept {
     using namespace galaxy::sdl;
     on_main(^{
         if (g_window != nil && g_view != nil) {
-            const CGFloat scale = g_window.backingScaleFactor > 0.0 ? g_window.backingScaleFactor : 1.0;
+            const CGFloat scale = pixels_per_point(g_window);
             [g_window setContentSize:NSMakeSize(static_cast<CGFloat>(width) / scale, static_cast<CGFloat>(height) / scale)];
         }
     });
