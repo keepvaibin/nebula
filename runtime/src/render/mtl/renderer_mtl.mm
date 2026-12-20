@@ -67,10 +67,6 @@ bool RendererMtl::initialize(int window_width, int window_height, const FrameMap
         *live_extent_ = scene_extent_ = scene_rectangle_ = frame;
         frame_slot_ = 0;
         frame_index_ = 0;
-        if (const char* const delay = std::getenv("NEBULA_TEST_RENDER_DELAY_MS"); delay != nullptr) {
-            test_delay_ms_ = static_cast<unsigned>(std::strtoul(delay, nullptr, 10));
-            std::fprintf(stderr, "[metal] test: the render thread sleeps %u ms before every 30th drawable\n", test_delay_ms_);
-        }
         if (window_ != nullptr) {
             window_shown_ = true;
         } else {
@@ -1389,9 +1385,6 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         content = galaxy::ContentViewport{0, 0, bb_w, bb_h};
     }
     (void)galaxy::g_presentation_content.publish(bb_w, bb_h, content);
-    if (test_delay_ms_ != 0u && ++test_delay_count_ % 30u == 0u) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(test_delay_ms_));
-    }
     @autoreleasepool {
         // The drawable is taken as late as the frame allows: it is one of a few, and held until it is shown. Where
         // the Metal display link runs it gives the drawable, with the time it will be shown; else the layer's own. A

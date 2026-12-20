@@ -609,6 +609,8 @@ public static class NebulaReleaseScan
         if (d == "github.com" && (l == "noreply" || l == "git")) return true;
         if (d == "example.com" || d == "example.org" || d == "example.net") return true;
         if (Regex.IsMatch(d, @"^[0-9]+x\.")) return true;
+        // NASM's name for a macro's own label ("..@900.end", dav1d's assembly): the Mac program's symbol table keeps them.
+        if (l == ".." && Regex.IsMatch(d, @"^[0-9]+\.[a-z]+$")) return true;
         return false;
     }
 
