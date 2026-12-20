@@ -1762,7 +1762,7 @@ struct SliderPlace {
     unsigned at = 0u;
 };
 
-SliderPlace settings_slider(unsigned tab, unsigned row, const std::vector<SettingsRow>& page) {
+SliderPlace settings_slider(unsigned tab, unsigned row, const std::vector<SettingsRow>& page, const std::vector<ControlsRowInfo>& controls) {
     SliderPlace place;
     if (settings_page_tab(tab)) {
         if (row < page.size()) {
@@ -1784,7 +1784,7 @@ SliderPlace settings_slider(unsigned tab, unsigned row, const std::vector<Settin
     }
     if (tab != kControlsTab) return place;
     const galaxy::input::SchemeTuning& tuning = s_controls_draft.tune(s_controls_scheme);
-    switch (controls_row(row).kind) {
+    switch (row < controls.size() ? controls[row].kind : ControlsRowInfo{}.kind) {
     case ControlsRow::PointerSpeed: along(tuning.pointer_speed, 0.2f, 0.2f, 6.0f); break;
     case ControlsRow::StickDeadzone: along(tuning.stick_deadzone, 0.0f, 0.02f, 0.5f); break;
     case ControlsRow::StickOuter: along(tuning.stick_outer, 0.5f, 0.02f, 1.0f); break;
@@ -1814,7 +1814,8 @@ void set_slider(unsigned target) {
     const auto place = [&] {
         return settings_slider(tab, row, settings_page_tab(tab) ? settings_page(tab, s_settings_draft, s_runtime_draft,
                                                                                 get_render_feature_caps())
-                                                                  : std::vector<SettingsRow>{});
+                                                                  : std::vector<SettingsRow>{},
+                               tab == kControlsTab ? controls_rows() : std::vector<ControlsRowInfo>{});
     };
     const auto text = [tab, row] {
         return native_settings_row_text(tab, row, s_settings_draft, s_runtime_draft, get_render_feature_caps());
@@ -6584,7 +6585,9 @@ std::string native_settings_row_text(
 }
 
 // A page's rows as a list of label and value, for the settings in `s_transaction`'s draft now.
-std::vector<ui::SettingLine> settings_page_lines(unsigned tab) {
+// A page's lines from its rows as already made: a settings page's, or the CONTROLS rows with the mods' actions among them.
+std::vector<ui::SettingLine> settings_page_lines(unsigned tab, const std::vector<SettingsRow>& page, const std::vector<ControlsRowInfo>& rows,
+                                                 const std::vector<galaxy::input::mod_actions::Listed>& actions) {
     std::vector<ui::SettingLine> lines;
     const RenderFeatureCaps caps = get_render_feature_caps();
     const auto add_text = [&lines](const std::string& text, bool setting) {
@@ -6595,7 +6598,6 @@ std::vector<ui::SettingLine> settings_page_lines(unsigned tab) {
         if (colon != std::string::npos) line.value = text.substr(colon + 2u);
     };
     if (settings_page_tab(tab)) {
-        const std::vector<SettingsRow> page = settings_page(tab, s_settings_draft, s_runtime_draft, caps);
         for (unsigned row = 0u; row < page.size(); ++row) {
             const SettingsRow& from = page[row];
             ui::SettingLine& line = lines.emplace_back();
@@ -6603,16 +6605,11 @@ std::vector<ui::SettingLine> settings_page_lines(unsigned tab) {
             line.label = from.label;
             line.value = from.value;
             line.words = from.names & 3u;
-            line.at = settings_slider(tab, row, page).at;
+            line.at = settings_slider(tab, row, page, rows).at;
             line.setting = !from.heading && from.buttons.empty() && static_cast<bool>(from.change) && from.list == 0u;
             if (tab == 0u && from.label == "MONITOR") line.words |= ui::SettingLine::kValueName;
         }
     } else if (tab == kControlsTab) {
-        const std::vector<ControlsRowInfo> rows = controls_rows();
-        std::vector<galaxy::input::mod_actions::Listed> actions;
-        if (std::any_of(rows.begin(), rows.end(), [](const ControlsRowInfo& info) { return info.kind == ControlsRow::ModAction; })) {
-            actions = mod_action_list();
-        }
         for (const ControlsRowInfo& info : rows) {
             add_text(controls_row_text(info, actions), info.kind != ControlsRow::Device && info.kind != ControlsRow::WiimoteStatus);
             ui::SettingLine& line = lines.back();
@@ -6632,10 +6629,17 @@ std::vector<ui::SettingLine> settings_page_lines(unsigned tab) {
         const unsigned count = native_settings_row_count(tab);
         for (unsigned row = 0u; row < count; ++row) {
             add_text(native_settings_row_text(tab, row, s_settings_draft, s_runtime_draft, caps), true);
-            lines.back().at = settings_slider(tab, row, {}).at;
+            lines.back().at = settings_slider(tab, row, page, rows).at;
         }
     }
     return lines;
+}
+std::vector<ui::SettingLine> settings_page_lines(unsigned tab) {
+    const std::vector<ControlsRowInfo> rows = tab == kControlsTab ? controls_rows() : std::vector<ControlsRowInfo>{};
+    const bool listed = std::any_of(rows.begin(), rows.end(), [](const ControlsRowInfo& info) { return info.kind == ControlsRow::ModAction; });
+    return settings_page_lines(
+        tab, settings_page_tab(tab) ? settings_page(tab, s_settings_draft, s_runtime_draft, get_render_feature_caps()) : std::vector<SettingsRow>{},
+        rows, listed ? mod_action_list() : std::vector<galaxy::input::mod_actions::Listed>{});
 }
 
 // The same with the settings as they were before the player changed them.
@@ -7902,12 +7906,12 @@ NativeSettingsView build_native_settings_view() {
             s_before_scheme = s_controls_scheme;
             s_before_ms = now;
         }
-        const std::vector<bool> changed = ui::changed_lines(s_before, settings_page_lines(tab));
+        const std::vector<bool> changed = ui::changed_lines(s_before, settings_page_lines(tab, page, controls, actions));
         for (std::size_t row = 0u; row < view.rows.size() && row < changed.size(); ++row) view.rows[row].changed = changed[row];
     }
     view.selected_button = view.selected < view.rows.size() && view.rows[view.selected].buttons ? selected_settings_button() : 0u;
     for (unsigned row = 0; row < view.rows.size(); ++row) {
-        const SliderPlace place = settings_slider(tab, row, page);
+        const SliderPlace place = settings_slider(tab, row, page, controls);
         view.rows[row].slider_steps = place.steps;
         view.rows[row].slider_at = place.at;
     }
