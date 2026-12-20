@@ -89,6 +89,11 @@ for arch in $archs; do
     [ "$arch" = "$host_arch" ] || ordered="$ordered $arch"
 done
 
+# The source paths Rust keeps (panic texts) name no build machine's folders, as in build_linux.sh.
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+export RUSTFLAGS="--remap-path-prefix=$cargo_home=cargo --remap-path-prefix=$rustup_home=rustup --remap-path-prefix=$root=nebula"
+
 host_tree=
 for arch in $ordered; do
     common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$here/toolchain.cmake -DNEBULA_APPLE_LLVM=$tools/toolchain/llvm -DNEBULA_APPLE_LIBCXX=$tools/toolchain/libcxx -DNEBULA_APPLE_PLATFORM=macos -DNEBULA_APPLE_ARCH=$arch -DNEBULA_APPLE_SDK=$sdk"
@@ -160,6 +165,10 @@ else
     [ -n "$nomods" ] || cp "$work/macos-$1/game/libsmg_game.dylib" "$app/Contents/Frameworks/libsmg_game.dylib"
     cp "$work/macos-$1/game/libsmg_game_plain.dylib" "$app/Contents/Frameworks/libsmg_game_plain.dylib"
 fi
+
+# The debug map names the build machine's object files: out, before the signature. The symbol table stays (a crash report
+# reads it).
+strip -S "$app/Contents/MacOS/Nebula" "$app/Contents/Frameworks/"*.dylib
 
 # The programs' and the renderer's own Metal libraries, when the build machine had Apple's compiler to make them (the
 # same for every processor: the first build's).

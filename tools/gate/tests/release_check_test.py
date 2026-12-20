@@ -226,6 +226,15 @@ def setup_exe(path, zipped):
         raise OSError("the PAYLOAD resource could not be written: %d" % ctypes.get_last_error())
 
 
+def assembler_labels(folder):
+    """The names NASM gives a macro's own labels, as a Mac program's symbol table holds them: no e-mail address."""
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": b"\0..@900.end\0..@1034.branch_instr\0"}))
+
+
+def planted_mail_like_label(folder):
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": ("\0..%s\0" % MAIL).encode()}))
+
+
 def clean_setup(folder):
     setup_exe(folder / "Nebula-Setup.exe", payload(False))
 
@@ -253,6 +262,8 @@ if SEVEN_ZIP.is_file():
 else:
     case("an AppImage with no 7-Zip to unpack it", planted_appimage, False, ["7-Zip (7z.exe)", "is not installed"])
 
+case("an assembler's own labels are no e-mail address", assembler_labels, True)
+case("an e-mail address written like one is found", planted_mail_like_label, False, ["files/nebula: e-mail address"])
 check(MAIL.encode() not in payload(True) and MAIL.encode() in payload(False),
       "the planted payload shows its address only unpacked; the clean one only in its compressed bytes")
 case("a Setup in the folder: its payload's compressed bytes are not read as text", clean_setup, True)
@@ -263,4 +274,4 @@ case("a Setup in the folder and named by -Installer: checked once", planted_setu
 if failures:
     print("release_check_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
-print("release_check_test.py: pass (13 planted faults refused, 1 clean Setup passed)")
+print("release_check_test.py: pass (14 planted faults refused, the assembler labels and 1 clean Setup passed)")

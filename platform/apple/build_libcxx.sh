@@ -67,6 +67,8 @@ ninja=${NINJA:-ninja}
     -DCMAKE_C_COMPILER_TARGET="$triple" \
     -DCMAKE_CXX_COMPILER_TARGET="$triple" \
     -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+    "-DCMAKE_C_FLAGS=-ffile-prefix-map=$src=llvm" \
+    "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$src=llvm" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DLLVM_ENABLE_RUNTIMES="libcxx;libcxxabi" \
     -DLLVM_INCLUDE_TESTS=OFF \

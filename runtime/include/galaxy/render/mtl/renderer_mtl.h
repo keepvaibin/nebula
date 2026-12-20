@@ -989,10 +989,6 @@ private:
     std::chrono::milliseconds link_retry_wait_{1'000};
     bool window_unseen_ = false;  // the last frame presented nothing: the window could not be seen
     int display_fills_ = -1;
-    // A test's late render thread (NEBULA_TEST_RENDER_DELAY_MS, I-006's proof): that many milliseconds slept before
-    // every 30th picture's drawable is asked.
-    unsigned test_delay_ms_ = 0u;
-    std::uint64_t test_delay_count_ = 0;
     struct PresentStats {
         std::int64_t window_start_qpc = 0;
         std::int64_t last_present_qpc = 0;
