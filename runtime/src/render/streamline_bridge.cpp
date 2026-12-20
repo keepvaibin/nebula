@@ -183,6 +183,10 @@ using streamline_common::result_name;
 namespace streamline {
 
 bool startup(const std::wstring& directory, bool frame_generation) noexcept {
+    static bool elsewhere = false;  // CommonPlace::same: no later start either
+    if (elsewhere) {
+        return false;
+    }
     if (g_api.initialized) {
         return true;
     }
@@ -291,11 +295,18 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
         preferences.engineVersion = "Nebula";
         preferences.projectId = "7c3e2b1a-5d4f-4e8a-9b6c-1f2e3d4c5b6a";
         preferences.renderAPI = sl::RenderAPI::eD3D12;
+        streamline_common::common_place.give();
         const auto init_from = std::chrono::steady_clock::now();
         const sl::Result result = api.init(preferences, sl::kSDKVersion);
         boot_part("slInit", init_from);
         if (result != sl::Result::eOk) {
             std::cerr << "[streamline] slInit: " << result_name(result) << '\n';
+            return false;
+        }
+        if (!streamline_common::common_place.same()) {
+            elsewhere = true;
+            std::cerr << "[streamline] its library came to another address than at the last start: it stays off until the next start of the game\n";
+            (void)api.shutdown();
             return false;
         }
         api.initialized = true;
@@ -563,7 +574,12 @@ void shutdown() noexcept {
             g_reflex = ReflexBackend{};
             g_generation.shutdown();
         },
-        [] { return g_api.shutdown(); });
+        [] {
+            streamline_common::common_place.note();
+            const sl::Result ended = g_api.shutdown();
+            streamline_common::common_place.keep();
+            return ended;
+        });
     if (result != sl::Result::eOk) {
         std::cerr << "[streamline] slShutdown: " << result_name(result) << '\n';
     }

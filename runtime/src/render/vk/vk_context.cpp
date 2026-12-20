@@ -1721,9 +1721,11 @@ bool Context::initialize(const std::string& chosen_gpu, bool validation,
     }
 #if defined(_WIN32)
     if (dlss_device) {
-        (void)streamline_vk::attach(instance_, physical_, device_, queue_family_, 1u, generation_device, optical_flow_family);
+        const bool attached =
+            streamline_vk::attach(instance_, physical_, device_, queue_family_, 1u, generation_device, optical_flow_family);
         // The surface again, through Streamline: it finds the window from it. The window and its queue support stay the same.
-        if ((generation_device || streamline_vk::presents_through_streamline()) && create_surface && window_surface != VK_NULL_HANDLE) {
+        // Never where it did not take the device: the swap chain is the driver's own then.
+        if (attached && streamline_vk::presents_through_streamline() && create_surface && window_surface != VK_NULL_HANDLE) {
             streamline_vk::hook_surface_calls(instance_);
             vkDestroySurfaceKHR(instance_, window_surface, nullptr);
             window_surface = create_surface(instance_);
@@ -1903,19 +1905,21 @@ void Context::shutdown(bool lost) noexcept {
         const auto destroy_cache = reinterpret_cast<PFN_vkDestroyPipelineCache>(vkGetDeviceProcAddr(device_, "vkDestroyPipelineCache"));
         const auto destroy_device = reinterpret_cast<PFN_vkDestroyDevice>(vkGetDeviceProcAddr(device_, "vkDestroyDevice"));
         if (compiles) {
-            std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made beside it\n");
+            std::fprintf(stderr, "[vulkan] the lost device still compiles: it goes when that is done, and the new one is made %s\n",
+                         kLostDeviceFirst ? "after it" : "beside it");
         }
-        std::promise<void> go;
-        retired_.emplace_back([go = go.get_future(), finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
+        std::promise<void> go, rested;
+        retired_.emplace_back([go = go.get_future(), rested = rested.get_future(), finish = std::exchange(finish_retired_, {}), caches = std::exchange(retired_caches_, {}), device = device_,
                                instance = instance_, messenger = messenger_, destroy_cache, destroy_device,
                                destroy_messenger = vkDestroyDebugUtilsMessengerEXT, destroy_instance = vkDestroyInstance, &ended = retired_ended_] {
             for (const std::function<void()>& step : finish) {
                 step();
             }
-            // Only once the new device is made. NVIDIA's driver ends with a process's last device, and waits for threads of
-            // its own then: up to 26 s with every processor busy, and no instance is made meanwhile (F-003). Beside another
-            // device the same end takes a tenth of a second.
+            // Only once the new device is made (but see kLostDeviceFirst). NVIDIA's driver ends with a process's last
+            // device, and waits for threads of its own then: up to 26 s with every processor busy, and no instance is made
+            // meanwhile (F-003). Beside another device the same end takes a tenth of a second.
             go.wait();
+            (void)rested.wait_for(kLostDeviceRest);
             const auto began = std::chrono::steady_clock::now();
             core::RestoreThreads lifted;  // the new device's calls wait behind what follows
 #if defined(_WIN32)
@@ -1934,12 +1938,16 @@ void Context::shutdown(bool lost) noexcept {
             ended.fetch_add(1u, std::memory_order_release);
         });
         held_.push_back(std::move(go));
-        std::fprintf(stderr, "[vulkan] the lost device's end: idle and cache %.0f ms, Streamline %.0f, its memory %.0f; it goes once the new one is made\n",
-                     idle_ms, streamline_ms, memory_ms);
+        resting_.push_back(std::move(rested));
+        std::fprintf(stderr, "[vulkan] the lost device's end: idle and cache %.0f ms, Streamline %.0f, its memory %.0f; it goes %s\n",
+                     idle_ms, streamline_ms, memory_ms, kLostDeviceFirst ? "now" : "once the new one is made");
         device_ = VK_NULL_HANDLE;
         instance_ = VK_NULL_HANDLE;
         messenger_ = VK_NULL_HANDLE;
         pipeline_barrier2_ = nullptr;
+        if constexpr (kLostDeviceFirst) {
+            join_retired();
+        }
     }
     if (device_ != VK_NULL_HANDLE) {
         vkDestroyDevice(device_, nullptr);
@@ -1972,6 +1980,10 @@ void Context::let_retired_go() noexcept {
 
 void Context::join_retired() noexcept {
     let_retired_go();
+    for (std::promise<void>& rested : resting_) {
+        rested.set_value();
+    }
+    resting_.clear();
     for (std::thread& thread : retired_) {
         thread.join();
     }

@@ -1539,6 +1539,7 @@ void RenderCore::render_thread_main() {
 #if defined(_WIN32)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
+    core::RestoreThreads::prepare();
     {
         // Opt the process out of EcoQoS throttling, so hybrid CPUs do not park the
         // simulation, render or audio threads on efficiency cores.
@@ -2012,6 +2013,9 @@ void RenderCore::render_loop() {
         }
 
         render_work_ends();
+        if (have_chunk) {
+            core::RestoreThreads::frame_done();
+        }
         if (have_chunk && chunk.present_only) {
             std::lock_guard<std::mutex> lock(queue_mutex_);
             if (present_chunks_in_flight_ != 0u) {

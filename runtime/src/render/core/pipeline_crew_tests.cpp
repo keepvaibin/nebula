@@ -256,16 +256,149 @@ bool a_low_thread_is_lifted_for_a_restore() {
     }
     return ok;
 }
+
+// The lift with the process's loader lock held by another thread, as a starved thread of the driver's holds it at a loss
+// (DUO1/F-003: restores of 20 to 82 s): no thread begins under it, so one started at the loss lifts nobody until it is free.
+bool a_lift_waits_for_no_loader_lock() {
+    using galaxy::render::core::RestoreThreads;
+    using Lock = LONG(NTAPI*)(ULONG flags, ULONG* state, void** cookie);
+    using Unlock = LONG(NTAPI*)(ULONG flags, void* cookie);
+    const HMODULE system = GetModuleHandleW(L"ntdll.dll");
+    const auto take = reinterpret_cast<Lock>(reinterpret_cast<void*>(GetProcAddress(system, "LdrLockLoaderLock")));
+    const auto leave = reinterpret_cast<Unlock>(reinterpret_cast<void*>(GetProcAddress(system, "LdrUnlockLoaderLock")));
+    if (!expect(take != nullptr && leave != nullptr, "the loader lock can be taken")) {
+        return false;
+    }
+    RestoreThreads::prepare();
+    Gate gate;
+    std::thread low([&gate] { gate.call(); });
+    gate.wait_inside();
+    const HANDLE thread = static_cast<HANDLE>(low.native_handle());
+    (void)SetThreadPriority(thread, THREAD_PRIORITY_IDLE);
+
+    std::atomic<bool> held{false}, go{false}, first{false}, second{false};
+    const auto lifted_within = [thread](std::chrono::milliseconds time) {
+        for (const auto began = Clock::now(); since(began) < time;) {
+            if (GetThreadPriority(thread) == RestoreThreads::kLifted) {
+                return true;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return false;
+    };
+    std::thread holder([&] {  // holds it for both looks, whatever they find, so nothing here can stand for ever
+        ULONG state = 0u;
+        void* cookie = nullptr;
+        (void)take(0u, &state, &cookie);
+        held.store(true);
+        while (!go.load()) {
+            std::this_thread::sleep_for(1ms);
+        }
+        first.store(lifted_within(1000ms));
+        (void)SetThreadPriority(thread, THREAD_PRIORITY_IDLE);  // sinks again, or is another just begun
+        second.store(lifted_within(1000ms));
+        (void)leave(0u, cookie);
+    });
+    while (!held.load()) {
+        std::this_thread::sleep_for(1ms);
+    }
+    go.store(true);
+    RestoreThreads lifted;
+    holder.join();
+    (void)lifted.end();
+    const bool ok = expect(first.load(), "a low thread is lifted while the loader lock is held") &
+                    expect(second.load(), "and lifted again while it still is") &
+                    expect(GetThreadPriority(thread) == THREAD_PRIORITY_IDLE, "and has its own priority back");
+    gate.open.store(true);
+    low.join();
+    return ok;
+}
+
+// After a restore a frame that does not end lifts every low thread again, ours too, and the next frame lets them sink: a game
+// stood 110 s behind its own workers and the driver's. With frames going on, ours stay as low as they were.
+bool a_stuck_frame_lifts_again() {
+    using galaxy::render::core::RestoreThreads;
+    Gate gate;
+    std::thread low([&gate] { gate.call(); });
+    gate.wait_inside();
+    const HANDLE thread = static_cast<HANDLE>(low.native_handle());
+    (void)SetThreadPriority(thread, THREAD_PRIORITY_LOWEST);
+    const auto reaches = [thread](int priority, bool frames, std::chrono::milliseconds time) {
+        for (const auto began = Clock::now(); since(began) < time;) {
+            if (frames) {
+                RestoreThreads::frame_done();
+            }
+            if (GetThreadPriority(thread) == priority) {
+                return true;
+            }
+            std::this_thread::sleep_for(2ms);
+        }
+        return false;
+    };
+    RestoreThreads restore;
+    (void)restore.end();
+    bool ok = expect(!reaches(RestoreThreads::kLifted, true, 500ms), "no thread of ours is lifted while frames end");
+    ok &= expect(reaches(RestoreThreads::kLifted, false, 2000ms), "a frame that does not end lifts it");
+    ok &= expect(reaches(THREAD_PRIORITY_LOWEST, true, 2000ms), "and the next frame lets it sink");
+    gate.open.store(true);
+    low.join();
+    return ok;
+}
+
+DWORD WINAPI wait_as_a_driver(void* done) { return WaitForSingleObject(static_cast<HANDLE>(done), INFINITE); }
+
+// The driver's own low threads (here: those that begin in this program) keep the normal priority for a while after a restore,
+// as it still ends and begins some; then they have their own back. A second restore meanwhile still knows which that was.
+bool a_drivers_thread_is_low_again_only_later() {
+    using galaxy::render::core::RestoreThreads;
+    using galaxy::render::core::ThreadLifter;
+    const HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const HANDLE thread = CreateThread(nullptr, 0u, wait_as_a_driver, done, 0u, nullptr);
+    (void)SetThreadPriority(thread, THREAD_PRIORITY_IDLE);
+    const HMODULE self = GetModuleHandleW(nullptr);
+    bool ok = true;
+    for (int restore = 0; restore < 2; ++restore) {
+        RestoreThreads lifted(self);
+        std::this_thread::sleep_for(50ms);
+        ok &= expect(GetThreadPriority(thread) == RestoreThreads::kLifted, "a driver's thread is lifted");
+        (void)lifted.end();
+        RestoreThreads::frame_done();
+        ok &= expect(GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL, "and stays at the normal priority after the end");
+    }
+    (void)SetThreadPriority(thread, THREAD_PRIORITY_LOWEST);  // as a thread begun now would be
+    for (const auto began = Clock::now(); since(began) < 200ms;) {
+        RestoreThreads::frame_done();
+        std::this_thread::sleep_for(2ms);
+    }
+    ok &= expect(GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL, "one lowered after the end is raised too");
+    const auto began = Clock::now();
+    while (GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL && since(began) < ThreadLifter::kAfter + 5000ms) {
+        RestoreThreads::frame_done();
+        std::this_thread::sleep_for(10ms);
+    }
+    ok &= expect(GetThreadPriority(thread) == THREAD_PRIORITY_LOWEST, "and has its own priority back later");
+    SetEvent(done);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    CloseHandle(done);
+    return ok;
+}
 #endif
 
 }  // namespace
 
 int main() {
-    bool ok = a_held_worker_is_left() & a_quick_call_is_waited_for() & a_worker_at_its_own_work_is_never_left() &
+    bool ok = true;
+#if defined(_WIN32)
+    ok &= a_lift_waits_for_no_loader_lock();  // first: once a lift has been, its thread has begun whenever that was
+#endif
+    ok &= a_held_worker_is_left() & a_quick_call_is_waited_for() & a_worker_at_its_own_work_is_never_left() &
                     a_worker_that_sinks_again_is_raised_again() & a_lock_held_by_a_sunken_worker_comes_back() &
                     no_call_begins_after_a_stop() & every_worker_is_accounted_for();
 #if defined(_WIN32)
     ok &= a_low_thread_is_lifted_for_a_restore();
+    ok &= a_stuck_frame_lifts_again();
+    ok &= a_drivers_thread_is_low_again_only_later();
 #endif
     std::puts(ok ? "pipeline crew tests passed" : "pipeline crew tests FAILED");
     return ok ? 0 : 1;

@@ -9,6 +9,7 @@
 #include <iterator>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -159,6 +160,41 @@ void a_closed_door_answers() {
     check(door.ask(5u, [] { return 1u; }) == 5u, "shut again");
 }
 
+// A caller inside holds up close() alone: whoever asks meanwhile is turned away at once, not made to wait for the lock
+// (and close() then never waits behind one who asks again and again).
+void a_closing_door_turns_callers_away() {
+    PluginDoor door;
+    door.open();
+    std::atomic<bool> inside{false}, leave{false}, closed{false}, answered{false};
+    std::thread caller([&] {
+        (void)door.ask(0u, [&] {
+            inside = true;
+            while (!leave) std::this_thread::yield();
+            return 1u;
+        });
+    });
+    while (!inside) std::this_thread::yield();
+    std::thread closing([&] {
+        door.close();
+        closed = true;
+    });
+    // One asker after another: whoever asked before the door shut waits for the lock, as it should.
+    std::vector<std::thread> asking;
+    for (unsigned i = 0u; i < 50u && !answered; ++i) {
+        asking.emplace_back([&] {
+            if (door.ask(5u, [] { return 1u; }) == 5u && !leave) answered = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    check(answered, "a closing door answers at once, whoever is inside");
+    check(!closed, "and the close still waits for the caller inside");
+    leave = true;
+    caller.join();
+    closing.join();
+    for (std::thread& asker : asking) asker.join();
+    check(closed && door.ask(5u, [] { return 1u; }) == 5u, "then it is shut");
+}
+
 std::string text_of(const char* path) {
     std::ifstream file(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
@@ -182,6 +218,7 @@ void both_renderers_take_it() {
 
 int main() {
     a_closed_door_answers();
+    a_closing_door_turns_callers_away();
     no_call_after_the_plugins_went();
     the_old_order_is_seen();
     both_renderers_take_it();

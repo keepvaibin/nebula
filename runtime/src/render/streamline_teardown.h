@@ -12,6 +12,7 @@
 #include "galaxy/input/input_sample_hook.h"
 #include "galaxy/math/latency_policy.h"
 
+#include <atomic>
 #include <mutex>
 #include <utility>
 
@@ -21,23 +22,32 @@ namespace galaxy::render::streamline_common {
 class PluginDoor {
 public:
     void open() noexcept {
+        const std::lock_guard<std::mutex> turn(turn_);
         const std::lock_guard<std::mutex> lock(lock_);
-        open_ = true;
+        open_.store(true);
     }
+    // Shut first, then wait: whoever asks from here on is turned away at once, so the lock is free as soon as the one
+    // inside is done. Shut under the lock alone, a thread that asks again and again took it back each time (a waiting
+    // thread has no turn on Windows), and the end of Streamline waited for minutes.
     void close() noexcept {
+        const std::lock_guard<std::mutex> turn(turn_);  // no open() undoes it while it waits
+        open_.store(false);
         const std::lock_guard<std::mutex> lock(lock_);
-        open_ = false;
     }
     // call()'s answer, or `closed` when the plugins are gone or not yet here.
     template <typename Answer, typename Call>
     [[nodiscard]] Answer ask(Answer closed, Call&& call) {
-        const std::lock_guard<std::mutex> lock(lock_);
-        return open_ ? std::forward<Call>(call)() : closed;
+        if (!open_.load()) {
+            return closed;
+        }
+        const std::lock_guard<std::mutex> lock(lock_);  // and asked again inside: it may have shut meanwhile
+        return open_.load() ? std::forward<Call>(call)() : closed;
     }
 
 private:
-    std::mutex lock_;
-    bool open_ = false;
+    std::mutex turn_;  // open() and close(), one after the other
+    std::mutex lock_;  // the caller inside
+    std::atomic<bool> open_{false};
 };
 
 // `forget` drops the plugin functions the pacer's lock guards; `unload` is slShutdown. Its answer is returned.

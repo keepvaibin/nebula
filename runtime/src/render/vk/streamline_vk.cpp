@@ -63,6 +63,10 @@ std::wstring g_directory;
 streamline_common::FrameGeneration g_generation;
 HMODULE g_interposer = nullptr;
 bool g_presents_hooked = false;
+// slInit or slSetVulkanInfo failed, or sl.common.dll came to another address (CommonPlace): a later start can crash or never return.
+// Streamline stays off until the program ends (DLSS is missing; the game plays on).
+bool g_given_up = false;
+bool g_fail_next_attach = false;  // fail_next_attach's
 // DLSS evaluations since the last present, and the most between two presents (Streamline's common plugin reports
 // "presentCommon() was not observed" past 60 evaluations without a present: its bookkeeping then waits).
 std::atomic<unsigned> g_evaluations_since_present{0u};
@@ -241,6 +245,9 @@ unsigned dlss_min_render_width(unsigned quality, unsigned output_width, unsigned
 namespace vk::streamline_vk {
 
 bool start() noexcept {
+    if (g_given_up) {
+        return false;
+    }
     if (g_api.initialized) {
         return true;
     }
@@ -319,9 +326,17 @@ bool start() noexcept {
         preferences.engineVersion = "Nebula";
         preferences.projectId = "7c3e2b1a-5d4f-4e8a-9b6c-1f2e3d4c5b6a";
         preferences.renderAPI = sl::RenderAPI::eVulkan;
+        streamline_common::common_place.give();
         sl::Result result = api.init(preferences, sl::kSDKVersion);
         if (result != sl::Result::eOk) {
-            std::cerr << "[streamline] slInit: " << static_cast<int>(result) << '\n';
+            g_given_up = true;
+            std::cerr << "[streamline] slInit: " << static_cast<int>(result) << "; it stays off until the next start of the game\n";
+            return false;
+        }
+        if (!streamline_common::common_place.same()) {
+            g_given_up = true;
+            std::cerr << "[streamline] its library came to another address than at the last start: it stays off until the next start of the game\n";
+            (void)api.shutdown();
             return false;
         }
         sl::FeatureRequirements requirements{};
@@ -507,9 +522,11 @@ bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std
         info.opticalFlowQueueIndex = 0u;
         info.useNativeOpticalFlowMode = true;
     }
-    sl::Result result = g_api.set_vulkan_info(info);
+    sl::Result result = std::exchange(g_fail_next_attach, false) ? sl::Result::eErrorExceptionHandler : g_api.set_vulkan_info(info);
     if (result != sl::Result::eOk) {
-        std::cerr << "[streamline] slSetVulkanInfo: " << static_cast<int>(result) << '\n';
+        g_given_up = true;
+        std::cerr << "[streamline] slSetVulkanInfo: " << static_cast<int>(result) << "; it stays off until the next start of the game\n";
+        shutdown();
         return false;
     }
     sl::AdapterInfo adapter{};
@@ -587,6 +604,8 @@ bool attach(VkInstance instance, VkPhysicalDevice physical, VkDevice device, std
     return true;
 }
 
+void fail_next_attach() noexcept { g_fail_next_attach = true; }
+
 void hook_surface_calls(VkInstance instance) noexcept {
     if (g_interposer == nullptr) {
         return;
@@ -617,7 +636,12 @@ void shutdown() noexcept {
             g_reflex = ReflexBackend{};
             g_generation.shutdown();
         },
-        [] { return g_api.shutdown(); });
+        [] {
+            streamline_common::common_place.note();
+            const sl::Result ended = g_api.shutdown();
+            streamline_common::common_place.keep();
+            return ended;
+        });
     if (result != sl::Result::eOk) {
         std::cerr << "[streamline] slShutdown: " << static_cast<int>(result) << '\n';
     }
