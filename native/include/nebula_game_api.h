@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 187u
+#define NEBULA_GAME_API_VERSION 188u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -924,17 +924,13 @@ typedef struct NebulaSettingsView {
     uint32_t picture_height;
     uint32_t help_as_is; /* 1: `help` is already in the played language (a mod's refusal, as the validator words it):
                             shown as is, not translated */
-    /* The benchmark's frame rate graph in `picture` (NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS' summary); 0 otherwise.
-       The plot inside the picture, in texels: 0 FPS at `graph_bottom`, `graph_top_fps` at `graph_top`. The scale's
-       lines are every `graph_step_fps`; the game writes their values, names the 60 and 30 FPS lines and numbers
-       the stages, each from its column in `graph_stage_starts` (`graph_stage_count` of them, the first at
-       `graph_left`). */
-    uint32_t graph_left;
-    uint32_t graph_top;
-    uint32_t graph_right;
-    uint32_t graph_bottom;
-    float graph_top_fps;
-    float graph_step_fps;
+    /* The benchmark's frames along the run (NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS' summary); 0 and NULL otherwise:
+       `graph_columns` mean frame times and as many longest ones, in milliseconds, which the game draws as its two
+       graphs (NebulaBenchmarkSummary.hpp), and the column each stage starts at (`graph_stage_count` of them, the
+       first 0). */
+    uint32_t graph_columns;
+    const float* graph_mean_ms;
+    const float* graph_longest_ms;
     uint32_t graph_stage_count;
     const uint32_t* graph_stage_starts;
     /* 1: the scene plays under the menu (a mod's live pause), given no controls, so the menu does not hold it; it holds

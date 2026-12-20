@@ -2,7 +2,10 @@
 // The benchmark's run panel as it is drawn (native/petari/include/Game/Screen/NebulaRunPanel.hpp, NebulaRunGraph.hpp): its
 // bands stand under one another and inside the card on every shape of screen, the two lists beside one another, and the
 // graph's line and bars land in their own places once the pane has turned them over, not on another row's words.
+#include "Game/Screen/NebulaBenchmarkSummary.hpp"
 #include "Game/Screen/NebulaRunPanel.hpp"
+
+#include "galaxy/ui/settings_benchmark_page.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -24,6 +27,9 @@ void expect(bool ok, const std::string& where, const char* what, double a = 0.0,
     ++failures;
     std::fprintf(stderr, "FAIL: %s: %s (%.3f, %.3f)\n", where.c_str(), what, a, b);
 }
+
+// The summary's graphs take every moment the host sends.
+static_assert(galaxy::ui::kBenchmarkGraphColumns <= NebulaBenchmarkSummary::cColumnsMost);
 
 constexpr float kCapHeight = 0.52f;  // NebulaUi's cCapHeight; the source check below holds it to that
 // The least clear room between two bands, and between anything and the card's edge.
@@ -173,8 +179,8 @@ int main() {
 
     // The game draws the graph through toPane, and its capitals are as high as they are here.
     const std::string menu = text_of(NEBULA_GAME_SCREEN "/src/Game/Screen/NebulaSettingsMenu.cpp");
-    const std::size_t pane = menu.find("class RunGraphPane");
-    const std::size_t end = pane == std::string::npos ? pane : menu.find("NebulaRunGraph::Quads mQuads;", pane);
+    const std::size_t pane = menu.find("void drawQuads(");
+    const std::size_t end = pane == std::string::npos ? pane : menu.find("class RunGraphPane", pane);
     const std::string draws = end == std::string::npos ? std::string() : menu.substr(pane, end - pane);
     expect(draws.find("NebulaRunGraph::toPane(pFrom[i])") != std::string::npos && draws.find("pFrom[i].y") == std::string::npos, "the game",
            "its graph goes through toPane");

@@ -125,6 +125,7 @@ SettingsView settings_of(const Value* s) {
     view.bloom = whole_at(s, "bloom");
     view.aspect_mode = whole_at(s, "aspect_mode");
     view.ambient_occlusion = bool_at(s, "ambient_occlusion");
+    view.ambient_occlusion_ssao = known_bool(s, "ambient_occlusion_ssao");
     view.enhanced_lighting = bool_at(s, "enhanced_lighting");
     view.vsync_interval = whole_at(s, "vsync_interval");
     view.frame_generation = whole_at(s, "frame_generation");
@@ -325,6 +326,7 @@ std::vector<std::pair<std::string, std::string>> settings_fields(const SettingsV
     whole("smaa_quality", s.smaa_quality);
     maybe("anisotropic_filtering", s.anisotropic_filtering);
     flag("ambient_occlusion", s.ambient_occlusion);
+    maybe_flag("ambient_occlusion_ssao", s.ambient_occlusion_ssao);
     flag("enhanced_lighting", s.enhanced_lighting);
     whole("bloom", s.bloom);
     maybe_flag("curved_surfaces", s.curved_surfaces);
@@ -416,205 +418,67 @@ bool read_result(const std::filesystem::path& file, ResultView& out) {
 
 // ---- the graph -----------------------------------------------------------------------------------------------------
 
-namespace {
-
-struct Color {
-    std::uint8_t r, g, b, a;
-};
-
-// The settings menu's palette (NebulaSettingsMenu.cpp), for a picture that sits in its white window: a pale panel, its
-// rules, the game's blues, a green and an amber for the 60 and 30 FPS lines, its warning red.
-constexpr Color kCard{238, 243, 251, 255};
-constexpr Color kGrid{180, 194, 222, 140};
-constexpr Color kSeparator{180, 194, 222, 255};
-constexpr Color kSpan{111, 166, 234, 80};
-constexpr Color kLine{47, 111, 208, 255};
-constexpr Color kSixty{46, 150, 90, 255};
-constexpr Color kThirty{214, 140, 30, 255};
-constexpr Color kStutter{200, 64, 46, 255};
-
-class Canvas {
-public:
-    Canvas(unsigned width, unsigned height) : image_{width, height, std::vector<std::uint8_t>(std::size_t{width} * height * 4u, 0u)} {}
-
-    void blend(int x, int y, Color c) {
-        if (x < 0 || y < 0 || x >= static_cast<int>(image_.width) || y >= static_cast<int>(image_.height) || c.a == 0u) return;
-        std::uint8_t* p = &image_.rgba[(static_cast<std::size_t>(y) * image_.width + static_cast<std::size_t>(x)) * 4u];
-        const unsigned a = c.a, keep = 255u - a;
-        const unsigned out_a = a + p[3] * keep / 255u;
-        if (out_a == 0u) return;
-        const auto mix = [&](std::uint8_t src, std::uint8_t dst) {
-            return static_cast<std::uint8_t>((src * a + dst * p[3] * keep / 255u) / out_a);
-        };
-        p[0] = mix(c.r, p[0]);
-        p[1] = mix(c.g, p[1]);
-        p[2] = mix(c.b, p[2]);
-        p[3] = static_cast<std::uint8_t>(out_a);
-    }
-
-    void fill(int x0, int y0, int x1, int y1, Color c) {
-        for (int y = std::max(0, y0); y < std::min<int>(y1, static_cast<int>(image_.height)); ++y) {
-            for (int x = std::max(0, x0); x < std::min<int>(x1, static_cast<int>(image_.width)); ++x) blend(x, y, c);
-        }
-    }
-
-    // A rounded rectangle (corners `radius`), each corner pixel by how much of it lies inside.
-    void rounded(int x0, int y0, int x1, int y1, int radius, Color c) {
-        for (int y = y0; y < y1; ++y) {
-            for (int x = x0; x < x1; ++x) {
-                const double dx = std::max({0.0, static_cast<double>(x0 + radius) - (x + 0.5), (x + 0.5) - (x1 - radius)});
-                const double dy = std::max({0.0, static_cast<double>(y0 + radius) - (y + 0.5), (y + 0.5) - (y1 - radius)});
-                const double cover = std::clamp(static_cast<double>(radius) + 0.5 - std::hypot(dx, dy), 0.0, 1.0);
-                if (cover > 0.0) blend(x, y, {c.r, c.g, c.b, static_cast<std::uint8_t>(c.a * cover)});
-            }
-        }
-    }
-
-    // A horizontal line `thickness` pixels high centred on y; dashed with `dash` pixels on and off when not 0.
-    void hline(int x0, int x1, int y, Color c, int thickness, int dash = 0) {
-        for (int x = x0; x < x1; ++x) {
-            if (dash == 0 || ((x - x0) / dash) % 2 == 0) fill(x, y - thickness / 2, x + 1, y - thickness / 2 + thickness, c);
-        }
-    }
-
-    // A vertical line `thickness` pixels wide from y0 to y1 (either order) at column x.
-    void vline(int x, int y0, int y1, Color c, int thickness) {
-        fill(x - thickness / 2, std::min(y0, y1), x - thickness / 2 + thickness, std::max(y0, y1) + 1, c);
-    }
-
-    Image take() { return std::move(image_); }
-
-private:
-    Image image_;
-};
-
-}  // namespace
-
-double graph_step(double top) noexcept {
-    constexpr double kBases[] = {1.0, 2.0, 2.5, 5.0};
-    for (double power = 1.0; power <= 1e7; power *= 10.0) {
-        for (const double base : kBases) {
-            if (top / (base * power) <= 6.0 + 1e-9) return base * power;
-        }
-    }
-    return top / 6.0;
-}
-
-double graph_top(double fps) noexcept {
-    const double wanted = std::isfinite(fps) ? std::max(fps, kGraphLeastTopFps) : kGraphLeastTopFps;
-    const double step = graph_step(wanted);
-    return std::ceil(wanted / step - 1e-9) * step;
-}
-
-FrameGraph draw_frame_graph(const std::vector<FrameList>& lists, unsigned part, unsigned width, unsigned height) {
-    std::vector<const FrameList*> shown;
-    std::size_t frames = 0u;
+FrameGraph frame_graph(const std::vector<FrameList>& lists, unsigned part, unsigned count) {
+    // The stages with their frames that took time, and how long each took.
+    struct Stage {
+        std::vector<float> ms;
+        double total = 0.0;
+    };
+    std::vector<Stage> stages;
+    double total = 0.0;
     for (const FrameList& list : lists) {
-        if (list.part == part && !list.frame_ms.empty()) {
-            shown.push_back(&list);
-            frames += list.frame_ms.size();
+        if (list.part != part) continue;
+        Stage stage;
+        for (const double ms : list.frame_ms) {
+            if (!std::isfinite(ms) || ms <= 0.0) continue;
+            stage.ms.push_back(static_cast<float>(ms));
+            stage.total += ms;
         }
+        if (stage.ms.empty()) continue;
+        total += stage.total;
+        stages.push_back(std::move(stage));
     }
     FrameGraph graph;
-    if (shown.empty() || width < kGraphMinWidth || height < kGraphMinHeight || width > kGraphMaxSide || height > kGraphMaxSide) {
-        return graph;
-    }
+    if (stages.empty() || count < kGraphLeastColumns || count > kGraphMostColumns || stages.size() > count) return graph;
 
-    // Lines and the panel's corners grow with the picture: about a pixel for every 340 of its width.
-    const int unit = std::max(1, static_cast<int>(std::lround(static_cast<double>(width) / 340.0)));
-    Canvas canvas(width, height);
-    const int w = static_cast<int>(width), h = static_cast<int>(height);
-    canvas.rounded(0, 0, w, h, 5 * unit, kCard);
-    const int pad = 4 * unit;
-    graph.left = static_cast<unsigned>(pad);
-    graph.top = static_cast<unsigned>(pad);
-    graph.right = static_cast<unsigned>(w - pad);
-    graph.bottom = static_cast<unsigned>(h - pad);
-    const int left = pad, right = w - pad, above = pad, below = h - pad;
-    const int plot_w = right - left, plot_h = below - above;
-
-    // Each column's frames: their rate (frames over their time), the rate of the slowest, and whether it stuttered.
-    struct Column {
-        std::size_t count = 0u;
-        double fps = 0.0, slowest_fps = 0.0;
-        bool stutter = false;
-    };
-    std::vector<Column> columns(static_cast<std::size_t>(plot_w));
-    const double per_column = static_cast<double>(frames) / static_cast<double>(plot_w);
-    std::size_t index = 0u;
-    std::size_t next_start = 0u;
-    std::size_t list = 0u, in_list = 0u;
-    double fastest = 0.0;
-    for (int column = 0; column < plot_w; ++column) {
-        const auto end = std::min(frames, static_cast<std::size_t>(std::llround((column + 1) * per_column)));
-        Column& c = columns[static_cast<std::size_t>(column)];
-        double high = 0.0, sum = 0.0;
-        for (; index < end; ++index) {
-            if (index == next_start) {
-                graph.stage_starts.push_back(static_cast<unsigned>(left + column));
-                next_start += shown[list]->frame_ms.size();
+    graph.mean_ms.reserve(count);
+    graph.longest_ms.reserve(count);
+    double before = 0.0;
+    unsigned start = 0u;
+    for (std::size_t s = 0u; s < stages.size(); ++s) {
+        const Stage& stage = stages[s];
+        before += stage.total;
+        // Its end by the time so far, a column for it and for each stage after it.
+        const unsigned after = static_cast<unsigned>(stages.size() - 1u - s);
+        const auto share = static_cast<unsigned>(std::lround(before / total * count));
+        const unsigned end = after == 0u ? count : std::clamp(share, start + 1u, count - after);
+        graph.stage_starts.push_back(start);
+        const unsigned columns = end - start;
+        std::size_t at = 0u;       // the next frame
+        double ended = 0.0;        // when the frames before it ended
+        for (unsigned column = 0u; column < columns; ++column) {
+            const double until = column + 1u == columns ? std::numeric_limits<double>::infinity() : stage.total * (column + 1u) / columns;
+            double sum = 0.0;
+            float longest = 0.0f;
+            std::size_t frames = 0u;
+            while (at < stage.ms.size() && ended + stage.ms[at] <= until) {
+                ended += stage.ms[at];
+                sum += stage.ms[at];
+                longest = std::max(longest, stage.ms[at]);
+                ++frames;
+                ++at;
             }
-            const double ms = shown[list]->frame_ms[in_list];
-            if (++in_list == shown[list]->frame_ms.size()) {
-                in_list = 0u;
-                ++list;
+            if (frames == 0u) {
+                // Inside one long frame (or past the last one, by rounding): that frame's time.
+                longest = stage.ms[std::min(at, stage.ms.size() - 1u)];
+                sum = longest;
+                frames = 1u;
             }
-            high = std::max(high, ms);
-            sum += ms;
-            ++c.count;
-            c.stutter = c.stutter || ms > kStutterMs;
+            graph.mean_ms.push_back(static_cast<float>(sum / static_cast<double>(frames)));
+            graph.longest_ms.push_back(longest);
         }
-        if (c.count == 0u || sum <= 0.0) {
-            c.count = 0u;
-            continue;
-        }
-        c.fps = 1000.0 * static_cast<double>(c.count) / sum;
-        c.slowest_fps = high > 0.0 ? 1000.0 / high : c.fps;
-        fastest = std::max(fastest, c.fps);
+        start = end;
     }
-    graph.top_fps = graph_top(fastest * 1.05);
-    graph.step_fps = graph_step(graph.top_fps);
-    const auto y_of = [&](double fps) {
-        return below - static_cast<int>(std::lround(std::clamp(fps / graph.top_fps, 0.0, 1.0) * plot_h));
-    };
-
-    // The scale's lines (the game writes their values beside the picture).
-    for (double fps = graph.step_fps; fps < graph.top_fps - 1e-6; fps += graph.step_fps) {
-        canvas.hline(left, right, y_of(fps), kGrid, unit);
-    }
-
-    // The frames: each column's band from its rate down to its slowest frame's (red where that frame stuttered), and the
-    // line through the rates. A column with no frame (fewer frames than columns) repeats the one before it.
-    std::vector<int> averages(static_cast<std::size_t>(plot_w), -1);
-    int previous_y = -1;
-    for (int column = 0; column < plot_w; ++column) {
-        const Column& c = columns[static_cast<std::size_t>(column)];
-        if (c.count == 0u) {
-            averages[static_cast<std::size_t>(column)] = previous_y;
-            continue;
-        }
-        const int x = left + column;
-        canvas.fill(x, y_of(c.fps), x + 1, y_of(c.slowest_fps) + 1, c.stutter ? kStutter : kSpan);
-        previous_y = y_of(c.fps);
-        averages[static_cast<std::size_t>(column)] = previous_y;
-    }
-    // The average over the bands: each column joined to the one before it, so steep steps stay one line.
-    for (int column = 0; column < plot_w; ++column) {
-        const int y = averages[static_cast<std::size_t>(column)];
-        if (y < 0) continue;
-        const int before = column > 0 ? averages[static_cast<std::size_t>(column - 1)] : -1;
-        canvas.vline(left + column, before >= 0 ? before : y, y, kLine, unit + 1);
-    }
-
-    // The 60 and 30 FPS lines over the frames, dashed (the game names them).
-    canvas.hline(left, right, y_of(60.0), kSixty, unit + 1, 6 * unit);
-    canvas.hline(left, right, y_of(30.0), kThirty, unit + 1, 6 * unit);
-
-    // Each stage after the first: a line at its start (the game numbers the stages over the picture).
-    for (std::size_t s = 1; s < graph.stage_starts.size(); ++s) {
-        canvas.vline(static_cast<int>(graph.stage_starts[s]), above, below, kSeparator, unit);
-    }
-    graph.image = canvas.take();
     return graph;
 }
 

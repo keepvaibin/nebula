@@ -329,11 +329,10 @@ inline constexpr int kJoyConRightHeldBit = 8;  // its R is held
 inline constexpr int kJoyConPairedBit = 16;    // a pair was just made
 inline constexpr int kJoyConLeftPressesShift = 8;    // 4 bits: the left halves' button presses, counted round
 inline constexpr int kJoyConRightPressesShift = 12;  // 4 bits: the right halves'
-// The benchmark's frame-time graph in a NativeSettingsView's picture (nebula_game_api.h graph_*): the plot in texels,
-// the scale in milliseconds, the column where each stage starts. All 0 when the picture is no graph.
+// The benchmark's frames as the results' summary draws them (nebula_game_api.h graph_*, bench::FrameGraph): each column's
+// mean and longest frame time in milliseconds, the column where each stage starts. Empty on any other page.
 struct NativeSettingsGraph {
-    unsigned left = 0u, top = 0u, right = 0u, bottom = 0u;
-    float top_fps = 0.0f, step_fps = 0.0f;
+    std::vector<float> mean_ms, longest_ms;
     std::vector<unsigned> stage_starts;
     bool operator==(const NativeSettingsGraph&) const = default;
 };
@@ -362,7 +361,7 @@ struct NativeSettingsView {
     std::string long_text;
     std::shared_ptr<const NativeSettingsPicture> picture;
     bool picture_header = false;  // the picture goes over the page's text (a mod's banner on its first ABOUT page)
-    NativeSettingsGraph graph;  // the picture's plot when it is the benchmark's frame-time graph
+    NativeSettingsGraph graph;
     // A question or a screen of its own is up (settings_subflow_locked): no page is turned, by key, button or swipe.
     bool locked = false;
     bool pending = false;  // changes wait to be applied

@@ -389,14 +389,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_compile_definitions(nebula_native PRIVATE NEBULA_UPDATE_CHECK=1)
     if(TARGET nebula_archive)
         # The diagnostics report modes (diag_report.h): zlib from the archive libraries, the update check's transport.
-        target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/diag_report.cpp"
+        target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/connectivity.cpp" "${nebula_root}/runtime/src/diag_report.cpp"
             "${nebula_root}/runtime/src/diag_seal.cpp")
         target_compile_definitions(nebula_native PRIVATE NEBULA_DIAG_REPORTS=1)
         # The report's seal (diag_seal.cpp): BoringSSL's HPKE.
         include("${nebula_root}/third_party/boringssl.cmake")
         target_link_libraries(nebula_native PRIVATE nebula_bssl_crypto)
     endif()
-    target_link_libraries(nebula_native PRIVATE "-framework Foundation" "-framework CFNetwork" "-framework Security")
+    target_link_libraries(nebula_native PRIVATE "-framework Foundation" "-framework CFNetwork" "-framework Network" "-framework Security")
 endif()
 
 # The app's Metal libraries beside the program (a development run reads them there; build_macos.sh puts them in the

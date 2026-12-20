@@ -19,10 +19,13 @@ namespace galaxy::ui::benchmark_menu {
 
 // The host's report sending, where the build can send reports (NEBULA_DIAG_REPORTS and an endpoint): `send` starts
 // sending `result` on a thread of its own and answers with report_sent; `show`, where the system has a viewer for it
-// (desktops), opens exactly what a send seals. Set once, before the menu opens.
+// (desktops), opens exactly what a send seals; `online` whether the device has a way to the internet (connectivity.h
+// system_online): asked every two seconds at most while a result could be sent, on the menu's reader, never on the menu's
+// own thread. Sending is offered only while it says so; without it, always. Set once, before the menu opens.
 struct Reports {
     void (*send)(const std::filesystem::path& result) = nullptr;
     void (*show)(const std::filesystem::path& result) = nullptr;
+    bool (*online)() = nullptr;
 };
 void set_reports(const Reports& reports) noexcept;
 // The host's run in the running game (bench::Options::here): `start` starts it (false when it did not), `in_play` says

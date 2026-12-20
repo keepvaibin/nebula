@@ -94,6 +94,29 @@ std::string left_heading(std::string_view text) {
     return "#<" + std::string(text);
 }
 
+// Two groups side by side (a narrow window stacks them): each line of one beside the same line of the other, the second's
+// first cell marked as its start. Every line of a group has as many cells as its first.
+using Group = std::vector<std::vector<std::string>>;
+void two_groups(std::string& table, const Group& left, const Group& right) {
+    const std::size_t columns = left.empty() ? 0u : left.front().size();
+    for (std::size_t i = 0u; i < std::max(left.size(), right.size()); ++i) {
+        if (!table.empty()) table += '\n';
+        for (std::size_t c = 0u; c < columns; ++c) {
+            if (i < left.size()) table += left[i][c];
+            table += '\t';
+        }
+        if (i >= right.size()) {
+            table.pop_back();
+            continue;
+        }
+        table += '|';
+        for (std::size_t c = 0u; c < right[i].size(); ++c) {
+            if (c != 0u) table += '\t';
+            table += right[i][c];
+        }
+    }
+}
+
 const char* limiter_text(const bench::PartView& part) {
     if (part.frame_limited) return "FRAME RATE LIMIT";
     if (part.limiter == "gpu") return "THE GRAPHICS CARD";
@@ -186,7 +209,7 @@ BenchmarkPage stages_page(const bench::ResultView& r) {
 BenchmarkPage time_page(const bench::ResultView& r) {
     BenchmarkPage page{"WHERE THE TIME GOES", {}, false};
     const bench::PartView& part = main_part(r);
-    std::vector<std::pair<std::string, std::string>> time;
+    Group time;
     if (part.present && !part.stages.empty()) {
         // Each feature's passes under its one name, slowest first; a feature under 0.005 ms a frame is left out.
         std::vector<std::pair<std::string, double>> features;
@@ -207,43 +230,40 @@ BenchmarkPage time_page(const bench::ResultView& r) {
         features.erase(std::find_if(features.begin(), features.end(), [](const auto& f) { return f.second < 0.005; }),
                        features.end());
         if (!features.empty()) {
-            time.emplace_back(heading("GRAPHICS CARD, EACH FRAME"), "");
+            time.push_back({heading("GRAPHICS CARD, EACH FRAME"), ""});
             constexpr std::size_t kFeaturesShown = 6u;
             for (std::size_t i = 0u; i < features.size() && i < kFeaturesShown; ++i) {
-                time.emplace_back(features[i].first,
-                                  ms(features[i].second) + " (" + fixed(features[i].second * 100.0 / total, 0u) + "%)");
+                time.push_back({features[i].first,
+                                ms(features[i].second) + " (" + fixed(features[i].second * 100.0 / total, 0u) + "%)"});
             }
         }
         const std::string processor = heading("PROCESSOR, EACH FRAME");
-        time.emplace_back(processor, "");
-        if (part.game_ms >= 0.0) time.emplace_back("GAME THREAD", ms(part.game_ms));
-        if (part.render_ms >= 0.0) time.emplace_back("RENDER THREAD", ms(part.render_ms));
-        if (part.audio_ms >= 0.0) time.emplace_back("AUDIO", ms(part.audio_ms));
-        if (time.back().first == processor) time.pop_back();
+        time.push_back({processor, ""});
+        if (part.game_ms >= 0.0) time.push_back({"GAME THREAD", ms(part.game_ms)});
+        if (part.render_ms >= 0.0) time.push_back({"RENDER THREAD", ms(part.render_ms)});
+        if (part.audio_ms >= 0.0) time.push_back({"AUDIO", ms(part.audio_ms)});
+        if (time.back().front() == processor) time.pop_back();
     }
-    std::vector<std::pair<std::string, std::string>> device;
-    device.emplace_back(heading("HARDWARE"), "");
-    if (!r.gpu.empty()) device.emplace_back("GRAPHICS CARD", name_cell(r.gpu));
-    if (!r.driver.empty()) device.emplace_back("DRIVER", name_cell(r.driver, 40u));
-    if (r.gpu_memory_peak_mb != 0u) device.emplace_back("VIDEO MEMORY USED", std::to_string(r.gpu_memory_peak_mb) + " MB");
-    if (!r.cpu.empty()) device.emplace_back("PROCESSOR", name_cell(r.cpu));
-    if (r.logical_cores != 0u) device.emplace_back("LOGICAL PROCESSORS", std::to_string(r.logical_cores));
-    if (r.ram_mb != 0u) device.emplace_back("MEMORY", fixed(r.ram_mb / 1024.0, 0u) + " GB");
-    if (!r.os.empty()) device.emplace_back("SYSTEM", name_cell(r.os, 48u));
-    device.emplace_back("RENDERER", name_cell(renderer_name(r.backend)));
+    Group device;
+    device.push_back({heading("HARDWARE"), ""});
+    if (!r.gpu.empty()) device.push_back({"GRAPHICS CARD", name_cell(r.gpu)});
+    if (!r.driver.empty()) device.push_back({"DRIVER", name_cell(r.driver, 40u)});
+    if (r.gpu_memory_peak_mb != 0u) device.push_back({"VIDEO MEMORY USED", std::to_string(r.gpu_memory_peak_mb) + " MB"});
+    if (!r.cpu.empty()) device.push_back({"PROCESSOR", name_cell(r.cpu)});
+    if (r.logical_cores != 0u) device.push_back({"LOGICAL PROCESSORS", std::to_string(r.logical_cores)});
+    if (r.ram_mb != 0u) device.push_back({"MEMORY", fixed(r.ram_mb / 1024.0, 0u) + " GB"});
+    if (!r.os.empty()) device.push_back({"SYSTEM", name_cell(r.os, 48u)});
+    device.push_back({"RENDERER", name_cell(renderer_name(r.backend))});
     if (r.output_width != 0u && r.output_height != 0u) {
         std::string display = std::to_string(r.output_width) + "X" + std::to_string(r.output_height);
         if (r.refresh_hz > 0.0) display += ", " + fixed(r.refresh_hz, 0u) + " HZ";
-        device.emplace_back("DISPLAY", display);
+        device.push_back({"DISPLAY", display});
     }
-    // Side by side: the time on the left, the device on the right (a narrow window stacks them).
-    const std::size_t lines = std::max(time.size(), device.size());
-    for (std::size_t i = 0u; i < lines; ++i) {
-        const auto left = i < time.size() ? time[i] : std::pair<std::string, std::string>{};
-        const auto right = i < device.size() ? device[i] : std::pair<std::string, std::string>{};
-        std::string third = right.first.empty() ? std::string() : "<" + right.first;
-        if (!right.first.empty() && right.first[0] == '#') third = "#<" + right.first.substr(1);
-        line(page.table, {left.first, left.second, third, right.second});
+    // The time on the left, the device on the right; with no time measured, the device alone.
+    if (time.empty()) {
+        for (const auto& row : device) line(page.table, {row[0], row[1]});
+    } else {
+        two_groups(page.table, time, device);
     }
     return page;
 }
@@ -261,9 +281,10 @@ const char* choice_text(const std::string& name, const char* const (&names)[N], 
     return "\"-";
 }
 
-// The settings: the player's beside what ran. What ran is what the renderer told (ObservedView) where it tells it, else the
-// settings the run measured with (a run with no frame rate limit presents its own way). A setting the result does not know
-// has no line.
+// The settings as the menu's Graphics and Display pages name them, in those pages' sections: the player's beside what ran.
+// What ran is what the renderer told (ObservedView) where it tells it, else the settings the run measured with (a run with
+// no frame rate limit presents its own way). A setting the result does not know has no line, nor one whose row the menu
+// does not show either: anti-aliasing and MSAA under a temporal upscaler, MSAA and ambient occlusion under ray tracing.
 BenchmarkPage settings_page(const bench::ResultView& r) {
     BenchmarkPage page{"SETTINGS", {}, false};
     const bench::PartView& part = main_part(r);
@@ -274,44 +295,100 @@ BenchmarkPage settings_page(const bench::ResultView& r) {
         line(page.table, {"NO STAGE WAS MEASURED"});
         return page;
     }
-    if (!r.test_mode.empty()) line(page.table, {"TEST MODE", test_text(r.test_mode)});
-    line(page.table, {"", heading("YOUR SETTINGS"), heading("IN USE")});
+    const bool measured = part.present && !part.stages.empty();
+    const bool traced = asked.look == "ray_traced";
     // What ran: its value, or that the stages did not all run the same.
     const auto seen = [&](bool known, std::string value) {
         return known ? std::move(value) : std::string(ran.varied ? "VARIED" : "\"-");
     };
-    const auto row = [&](std::string_view label, const std::string& chosen, const std::string& used) {
-        line(page.table, {label, chosen, used});
+    const auto used = [&](std::string value) { return measured ? std::move(value) : std::string("\"-"); };
+    const auto head = [](Group& group, std::string_view title) {
+        // The columns' names over each group's first section alone.
+        const bool first = group.empty();
+        group.push_back({heading(title), first ? heading("YOUR SETTINGS") : "", first ? heading("IN USE") : ""});
     };
-    const bool measured = part.present && !part.stages.empty();
-    const bool traced = asked.look == "ray_traced";
+
+    Group graphics;
+    head(graphics, "GRAPHICS");
     static constexpr const char* kLooks[] = {"ORIGINAL", "ENHANCED", "RAY TRACED"};
     if (!asked.look.empty()) {
         const std::string look = choice_text(asked.look, render::kLookNames, kLooks);
-        row("LOOK", look, !measured ? "\"-" : !traced || !ran.known ? look : seen(ran.ray_tracing.has_value(), ran.ray_tracing.value_or(false) ? "RAY TRACED" : "NOT RUNNING"));
-    }
-    const std::string lines = asked.internal_height != 0u ? "\"" + std::to_string(asked.internal_height) + "p"
-                              : asked.render_scale        ? std::to_string(*asked.render_scale) + "%"
-                                                          : std::string("NATIVE");
-    row("INTERNAL RESOLUTION", lines,
-        seen(ran.scene_width != 0u, std::to_string(ran.scene_width) + "X" + std::to_string(ran.scene_height)));
-    if (asked.dynamic_resolution) {
-        const bool runs = ran.dynamic_resolution.value_or(false);
-        row("DYNAMIC RESOLUTION", on_off(*asked.dynamic_resolution),
-            seen(ran.dynamic_resolution.has_value(),
-                 runs && ran.resolution_share ? fixed(*ran.resolution_share * 100.0, 0u) + "%" : std::string(on_off(runs))));
+        graphics.push_back({"LOOK", look, !traced || !ran.known ? used(look)
+                                          : !measured ? "\"-"
+                                                      : seen(ran.ray_tracing.has_value(), ran.ray_tracing.value_or(false) ? "RAY TRACED" : "NOT RUNNING")});
     }
     if (!asked.upscaler_chosen.empty()) {
         static constexpr const char* kUpscalers[] = {"AUTO", "OFF", "\"DLSS", "\"FSR 3.1", "\"XeSS", "\"MetalFX", "\"SGSR 2", "\"FSR 1"};
-        row("UPSCALING", choice_text(asked.upscaler_chosen, render::kUpscalerNames, kUpscalers),
-            seen(!ran.upscaler.empty(), ran.upscaler == "none" ? std::string("OFF") : name_cell(ran.upscaler)));
+        graphics.push_back({"UPSCALING", choice_text(asked.upscaler_chosen, render::kUpscalerNames, kUpscalers),
+                            seen(!ran.upscaler.empty(), ran.upscaler == "none" ? std::string("OFF") : name_cell(ran.upscaler))});
     }
-    const auto smoothing = [](const bench::SettingsView& s, unsigned samples) {
-        // SMAA is off with MSAA (the menu's own rule).
-        return samples > 1u ? "\"MSAA " + std::to_string(samples) + "x" : std::string(s.aa != 0u ? "\"SMAA" : "OFF");
-    };
-    row("ANTI-ALIASING", smoothing(asked, asked.msaa_samples), seen(ran.msaa_samples != 0u, smoothing(with, ran.msaa_samples)));
-    row("AMBIENT OCCLUSION", on_off(asked.ambient_occlusion), measured ? on_off(with.ambient_occlusion) : "\"-");
+    // The menu's two sizes: the picture's, then the 3D scene's as a share of it. An older result has no share.
+    const auto size = [](unsigned width, unsigned height) { return std::to_string(width) + "X" + std::to_string(height); };
+    const std::string picture = asked.internal_height != 0u ? "\"" + std::to_string(asked.internal_height) + "p" : std::string("NATIVE");
+    const std::string scene = seen(ran.scene_width != 0u, size(ran.scene_width, ran.scene_height));
+    const bool shared = asked.render_scale.has_value();
+    graphics.push_back({"INTERNAL RESOLUTION", picture,
+                        !shared                       ? scene
+                        : asked.internal_height != 0u ? used(picture)
+                                                      : used(part.output_width != 0u ? size(part.output_width, part.output_height) : picture)});
+    if (shared) graphics.push_back({"RENDER SCALE", std::to_string(*asked.render_scale) + "%", scene});
+    if (asked.dynamic_resolution) {
+        const bool runs = ran.dynamic_resolution.value_or(false);
+        graphics.push_back({"DYNAMIC RESOLUTION", on_off(*asked.dynamic_resolution),
+                            seen(ran.dynamic_resolution.has_value(),
+                                 runs && ran.resolution_share ? fixed(*ran.resolution_share * 100.0, 0u) + "%" : std::string(on_off(runs)))});
+    }
+    const bool temporal = !ran.upscaler.empty() && ran.upscaler != "none" && ran.upscaler != "FSR 1";
+    if (!temporal) {
+        static constexpr const char* kSmoothing[] = {"OFF", "SMAA", "AUTO", "FXAA"};
+        const auto smoothing = [&](const bench::SettingsView& s) { return kSmoothing[std::min<std::size_t>(s.aa, std::size(kSmoothing) - 1u)]; };
+        graphics.push_back({"ANTI-ALIASING", smoothing(asked), used(smoothing(with))});
+    }
+    if (!temporal && !traced) {
+        const auto samples = [](unsigned count) { return count <= 1u ? std::string("OFF") : std::to_string(count) + "X"; };
+        graphics.push_back({"MSAA", samples(asked.msaa_samples), seen(ran.msaa_samples != 0u, samples(ran.msaa_samples))});
+    }
+    if (!traced) {
+        const auto occlusion = [](const bench::SettingsView& s) {
+            return !s.ambient_occlusion ? "OFF" : !s.ambient_occlusion_ssao ? "ON" : *s.ambient_occlusion_ssao ? "SSAO" : "GTAO";
+        };
+        graphics.push_back({"AMBIENT OCCLUSION", occlusion(asked), used(occlusion(with))});
+    }
+
+    Group rates;
+    if (asked.max_fps) {
+        // The menu's INTERPOLATION by the frame rate asked for (settings_model.cpp interpolation_of): none up to the game's own
+        // rate, nor where the display is no faster.
+        const auto interpolated = [&](const bench::SettingsView& s) {
+            const double rate = !s.max_fps || *s.max_fps > 0.0 ? s.max_fps.value_or(0.0) : r.refresh_hz;
+            return rate <= 0.0 || rate > 61.0;
+        };
+        const auto generated = [](unsigned mode) { return mode == 2u ? "FSR FRAME GENERATION" : "DLSS FRAME GENERATION"; };
+        const auto limit = [](const bench::SettingsView& s) {
+            return !s.max_fps ? std::string("\"-") : !std::isfinite(*s.max_fps) ? "UNLIMITED" : *s.max_fps > 0.0 ? fixed(*s.max_fps, 0u) + " FPS" : "MATCH REFRESH";
+        };
+        const bool between = asked.frame_generation != 0u || interpolated(asked);
+        head(rates, "FRAME RATE");
+        rates.push_back({"INTERPOLATION", asked.frame_generation != 0u ? generated(asked.frame_generation) : between ? "NATIVE" : "OFF",
+                         seen(ran.frame_generation.has_value(), ran.frame_generation.value_or(false) ? generated(asked.frame_generation)
+                                                                : interpolated(with)                 ? "NATIVE"
+                                                                                                     : "OFF")});
+        rates.push_back({between ? "TARGET FRAME RATE" : "FRAME RATE LIMIT", limit(asked), used(limit(with))});
+    }
+
+    Group display;
+    if (!asked.present_mode.empty() || asked.hdr) head(display, "DISPLAY");
+    if (!asked.present_mode.empty()) {
+        static constexpr const char* kModes[] = {"ON", "HALF THE REFRESH RATE", "FAST", "OFF"};
+        // A display that always waits does so whatever was chosen.
+        display.push_back({"VSYNC", choice_text(asked.present_mode, render::kPresentModeNames, kModes),
+                           used(with.vsync_interval == 0u && ran.waits_for_refresh.value_or(false) ? "ON"
+                                : with.vsync_interval == 0u && with.present_mode != "fast"         ? "OFF"
+                                                                                                   : choice_text(with.present_mode, render::kPresentModeNames, kModes))});
+    }
+    if (asked.hdr) display.push_back({"HDR", on_off(*asked.hdr), seen(ran.hdr.has_value(), on_off(ran.hdr.value_or(false)))});
+
+    Group rays;
     if (traced) {
         static constexpr const char* kPresets[] = {"LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
         static constexpr const char* kLevels[] = {"OFF", "LOW", "MEDIUM", "HIGH", "ULTRA"};
@@ -319,40 +396,43 @@ BenchmarkPage settings_page(const bench::ResultView& r) {
                                                                 "REFLECTIONS", "WATER, GLASS AND CRYSTALS", "VOLUMETRICS"};
         static constexpr const char* kDenoisers[] = {"AUTO", "RAY RECONSTRUCTION", "BUILT-IN"};
         const bool runs = ran.ray_tracing.value_or(measured);
+        head(rays, "RAY TRACING");
         if (!asked.rt_preset.empty()) {
-            row("RAY TRACING PRESET", choice_text(asked.rt_preset, render::kRtPresetNames, kPresets),
-                !measured ? "\"-" : !runs ? "NOT RUNNING" : choice_text(with.rt_preset, render::kRtPresetNames, kPresets));
+            rays.push_back({"RAY TRACING PRESET", choice_text(asked.rt_preset, render::kRtPresetNames, kPresets),
+                            used(!runs ? "NOT RUNNING" : choice_text(with.rt_preset, render::kRtPresetNames, kPresets))});
         }
         const auto level = [](const bench::SettingsView& s, std::size_t at) {
             return at < s.rt_levels.size() && s.rt_levels[at] < std::size(kLevels) ? kLevels[s.rt_levels[at]] : "\"-";
         };
         for (std::size_t p = 0u; p < asked.rt_levels.size() && p < std::size(kParts); ++p) {
-            row(kParts[p], level(asked, p), !measured ? "\"-" : runs ? level(with, p) : "OFF");
+            rays.push_back({kParts[p], level(asked, p), used(runs ? level(with, p) : "OFF")});
         }
         if (!asked.rt_denoiser.empty()) {
-            const std::string used = ran.denoiser == "ray reconstruction" ? "RAY RECONSTRUCTION"
-                                     : ran.denoiser == "metalfx denoised" ? "METALFX"
-                                     : ran.denoiser == "built-in"         ? "BUILT-IN"
-                                                                          : "NOT RUNNING";
-            row("DENOISER", choice_text(asked.rt_denoiser, render::kRtDenoiserNames, kDenoisers), seen(!ran.denoiser.empty(), used));
+            const std::string cleaned = ran.denoiser == "ray reconstruction" ? "RAY RECONSTRUCTION"
+                                        : ran.denoiser == "metalfx denoised" ? "METALFX"
+                                        : ran.denoiser == "built-in"         ? "BUILT-IN"
+                                                                             : "NOT RUNNING";
+            rays.push_back({"DENOISER", choice_text(asked.rt_denoiser, render::kRtDenoiserNames, kDenoisers), seen(!ran.denoiser.empty(), cleaned)});
         }
     }
-    if (!asked.present_mode.empty()) {
-        static constexpr const char* kModes[] = {"ON", "HALF THE REFRESH RATE", "FAST", "OFF"};
-        const std::string used = choice_text(with.present_mode, render::kPresentModeNames, kModes);
-        // A display that always waits does so whatever was chosen.
-        row("VSYNC", choice_text(asked.present_mode, render::kPresentModeNames, kModes),
-            !measured ? "\"-" : with.vsync_interval == 0u && ran.waits_for_refresh.value_or(false) ? "ON"
-                              : with.vsync_interval == 0u && with.present_mode != "fast"           ? "OFF"
-                                                                                                  : used);
+
+    // Two groups about as long as each other: the picture's settings beside the rest; with ray tracing, its own beside the
+    // picture's, and each other section, in order, under the side that is then shorter. Each side has the columns' names
+    // over it, so a section that now starts one gets them.
+    Group left = std::move(graphics);
+    Group right = traced ? std::move(rays) : Group{};
+    for (Group* const group : {&rates, &display}) {
+        if (group->empty()) continue;
+        Group& to = left.size() < right.size() ? left : right;
+        group->front()[1] = to.empty() ? heading("YOUR SETTINGS") : "";
+        group->front()[2] = to.empty() ? heading("IN USE") : "";
+        to.insert(to.end(), group->begin(), group->end());
     }
-    const auto limit = [](const bench::SettingsView& s) {
-        return !s.max_fps ? std::string("\"-") : !std::isfinite(*s.max_fps) ? "UNLIMITED" : *s.max_fps > 0.0 ? fixed(*s.max_fps, 0u) + " FPS" : "MATCH REFRESH";
-    };
-    if (asked.max_fps) row("FRAME RATE LIMIT", limit(asked), measured ? limit(with) : "\"-");
-    row("FRAME GENERATION", asked.frame_generation == 0u ? "OFF" : asked.frame_generation == 2u ? "\"FSR" : "\"DLSS",
-        seen(ran.frame_generation.has_value(), on_off(ran.frame_generation.value_or(false))));
-    if (asked.hdr) row("HDR", on_off(*asked.hdr), seen(ran.hdr.has_value(), on_off(ran.hdr.value_or(false))));
+    if (right.empty()) {
+        for (const auto& row : left) line(page.table, {row[0], row[1], row[2]});
+    } else {
+        two_groups(page.table, left, right);
+    }
     return page;
 }
 

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -28,6 +29,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace galaxy::ui::benchmark_menu {
@@ -43,13 +45,12 @@ struct State {
     std::string newest_text;                   // the newest result's file, for its recommendation over the draft
     bool newest_sent = false;                  // it was sent (its .sent marker), as it was read
     Ask ask = Ask::None;
-    // The results window: the run shown, its pages, the page open, and the summary's graph.
+    // The results window: the run shown, its pages, the page open, and the summary's graphs.
     bool window = false;
     std::size_t shown = 0u;
     std::vector<BenchmarkPage> pages;
     unsigned page = 0u;
     std::vector<bool> exported;  // the comparisons written, or being written, by the page
-    std::shared_ptr<const render::NativeSettingsPicture> graph_picture;
     render::NativeSettingsGraph graph;
     // The newest result's send, while this session sends it, and why the last one failed.
     std::filesystem::path send_file;
@@ -75,15 +76,22 @@ struct Request {
     std::filesystem::path first, second;
 };
 
-// The reader: one owned thread reads the results' files (by their size) and draws the window's pages and graph off the
+// The reader: one owned thread reads the results' files (by their size) and makes the window's pages and graphs off the
 // menu's thread; the latest request waits, an older one not begun is replaced (P-306).
 std::mutex s_read_mutex;
 std::condition_variable s_read_wake;
 std::optional<Request> s_read_request;  // under s_read_mutex
+bool s_read_online = false;             // under s_read_mutex: the system is asked whether it is online
 bool s_read_stop = false;               // under s_read_mutex
 std::thread s_reader;                   // under s_read_mutex
 std::atomic<void (*)(const std::filesystem::path&)> s_send{nullptr};
 std::atomic<void (*)(const std::filesystem::path&)> s_show{nullptr};
+std::atomic<bool (*)()> s_online{nullptr};
+// The system's last answer (none yet: offline, so that nothing offered is taken away again), and when it was asked for, both
+// the reader's to renew. The menu reads them.
+constexpr std::chrono::steady_clock::duration kOnlineEvery = std::chrono::seconds(2);
+std::atomic<bool> s_is_online{false};
+std::atomic<std::chrono::steady_clock::rep> s_online_asked{0};
 std::atomic<bool (*)()> s_start{nullptr};
 std::atomic<bool (*)()> s_in_play{nullptr};
 std::atomic<bool (*)()> s_held{nullptr};
@@ -135,34 +143,21 @@ void read_results(State& state) {
     }
 }
 
-// The frame-time graph of the shown run's stages at the player's settings: empty when its frame lists are missing or
+// The shown run's frames at the player's settings, for the summary's graphs: empty when its frame lists are missing or
 // unreadable.
-void draw_graph(State& state) {
-    state.graph_picture.reset();
+void read_graph(State& state) {
     state.graph = {};
     if (state.shown >= state.runs.size()) return;
     constexpr unsigned part = 0u;  // the frame lists' part at the player's settings (benchmark.cpp frame_lists)
     const std::string bytes = file_text(bench::frames_file(state.files[state.shown]), kMostFrameBytes);
     std::vector<bench::FrameList> lists;
     if (!bench::decode_frame_lists(bytes, lists)) return;
-    bench::FrameGraph drawn = bench::draw_frame_graph(lists, part, kBenchmarkGraphWidth, kBenchmarkGraphHeight);
-    if (drawn.image.rgba.empty()) return;
-    auto picture = std::make_shared<render::NativeSettingsPicture>();
-    picture->width = drawn.image.width;
-    picture->height = drawn.image.height;
-    picture->rgba = std::move(drawn.image.rgba);
-    state.graph_picture = std::move(picture);
-    state.graph.left = drawn.left;
-    state.graph.top = drawn.top;
-    state.graph.right = drawn.right;
-    state.graph.bottom = drawn.bottom;
-    state.graph.top_fps = static_cast<float>(drawn.top_fps);
-    state.graph.step_fps = static_cast<float>(drawn.step_fps);
-    state.graph.stage_starts = std::move(drawn.stage_starts);
+    bench::FrameGraph graph = bench::frame_graph(lists, part, kBenchmarkGraphColumns);
+    state.graph.mean_ms = std::move(graph.mean_ms);
+    state.graph.longest_ms = std::move(graph.longest_ms);
+    state.graph.stage_starts = std::move(graph.stage_starts);
 }
 
-// The reader's work for one request: the results read, the window's pages and graph drawn; handed over under s_mutex
-// when no newer request came.
 // The reader's work for a comparison to write: both files, and the page's line that says where they are.
 void write_request(const Request& request) {
     bench::ResultView first, second;
@@ -180,6 +175,8 @@ void write_request(const Request& request) {
     add_export_line(state.pages[request.page], written ? galaxy::path_text(files.filename()) + ".json, .csv" : std::string());
 }
 
+// The reader's work for one request: the results read, the window's pages and graphs made; handed over under s_mutex
+// when no newer request came.
 void read_request(const Request& request) {
     if (request.write) {
         write_request(request);
@@ -203,7 +200,7 @@ void read_request(const Request& request) {
         if (shown_found) {
             read.shown = shown;
             read.pages = benchmark_pages(read.runs, shown, benchmark_local_time);
-            draw_graph(read);
+            read_graph(read);
             shown_found = !read.pages.empty();
         }
     }
@@ -225,20 +222,28 @@ void read_request(const Request& request) {
     state.page = 0u;
     state.pages = std::move(read.pages);
     state.exported.assign(state.pages.size(), false);
-    state.graph_picture = std::move(read.graph_picture);
     state.graph = std::move(read.graph);
 }
 
 void reader_loop() {
     for (;;) {
         Request request;
+        bool ask_online = false;
+        bool read = false;
         {
             std::unique_lock<std::mutex> lock(s_read_mutex);
-            s_read_wake.wait(lock, [] { return s_read_stop || s_read_request.has_value(); });
+            s_read_wake.wait(lock, [] { return s_read_stop || s_read_online || s_read_request.has_value(); });
             if (s_read_stop) return;
-            request = std::move(*s_read_request);
+            ask_online = std::exchange(s_read_online, false);
+            read = s_read_request.has_value();
+            if (read) request = std::move(*s_read_request);
             s_read_request.reset();
         }
+        if (ask_online) {
+            bool (*const online)() = s_online.load(std::memory_order_acquire);
+            s_is_online.store(online == nullptr || online(), std::memory_order_release);
+        }
+        if (!read) continue;
         try {
             read_request(request);
         } catch (const std::exception& failure) {
@@ -249,15 +254,20 @@ void reader_loop() {
     }
 }
 
-// Holds s_mutex. A request handed to the reader (started at the first); false when it could not be started.
-bool ask_reader(State& state, Request request) {
-    request.number = ++state.asked;
+// Holds s_mutex. A request handed to the reader (started at the first), or none: the system is asked whether it is online;
+// false when the reader could not be started.
+bool ask_reader(State& state, std::optional<Request> request) {
+    if (request) request->number = ++state.asked;
     try {
         {
             const std::lock_guard<std::mutex> lock(s_read_mutex);
             if (s_read_stop) return false;
             if (!s_reader.joinable()) s_reader = std::thread(reader_loop);
-            s_read_request = std::move(request);
+            if (request) {
+                s_read_request = std::move(request);
+            } else {
+                s_read_online = true;
+            }
         }
         s_read_wake.notify_all();
     } catch (const std::exception& failure) {
@@ -281,7 +291,6 @@ bool open_window(State& state, std::filesystem::path file) {
     state.window = true;
     state.page = 0u;
     state.pages.clear();
-    state.graph_picture.reset();
     state.graph = {};
     if (!ask_read(state, true, std::move(file))) {
         state.window = false;
@@ -290,16 +299,34 @@ bool open_window(State& state, std::filesystem::path file) {
     return true;
 }
 
-// Whether the newest result may be sent: the build sends reports, the run completed or failed (one the player stopped
-// or closed measured too little), and it was not sent.
-bool sendable(const State& state) {
+// Holds s_mutex. Whether the device is online, as the system last said; asked again on the reader every kOnlineEvery.
+bool online(State& state) {
+    if (s_online.load(std::memory_order_acquire) == nullptr) return true;
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    const auto asked = std::chrono::steady_clock::duration(s_online_asked.load(std::memory_order_relaxed));
+    if (asked.count() == 0 || now - asked >= kOnlineEvery) {
+        s_online_asked.store(now.count(), std::memory_order_relaxed);
+        (void)ask_reader(state, std::nullopt);
+    }
+    return s_is_online.load(std::memory_order_acquire);
+}
+
+// Whether the newest result is one to send: the build sends reports, and the run completed or failed (one the player
+// stopped or closed measured too little).
+bool reportable(const State& state) {
     return s_send.load(std::memory_order_acquire) != nullptr && !state.runs.empty() &&
            (state.runs.front().status == "complete" || state.runs.front().status == "failed");
 }
 
+// Whether sending it is offered: only while the device is online. A connection lost after the question was asked is the
+// send's own to report.
+bool sendable(State& state) {
+    return reportable(state) && online(state);
+}
+
 // The results window's Send to developer, on the newest run where it may be sent: kBenchmarkResultsSendable offered,
-// kBenchmarkResultsSent greyed (it was sent or is being sent), 0 not shown.
-int window_send(const State& state) {
+// kBenchmarkResultsSent greyed (it was sent or is being sent), 0 not shown (offline, too).
+int window_send(State& state) {
     if (!state.window || state.shown != 0u || state.files.empty() || !sendable(state)) return 0;
     const bool this_file = state.send_file == state.files.front();
     if (state.newest_sent || (this_file && (state.sending == Sending::Sending || state.sending == Sending::Sent))) {
@@ -318,12 +345,12 @@ int window_export(const State& state) {
 }
 
 // What the window's third answer does on the page shown: a comparison's Export, else Send to developer.
-int window_answer(const State& state) {
+int window_answer(State& state) {
     const int written = window_export(state);
     return written != 0 ? written : window_send(state);
 }
 
-bool window_sendable(const State& state) {
+bool window_sendable(State& state) {
     return state.ask == Ask::None && window_answer(state) == kBenchmarkResultsSendable;
 }
 
@@ -332,6 +359,7 @@ bool window_sendable(const State& state) {
 void set_reports(const Reports& reports) noexcept {
     s_send.store(reports.send, std::memory_order_release);
     s_show.store(reports.show, std::memory_order_release);
+    s_online.store(reports.online, std::memory_order_release);
 }
 
 void set_runner(const Runner& runner) noexcept {
@@ -490,7 +518,6 @@ bool key(std::uintptr_t key, bool was_down, const std::function<void(const char*
             } else if (!was_down && (key == VK_ESCAPE || key == VK_F1)) {
                 state.window = false;
                 state.pages.clear();
-                state.graph_picture.reset();
                 state.graph = {};
             }
             return key != VK_F1;
@@ -506,7 +533,7 @@ bool key(std::uintptr_t key, bool was_down, const std::function<void(const char*
         } else if (state.ask == Ask::Send) {
             if (key == VK_RETURN || key == VK_SPACE) {
                 state.ask = Ask::None;
-                if (!state.files.empty() && sendable(state)) {
+                if (!state.files.empty() && reportable(state)) {
                     state.ask = Ask::Report;
                     state.send_file = state.files.front();
                     state.sending = Sending::Sending;
@@ -543,7 +570,7 @@ bool key(std::uintptr_t key, bool was_down, const std::function<void(const char*
 
 bool fill(render::NativeSettingsView& view) {
     const std::lock_guard<std::mutex> lock(s_mutex);
-    const State& state = s_state;
+    State& state = s_state;
     if (state.ask == Ask::Run) {
         bool (*const in_play)() = s_in_play.load(std::memory_order_acquire);
         view.status = render::NativeSettingsStatus::BenchmarkAsk;
@@ -577,10 +604,7 @@ bool fill(render::NativeSettingsView& view) {
     view.status_text = page.title;
     view.status_number = static_cast<int>(state.page << 8u | static_cast<unsigned>(state.pages.size())) | window_answer(state);
     view.long_text = page.table;
-    if (page.graph && state.graph_picture != nullptr) {
-        view.picture = state.graph_picture;
-        view.graph = state.graph;
-    }
+    if (page.graph) view.graph = state.graph;
     return true;
 }
 
@@ -590,7 +614,6 @@ void close() noexcept {
         s_state.ask = Ask::None;
         s_state.window = false;
         s_state.pages.clear();
-        s_state.graph_picture.reset();
         s_state.graph = {};
     } catch (...) {
     }

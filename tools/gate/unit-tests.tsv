@@ -42,6 +42,7 @@ unit/windows	galaxy_desktop_display_tests
 unit/windows	galaxy_dev_session_tests
 unit/windows	galaxy_dev_tools_tests
 unit/windows	galaxy_device_presence_tests
+unit/windows	galaxy_connectivity_tests
 unit/windows	galaxy_diag_report_tests
 unit/windows	galaxy_discord_presence_tests
 unit/windows	galaxy_fast_build_tests
@@ -242,6 +243,7 @@ unit/windows	galaxy_worker_pool_tests
 unit/windows	galaxy_world_lights_tests
 unit/game	native_alias_names_tests
 unit/game	native_arena_tests
+unit/game	native_benchmark_summary_tests
 unit/game	native_binder_plain_tests
 unit/game	native_binder_tests
 unit/game	native_blue_noise_tests

@@ -4,13 +4,13 @@
 // The benchmark's results window (nebula_game_api.h NEBULA_SETTINGS_STATUS_BENCHMARK_RESULTS): its five pages, and one more
 // for each run beside it, as the host hands them to the game, which draws each page's table in its own font and language.
 //
-// A page's table is lines split by '\n' and cells by '\t'. A cell starts with any of these, in this order: '*' the
-// shown run's line, or the better of two runs' figures (the game's blue), '#' a heading (the help's grey), '<' left aligned (column 0 always is), then '@'
-// a stage the game names in its own words or '"' a name shown as it is. Any other cell is host capitals, translated as
+// A page's table is lines split by '\n' and cells by '\t'. A cell starts with any of these, in this order: '|' the first
+// column of a second group, '*' the shown run's line, or the better of two runs' figures (the game's blue), '#' a heading
+// (the help's grey), '<' left aligned (a group's first column always is), then '@' a stage the game names in its own words
+// or '"' a name shown as it is. Any other cell is host capitals, translated as
 // the rows are (numbers kept: "143 FPS" is S.#_FPS). A cell followed by an empty cell, or by the line's end before its
 // group's last column, spans on over them, left aligned; it widens the last column it covers only when it is wider
-// than all it covers. A line of four cells whose third is left aligned is two groups side by side (columns 0-1 and
-// 2-3); a narrow window shows the second group's lines under the first's.
+// than all it covers. Two groups stand side by side; a narrow window shows the second group's lines under the first's.
 
 #include "galaxy/benchmark_results.h"
 
@@ -25,13 +25,13 @@ namespace galaxy::ui {
 struct BenchmarkPage {
     std::string title;   // host capitals
     std::string table;
-    bool graph = false;  // the frame-time graph over the table (the summary)
+    bool graph = false;  // the frame rate and frame time graphs beside the table (the summary)
     int against = -1;    // a comparison: the run (its index) beside the shown one; it can be written to a file
 };
 
-// The frame-time graph's picture size the host draws for the summary (bench::draw_frame_graph).
-inline constexpr unsigned kBenchmarkGraphWidth = 1024u;
-inline constexpr unsigned kBenchmarkGraphHeight = 300u;
+// The summary's graphs: how many moments of the run they show (bench::frame_graph); no more than the game takes
+// (NebulaBenchmarkSummary.hpp cColumnsMost, checked in benchmark_panel_tests.cpp).
+inline constexpr unsigned kBenchmarkGraphColumns = 240u;
 // The results' status number while the shown run may be sent (nebula_game_api.h NEBULA_BENCHMARK_RESULTS_SENDABLE),
 // or was sent or is being sent (NEBULA_BENCHMARK_RESULTS_SENT: Send to developer greyed).
 inline constexpr int kBenchmarkResultsSendable = 1 << 16;
