@@ -1457,10 +1457,10 @@ crystalswitch	lambert3	crystal, glass or shell
 crystalswitch	lambert4	crystal, glass or shell
 cubebubbleexhomestep	PowerStarKeeperA_0406:redplastic_v	other surface
 cubebubbleexhomestep	PowerStarKeeperA_0406:whitenut_v	other surface
-cubebubbleexhomestep	redplastic_v	metal
+cubebubbleexhomestep	redplastic_v	other surface
 cubebubbleexpartsa	PowerStarKeeperA_0406:redplastic_v	other surface
 cubebubbleexpartsa	PowerStarKeeperA_0406:whitenut_v	other surface
-cubebubbleexpartsa	redplastic1_v	metal
+cubebubbleexpartsa	redplastic1_v	other surface
 cubebubbleexpartsa	redplastic2_v	other surface
 cubebubbleexrotatewalll	PowerStarKeeperA_0406:metalami_v	metal
 cubebubbleexrotatewalll	PowerStarKeeperA_0406:whitenut_v	other surface
