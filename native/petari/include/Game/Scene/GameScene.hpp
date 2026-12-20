@@ -55,6 +55,10 @@ public:
     void draw3D() const;
     void draw2D() const;
     bool isValidScenarioOpeningCamera() const;
+    // A scene a benchmark run asked for starts in play: no opening tour, no flight in, no welcome. Known before the first
+    // actor is made and the same for the scene's whole life (nebula_game_api.h benchmark_arrival).
+    bool isDirectArrival() const { return mDirectArrival; }
+    void startStagePlayDirect();
     void startStagePlayFirst();
     void startStagePlayRetry();
     bool isPermitToPauseMenu() const;
@@ -74,6 +78,7 @@ public:
     GamePauseSequence* mPauseSeq;
     GameStageClearSequence* mStageClearSeq;
     bool mDraw3D;
+    bool mDirectArrival = false;
     unsigned mInitializePhase = 0;
     unsigned mReservePiecesLeft = 70;
     // The mirror areas' manager, found by name the first time the scene has a mirror camera (P-127).

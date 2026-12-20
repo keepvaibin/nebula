@@ -31,6 +31,7 @@ namespace MR {
     bool isStageKoopaVs();
     bool isStageKoopaVs3();
     bool isStageEpilogueDemo();
+    bool isExistScenarioStarter();  // the stage has a flight in, whether or not this start plays it
     bool isBeginScenarioStarter();
     bool isStageSuddenDeathDodoryu();
     void setInitializeStatePlacementPlayer();

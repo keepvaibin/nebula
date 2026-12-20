@@ -161,7 +161,8 @@ namespace {
         if (MR::isActiveMoviePlayer()) {
             return luma::movie::isSkippable();
         }
-        if (GameSceneFunction::isExecScenarioOpeningCamera()) {
+        // Every scene is made in the opening camera's state, before its start chooses: one that starts in play has no tour.
+        if (GameSceneFunction::isExecScenarioOpeningCamera() && !GameSceneFunction::isDirectArrival()) {
             return true;
         }
         const DemoDirector* pDirector = getActiveDemo();
@@ -221,7 +222,8 @@ namespace {
     }
 
     // A benchmark run holds its stage under full black until play (NebulaBenchmarkState::cover): what plays there is
-    // skipped unasked, its opening tour first (the run measures play).
+    // skipped unasked, its opening tour first (the run measures play). A run in the running game has no tour to skip: its
+    // stages start in play (GameScene::startStagePlayDirect).
     bool isRunCovered() {
         const NebulaHostServices* const pHost = nebula_host();
         NebulaBenchmarkState run;

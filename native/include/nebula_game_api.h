@@ -26,7 +26,7 @@ extern "C" {
 #define NEBULA_GAME_API __attribute__((visibility("default")))
 #endif
 
-#define NEBULA_GAME_API_VERSION 186u
+#define NEBULA_GAME_API_VERSION 187u
 
 /* The game's fixed step: nebula_game_run's loop runs this many steps a second (frame_wait paces them), whatever the
    display's rate; the host presents each or interpolates between them. */
@@ -1280,6 +1280,10 @@ typedef struct NebulaHostServices {
     /* While a benchmark runs (Nebula --benchmark 1): `state` filled, 1; else 0 and nothing written. The game shows its
        run panel from it; the host takes the stop (Escape, a controller's B, Android's back). Game thread. */
     int32_t (*benchmark_state)(void* user, NebulaBenchmarkState* state);
+    /* Once as a game scene is made, before any of its actors: not 0 when a benchmark run in the running game asked for this
+       very scene (its stage and star, made for the first time, under the run's black). The scene then starts in play: no
+       opening tour, no flight in, no welcome. Game thread. */
+    uint32_t (*benchmark_arrival)(void* user, const char* stage, int32_t scenario);
     /* The finger on a touch screen, for Nebula's menus (NebulaMenuFinger): 1 and `finger` filled while a finger is the
        pointer, 0 while a mouse moved last or none has touched. Game thread. */
     int32_t (*menu_finger)(void* user, NebulaMenuFinger* finger);

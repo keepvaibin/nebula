@@ -59,6 +59,10 @@ namespace GameSceneFunction {
         return ::getGameScene()->isExecScenarioStarter();
     }
 
+    bool isDirectArrival() {
+        return ::getGameScene()->isDirectArrival();
+    }
+
     bool isExecStageClearDemo() {
         return ::getGameScene()->isExecStageClearDemo();
     }

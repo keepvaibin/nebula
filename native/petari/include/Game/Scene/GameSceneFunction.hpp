@@ -13,6 +13,7 @@ namespace GameSceneFunction {
     void requestStaffRoll();
     bool isExecScenarioOpeningCamera();
     bool isExecScenarioStarter();
+    bool isDirectArrival();  // the scene starts in play (GameScene::isDirectArrival)
     bool isExecStageClearDemo();
     void activateDraw3D();
     void deactivateDraw3D();

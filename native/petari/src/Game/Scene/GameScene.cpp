@@ -228,12 +228,16 @@ bool GameScene::initAfterScenarioChosen() {
     LoadSlice slice(LoadSlice::cItemsPerFrame);
     do {
         switch (mInitializePhase) {
-        case 0:
+        case 0: {
+            const NebulaHostServices* const pHost = nebula_host();
+            mDirectArrival = !MR::hasRetryGalaxySequence() && pHost->benchmark_arrival != nullptr &&
+                             pHost->benchmark_arrival(pHost->user, MR::getCurrentStageName(), MR::getCurrentScenarioNo()) != 0;
             SceneFunction::initAfterScenarioSelected();
             NPCFunction::createNPCData();
             MR::createSceneObj(SceneObj_EventDirector);
             MR::initSceneMessage();
             break;
+        }
         case 1:
             MR::createSceneObj(SceneObj_CameraDirector);
             MR::createSceneObj(SceneObj_GameSceneLayoutHolder);
@@ -715,7 +719,27 @@ bool GameScene::isValidScenarioOpeningCamera() const {
     return MR::hasStartAnimCamera();
 }
 
+// As a stage that has neither tour nor flight starts, with no wipe of its own: the run's cover is over the picture and the
+// sound, and fades them in on play. The flight's end shows the life meter and starts a comet's event; a stage whose
+// tour leads straight to play (the Observatory) does neither.
+void GameScene::startStagePlayDirect() {
+    MR::forceOpenWipeFade();
+    MR::stopSubBGM(0);
+    MR::stopStageBGM(0);
+    MR::startStageBGMFromStageName("Game", MR::getCurrentStageName(), MR::getCurrentScenarioNo());
+    if (MR::isExistScenarioStarter() || !isValidScenarioOpeningCamera()) {
+        MR::executeOnWelcomeAndRetry();
+    }
+    setNerve(GET_NERVE(GameScene, GameSceneAction));
+    nebula_log("scene: %s starts in play for the benchmark\n", MR::getCurrentStageName());
+}
+
 void GameScene::startStagePlayFirst() {
+    if (mDirectArrival) {
+        startStagePlayDirect();
+        return;
+    }
+
     if (isValidScenarioOpeningCamera()) {
         setNerve(GET_NERVE(GameScene, GameSceneScenarioOpeningCamera));
 

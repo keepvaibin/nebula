@@ -3,6 +3,7 @@
 // planted fault its check must refuse. A check that a fault passes is no check: the last test runs them all and fails
 // when any is let through.
 #include "galaxy/benchmark.h"
+#include "galaxy/benchmark_arrival.h"
 #include "galaxy/benchmark_plan.h"
 #include "galaxy/benchmark_settings.h"
 #include "galaxy/strict_json.h"
@@ -103,6 +104,34 @@ void plan_tests() {
           "a stage twice is measured twice, the probe once");
     check(bench::plan_steps(twice, false).size() == 2u, "and no probe when none is asked for");
     check(bench::plan_steps(bench::parse_stages(""), true).empty(), "no list, no steps");
+}
+
+// ---- the scene a travel made ----
+
+void arrival_tests() {
+    bench::DirectArrival arrival;
+    check(arrival.take("AstroGalaxy", 1, true) == 0u, "no travel asked: every scene opens as it does");
+    const std::uint32_t first = arrival.ask("AstroGalaxy", 1);
+    check(first != 0u && arrival.take("AstroGalaxy", 1, true) == first, "the scene the travel asked for");
+    check(arrival.take("AstroGalaxy", 1, true) == 0u, "the same stage again (a lost life, a second visit) is not the travel's");
+    const std::uint32_t second = arrival.ask("SandClockGalaxy", 1);
+    check(second != first && arrival.take("SandClockGalaxy", 2, true) == 0u, "another star of the stage is not");
+    check(arrival.take("SandClockGalaxy", 1, true) == 0u, "and a scene made between spends the travel");
+    arrival.ask("SandClockGalaxy", 1);
+    check(arrival.take("BattleShipGalaxy", 1, true) == 0u && arrival.take("SandClockGalaxy", 1, true) == 0u, "another stage likewise");
+    arrival.ask("SandClockGalaxy", 1);
+    check(arrival.take("SandClockGalaxy", 1, false) == 0u && arrival.take("SandClockGalaxy", 1, true) == 0u,
+          "a run that stops, or a picture that shows: the scene opens as it does");
+    arrival.ask("SandClockGalaxy", 1);
+    arrival.call_off();
+    check(arrival.take("SandClockGalaxy", 1, true) == 0u, "called off: the title's scene and every later one");
+    arrival.ask("SandClockGalaxy", 1);
+    const std::uint32_t again = arrival.ask("SandClockGalaxy", 1);
+    check(arrival.take("SandClockGalaxy", 1, true) == again, "a travel asked for again is the last ask's");
+    arrival.ask("AstroGalaxy", bench::DirectArrival::kGamesScenario);
+    check(arrival.take("AstroGalaxy", 5, true) != 0u && arrival.take("AstroGalaxy", 5, true) == 0u, "the Observatory's scenario is the story's: any, once");
+    arrival.ask("AstroGalaxy", bench::DirectArrival::kGamesScenario);
+    check(arrival.take("SandClockGalaxy", 5, true) == 0u, "the stage is still the one asked for");
 }
 
 // ---- the settings a step asks for ----
@@ -534,6 +563,7 @@ void hook_tests() {
 int main() {
     try {
         plan_tests();
+        arrival_tests();
         settings_tests();
         frame_stats_tests();
         missed_slot_tests();

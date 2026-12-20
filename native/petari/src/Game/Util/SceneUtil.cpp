@@ -2,6 +2,7 @@
 #include <nebula_game_api.h>
 #include "Game/Util/SceneUtil.hpp"
 #include "Game/NameObj/NameObjFinder.hpp"
+#include "Game/Scene/GameSceneFunction.hpp"
 #include "Game/Scene/PlacementStateChecker.hpp"
 #include "Game/Scene/SceneNameObjMovementController.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
@@ -140,12 +141,16 @@ namespace MR {
         return isEqualStageName("EpilogueDemoStage");
     }
 
+    bool isExistScenarioStarter() {
+        return NameObjFinder::find("シナリオスターター");
+    }
+
     bool isBeginScenarioStarter() {
-        if (hasRetryGalaxySequence()) {
+        if (hasRetryGalaxySequence() || GameSceneFunction::isDirectArrival()) {
             return false;
         }
 
-        return NameObjFinder::find("シナリオスターター");
+        return isExistScenarioStarter();
     }
 
     bool isStageSuddenDeathDodoryu() {

@@ -3343,6 +3343,16 @@ void svc_settings_view(void*, NebulaSettingsView* view) {
 #endif
 }
 
+uint32_t svc_benchmark_arrival(void*, const char* stage, int32_t scenario) {
+#if defined(NEBULA_HOST_RENDERER)
+    return stage != nullptr ? galaxy::bench::take_direct_arrival(stage, scenario) : 0u;
+#else
+    static_cast<void>(stage);
+    static_cast<void>(scenario);
+    return 0u;
+#endif
+}
+
 // The benchmark's run as the game's run panel shows it (benchmark.h live_state).
 int32_t svc_benchmark_state(void*, NebulaBenchmarkState* state) {
 #if defined(NEBULA_HOST_RENDERER)
@@ -8590,6 +8600,7 @@ int main(int argc, char** argv) {
     services.stat_get = svc_stat_get;
     services.settings_view = svc_settings_view;
     services.benchmark_state = svc_benchmark_state;
+    services.benchmark_arrival = svc_benchmark_arrival;
     services.settings_input = svc_settings_input;
     services.sharp_2d = svc_sharp_2d;
     services.button_icons = svc_button_icons;

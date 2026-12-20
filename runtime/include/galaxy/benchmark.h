@@ -711,6 +711,10 @@ void reset_done() noexcept;
 // Game thread, once a scene frame (svc_galaxy_travel): the travel to ask of the scene now (NEBULA_GALAXY_TRAVEL_*), with
 // `stage` and `star` filled for one. `current_stage` is the stage the game last reported (svc_game_stage).
 [[nodiscard]] int scene_frame(std::string_view current_stage, char* stage, std::uint32_t capacity, std::int32_t* star);
+// Game thread, once as a game scene is made, before any of its actors: the number of the travel a run in the running game
+// asked for when this is the scene it asked for, made for the first time, with the picture black and the run going on; else
+// 0, as for every scene of a command line's run. Such a scene starts in play. It takes no lock (benchmark_arrival.h).
+[[nodiscard]] std::uint32_t take_direct_arrival(std::string_view stage, std::int32_t scenario) noexcept;
 // Game thread, at each scene's start (svc_presence from GameScene::start; not the file select's): a travel to the
 // stage the game is on has arrived when its new scene starts.
 void scene_started() noexcept;

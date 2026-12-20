@@ -9,9 +9,10 @@
 // Settings change only under full black (the run's cover, LiveState::cover, faded in before and out after), never on a
 // picture the player sees. The cover is black from the start, while the game goes back to its title and travels to the
 // first stage, and the sound fades with it (benchmark_cover.h): the run shows and plays only its stages. A
-// travel's stage stays under the cover until play (NEBULA_CONTEXT_SCENE_PLAY): the game skips its opening tour and the
-// scenes before play while the cover is full (NebulaCutsceneSkip), Mario's arrival plays unseen, and the picture fades
-// in on play, so every window of a stage measures the same scene. Before each window the game runs
+// travel's stage stays under the cover until play (NEBULA_CONTEXT_SCENE_PLAY), and the picture fades in on play, so every
+// window of a stage measures the same scene. A run in the running game has its stages start in play (benchmark_arrival.h):
+// no opening tour, no flight in, no welcome. In a command line's run the game skips the tour and the scenes before play
+// while the cover is full (NebulaCutsceneSkip), and Mario's arrival plays unseen. Before each window the game runs
 // at its own pace, as in play, until the scene has made what it shows (its textures and pipelines): a stage's first
 // seconds load, and a window that counted them would measure the load, not the frames a player sees for the rest of
 // it. Each window then lasts a fixed time. The game keeps its own pace throughout, as in play; the pictures are its
@@ -27,6 +28,7 @@
 #include "galaxy/benchmark.h"
 
 #include "galaxy/atomic_file.h"
+#include "galaxy/benchmark_arrival.h"
 #include "galaxy/benchmark_recommend.h"
 #include "galaxy/benchmark_results.h"
 #include "galaxy/benchmark_live.h"
@@ -503,6 +505,8 @@ struct Run {
     // The cover (LiveState::cover): a fade from cover_from to cover_to that began at cover_ns.
     std::uint8_t cover_from = 0u, cover_to = 0u;
     std::int64_t cover_ns = 0;
+    std::size_t shown_from = 0u;  // the pictures shown when the fade in began (g_recent_count)
+    bool fading_in = false;
     std::int64_t asked_ns = 0;
     Counters at_ask;
     bool here_known = false;  // the game is on `here`, the stage the last window measured
@@ -577,6 +581,7 @@ std::atomic<bool> g_here{false};
 std::atomic<bool> g_play{false};  // the scene shows play (note_play); false from each scene's start
 std::atomic<std::uint32_t> g_resets_asked{0u};
 std::atomic<bool> g_ending{false};
+DirectArrival g_arrival;
 
 std::int64_t slot_fine(ThreadSlot& slot) {
     return slot.known.load(std::memory_order_acquire) ? fine_cpu(slot.clock) : -1;
@@ -1898,6 +1903,7 @@ void configure_once() {
 
 void finish(bool complete) {
     Run& r = g_run;
+    g_arrival.call_off();
     g_measuring.store(false, std::memory_order_relaxed);
     g_arrive_deadline_ns.store(0, std::memory_order_relaxed);
     if (!complete) r.phase = Phase::Failed;
@@ -1950,6 +1956,32 @@ void fade_cover(Run& r, std::uint8_t to, std::int64_t now) {
     r.cover_ns = now;
 }
 
+// A stage fades in on play. The log tells how its pictures came while it did (faded_in).
+void fade_in(Run& r, std::int64_t now) {
+    fade_cover(r, 0u, now);
+    r.fading_in = true;
+    const std::lock_guard<std::mutex> lock(g_recent_mutex);
+    r.shown_from = g_recent_count;
+}
+
+void faded_in(Run& r) {
+    r.fading_in = false;
+    std::uint64_t longest = 0u;
+    std::size_t shown = 0u;
+    {
+        const std::lock_guard<std::mutex> lock(g_recent_mutex);
+        const std::size_t from = std::max(r.shown_from, g_recent_count > kRecentPictures ? g_recent_count - kRecentPictures + 1u : std::size_t{1u});
+        for (std::size_t i = from; i < g_recent_count; ++i, ++shown) {
+            longest = std::max(longest, g_recent[i % kRecentPictures] - g_recent[(i - 1u) % kRecentPictures]);
+        }
+        // The picture that has not come yet counts too: a stop at the fade's end is in no interval between two pictures.
+        if (g_recent_count != 0u) longest = std::max(longest, static_cast<std::uint64_t>(steady_ns()) - g_recent[(g_recent_count - 1u) % kRecentPictures]);
+    }
+    std::printf("[benchmark] %s: in play %.2f s after the travel, faded in over %zu pictures, the longest %.1f ms\n",
+                r.items[r.index].stage.id.c_str(), static_cast<double>(r.cover_ns - r.asked_ns) / 1e9, shown, static_cast<double>(longest) / 1e6);
+    std::fflush(stdout);
+}
+
 // The run is over. In the running game the picture and the sound fade to black first, the step the run is on kept for its
 // panel, and finish() runs under full black (Phase::End). From the command line the game quits at once.
 void end_run(bool complete, std::int64_t now) {
@@ -1958,6 +1990,7 @@ void end_run(bool complete, std::int64_t now) {
         finish(complete);
         return;
     }
+    g_arrival.call_off();
     g_measuring.store(false, std::memory_order_relaxed);
     g_arrive_deadline_ns.store(0, std::memory_order_relaxed);
     r.ending_complete = complete;
@@ -1996,6 +2029,7 @@ int ask_travel(char* stage, std::uint32_t capacity, std::int32_t* star, std::str
     r.at_ask = counters_now();
     g_arrive_deadline_ns.store(r.asked_ns + kArriveTimeoutNs, std::memory_order_relaxed);
     ++r.asks;
+    if (r.options.here) g_arrival.ask(s.id, s.grand ? DirectArrival::kGamesScenario : static_cast<std::int32_t>(s.scenario));
     enter(Phase::Arrive);
     return s.grand ? NEBULA_GALAXY_TRAVEL_GRAND_STARS : NEBULA_GALAXY_TRAVEL_STAGE;
 }
@@ -2025,6 +2059,7 @@ void next_item() {
 // saves. The threads' clocks are taken again (their handles closed) as the new run first meets each thread.
 void clear_last_run() {
     g_run = Run{};
+    g_arrival.call_off();
     for (ThreadSlot* slot : {&g_game, &g_render, &g_audio}) {
         if (slot->known.exchange(false, std::memory_order_acq_rel)) close_clock(slot->clock);
     }
@@ -2209,10 +2244,10 @@ int scene_frame(std::string_view current_stage, char* stage, std::uint32_t capac
     case Phase::Arrive: {
         const std::string& target = r.items[r.index].stage.id;
         if (r.arrived) {
-            // Under the cover until play: the game skips its opening tour (NebulaCutsceneSkip), Mario's arrival plays
-            // unseen. The picture fades in on play, and the warm-up waits for the fade: the windows measure play.
+            // Under the cover until play. The picture and the sound fade in on it, and the warm-up waits for the fade: the
+            // windows measure play.
             if (g_play.load(std::memory_order_relaxed)) {
-                fade_cover(r, 0u, now);
+                fade_in(r, now);
                 enter_warm();
             } else if (r.phase_frames >= kPlayFrames) {
                 r.failure = "the game did not reach play in " + target;
@@ -2246,6 +2281,7 @@ int scene_frame(std::string_view current_stage, char* stage, std::uint32_t capac
         break;
     }
     case Phase::Warm: {
+        if (r.fading_in && cover_at(r, now) == 0u) faded_in(r);
         // Paced as in play until the scene has made what it shows: no texture made and no pipeline built for
         // kQuietFrames, none left to build.
         const Counters seen = counters_now();
@@ -2325,6 +2361,13 @@ void scene_started() noexcept {
 
 void note_play(bool play) noexcept {
     g_play.store(play, std::memory_order_relaxed);
+}
+
+std::uint32_t take_direct_arrival(std::string_view stage, std::int32_t scenario) noexcept {
+    const bool allowed = running() && g_here.load(std::memory_order_relaxed) && !g_ending.load(std::memory_order_acquire) &&
+                         g_cover_level.load(std::memory_order_relaxed) >= 255u && !stopping() &&
+                         !g_stalled.load(std::memory_order_relaxed);
+    return g_arrival.take(stage, scenario, allowed);
 }
 
 std::int32_t save_request(int op, std::string_view name, void* buffer, std::uint32_t size, std::uint32_t* length) noexcept {
