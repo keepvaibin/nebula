@@ -478,6 +478,21 @@ bool a_lost_device_goes_after_the_new_one_is_made(vk::Context& context) {
         ok &= expect(context.retired_ended() == before + 2u, "the lost device ends when the end is waited for");
         ok &= expect(std::chrono::steady_clock::now() - asked < vk::Context::kLostDeviceRest, "and at once");
     }
+    if constexpr (vk::Context::kLostDeviceRest > std::chrono::milliseconds(0)) {
+        // Two losses, both old devices at rest, and the program ends on another thread than the render thread's
+        // (RenderCore::save_pipelines_at_exit): both end at once, and a second wait finds nothing.
+        const std::uint32_t before_two = context.retired_ended();
+        for (int loss = 0; loss < 2; ++loss) {
+            context.shutdown(true);
+            ok &= expect(context.initialize("", false, {VK_KHR_SURFACE_EXTENSION_NAME}), "a new device after each of two losses");
+        }
+        const auto asked = std::chrono::steady_clock::now();
+        std::thread([&] { context.join_retired(); }).join();
+        ok &= expect(context.retired_ended() == before_two + 2u, "both lost devices end when the end is waited for");
+        ok &= expect(std::chrono::steady_clock::now() - asked < 2 * vk::Context::kLostDeviceRest, "and neither rests first");
+        context.join_retired();
+        ok &= expect(context.retired_ended() == before_two + 2u && context.device() != VK_NULL_HANDLE, "a second wait changes nothing");
+    }
     const std::uint32_t ended = context.retired_ended();
     // No new device comes: the end of the program lets the old one go.
     context.shutdown(true);

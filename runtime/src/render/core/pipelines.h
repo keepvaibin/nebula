@@ -146,6 +146,7 @@ public:
     }
 
 private:
+    friend struct PipelinesTests;  // gpu_sampler_tests.cpp: a cell filled without a device
     static constexpr unsigned kPageBits = 8u;
     static constexpr std::uint32_t kPageMask = (1u << kPageBits) - 1u;
     static constexpr std::uint32_t kKeys = 128u;

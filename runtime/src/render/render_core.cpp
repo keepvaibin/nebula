@@ -44,6 +44,8 @@
 #include "galaxy/render/device_memory.h"
 #if defined(NEBULA_GPU_METAL)
 #include "galaxy/render/mtl/mtl_context.h"
+#elif defined(NEBULA_GPU_VULKAN)
+#include "galaxy/render/vk/vk_context.h"  // a lost device's end at the program's (save_pipelines_at_exit)
 #endif
 
 #include "galaxy/display_aspect.h"
@@ -776,25 +778,36 @@ bool RenderCore::save_pipelines_at_exit(std::chrono::milliseconds limit) {
     struct Answer {
         std::mutex lock;
         std::condition_variable done;
-        bool ended = false;
+        bool ended = false, devices_ended = false;
         std::size_t bytes = 0u;
     };
     try {
+        const auto until = std::chrono::steady_clock::now() + limit;
         const auto answer = std::make_shared<Answer>();  // outlives a wait given up
         std::thread([this, answer] {
-            std::size_t bytes = 0u;
+            const auto hold = device_gate_.hold();  // never beside a card's remake, which lets the cache go
+            const std::size_t bytes = pipelines_.save_at_exit();
             {
-                const auto hold = device_gate_.hold();  // never beside a card's remake, which lets the cache go
-                bytes = pipelines_.save_at_exit();
+                const std::lock_guard<std::mutex> guard(answer->lock);
+                answer->bytes = bytes;
+                answer->ended = true;
+                answer->done.notify_all();
             }
+#if defined(NEBULA_GPU_VULKAN)
+            // A lost device still at rest, or in its end, ends here: the process goes without the renderer's shutdown. Under
+            // the gate, as no remake hands another one over meanwhile.
+            vk::Context::get().join_retired();
+#endif
             const std::lock_guard<std::mutex> guard(answer->lock);
-            answer->bytes = bytes;
-            answer->ended = true;
+            answer->devices_ended = true;
             answer->done.notify_all();
         }).detach();
         std::unique_lock<std::mutex> wait(answer->lock);
-        if (!answer->done.wait_for(wait, limit, [&] { return answer->ended; })) {
+        if (!answer->done.wait_until(wait, until, [&] { return answer->ended; })) {
             return false;
+        }
+        if (!answer->done.wait_until(wait, until, [&] { return answer->devices_ended; })) {
+            std::fprintf(stderr, "[render] a lost device had not ended when the game did\n");  // a compile cannot be cut short
         }
         if (answer->bytes != 0u) {
             std::fprintf(stderr, "[pipelines] cache %zu bytes written at the end of the run\n", answer->bytes);

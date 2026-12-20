@@ -582,7 +582,18 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
     for (const Prepared& prepared : entries) {
         const std::uint32_t id = prepared.id;
         const PipelineEntry& entry = *prepared.entry;
-        const auto add = [&](unsigned variant, unsigned aux) { now.push_back(Job{id, prepared.entry, variant, aux}); };
+        // A form already made is asked for no more (settings turned back in play queue every entry again): a worker would pass
+        // its job over. A draw's miss and the optimised link are jobs of their own (note_missed), never made here.
+        const auto add = [&](unsigned variant, unsigned aux) {
+            if (made(id, variant, aux) == nullptr) {
+                now.push_back(Job{id, prepared.entry, variant, aux});
+            }
+        };
+        const auto leave = [&](unsigned variant, unsigned aux) {
+            if (made(id, variant, aux) == nullptr) {
+                later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+            }
+        };
         for (const unsigned variant : variants) {
             add(variant, 0u);
             const bool scene = (variant & kSceneVariantTarget) == 0u && (variant & kSceneVariantSamplesMask) == 0u;
@@ -597,7 +608,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
                 const unsigned in_window = layer ? vis_form(true) : out_of_window;
                 for (const unsigned aux : {out_of_window, in_window}) {
                     if (aux != 0u && (aux == out_of_window || in_window != out_of_window)) {
-                        later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+                        leave(variant, aux);
                     }
                 }
             }
@@ -624,7 +635,7 @@ void Pipelines::prepare(const std::vector<Prepared>& entries, const std::vector<
                     return;
                 }
                 if (left) {
-                    later.push_back(Job{id, prepared.entry, variant, aux, false, true});
+                    leave(variant, aux);
                 } else {
                     add(variant, aux);
                 }

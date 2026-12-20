@@ -23,6 +23,16 @@
 #include <tlhelp32.h>
 #endif
 
+namespace galaxy::render::core {
+struct PipelinesTests {
+    // The form made, as a worker's publish leaves it. Never drawn with, and the cells own nothing.
+    static void made(Pipelines& of, std::uint32_t id, unsigned variant, unsigned aux) {
+        static int pipeline = 0;
+        of.cell(id, variant, aux)->store(reinterpret_cast<gpu::Pipeline*>(&pipeline), std::memory_order_release);
+    }
+};
+}  // namespace galaxy::render::core
+
 namespace {
 bool expect(bool value, const char* reason) {
     if (!value) { std::cerr << "FAILED: " << reason << '\n'; }
@@ -397,6 +407,44 @@ int main() {
         passed &= expect(stopped && pipelines.failures() == 0u, "a draw that waits for its pipeline is let go when the workers stop");
         passed &= expect(pipelines.later() == 0u, "no form is left for a load where none was prepared");
         pipelines.shutdown();
+    }
+    {
+        // prepare() queues no form that is made, at each of its three places: the listed form, the visibility forms kept ready
+        // while they are off, and the narrow variant's motion forms beside the wide one's. The others are queued and counted
+        // as before, and a draw's miss of a form not made still is. No worker runs here.
+        auto entry = std::make_shared<core::PipelineEntry>();
+        entry->desc.state = NEBULA_STATE_COLOR_WRITE | NEBULA_BLEND_REPLACE | (1u << 10u);  // motion form 1
+        const auto queued = [&entry](std::initializer_list<std::pair<unsigned, unsigned>> made, const std::vector<unsigned>& variants,
+                                     bool motion, bool spare) {
+            core::Pipelines pipelines;
+            pipelines.set_vis_spare(spare);
+            for (const auto& [variant, aux] : made) core::PipelinesTests::made(pipelines, 7u, variant, aux);
+            pipelines.prepare({{7u, entry}, {8u, entry}}, variants, motion, false, false);  // 8: none of its forms made
+            const std::pair<std::uint32_t, std::uint32_t> counted{pipelines.pending(), pipelines.later()};
+            pipelines.shutdown();
+            return counted;
+        };
+        using Counted = std::pair<std::uint32_t, std::uint32_t>;
+        constexpr unsigned wide = kSceneVariantHdr;
+        const unsigned vis = aux_with_vis(1u);
+        passed &= expect(queued({}, {0u}, false, false) == Counted{2u, 0u} && queued({{0u, 0u}}, {0u}, false, false) == Counted{1u, 0u},
+                         "a listed form that is made is not queued again");
+        const Counted spare = queued({}, {0u}, false, true), spare_made = queued({{0u, vis}}, {0u}, false, true);
+        passed &= expect(spare.first == 2u && spare.second != 0u && spare_made == Counted{2u, spare.second / 2u},
+                         "nor is a visibility form kept ready");
+        passed &= expect(queued({}, {0u, wide}, true, false) == Counted{6u, 2u} &&
+                             queued({{0u, 1u}}, {0u, wide}, true, false) == Counted{6u, 1u} &&
+                             queued({{wide, 1u}}, {0u, wide}, true, false) == Counted{5u, 2u},
+                         "nor a motion form, the wide variant's or the narrow one's left for a load");
+        core::Pipelines full;
+        full.scene_drawn();
+        full.picture_shown();
+        core::PipelinesTests::made(full, 7u, 0u, 0u);
+        full.prepare({{7u, entry}}, {0u}, false, false, false);
+        const bool none = full.pending() == 0u && full.later() == 0u;
+        const bool missed = full.get(7u, *entry, 0u, 1u) == nullptr && full.misses() == 1u && full.pending() == 1u;
+        passed &= expect(none && missed, "with every form made nothing is queued, and a draw's miss of another still is");
+        full.shutdown();
     }
     {
         // The present gate (Direct3D 12): a Present waits for a creation in flight and runs alone; in play (no load waiting

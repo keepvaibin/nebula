@@ -84,6 +84,9 @@ std::wstring g_directory;
 // clears Streamline's device, and its command queue proxy points at it.
 Microsoft::WRL::ComPtr<ID3D12Device> g_device_proxy;
 Microsoft::WRL::ComPtr<IDXGIFactory4> g_factory_proxy;
+// slInit or slSetD3DDevice failed, or sl.common.dll came to another address (CommonPlace): a later start can crash or never
+// return. Streamline stays off until the program ends (DLSS is missing; the game plays on).
+bool g_given_up = false;
 
 // A2.1: Reflex as one vendor of the low latency pacer (galaxy/math/latency_policy.h): the player's mode (Off, On, Boost;
 // frame generation raises Off to On) set through slReflexSetOptions whenever it changes, the sleep and the stage markers
@@ -183,8 +186,7 @@ using streamline_common::result_name;
 namespace streamline {
 
 bool startup(const std::wstring& directory, bool frame_generation) noexcept {
-    static bool elsewhere = false;  // CommonPlace::same: no later start either
-    if (elsewhere) {
+    if (g_given_up) {
         return false;
     }
     if (g_api.initialized) {
@@ -300,11 +302,12 @@ bool startup(const std::wstring& directory, bool frame_generation) noexcept {
         const sl::Result result = api.init(preferences, sl::kSDKVersion);
         boot_part("slInit", init_from);
         if (result != sl::Result::eOk) {
-            std::cerr << "[streamline] slInit: " << result_name(result) << '\n';
+            g_given_up = true;  // not initialized: there is nothing to shut down
+            std::cerr << "[streamline] slInit: " << result_name(result) << "; it stays off until the next start of the game\n";
             return false;
         }
         if (!streamline_common::common_place.same()) {
-            elsewhere = true;
+            g_given_up = true;
             std::cerr << "[streamline] its library came to another address than at the last start: it stays off until the next start of the game\n";
             (void)api.shutdown();
             return false;
@@ -334,7 +337,9 @@ bool attach_device(ID3D12Device* device, const LUID& adapter) noexcept {
     sl::Result result = g_api.set_d3d_device(device);
     boot_part("slSetD3DDevice", set_from);
     if (result != sl::Result::eOk) {
-        std::cerr << "[streamline] slSetD3DDevice: " << result_name(result) << '\n';
+        g_given_up = true;
+        std::cerr << "[streamline] slSetD3DDevice: " << result_name(result) << "; it stays off until the next start of the game\n";
+        shutdown();
         return false;
     }
     boot_step("streamline: device set");
