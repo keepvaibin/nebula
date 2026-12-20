@@ -174,10 +174,23 @@ def check_unique(placed, what):
 
 
 def threads_of(text, entry):
-    m = re.search(r"\[\s*numthreads\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*\]\s*(?:\[[^\]]*\]\s*)*void\s+%s\s*\(" % re.escape(entry), text)
+    """The entry's group size: each a number, or the name of a `static const` whole number of the source."""
+    m = re.search(r"\[\s*numthreads\(\s*(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\)\s*\]\s*(?:\[[^\]]*\]\s*)*void\s+%s\s*\(" % re.escape(entry), text)
     if m is None:
         raise ValueError("no [numthreads] before %s" % entry)
-    return tuple(int(g) for g in m.groups())
+    said = {}
+    for names in re.findall(r"^\s*static\s+const\s+u?int\s+([^;]*);", text, re.M):
+        for name, value in re.findall(r"(?:^|,)\s*(\w+)\s*=\s*([^,]*)", names):
+            said.setdefault(name, set()).add(value.strip())
+
+    def number(word):
+        values = said.get(word, {word})
+        value = re.fullmatch(r"(\d+)[uU]?", next(iter(values))) if len(values) == 1 else None
+        if value is None or int(value.group(1)) == 0:
+            raise ValueError("[numthreads] of %s: %s is no one whole number of the source" % (entry, word))
+        return int(value.group(1))
+
+    return tuple(number(g) for g in m.groups())
 
 
 def rows_of(path):
@@ -562,6 +575,17 @@ def selftest():
             check(False, "planted: an entry with no [numthreads] is refused")
         except ValueError:
             check(True, "planted: an entry with no [numthreads] is refused")
+        side = "static const int kSide = 16, kAll = kSide * kSide;\nstatic const uint kOne = 1u;\n"
+        sized = "[numthreads(kSide, 8, kOne)]\nvoid main() {}\n"
+        check(threads_of("[numthreads(8, 4, 1)]\nvoid main() {}", "main") == (8, 4, 1) and threads_of(side + sized, "main") == (16, 8, 1),
+              "a group size is read as numbers or as the source's constants")
+        for what, source in (("no constant names", sized), ("is worked out", side + sized.replace("kSide", "kAll")),
+                             ("has two values", side + "static const int kSide = 8;\n" + sized), ("is 0", side.replace("16", "0") + sized)):
+            try:
+                threads_of(source, "main")
+                check(False, "planted: a group size that %s is refused" % what)
+            except ValueError:
+                check(True, "planted: a group size that %s is refused" % what)
         # The two halves on two machines: `bound` (dxc) leaves the SPIR-V and its list, `cross` (SPIRV-Cross, Apple's
         # metal) writes the header `build` writes in one go.
         # (on the short list, as the plants above)
