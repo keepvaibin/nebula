@@ -796,8 +796,7 @@ fn metals_are_bare_painted_or_collectible() {
         let Some(row) = review.merged(model, material) else { continue };
         if row.class == Some(Class::Metal) || (row.class == Some(Class::Gloss) && row.metal == Some(1.0)) {
             let r = row.roughness.unwrap_or(-1.0);
-            let owner = OWNER_FINISHES.iter().find(|(m, n, _)| m == model && n == material).map(|f| f.2);
-            let finish = owner.unwrap_or(if r == TIER_A_WEATHERED { tier_a_finish(material, 0.0) } else { TIER_A_POLISHED });
+            let finish = owner_finish(model, material).unwrap_or(if r == TIER_A_WEATHERED { tier_a_finish(material, 0.0) } else { TIER_A_POLISHED });
             if row.metal != Some(1.0) || r != finish {
                 faults.push(format!("tier A {model} {material}: metal {:?} roughness {:?}, not a Tier A finish of its name", row.metal, row.roughness));
             }
@@ -1780,9 +1779,9 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
             faults.push(format!("{pair}: a glass sphere cooked {class} roughness {} tint {} hidden {}", c[3], c[7], c[13]));
         }
         // A reviewed Tier A metal cooks metal 1 at its finish: polished when the game paints it as a mirror (column 10),
-        // else by its name (tier_a_finish).
+        // else by its name (tier_a_finish); the owner's own finish stands over both (OWNER_FINISHES).
         if class == "metal" && review.merged(model, material).is_some_and(|r| r.class == Some(Class::Metal)) {
-            let finish = tier_a_finish(material, number(10));
+            let finish = owner_finish(model, material).unwrap_or_else(|| tier_a_finish(material, number(10)));
             if number(4) < 1.0 || (number(3) - finish).abs() > 0.005 {
                 faults.push(format!("{pair}: tier A cooked metal {} roughness {}, its finish {finish} (share {})", c[4], c[3], c[10]));
             }
@@ -1859,11 +1858,12 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
         }
         // Column 29, the paint (hit_record::paint_colour): a metal cooked a metal never wears coloured paint unless its
         // review row names its kind (or it is the owner's Tier A), and one the law made painted metal does, as a satin
-        // coat of metal 0 (painted_not_bare, both ways). A kind the cook guessed is no exemption.
+        // coat of metal 0 (painted_not_bare, both ways). A kind the cook guessed is no exemption. A glass row's metal is
+        // its back silvering, never a bare metal (under_painted_metal_law: the Beacon's ring).
         let paint: Vec<f32> = c[29].split(' ').filter_map(|v| v.parse().ok()).collect();
         let painted = (paint.len() == 3 && painted_not_bare([paint[0], paint[1], paint[2]])) || named_for_paint(material);
         let reviewed_kind = review.merged(model, material).and_then(|row| row.metal_kind).unwrap_or(0);
-        if (class == "metal" || number(4) >= 0.5) && painted && !painted_metal_exempt(model, material, reviewed_kind) {
+        if (class == "metal" || (class != "glass" && number(4) >= 0.5)) && painted && !painted_metal_exempt(model, material, reviewed_kind) {
             faults.push(format!("{pair}: coloured paint ({}) cooked a bare metal", c[29]));
         }
         if c[24] == PAINTED_METAL_RULE {

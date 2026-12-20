@@ -418,6 +418,10 @@ pub const OWNER_FINISHES: [(&str, &str, f32); 6] = [
     ("ufostronga", "MetalMat", 0.08),
 ];
 pub const TIER_A_WEATHERED_RANGE: (f32, f32) = (0.20, 0.24);
+/// The finish the owner gave a bare metal itself (OWNER_FINISHES), which stands over tier_a_finish.
+pub fn owner_finish(model: &str, material: &str) -> Option<f32> {
+    OWNER_FINISHES.iter().find(|(m, n, _)| *m == model && *n == material).map(|f| f.2)
+}
 /// A metal the game paints as a mirror (a painted reflection of this share or more of its look, census column 10) is
 /// polished whatever its name.
 pub const TIER_A_MIRROR_SHARE: f32 = 0.30;
