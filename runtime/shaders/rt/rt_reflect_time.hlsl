@@ -93,6 +93,12 @@ float bulge_at(int2 pixel, int here, uint slot, uint facing, float3 normal, uint
     return rt_bulge_of(ways[0], ways[1]);
 }
 
+// How evenly the two histories are taken where both are read (main, below), from the short average about the surface's: 0 (the
+// nearer to this frame's light) where its rays' spread is under half their mean, 1 (each half) where it is past the mean.
+float rt_even_reads(float mean, float spread) {
+    return saturate(2.0f * spread / max(mean, 1.0e-4f) - 1.0f);
+}
+
 // The frame before's average about `centre` (a pixel's middle there), and its n, from the taps that showed the same
 // surface (`taken`: rt_footprint's bits): their weight (0: none).
 float history_at(float2 centre, uint taken, out float3 value, out float3 count, out float near) {  // n, the short average; 1 / its length
@@ -233,8 +239,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             normal_before = then;
             surface_weight = history_at(surface_centre, taken, by_surface, surface_kept, surface_near);
         }
-        // The mirror image's point: the surface's, carried on along the view by the ray's length.
-        const float bulge = bulge_at(pixel, here, slot, facing, normal, width, height), met = min(ray_length, 1000000.0f);
+        // The mirror image's point: the surface's, carried on along the view by the length its history holds (its nearness, held as
+        // its light is: below), or by this frame's ray where it holds none. By the ray's own, one of a rough floor's rays meeting the
+        // rim beside it and the next the hall's far wall, its image was looked for in a new place each frame.
+        const float held_away = surface_weight > 0.01f && surface_near > 0.0f ? 1.0f / surface_near : ray_length;
+        const float bulge = bulge_at(pixel, here, slot, facing, normal, width, height), met = min(held_away, 1000000.0f);
         const float image_away = rt_image_distance(met, bulge);
         const float3 view = normalize(at);
         const float3 was = moves ? rt_mirrored(mul(to_before, float4(at + reflect(view, normal) * met, 1.0f)), was_at, normal_before, bulge)
@@ -261,16 +270,26 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const uint taken = rt_footprint(g_guide_before, int2(floor(image_centre - 0.5f)), size, guide, -was.z * along, normal_before, false, kRtSameFacing, then);
             image_weight = history_at(image_centre, taken, by_image, image_kept, image_near);
         }
-        bool take_surface = image_weight <= 0.01f;
+        // Where both are read and the surface's lags past the lobe: the one that stood nearer this frame's light about the pixel where
+        // the rays agree among themselves (a clear mirror: the other is the image dragged or another thing), and the two evenly where a
+        // few bright rays carry the light (their spread over the short average past its mean: rt_even_reads). Chosen by its light
+        // there, the read without a bright ray stood nearer the mean of a few rays nearly every frame, so a ray's light left the history
+        // each frame the eye moved: the Observatory's gold ring pad, one ray in tens meeting a lamp, stood 22 % under its still light
+        // while the eye moved and rose back over a second once it stopped (the owner's rings settling, gold6 12-21). Neither read alone
+        // holds there: the image's missed a lamp's glow on the floor by the rim by 9 %, the surface's lagged the gold's by 13 %; evenly,
+        // the gold stood 4 % under, the stone, the floor and the rim within 2 %.
+        float to_image = image_weight > 0.01f ? 1.0f : 0.0f;
         if (surface_weight > 0.01f && image_weight > 0.01f) {
             const float now_lum = lum_first / max(taps, 1.0f);
-            take_surface = one_image || abs(dot(by_surface, kLum) - now_lum) < abs(dot(by_image, kLum) - now_lum);
+            const float nearer = one_image || abs(dot(by_surface, kLum) - now_lum) < abs(dot(by_image, kLum) - now_lum) ? 0.0f : 1.0f;
+            to_image = one_image ? 0.0f : lerp(nearer, 0.5f, rt_even_reads(surface_kept.y, surface_kept.z));
         }
+        const bool take_surface = to_image < 0.75f;
         found = surface_weight > 0.01f || image_weight > 0.01f;
         if (found) {
-            history = take_surface ? by_surface : by_image;
-            kept = take_surface ? surface_kept : image_kept;
-            held_near = take_surface ? surface_near : image_near;
+            history = lerp(by_surface, by_image, to_image);
+            kept = lerp(surface_kept, image_kept, to_image);
+            held_near = lerp(surface_near, image_near, to_image);
         }
         frames_now = rt_frames_moving(frames, parallax, lobe, kFramesMoving);
         if (found && take_surface) {
