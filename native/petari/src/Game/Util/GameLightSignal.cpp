@@ -18,11 +18,13 @@ namespace {
     struct Requester {
         const LiveActor* mActor;
         NebulaRtLight mLight;
-        u32 mFrame;
+        u32 mStep;
     };
 
-    // A requester silent for more frames than this keeps its light only while the game clips it: a clipped actor runs no
-    // control, which is where it asks. One that died, or that the game runs but that stopped asking, lets its light go.
+    // A requester silent for more movement passes than this keeps its light only while the game clips it: a clipped actor
+    // runs no control, which is where it asks. One that died, or that the game runs but that stopped asking, lets its light
+    // go. Counted in passes (step()), not draws: a paused or stopped scene draws on with no actor running, and its lamps
+    // stay lit as the game's own point light does (LightPointCtrl fades only in LightDirector::movement).
     const u32 cRequestGap = 2;
     const u32 cRequesterMax = 256;
 
@@ -31,8 +33,9 @@ namespace {
     u32 sRequestsDropped;  // requests in this frame's span that found no room
     const LiveActor* sStarCore;
     NebulaRtLight sSun;
-    u32 sSunFrame;  // the frame the sun was last placed (0: none this scene)
-    u32 sFrame;
+    u32 sSunStep;  // the movement pass the sun was last placed in
+    bool sSunPlaced;  // the sun was placed in this scene
+    u32 sStep;  // movement passes run (step())
     bool sOpen;  // between frame() and publish()
     u32 sLastCuts;
 
@@ -112,13 +115,16 @@ namespace GameLightSignal {
         sRequesterCount = 0;
         sRequestsDropped = 0;
         sStarCore = nullptr;
-        sSunFrame = 0;
+        sSunPlaced = false;
         sWork.scene_serial++;
         sWork.steady_frames = 0;
     }
 
+    void step() {
+        sStep++;
+    }
+
     void frame() {
-        sFrame++;
         sOpen = true;
         RtRecord::beginFrame(sWork);
         sWork.light_overflow = sRequestsDropped;
@@ -130,7 +136,7 @@ namespace GameLightSignal {
 #endif
 
         // The visible sun: placed each step by BrightSun::control.
-        if (sSunFrame != 0 && sFrame - sSunFrame <= cRequestGap) {
+        if (sSunPlaced && sStep - sSunStep <= cRequestGap) {
             RtRecord::addLight(sWork, sSun);
         }
         if (sStarCore != nullptr && !MR::isDead(sStarCore)) {
@@ -142,7 +148,7 @@ namespace GameLightSignal {
         // asks no more).
         for (u32 i = 0; i < sRequesterCount;) {
             Requester& r = sRequesters[i];
-            if (sFrame - r.mFrame > cRequestGap) {
+            if (sStep - r.mStep > cRequestGap) {
                 if (MR::isDead(r.mActor) || !MR::isClipped(r.mActor)) {
                     sRequesters[i] = sRequesters[--sRequesterCount];
                     continue;
@@ -198,7 +204,8 @@ namespace GameLightSignal {
 
     void sun(const Vec3f& rPosition) {
         sSun = lightOf(1, NEBULA_RT_LIGHT_SUN, rPosition, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f);
-        sSunFrame = sFrame != 0 ? sFrame : 1;
+        sSunStep = sStep;
+        sSunPlaced = true;
     }
 
     void registerStarCore(const LiveActor* pCore) {
@@ -225,7 +232,7 @@ namespace GameLightSignal {
         }
         slot->mActor = pActor;
         slot->mLight = light;
-        slot->mFrame = sFrame;
+        slot->mStep = sStep;
     }
 
     void modLight(u64 id, const f32 position[3], const f32 colour[3], f32 reach, f32 candela, f32 radius, u32 flags) {

@@ -17,6 +17,10 @@ namespace GameLightSignal {
     void frame();
     // GameScene::draw3D's end: the record is whole; the renderer's reads see it from here.
     void publish();
+    // LightDirector::movement: one pass of the scene's movement. None runs while the pause menu or the galaxy map is
+    // open or the scene stops for a hit, so the actors asking for lamps ask nothing then; a lamp's and the sun's age is
+    // counted in these passes, never in draws, and they hold with the scene (as the game's own point light does).
+    void step();
 
     // BrightSun::control: the visible sun at `rPosition`.
     void sun(const Vec3f& rPosition);
