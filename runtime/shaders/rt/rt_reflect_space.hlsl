@@ -51,6 +51,7 @@ static const float kSettled = 0.004f;
 // The least footprint of a rough lobe whose noise is not settled, pixels: the eight beside it at step 1.
 static const float kLeastFootprint = 2.5f;
 static const float kFewTaps = 2.5f;
+static const float kNoisyShare = 0.1f;  // the noise left, of the light, from which an old pixel with few taps takes its plain mean
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
 
 // What the taps read, once for a group of 16 x 16 pixels and as far about it as its widest taps go (s_most: none where no pixel of it
@@ -116,7 +117,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             half_angle = 1.5707963f * m / (1.0f + m);
             length_eased = saturate((roughness - 0.05f) / 0.2f);
             if (step_ != 1) {  // the length is the first step's: its reach is known before anything is read
-                footprint = footprint_of(own_length, guide.r, half_angle, widen, missed);
+                // The least footprint as at the first step: without it a rough lobe whose rays end close by (a wall, a corner) read
+                // no tap at the second and kept the first's few.
+                footprint = max(footprint_of(own_length, guide.r, half_angle, widen, missed), kLeastFootprint * length_eased);
                 const int reached = taps_of(footprint, step_);
                 wanted = reached >= 1;
                 most = uint(max(reached, 0));
@@ -225,9 +228,14 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     }
     float3 now = sum / weight;
     const float samples = weight * weight / squares;
-    if (samples < kFewTaps && held < 4.0f && plain_weight > 0.0f && !coated) {
+    // A young pixel with few taps takes its surface's plain mean; an old one too while its noise left is a large share of its light
+    // (kNoisyShare): on curved polished metal the facing and length tests leave few taps for good, and its speckle stayed once it
+    // held four frames. A mirror (under roughness 0.05) is never here; the plain mean is of its own surface's taps (the same plane,
+    // facing and roughness).
+    if (samples < kFewTaps && plain_weight > 0.0f && !coated) {
         const float3 about = (plain + centre.rgb * (kTap[0] * kTap[0])) / (plain_weight + kTap[0] * kTap[0]);
-        now = lerp(now, about, saturate(kFewTaps - samples) * saturate((4.0f - held) / 3.0f) * length_eased);
+        const float unsettled = max(saturate((4.0f - held) / 3.0f), saturate(left / (kNoisyShare * bright + 1e-4f) - 1.0f));
+        now = lerp(now, about, saturate(kFewTaps - samples) * unsettled * length_eased);
     }
     g_out[id.xy] = rt_finite(float4(now, handed));
 }
