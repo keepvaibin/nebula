@@ -94,6 +94,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float first = 0.0f, square = 0.0f, taps = 0.0f;
     float3 light_first = float3(0.0f, 0.0f, 0.0f), light_square = float3(0.0f, 0.0f, 0.0f);
     float lum_first = 0.0f, lum_square = 0.0f;
+    // Every surface's rays about it, for a spike's bound alone where its own surface has too few (a finger or a bevel one to three
+    // pixels wide, a tight curve: its ray was let through whole, and a bounce off Mario's red shirt or blue overalls stood on his
+    // glove as a speck in the Observatory's dark). No light of theirs is taken into its own.
+    float any_first = 0.0f, any_square = 0.0f;
     const float3 normal = rt_unpack_normal(guide.a);
     const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
     [branch] if (s_blocked == 0u) {
@@ -104,8 +108,19 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 // The tap's clamped place lies in the tile where its unclamped one does: a pixel past the picture's edge
                 // clamps to the edge pixel, as the tile's element there did.
                 const int e = here + y * kTile + x;
+                if ((x == 0 && y == 0) || s_facing[e] == 0u) {
+                    continue;
+                }
+                if (taps < 3.0f) {  // (all a bound needs: past three taps of its own surface it is not read)
+                    const float4 any_rays = rt_whole4(s_raw[e]);
+                    if (any_rays.a >= 0.0f) {
+                        const float any_lum = rt_luminance(any_rays.rgb);
+                        any_first += any_lum;
+                        any_square += any_lum * any_lum;
+                    }
+                }
                 // rt_same_surface_now: a surface, the same object, facing the same way.
-                if ((x == 0 && y == 0) || s_slot[e] != slot || s_facing[e] == 0u || !rt_tile_faces(s_facing[e], facing, normal)) {
+                if (s_slot[e] != slot || !rt_tile_faces(s_facing[e], facing, normal)) {
                     continue;
                 }
                 const float4 both = rt_whole4(s_raw[e]);
@@ -169,6 +184,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     if (!left_out) {  // the pixel's own ray, first held to what a ray brings there (a filled pixel is its neighbours' mean already)
         if (taps >= 3.0f || known) {
             raw_light *= min(1.0f, rt_outlier(rt_ray_light(lum_first, lum_square, was)) / max(rt_luminance(raw_light), 1e-6f));
+        } else {
+            raw_light *= min(1.0f, rt_outlier(rt_ray_light(any_first, any_square, was)) / max(rt_luminance(raw_light), 1e-6f));
         }
         const float lum = rt_luminance(raw_light);
         first += raw;

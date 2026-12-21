@@ -32,7 +32,11 @@ groupshared uint2 s_guide[kTile * kTile];  // its distance and the object's slot
 groupshared uint2 s_seen[kTile * kTile];   // V_near, the near light
 groupshared uint s_near;
 
-// V_near (x) and the near light (yzw) over three by three pixels of the pixel's object at its depth.
+// V_near (x) and the near light (yzw) over five by five pixels of the pixel's object at its depth, each by how nearly it faces the
+// same way (the eighth power, as the far field's below: 0 across a wall's 90-degree corner, 0.06 across a 45-degree bevel). Held to
+// the same facing within 16 degrees, a curved glove or finger, its pixels 16 to 28 degrees apart, took its own pixel's near light
+// alone, and the bounce off Mario's blue overalls and red sleeves stood on it as specks (the owner, 12-21: 17 a frame on him at
+// the game's camera, 13 now).
 float4 near_seen(int here, float4 guide, float3 normal) {
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float weight = 0.0f;
@@ -41,9 +45,12 @@ float4 near_seen(int here, float4 guide, float3 normal) {
         for (int x = -2; x <= 2; ++x) {
             const int e = here + y * kTile + x;
             const float4 near = rt_whole4(s_guide[e]);
-            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b && abs(near.r - guide.r) < 0.02f * guide.r + 1.0f &&
-                (near.a == guide.a || dot(rt_unpack_normal(near.a), normal) >= kRtSameFacing)) {  // rt_same_surface_now
-                const float w = kBinomial[abs(x)] * kBinomial[abs(y)];
+            if (near.a != 0.0f && near.g == guide.g && near.b == guide.b && abs(near.r - guide.r) < 0.02f * guide.r + 1.0f) {
+                float facing = near.a == guide.a ? 1.0f : saturate(dot(rt_unpack_normal(near.a), normal));
+                facing *= facing;
+                facing *= facing;
+                facing *= facing;  // the eighth power
+                const float w = kBinomial[abs(x)] * kBinomial[abs(y)] * facing;
                 sum += rt_whole4(s_seen[e]) * w;
                 weight += w;
             }
