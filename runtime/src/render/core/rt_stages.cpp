@@ -190,6 +190,13 @@ std::size_t RtStageTable::read(std::string_view text) {
         if (number(cell("water hue"), v)) stage.water_hue = std::clamp(v, 0.0f, 1.0f);
         if (number(cell("sky hue"), v)) stage.sky_hue = std::clamp(v, 0.0f, 1.0f);
         stage.shadow_sets_kept = cell("shadow sets") == "keep";
+        for (const RtStageLook& look : kRtStageLooks) {
+            if (name == look.stage) {
+                stage.ambient_gain = look.ambient_gain;
+                stage.sky_gain = look.sky_gain;
+                stage.sun_gain = look.sun_gain;
+            }
+        }
         rows_[rt_stage_hash(name)] = stage;
     }
     return rows_.size();

@@ -6,9 +6,11 @@
 // light pass follows the point itself: the camera's move, a thing's own, a skin's bending), and its history counts only
 // when the pixel there was the same object at the same depth. What a moving caster leaves behind is removed by holding
 // the history near a short average of the light about the pixel (rt_history.hlsli), which the moments' b and a carry.
-// The pass also keeps what the noise is (Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"): the first and
-// second moment of the luminance over time, from which rt_lights_space.hlsl makes the variance of the average, which the steps over
-// space (rt_lights_space.hlsl) weigh their taps by. Two guards of ReSTIR's: the boiling filter (RTXDI's): a pixel whose light is over 20
+// The pass also keeps what the noise is (Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"): the first moment of the
+// luminance over time and the second of the colour (each channel's square by its share of the luminance), from which
+// rt_lights_variance.hlsl makes the variance, which the steps over space (rt_lights_space.hlsl) weigh their taps by. The colour's
+// is each channel's variance by its share: never less than the luminance's, and more where the rays change hue at one brightness
+// (a red Star Bit's light, then a blue one's: the luminance's moments saw no noise there, and the steps left it as it was). Two guards of ReSTIR's: the boiling filter (RTXDI's): a pixel whose light is over 20
 // times the mean of its lit neighbours' (luminance as written, f(y) W: not W, which is large for a weak light)
 // is a firefly, brought down to that; and a flash stays a flash: where the light changed, the history counts as young. The same pass filters the sky and bounce light at half size (indirect-time), which
 // binds no reservoirs (g_pass.w bit 0 clear): its boiling filter asks its neighbours on the same object instead, so a
@@ -219,6 +221,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // (On a bevel two pixels wide beside an electric rail's lamps the taps are few, and the short average tells it: RTAAA-050.)
     float3 first = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, lum_first = 0.0f, lum_square = 0.0f, spec_first = 0.0f, spec_square = 0.0f;
+    float hue_square = 0.0f;  // each channel's square by its share of the luminance (above)
     const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
     const bool spec_lit = spec && s_spec_lit != 0u;
     [branch] if (s_lit == 0u && !spec_lit) {
@@ -239,6 +242,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                 first += value;
                 lum_first += lum;
                 lum_square += lum * lum;
+                hue_square += dot(value * value, kLuminance);
                 taps += 1.0f;
                 const float shone = f16tof32(s_facing[e] >> 16u);
                 spec_first += shone;
@@ -254,9 +258,19 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     first += raw;
     lum_first += bright;
     lum_square += bright * bright;
+    const float raw_square = dot(raw * raw, kLuminance);
+    hue_square += raw_square;
     float moved;             // how sure the light is another
     float spec_step = 0.0f;  // and how far the highlights about it went, where they are another
-    const RtShort about = rt_short(lum_first, lum_square, taps + 1.0f, was, short_most, moved);
+    RtShort about = rt_short(lum_first, lum_square, taps + 1.0f, was, short_most, moved);
+    {
+        // The light's spread about the pixel in hue as well (above): what the colour's variance there holds past the luminance's.
+        const float n = taps + 1.0f;
+        const float3 mean = first / n;
+        const float lum_mean = lum_first / n;
+        const float hue_more = max(hue_square / n - dot(mean * mean, kLuminance) - max(lum_square / n - lum_mean * lum_mean, 0.0f), 0.0f);
+        about.spread = sqrt(about.spread * about.spread + hue_more);
+    }
     if (spec) {
         const float4 spec_kept = known ? spec_history / weight : float4(0.0f, 0.0f, 0.0f, 0.0f);
         const float matched = known ? saturate(weight * 2.0f) : 0.0f;
@@ -300,7 +314,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         const float seen = (g_more.z & 2048u) != 0u ? min(before + 1.0f, most_frames()) : 1.0f;
         const bool another = (known && moved > 0.5f && abs(about.mean - was.mean) > 0.25f) || spec_step > 0.25f;
         g_out[id.xy] = rt_finite(float4(raw.x, seen / most_frames(), raw.y, raw.z));
-        g_moments[id.xy] = rt_finite(float4(bright, bright * bright, about.mean, another ? -max(about.spread, 1e-4f) : about.spread));
+        g_moments[id.xy] = rt_finite(float4(bright, raw_square, about.mean, another ? -max(about.spread, 1e-4f) : about.spread));
         return;
     }
     const float3 history = rt_hold(sum / weight, first / (taps + 1.0f), about);
@@ -315,6 +329,6 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // The upscaler's history lags a light that changed: its reactive mask takes this frame there. The
     // averages are compared, not this frame's rays (their noise is no change), and the history before it is held.
     const bool another = abs(dot(now, kLuminance) - dot(sum / weight, kLuminance)) > 0.25f || spec_step > 0.25f;
-    g_moments[id.xy] = rt_finite(float4(lerp(moments.rg / weight, float2(bright, bright * bright), step_), about.mean,
+    g_moments[id.xy] = rt_finite(float4(lerp(moments.rg / weight, float2(bright, raw_square), step_), about.mean,
                                         another ? -max(about.spread, 1e-4f) : about.spread));
 }

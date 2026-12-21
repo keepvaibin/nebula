@@ -485,6 +485,9 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         if (kRtNodes[i].paths || (kRtNodes[i].guides && !plan.guides)) {
             continue;
         }
+        if (!in.near_field && (kRtNodes[i].shader == RtShader::NearRays || kRtNodes[i].shader == RtShader::NearTime)) {
+            continue;  // nothing reads them (RtPlanInput::near_field)
+        }
         if (kRtNodes[i].shader == RtShader::Signals && ((!in.signals && in.signal != kRtNodes[i].step) || !signal_made(kRtNodes[i], plan))) {
             continue;
         }
@@ -1842,6 +1845,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.lamps = in.lamps && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     plan_in.indirect = indirect_level(in.parts) != 0u;
+    plan_in.near_field = rt_near_wanted(in.parts);
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.volume = in.air && volume_level(in.parts) != 0u;
     release_retired(in.frame_index);
@@ -2093,6 +2097,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         cpu_parts_.mark(3u);
     }
     plan_in.indirect = indirect_level(in.parts) != 0u;
+    plan_in.near_field = rt_near_wanted(in.parts);
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
     // The light volume where the stage has air, wherever the camera is under water (the water the medium on the eye's

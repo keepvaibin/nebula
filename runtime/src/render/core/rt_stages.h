@@ -62,9 +62,21 @@ struct RtStage {
 };
 inline constexpr RtStage kRtStageDefaults{};
 
+// The owner's looks over the cooked rows, laid over them as each is read (the rows are cooked into the pak by the importer;
+// these change no pak). Star Festival's night (PeachCastleGardenGalaxy) was lit as a day: its ambient gain 1.6, on the display's
+// encoding (rt_records.cpp), is 1.6^2.4 = 3.1 times the light, its sky gain 3 and its moon (the stage's sun) at 1.15; the street
+// washed out and the lamps and Star Bits cast no pool of their own on the stones. Now ambient 1.0, the sky's light 0.55 (the shade
+// still read, not black) and a soft moon at 0.42; the sky dome, the lamps and the Star Bits as they are. The stage's name lower case.
+struct RtStageLook {
+    const char* stage;
+    float ambient_gain, sky_gain, sun_gain;
+};
+inline constexpr RtStageLook kRtStageLooks[] = {{"peachcastlegardengalaxy", 1.0f, 0.55f, 0.42f}};
+
 class RtStageTable {
 public:
-    // Replaces the rows with the text's; returns how many were read. A cell out of its range is held to it.
+    // Replaces the rows with the text's; returns how many were read. A cell out of its range is held to it. A row of
+    // kRtStageLooks takes its look's ambient, sky and sun gains.
     std::size_t read(std::string_view text);
     // The stage's row, or null for a stage without one.
     [[nodiscard]] const RtStage* find(std::uint32_t hash) const noexcept;
