@@ -2623,7 +2623,8 @@ void RenderCore::rt_review_hidden() {
                     d.clear_traced = clear_traced;
                     switch (core::rt_stands_for(d)) {
                     case core::RtStandsFor::None: break;
-                    case core::RtStandsFor::GameShadow: review_hidden.push_back(i); break;  // the scene's: its review list
+                    case core::RtStandsFor::GameShadow:
+                    case core::RtStandsFor::FloorCopy: review_hidden.push_back(i); break;  // the scene's: its review list
                     case core::RtStandsFor::MirrorView:
                     case core::RtStandsFor::ShadowCapture:
                     case core::RtStandsFor::WallShade: site_hidden.push_back(i); break;  // left out in whichever layer
@@ -5524,9 +5525,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // under Freezeflame's ice) or of its mirror objects. The traced ice reflects the real model; the copy is placed
             // (every index kept) and met by no ray (rt::kPlacedMirrorView).
             const std::uint32_t item_camera = item.block < walk_.now->block_camera.size() ? walk_.now->block_camera[item.block] : NEBULA_NONE32;
+            // The player's floor copy (core::rt_floor_copy_draw: his body under the reflected pose) is one too.
+            const std::uint32_t item_category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
             const bool mirror_view =
                 (item_camera < list.camera_count && list.cameras[item_camera].role == NEBULA_CAMERA_MIRROR) ||
-                (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT == NEBULA_CATEGORY_MIRROR_MAP_OBJ;
+                item_category == NEBULA_CATEGORY_MIRROR_MAP_OBJ ||
+                core::rt_floor_copy_draw(item_category, (registries_.pipeline(item.pipeline).desc.vertex & NEBULA_PROGRAM_SITE) != 0u ? 1u : 0u,
+                                         registries_.pipeline(item.pipeline).desc.state);
             if (skinned) {
                 core::RtSkinIn skin;
                 const std::uint32_t draw = rt_->frame_skin_draws[item.mesh]++;

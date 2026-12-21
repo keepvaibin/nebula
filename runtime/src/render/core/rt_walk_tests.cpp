@@ -4259,6 +4259,25 @@ bool the_game_passes_the_trace_stands_for_are_left_out() {
     ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kPlayer, 0u, depth(true, NEBULA_COMPARE_LEQUAL, true))) == RtStandsFor::None &&
                      rt_stands_for(draw(NEBULA_LAYER_SCREEN, 0u, NEBULA_SHADER_TEX_VERTEX_ALPHA, 0u)) == RtStandsFor::None,
                  "the player's body and a screen draw stay");
+    // MarioActor::drawReflectModel, shadow mode 2: the depth pass and the added texture, both front faces culled.
+    constexpr std::uint32_t kFront = std::uint32_t{NEBULA_CULL_FRONT} << 15u;
+    constexpr std::uint32_t kAdded = NEBULA_BLEND_ADD | NEBULA_FACTOR_SRC_ALPHA << 2u | NEBULA_FACTOR_ONE << 6u | 1u << 17u;
+    const std::uint32_t copy_depth = kFront | depth(true, NEBULA_COMPARE_ALWAYS, true);
+    const std::uint32_t copy_added = kFront | kAdded | depth(true, NEBULA_COMPARE_LEQUAL, true);
+    const std::uint32_t body = std::uint32_t{NEBULA_CULL_BACK} << 15u | 1u << 17u | depth(true, NEBULA_COMPARE_LEQUAL, true);
+    ok &= expect(rt_floor_copy_draw(kRtCategoryPlayerIndirect, 0u, copy_depth) && rt_floor_copy_draw(kRtCategoryPlayerIndirect, 0u, copy_added) &&
+                     !rt_floor_copy_draw(kRtCategoryPlayerIndirect, 0u, body) &&
+                     !rt_floor_copy_draw(kRtCategoryPlayerIndirect, 0u, kFront | 1u << 17u | depth(true, NEBULA_COMPARE_LEQUAL, true)) &&
+                     !rt_floor_copy_draw(kRtCategoryPlayerIndirect, 0u, kFront | depth(true, NEBULA_COMPARE_LEQUAL, true)) && !rt_floor_copy_draw(kPlayer, 0u, copy_added) &&
+                     !rt_floor_copy_draw(kRtCategoryPlayerIndirect, 1u, copy_added),
+                 "the floor copy (its depth pass and its added texture) is met by no ray; his body, the player's own draws and a site draw are met");
+    RtRasterDraw copy_draw = draw(NEBULA_LAYER_SCENE, kRtCategoryPlayerIndirect, 0u, copy_added);
+    RtRasterDraw copy_depth_draw = draw(NEBULA_LAYER_SCENE, kRtCategoryPlayerIndirect, 0u, copy_depth);
+    copy_depth_draw.clear_traced = false;
+    ok &= expect(rt_stands_for(copy_draw) == RtStandsFor::FloorCopy && rt_stands_for(copy_depth_draw) == RtStandsFor::FloorCopy,
+                 "the floor copy's two passes are left out while tracing, whatever the parts (the traced floor's own reflection)");
+    ok &= expect(rt_stands_for(draw(NEBULA_LAYER_SCENE, kRtCategoryPlayerIndirect, 0u, body)) == RtStandsFor::None,
+                 "the player's indirect body stays");
     return ok;
 }
 
