@@ -881,6 +881,8 @@ target_compile_definitions(galaxy_benchmark_menu_tests PRIVATE
     NEBULA_BENCHMARK_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry/testdata/benchmark.json"
     NEBULA_BENCHMARK_PLAYED_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tools/telemetry/testdata/benchmark_played.json")
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
+# The Mods > Log page's rows: one finding of each platform's code is one row (galaxy/ui/log_groups.h).
+galaxy_test(galaxy_log_groups_tests SOURCES ${rt}/ui/log_groups_tests.cpp)
 galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphics_page_tests.cpp
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)
 # AMD's and Intel's low latency through the one pacer (galaxy/render/vendor_latency.h), on a stand-in vendor.

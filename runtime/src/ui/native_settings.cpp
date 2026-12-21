@@ -11,6 +11,7 @@
 #include "galaxy/ui/benchmark_menu.h"
 #include "galaxy/ui/device_sign.h"
 #include "galaxy/ui/hdr_calibration.h"
+#include "galaxy/ui/log_groups.h"
 #include "galaxy/ui/rich_text.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/virtual_keys.h"
@@ -4011,9 +4012,10 @@ std::string log_source(const galaxy::modlog::PageEntry& entry) {
 // code, the whole text) is made for the row `selected` only: it is the one shown.
 void add_log_rows(std::vector<SettingsRow>& rows, const std::vector<galaxy::modlog::PageEntry>& entries,
                   const galaxy::modlog::PageMod& mod, unsigned selected) {
-    for (std::size_t e = 0; e < entries.size(); ++e) {
-        const galaxy::modlog::PageEntry& entry = entries[e];
-        if (entry.mod != mod.id) continue;
+    // One row for the entries that say one thing of each platform's code (galaxy/ui/log_groups.h).
+    for (const galaxy::ui::LogGroup& group : galaxy::ui::group_log_entries(entries, mod.id)) {
+        const std::size_t e = group.members.front();
+        const galaxy::modlog::PageEntry& entry = group.entry;
         // Its words as the row, cut where they do not fit, and OPEN for the whole entry a page at a time
         // (open_log_entry; A or Space on the row too): a finding runs longer than any row (MODQA-033).
         SettingsRow row = button_row(entry.text, {"OPEN"}, [e](RenderConfig&, unsigned) { open_log_entry(e); }, {});
@@ -7300,7 +7302,7 @@ void open_mod_about() {
 void open_log_entry(std::size_t at) {
     const std::vector<galaxy::modlog::PageEntry> entries = galaxy::modlog::entries();
     if (at >= entries.size()) return;
-    const galaxy::modlog::PageEntry& entry = entries[at];
+    const galaxy::modlog::PageEntry entry = galaxy::ui::grouped_log_entry(entries, at);
     std::string head = log_source(entry);
     const std::string place = log_place(entry);
     if (!place.empty()) head += (head.empty() ? "" : "  ") + place;
