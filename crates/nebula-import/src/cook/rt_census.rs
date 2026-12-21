@@ -555,10 +555,11 @@ pub const BACKED_COAT: Recipe = Recipe { class: "gloss", roughness: Some(0.02), 
 /// The pane's pale silvery blue (sRGB): the hue of the Starshroom window's program (0.50 0.66 0.70 as cooked), lifted to
 /// a pale silver, the one colour of every backed window.
 pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
-/// The Astro core's crystal shell (gold6 playtest): its dark ring with the red rim, as Enhanced draws it. As a gem it
-/// refracted the sky into a flat dark-blue wall; as a thin clear pane it still traced dark over nothing modelled behind
-/// it. An opaque crisp coat over its own art instead: BACKED_COAT (gloss, roughness 0.02, metal 0), its colour the art's
-/// (never BACKED_COLOUR, which would turn the dark ring pale silver).
+/// The Astro core's crystal shell (gold6 playtest): its dark ring with the red rim, as Enhanced draws it. The game draws it
+/// opaque and unlit, its ring and rim its own painted look. As a gem it refracted the sky into a flat dark-blue wall, as a
+/// thin clear pane it traced dark, and as a smooth coat its grazing mirror showed the lit stone walk as a grey band (its base
+/// is black, so a darker colour cannot help). Painted instead, with no shine: it shows the game's own picture of it
+/// (rt_surface.hlsl rt_shows_itself), as the core's CoreMat does; no roughness, metal, colour or shine of its own.
 pub const CORE_SHELL_COATS: [(&str, &str); 2] = [("astrodecoratepartsa", "CrystalBackFace*"), ("astrodecoratepartsgeara", "CrystalBackFace*")];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).

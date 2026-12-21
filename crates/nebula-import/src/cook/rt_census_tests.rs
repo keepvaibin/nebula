@@ -432,7 +432,7 @@ fn every_crystal_is_one_gemstone() {
     let (mut faults, count) = held_to(review, &jade, &CRYSTAL, "jade");
     let (more, clear_count) = held_to(review, &clear, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
-    // Jade 38 since gold6: the Astro core's four crystal shell materials became opaque coats (CORE_SHELL_COATS).
+    // Jade 38 since gold6: the Astro core's four crystal shell materials show themselves, painted (CORE_SHELL_COATS).
     assert!(count + clear_count >= 110 && count >= 38 && clear_count >= 60, "the crystals: jade {count}, clear {clear_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");
     let cage_bodies = in_family(&families, &CAGE_BODIES);
@@ -1011,13 +1011,13 @@ fn no_raster_crutch_and_no_clear_stone() {
     assert_eq!(core.len(), 4, "the Astro core's shell materials: {core:?}");
     for &(model, material) in &core {
         let row = review.merged(model, material);
-        let coat = row.as_ref().is_some_and(|r| {
-            r.class == Some(Class::Gloss) && r.roughness == BACKED_COAT.roughness && r.metal == Some(0.0) && r.colour.is_none()
+        let shows_itself = row.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Painted) && r.roughness.is_none() && r.metal.is_none() && r.shine.is_none() && r.colour.is_none()
                 && r.traced_hidden != Some(true) && !r.traced_raster && r.ior.is_none() && r.thickness.is_none()
         });
-        if !coat {
-            faults.push(format!("core shell {model} {material}: not an opaque coat over its own art ({:?})",
-                                row.map(|r| (r.class, r.roughness, r.metal, r.colour, r.ior, r.thickness))));
+        if !shows_itself {
+            faults.push(format!("core shell {model} {material}: not painted with no shine, its own picture shown ({:?})",
+                                row.map(|r| (r.class, r.roughness, r.metal, r.shine, r.colour, r.ior, r.thickness))));
         }
     }
     faults.extend(held_to(review, &windows, &GLAZED, "glazed window").0);
