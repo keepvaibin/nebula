@@ -66,11 +66,11 @@ float2 cis(float a) {
 static const uint kSwellWaves = 6u;
 static const float4 kSwell[kSwellWaves] = {
     float4(0.0014271f, 0.0012517f, 2.9f, 56.0f),
-    float4(0.0022678f, 0.0007515f, 2.5f, 62.0f),
-    float4(0.0015989f, 0.0025458f, 2.2f, 70.0f),
-    float4(0.0033034f, 0.0018478f, 1.7f, 79.0f),
-    float4(0.0016031f, 0.0045205f, 1.2f, 88.0f),
-    float4(0.0060340f, 0.0003020f, 0.9f, 99.0f),
+    float4(-0.0014709f, 0.0018826f, 2.5f, 62.0f),
+    float4(0.0026786f, -0.0013648f, 2.2f, 70.0f),
+    float4(-0.0036385f, -0.0010433f, 1.7f, 79.0f),
+    float4(0.0013220f, 0.0046105f, 1.2f, 88.0f),
+    float4(0.0017664f, -0.0057776f, 0.9f, 99.0f),
 };
 float swell_phase(float4 wave, float clock, float x, float z) {
     return wave.x * x + wave.y * z - 2.0f * kWaterPi * frac(wave.w * (clock / kWaveLoopSeconds));
@@ -244,9 +244,10 @@ float sea_noise(float2 p) {
     }
     return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
 }
-// The three wave sets each repeat by their tile. Each is laid twice, the second turned by kSeaTurn (the golden ratio's share
-// of a radian) and moved, at 1 / sqrt 2 of its height apiece: the two grids share no repeat, and the sea's energy is kept.
-static const float2 kSeaTurn = float2(0.81501920f, 0.57943394f);  // cos, sin of 0.6180340
+// The three wave sets each repeat by their tile. Each is laid twice, the second turned by kSeaTurn and moved, at 1 / sqrt 2 of
+// its height apiece: the two grids share no repeat, and the sea's energy is kept. 69 degrees, a cross sea: the second copy's
+// waves cross the first's, where 35.4 (to 12-20) laid both near one heading and the sea drifted one way.
+static const float2 kSeaTurn = float2(0.35836795f, 0.93358043f);  // cos, sin of 69 degrees
 static const float2 kSeaMoved = float2(611.0f, 257.0f);
 static const float kSeaShare = 0.70710678f;
 float2 sea_turned(float2 p) {

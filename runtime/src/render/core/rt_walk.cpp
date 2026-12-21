@@ -1583,11 +1583,19 @@ RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     WaterItems items;
     items.instances.assign(in.instances.size(), 0u);
     items.skins.assign(in.skins.size(), 0u);
+    // A body's rings stand in for its draws only once every one of them has been built: until then its draws stay in the
+    // scene and none of its rings is placed, so no frame shows its sea gone (its draws met by no ray, its rings not there yet)
+    // or half its rings beside its sheet. The first builds of a stage's rings take several frames' budgets.
+    std::array<bool, kRtWaterOwners> waiting{};
     for (const WaterRing& ring : water_rings_) {
         items.wanted[ring.owner] = true;
+        waiting[ring.owner] = waiting[ring.owner] || geometry_.name(ring.key) == 0u;
     }
     if (water_rings_.empty()) {
         return items;
+    }
+    for (std::size_t v = 1; v < items.ready.size(); ++v) {
+        items.ready[v] = items.wanted[v] && !waiting[v];
     }
     const auto owner_of = [&](std::uint8_t water_body, const std::array<float, 4>& at) -> std::uint8_t {
         if (water_body == kRtWaterBodyNone) {
@@ -1613,7 +1621,7 @@ RtWalk::WaterItems RtWalk::find_water_items(const RtFrameInput& in) const {
     }
     // A body's draws are left to no ray only where its rings take their place.
     for (std::size_t v = 1; v < items.hidden.size(); ++v) {
-        items.hidden[v] = items.found[v];
+        items.hidden[v] = items.found[v] && items.ready[v];
     }
     return items;
 }
@@ -1632,8 +1640,8 @@ void RtWalk::place_water(const WaterItems& items, const RtFrameInput& in, RtFram
         if (!items.found[ring.owner]) {
             continue;  // no draw of its body this frame: nothing to shade it as (and nothing drawn of it to trace)
         }
-        if (name == 0u) {
-            ++report.waiting;  // its first build still to come
+        if (name == 0u || !items.ready[ring.owner]) {
+            ++report.waiting;  // its first build, or a ring of its body's, still to come: its body's draws stand
             continue;
         }
         const float place[3] = {ring.translation[0] - in.wave_origin[0], ring.translation[1] - in.wave_origin[1], ring.translation[2] - in.wave_origin[2]};

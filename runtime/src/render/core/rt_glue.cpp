@@ -2078,6 +2078,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         if (vis_read) {
             renderer_.rt_vis_end();
         }
+        if (counts && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseFrameCounts)) {
+            // rt-frame-counts: the clear layer's pixels the slot's last frame counted (counter 51: its surfaces and the
+            // rings' hits, rt_surface.hlsl) and the scene's named pixels (30), with this frame's water rings.
+            std::fprintf(stderr, "[rt] frame %llu: counts: clear layer %u, named %u (of frame %llu); water rings %u, placed %u, draws hidden %u\n",
+                         static_cast<unsigned long long>(frame_index_), counted[51], counted[30],
+                         static_cast<unsigned long long>(frame_index_ - kFramesInFlight), report.water_rings, report.water_placed,
+                         report.water_hidden);
+        }
         // The async queue's work this frame waited for by the frame's submission (Vulkan; Direct3D 12 waited on the queue).
         std::uint64_t async_value = 0u;
         if (void* const async = rt_->backend().async_semaphore(async_value); async != nullptr && async_value != 0u) {

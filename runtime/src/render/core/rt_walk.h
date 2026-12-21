@@ -1664,6 +1664,7 @@ private:
     static constexpr std::size_t kRtWaterOwners = 256u;
     struct WaterItems {
         std::array<bool, kRtWaterOwners> wanted{}, found{}, hidden{};
+        std::array<bool, kRtWaterOwners> ready{};  // every ring of the body built at least once
         std::array<std::uint32_t, kRtWaterOwners> id{};
         std::vector<std::uint8_t> instances, skins;  // each draw's owner, in the frame's order
     };

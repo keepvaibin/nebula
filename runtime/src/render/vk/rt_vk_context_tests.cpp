@@ -590,8 +590,62 @@ bool a_device_plays_without_streamline(vk::Context& context, bool elsewhere) {
 
 }  // namespace
 
+// The async compute queue's submissions follow one another (W-2): each waits on the async timeline for the value the one before
+// it signalled, the first for nothing. Planted: a chain that waits for nothing after the first.
+bool the_async_queue_waits_for_its_last_submission() {
+    namespace va = galaxy::render::rt::vk_async;
+    bool ok = expect(va::chain(0u).wait == 0u && va::chain(0u).signal == 1u, "the first async submission waits for nothing and signals 1");
+    std::uint64_t last = 0u;
+    for (int i = 0; i < 4; ++i) {
+        const va::Step step = va::chain(last);
+        ok &= expect(step.wait == last && step.signal == last + 1u, "each later one waits for the value before it and signals the next");
+        last = step.signal;
+    }
+    const auto unchained = [](std::uint64_t l) { return va::Step{0u, l + 1u}; };
+    ok &= expect(unchained(3u).wait != va::chain(3u).wait, "planted: a submission that waits for nothing is told apart");
+    return ok;
+}
+
+// A memory dependency after programs belongs to the stream it is recorded in (W-2): one recorded on the graphics queue
+// (program_reads) leaves the async stream's writes owed, and the async stream's first dispatch after them takes its own.
+// Planted: one flag for both streams, as it was, lets the graphics queue's dependency clear the async stream's.
+bool a_dependency_orders_only_its_own_queue() {
+    namespace va = galaxy::render::rt::vk_async;
+    va::Written w;
+    w.use(va::Stream::Async);
+    bool ok = expect(!w.before_dispatch(), "an async stream's first dispatch has nothing written before it");
+    w.after_dispatch(true);
+    w.use(va::Stream::Graphics);
+    ok &= expect(!w.before_dispatch(), "the graphics stream owes nothing for the async stream's writes");
+    w.after_dispatch(true);
+    w.depended();  // program_reads on the graphics queue
+    ok &= expect(!w.written(va::Stream::Graphics) && w.written(va::Stream::Async), "the graphics queue's dependency clears its own flag alone");
+    w.use(va::Stream::Async);
+    ok &= expect(w.before_dispatch(), "the async stream's next dispatch takes its own dependency after its writes");
+    ok &= expect(!w.before_dispatch(), "once taken, it is owed no more");
+    w.after_dispatch(true);
+    w.begin_async();
+    ok &= expect(!w.written(va::Stream::Async), "a new async submission starts clean (the wait on the one before orders it)");
+    // Planted: the same order with the single flag it was (async writes, graphics program_reads, async again): that async
+    // dispatch took no barrier after its stream's writes, where the streams' own flags give it one.
+    bool single = false;
+    single = true;                          // the async dispatch wrote
+    single = false;                         // program_reads on the graphics queue
+    const bool single_barrier = single;     // the next async dispatch
+    va::Written own;
+    own.use(va::Stream::Async);
+    (void)own.before_dispatch();
+    own.after_dispatch(true);
+    own.use(va::Stream::Graphics);
+    own.depended();
+    own.use(va::Stream::Async);
+    ok &= expect(!single_barrier && own.before_dispatch(), "planted: one flag for both streams drops the async barrier; one each keeps it");
+    return ok;
+}
+
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
-    if (!vsync_off_presents_at_once() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot()) {
+    if (!vsync_off_presents_at_once() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot() ||
+        !the_async_queue_waits_for_its_last_submission() || !a_dependency_orders_only_its_own_queue()) {
         return 1;
     }
     vk::Context& context = vk::Context::get();

@@ -394,7 +394,10 @@ WaterGpuPass::Begun WaterGpuPass::begin_stage_some(WaterGpuDevice& device, const
                 ok = ok && h0_ != kNoWaterHandle;
             }
         } else if (turn == after_bodies + 2u) {
-            rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kCascades, 1u, 1u, "Nebula Water FFT Rows"});
+            // Two slices a cascade (water_fft_batched.hlsl: F0, F1 at cascade * 2, F2, F3 at cascade * 2 + 1). With one a cascade the
+            // writes past the third slice were dropped on Direct3D 12 (the finest cascade and half the middle one read zero) and
+            // landed in other memory on Vulkan, whose NaNs reached the rings' vertices and took the sea out of the scene.
+            rows_ = image({WaterFormat::Rgba16f, WaterDim::Tex2DArray, kFftSize, kFftSize, kFftRowLayers, 1u, 1u, "Nebula Water FFT Rows"});
             // From zero: the group that counts the last of a set's sixteen writes its mips 7 and 8 and puts the count back. From
             // whatever the memory held, or with a set's count past the buffer's end, no group was the last, those mips kept what was
             // in their memory, and the far rings that read them had no place to stand (Buoy Base's sea gone on Vulkan).

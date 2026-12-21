@@ -326,6 +326,10 @@ inline constexpr std::uint32_t kSplashCapacity = 1024u;
 inline constexpr float kPlungeFrequency = 9.42477796f;      // radians/s (1.5 Hz)
 inline constexpr float kPlungeReach = 300.0f;               // units a fall's foot may stand off the water it falls to
 inline constexpr std::uint32_t kFftMips = 9u;               // 256 down to 1
+// The transposed rows between the FFT's two passes (water_fft_batched.hlsl g_rows): two slices a wave set, F0 and F1 packed in
+// the first, F2 and F3 in the second.
+inline constexpr std::uint32_t kFftRowSlicesPerCascade = 2u;
+inline constexpr std::uint32_t kFftRowLayers = kFftRowSlicesPerCascade * static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
 // What the downsampler keeps a wave set (water_fft_batched.hlsl kSpdStride): the count of groups done, then each group's mip-6
 // texel (its displacement and slopes, 6 words).
 inline constexpr std::uint32_t kFftMipGroupsDone = 16u;

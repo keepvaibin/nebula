@@ -202,3 +202,47 @@ void fill(std::array<Descriptor, kSlotCount>& set, const PassBinds& binds, Image
 }
 
 }  // namespace galaxy::render::rt::vk_pass
+
+namespace galaxy::render::rt::vk_async {
+
+// The async compute queue's submissions, in their order on its timeline: each waits for the one before it (`last`, its value;
+// 0 for the first, which waits for nothing) and signals the next value. Nothing else orders two submissions on one queue, and
+// a frame's water work takes the same FFT rows, mip counters and ripple state the one before it used (Backend::end_async).
+struct Step {
+    std::uint64_t wait = 0u, signal = 0u;
+};
+[[nodiscard]] constexpr Step chain(std::uint64_t last) noexcept {
+    return {last, last + 1u};
+}
+
+// The command streams programs are recorded into, and for each whether a program wrote since its last memory dependency after
+// programs. One flag a stream: a dependency recorded on the graphics queue (program_reads) orders nothing on the async queue,
+// so it never clears the async stream's flag, and the async stream's writes never stand in for the graphics stream's.
+enum class Stream : std::uint8_t { Graphics = 0u, Async = 1u };
+
+class Written {
+public:
+    // A new async submission: its commands start with nothing of their own written (the wait on the submission before orders
+    // them after that one's writes, chain()).
+    void begin_async() noexcept { written_[static_cast<std::size_t>(Stream::Async)] = false; }
+    void use(Stream s) noexcept { now_ = s; }
+    [[nodiscard]] Stream now() const noexcept { return now_; }
+    // Before a dispatch in the stream being recorded: whether it needs the memory dependency after what programs wrote there,
+    // which the caller then records.
+    [[nodiscard]] bool before_dispatch() noexcept {
+        const bool needed = written_[at()];
+        written_[at()] = false;
+        return needed;
+    }
+    void after_dispatch(bool wrote) noexcept { written_[at()] = written_[at()] || wrote; }
+    // A dependency after programs recorded in the stream being recorded.
+    void depended() noexcept { written_[at()] = false; }
+    [[nodiscard]] bool written(Stream s) const noexcept { return written_[static_cast<std::size_t>(s)]; }
+
+private:
+    [[nodiscard]] std::size_t at() const noexcept { return static_cast<std::size_t>(now_); }
+    std::array<bool, 2> written_{};
+    Stream now_ = Stream::Graphics;
+};
+
+}  // namespace galaxy::render::rt::vk_async

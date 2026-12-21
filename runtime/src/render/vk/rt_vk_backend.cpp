@@ -280,7 +280,9 @@ struct Backend::State {
     std::vector<ProgramImage> program_images;
     std::vector<VkDescriptorPool> program_pools[kFramesInFlight];
     std::size_t program_pool_at[kFramesInFlight]{};
-    bool program_written = false;  // a program wrote since the last memory dependency after programs
+    // Whether a program wrote since the last memory dependency after programs, the graphics and async streams' each
+    // (rt_vk_backend.h vk_async::Written): which one begin() named.
+    vk_async::Written program_written;
     [[nodiscard]] VkImageView program_view(ProgramImage& image, VkImageViewType type, std::uint32_t first, std::uint32_t count,
                                            std::uint32_t layer, std::uint32_t layers);
     void program_general(ProgramImage& image);
@@ -1163,7 +1165,11 @@ void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noex
     // submissions on one queue, and this frame takes the same build scratch again from its start, builds the top level
     // into the same structure, refits Moving structures in place and writes the buffers builds read. The copies of its
     // images (image_to_copy) before this frame's passes write them again; the passes' marks start anew.
-    if (!s.joined && s.commands != VK_NULL_HANDLE) {
+    // The async queue's commands are its own stream: the submission before them is waited for (end_async), and what the
+    // graphics stream depended on orders nothing there.
+    const bool async_stream = s.async_open && s.commands != VK_NULL_HANDLE && s.commands == s.async_commands[s.async_slot];
+    s.program_written.use(async_stream ? vk_async::Stream::Async : vk_async::Stream::Graphics);
+    if (!async_stream && !s.joined && s.commands != VK_NULL_HANDLE) {
         s.joined = true;
         s.forget(true);
         if (const PFN_vkCmdPipelineBarrier2 barrier2 = vk::Context::get().pipeline_barrier2(); barrier2 != nullptr) {
@@ -2233,6 +2239,7 @@ void* Backend::begin_async(unsigned frame_slot) {
     }
     s.async_slot = slot;
     s.async_open = true;
+    s.program_written.begin_async();
     if (s.times != VK_NULL_HANDLE) {
         const std::uint32_t at = State::kAsyncTimesFirst + slot * 2u;
         vkCmdResetQueryPool(s.async_commands[slot], s.times, at, 2u);
@@ -2254,12 +2261,24 @@ std::uint64_t Backend::end_async() {
     if (vkEndCommandBuffer(commands) != VK_SUCCESS) {
         return 0u;
     }
-    const std::uint64_t value = s.async_value + 1u;
+    // After the submission before it on this queue (vk_async::chain): the frame before's FFT may still be reading the rows,
+    // counting its mips in the counters and stepping the ripples this one writes and reads. A begin_async wait on the CPU
+    // covers only the work of the frame two back (the slot's), and the frame's first barrier was the graphics stream's.
+    const vk_async::Step step = vk_async::chain(s.async_value);
+    const std::uint64_t value = step.signal;
+    const VkPipelineStageFlags waits_in = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     timeline.signalSemaphoreValueCount = 1u;
     timeline.pSignalSemaphoreValues = &value;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submit.pNext = &timeline;
+    if (step.wait != 0u) {
+        timeline.waitSemaphoreValueCount = 1u;
+        timeline.pWaitSemaphoreValues = &step.wait;
+        submit.waitSemaphoreCount = 1u;
+        submit.pWaitSemaphores = &s.async_timeline;
+        submit.pWaitDstStageMask = &waits_in;
+    }
     submit.commandBufferCount = 1u;
     submit.pCommandBuffers = &commands;
     submit.signalSemaphoreCount = 1u;
@@ -2789,18 +2808,17 @@ bool Backend::dispatch_program(std::uint32_t index, const ProgramBinds& binds, s
             s.program_general(s.program_images[binds.refs[i].handle]);
         }
     }
-    if (s.program_written) {
+    if (s.program_written.before_dispatch()) {
         VkMemoryBarrier written{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         written.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         vkCmdPipelineBarrier(s.commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &written, 0u,
                              nullptr, 0u, nullptr);
-        s.program_written = false;
     }
     vkCmdBindPipeline(s.commands, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipeline);
     vkCmdBindDescriptorSets(s.commands, VK_PIPELINE_BIND_POINT_COMPUTE, program.layout, 0u, program.set_count, sets.data(), 0u, nullptr);
     vkCmdDispatch(s.commands, groups_x, groups_y, groups_z);
-    s.program_written = s.program_written || writes_any;
+    s.program_written.after_dispatch(writes_any);
     return true;
 }
 
@@ -2822,7 +2840,7 @@ void Backend::program_reads(std::span<const std::uint32_t> images, std::span<con
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
                              VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                          0u, 1u, &written, 0u, nullptr, 0u, nullptr);
-    s.program_written = false;
+    s.program_written.depended();  // the stream recorded into's alone
     for (const std::uint32_t buffer : buffers) {
         buffer_for(buffer, true);
     }

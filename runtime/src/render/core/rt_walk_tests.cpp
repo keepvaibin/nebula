@@ -1236,10 +1236,11 @@ bool the_water_rings_are_traced_under_their_draw() {
     const auto uploaded_flags = [&](std::uint32_t id) { return table_word(id, 1u); };
     float anchor[3] = {0.0f, 0.0f, 0.0f};  // the tracer's world off the stage's (RtFrameInput::wave_origin)
     water::Vec3 eye{100.0f, 400.0f, 1500.0f};
-    const auto water_frame = [&](bool drawn, bool paths = false) {
+    const auto water_frame = [&](bool drawn, bool paths = false, std::uint64_t budget = 0u, bool water = true) {
         ++world.frame_index;
         RtFrameInput in = world.input();
         in.paths = paths;
+        in.budget_triangles = budget;
         in.items = table;
         uploads.clear();
         const RtAllocate inner = in.allocate;
@@ -1253,7 +1254,7 @@ bool the_water_rings_are_traced_under_their_draw() {
             instances.resize(2u);  // neither sea drawn
         }
         in.instances = instances;
-        in.water = true;
+        in.water = water;
         // A camera turned a quarter about y and moved: the rows' places and normals go through it.
         float view[3][4] = {{0.0f, 0.0f, 1.0f, 10.0f}, {0.0f, 1.0f, 0.0f, -20.0f}, {-1.0f, 0.0f, 0.0f, 30.0f}};
         for (auto& row : view) {
@@ -1280,6 +1281,35 @@ bool the_water_rings_are_traced_under_their_draw() {
         return walk.frame(in);
     };
     RtFrameReport last{};
+    // The stage's first frames, one first build a frame (the smallest budget: rt::Geometry builds one a frame at least): a
+    // body's draws leave the rays only with all its rings in the scene, and its rings enter only all together, so no frame
+    // has its sea out of the scene or half of it. Planted (as it stood to 12-20): the draws hidden as soon as the body is
+    // seen, beside rings still to come.
+    // The draws' own structures first (no water yet: the stage's waves start later than its models), so the draws stand built
+    // while the rings' first builds come one a frame.
+    for (unsigned f = 0; f < 4u; ++f) {
+        last = water_frame(true, false, 0u, false);
+    }
+    unsigned early = 0u, waited = 0u, wrong = 0u;
+    for (; early < 40u; ++early) {
+        last = water_frame(true, false, 1u);
+        // Two bodies (the bowl, the channel) may come in apart, each whole: draws hidden only beside rings in the scene, and all
+        // three only with every ring there (a body's rings may stand before its draws' own structures are built: none hidden).
+        const bool none = last.water_placed == 0u && last.water_hidden == 0u;
+        const bool whole = last.water_rings != 0u && last.water_placed == last.water_rings && last.water_hidden == 3u;
+        const bool held = (last.water_hidden == 0u || last.water_placed != 0u) && (last.water_hidden < 3u || whole);
+        wrong += held ? 0u : 1u;
+        if (!held) {
+            std::printf("  first frames %u: water rings %u, placed %u, draws hidden %u\n", early, last.water_rings, last.water_placed,
+                        last.water_hidden);
+        }
+        waited += none && last.water_rings != 0u ? 1u : 0u;
+        if (whole) {
+            break;
+        }
+    }
+    ok &= expect(wrong == 0u, "the first frames: a body's draws stand until all its rings are there, and its rings come in together");
+    ok &= expect(waited != 0u && early < 40u, "the rings' first builds took frames, and then they all stood in for the draws");
     for (unsigned f = 0; f < 6u; ++f) {
         last = water_frame(true);
     }

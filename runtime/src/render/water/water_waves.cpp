@@ -107,19 +107,27 @@ float jonswap(const WaveSpectrum& s, float omega) noexcept {
     return static_cast<float>(pm * std::pow(static_cast<double>(s.peak_enhancement), r));
 }
 
-float directional_spread(const WaveSpectrum& s, float theta) noexcept {
-    double d = static_cast<double>(theta) - static_cast<double>(s.direction);
+float spread_lobe(float spread, float angle) noexcept {
+    double d = static_cast<double>(angle);
     while (d > kPiD) {
         d -= 2.0 * kPiD;
     }
     while (d < -kPiD) {
         d += 2.0 * kPiD;
     }
-    const double sp = s.spread;
+    const double sp = spread;
     // Q(s) = 2^(2s-1) Gamma(s+1)^2 / (pi Gamma(2s+1)), so the integral over [-pi, pi] is 1.
     const double log_q = (2.0 * sp - 1.0) * std::log(2.0) + 2.0 * std::lgamma(sp + 1.0) - std::log(kPiD) -
                          std::lgamma(2.0 * sp + 1.0);
     return static_cast<float>(std::exp(log_q) * std::pow(std::cos(0.5 * d), 2.0 * sp));
+}
+
+float directional_spread(const WaveSpectrum& s, float theta) noexcept {
+    const float d = theta - s.direction;
+    const float sp = std::min(s.spread, kSpreadMost);
+    return kSpreadOwn * spread_lobe(sp, d) +
+           0.5f * kSpreadCross * (spread_lobe(sp, d - kSpreadCrossTurn) + spread_lobe(sp, d + kSpreadCrossTurn)) +
+           kSpreadBehind * spread_lobe(sp, d - static_cast<float>(kPiD));
 }
 
 std::array<CascadeBand, 3> cascade_bands() noexcept {

@@ -2574,6 +2574,55 @@ void test_gpu_stage() {
           "gpu stage: the folder and file names are the cook's (fluid_embed.rs)");
 }
 
+// The water's async work on Vulkan (W-2), read from rt_vk_backend.cpp: each async submission waits on the async timeline for
+// the one before it (vk_async::chain), a new submission starts its stream's write flag clean, a dependency recorded by
+// program_reads clears its own stream's flag only, and the frame's join barrier is the graphics stream's. Each rule is
+// also asked of the file with that rule taken out (the planted faults), which must fail it.
+// (function_body: the file's own, above.)
+struct VkAsyncRules {
+    bool chained = false, fresh = false, own_reads = false, graphics_join = false;
+};
+
+VkAsyncRules vk_async_rules(const std::string& backend) {
+    VkAsyncRules r;
+    const std::string end = function_body(backend, "std::uint64_t Backend::end_async() {");
+    r.chained = end.find("vk_async::chain(s.async_value)") != std::string::npos && end.find("timeline.pWaitSemaphoreValues = &step.wait;") != std::string::npos &&
+                end.find("submit.waitSemaphoreCount = 1u;") != std::string::npos && end.find("submit.pWaitSemaphores = &s.async_timeline;") != std::string::npos;
+    r.fresh = function_body(backend, "void* Backend::begin_async(unsigned frame_slot) {").find("s.program_written.begin_async();") != std::string::npos;
+    const std::string reads = function_body(backend, "void Backend::program_reads(");
+    r.own_reads = reads.find("s.program_written.depended();") != std::string::npos && reads.find("program_written =") == std::string::npos;
+    const std::string begin = function_body(backend, "void Backend::begin(void* commands, unsigned frame_slot, void* descriptors) noexcept {");
+    r.graphics_join = begin.find("s.program_written.use(async_stream ? vk_async::Stream::Async : vk_async::Stream::Graphics);") != std::string::npos &&
+                      begin.find("if (!async_stream && !s.joined") != std::string::npos;
+    return r;
+}
+
+void test_vk_async_chain() {
+    const std::string backend = strip_comments(read_tree("src/render/vk/rt_vk_backend.cpp"));
+    check(!backend.empty(), "vk async: rt_vk_backend.cpp is read");
+    const VkAsyncRules r = vk_async_rules(backend);
+    check(r.chained, "vk async: each async submission waits for the one before it on the async timeline");
+    check(r.fresh, "vk async: a new async submission starts its stream's write flag clean");
+    check(r.own_reads, "vk async: program_reads clears its own stream's write flag only");
+    check(r.graphics_join, "vk async: begin() names the stream, and the frame's join barrier is the graphics stream's");
+    const auto without = [&](const std::string& line) {
+        std::string planted = backend;
+        const std::size_t at = planted.find(line);
+        if (at != std::string::npos) {
+            planted.erase(at, line.size());
+        }
+        return planted;
+    };
+    check(!vk_async_rules(without("submit.waitSemaphoreCount = 1u;")).chained, "vk async: planted: a submission with no wait is refused");
+    check(!vk_async_rules(without("s.program_written.begin_async();")).fresh, "vk async: planted: a submission that keeps the last one's flag is refused");
+    std::string single = backend;
+    const std::size_t at = single.find("s.program_written.depended();");
+    if (at != std::string::npos) {
+        single.replace(at, std::strlen("s.program_written.depended();"), "s.program_written = false;");
+    }
+    check(!vk_async_rules(single).own_reads, "vk async: planted: program_reads clearing one flag for both queues is refused");
+}
+
 void test_falls_slot() {
     // The clear layer reads the falls at t8 (rt_waves.hlsli), the host binds in.falls at PassBinds textures[3], and
     // PassBinds puts its textures at t5-t8: the three agree with kFallsRegister and kFallsPassTexture.
@@ -2976,6 +3025,53 @@ void test_stage_begun_in_parts() {
     check(before != 0u && dropped.freed.size() == dropped.images.size() + dropped.buffers.size(), "in parts: what was half made is freed too");
 }
 
+// The FFT's transposed rows (W-1): the image holds every slice the batched transform writes and reads. The shader names a
+// cascade's slices `cascade * N + M`; the image needs N slices a cascade, and every M below N. The image the pass makes is
+// read from the device it made it on. With one slice a cascade (as it stood from 12-13 to 12-20) the slices past the third
+// were out of the image: Direct3D 12 dropped those writes and read zero (the finest cascade and half the middle one were
+// gone), Vulkan wrote and read other memory. Planted: an image of one slice a cascade is refused by the same rule.
+bool fft_rows_hold(std::uint32_t layers, std::uint32_t per_cascade, std::uint32_t most_offset) {
+    return per_cascade > most_offset && layers >= per_cascade * static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
+}
+
+void test_fft_rows_layers() {
+    const std::string fft = strip_comments(shader_source("water/water_fft_batched.hlsl"));
+    std::uint32_t per_cascade = 0u, most_offset = 0u, named = 0u;
+    for (std::size_t at = fft.find("g_rows["); at != std::string::npos; at = fft.find("g_rows[", at + 1u)) {
+        const std::size_t end = fft.find(']', at);
+        const std::string index = fft.substr(at, end - at);
+        const std::size_t c = index.find("cascade * ");
+        if (c == std::string::npos) {
+            continue;
+        }
+        ++named;
+        const std::uint32_t n = static_cast<std::uint32_t>(std::strtoul(index.c_str() + c + 10u, nullptr, 10));
+        const std::size_t plus = index.find('+', c);
+        const std::uint32_t m = plus == std::string::npos ? 0u : static_cast<std::uint32_t>(std::strtoul(index.c_str() + plus + 1u, nullptr, 10));
+        per_cascade = std::max(per_cascade, n);
+        most_offset = std::max(most_offset, m);
+    }
+    check(named == 4u && per_cascade == kFftRowSlicesPerCascade && most_offset == 1u,
+          "FFT rows: the batched transform writes and reads two slices a cascade (cascade * 2, cascade * 2 + 1)");
+    GpuScene s;
+    gpu_scene(s, 2, true);
+    RecordingDevice dev;
+    WaterGpuPass pass;
+    check(pass.begin_stage(dev, s.stage), "FFT rows: the stage's resources are made");
+    const WaterImageDesc* rows = nullptr;
+    for (const auto& [handle, desc] : dev.images) {
+        if (std::strcmp(desc.name, "Nebula Water FFT Rows") == 0) {
+            rows = &desc;
+        }
+    }
+    check(rows != nullptr && rows->dim == WaterDim::Tex2DArray && rows->width == WaveSpectrum::kSize && rows->height == WaveSpectrum::kSize,
+          "FFT rows: the pass makes the 256 x 256 array");
+    const std::uint32_t cascades = static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
+    check(rows != nullptr && rows->layers == kFftRowLayers && kFftRowLayers == 2u * cascades && fft_rows_hold(rows->layers, per_cascade, most_offset),
+          "FFT rows: the image holds every slice the shader names (2 a cascade, 6)");
+    check(!fft_rows_hold(cascades, per_cascade, most_offset), "FFT rows: planted: one slice a cascade (3) is refused");
+}
+
 void test_gpu_recording() {
     GpuScene s;
     gpu_scene(s, 2, true);
@@ -3206,6 +3302,103 @@ void test_gpu_recording() {
         live += dev.freed.count(h) == 0u ? 1u : 0u;
     }
     check(live == 0u && pass.falls_image() == kNoWaterHandle, "gpu pass: nothing the stage made outlives it");
+}
+
+// The sea's headings (W-3): a spectrum of several headings, a swell from every side, the second copy of the waves crossing the
+// first. The spreading keeps its energy (its integral 1) at any cooked spreading, holds a cross sea at a right angle and a
+// soft one from behind; the six swell waves lie in all four quarters, none against another, each with its length and height
+// as before; the shader's swell is the C++ one; the turn is a cross sea's. Planted: the cooked spreading alone (cos^16),
+// the swell's old headings (all in one quarter), the old 35.4 degree turn.
+float integral_of_spread(const WaveSpectrum& s) {
+    double sum = 0.0;
+    constexpr int kSteps = 3600;
+    for (int i = 0; i < kSteps; ++i) {
+        const double th = -std::numbers::pi + 2.0 * std::numbers::pi * (i + 0.5) / kSteps;
+        sum += double{directional_spread(s, static_cast<float>(th))} * 2.0 * std::numbers::pi / kSteps;
+    }
+    return static_cast<float>(sum);
+}
+
+bool sea_of_headings(float at_zero, float at_right, float behind) {
+    return at_zero > 0.0f && at_right >= 0.15f * at_zero && behind > 0.02f * at_zero;
+}
+
+void test_sea_headings() {
+    WaveSpectrum s;
+    s.direction = 0.0f;
+    for (const float spread : {0.5f, 1.5f, 8.0f, 20.0f}) {
+        s.spread = spread;
+        check(std::fabs(integral_of_spread(s) - 1.0f) < 1e-3f, "sea headings: the spreading keeps the spectrum's energy at any cooked spreading");
+    }
+    s.spread = 8.0f;   // the pak's (fluid_pack.rs WAVE_SPREAD)
+    const float zero = directional_spread(s, 0.0f), right = directional_spread(s, 0.5f * std::numbers::pi_v<float>),
+                left = directional_spread(s, -0.5f * std::numbers::pi_v<float>), back = directional_spread(s, std::numbers::pi_v<float>);
+    std::printf("sea headings: D at 0, 90, -90, 180 degrees: %.4f %.4f %.4f %.4f\n", zero, right, left, back);
+    check(sea_of_headings(zero, right, back) && std::fabs(right - left) < 1e-5f, "sea headings: a cross sea each side and a soft sea from behind");
+    const float old_zero = spread_lobe(8.0f, 0.0f), old_right = spread_lobe(8.0f, 0.5f * std::numbers::pi_v<float>),
+                old_back = spread_lobe(8.0f, std::numbers::pi_v<float>);
+    check(!sea_of_headings(old_zero, old_right, old_back), "sea headings: planted: the cooked cos^16 alone is refused");
+
+    const auto heading = [](float kx, float kz) { return std::atan2(kz, kx); };
+    const auto quarters = [&](const auto& waves) {
+        std::set<int> q;
+        float worst = 0.0f;
+        for (std::size_t i = 0; i < waves.size(); ++i) {
+            float a = heading(waves[i][0], waves[i][1]);
+            q.insert(static_cast<int>(std::floor((a < 0.0f ? a + 2.0f * std::numbers::pi_v<float> : a) / (0.5f * std::numbers::pi_v<float>))));
+            for (std::size_t j = i + 1; j < waves.size(); ++j) {
+                float d = std::fabs(a - heading(waves[j][0], waves[j][1]));
+                d = d > std::numbers::pi_v<float> ? 2.0f * std::numbers::pi_v<float> - d : d;
+                worst = std::max(worst, d);
+            }
+        }
+        return std::pair<std::size_t, float>(q.size(), worst);
+    };
+    std::array<std::array<float, 2>, 6> now{};
+    for (std::size_t i = 0; i < kSwell.size(); ++i) {
+        now[i] = {kSwell[i].kx, kSwell[i].kz};
+    }
+    const auto [q_now, worst_now] = quarters(now);
+    const float most_apart = 160.0f * std::numbers::pi_v<float> / 180.0f;
+    check(q_now == 4u && worst_now < most_apart, "sea headings: the swell comes from all four quarters, no two waves against each other");
+    // The swell as it stood to 12-20: each wave's length and height are kept, its heading alone moved.
+    constexpr std::array<std::array<float, 3>, 6> kOld{{{0.0014271f, 0.0012517f, 2.9f}, {0.0022678f, 0.0007515f, 2.5f}, {0.0015989f, 0.0025458f, 2.2f},
+                                                         {0.0033034f, 0.0018478f, 1.7f}, {0.0016031f, 0.0045205f, 1.2f}, {0.0060340f, 0.0003020f, 0.9f}}};
+    float length_off = 0.0f;
+    std::array<std::array<float, 2>, 6> old{};
+    for (std::size_t i = 0; i < kOld.size(); ++i) {
+        old[i] = {kOld[i][0], kOld[i][1]};
+        const float was = std::hypot(kOld[i][0], kOld[i][1]), is = std::hypot(kSwell[i].kx, kSwell[i].kz);
+        length_off = std::max(length_off, std::fabs(is - was) / was);
+        check(kSwell[i].height == kOld[i][2], "sea headings: each swell wave keeps its height");
+    }
+    check(length_off < 1e-4f, "sea headings: each swell wave keeps its length (and so its speed and its turns)");
+    check(quarters(old).first == 1u, "sea headings: planted: the old swell, all in one quarter, is refused");
+    // The shader's swell is this one, row for row.
+    const std::string common = squash(strip_comments(shader_source("water/water_common.hlsli")));
+    std::string rows;
+    for (const SwellWave& w : kSwell) {
+        char row[128];
+        std::snprintf(row, sizeof row, "float4(%.7ff,%.7ff,%.1ff,%.1ff)", w.kx, w.kz, w.height, w.turns);
+        rows += row;
+        rows += ',';
+    }
+    check(common.find(rows) != std::string::npos, "sea headings: water_common.hlsli's kSwell is water_waves.h's, row for row");
+    // The turn of the waves' second copy.
+    const std::size_t at = common.find("staticconstfloat2kSeaTurn=float2(");
+    float c = 0.0f, sn = 0.0f;
+    if (at != std::string::npos) {
+        const char* from = common.c_str() + at + std::strlen("staticconstfloat2kSeaTurn=float2(");
+        char* rest = nullptr;
+        c = std::strtof(from, &rest);
+        sn = rest != nullptr && rest[0] == 'f' && rest[1] == ',' ? std::strtof(rest + 2, nullptr) : 0.0f;
+    }
+    const auto crossing = [](float cs, float sn2) {
+        const float deg = std::atan2(sn2, cs) * 180.0f / std::numbers::pi_v<float>;
+        return std::fabs(cs * cs + sn2 * sn2 - 1.0f) < 1e-5f && deg > 60.0f && deg < 80.0f;
+    };
+    check(crossing(c, sn), "sea headings: the waves' second copy crosses the first (60 to 80 degrees, a unit turn)");
+    check(!crossing(0.81501920f, 0.57943394f), "sea headings: planted: the old 35.4 degree turn is refused");
 }
 
 #if defined(GALAXY_WATER_RT_DEVICE_TESTS)
@@ -4115,6 +4308,9 @@ int main() {
     test_constant_layouts();
     test_stage_begun_in_parts();
     test_gpu_recording();
+    test_fft_rows_layers();
+    test_vk_async_chain();
+    test_sea_headings();
 #if defined(GALAXY_WATER_RT_DEVICE_TESTS)
     test_rt_device();
     test_rt_scene();

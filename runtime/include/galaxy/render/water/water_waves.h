@@ -22,8 +22,10 @@ namespace galaxy::render::water {
 // The long swell under a bowl of sea's wind waves. The game has only OceanBowlPoint::calcHeightStatic: two sines, 30 and 40 high, that
 // both turn 0.04 a game step. It was the console's whole sea; laid under a full spectrum it stood 1.1 Marios from trough to crest (a
 // significant height of 180 units, the spectrum's 26), carried 97 % of the waves' energy and came back the same every 2.6 s. A bowl is a
-// sheltered sea: what reaches it from outside is low and long. Six waves of 10 to 33 m about one heading, each at the speed deep water
-// carries its length, no two in step: 14 units of significant height together, and no moment of them returns in a minute. The game
+// sheltered sea: what reaches it from outside is low and long. Six waves of 10 to 33 m, each at the speed deep water
+// carries its length, no two in step: 14 units of significant height together, and no moment of them returns in a minute. They come
+// from every side (41, 128, 333, 196, 74 and 287 degrees, no two more than 159 apart, so none stands against another): a bowl's
+// sea is met from all round, and one heading for all six made them march across it in rows (to 12-20). The game
 // keeps its own height for Mario's slow bob (MarioSwim mSurfaceOffset); where he meets the water is the still plane, in both.
 struct SwellWave {
     float kx = 0.0f, kz = 0.0f;   // its wave vector over the world's x and z
@@ -32,11 +34,11 @@ struct SwellWave {
 };
 inline constexpr std::array<SwellWave, 6> kSwell{{
     {0.0014271f, 0.0012517f, 2.9f, 56.0f},
-    {0.0022678f, 0.0007515f, 2.5f, 62.0f},
-    {0.0015989f, 0.0025458f, 2.2f, 70.0f},
-    {0.0033034f, 0.0018478f, 1.7f, 79.0f},
-    {0.0016031f, 0.0045205f, 1.2f, 88.0f},
-    {0.0060340f, 0.0003020f, 0.9f, 99.0f},
+    {-0.0014709f, 0.0018826f, 2.5f, 62.0f},
+    {0.0026786f, -0.0013648f, 2.2f, 70.0f},
+    {-0.0036385f, -0.0010433f, 1.7f, 79.0f},
+    {0.0013220f, 0.0046105f, 1.2f, 88.0f},
+    {0.0017664f, -0.0057776f, 0.9f, 99.0f},
 }};
 inline constexpr float kSwellMost = 11.4f;   // every wave's crest at one place
 // Its rise at the world's x and z, at the waves' clock (wave_clock), times `share`.
@@ -58,8 +60,17 @@ inline constexpr float kBowlRimFade = 500.0f;
 [[nodiscard]] float dispersion(float k, float depth = 1.0e9f) noexcept;
 // S(w) of JONSWAP for the spectrum's wind and fetch (units^2 s).
 [[nodiscard]] float jonswap(const WaveSpectrum& spectrum, float omega) noexcept;
-// The directional spread D(theta) (normalised over [-pi, pi]).
+// The directional spread D(theta) (normalised over [-pi, pi]): a sea of several headings, not one. The wind's own lobe takes
+// kSpreadOwn of the energy at a spreading of at most kSpreadMost (cos^2s(theta / 2)), a cross sea kSpreadCross (half each side,
+// kSpreadCrossTurn off the wind) and a soft sea from behind kSpreadBehind, each lobe normalised, so their sum is too. The
+// cooked spreading (8: cos^16, 0.4 % of the peak at a right angle, none from behind) made the cascades rows of parallel bars
+// that marched one way (to 12-20); the pak keeps it, the runtime softens it.
+inline constexpr float kSpreadMost = 1.5f;
+inline constexpr float kSpreadOwn = 0.65f, kSpreadCross = 0.25f, kSpreadBehind = 0.10f;
+inline constexpr float kSpreadCrossTurn = 1.30899694f;   // 75 degrees
 [[nodiscard]] float directional_spread(const WaveSpectrum& spectrum, float theta) noexcept;
+// One lobe: cos^2s(d / 2) normalised over [-pi, pi], d wrapped there.
+[[nodiscard]] float spread_lobe(float spread, float d) noexcept;
 
 // The band of wave numbers a cascade carries, so no energy is counted twice: cascade 0 from its tile's fundamental up
 // to cascade 1's band start, and so on; the last up to its Nyquist.
