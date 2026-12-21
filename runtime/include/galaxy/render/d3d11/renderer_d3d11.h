@@ -44,6 +44,7 @@
 #include "galaxy/render/window_owner.h"
 #include "galaxy/render_api.h"
 #include "galaxy/render/idle_clock.h"
+#include "render/core/ao_misses.h"
 #include "render/core/draw_record.h"
 #include "render/core/retire_ring.h"
 #include "render/core/gpu_encoder.h"
@@ -92,7 +93,8 @@ public:
     // SMAA or FXAA of the 3D scene in the scene target before the 2D layer draws (d3d11::PostProcessor).
     void record_scene_aa();
     // Ambient occlusion of the opaque scene (d3d11::AmbientOcclusion).
-    [[nodiscard]] bool ambient_occlusion_ready() const noexcept { return ao_.ready(); }
+    // Not while it holds its occlusion off after misses (core/ao_misses.h): the game draws its own shade then.
+    [[nodiscard]] bool ambient_occlusion_ready() const noexcept { return ao_.ready() && !ao_misses_.holds(frame_index_); }
     void set_scene_ao_view(const SceneView& view) noexcept { scene_ao_view_ = view; }
     void set_scene_ao_objects(std::vector<ao::ObjectOccluder>& objects) noexcept { scene_ao_objects_.swap(objects); }
     void record_scene_ao();
@@ -652,6 +654,7 @@ private:
     d3d11::PostProcessor post_;
     d3d11::GameBloom bloom_;
     d3d11::AmbientOcclusion ao_;
+    core::AoMisses ao_misses_;
     d3d11::SceneCamera scene_camera_;
     d3d11::ComPtr<ID3D11ComputeShader> compose_cs_;  // compose_rows.hlsl
     SceneView scene_ao_view_{};

@@ -45,6 +45,7 @@
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/renderer_common.h"
 #include "render/core/gpu_encoder.h"
+#include "render/core/ao_misses.h"
 #include "render/core/draw_record.h"
 #include "render/core/retire_ring.h"
 #include "galaxy/render/render_config.h"
@@ -415,7 +416,8 @@ public:
     void end_wide_scene();
     // Ambient occlusion (ambient_occlusion.h) of the scene drawn so far, from the view `set_scene_ao_view` gave:
     // after the opaque phases, before the translucent ones.
-    [[nodiscard]] bool ambient_occlusion_ready() const noexcept { return ambient_occlusion_.ready(); }
+    // Not while it holds its occlusion off after misses (core/ao_misses.h): the game draws its own shade then.
+    [[nodiscard]] bool ambient_occlusion_ready() const noexcept { return ambient_occlusion_.ready() && !ao_misses_.holds(frame_index_); }
     void set_scene_ao_view(const SceneView& view) noexcept { scene_ao_view_ = view; }
     // The scene's models (ambient_occlusion_objects.h).
     void set_scene_ao_objects(std::vector<ao::ObjectOccluder>& objects) noexcept { scene_ao_objects_.swap(objects); }
@@ -1306,6 +1308,7 @@ private:
     // not ready.
     PostProcessor post_process_;
     AmbientOcclusion ambient_occlusion_;
+    core::AoMisses ao_misses_;
     GameBloom game_bloom_;
     unsigned scene_jitter_index_ = 0u, scene_jitter_phases_ = 0u;
     // A scene colour that could not take the scene's place, kept until the GPU is done with it.

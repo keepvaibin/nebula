@@ -50,6 +50,7 @@
 #include "galaxy/render/rt/rt_backend.h"
 #include "galaxy/render/rt/rt_denoiser.h"
 #include <nebula_frame_list.h>
+#include "render/core/ao_misses.h"
 #include "render/core/draw_record.h"
 #include "render/core/retire_ring.h"
 #include "render/core/gpu_encoder.h"
@@ -101,7 +102,8 @@ public:
     // SMAA or FXAA of the 3D scene in the scene target before the 2D layer draws (mtl::PostProcessor).
     void record_scene_aa();
     // Ambient occlusion of the opaque scene (mtl::AmbientOcclusion).
-    [[nodiscard]] bool ambient_occlusion_ready() const noexcept { return ao_.ready(); }
+    // Not while it holds its occlusion off after misses (core/ao_misses.h): the game draws its own shade then.
+    [[nodiscard]] bool ambient_occlusion_ready() const noexcept { return ao_.ready() && !ao_misses_.holds(frame_index_); }
     void set_scene_ao_view(const SceneView& view) noexcept { scene_ao_view_ = view; }
     void set_scene_ao_objects(std::vector<ao::ObjectOccluder>& objects) noexcept { scene_ao_objects_.swap(objects); }
     void record_scene_ao();
@@ -844,6 +846,7 @@ private:
     mtl::PostProcessor post_;
     mtl::GameBloom bloom_;
     mtl::AmbientOcclusion ao_;
+    core::AoMisses ao_misses_;
     mtl::SceneCamera scene_camera_;
     mtl::ComposeRows compose_;
     SceneView scene_ao_view_{};

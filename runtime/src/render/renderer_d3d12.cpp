@@ -6743,7 +6743,11 @@ void RendererD3D12::rt_blit(void* image, unsigned width, unsigned height, RtBlit
 
 void RendererD3D12::record_scene_ao() {
     const GpuPassScope pass{*this, GpuPass::SceneAo};
-    if (!ambient_occlusion_.ready() || !live_->depth || !live_->color) {
+    if (!ambient_occlusion_.ready()) {
+        return;
+    }
+    if (!live_->depth || !live_->color) {
+        ao_misses_.note(false, frame_index_, "d3d12", "no scene target");
         return;
     }
     resolve_scene(true, false);
@@ -6767,7 +6771,9 @@ void RendererD3D12::record_scene_ao() {
     // Read in this frame alone: the constant ring, whose chunks take any count of occluders (the matrix ring holds the
     // walk's rows, sized before the walk, and throws past its spill).
     in.ring = &constant_ring_;
-    static_cast<void>(ambient_occlusion_.record(command_list_.Get(), srv_ring_, in, frame_index_, kFramesInFlight));
+    // A frame it could not draw (its pipeline, targets or upload memory) is noted: the game's own shade comes back after a few.
+    ao_misses_.note(ambient_occlusion_.record(command_list_.Get(), srv_ring_, in, frame_index_, kFramesInFlight), frame_index_, "d3d12",
+                    "its pipeline, targets or upload memory");
     uses.undo();
     if (live_->msaa.samples > 1u) {
         live_->msaa.color_dirty = true;

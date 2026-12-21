@@ -2549,7 +2549,11 @@ void RendererVk::rt_target_read_end(std::uint64_t key) noexcept {
 }
 
 void RendererVk::record_scene_ao() {
-    if (!ao_.ready() || !live_->color || !live_->depth) {
+    if (!ao_.ready()) {
+        return;
+    }
+    if (!live_->color || !live_->depth) {
+        ao_misses_.note(false, frame_index_, "vulkan", "no scene target");
         return;
     }
     const GpuPassScope pass{*this, GpuPass::SceneAo};
@@ -2586,6 +2590,8 @@ void RendererVk::record_scene_ao() {
     if (made) {
         ao_.finish(commands_, draw_layout_.pass_for(scene_variant(), false), scene_samples_log2(), allocate);
     }
+    // A frame it could not draw is noted: the game's own shade comes back after a few (core/ao_misses.h).
+    ao_misses_.note(made, frame_index_, "vulkan", "its pipeline, targets or upload memory");
     reset_draw_bindings();
 }
 

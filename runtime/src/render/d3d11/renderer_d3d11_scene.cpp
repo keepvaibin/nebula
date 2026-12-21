@@ -917,7 +917,11 @@ void RendererD3D11::record_scene_aa() {
 // The occlusion of the opaque scene (renderer_d3d12.cpp record_scene_ao): it reads the single-sample depth and
 // multiplies into the scene target's colour.
 void RendererD3D11::record_scene_ao() {
-    if (!ao_.ready() || !live_->depth || !live_->color) {
+    if (!ao_.ready()) {
+        return;
+    }
+    if (!live_->depth || !live_->color) {
+        ao_misses_.note(false, frame_index_, "d3d11", "no scene target");
         return;
     }
     const GpuPassScope scope{*this, GpuPass::SceneAo};
@@ -938,7 +942,8 @@ void RendererD3D11::record_scene_ao() {
     in.objects = &scene_ao_objects_;
     in.ring = &matrix_ring_;
     in.view = scene_ao_view_;
-    (void)ao_.record(context(), in);
+    // A frame it could not draw is noted: the game's own shade comes back after a few (core/ao_misses.h).
+    ao_misses_.note(ao_.record(context(), in), frame_index_, "d3d11", "its pipeline, targets or upload memory");
     live_->color_dirty |= live_->samples > 1u;
     reset_draw_bindings();
 }

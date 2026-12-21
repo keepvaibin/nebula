@@ -883,6 +883,8 @@ target_compile_definitions(galaxy_benchmark_menu_tests PRIVATE
 galaxy_test(galaxy_picked_files_tests SOURCES ${rt}/ui/picked_files_tests.cpp)
 # The Mods > Log page's rows: one finding of each platform's code is one row (galaxy/ui/log_groups.h).
 galaxy_test(galaxy_log_groups_tests SOURCES ${rt}/ui/log_groups_tests.cpp)
+# The screen's occlusion not drawn: held off after misses in a row, so the game's own shade is drawn (render/core/ao_misses.h).
+galaxy_test(galaxy_ao_misses_tests SOURCES ${rt}/render/core/ao_misses_tests.cpp)
 galaxy_test(galaxy_settings_graphics_page_tests SOURCES ${rt}/ui/settings_graphics_page_tests.cpp
     ${rt}/ui/settings_graphics_page.cpp ${rt}/ui/settings_model.cpp LIBS galaxy_render)
 # AMD's and Intel's low latency through the one pacer (galaxy/render/vendor_latency.h), on a stand-in vendor.

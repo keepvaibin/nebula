@@ -49,7 +49,11 @@ void RendererMtl::record_scene_aa() {
 // The occlusion of the opaque scene: the scene pass ends for its compute passes, which read the depth, and the
 // multiply draws in it again.
 void RendererMtl::record_scene_ao() {
-    if (!ao_.ready() || !live_->color || !live_->depth || target_pass_active_) {
+    if (!ao_.ready()) {
+        return;
+    }
+    if (!live_->color || !live_->depth || target_pass_active_) {
+        ao_misses_.note(false, frame_index_, "metal", target_pass_active_ ? "a texture target's pass is open" : "no scene target");
         return;
     }
     const GpuPassScope scope{*this, GpuPass::SceneAo};
@@ -75,6 +79,8 @@ void RendererMtl::record_scene_ao() {
     if (made) {
         ao_.finish(pass_, live_->half ? draw_layout_.wide_color : draw_layout_.scene_color, live_->samples);
     }
+    // A frame it could not draw is noted: the game's own shade comes back after a few (core/ao_misses.h).
+    ao_misses_.note(made, frame_index_, "metal", "its pipeline, targets or upload memory");
     reset_draw_bindings();
 }
 
