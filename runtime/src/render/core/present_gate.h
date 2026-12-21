@@ -27,6 +27,18 @@ namespace galaxy::render::core {
 
 // Set on a creation's worker that a waiting Present raised, when its creation ends (take_present_raise).
 inline thread_local bool tRaisedForPresent = false;
+// Set by a pipeline worker around a job something waits for (a draw, a load, the start: Pipelines::worker): its creation
+// is never held back by the in-play limit (PresentGate::kInPlayBackground).
+inline thread_local bool tCreationWaitedFor = false;
+struct CreationWaitedFor {
+    explicit CreationWaitedFor(bool waited) noexcept : was_(std::exchange(tCreationWaitedFor, waited)) {}
+    ~CreationWaitedFor() { tCreationWaitedFor = was_; }
+    CreationWaitedFor(const CreationWaitedFor&) = delete;
+    CreationWaitedFor& operator=(const CreationWaitedFor&) = delete;
+
+private:
+    bool was_;
+};
 // Whether a Present raised this thread since it last asked: it runs at the normal priority until it lowers itself.
 [[nodiscard]] inline bool take_present_raise() noexcept {
     return std::exchange(tRaisedForPresent, false);
@@ -34,23 +46,44 @@ inline thread_local bool tRaisedForPresent = false;
 
 class PresentGate {
 public:
+    // In play no more than kInPlayBackground creations that nothing waits for are in flight at once (gold6 playtest: a
+    // setting that changed the scene's pipelines in play, DLSS turned on, queued every pipeline again and the 30 workers'
+    // creations held one Present 150 ms, then 71 ms, and the game dropped 268 ms of steps). A Present still waits for
+    // every creation in flight and runs alone; it now finds a few, not the whole crew. A creation something waits for
+    // (tCreationWaitedFor: a draw, a load) and every creation out of play takes no part in the limit.
+    static constexpr unsigned kInPlayBackground = 2u;
     void begin_creation() {
         const unsigned long self = galaxy::host::current_thread_id();
+        const bool background = !tCreationWaitedFor;
         std::unique_lock held(lock_);
-        turn_.wait(held, [this] { return presents_ == 0u; });
-        creators_.push_back({self, false});
+        turn_.wait(held, [this, background] {
+            return presents_ == 0u &&
+                   !(background && in_play_.load(std::memory_order_relaxed) && background_ >= kInPlayBackground);
+        });
+        creators_.push_back({self, false, background});
+        background_ += background ? 1u : 0u;
         ++creations_;
+        if (in_play_.load(std::memory_order_relaxed)) {
+            most_in_play_ = creations_ > most_in_play_ ? creations_ : most_in_play_;
+            most_background_ = background_ > most_background_ ? background_ : most_background_;
+        }
+    }
+    // The most creations in flight at once in play since the last call, all of them and those nothing waited for: what a
+    // Present in play would have waited for at worst (a hidden run makes no Present: the gold6 playtest's proof).
+    [[nodiscard]] std::pair<unsigned, unsigned> take_most_in_play() {
+        const std::lock_guard held(lock_);
+        return {std::exchange(most_in_play_, 0u), std::exchange(most_background_, 0u)};
     }
     void end_creation() {
         const unsigned long self = galaxy::host::current_thread_id();
-        bool last = false;
         bool raised = false;
         {
             const std::lock_guard held(lock_);
-            last = --creations_ == 0u;
+            --creations_;
             for (std::size_t i = 0; i < creators_.size(); ++i) {
                 if (creators_[i].thread == self) {
                     raised = creators_[i].raised;
+                    background_ -= creators_[i].background ? 1u : 0u;
                     creators_[i] = creators_.back();
                     creators_.pop_back();
                     break;
@@ -60,9 +93,13 @@ public:
         if (raised) {
             tRaisedForPresent = true;
         }
-        if (last) {
-            turn_.notify_all();
-        }
+        // The last one lets a Present run; any one lets a background creation held by the in-play limit start.
+        turn_.notify_all();
+    }
+    // The creations nothing waits for in flight now (the tests).
+    [[nodiscard]] unsigned background_in_flight() {
+        const std::lock_guard held(lock_);
+        return background_;
     }
     // presents_ counts the Present due and the one running: new creations wait from the moment one is due.
     // A wait is a timeline event (--diagnostics timeline): a tour's timeline names each Present a creation held. A wait in
@@ -124,7 +161,14 @@ public:
     [[nodiscard]] unsigned presents_skipped() const noexcept { return skipped_.load(std::memory_order_relaxed); }
     // The pipelines (Pipelines::picture_shown, set_hurried, initialize): true from the first picture with a scene, false
     // while a load waits for its pipelines and on a new device.
-    void set_in_play(bool in_play) noexcept { in_play_.store(in_play, std::memory_order_relaxed); }
+    void set_in_play(bool in_play) noexcept {
+        {
+            // Under the lock: a creation held by the in-play limit sees the change at its next look.
+            const std::lock_guard held(lock_);
+            in_play_.store(in_play, std::memory_order_relaxed);
+        }
+        turn_.notify_all();
+    }
     [[nodiscard]] unsigned play_waits() const noexcept { return play_waits_.load(std::memory_order_relaxed); }
     // A Present is held by a creation in flight now.
     [[nodiscard]] bool present_held() {
@@ -144,12 +188,16 @@ private:
     static constexpr unsigned kSkipLines = 4u;        // then every 600th (presents_skipped)
     struct Creator {
         unsigned long thread;
-        bool raised;  // by a waiting Present (begin_present)
+        bool raised;      // by a waiting Present (begin_present)
+        bool background;  // nothing waited for it (tCreationWaitedFor false): counted in background_
     };
     std::mutex lock_;
     std::condition_variable turn_;
     std::vector<Creator> creators_;  // the creations in flight, by thread
     unsigned creations_ = 0u;
+    unsigned background_ = 0u;  // of creations_, those nothing waits for
+    unsigned most_in_play_ = 0u;
+    unsigned most_background_ = 0u;
     unsigned presents_ = 0u;
     std::atomic<bool> in_play_{false};
     std::atomic<unsigned> play_waits_{0u};

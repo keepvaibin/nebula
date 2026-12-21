@@ -3,6 +3,7 @@
 #include "galaxy/render/gpu_pass_times.h"
 
 #include "galaxy/benchmark.h"
+#include "galaxy/gpu_frame_window.h"
 #include "galaxy/render_api.h"
 
 #include <algorithm>
@@ -296,6 +297,7 @@ void FrameGpuTime::add(double gpu_ms, bool scene_drawn, bool generated) noexcept
     const auto smooth = [gpu_ms](double& ema) { ema = ema == 0.0 ? gpu_ms : ema + (gpu_ms - ema) * 0.1; };
     if (scene_drawn) {
         smooth(scene_ema_ms_);
+        galaxy::gpu_window::add(gpu_ms);  // the pacing window's (its [pace] line's gpu_* fields)
     }
     if (generated) {
         generated_ms_ += gpu_ms;

@@ -73,6 +73,7 @@ public:
     FrameMap picture_step(const RenderConfig& cfg, const ResolutionInputs& inputs, const FrameMap& extent,
                           unsigned floor, double gpu_ms, std::uint64_t frame, std::size_t samplers) noexcept {
         const unsigned before = sixteenths();
+        const unsigned detail_before = detail_.level();
         g_scene_extent.store(std::uint64_t{extent.width} << 32u | extent.height, std::memory_order_relaxed);
         set_detail_auto(cfg.far_scenery_governor);
         set_detail_walk(inputs.walk_detail, inputs.fixed_steps);
@@ -85,8 +86,20 @@ public:
                          static_cast<unsigned long long>(frame), sixteenths(), rect.width, rect.height, extent.width,
                          extent.height, lowest_sixteenths(), samplers);
         }
+        // Each change of the far scenery level, said (gold6 playtest: a level change in play was not in the log, so a pulse
+        // could not be laid beside it): the first kDetailLines, then every kDetailLines-th, with the GPU time it answered.
+        if (detail_.level() != detail_before) {
+            if (const unsigned said = detail_lines_++; said < kDetailLines || said % kDetailLines == 0u) {
+                std::fprintf(stderr, "[detail] frame %llu: far scenery level %u -> %u (scene GPU %.2f ms of a %.2f ms budget, deepest %u%s; change %u)\n",
+                             static_cast<unsigned long long>(frame), detail_before, detail_.level(), gpu_ms,
+                             resolution_budget_ms(rate, inputs.refresh_hz), detail_.deepest(),
+                             detail_walk_ ? ", walked" : "", said + 1u);
+            }
+        }
         return rect;
     }
+    // The far scenery level changes said so far ([detail] lines; the tests).
+    [[nodiscard]] unsigned detail_changes() const noexcept { return detail_lines_; }
     [[nodiscard]] unsigned detail_level() const noexcept { return detail_.level(); }
     [[nodiscard]] float detail_eased() const noexcept { return eased_; }
     // --diagnostics resolution-steps: on whatever the setting, walking the steps (update) instead of following the GPU.
@@ -189,8 +202,10 @@ private:
         eased_ = eased_ < deepest ? eased_ : deepest;
     }
 
+    static constexpr unsigned kDetailLines = 64u;
     ResolutionGovernor governor_;
     DetailGovernor detail_;
+    unsigned detail_lines_ = 0u;
     FrameMap extent_{};
     bool on_ = false;
     bool walk_ = false;

@@ -80,6 +80,8 @@ void Window::next() {
     pictures_.clear();
     cpu_ns_ = -1;
     threads_.clear();
+    gpu_ms_.clear();
+    gpu_most_ms_ = 0.0f;
 }
 
 Summary Window::summarize(std::int64_t reported_refresh_qpc, std::int64_t frequency) const {
@@ -173,6 +175,20 @@ Summary Window::summarize(std::int64_t reported_refresh_qpc, std::int64_t freque
     if (cpu_ns_ >= 0 && !steps_.empty()) {
         s.cpu_known = true;
         s.cpu_us_per_step = static_cast<double>(cpu_ns_) / 1000.0 / static_cast<double>(steps_.size());
+    }
+    if (!gpu_ms_.empty()) {
+        std::vector<double> gpu;
+        gpu.reserve(gpu_ms_.size());
+        for (const float ms : gpu_ms_) gpu.push_back(static_cast<double>(ms) * 1000.0);
+        s.gpu_known = true;
+        s.gpu_frames = gpu.size();
+        s.gpu_avg_us = average(gpu);
+        s.gpu_p99_us = percentile(gpu, 99.0);
+        s.gpu_max_us = std::max(static_cast<double>(gpu_most_ms_) * 1000.0, gpu.empty() ? 0.0 : gpu.back());
+        if (s.refresh_ms > 0.0) {
+            const double period_us = s.refresh_ms * 1000.0;
+            s.gpu_over_refresh = static_cast<std::uint64_t>(std::count_if(gpu.begin(), gpu.end(), [period_us](double us) { return us > period_us; }));
+        }
     }
     if (!threads_.empty() && !steps_.empty()) {
         s.work_known = true;

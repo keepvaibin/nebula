@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "galaxy/pacing_recorder.h"
 
+#include "galaxy/gpu_frame_window.h"
 #include "galaxy/pacing.h"
 #include "galaxy/platform_time.h"
 #include "galaxy/render/present_clock.h"
@@ -130,6 +131,10 @@ void step(std::int64_t moment_qpc) noexcept {
             galaxy::ThreadCpuSample work_to[kMaxFrameThreads];
             const std::size_t work_count = r.read_work(work_to);
             r.window.set_thread_work(r.work_over(work_to, work_count, cpu_to));
+            {
+                galaxy::gpu_window::Taken gpu = galaxy::gpu_window::take();
+                r.window.set_gpu_ms(std::move(gpu.ms), gpu.most);
+            }
             text = line(r.window.summarize(r.period_qpc > 0 ? r.period_qpc : r.stated_qpc, frequency));
             r.window.next();
             r.cpu_from = cpu_to;
@@ -278,6 +283,13 @@ std::string line(const Summary& s) {
             std::snprintf(field, sizeof(field), " cpu_%s_us_per_step=%.1f", t.name.c_str(), t.us_per_step);
             out += field;
         }
+    }
+    if (s.gpu_known) {
+        char field[192];
+        std::snprintf(field, sizeof(field), " gpu_frames=%llu gpu_avg_us=%.1f gpu_p99_us=%.1f gpu_max_us=%.1f gpu_over_refresh=%llu",
+                      static_cast<unsigned long long>(s.gpu_frames), s.gpu_avg_us, s.gpu_p99_us, s.gpu_max_us,
+                      static_cast<unsigned long long>(s.gpu_over_refresh));
+        out += field;
     }
     return out;
 }

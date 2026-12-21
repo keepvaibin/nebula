@@ -809,6 +809,9 @@ private:
     // load's does, instead of leaving those draws out.
     PipelineSettle pipelines_settle_;
     std::uint64_t pipelines_settle_list_ = 0u;  // the list whose scene the last picture drew; 0 none
+    // An in-play requeue (the scene's settings changed) until its queue is empty: when it began, for its one line.
+    std::chrono::steady_clock::time_point pipelines_requeued_at_{};
+    bool pipelines_requeued_ = false;
     std::uint32_t pipelines_noted_ = 0u;  // the registered pipelines handed to note_registered once (render thread)
     bool pixel_lit_ = false;
 

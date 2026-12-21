@@ -784,6 +784,41 @@ int main() {
         gate.end_present();
         passed &= expect(gate.play_waits() == 1u, "a Present with no creation in flight does not wait");
         {
+            // gold6 playtest: in play no more than kInPlayBackground creations nothing waits for are in flight, so a Present
+            // finds a few, not the whole crew (30 held one 150 ms); one a draw or a load waits for is never held back, and
+            // out of play none is.
+            core::PresentGate limited;
+            limited.set_in_play(true);
+            for (unsigned i = 0; i < 2u; ++i) limited.begin_creation();  // the limit: two
+            std::atomic<bool> third{false};
+            std::thread background([&] {
+                limited.begin_creation();
+                third.store(true);
+                limited.end_creation();
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            const bool held_back = !third.load();
+            std::atomic<bool> waited_done{false};
+            std::thread waited([&] {
+                const core::CreationWaitedFor waiting(true);
+                limited.begin_creation();
+                waited_done.store(true);
+                limited.end_creation();
+            });
+            waited.join();
+            passed &= expect(held_back && waited_done.load() && !third.load(),
+                             "in play a third background creation waits; one something waits for does not");
+            limited.end_creation();
+            background.join();
+            passed &= expect(third.load(), "the held one starts once one ends");
+            limited.end_creation();
+            passed &= expect(limited.background_in_flight() == 0u, "and none is left counted");
+            limited.set_in_play(false);
+            for (unsigned i = 0; i < 6u; ++i) limited.begin_creation();
+            passed &= expect(limited.background_in_flight() == 6u, "out of play there is no limit");
+            for (unsigned i = 0; i < 6u; ++i) limited.end_creation();
+        }
+        {
             // TO-PEER 33: out of play a Present waits for a long creation only so long, then is not made, and a creation
             // asked meanwhile is not held by it; one made within the bound presents; none in flight presents at once.
             core::PresentGate bounded;

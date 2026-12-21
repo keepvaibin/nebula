@@ -739,10 +739,12 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
         // priority is not known here (it may have lowered itself after): set anew.
         const bool present_raised = take_present_raise();
         const bool unknown = raised_outside.exchange(false, std::memory_order_seq_cst) || present_raised;
-        if (const bool waited = job.urgent || hurried_.load(std::memory_order_relaxed) || draws_waiting_.load(std::memory_order_seq_cst) != 0u;
-            unknown || waited != raised) {
+        const bool waited = job.urgent || hurried_.load(std::memory_order_relaxed) || draws_waiting_.load(std::memory_order_seq_cst) != 0u;
+        if (unknown || waited != raised) {
             raised = set_worker_priority(waited);
         }
+        // A job nothing waits for takes its turn under the gate's in-play limit (present_gate.h kInPlayBackground).
+        const CreationWaitedFor waited_for(waited);
         if (!warm_decided_.load(std::memory_order_acquire)) {
             decide_warm();
         }

@@ -250,6 +250,26 @@ bool still_cases() {
 int main() {
     bool ok = true;
 
+    // The GPU's time per scene frame (gold6 playtest): a window whose frames ran past the refresh says so, apart from
+    // the misses the present call's time alone puts on the system.
+    {
+        galaxy::pacing::Window w = sixty(601, 2, -1);
+        std::vector<float> ms(600, 12.0f);
+        for (std::size_t i = 0; i < 87u; ++i) ms[i * 6u] = 19.0f;  // 87 frames past 16.667 ms
+        w.set_gpu_ms(ms, 31.0f);
+        const galaxy::pacing::Summary s = w.summarize(kRefresh60, kHz);
+        ok &= expect(s.gpu_known && s.gpu_frames == 600u, "the window's GPU frames");
+        ok &= expect(s.gpu_over_refresh == 87u, "the frames past the refresh, counted");
+        ok &= expect(close_to(s.gpu_p99_us, 19000.0, 1.0) && close_to(s.gpu_max_us, 31000.0, 1.0), "p99 and the longest of all");
+        const std::string l = galaxy::pacing::line(s);
+        ok &= expect(l.find(" gpu_over_refresh=87") != std::string::npos && l.find(" gpu_p99_us=19000.0") != std::string::npos,
+                     "and the line says them");
+        w.next();
+        const galaxy::pacing::Summary none = w.summarize(kRefresh60, kHz);
+        ok &= expect(!none.gpu_known && galaxy::pacing::line(none).find(" gpu_") == std::string::npos,
+                     "the next window starts with none, and its line leaves them out");
+    }
+
     // Even pictures at 60 Hz: 601 steps over exactly 10 s.
     {
         const galaxy::pacing::Summary s = sixty(601, 2, -1).summarize(kRefresh60, kHz);

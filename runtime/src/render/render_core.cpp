@@ -34,6 +34,7 @@
 #include "render/core/frame_plan.h"
 #include "render/core/compose_plan.h"
 #include "render/core/picture_eye.h"
+#include "render/core/present_gate.h"
 #include "render/core/restore_threads.h"
 #include "galaxy/render/compose_rows_shape.h"
 #include "galaxy/render/present_pointer.h"
@@ -2641,9 +2642,20 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
                 std::fprintf(stderr, "[pipelines] the scene's settings changed (%x -> %x): every pipeline is queued again\n",
                              pipelines_settings_, settings);
                 pipelines_settle_.begin();
+                (void)core::gPresentGate.take_most_in_play();
+                pipelines_requeued_at_ = std::chrono::steady_clock::now();
+                pipelines_requeued_ = true;
             }
             pipelines_settings_ = settings;
             pipelines_queued_.store(0u, std::memory_order_relaxed);
+        }
+        // The requeue's end: how long it took and what a Present in play met at worst (present_gate.h kInPlayBackground).
+        if (pipelines_requeued_ && pipelines_.pending() == 0u) {
+            pipelines_requeued_ = false;
+            const auto [most, background] = core::gPresentGate.take_most_in_play();
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - pipelines_requeued_at_).count();
+            std::fprintf(stderr, "[pipelines] queued again and made in %lld ms; in play at most %u creations in flight at once, %u of them nothing waited for (%u Presents held so far)\n",
+                         static_cast<long long>(ms), most, background, core::gPresentGate.play_waits());
         }
         const std::uint32_t count = registries_.pipeline_count();
         if (pipelines_queued_.load(std::memory_order_relaxed) != count) {
