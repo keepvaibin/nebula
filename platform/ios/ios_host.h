@@ -71,6 +71,11 @@ void window_made(void* sdl_window) noexcept;
 // version reads, one is taken from Nebula's folder in the Files app, or made from a disc image found there or chosen in
 // the document picker. False: there was no screen to ask on. After launch_arguments, on the main thread.
 [[nodiscard]] bool ensure_game_data(int argc, char** argv);
+// The Home Screen quick action "Reset to touch controls" (Info.ios.plist.in UIApplicationShortcutItems). Chosen with the
+// game not running, ensure_game_data writes input_mode=phone into the settings file before the game reads it; chosen
+// while it runs, `use_touch` is called (on the main thread: the window's request to the game, as a finger on a lost
+// controller's message asks).
+void set_touch_quick_action(void (*use_touch)()) noexcept;
 // The game's data at `pak` opens as the game opens it (its store version, its index, a release the game plays).
 [[nodiscard]] bool game_data_opens(const std::string& pak);
 

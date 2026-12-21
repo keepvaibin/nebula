@@ -63,6 +63,32 @@ inline constexpr VkFormat kWaterDepthFormatVk = VK_FORMAT_D32_SFLOAT;
                                               : VK_PRESENT_MODE_FIFO_KHR;
 }
 
+// A display's turn that changed alone (the size the same) is followed once it has held this long. A phone's display
+// settling after it is unlocked reports its turn back and forth for a moment (identity, a quarter turn, identity, a quarter
+// turn: game (10).log), and each report made a new swap chain. Meanwhile the compositor turns the picture itself.
+inline constexpr std::int64_t kSurfaceTransformSettleNs = 250'000'000;
+struct SurfaceTransformWatch {
+    bool armed = false;  // the surface's turn differs from the swap chain's
+    VkSurfaceTransformFlagBitsKHR seen = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    std::int64_t since_ns = 0;
+};
+// Whether the swap chain, made for `made`, follows the surface's `current` turn now: once `current` differs and has stayed
+// one turn for kSurfaceTransformSettleNs. A turn back to `made` drops the wait.
+[[nodiscard]] inline bool surface_transform_settled(SurfaceTransformWatch& watch, VkSurfaceTransformFlagBitsKHR current,
+                                                    VkSurfaceTransformFlagBitsKHR made, std::int64_t now_ns) noexcept {
+    if (current == made) {
+        watch.armed = false;
+        return false;
+    }
+    if (!watch.armed || watch.seen != current) {
+        watch.armed = true;
+        watch.seen = current;
+        watch.since_ns = now_ns;
+        return false;
+    }
+    return now_ns - watch.since_ns >= kSurfaceTransformSettleNs;
+}
+
 // A material's constants as a draw's binding sees them: 4096 rows, what Direct3D 12's constant buffer view holds, cut to
 // the device's maxUniformBufferRange where that is less. A dynamic binding's whole range must lie in its buffer at any
 // offset, so every upload buffer has this much room past its end (create_upload_memory).

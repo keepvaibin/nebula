@@ -404,6 +404,35 @@ bool vsync_off_presents_at_once() {
     return ok;
 }
 
+// A display's turn that changes alone is followed once it holds (vk::surface_transform_settled): the unlock's back and forth
+// of game (10).log (identity, a quarter turn, identity, a quarter turn within half a second) makes one swap chain, not
+// four. Needs no device.
+bool surface_turn_waits_until_it_holds() {
+    bool ok = true;
+    constexpr auto id = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    constexpr auto quarter = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    constexpr std::int64_t ms = 1'000'000;
+    vk::SurfaceTransformWatch watch;
+    int remade = 0;
+    VkSurfaceTransformFlagBitsKHR made = id;
+    // Frames every 8 ms: a quarter turn at 0-120 ms, identity at 120-240, a quarter turn from 240 on.
+    for (std::int64_t t = 0; t < 1000 * ms; t += 8 * ms) {
+        const VkSurfaceTransformFlagBitsKHR current = t < 120 * ms ? quarter : t < 240 * ms ? id : quarter;
+        if (vk::surface_transform_settled(watch, current, made, t)) {
+            made = current;
+            watch.armed = false;
+            ++remade;
+        }
+    }
+    ok &= expect(remade == 1 && made == quarter, "the unlock's turns back and forth make one swap chain, for the turn that held");
+    vk::SurfaceTransformWatch still;
+    ok &= expect(!vk::surface_transform_settled(still, id, id, 0) && !still.armed, "the same turn asks for nothing");
+    ok &= expect(!vk::surface_transform_settled(still, quarter, id, 0) && !vk::surface_transform_settled(still, quarter, id, 249 * ms) &&
+                     vk::surface_transform_settled(still, quarter, id, 250 * ms),
+                 "a new turn is followed once it has held 250 ms");
+    return ok;
+}
+
 // A lost device still in the driver's hands (a compile that cannot be cut short) holds nobody (F-027): shutdown() returns, the
 // next device is made beside it, and the old one goes once `finish` is done. Linux (Context::kLostDeviceFirst): shutdown()
 // waits for that compile, which ends by itself, and the old device is gone before the next is made.
@@ -644,7 +673,7 @@ bool a_dependency_orders_only_its_own_queue() {
 }
 
 int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
-    if (!vsync_off_presents_at_once() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot() ||
+    if (!vsync_off_presents_at_once() || !surface_turn_waits_until_it_holds() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot() ||
         !the_async_queue_waits_for_its_last_submission() || !a_dependency_orders_only_its_own_queue()) {
         return 1;
     }

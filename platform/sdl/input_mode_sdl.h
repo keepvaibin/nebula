@@ -24,6 +24,11 @@ inline void keep_input_mode_devices(InputState& state, galaxy::RuntimeInputMode 
         state.pads.fill({});
         state.motion.fill({});
     }
+    // The phone's own sensors (its tilt and shake) are the touch controls' remote: never a controller's or a keyboard's
+    // mode's, where a hand holding the phone near a controller would spin Mario.
+    if (mode != Mode::Auto && mode != Mode::Phone) {
+        state.device_motion = {};
+    }
 }
 
 }  // namespace galaxy::sdl

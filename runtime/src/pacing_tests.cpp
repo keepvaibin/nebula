@@ -691,6 +691,36 @@ int main() {
         galaxy::pacing::presented(1);
         galaxy::pacing::reset_for_test(nullptr);
     }
+    // Reports refused (game (10).log: present timing's 8 reports on another clock, then refused): their moments and their
+    // 4.167 ms period leave the window, which reads as not reported; it was delay_avg_us=99469231398.4, refresh_ms=4.167.
+    {
+        static std::vector<std::string> lines;
+        lines.clear();
+        galaxy::pacing::reset_for_test([](const std::string& text) { lines.push_back(text); });
+        const std::int64_t f = galaxy::qpc_frequency();
+        const std::int64_t base = galaxy::qpc_now();
+        const auto moment = [&](int i) { return base + static_cast<std::int64_t>(std::llround(i * static_cast<double>(f) / 60.0)); };
+        for (int i = 0; i <= 601; ++i) {
+            galaxy::pacing::step(moment(i));
+            galaxy::pacing::describe(moment(i + 2), moment(i + 1), moment(i), false);
+            galaxy::pacing::presented(static_cast<std::uint64_t>(i + 1));
+            if (i >= 2 && i < 10) {
+                // A day off: another clock's moments, at a period of 4.167 ms.
+                galaxy::pacing::displayed(static_cast<std::uint64_t>(i - 1), moment(i) + 99469 * f, f / 240);
+            }
+            if (i == 10) galaxy::pacing::reports_refused();
+        }
+        const std::string l = lines.empty() ? std::string{} : lines.front();
+        const auto value = [&l](const char* key) {
+            const std::string k = std::string(" ") + key + "=";
+            const std::size_t at = l.find(k);
+            return at == std::string::npos ? std::nan("") : std::strtod(l.c_str() + at + k.size(), nullptr);
+        };
+        ok &= expect(value("displayed") == 0.0 && value("delay_avg_us") == 0.0,
+                     "refused reports leave no display moment and no delay of a day in the line");
+        ok &= expect(value("refresh_ms") == 0.0, "nor their 4.167 ms period");
+        galaxy::pacing::reset_for_test(nullptr);
+    }
     // The recorder's seams: ten pictures showing a moment 5 ms behind make two jumps (in and out of them); described while a
     // closed wipe covers the screen (g_screen_covered), none.
     for (const bool covered : {false, true}) {

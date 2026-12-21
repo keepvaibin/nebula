@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Memory
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.nebula.galaxy.BuildConfig
+import dev.nebula.galaxy.DirectLaunch
 import dev.nebula.galaxy.DisplayRate
 import dev.nebula.galaxy.GpuDriver
 import dev.nebula.galaxy.GpuDrivers
@@ -546,51 +548,46 @@ private fun ImportScreen(model: LauncherModel, onPlay: () -> Unit) {
 
 @Composable
 private fun HomeScreen(model: LauncherModel, onPlay: () -> Unit) {
-    val install = model.install
     val controllers = rememberControllers()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 720.dp && maxWidth > maxHeight * 0.9f
-        val hero: @Composable () -> Unit = {
+        // Portrait: the mark and title at the top, Play in the middle, Settings at the bottom. Landscape: the mark and
+        // title on the left, Play with Settings under it on the right.
+        val wide = maxWidth > maxHeight
+        val title: @Composable () -> Unit = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Mark(if (wide) 168.dp else 128.dp)
+                Mark(if (wide) 132.dp else 120.dp)
                 Gap(4.dp)
                 Text(stringResource(R.string.GameTitle), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                Gap(4.dp)
-                Text(
-                    listOfNotNull(install?.gameId, install?.format).joinToString(" · ").ifEmpty { stringResource(R.string.Ready) },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Night.TextDim,
-                )
-                Gap(12.dp)
+                Gap(8.dp)
                 InputChip(controllers)
             }
         }
-        val actions: @Composable () -> Unit = {
-            Column(Modifier.fillMaxWidth()) {
-                PrimaryAction(stringResource(R.string.Play), Icons.Rounded.PlayArrow, onPlay, Modifier.fillMaxWidth(), tall = true)
-                Gap(20.dp)
-                GlassCard(Modifier.fillMaxWidth(), padding = androidx.compose.foundation.layout.PaddingValues(vertical = 6.dp)) {
-                    NavigationRow(Icons.Rounded.Tune, stringResource(R.string.Settings), if (BuildConfig.MODS) stringResource(R.string.SettingsHint) else null) { model.screen = Screen.Settings }
-                    HorizontalDivider(color = Night.GlassEdge, modifier = Modifier.padding(horizontal = 20.dp))
-                    NavigationRow(Icons.Rounded.Info, stringResource(R.string.AboutNebula), stringResource(R.string.AboutHint, BuildConfig.VERSION_NAME)) { model.screen = Screen.About }
-                }
-            }
+        val play: @Composable () -> Unit = {
+            PrimaryAction(stringResource(R.string.Play), Icons.Rounded.PlayArrow, onPlay, Modifier.widthIn(max = 360.dp).fillMaxWidth(), tall = true)
+        }
+        val settings: @Composable () -> Unit = {
+            SecondaryAction(stringResource(R.string.Settings), Icons.Rounded.Tune, { model.screen = Screen.Settings })
         }
         if (wide) {
             Row(
-                Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp),
+                Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(48.dp),
             ) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { hero() }
-                Box(Modifier.weight(1f).widthIn(max = 480.dp), contentAlignment = Alignment.Center) { actions() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { title() }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    play()
+                    Gap(16.dp)
+                    settings()
+                }
             }
         } else {
-            Page {
-                Gap(28.dp)
-                hero()
-                Gap(36.dp)
-                actions()
+            Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Gap(40.dp)
+                title()
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { play() }
+                settings()
+                Gap(8.dp)
             }
         }
     }
@@ -655,6 +652,9 @@ private fun SettingsScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmRemoveDriver by remember { mutableStateOf<GpuDriver?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var shortcutOpen by remember { mutableStateOf(false) }
+    val shortcutSupported = remember { DirectLaunch.supported(context) }
     LaunchedEffect(model.saveBytes) { model.refreshMiis() }
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(R.string.Settings)) { model.back() }
@@ -716,6 +716,11 @@ private fun SettingsScreen(
                         stringResource(R.string.MotionTest),
                         stringResource(R.string.MotionTestHint),
                     ) { model.screen = Screen.MotionTest }
+                    NavigationRow(
+                        Icons.Rounded.TouchApp,
+                        stringResource(R.string.TouchReset),
+                        stringResource(R.string.TouchResetHint),
+                    ) { model.resetTouchControls() }
                 }
 
                 if (BuildConfig.MODS) {
@@ -787,9 +792,35 @@ private fun SettingsScreen(
                     ) { model.updateRecordNextRun(it) }
                     NavigationRow(Icons.Rounded.Share, stringResource(R.string.ShareGameLog), stringResource(R.string.ShareGameLogHint), onShareLog)
                 }
+
+                if (shortcutSupported) {
+                    SectionTitle(stringResource(R.string.HomeScreen))
+                    GlassCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), padding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
+                        NavigationRow(
+                            Icons.Rounded.AddToHomeScreen,
+                            stringResource(R.string.AddShortcut),
+                            stringResource(R.string.AddShortcutHint),
+                        ) { shortcutOpen = true }
+                    }
+                }
+
+                // About and the licenses: a quiet line at the end.
+                Gap(24.dp)
+                TextButton(onClick = { model.screen = Screen.About }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = Night.TextDim, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.AboutLicenses), style = MaterialTheme.typography.bodyMedium, color = Night.TextDim)
+                }
+                Text(
+                    stringResource(R.string.Version, BuildConfig.VERSION_NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Night.TextFaint,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
             }
         }
     }
+    if (shortcutOpen) ShortcutDialog { shortcutOpen = false }
     if (confirmImport) {
         AlertDialog(
             onDismissRequest = { confirmImport = false },

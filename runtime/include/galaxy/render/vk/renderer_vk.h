@@ -731,7 +731,9 @@ private:
     // The platform let the surface go under this frame (host_window::surface_overdue, P-281): true, the device-lost path
     // asked (lose_device) and the swap chain and surface marked to go; the caller presents nothing.
     [[nodiscard]] bool surface_let_go();
-    [[nodiscard]] bool surface_changed() const;
+    // The surface's size differs from the swap chain's, or its turn has differed and held (vk::surface_transform_settled).
+    [[nodiscard]] bool surface_changed();
+    vk::SurfaceTransformWatch transform_watch_{};
     bool create_layouts();
     // The adapter as the settings and the launcher see it (RenderFeatureCaps, rtx_adapter, adapter.ini), as the D3D12
     // renderer reports its own. After create_layouts (the scene target's sample counts).

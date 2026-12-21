@@ -35,6 +35,15 @@ namespace {
         "WiiRemoteLost",
         ErrorMessageWindow::MessageType_Nebula,
     };
+    // On a phone or tablet: no F1 there, and a tap on the screen brings the touch controls back (the host's own answer).
+    const GameSystemErrorWatcher::Message cMessageDisconnectTouch = {
+        "ControllerLostTouch",
+        ErrorMessageWindow::MessageType_Nebula,
+    };
+    const GameSystemErrorWatcher::Message cMessageWiiRemoteLostTouch = {
+        "WiiRemoteLostTouch",
+        ErrorMessageWindow::MessageType_Nebula,
+    };
     const GameSystemErrorWatcher::Message cMessageNoControls = {
         "ControlsMissing",
         ErrorMessageWindow::MessageType_Nebula,
@@ -198,15 +207,17 @@ const GameSystemErrorWatcher::Message* GameSystemErrorWatcher::getProperMessageI
     switch (mInputStatus) {
     case INPUT_STATUS_NO_MOVE_STICK:
         return &::cMessageUnplagged;
-    case INPUT_STATUS_DISCONNECT:
+    case INPUT_STATUS_DISCONNECT: {
+        const bool touch = NebulaHost::option(NEBULA_OPTION_TOUCH_CONTROLS) != 0u;
         switch (NebulaHost::option(NEBULA_OPTION_INPUT_MODE)) {
         case NEBULA_INPUT_MODE_CONTROLLER:
-            return &::cMessageDisconnect;
+            return touch ? &::cMessageDisconnectTouch : &::cMessageDisconnect;
         case NEBULA_INPUT_MODE_WII_REMOTE:
-            return &::cMessageWiiRemoteLost;
+            return touch ? &::cMessageWiiRemoteLostTouch : &::cMessageWiiRemoteLost;
         default:
             return &::cMessageNoControls;
         }
+    }
     case INPUT_STATUS_NO_BATTERY:
         return &::cMessageNoBattery;
     default:

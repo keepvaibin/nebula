@@ -7649,6 +7649,21 @@ void open_native_settings(unsigned page) {
     settle_native_settings_row();
 }
 
+bool use_touch_controls() {
+    const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
+    if (s_native_settings_visible.load(std::memory_order_relaxed)) return false;
+    settle_settings_apply(false);
+    if (s_transaction.step() != ui::SettingsTransaction::Step::Idle || pending_settings_changes() != 0u) return false;
+    const RuntimeInputMode mode = get_runtime_settings().input_mode;
+    if (mode != RuntimeInputMode::Controller && !galaxy::is_wii_remote_mode(mode)) return false;
+    s_input_mode_draft = RuntimeInputMode::Phone;
+    std::cerr << "[settings] the touch controls asked for on the screen: input mode phone\n";
+    apply_native_settings_draft();
+    // Written and published now: the game's lost-controller message goes at the next step.
+    settle_settings_apply(true);
+    return get_runtime_settings().input_mode == RuntimeInputMode::Phone;
+}
+
 bool choose_native_settings_row(const std::string& label) {
     const std::lock_guard<std::recursive_mutex> lock(s_native_settings_mutex);
     const unsigned tab = s_native_settings_tab.load(std::memory_order_relaxed) % kNativeSettingsTabCount;

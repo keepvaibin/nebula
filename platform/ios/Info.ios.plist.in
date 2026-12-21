@@ -63,6 +63,20 @@
             </array>
         </dict>
     </dict>
+    <!-- The Home Screen quick action (ios_setup.mm NebulaQuickActions): the game starts, or goes on, with the on-screen
+         controls, for a player whose controller is gone. Its title is translated in InfoPlist.strings
+         (tools/package_text.py, PackageText.tsv Package.TouchReset). -->
+    <key>UIApplicationShortcutItems</key>
+    <array>
+        <dict>
+            <key>UIApplicationShortcutItemType</key>
+            <string>dev.nebula.galaxy.touch-controls</string>
+            <key>UIApplicationShortcutItemTitle</key>
+            <string>Reset to touch controls</string>
+            <key>UIApplicationShortcutItemIconSymbolName</key>
+            <string>hand.tap</string>
+        </dict>
+    </array>
     <!-- The system's launch screen: the background colour alone, until the game's first picture
          (host_window_sdl.cpp kShownWithFirstPicture). -->
     <key>UILaunchScreen</key>

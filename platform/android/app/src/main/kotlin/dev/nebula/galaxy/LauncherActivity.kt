@@ -43,6 +43,12 @@ class LauncherActivity : ComponentActivity() {
             finish()
             return
         }
+        // A Home screen shortcut (DirectLaunch): straight into the game when it is set up; else setup, as the icon would.
+        if (savedInstanceState == null && intent?.action == DirectLaunch.ACTION && model.install != null) {
+            model.launchGame(this)
+            finish()
+            return
+        }
         setContent {
             NebulaTheme {
                 NebulaApp(model, onShareLog = ::shareLog)

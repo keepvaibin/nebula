@@ -258,6 +258,17 @@ namespace {
         expect(fitOf("PointerGuidance", "Guide1") == Ui::AnchorTop, pAt, "the pointer frame's line follows the top edge");
     }
 
+    // A system message's backing covers the canvas at every shape (no 16:9 band with the picture's edges beside it).
+    void testSystemBackings() {
+        const char* const pAt = "the system messages";
+        const u32 fill = Ui::AnchorWidth | Ui::AnchorHeight;
+        expect(fitOf("ErrorMessageWindow", "BG") == fill, pAt, "the controller-lost message's backing fills the picture");
+        expect(fitOf("SysInfoWindow", "BG") == fill, pAt, "the system window's backing fills the picture");
+        expect(fitOf("SysInfoWindowMini", "BG") == fill, pAt, "the small system window's backing fills the picture");
+        expect(fitOf("PauseMenu", "BG") == fill, pAt, "the pause menu's backing fills the picture");
+        expect(fitOf("RetryButton", "BG") == fill, pAt, "the retry question's backing fills the picture");
+    }
+
     std::string source(const char* pPath) {
         std::ifstream in(std::string(NATIVE_GAME_SRC) + "/" + pPath, std::ios::binary);
         return std::string(std::istreambuf_iterator< char >(in), std::istreambuf_iterator< char >());
@@ -319,6 +330,7 @@ int main() {
         testEffects(rShape);
     }
     testFileSelect();
+    testSystemBackings();
     testDesign();
     testGameUsesThem();
     if (sFailures != 0) {
