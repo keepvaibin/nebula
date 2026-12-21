@@ -243,9 +243,9 @@ bool the_lamps_plan_their_passes() {
             at_near = node.shader == RtShader::NearTime ? n : at_near;
         }
         ok &= expect(plan.lamps == lamps, "the plan says whether the lamps are traced");
-        ok &= expect(lamps ? lights == 7u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
+        ok &= expect(lamps ? lights == 9u && lit == 1u && plain == 0u && at_lit == plan.count - 1u && at_near < at_lit
                            : lights == 0u && lit == 0u && plain == 1u,
-                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, its highlights' step, the apply that adds them"
+                     lamps ? "with lamps: the lights pass, its time filter, three steps over space, its highlights' three, the apply that adds them"
                            : "without lamps: the plain apply alone");
     }
     RtPlanInput reference{true, true, true};
@@ -342,6 +342,24 @@ bool the_indirect_light_plans_its_passes() {
             ok &= expect(node.reads[8] == RtRes::LightsSpecOut, "the specular picture reads the highlights over time and space at t17");
         }
         ok &= expect(!writes_average || (node.shader == RtShader::LightsTime && !node.indirect), "only lights-time writes the highlights over time");
+    }
+    // Over space by three steps one, two and four pixels apart, each reading the one before's, the last into the image the
+    // specular picture reads: one step of five by five left the grain of a lamp shared over twelve pixels (12-21).
+    {
+        std::uint32_t steps = 0u;
+        RtRes before = RtRes::LightsSpecAverage;
+        bool chained = true;
+        for (const RtNode& node : kRtNodes) {
+            if (node.shader != RtShader::SpecSpace) {
+                continue;
+            }
+            const std::uint32_t want = 1u << steps;
+            chained &= node.step == want && node.reads[0] == before && node.reads[1] == RtRes::LightsSpecShort && node.last == (want == 4u ? 1u : 0u);
+            before = node.writes[0];
+            ++steps;
+        }
+        ok &= expect(steps == 3u && chained && before == RtRes::LightsSpecOut,
+                     "the highlights over space: three steps one, two and four apart, each on the one before's, the last at t17's image");
     }
     ok &= expect(rt_res_info(RtRes::LightsSpecAverage).history && rt_res_base(RtRes::LightsSpecAverageBefore) == RtRes::LightsSpecAverage &&
                      rt_res_info(RtRes::LightsSpecShort).history && rt_res_base(RtRes::LightsSpecShortBefore) == RtRes::LightsSpecShort,

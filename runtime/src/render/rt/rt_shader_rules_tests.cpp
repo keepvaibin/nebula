@@ -706,8 +706,10 @@ bool the_lights_noise_is_told_whole() {
                      holds(space, "if (faces < kSpaceFacing) {") && holds(space, "for (int twice = 0; twice < 4; ++twice)") && constant(space, "kSpaceFacing") == 0.88,
                  "rt_lights_space.hlsl: each step's noise over the root of its spacing, the taps by colour, cos^16 within 28 degrees");
     ok &= expect(constant(spec, "kSettled") <= 0.005 && holds(spec, "like = 1.0f / (kEdge * left + 0.02f * bright + 0.003f)") &&
-                     holds(spec, "0.5f * length(value - centre.rgb)") && holds(spec, "about.y * rsqrt(max(frames * 0.25f, 1.0f))"),
-                 "rt_spec_space.hlsl: the highlights' noise told whole, the taps by colour");
+                     holds(spec, "0.5f * length(value - centre.rgb)") && holds(spec, "about.y * rsqrt(max(frames * 0.25f, 1.0f)) * rsqrt(float(level))") &&
+                     holds(spec, "const int level = max(int(g_pass.y), 1);") && holds(spec, "? 2 : 1) * level;"),
+                 "rt_spec_space.hlsl: the highlights' noise told whole, the taps by colour, each step's noise over the root of its spacing and its "
+                 "taps that far apart");
     ok &= expect(constant(mirrors, "kSettled") <= 0.005 && holds(mirrors, "left = max(behind.b, 0.0f) * rsqrt(max(held * 0.25f, 1.0f));") &&
                      !holds(mirrors, "sqrt(held * float(step_))"),
                  "rt_reflect_space.hlsl: the mirrors' noise at every step alike");
