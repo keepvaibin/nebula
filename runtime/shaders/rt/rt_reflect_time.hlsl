@@ -161,6 +161,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // What this frame's rays saw around the pixel on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, length_sum = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
+    float any_first = 0.0f, any_square = 0.0f;  // every surface's rays about it: the firefly guard's bound where its own has few (below)
     const float3 normal = rt_unpack_normal(guide.a);
     const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
     const int here = (int(local.y) + 2) * kTile + int(local.x) + 2;
@@ -168,6 +169,14 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         for (int x = -2; x <= 2; ++x) {
             const int e = here + y * kTile + x;
             const uint face = s_place[e] & 0xFFFFu;
+            if (face != 0u && (x != 0 || y != 0)) {
+                const float4 any_value = rt_whole4(s_raw[e]);
+                if (any_value.a > 0.0f) {
+                    const float any_lum = dot(any_value.rgb, kLum);
+                    any_first += any_lum;
+                    any_square += any_lum * any_lum;
+                }
+            }
             // rt_same_surface_now: a surface, the same object, facing the same way.
             if (s_slot[e] != slot || face == 0u || !rt_tile_faces(face, facing, normal)) {
                 continue;
@@ -264,9 +273,12 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     was_short.spread = kept.z;
     // The firefly guard (above): this pixel's ray against the light about it.
     float3 sample = raw.rgb;
-    if (traced && roughness > kFireflyRough && taps >= 4.0f) {
+    // Where the pixel's own surface has under four rays about it (an edge, a bevel, a tight curve) every surface's bound it instead,
+    // a bound alone: their light is not taken into the pixel's. Skipped there, a lone ray on a curved rail stayed a speck.
+    if (traced && roughness > kFireflyRough) {
         const float own = dot(raw.rgb, kLum);
-        const float most = rt_outlier(rt_ray_light(lum_first - own, lum_square - own * own, was_short));
+        const float most = taps >= 4.0f ? rt_outlier(rt_ray_light(lum_first - own, lum_square - own * own, was_short))
+                                         : rt_outlier(rt_ray_light(any_first, any_square, was_short));
         if (own > most) {
             sample = raw.rgb * (most / own);
             first += sample - raw.rgb;  // the neighbourhood with the pixel's own ray as it is kept

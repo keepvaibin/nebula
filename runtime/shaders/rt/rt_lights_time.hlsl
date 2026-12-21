@@ -222,6 +222,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float3 first = float3(0.0f, 0.0f, 0.0f);
     float taps = 0.0f, lum_first = 0.0f, lum_square = 0.0f, spec_first = 0.0f, spec_square = 0.0f;
     float hue_square = 0.0f;  // each channel's square by its share of the luminance (above)
+    // Every surface's rays about it, for a spike's bound alone where its own surface has too few (a bevel one to three pixels wide: its
+    // ray was let through whole, a strip that flickered along every 90-degree curb). No light of theirs is taken into its own.
+    float any_first = 0.0f, any_square = 0.0f, spec_any_first = 0.0f, spec_any_square = 0.0f;
     const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
     const bool spec_lit = spec && s_spec_lit != 0u;
     [branch] if (s_lit == 0u && !spec_lit) {
@@ -230,7 +233,20 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         for (int y = -2; y <= 2; ++y) {
             for (int x = -2; x <= 2; ++x) {
                 const int e = tile_at(local, x, y);
-                if ((x == 0 && y == 0) || !tile_same_surface(slot, facing, normal, e)) {
+                if (x == 0 && y == 0) {
+                    continue;
+                }
+                if ((s_facing[e] & 0xFFFFu) != 0u) {
+                    const float4 any_rays = rt_whole4(s_raw[e]);
+                    if (any_rays.g >= 0.0f) {
+                        const float any_lum = dot(any_rays.rba, kLuminance), any_shone = f16tof32(s_facing[e] >> 16u);
+                        any_first += any_lum;
+                        any_square += any_lum * any_lum;
+                        spec_any_first += any_shone;
+                        spec_any_square += any_shone * any_shone;
+                    }
+                }
+                if (!tile_same_surface(slot, facing, normal, e)) {
                     continue;
                 }
                 const float4 rays = rt_whole4(s_raw[e]);
@@ -253,6 +269,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const bool near = taps >= 3.0f;  // enough neighbours to judge the pixel by
     if (near || known) {
         raw *= min(1.0f, rt_outlier(rt_ray_light(lum_first, lum_square, was)) / max(dot(raw, kLuminance), 1e-6f));
+    } else {
+        raw *= min(1.0f, rt_outlier(rt_ray_light(any_first, any_square, was)) / max(dot(raw, kLuminance), 1e-6f));
     }
     const float bright = dot(raw, kLuminance);
     first += raw;
@@ -280,6 +298,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         const float most = rt_outlier(rt_ray_light(spec_first, spec_square, spec_was));
         if (near || known) {
             spec_raw *= min(1.0f, most / max(dot(spec_raw, kLuminance), 1e-6f));
+        } else {
+            spec_raw *= min(1.0f, rt_outlier(rt_ray_light(spec_any_first, spec_any_square, spec_was)) / max(dot(spec_raw, kLuminance), 1e-6f));
         }
         const float spec_own = dot(spec_raw, kLuminance);
         float spec_moved;
