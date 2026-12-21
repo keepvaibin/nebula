@@ -4,8 +4,9 @@
 // frame before: (a) where the surface point was (its motion), (b) where the mirror image's own point was (the
 // "virtual" point: the surface's place carried on along the view by the ray's length, seen by the frame before's
 // camera), as ReBLUR and the stochastic reflection papers do; each counts only on the same object, and the one nearer
-// what this frame's rays saw around the pixel is kept; where the two places are nearer than a part of the lobe (rt_lobe_hides)
-// they show one blurred image, and the surface's own place, sure on a curve too, is taken. The history is held near a short
+// what this frame's rays saw around the pixel is kept; where the two places stay within a part of the lobe (rt_lobe_hides) over
+// all the frames the average holds they show one blurred image, and the surface's own place, sure on a curve too, is taken; a
+// surface's place taken while they part holds only as many frames as keep its lag within the lobe (rt_frames_drifting). The history is held near a short
 // average of the light about the pixel (rt_history.hlsli), and holds 8 frames under roughness 0.05, rising to 32 at 0.3
 // (`frames`). Where the two places part by more than that (the parallax: a sharp reflection sliding over its surface, as on
 // a moving object or under a turning camera; ReBLUR's), it holds fewer (`frames` / (1 + what is past it / 2 pixels), at
@@ -74,9 +75,10 @@ groupshared uint s_place[kTile * kTile];  // its packed normal (0 where no surfa
 groupshared uint2 s_raw[kTile * kTile];   // g_raw there
 groupshared uint s_any;                   // a pixel of the group reflects
 
-// How much the pixel's surface bulges (rt_bulge), the mean of its two ways on the screen, from its neighbours two pixels off.
+// How much the pixel's surface bulges for its image (rt_bulge_of: the flatter of its two ways on the screen), from its neighbours
+// two pixels off; a way not read is flat.
 float bulge_at(int2 pixel, int here, uint slot, uint facing, float3 normal, uint width, uint height) {
-    float sum = 0.0f;
+    float ways[2] = {0.0f, 0.0f};
     [unroll] for (int way = 0; way < 2; ++way) {
         const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
         const int off = way == 0 ? 2 : 2 * kTile;
@@ -84,11 +86,11 @@ float bulge_at(int2 pixel, int here, uint slot, uint facing, float3 normal, uint
         if (s_slot[here - off] == slot && s_slot[here + off] == slot && (at_a & 0xFFFFu) != 0u && (at_b & 0xFFFFu) != 0u &&
             rt_tile_faces(at_a & 0xFFFFu, facing, normal) && rt_tile_faces(at_b & 0xFFFFu, facing, normal)) {
             const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, int2(width, height) - 1);
-            sum += rt_bulge(rt_eye_ray(g_ray, float2(b) + 0.5f) * f16tof32(at_b >> 16u) - rt_eye_ray(g_ray, float2(a) + 0.5f) * f16tof32(at_a >> 16u),
+            ways[way] = rt_bulge(rt_eye_ray(g_ray, float2(b) + 0.5f) * f16tof32(at_b >> 16u) - rt_eye_ray(g_ray, float2(a) + 0.5f) * f16tof32(at_a >> 16u),
                             rt_unoct(g_normals.Load(int3(b, 0)).rg) - rt_unoct(g_normals.Load(int3(a, 0)).rg));
         }
     }
-    return 0.5f * sum;
+    return rt_bulge_of(ways[0], ways[1]);
 }
 
 // The frame before's average about `centre` (a pixel's middle there), and its n, from the taps that showed the same
@@ -246,8 +248,11 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         // The parallax, pixels: how far the mirror image's place in the frame before is from the surface's.
         const float parallax = motion.z > 0.0f && image_centre.x > -1.0e8f ? length(image_centre - surface_centre) : 0.0f;
         const float lobe = rt_lobe_hides(roughness, length(at), image_away, abs(g_ray.x));
+        // One blurred image: the surface's place, `parallax` off the image's each frame, lags by that many times the frames it
+        // holds, and that still within the lobe.
+        const bool one_image = parallax * (frames - 1.0f) <= lobe;
         // Where the two places show one blurred image and the surface's own is sure, it is the one taken: the other is not read.
-        if (image_centre.x > -1.0e8f && !(surface_weight > 0.01f && parallax <= lobe)) {
+        if (image_centre.x > -1.0e8f && !(surface_weight > 0.01f && one_image)) {
             float3 then;
             const uint taken = rt_footprint(g_guide_before, int2(floor(image_centre - 0.5f)), size, guide, -was.z * along, normal_before, false, kRtSameFacing, then);
             image_weight = history_at(image_centre, taken, by_image, image_kept);
@@ -255,7 +260,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         bool take_surface = image_weight <= 0.01f;
         if (surface_weight > 0.01f && image_weight > 0.01f) {
             const float now_lum = lum_first / max(taps, 1.0f);
-            take_surface = parallax <= lobe || abs(dot(by_surface, kLum) - now_lum) < abs(dot(by_image, kLum) - now_lum);
+            take_surface = one_image || abs(dot(by_surface, kLum) - now_lum) < abs(dot(by_image, kLum) - now_lum);
         }
         found = surface_weight > 0.01f || image_weight > 0.01f;
         if (found) {
@@ -263,6 +268,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             kept = take_surface ? surface_kept : image_kept;
         }
         frames_now = rt_frames_moving(frames, parallax, lobe, kFramesMoving);
+        if (found && take_surface) {
+            frames_now = min(frames_now, rt_frames_drifting(frames, parallax, lobe, kFramesMoving));
+        }
     }
     // High and Ultra, where a block casts fewer rays than it has pixels (rt_reflect.hlsl block_rays), hold as many frames as where
     // every pixel casts: cut by the share of rays cast, a quarter where one ray of four, the average there held a quarter of its
