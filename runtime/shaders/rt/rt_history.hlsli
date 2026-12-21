@@ -178,6 +178,14 @@ float rt_lobe_hides(float rough, float away, float image, float pixel) {
 float rt_frames_moving(float frames, float parallax, float hides, float least) {
     return max(frames / (1.0f + max(parallax - hides, 0.0f) * 0.5f), min(least, frames));
 }
+// The frames a history may hold that is read `parallax` pixels a frame off where its image went (a reflection's history taken
+// at its surface's place while the image moves as if behind the surface): an average of n frames lags by n - 1 of those slides,
+// so it holds no more than keeps that lag within what the lobe hides (`hides` pixels), and at least `least`. Judged a frame at a
+// time, a slide of 6 pixels hid in a 0.14 metal's lobe and its 16 frames dragged the Observatory's lamps and Mario 90 pixels
+// behind themselves round the gold rings whenever he walked (gold6, the owner's pictures 12-21).
+float rt_frames_drifting(float frames, float parallax, float hides, float least) {
+    return parallax > 0.0f ? min(frames, max(min(least, frames), 1.0f + hides / parallax)) : frames;
+}
 
 // How far behind a surface the image stands that a ray of `length` finds in it, seen along the view: as far as the ray is long in
 // a plane, nearer in a bulge of curvature `curve` (one over its radius), a convex mirror's small near image: 1 / i = 1 / t + 2 / r.
@@ -191,6 +199,13 @@ static const float kRtTurnLeast = 0.004f;
 float rt_bulge(float3 apart, float3 turn) {
     const float along = dot(apart, turn);
     return dot(turn, turn) > kRtTurnLeast * kRtTurnLeast && along > 0.0f ? along / max(dot(apart, apart), 1e-6f) : 0.0f;
+}
+// A surface's bulge for its mirror image from its two ways on the screen (rt_bulge each; 0 where a way is not read): the flatter.
+// The image stands far along a flat way as in a plane and slides with the eye as a plane's does, whatever the other way bends: a
+// ring's face, round across and flat along it, read by the mean of its two ways put the image half its radius behind it, the history
+// was taken where the surface stood, and the lamps and Mario it mirrored dragged round the Observatory's gold rings as he walked.
+float rt_bulge_of(float one, float other) {
+    return min(one, other);
 }
 // The mirror image of the point `seen` in a surface through `on` facing `normal` with a bulge of `curve`: the plane's image, drawn
 // toward the surface as it is nearer there (rt_image_distance).

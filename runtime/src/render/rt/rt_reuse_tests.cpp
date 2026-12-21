@@ -396,6 +396,16 @@ static void over_time() {
     g_ok = g_ok && keeps;
     std::printf("frames kept at 16 pixels of parallax: rough metal %.1f, a near mirror %.1f: %s\n", static_cast<double>(frames(0.3f, 16.0f)),
                 static_cast<double>(frames(0.05f, 16.0f)), keeps ? "ok" : "FAIL");
+    // A history read at the surface's place while the image slides (rt_frames_drifting): its lag, a slide a frame times the frames
+    // it holds less one, stays within the lobe. The Observatory's gold rings: 0.14 metal 6 m off mirroring a lamp 3 m beyond, the
+    // eye walking 4 pixels a frame. The fault: a slide judged a frame at a time, 16 frames held and the lamp dragged 60 pixels.
+    const float ring_frames = 8.0f + 24.0f * (0.14f - 0.05f) / 0.25f, ring_hides = rt_lobe_hides(0.14f, 600.0f, 300.0f, pixel);
+    const float ring = rt_frames_drifting(ring_frames, 4.0f, ring_hides, 3.0f), lag = (ring - 1.0f) * 4.0f;
+    const bool drifts = lag <= std::max(ring_hides, 2.0f * 4.0f) + 1e-3f && ring >= 3.0f && rt_frames_drifting(ring_frames, 0.0f, ring_hides, 3.0f) == ring_frames &&
+                        rt_frames_drifting(32.0f, 1.0f, rt_lobe_hides(0.3f, 600.0f, 1e6f, pixel), 3.0f) == 32.0f;
+    g_ok = g_ok && drifts;
+    std::printf("a surface's history while its image slides 4 pixels a frame: %.1f frames, %.1f pixels behind (the lobe hides %.1f): %s\n", static_cast<double>(ring),
+                static_cast<double>(lag), static_cast<double>(ring_hides), drifts ? "ok" : "FAIL");
 }
 
 // The one limit on a spike (rt_outlier): a light one ray in forty finds keeps its whole light, a ray in ten thousand that meets a
@@ -831,6 +841,34 @@ static float3 ball_shows(float3 eye, float3 centre, float radius, float3 thing) 
 static float pixels_apart(float3 eye, float3 p, float3 q) {  // at 0.0006 a pixel
     return std::acos(std::min(dot(normalize(p - eye), normalize(q - eye)), 1.0f)) / 0.0006f;
 }
+// Where a ray from `eye` meets a cylinder of `radius` along x through the origin to see `thing`: the shortest way by it (Fermat's).
+static float3 cylinder_shows(float3 eye, float radius, float3 thing) {
+    const auto way = [&](float x, float a) {
+        const float3 at = {x, radius * std::cos(a), radius * std::sin(a)};
+        return std::sqrt(dot(at - eye, at - eye)) + std::sqrt(dot(thing - at, thing - at));
+    };
+    float best = 1e30f, bx = 0.0f, ba = 0.0f;
+    for (float x = -300.0f; x <= 300.0f; x += 4.0f) {
+        for (float a = 0.0f; a < 6.2832f; a += 0.02f) {
+            if (way(x, a) < best) {
+                best = way(x, a), bx = x, ba = a;
+            }
+        }
+    }
+    for (float step = 2.0f, turn = 0.01f; step > 1e-4f; step *= 0.5f, turn *= 0.5f) {
+        for (int k = 0; k < 8; ++k) {
+            const float x0 = bx, a0 = ba;
+            for (const float dx : {-step, 0.0f, step}) {
+                for (const float da : {-turn, 0.0f, turn}) {
+                    if (way(x0 + dx, a0 + da) < best) {
+                        best = way(x0 + dx, a0 + da), bx = x0 + dx, ba = a0 + da;
+                    }
+                }
+            }
+        }
+    }
+    return float3{bx, radius * std::cos(ba), radius * std::sin(ba)};
+}
 static void mirrors() {
     const float radius = 100.0f;
     const float3 centre = {0.0f, 0.0f, 0.0f}, eye = {0.0f, -600.0f, 0.0f}, thing = {220.0f, -500.0f, 60.0f};
@@ -862,7 +900,17 @@ static void mirrors() {
     const bool still = rt_bulge({4.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f}) == 0.0f && rt_bulge({4.0f, 0.0f, 0.0f}, {-0.1f, 0.0f, 0.0f}) == 0.0f;
     std::printf("a ball's image when the eye moves: off by %.1f pixels, as a plane's %.1f; when the ball moves: %.1f, as standing still %.1f\n", near, plane,
                 mirrored, stood);
-    const bool ok = near < 2.0f && plane > 4.0f * near && mirrored < 3.0f && stood > 3.0f * mirrored && flat && still && std::abs(curve * radius - 1.0f) < 0.01f;
+    // A ring's face: round across, flat along. The eye walks 6 units along it: its image slides as a plane's (rt_bulge_of, the flatter
+    // way); by the mean of its two ways, the planted fault, it was looked for where the surface stood.
+    const float3 seen = {80.0f, -500.0f, 60.0f};
+    const float3 on_ring = cylinder_shows(eye, radius, seen), ring_view = normalize(on_ring - eye);
+    const float ring_away = std::sqrt(dot(seen - on_ring, seen - on_ring));
+    const float3 ring_truth = cylinder_shows({6.0f, -600.0f, 0.0f}, radius, seen);
+    const float by_flatter = pixels_apart({6.0f, -600.0f, 0.0f}, ring_truth, on_ring + ring_view * rt_image_distance(ring_away, rt_bulge_of(1.0f / radius, 0.0f)));
+    const float by_mean = pixels_apart({6.0f, -600.0f, 0.0f}, ring_truth, on_ring + ring_view * rt_image_distance(ring_away, 0.5f / radius));
+    std::printf("a ring's image when the eye walks along it: off by %.1f pixels by its flatter way, %.1f by the mean of its two\n", by_flatter, by_mean);
+    const bool ring = by_flatter < 2.0f && by_mean > 2.0f * by_flatter && rt_bulge_of(curve, curve) == curve;
+    const bool ok = near < 2.0f && plane > 4.0f * near && mirrored < 3.0f && stood > 3.0f * mirrored && flat && still && std::abs(curve * radius - 1.0f) < 0.01f && ring;
     std::printf("the mirror image is looked for where it stood: %s\n", ok ? "ok" : "FAILED");
     g_ok = g_ok && ok;
 }

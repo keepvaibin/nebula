@@ -93,10 +93,10 @@ enum class RtRes : std::uint8_t {
     // moments; the noise's deviation smoothed once (rt_lights_variance.hlsl); over space by turns; D, the light they add
     // as a share of the surface's colour (rgb); the highlights over time (rt_lights_time.hlsl: rgb, a the frames held over
     // most_frames), the short average of them about the pixel (rg its mean and spread: rt_history.hlsli), and them over space
-    // (rt_spec_space.hlsl), which the specular picture adds (rt_reflect_out.hlsl).
+    // (rt_spec_space.hlsl) by three steps (the first two into the blurs), which the specular picture adds (rt_reflect_out.hlsl).
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec, LightsAverage, LightsAverageBefore, Moments, MomentsBefore,
     LightsDeviation, LightsBlurA, LightsBlurB, LightsOut, LightsSpecAverage, LightsSpecAverageBefore,
-    LightsSpecShort, LightsSpecShortBefore, LightsSpecOut,
+    LightsSpecShort, LightsSpecShortBefore, LightsSpecOut, LightsSpecBlurA, LightsSpecBlurB,
     // The sky and bounce light (rt_indirect.hlsl) at half size: its reservoirs (the sample's place, normal and M; its
     // light and W), the receivers' guide and motion, I raw; over time and space by the lamps' filters at half size; I
     // at full size (rt_indirect_up.hlsl), in light units.
@@ -226,10 +226,18 @@ inline constexpr RtNode kRtNodes[] = {
      RtGrid::Tiles, 2u, 0u},
     {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
      RtGrid::Tiles, 4u, 1u},
-    // Their highlights over space, one step, where the average still has noise (rt_spec_space.hlsl).
+    // Their highlights over space, where the average still has noise (rt_spec_space.hlsl): three steps one, two and four
+    // pixels apart, as the lamps' light. Each pixel keeps one lamp a frame, shared with its neighbours of the frame before
+    // as far as twelve pixels off: their highlights' grain is one over that reach, and one step of five by five left it.
     {RtShader::SpecSpace, "lights-spec-space",
-     {RtRes::LightsSpecAverage, RtRes::LightsSpecShort, RtRes::Guide, RtRes::Material, RtRes::Normals}, {RtRes::LightsSpecOut}, RtCache::None,
-     RtGrid::Tiles, 0u, 0u},
+     {RtRes::LightsSpecAverage, RtRes::LightsSpecShort, RtRes::Guide, RtRes::Material, RtRes::Normals}, {RtRes::LightsSpecBlurA}, RtCache::None,
+     RtGrid::Tiles, 1u, 0u},
+    {RtShader::SpecSpace, "lights-spec-space-2",
+     {RtRes::LightsSpecBlurA, RtRes::LightsSpecShort, RtRes::Guide, RtRes::Material, RtRes::Normals}, {RtRes::LightsSpecBlurB}, RtCache::None,
+     RtGrid::Tiles, 2u, 0u},
+    {RtShader::SpecSpace, "lights-spec-space-4",
+     {RtRes::LightsSpecBlurB, RtRes::LightsSpecShort, RtRes::Guide, RtRes::Material, RtRes::Normals}, {RtRes::LightsSpecOut}, RtCache::None,
+     RtGrid::Tiles, 4u, 1u},
     // The sky and bounce light. The radiance cache: cleared where it is new or the stage (or its anchor) changed
     // (RtWalk::frame runs it then alone), its update rays, then each cell's mean; the gather at half size reads it.
     {RtShader::SharcClear, "sharc-clear", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},

@@ -64,6 +64,8 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"Nebula RT Lights Spec Short", ImageFormat::Rg16f, RtSize::Full, true},
     {"lights-spec-short-before", ImageFormat::Rg16f, RtSize::Full, false},
     {"Nebula RT Lights Spec", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lights Spec Blur A", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Lights Spec Blur B", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Half, true},
     {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Half, false},
     {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Half, true},

@@ -706,8 +706,14 @@ bool the_lights_noise_is_told_whole() {
                      holds(space, "if (faces < kSpaceFacing) {") && holds(space, "for (int twice = 0; twice < 4; ++twice)") && constant(space, "kSpaceFacing") == 0.88,
                  "rt_lights_space.hlsl: each step's noise over the root of its spacing, the taps by colour, cos^16 within 28 degrees");
     ok &= expect(constant(spec, "kSettled") <= 0.005 && holds(spec, "like = 1.0f / (kEdge * left + 0.02f * bright + 0.003f)") &&
-                     holds(spec, "0.5f * length(value - centre.rgb)") && holds(spec, "about.y * rsqrt(max(frames * 0.25f, 1.0f))"),
-                 "rt_spec_space.hlsl: the highlights' noise told whole, the taps by colour");
+                     holds(spec, "0.5f * length(value - centre.rgb)") && holds(spec, "about.y * rsqrt(max(frames * 0.25f, 1.0f)) * rsqrt(float(level))") &&
+                     holds(spec, "const int level = max(int(g_pass.y), 1);") && holds(spec, "? 2 : 1) * level;"),
+                 "rt_spec_space.hlsl: the highlights' noise told whole, the taps by colour, each step's noise over the root of its spacing and its "
+                 "taps that far apart");
+    // The highlights' history is short where the steps over space take their grain: 6 and 24 frames trailed a moving highlight
+    // (the gold rings, 12-21). Planted: 6 and 24.
+    ok &= expect(constant(time, "kSpecSharpFrames") <= 3.0 && constant(time, "kSpecRoughFrames") <= 8.0 && constant(time, "kSpecRough") == 0.5,
+                 "rt_lights_time.hlsl: the highlights held 3 frames on a mirror, 8 on a rough face");
     ok &= expect(constant(mirrors, "kSettled") <= 0.005 && holds(mirrors, "left = max(behind.b, 0.0f) * rsqrt(max(held * 0.25f, 1.0f));") &&
                      !holds(mirrors, "sqrt(held * float(step_))"),
                  "rt_reflect_space.hlsl: the mirrors' noise at every step alike");
@@ -1468,6 +1474,26 @@ bool a_reflections_history_goes_with_its_surface() {
     ok &= expect(holds(space, "const bool missed = centre.a < 0.0f || centre.a >= kNoOccluder;") && holds(space, "const float handed = step_ == 1 && missed ? -reach : reach;") &&
                      holds(space, "near.a != 0.0f ? abs(value.a) : 0.0f") && holds(space, "step_ == 1 ? centre.a : own_length") && !holds(space, "widen, centre.a >= kNoOccluder"),
                  "rt_reflect_space.hlsl: the first step hands on that a ray met nothing, the last hands on a length");
+    // The length the steps over space go by is held over the frames as the light is. High casts one ray of a 2 x 2 block a frame, turning
+    // over four frames; by this frame's ray alone (the planted fault) a pipe's pixel whose block's rays met things 10 and 40 units off
+    // changed its footprint, its taps and their weights each frame, and the library's metal pipes stepped two frames bright, two dark.
+    // Held as nearness over 32 frames the footprint, t / (d + t) at d = 20, moves under 3 % of what it swung (2.8 %).
+    const auto footprint = [](double t) { return t / (20.0 + t); };
+    const double seen[4] = {10.0, 10.0, 40.0, 40.0};
+    double nearness = 1.0 / 25.0, held_low = 1.0e9, held_high = 0.0;
+    for (int frame = 0; frame < 400; ++frame) {
+        nearness += (1.0 / seen[frame % 4] - nearness) / 32.0;
+        if (frame >= 396) {
+            held_low = std::min(held_low, footprint(1.0 / nearness));
+            held_high = std::max(held_high, footprint(1.0 / nearness));
+        }
+    }
+    const double swing = footprint(40.0) - footprint(10.0);
+    ok &= expect(swing > 0.3 && held_high - held_low < 0.03 * swing, "a held length steadies the footprint a turning ray swings");
+    ok &= expect(holds(time, "near_now = traced ? lerp(held_near, 1.0f / max(ray_length, 1.0f), 1.0f / max(n, 1.0f)) : held_near;") &&
+                     holds(time, "g_out[id.xy] = rt_finite(float4(now, held_length));") && !holds(time, "g_out[id.xy] = rt_finite(float4(now, ray_length));") &&
+                     holds(shader("rt_reflect_time.hlsl"), "near += w / max(history.a, 1.0f);"),
+                 "rt_reflect_time.hlsl: the length handed to the steps over space is held over the frames, as nearness");
     return ok & expect(holds(space, "rt_lobe_blurred_by(") && holds(space, "kFewTaps"), "rt_reflect_space.hlsl: the body's lobe sets the taps, and few are told") &
            expect(holds(time, "rt_footprint(") && holds(time, "rt_mirrored(") && holds(time, "bulge_at("), "rt_reflect_time.hlsl: a moving and a curved mirror");
 }

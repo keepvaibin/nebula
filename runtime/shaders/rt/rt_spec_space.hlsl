@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The lamps' highlights over space: one step after their average over time (rt_lights_time.hlsl). Every lit surface has them,
-// rough ones no reflection is traced on too, and none was smoothed but by its own frames: a rough floor kept the grain its
-// average still had, and one that moved kept most of it.
+// The lamps' highlights over space: three steps after their average over time (rt_lights_time.hlsl), one, two and four pixels
+// apart (g_pass.y), each reading the step before's (rt_walk.h kRtNodes), as the lamps' light is smoothed. Every lit surface has
+// them, rough ones no reflection is traced on too, and none was smoothed but by its own frames: a rough floor kept the grain its
+// average still had, and one that moved kept most of it. One step was too short: a pixel keeps one lamp a frame, shared with the
+// neighbours of the frame before as far as twelve pixels off and kept over frames, so its highlight's grain is one over that
+// reach (the Observatory's lamp-lit floors, 12-21: the raw highlight 0.49 alike from frame to frame; the one step's five by five
+// left a speckle, the three take it). Each step's noise is over the root of its spacing, as rt_lights_space.hlsl's.
 // The noise left is the highlights' spread about the pixel (RtShort) over the root of a quarter of the frames held (the lamps'
 // rays are reused from frame to frame: rt_lights_variance.hlsl). Under kSettled of
 // the light, or on a face smoother than kSmooth (its highlight is a small sharp picture, and one ray finds it), the pixel keeps its own
@@ -53,8 +57,9 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const float2 about = g_short.Load(int3(pixel, 0));
     const float frames = max(centre.a * 32.0f * rt_history_scale(), 1.0f);  // rt_lights_time.hlsl most_frames
-    const float left = about.y * rsqrt(max(frames * 0.25f, 1.0f)), bright = dot(centre.rgb, kLum);
-    const int step_ = frames < 6.0f * rt_history_scale() ? 2 : 1;
+    const int level = max(int(g_pass.y), 1);  // 1, 2, 4
+    const float left = about.y * rsqrt(max(frames * 0.25f, 1.0f)) * rsqrt(float(level)), bright = dot(centre.rgb, kLum);
+    const int step_ = (frames < 6.0f * rt_history_scale() ? 2 : 1) * level;
     float own = 0.0f;  // the body's roughness
     bool wanted = false;
     if (id.x < width && id.y < height) {

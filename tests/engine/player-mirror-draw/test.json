@@ -1,0 +1,38 @@
+{
+  "harness": 1,
+  "name": "player-mirror-draw",
+  "about": "Ticket 96: Mario plays a mirrored animation (the left air punch; a wall slide and a wall cling mirror the same way, MarioAnimator::isMirrorAnimation) and his whole body is drawn: mirrored, its joints in the world in the model and in the pose drawn, its first joint where he is (MR::checkPlayerMirrorDraw). The console's mirror bit, written raw, was ModelFlag_NoView here: the body went off the screen and only his face and gloves stayed.",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "disc": "RMGE01",
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 120,
+      "call": "MR::startBckPlayerJ",
+      "signature": "void(const char *)",
+      "args": [
+        "左空パンチ"
+      ]
+    },
+    {
+      "at": 124,
+      "call": "MR::checkPlayerMirrorDraw",
+      "signature": "u32()",
+      "args": [],
+      "fact": "mirror.failed"
+    },
+    {
+      "at": 150,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mirror.failed",
+      "is": 0
+    }
+  ]
+}

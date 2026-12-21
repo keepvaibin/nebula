@@ -96,6 +96,11 @@ namespace MR {
     // of his hand while a mod hides his body, then the body shown. The checks that failed (0: none), 0xffffffff
     // without a player.
     u32 checkModHiddenCarry();
+    // The mirrored body (tests/engine/player-mirror-draw, ticket 96): called while Mario plays a mirrored animation (a wall
+    // slide, a wall cling, the left air punch), his body is mirrored (ModelFlag_Mirrored), its joints stay in the world (calc
+    // mode 0, in the model and in the pose drawn) and its first joint is where he is. The checks that failed (0: none),
+    // 0xffffffff without a player.
+    u32 checkPlayerMirrorDraw();
 }  // namespace MR
 
 // MarioActor::mModHidden's bits (player.set_drawn; luma_player.h LUMA_PLAYER_DRAWN_*).

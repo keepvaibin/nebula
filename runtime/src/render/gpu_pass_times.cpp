@@ -85,7 +85,7 @@ constexpr BucketName kBucketOf[] = {
     {"lights-time", FrameBucket::Denoise}, {"lights-variance", FrameBucket::Denoise},
     {"lights-space-1", FrameBucket::Denoise},
     {"lights-space-2", FrameBucket::Denoise}, {"lights-space-4", FrameBucket::Denoise},
-    {"lights-spec-space", FrameBucket::Denoise},
+    {"lights-spec-space", FrameBucket::Denoise}, {"lights-spec-space-2", FrameBucket::Denoise}, {"lights-spec-space-4", FrameBucket::Denoise},
     {"indirect-time", FrameBucket::Denoise}, {"indirect-variance", FrameBucket::Denoise},
     {"indirect-space-1", FrameBucket::Denoise},
     {"indirect-space-2", FrameBucket::Denoise}, {"indirect-space-4", FrameBucket::Denoise},

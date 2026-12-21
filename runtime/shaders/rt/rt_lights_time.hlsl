@@ -58,7 +58,10 @@ float most_frames() {
 }
 
 // The highlights' filter (above): the frames held at 60 a second on a mirror and on a face of roughness kSpecRough or more.
-static const float kSpecSharpFrames = 6.0f, kSpecRoughFrames = 24.0f, kSpecRough = 0.5f;
+// They were 6 and 24, while one step over space took little of the grain; since the three steps (rt_spec_space.hlsl) take
+// it, 3 and 8 leave less of it than that did and let a highlight that moves catch up sooner: the Observatory's gold rings
+// trailed their lamps' highlights a fifth longer after Mario stopped (12-21).
+static const float kSpecSharpFrames = 3.0f, kSpecRoughFrames = 8.0f, kSpecRough = 0.5f;
 // The frames (at 60 a second) over which a new highlight goes from its surface's mean to its own, and the roughness from
 // which it takes that mean whole.
 static const float kSpecYoungFrames = 8.0f, kSpecYoungRough = 0.15f;

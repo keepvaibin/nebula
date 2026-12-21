@@ -240,6 +240,11 @@ enum ModelFlag {
     ModelFlag_Far = 0x8,             // drawn where the console drew none (MR::isDrawnFar), or fading between: its draws
                                      // are NEBULA_ITEM_FAR with its near share (mFarNear)
     ModelFlag_FarKnown = 0x10,       // LiveActor::setModelFar has run: mFarNear is the model's own
+    ModelFlag_Mirrored = 0x20,       // its joints mirror it (MarioAnimator::switchMirrorMode): a draw matrix's determinant is
+                                     // below 0, so its triangles turn the other way on the screen. Not a calc mode: the
+                                     // console's flag word was written as a raw bit 0, which here is ModelFlag_NoView, and
+                                     // the body was drawn with its world joints taken as the eye's (ticket 96: face and
+                                     // gloves alone, separate models, on a wall slide)
 };
 
 typedef void (*ModelCalcCallBack)(Model*, u32);
