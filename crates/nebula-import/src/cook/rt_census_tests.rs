@@ -432,7 +432,8 @@ fn every_crystal_is_one_gemstone() {
     let (mut faults, count) = held_to(review, &jade, &CRYSTAL, "jade");
     let (more, clear_count) = held_to(review, &clear, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
-    assert!(count + clear_count >= 110 && count >= 40 && clear_count >= 60, "the crystals: jade {count}, clear {clear_count}");
+    // Jade 38 since gold6: the Astro core's four crystal shell materials became glazed panes (GLAZED_WINDOWS).
+    assert!(count + clear_count >= 110 && count >= 38 && clear_count >= 60, "the crystals: jade {count}, clear {clear_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");
     let cage_bodies = in_family(&families, &CAGE_BODIES);
     assert!(cage_bodies.len() >= 20 && cage_bodies.is_subset(&clear), "the cages' and boxes' bodies clear: {}", cage_bodies.len());
