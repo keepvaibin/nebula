@@ -1212,8 +1212,7 @@ void MarioAnimator::switchMirrorMode() {
     f32 scale = 1.0f;
     PlayerModel* model = static_cast< PlayerModel* >(MR::getModel(mActor));
     if (isMirrorAnimation()) {
-        u32* modelFlags = (u32*)&model->mFlags;
-        *modelFlags |= 1;
+        model->onFlag(ModelFlag_Mirrored);
         XjointTransform* jt = mXanimePlayer->mCore->getJointTransform(0);
         Vec3f mirrorScale;
         mirrorScale.x = scale;
@@ -1231,8 +1230,7 @@ void MarioAnimator::switchMirrorMode() {
 
         jt->mMirrorMtx = mMirrorMtx;
     } else {
-        u32* modelFlags = (u32*)&model->mFlags;
-        *modelFlags &= ~1;
+        model->offFlag(ModelFlag_Mirrored);
         XjointTransform* jt = mXanimePlayer->mCore->getJointTransform(0);
         Vec3f normalScale;
         normalScale.x = scale;

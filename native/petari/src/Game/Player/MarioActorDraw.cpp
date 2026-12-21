@@ -1072,4 +1072,33 @@ namespace MR {
         nebula_log("mod hidden carry: %u checks failed\n", failed);
         return failed;
     }
+
+    u32 checkPlayerMirrorDraw() {
+        MarioActor* const pMario = MR::isExistSceneObj(SceneObj_MarioHolder) ? MarioAccess::getPlayerActor() : nullptr;
+        Model* const pModel = pMario != nullptr ? MR::getModel(pMario) : nullptr;
+        if (pModel == nullptr) {
+            return 0xffffffffu;
+        }
+        u32 failed = 0;
+        const auto expect = [&failed](bool good, const char* pWhat) {
+            if (!good) {
+                failed++;
+                nebula_log("player mirror draw: %s\n", pWhat);
+            }
+        };
+        expect(pModel->checkFlag(ModelFlag_Mirrored), "the animation mirrors him");
+        expect(pModel->getMtxCalcMode() == 0, "his model's joints stay in the world");
+        const ModelPose* pPose = pModel->getDrawPose();
+        expect(pPose != nullptr && pPose->mCalcMode == 0, "the pose drawn takes the camera");
+        if (pPose != nullptr && pPose->mJointCount != 0) {
+            const Vec3f root(pPose->mJoints[0][0][3], pPose->mJoints[0][1][3], pPose->mJoints[0][2][3]);
+            const f32 away = (root - pMario->mPosition).length();
+            nebula_log("player mirror draw: first joint %.1f from him\n", away);
+            expect(away < 300.0f, "his first joint is where he is");
+        } else {
+            expect(false, "a pose with joints");
+        }
+        nebula_log("player mirror draw: %u checks failed\n", failed);
+        return failed;
+    }
 }  // namespace MR
