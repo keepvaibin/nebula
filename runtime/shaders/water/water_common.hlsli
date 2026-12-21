@@ -64,6 +64,7 @@ float2 cis(float a) {
 // The long swell that runs through a bowl of sea under its wind waves (water_waves.h kSwell, which says why it is not the game's two
 // sines): a wave a row, its wave vector over the world's x and z, its height, its turns in kWaveLoopSeconds. `clock` the waves' own.
 static const uint kSwellWaves = 6u;
+static const float kSwellScale = 1.0f;   // water_waves.h kSwellScale: every height by it
 static const float4 kSwell[kSwellWaves] = {
     float4(0.0014271f, 0.0012517f, 2.9f, 56.0f),
     float4(-0.0014709f, 0.0018826f, 2.5f, 62.0f),
@@ -80,7 +81,7 @@ float bowl_height(float clock, float share, float x, float z) {
     [unroll] for (uint i = 0u; i < kSwellWaves; ++i) {
         h += kSwell[i].z * sin(swell_phase(kSwell[i], clock, x, z));
     }
-    return share * h;
+    return share * kSwellScale * h;
 }
 
 float2 bowl_gradient(float clock, float share, float x, float z) {
@@ -88,7 +89,7 @@ float2 bowl_gradient(float clock, float share, float x, float z) {
     [unroll] for (uint i = 0u; i < kSwellWaves; ++i) {
         g += kSwell[i].xy * (kSwell[i].z * cos(swell_phase(kSwell[i], clock, x, z)));
     }
-    return share * g;
+    return share * kSwellScale * g;
 }
 
 // OceanBowl::resetPoint: a grid point's share of the swell, whole sPointWaveRateDistMax units inside the bowl's rim and none at it

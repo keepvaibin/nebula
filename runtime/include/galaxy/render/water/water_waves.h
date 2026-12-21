@@ -40,7 +40,10 @@ inline constexpr std::array<SwellWave, 6> kSwell{{
     {0.0013220f, 0.0046105f, 1.2f, 88.0f},
     {0.0017664f, -0.0057776f, 0.9f, 99.0f},
 }};
-inline constexpr float kSwellMost = 11.4f;   // every wave's crest at one place
+// Every height above by kSwellScale (gold6 playtest: the owner asked for slightly taller, broader rolling waves in Beach Bowl;
+// the swell is the broad part). water_common.hlsli has the same.
+inline constexpr float kSwellScale = 1.0f;
+inline constexpr float kSwellMost = 11.4f * kSwellScale;   // every wave's crest at one place
 // Its rise at the world's x and z, at the waves' clock (wave_clock), times `share`.
 [[nodiscard]] float bowl_height(float clock, float share, float x, float z) noexcept;
 // Its gradient (d/dx, d/dz), for the waterline bound of the cap (T4).
@@ -71,6 +74,12 @@ inline constexpr float kSpreadCrossTurn = 1.30899694f;   // 75 degrees
 [[nodiscard]] float directional_spread(const WaveSpectrum& spectrum, float theta) noexcept;
 // One lobe: cos^2s(d / 2) normalised over [-pi, pi], d wrapped there.
 [[nodiscard]] float spread_lobe(float spread, float d) noexcept;
+// The short waves' share of their spectrum's amplitude (gold6 playtest: the owner saw too many small ripples on Beach Bowl).
+// Waves shorter than kShortWaveFrom units, the two finer cascades' (397 / 6), keep kShortWaveShare of their height, and so of
+// their slope; over the octave above it the share eases from 1 (smoothstep in the wave number's log). Every stage's spectrum.
+inline constexpr float kShortWaveShare = 0.67f;
+inline constexpr float kShortWaveFrom = 66.0f;   // units of wavelength
+[[nodiscard]] float short_wave_share(float k) noexcept;
 
 // The band of wave numbers a cascade carries, so no energy is counted twice: cascade 0 from its tile's fundamental up
 // to cascade 1's band start, and so on; the last up to its Nyquist.
@@ -143,7 +152,7 @@ inline constexpr float kWaterlineReserve = 0.995f;
 [[nodiscard]] Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) noexcept;
 // The bowl's slope bound for the cap: |grad h0| plus half its curvature bound times the cap, so the
 // waterline error stays within the cap to second order for any sideways shift up to the cap.
-inline constexpr float kBowlCurvature = 1.4e-4f;   // kSwell: each height by its wave number squared, summed
+inline constexpr float kBowlCurvature = 1.4e-4f;   // kSwell: each height by its wave number squared, summed (at kSwellScale 1.12 it needs 1.5e-4)
 [[nodiscard]] float bowl_slope_bound(float clock, float share, float x, float z, float cap) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------

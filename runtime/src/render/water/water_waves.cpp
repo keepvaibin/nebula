@@ -62,7 +62,7 @@ float bowl_height(float clock, float share, float x, float z) noexcept {
     for (const SwellWave& w : kSwell) {
         h += w.height * std::sin(swell_phase(w, clock, x, z));
     }
-    return share * h;
+    return share * kSwellScale * h;
 }
 
 Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept {
@@ -72,7 +72,7 @@ Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept {
         g.x += w.kx * rise;
         g.y += w.kz * rise;
     }
-    return {share * g.x, share * g.y};
+    return {share * kSwellScale * g.x, share * kSwellScale * g.y};
 }
 
 float bowl_rate(float off, float radius) noexcept { return std::clamp((radius - off) / kBowlRimFade, 0.0f, 1.0f); }
@@ -130,6 +130,15 @@ float directional_spread(const WaveSpectrum& s, float theta) noexcept {
            kSpreadBehind * spread_lobe(sp, d - static_cast<float>(kPiD));
 }
 
+float short_wave_share(float k) noexcept {
+    if (!(k > 0.0f)) return 1.0f;
+    const float from = 2.0f * kPi / (2.0f * kShortWaveFrom);  // an octave longer: whole
+    const float to = 2.0f * kPi / kShortWaveFrom;
+    const float a = std::clamp(std::log(k / from) / std::log(to / from), 0.0f, 1.0f);
+    const float eased = a * a * (3.0f - 2.0f * a);
+    return 1.0f + (kShortWaveShare - 1.0f) * eased;
+}
+
 std::array<CascadeBand, 3> cascade_bands() noexcept {
     const auto& tiles = WaveSpectrum::kTiles;
     // A finer cascade carries the wavelengths of at most a sixth of its tile (six periods a tile, so its repeat does
@@ -165,7 +174,7 @@ std::vector<std::complex<float>> initial_spectrum(const WaveSpectrum& spectrum, 
             // The wave vector and its opposite each carry this much into the field (evaluate_cascade: h0(k) and conj(h0(-k))),
             // and xi's square is 2 on the mean: a quarter, so the sea's variance is the spectrum's. (By half, the sea stood
             // 1.4 times its wind's height.)
-            const double amp = std::sqrt(sk * dk * dk / 4.0);
+            const double amp = std::sqrt(sk * dk * dk / 4.0) * static_cast<double>(short_wave_share(k));
             h0[static_cast<std::size_t>(m) * n + i] =
                 std::complex<float>(static_cast<float>(xi.real() * amp), static_cast<float>(xi.imag() * amp));
         }

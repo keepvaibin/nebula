@@ -3998,10 +3998,69 @@ void test_calm_swell() {
     check(seam < 1e-3f && off < 1e-4f, "swell: the loop closes and its slope is its height's");
     float crest = 0.0f, bend = 0.0f;
     for (const SwellWave& w : kSwell) {
-        crest += w.height, bend += w.height * (w.kx * w.kx + w.kz * w.kz);
+        crest += kSwellScale * w.height, bend += kSwellScale * w.height * (w.kx * w.kx + w.kz * w.kz);
         check(w.turns == wave_turns(std::sqrt(w.kx * w.kx + w.kz * w.kz)), "swell: each wave runs at deep water's speed for its length");
     }
     check(std::fabs(crest - kSwellMost) < 1e-4f && bend < kBowlCurvature, "swell: its most and its bend are within their bounds");
+    // The shaders' scale and bend bound are these.
+    const std::string common = squash(strip_comments(shader_source("water/water_common.hlsli")));
+    const auto shader_float = [&common](const char* name) {
+        const std::string key = std::string("staticconstfloat") + name + "=";
+        const std::size_t at = common.find(key);
+        return at == std::string::npos ? -1.0f : std::strtof(common.c_str() + at + key.size(), nullptr);
+    };
+    check(shader_float("kSwellScale") == kSwellScale && shader_float("kBowlCurvature") == kBowlCurvature,
+          "swell: water_common.hlsli's scale and bend bound are water_waves.h's");
+    check(common.find("returnshare*kSwellScale*h;") != std::string::npos && common.find("returnshare*kSwellScale*g;") != std::string::npos,
+          "swell: the shaders' height and slope take the scale, as bowl_height and bowl_gradient do");
+}
+
+// gold6 playtest: fewer small ripples. Waves shorter than kShortWaveFrom keep kShortWaveShare of their height and slope, the
+// long ones all of theirs, and the share between is smooth; the sea's own wind sets the rest.
+void test_short_waves() {
+    const float k_from = 2.0f * std::numbers::pi_v<float> / kShortWaveFrom;
+    check(short_wave_share(k_from) == kShortWaveShare && short_wave_share(k_from * 8.0f) == kShortWaveShare &&
+              short_wave_share(k_from * 0.5f) == 1.0f && short_wave_share(k_from * 0.1f) == 1.0f,
+          "short waves: the share is kShortWaveShare below kShortWaveFrom, whole an octave above");
+    float last = 1.0f, step = 0.0f;
+    for (int i = 0; i <= 200; ++i) {
+        const float s = short_wave_share(k_from * 0.5f * std::pow(2.0f, static_cast<float>(i) / 200.0f));
+        step = std::max(step, std::fabs(s - last));
+        check(s <= last + 1e-6f, "short waves: the share only falls toward the short waves");
+        last = s;
+    }
+    check(step < 0.01f, "short waves: no step in the share");
+    // The finer cascades' slope by the share, the widest's height within 1 % (the share reaches only its shortest waves).
+    WaveSpectrum spectrum;
+    const auto cascades = [&spectrum](float share_of_short) {
+        std::array<CascadeConstants, 3> out{};
+        for (std::uint32_t c = 0; c < 3u; ++c) {
+            std::vector<std::complex<float>> h0 = initial_spectrum(spectrum, c, 7u);
+            if (share_of_short != kShortWaveShare) {
+                // The field without the share: each cell back by its own share.
+                for (std::uint32_t m = 0; m < WaveSpectrum::kSize; ++m) {
+                    for (std::uint32_t i = 0; i < WaveSpectrum::kSize; ++i) {
+                        const float tile = WaveSpectrum::kTiles[c];
+                        const float kx = 2.0f * std::numbers::pi_v<float> * (static_cast<float>(i) - 128.0f) / tile;
+                        const float kz = 2.0f * std::numbers::pi_v<float> * (static_cast<float>(m) - 128.0f) / tile;
+                        const float k = std::sqrt(kx * kx + kz * kz);
+                        if (k > 0.0f) h0[m * WaveSpectrum::kSize + i] /= short_wave_share(k);
+                    }
+                }
+            }
+            out[c] = cascade_constants(h0, c);
+        }
+        return out;
+    };
+    const auto now = cascades(kShortWaveShare), before = cascades(1.0f);
+    std::printf("short waves: slope rms %.4f %.4f %.4f (before %.4f %.4f %.4f), height %.2f %.2f %.2f (before %.2f %.2f %.2f)\n",
+                now[0].slope_rms, now[1].slope_rms, now[2].slope_rms, before[0].slope_rms, before[1].slope_rms, before[2].slope_rms,
+                now[0].significant_height, now[1].significant_height, now[2].significant_height, before[0].significant_height,
+                before[1].significant_height, before[2].significant_height);
+    for (std::uint32_t c = 1; c < 3u; ++c) {
+        check(std::fabs(now[c].slope_rms / before[c].slope_rms - kShortWaveShare) < 0.01f, "short waves: the finer cascades' slope by the share");
+    }
+    check(std::fabs(now[0].significant_height / before[0].significant_height - 1.0f) < 0.01f, "short waves: the long waves' height is kept");
 }
 
 // A stage's first water frame makes resources, never waves, and a device that will not make them is asked once (RB-09).
@@ -4320,6 +4379,7 @@ int main() {
     test_water_start();
     test_bowl_rim();
     test_calm_swell();
+    test_short_waves();
 #endif
     if (failures != 0) {
         std::printf("%d failed\n", failures);
