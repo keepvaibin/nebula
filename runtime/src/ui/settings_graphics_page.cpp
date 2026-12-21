@@ -137,6 +137,26 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                                           : ". RAY RECONSTRUCTION NEEDS ITS DLSS FILES. CHOOSE IT TO DOWNLOAD THEM";
         } else if (const char* needs = denoiser_needs(render, state.can)) {
             value += std::string(" (") + needs + ")";
+            // A Ray Reconstruction asked for without DLSS (a file of an older version, or DLSS chosen away from by hand).
+            if (render.chosen.rt_denoiser == RtDenoiser::RayReconstruction && state.can.ray_reconstruction.runs) {
+                help += ". THE BUILT-IN DENOISER RUNS UNTIL UPSCALING IS DLSS";
+            }
+        } else if (render.chosen.rt_denoiser == RtDenoiser::Auto) {
+            // What AUTO comes to with this draft, where that is known here (MetalFX's own is the renderer's to say).
+            const unsigned engine = upscaler_run(render, state.can);
+            if (engine == kEngineDlss && state.can.ray_reconstruction.runs) {
+                value += " (RAY RECONSTRUCTION)";
+            } else if (engine != kEngineMetalFx) {
+                value += " (BUILT-IN)";
+            }
+        }
+        // What choosing it did to another row, while nothing else changed since.
+        if (host.link.kind == GraphicsLinkKind::DlssForRr && host.link.holds(render.chosen)) {
+            std::string said = "DLSS UPSCALING IS ON FOR RAY RECONSTRUCTION";
+            if (host.link.before.frame_generation == FrameGeneration::Fsr && render.chosen.frame_generation == FrameGeneration::Off) {
+                said += ". FSR FRAME GENERATION IS OFF WITH DLSS";
+            }
+            help = said + ". " + help;
         }
         rows.push_back({"  DENOISER", std::move(value),
                         [&host](RenderConfig& draft, int delta) {
@@ -148,9 +168,11 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             for (std::size_t i = 0; i < offered.size(); ++i) {
                                 if (offered[i] <= draft.chosen.rt_denoiser) index = static_cast<unsigned>(i);
                             }
-                            draft.chosen.rt_denoiser =
-                                offered[settings_step(index, static_cast<unsigned>(offered.size()), delta)];
-                            settle(draft, now);
+                            const RtDenoiser next = offered[settings_step(index, static_cast<unsigned>(offered.size()), delta)];
+                            if (next == draft.chosen.rt_denoiser) return;
+                            const bool dlss_listed = std::find(now.upscalers.begin(), now.upscalers.end(), kEngineDlss) != now.upscalers.end();
+                            host.link = choose_denoiser(draft, now.can, dlss_listed, next, host.link);
+                            normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
                         std::move(help)});
         // The mark under the player to judge a landing, in RenderConfig::ray_tracing_landing_shadow's order.
@@ -200,14 +222,73 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
                             for (std::size_t i = 0; i < offered.size(); ++i) {
                                 if (offered[i] == draft.chosen.upscaler) index = static_cast<unsigned>(i);
                             }
-                            draft.chosen.upscaler = offered[settings_step(index, static_cast<unsigned>(offered.size()), delta)];
-                            settle(draft, now);
+                            const UpscalerChoice next = offered[settings_step(index, static_cast<unsigned>(offered.size()), delta)];
+                            if (next == draft.chosen.upscaler) return;
+                            host.link = choose_upscaler(draft, now.can, next, host.link);
                             normalize_interpolation(draft, host.query(draft).frame_rates);
                         },
-                        std::string("RENDERS FEWER PIXELS AND REBUILDS A SHARP IMAGE. AUTO PICKS THE BEST ONE FOR THIS DEVICE") +
+                        std::string(host.link.kind == GraphicsLinkKind::RrNeedsDlss && host.link.holds(render.chosen)
+                                        ? "RAY RECONSTRUCTION NEEDS DLSS. THE DENOISER IS BACK ON AUTO. "
+                                    : host.link.kind == GraphicsLinkKind::DlssForRr && host.link.holds(render.chosen)
+                                        ? "DLSS UPSCALING IS ON FOR RAY RECONSTRUCTION. "
+                                        : "") +
+                            "RENDERS FEWER PIXELS AND REBUILDS A SHARP IMAGE. AUTO PICKS THE BEST ONE FOR THIS DEVICE" +
                             (state.upscaler_start == UpscalerStart::Preparing ? ". THE UPSCALER IS BEING PREPARED AND STARTS BY ITSELF"
                              : state.upscaler_start == UpscalerStart::Failed  ? ". THE UPSCALER COULD NOT START. ANOTHER ONE MAY RUN HERE"
                                                                               : "")});
+    }
+    if (dlss_mode_shown(render, state.can)) {
+        // DLSS's mode, right under UPSCALING while DLSS is chosen or AUTO runs it: the same value as RENDER SCALE (one
+        // setting, two rows), named. A scale that is no mode of DLSS's (77 percent) is the player's own: CUSTOM, kept.
+        const unsigned scale = render.chosen.render_scale;
+        const unsigned mode = dlss_mode_of(scale);
+        std::string value = mode == kDlssModeCustom ? std::string("CUSTOM") : std::string(kDlssModes[mode].name);
+        std::snprintf(text, sizeof(text), " (%u%%)", scale);
+        value += text;
+        std::string help = "HOW MANY PIXELS DLSS DRAWS BEFORE IT REBUILDS THE PICTURE. FEWER RUN FASTER";
+        if (host.link.kind == GraphicsLinkKind::DlssPinned && host.link.holds(render.chosen)) {
+            help = "UPSCALING IS NOW DLSS INSTEAD OF AUTO. " + help;
+        } else if (render.chosen.upscaler == UpscalerChoice::Auto) {
+            help += ". AUTO RUNS DLSS ON THIS DEVICE. CHOOSING A MODE SETS UPSCALING TO DLSS";
+        }
+        const unsigned runs_at = render_scale_run(scale, kEngineDlss);
+        if (runs_at != scale) {
+            std::snprintf(text, sizeof(text), ". DLSS RUNS AT %u%%", runs_at);
+            help += text;
+        } else if (mode == kDlssModeCustom) {
+            // DLSS takes any size between its modes' and runs the nearest mode's model at it (streamline_common.h).
+            help += std::string(". DLSS MODEL FOR THIS SIZE: ") + kDlssModes[render::detail::nearest_mode(scale, true)].name;
+        }
+        if (state.output_size.first != 0u && state.output_size.second != 0u) {
+            // The three sizes: what is drawn, what DLSS makes (the internal resolution), what the screen shows.
+            std::snprintf(text, sizeof(text), ". DRAWS %uX%u, DLSS MAKES %uX%u", state.sizes.scene.first, state.sizes.scene.second,
+                          state.sizes.target.first, state.sizes.target.second);
+            help += text;
+            if (state.sizes.target != state.output_size) {
+                std::snprintf(text, sizeof(text), ". SHOWN AT %uX%u", state.output_size.first, state.output_size.second);
+                help += text;
+            }
+        }
+        // Never said to run when it does not: why not, and what runs (UPSCALING names it).
+        if (!state.dlss_supported && state.can.upscalers[kEngineDlss].why == nullptr) {
+            help += state.dlss_installed ? ". DLSS STARTS AFTER A RESTART" : ". DLSS NEEDS TO BE DOWNLOADED FIRST";
+        } else if (upscaler_run(render, state.can) != kEngineDlss) {
+            const char* why = state.can.upscalers[kEngineDlss].why;
+            help += std::string(". DLSS DOES NOT RUN HERE: ") + (why != nullptr ? why : "NOT HERE");
+        } else if (state.upscaler_start == UpscalerStart::Preparing) {
+            help += ". DLSS IS BEING PREPARED AND STARTS BY ITSELF";
+        } else if (state.upscaler_start == UpscalerStart::Failed) {
+            help += ". DLSS COULD NOT START";
+        }
+        rows.push_back({"  DLSS MODE", std::move(value),
+                        [&host](RenderConfig& draft, int delta) {
+                            const unsigned next = dlss_mode_step(draft.chosen.render_scale, delta);
+                            if (next == draft.chosen.render_scale) return;
+                            const GraphicsPageState now = host.query(draft);
+                            host.link = choose_dlss_mode(draft, now.can, next, host.link);
+                            normalize_interpolation(draft, host.query(draft).frame_rates);
+                        },
+                        std::move(help)});
     }
     {
         // Two settings that stand apart: the resolution the picture is made at, and the part of it the 3D is drawn at.

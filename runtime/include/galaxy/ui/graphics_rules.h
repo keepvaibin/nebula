@@ -124,4 +124,151 @@ inline Normalized normalize(render::RenderConfig& render, const Capabilities& ca
     return done;
 }
 
+// ---- DLSS's mode and the choices that bring one another (gold6 playtest, 2026-12-20). One rule for every way a row is
+// changed (keys, a controller, the mouse, touch): the rows call these, and so do the tests.
+
+// DLSS's named modes in the order the DLSS MODE row lists them, each by its render scale (render_config.h's exact ratios:
+// 67 is 1/1.5, 58 1/1.7, 33 1/3). DLSS has no ultra quality mode: a scale of 77 is a size of the player's own (CUSTOM), run
+// with the nearest mode's model (render::detail::nearest_mode).
+struct DlssModeName {
+    const char* name;
+    unsigned scale;
+};
+inline constexpr std::array<DlssModeName, 5> kDlssModes{
+    {{"DLAA", 100u}, {"QUALITY", 67u}, {"BALANCED", 58u}, {"PERFORMANCE", 50u}, {"ULTRA PERFORMANCE", 33u}}};
+inline constexpr unsigned kDlssModeCustom = static_cast<unsigned>(kDlssModes.size());
+inline constexpr unsigned kDlssQualityScale = 67u;
+
+// The mode a render scale is, or kDlssModeCustom.
+[[nodiscard]] constexpr unsigned dlss_mode_of(unsigned scale) noexcept {
+    for (unsigned i = 0; i < kDlssModes.size(); ++i) {
+        if (kDlssModes[i].scale == scale) return i;
+    }
+    return kDlssModeCustom;
+}
+// The named mode one step from `scale` (the list's order, larger scales first): from a size of the player's own, the
+// nearest named one that way.
+[[nodiscard]] constexpr unsigned dlss_mode_step(unsigned scale, int delta) noexcept {
+    const unsigned at = dlss_mode_of(scale);
+    if (at != kDlssModeCustom) {
+        const int next = static_cast<int>(at) + (delta < 0 ? -1 : delta > 0 ? 1 : 0);
+        return kDlssModes[static_cast<unsigned>(std::clamp(next, 0, static_cast<int>(kDlssModes.size()) - 1))].scale;
+    }
+    if (delta < 0) {  // toward the larger scales
+        for (std::size_t i = kDlssModes.size(); i-- > 0;) {
+            if (kDlssModes[i].scale > scale) return kDlssModes[i].scale;
+        }
+        return kDlssModes.front().scale;
+    }
+    for (const DlssModeName& mode : kDlssModes) {
+        if (mode.scale < scale) return mode.scale;
+    }
+    return kDlssModes.back().scale;
+}
+// Whether the draft shows DLSS's mode: DLSS chosen (by the player, or with Ray Reconstruction), or AUTO running it.
+[[nodiscard]] constexpr bool dlss_mode_shown(const render::RenderConfig& render, const Capabilities& can) noexcept {
+    return render.chosen.upscaler == render::UpscalerChoice::Dlss ||
+           (render.chosen.upscaler == render::UpscalerChoice::Auto && upscaler_run(render, can) == kEngineDlss);
+}
+
+// A change one row made to another row's choice, kept while the menu is open (GraphicsPageHost::link): the rows say it,
+// and stepping the first row past its choice undoes it while nothing else changed since. DlssForRr: RAY RECONSTRUCTION
+// chose DLSS upscaling (and perhaps its mode, and FSR's frame generation off). RrNeedsDlss: another upscaler than DLSS put
+// the denoiser back on AUTO. DlssPinned: a DLSS mode chosen under AUTO made the upscaler DLSS.
+enum class GraphicsLinkKind : std::uint8_t { None, DlssForRr, RrNeedsDlss, DlssPinned };
+struct GraphicsLink {
+    GraphicsLinkKind kind = GraphicsLinkKind::None;
+    render::GraphicsChoices before{};
+    render::GraphicsChoices after{};
+    // Whether it still describes the draft: the player changed nothing since.
+    [[nodiscard]] constexpr bool holds(const render::GraphicsChoices& now) const noexcept {
+        return kind != GraphicsLinkKind::None && now == after;
+    }
+};
+
+// The DENOISER row chose `next`. RAY RECONSTRUCTION, where this device lists DLSS upscaling (`dlss_listed`: it runs, or
+// its files download) and DLSS would not run, chooses DLSS with it: at the DLSS scale already chosen, a size of the
+// player's own kept; else at QUALITY. Frame generation is never turned on; FSR's, which cannot run with DLSS, goes off
+// (normalize). Stepping past RAY RECONSTRUCTION while nothing else changed gives the choices back as they were.
+inline GraphicsLink choose_denoiser(render::RenderConfig& draft, const Capabilities& can, bool dlss_listed,
+                                    render::RtDenoiser next, const GraphicsLink& last) noexcept {
+    using render::RtDenoiser;
+    if (last.kind == GraphicsLinkKind::DlssForRr && last.holds(draft.chosen) && next != RtDenoiser::RayReconstruction) {
+        draft.chosen = last.before;
+        draft.chosen.rt_denoiser = next;
+        (void)normalize(draft, can);
+        return {};
+    }
+    const render::GraphicsChoices before = draft.chosen;
+    draft.chosen.rt_denoiser = next;
+    if (next == RtDenoiser::RayReconstruction && before.rt_denoiser != RtDenoiser::RayReconstruction && dlss_listed &&
+        upscaler_run(draft, can) != kEngineDlss) {
+        if (before.upscaler != render::UpscalerChoice::Dlss) draft.chosen.render_scale = kDlssQualityScale;
+        draft.chosen.upscaler = render::UpscalerChoice::Dlss;
+        (void)normalize(draft, can);
+        return {GraphicsLinkKind::DlssForRr, before, draft.chosen};
+    }
+    (void)normalize(draft, can);
+    return last.holds(draft.chosen) ? last : GraphicsLink{};
+}
+
+// The UPSCALING row chose `next`: the player's latest choice stands. Ray Reconstruction chosen with DLSS, which another
+// upscaler leaves with nothing to run on, gives way to AUTO (the built-in denoiser then); the upscaler is never put back.
+// Stepping back to DLSS while nothing else changed chooses Ray Reconstruction again.
+inline GraphicsLink choose_upscaler(render::RenderConfig& draft, const Capabilities& can, render::UpscalerChoice next,
+                                    const GraphicsLink& last) noexcept {
+    using render::RtDenoiser;
+    const render::GraphicsChoices before = draft.chosen;
+    const bool dlss_ran = upscaler_run(draft, can) == kEngineDlss;
+    draft.chosen.upscaler = next;
+    (void)normalize(draft, can);
+    const bool dlss_runs = upscaler_run(draft, can) == kEngineDlss;
+    if (last.kind == GraphicsLinkKind::RrNeedsDlss && dlss_runs) {
+        render::GraphicsChoices was = last.after;
+        was.upscaler = draft.chosen.upscaler;
+        if (was == draft.chosen) {
+            draft.chosen.rt_denoiser = last.before.rt_denoiser;
+            (void)normalize(draft, can);
+            return {};
+        }
+    }
+    if (before.rt_denoiser == RtDenoiser::RayReconstruction && dlss_ran && !dlss_runs) {
+        draft.chosen.rt_denoiser = RtDenoiser::Auto;
+        (void)normalize(draft, can);
+        return {GraphicsLinkKind::RrNeedsDlss, before, draft.chosen};
+    }
+    if (last.kind == GraphicsLinkKind::RrNeedsDlss) {
+        // Still away from DLSS: the change stays said, from the choices as they are now.
+        GraphicsLink kept = last;
+        kept.after = draft.chosen;
+        return dlss_runs ? GraphicsLink{} : kept;
+    }
+    return {};
+}
+
+// The DLSS MODE row chose a render scale. Under AUTO it makes the upscaler DLSS, so the mode chosen is the one that runs;
+// RENDER SCALE is the same value, so the two rows always agree.
+inline GraphicsLink choose_dlss_mode(render::RenderConfig& draft, const Capabilities& can, unsigned scale,
+                                     const GraphicsLink& last) noexcept {
+    const render::GraphicsChoices before = draft.chosen;
+    draft.chosen.render_scale = scale;
+    if (draft.chosen.upscaler == render::UpscalerChoice::Auto) {
+        draft.chosen.upscaler = render::UpscalerChoice::Dlss;
+        (void)normalize(draft, can);
+        return {GraphicsLinkKind::DlssPinned, before, draft.chosen};
+    }
+    (void)normalize(draft, can);
+    // A mode chosen for a DLSS that Ray Reconstruction brought makes that DLSS the player's own: nothing undoes it then.
+    if (last.kind == GraphicsLinkKind::DlssPinned) {
+        render::GraphicsChoices was = last.after;
+        was.render_scale = draft.chosen.render_scale;
+        if (was == draft.chosen) {
+            GraphicsLink kept = last;
+            kept.after = draft.chosen;
+            return kept;
+        }
+    }
+    return {};
+}
+
 }  // namespace galaxy::ui

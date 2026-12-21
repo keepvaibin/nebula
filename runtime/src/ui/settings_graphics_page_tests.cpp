@@ -274,7 +274,7 @@ void denoiser_and_landing() {
     host.can = nvidia_pc();
     host.can.ray_reconstruction = no("NEEDS ITS DLSS FILES");
     RenderConfig config = config_of(UpscalerChoice::Dlss, Look::RayTraced);
-    check(value_of(host, config, "  DENOISER") == "AUTO", "AUTO by default");
+    check(value_of(host, config, "  DENOISER") == "AUTO (BUILT-IN)", "AUTO by default, saying what it runs");
     step(host, config, "  DENOISER", 1);
     check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn, "without Ray Reconstruction, AUTO steps to the game's own filters");
     step(host, config, "  DENOISER", 1);
@@ -309,6 +309,147 @@ void denoiser_and_landing() {
           "another look hides the row and keeps its choice");
 }
 
+// The DLSS MODE row and the choices that bring one another (gold6 playtest 2026-12-20): Ray Reconstruction in one step,
+// DLSS's mode in view at once, the player's latest action standing, and a step past a choice undoing what it brought.
+void dlss_mode_workflow() {
+    Host host;
+    host.can = nvidia_pc();
+    host.upscalers = {0u, 1u, 2u, 3u, 4u, 5u};
+    host.output = {3840u, 2160u};
+    const auto mode_under_upscaling = [&host](const RenderConfig& config) {
+        auto rows = graphics_page(config, host);
+        return has(rows, "  DLSS MODE") && at(rows, "  DLSS MODE") == at(rows, "UPSCALING") + 1u;
+    };
+    // A clean profile, traced, no upscaler: RAY RECONSTRUCTION brings DLSS at QUALITY, in the same draft.
+    RenderConfig config = config_of(UpscalerChoice::Off, Look::RayTraced);
+    check(!has(graphics_page(config, host), "  DLSS MODE"), "no DLSS MODE without DLSS");
+    const RenderConfig clean = config;
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::RayReconstruction, "AUTO steps to RAY RECONSTRUCTION");
+    check(config.chosen.upscaler == UpscalerChoice::Dlss && config.chosen.render_scale == 67u, "it chooses DLSS at QUALITY with it");
+    check(config.chosen.frame_generation == FrameGeneration::Off, "and never turns frame generation on");
+    check(mode_under_upscaling(config), "DLSS MODE shows right under UPSCALING");
+    check(value_of(host, config, "  DLSS MODE") == "QUALITY (67%)", "named with its scale");
+    check(value_of(host, config, "  DENOISER") == "RAY RECONSTRUCTION", "and it runs");
+    check(help_of(host, config, "  DENOISER").rfind("DLSS UPSCALING IS ON FOR RAY RECONSTRUCTION", 0) == 0, "the row says what it did");
+    check(help_of(host, config, "UPSCALING").rfind("DLSS UPSCALING IS ON FOR RAY RECONSTRUCTION", 0) == 0, "and so does UPSCALING");
+    check(help_of(host, config, "  DLSS MODE").find("DRAWS 2560X1440, DLSS MAKES 3840X2160") != std::string::npos,
+          "the sizes drawn and made");
+    // A step past it gives everything back.
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn && config.chosen.upscaler == UpscalerChoice::Off &&
+              config.chosen.render_scale == 100u,
+          "past RAY RECONSTRUCTION the upscaler and scale come back");
+    check(host.link.kind == GraphicsLinkKind::None, "and nothing is said any more");
+    step(host, config, "  DENOISER", -1);
+    check(config.chosen.rt_denoiser == RtDenoiser::RayReconstruction && config.chosen.upscaler == UpscalerChoice::Dlss,
+          "back from BUILT-IN it brings DLSS again");
+    step(host, config, "  DENOISER", -1);
+    check(config.chosen == clean.chosen, "and on to AUTO is no change at all");
+    // A change of the player's own in between keeps what was brought: here the mode.
+    step(host, config, "  DENOISER", 1);
+    step(host, config, "  DLSS MODE", 1);
+    check(config.chosen.render_scale == 58u && value_of(host, config, "RENDER SCALE").rfind("58%", 0) == 0,
+          "DLSS MODE and RENDER SCALE are one value");
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.upscaler == UpscalerChoice::Dlss && config.chosen.render_scale == 58u, "an edited DLSS is the player's own");
+
+    // FSR's frame generation cannot run with DLSS: it goes off, said; DLSS's is never turned on.
+    config = config_of(UpscalerChoice::Fsr3, Look::RayTraced);
+    config.chosen.frame_generation = FrameGeneration::Fsr;
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.upscaler == UpscalerChoice::Dlss && config.chosen.frame_generation == FrameGeneration::Off,
+          "FSR frame generation goes off with DLSS");
+    check(help_of(host, config, "  DENOISER").find("FSR FRAME GENERATION IS OFF WITH DLSS") != std::string::npos, "and says so");
+    step(host, config, "  DENOISER", -1);
+    check(config.chosen.upscaler == UpscalerChoice::Fsr3 && config.chosen.frame_generation == FrameGeneration::Fsr,
+          "stepping back brings FSR and its frames back");
+
+    // The owner's profile: High, DLSS at 77 percent, BUILT-IN. Opening changes nothing; 77 is CUSTOM, kept by RR.
+    config = config_of(UpscalerChoice::Dlss, Look::RayTraced);
+    config.chosen.render_scale = 77u;
+    config.chosen.rt_denoiser = RtDenoiser::BuiltIn;
+    derive_engine_fields(config, 0u);
+    const RenderConfig owner = config;
+    (void)graphics_page(config, host);
+    check(config == owner, "opening the page changes no setting");
+    check(value_of(host, config, "  DLSS MODE") == "CUSTOM (77%)", "77 percent is CUSTOM, as it is");
+    check(help_of(host, config, "  DLSS MODE").find("DLSS MODEL FOR THIS SIZE: QUALITY") != std::string::npos,
+          "and says the model DLSS runs at it");
+    step(host, config, "  DENOISER", -1);
+    check(config.chosen.rt_denoiser == RtDenoiser::RayReconstruction && config.chosen.render_scale == 77u &&
+              config.chosen.upscaler == UpscalerChoice::Dlss,
+          "Ray Reconstruction keeps the player's DLSS and size");
+    // Away from DLSS: the upscaler chosen stands, the denoiser goes back to AUTO and says so.
+    step(host, config, "UPSCALING", 1);
+    check(config.chosen.upscaler == UpscalerChoice::Xess && config.chosen.rt_denoiser == RtDenoiser::Auto,
+          "another upscaler stands; RAY RECONSTRUCTION gives way to AUTO");
+    check(value_of(host, config, "  DENOISER") == "AUTO (BUILT-IN)", "which says what runs");
+    check(help_of(host, config, "UPSCALING").rfind("RAY RECONSTRUCTION NEEDS DLSS. THE DENOISER IS BACK ON AUTO", 0) == 0,
+          "UPSCALING says why");
+    check(!has(graphics_page(config, host), "  DLSS MODE"), "DLSS MODE goes with DLSS");
+    step(host, config, "UPSCALING", -1);
+    check(config.chosen.upscaler == UpscalerChoice::Dlss && config.chosen.rt_denoiser == RtDenoiser::RayReconstruction &&
+              config.chosen.render_scale == 77u,
+          "back to DLSS brings RAY RECONSTRUCTION back");
+    // BUILT-IN alone keeps DLSS.
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn && config.chosen.upscaler == UpscalerChoice::Dlss, "BUILT-IN keeps DLSS");
+
+    // DLSS MODE's steps: from CUSTOM to the nearest named mode each way, then along the five, with their ends.
+    config.chosen.render_scale = 77u;
+    step(host, config, "  DLSS MODE", -1);
+    check(config.chosen.render_scale == 100u && value_of(host, config, "  DLSS MODE") == "DLAA (100%)", "77 up to DLAA");
+    step(host, config, "  DLSS MODE", -1);
+    check(config.chosen.render_scale == 100u, "DLAA is the end");
+    for (const unsigned expected : {67u, 58u, 50u, 33u, 33u}) {
+        step(host, config, "  DLSS MODE", 1);
+        check(config.chosen.render_scale == expected, "QUALITY, BALANCED, PERFORMANCE, ULTRA PERFORMANCE, the end");
+    }
+    check(value_of(host, config, "  DLSS MODE") == "ULTRA PERFORMANCE (33%)", "the last mode");
+    config.chosen.render_scale = 40u;
+    check(value_of(host, config, "  DLSS MODE") == "CUSTOM (40%)" &&
+              help_of(host, config, "  DLSS MODE").find("DLSS RUNS AT 33%") != std::string::npos,
+          "a size DLSS cannot take says the one it runs at");
+
+    // AUTO that runs DLSS shows its mode; choosing one makes the upscaler DLSS, said.
+    config = config_of(UpscalerChoice::Auto, Look::RayTraced);
+    check(mode_under_upscaling(config), "AUTO running DLSS shows the mode");
+    check(help_of(host, config, "  DLSS MODE").find("AUTO RUNS DLSS ON THIS DEVICE") != std::string::npos, "and says AUTO runs it");
+    step(host, config, "  DLSS MODE", 1);
+    check(config.chosen.upscaler == UpscalerChoice::Dlss && config.chosen.render_scale == 67u, "a mode chosen pins DLSS");
+    check(help_of(host, config, "  DLSS MODE").rfind("UPSCALING IS NOW DLSS INSTEAD OF AUTO", 0) == 0, "and says so");
+
+    // An older file's Ray Reconstruction with no upscaler: kept as it is, saying what runs.
+    config = config_of(UpscalerChoice::Off, Look::RayTraced);
+    config.chosen.rt_denoiser = RtDenoiser::RayReconstruction;
+    const RenderConfig legacy = config;
+    check(value_of(host, config, "  DENOISER") == "RAY RECONSTRUCTION (NEEDS DLSS)" && config == legacy, "kept, saying it needs DLSS");
+    check(help_of(host, config, "  DENOISER").find("THE BUILT-IN DENOISER RUNS UNTIL UPSCALING IS DLSS") != std::string::npos,
+          "and what runs meanwhile");
+
+    // No DLSS here: no Ray Reconstruction to choose, no DLSS MODE, nothing brought.
+    Host plain;
+    config = config_of(UpscalerChoice::Fsr3, Look::Enhanced);
+    check(!has(graphics_page(config, plain), "  DLSS MODE"), "no DLSS MODE where DLSS is not listed");
+    // DLSS listed with its files still to download: the mode shows, and says DLSS is not running yet.
+    host.can.upscalers[kEngineDlss] = no(nullptr);
+    host.can.ray_reconstruction = no("NEEDS ITS DLSS FILES");
+    config = config_of(UpscalerChoice::Dlss, Look::RayTraced);
+    check(help_of(host, config, "  DLSS MODE").find("DLSS NEEDS TO BE DOWNLOADED FIRST") != std::string::npos,
+          "a DLSS still to download never reads as running");
+    // The player's own DLSS at their own size, not running yet (its files to download): Ray Reconstruction keeps both.
+    host.rr_download = true;
+    config.chosen.render_scale = 77u;
+    config.chosen.rt_denoiser = RtDenoiser::Auto;
+    derive_engine_fields(config, 0u);
+    step(host, config, "  DENOISER", 1);
+    check(config.chosen.rt_denoiser == RtDenoiser::RayReconstruction && config.chosen.upscaler == UpscalerChoice::Dlss &&
+              config.chosen.render_scale == 77u,
+          "Ray Reconstruction keeps a DLSS choice and its 77% while DLSS waits for its files");
+    host.rr_download = false;
+}
+
 // An older DLSS folder (before Ray Reconstruction, or DLSS alone) on an RTX GPU: the parts it lacks are offered for
 // download on their own rows, and AUTO says what runs instead of Ray Reconstruction until they are in.
 void dlss_part_downloads() {
@@ -331,14 +472,14 @@ void dlss_part_downloads() {
     check(help_of(host, config, "  DENOISER").find(". RAY RECONSTRUCTION STARTS AFTER A RESTART") != std::string::npos,
           "AUTO says so too");
     host.downloaded = false;
-    // AUTO without DLSS upscaling would not run Ray Reconstruction: nothing to say.
+    // AUTO without DLSS upscaling would not run Ray Reconstruction: it says the built-in one runs, and nothing of the download.
     config.chosen.upscaler = UpscalerChoice::Fsr3;
-    check(value_of(host, config, "  DENOISER") == "AUTO" && help_of(host, config, "  DENOISER").find("DOWNLOAD") == std::string::npos,
+    check(value_of(host, config, "  DENOISER") == "AUTO (BUILT-IN)" && help_of(host, config, "  DENOISER").find("DOWNLOAD") == std::string::npos,
           "AUTO with another upscaler says nothing of it");
     // Running Ray Reconstruction is no download, and a GPU with no download offered keeps the reason.
     config.chosen.upscaler = UpscalerChoice::Dlss;
     host.can.ray_reconstruction = kRuns;
-    check(value_of(host, config, "  DENOISER") == "AUTO", "running: plain AUTO");
+    check(value_of(host, config, "  DENOISER") == "AUTO (RAY RECONSTRUCTION)", "running: AUTO says Ray Reconstruction runs");
     host.can.ray_reconstruction = no("NEEDS AN NVIDIA RTX GPU");
     host.rr_download = false;
     config.chosen.rt_denoiser = RtDenoiser::RayReconstruction;
@@ -685,6 +826,7 @@ int main() {
         upscaler_seen_running();
         denoiser_and_landing();
         dlss_part_downloads();
+        dlss_mode_workflow();
         resolution_rows();
         anti_aliasing_rows();
         frame_rows();

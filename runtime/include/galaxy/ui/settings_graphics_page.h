@@ -67,6 +67,10 @@ public:
     virtual ~GraphicsPageHost() = default;
     virtual GraphicsPageState query(const RenderConfig& render) const = 0;
     virtual void open_folder(GraphicsFolder folder) const = 0;
+    // The change one row last made to another row's choice (graphics_rules.h GraphicsLink): said by the rows while it
+    // holds, undone by a step past it. The menu forgets it whenever its draft starts over (opened, Cancel, Apply).
+    mutable GraphicsLink link{};
+    void forget_link() const noexcept { link = {}; }
 };
 
 std::vector<SettingsRow> graphics_page(const RenderConfig& render, const GraphicsPageHost& host);

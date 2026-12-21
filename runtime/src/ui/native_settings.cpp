@@ -1207,6 +1207,9 @@ void expire_display_confirmation() {
 
 void apply_native_settings_draft();
 void set_native_settings_visible(bool visible);
+// The draft starts over (the menu opened or closed, Cancel, an Apply landed): a change one GRAPHICS row made to another is
+// no longer the player's to undo or be told of.
+void forget_graphics_link();
 
 // The end of an Apply whose files are written: published, or said why not. `wait`: for the write too (the menu closes or
 // opens). The menu looks here at every key and every drawn frame.
@@ -1218,6 +1221,7 @@ void settle_settings_apply(bool wait) {
     const bool confirmed = s_transaction.confirming();
     const Outcome outcome = s_transaction.finish(s_settings_host);
     if (outcome == Outcome::Applied) {
+        forget_graphics_link();
         galaxy::note_runtime_settings_written(get_runtime_settings());
         if (s_transaction.confirming() && (!confirmed || !settings_display_confirming())) {
             s_display_confirm_deadline_ms = galaxy::steady_ms() + kDisplayConfirmMs;
@@ -1293,6 +1297,7 @@ void apply_native_settings_draft() {
 void revert_native_settings_draft() {
     end_controls_capture();
     s_transaction.revert();
+    forget_graphics_link();
     std::cerr << "[settings] reverted\n";
 }
 
@@ -1383,6 +1388,21 @@ void adjust_native_setting_unlogged(int delta) {
         const auto page = settings_page(tab, draft, s_runtime_draft, get_render_feature_caps());
         if (row < page.size() && page[row].change) {
             page[row].change(draft, delta);
+            // A change can bring rows or take them away (DLSS MODE under UPSCALING, the SMAA row): the focus stays on the
+            // row that was changed, found by its label (the same one of that label, counted from the top).
+            const std::size_t same = static_cast<std::size_t>(std::count_if(
+                page.begin(), page.begin() + row, [&](const SettingsRow& r) { return r.label == page[row].label; }));
+            const auto after = settings_page(tab, draft, s_runtime_draft, get_render_feature_caps());
+            if (row >= after.size() || after[row].label != page[row].label) {
+                std::size_t seen = 0u;
+                for (std::size_t i = 0u; i < after.size(); ++i) {
+                    if (after[i].label != page[row].label) continue;
+                    if (seen++ == same) {
+                        s_native_settings_row.store(static_cast<unsigned>(i), std::memory_order_relaxed);
+                        break;
+                    }
+                }
+            }
         }
         return;
     }
@@ -1574,6 +1594,7 @@ void set_native_settings_visible(bool visible) {
         end_controls_capture();
         revert_mods_draft();
         s_transaction.begin(s_settings_host);
+        forget_graphics_link();
         refresh_controls_devices(true);
         settle_native_settings_row();
         ui::benchmark_menu::refresh();
@@ -1601,6 +1622,7 @@ void set_native_settings_visible(bool visible) {
         end_controls_capture();
         revert_mods_draft();
         s_transaction.begin(s_settings_host);
+        forget_graphics_link();
         s_close_after_apply = false;
         flush_native_settings_if_dirty();
     }
@@ -2222,10 +2244,11 @@ public:
     }
 };
 
-std::vector<SettingsRow> graphics_page(const RenderConfig& render) {
-    static const WindowGraphicsPageHost host;
-    return ui::graphics_page(render, host);
-}
+const WindowGraphicsPageHost s_graphics_page_host;
+
+std::vector<SettingsRow> graphics_page(const RenderConfig& render) { return ui::graphics_page(render, s_graphics_page_host); }
+
+void forget_graphics_link() { s_graphics_page_host.forget_link(); }
 
 // GAME > GALAXY SELECT: the galaxy and star the TRAVEL row goes to.
 ui::AdvancedPageModel s_advanced_page;
