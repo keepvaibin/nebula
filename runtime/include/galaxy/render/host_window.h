@@ -156,6 +156,10 @@ void note_present_shown(std::int64_t stamp, bool exact) noexcept;
 void native_settings_present();
 // Opens the settings menu on that page (a tab's number), its first row chosen.
 void open_native_settings(unsigned page);
+// A tap on a phone's or tablet's screen while Controller or a Wii Remote mode has nothing in hand (the controller-lost
+// message says so): the input mode becomes the touch controls, applied and saved as the menu's Apply does. False, and nothing
+// changes, while the menu is open (its draft is the player's), an Apply runs, or the touch controls already are the mode.
+bool use_touch_controls();
 // The open page's first row of that label chosen (not a heading), as the arrow keys choose one. False, and nothing
 // changes, when the menu is closed or its page has no such row.
 bool choose_native_settings_row(const std::string& label);

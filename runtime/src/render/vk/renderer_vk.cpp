@@ -1294,6 +1294,7 @@ bool RendererVk::create_swapchain() {
     swapchain_.image = image_extent;
     swapchain_.transform = transform;
     swapchain_.surface_transform = caps.currentTransform;
+    transform_watch_.armed = false;
     swapchain_.copyable = (info.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0u;
     swapchain_.mode = mode;
     swapchain_.vsync = vsync;
@@ -1654,15 +1655,21 @@ void RendererVk::destroy_swapchain() noexcept {
 
 // Whether the surface's size or transform now differs from the swap chain's. SUBOPTIMAL is also how a driver may
 // report what the swap chain already handles, which must not remake it every frame.
-bool RendererVk::surface_changed() const {
+// A turn alone waits until it holds (vk::surface_transform_settled): a phone's display settling after an unlock reports
+// its turns back and forth, and each was a new swap chain.
+bool RendererVk::surface_changed() {
     VkSurfaceCapabilitiesKHR caps{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk::Context::get().physical_device(), surface_, &caps) != VK_SUCCESS) {
         return true;
     }
     const bool size_known = caps.currentExtent.width != UINT32_MAX;
-    return caps.currentTransform != swapchain_.surface_transform ||
-        (size_known && (caps.currentExtent.width != swapchain_.extent.width ||
-                        caps.currentExtent.height != swapchain_.extent.height));
+    if (size_known && (caps.currentExtent.width != swapchain_.extent.width ||
+                       caps.currentExtent.height != swapchain_.extent.height)) {
+        transform_watch_.armed = false;
+        return true;
+    }
+    return vk::surface_transform_settled(transform_watch_, caps.currentTransform, swapchain_.surface_transform,
+                                         galaxy::qpc_to_ns(galaxy::qpc_now()));
 }
 
 // After a move to another monitor, a density change or a display mode change: the swap chain's format, colour space and present
@@ -3303,6 +3310,7 @@ void RendererVk::refuse_present_timing() {
     swapchain_.timed = false;
     swapchain_.ask_time = false;
     display_model_.reset();
+    galaxy::pacing::reports_refused();  // the moments and period it gave so far were on another clock
     const DisplayReports next = choose_display_reports(false, vk::Context::get().display_timing(), true);
     std::fprintf(stderr,
                  "[vulkan] present timing refused after %u reports: %s; the swap chain keeps its present ids for present "
@@ -4143,7 +4151,8 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
         surface_lock_ = {};
         return false;
     }
-    if (result == VK_SUBOPTIMAL_KHR) {
+    // A turn waiting to hold is looked at every frame: a driver may say SUBOPTIMAL once.
+    if (result == VK_SUBOPTIMAL_KHR || transform_watch_.armed) {
         swapchain_dirty_ = swapchain_dirty_ || surface_changed();  // presented now, remade after
     } else if (result != VK_SUCCESS) {
         vk::check(result, "vkAcquireNextImageKHR");

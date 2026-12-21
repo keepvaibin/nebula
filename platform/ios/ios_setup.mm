@@ -9,6 +9,7 @@
 
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/runtime.h>
 
 #include "galaxy/asset_store.h"
 #include "galaxy/host_text.h"
@@ -20,6 +21,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <memory>
 #include <pthread.h>
 #include <string>
@@ -43,6 +46,52 @@ namespace {
 std::atomic<bool> g_cancel{false};
 std::atomic<std::uint64_t> g_done{0};
 std::atomic<std::uint64_t> g_total{0};
+
+// The quick action "Reset to touch controls": chosen to start the app (the scene's connection options), or while it runs.
+NSString* const kTouchQuickAction = @"dev.nebula.galaxy.touch-controls";
+std::atomic<bool> g_touch_at_start{false};
+std::atomic<void (*)()> g_use_touch{nullptr};
+
+// runtime_settings.ini with input_mode=phone: the line replaced where it is, or added; every other line kept (the
+// launcher's TouchControls.withTouch on Android).
+void settings_with_touch(const fs::path& file) {
+    std::string text;
+    if (std::ifstream in(file, std::ios::binary); in) {
+        std::ostringstream all;
+        all << in.rdbuf();
+        text = all.str();
+    }
+    std::string out;
+    bool found = false;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        const std::size_t start = line.find_first_not_of(" \t");
+        const std::size_t equals = line.find('=');
+        if (start != std::string::npos && equals != std::string::npos && equals > start) {
+            std::string name = line.substr(start, equals - start);
+            name.erase(name.find_last_not_of(" \t") + 1);
+            if (name == "input_mode") {
+                line = "input_mode=phone";
+                found = true;
+            }
+        }
+        out += line + "\n";
+    }
+    if (!found) out += "input_mode=phone\n";
+    std::error_code error;
+    fs::create_directories(file.parent_path(), error);
+    const fs::path next = file.string() + ".new";
+    {
+        std::ofstream write(next, std::ios::binary | std::ios::trunc);
+        write << out;
+        if (!write) {
+            std::fprintf(stderr, "[setup] the touch controls quick action could not write %s\n", next.c_str());
+            return;
+        }
+    }
+    fs::rename(next, file, error);
+    std::fprintf(stderr, "[setup] quick action: the game starts with the touch controls%s\n", error ? " (not written)" : "");
+}
 
 bool import_progress(std::uint64_t done, std::uint64_t total, void*) {
     g_done.store(done, std::memory_order_relaxed);
@@ -162,6 +211,44 @@ std::string build_game_data(const std::string& input, const std::string& output)
 }  // namespace
 
 // The setup screen: a title, what to do, a bar while the importer works, and the button for the document picker.
+// SDL's scene delegate (SDLUIKitSceneDelegate) knows nothing of quick actions: its scene connection is wrapped to see
+// the one that started the app, and the scene's quick action call is added for one chosen while it runs.
+@interface NebulaQuickActions : NSObject
+@end
+
+@implementation NebulaQuickActions
+
++ (void)load {
+    Class const scene = NSClassFromString(@"SDLUIKitSceneDelegate");
+    if (scene == nil) {
+        return;
+    }
+    const SEL connect = @selector(scene:willConnectToSession:options:);
+    if (Method const method = class_getInstanceMethod(scene, connect); method != nullptr) {
+        using Connect = void (*)(id, SEL, UIScene*, UISceneSession*, UISceneConnectionOptions*);
+        const Connect original = reinterpret_cast<Connect>(method_getImplementation(method));
+        method_setImplementation(method, imp_implementationWithBlock(^(id delegate, UIScene* s, UISceneSession* session,
+                                                                       UISceneConnectionOptions* options) {
+                                   if ([options.shortcutItem.type isEqualToString:kTouchQuickAction]) {
+                                       g_touch_at_start.store(true, std::memory_order_relaxed);
+                                   }
+                                   original(delegate, connect, s, session, options);
+                                 }));
+    }
+    class_addMethod(scene, @selector(windowScene:performActionForShortcutItem:completionHandler:),
+                    imp_implementationWithBlock(^(id, UIWindowScene*, UIApplicationShortcutItem* item, void (^done)(BOOL)) {
+                      const bool ours = [item.type isEqualToString:kTouchQuickAction];
+                      if (ours) {
+                          std::fprintf(stderr, "[setup] quick action: the touch controls asked for\n");
+                          if (void (*const use)() = g_use_touch.load(std::memory_order_acquire); use != nullptr) use();
+                      }
+                      if (done != nil) done(ours ? YES : NO);
+                    }),
+                    "v@:@@@?");
+}
+
+@end
+
 @interface NebulaIosSetup : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic) UILabel* words;
 @property(nonatomic) UILabel* detail;
@@ -185,6 +272,8 @@ std::string build_game_data(const std::string& input, const std::string& output)
     title.text = said("Set up Nebula");
     title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle1];
     title.adjustsFontForContentSizeCategory = YES;
+    title.numberOfLines = 0;
+    title.accessibilityTraits = UIAccessibilityTraitHeader;
     _words = [[UILabel alloc] init];
     _words.numberOfLines = 0;
     _words.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -356,12 +445,21 @@ bool game_data_opens(const std::string& pak) {
     return id == "RMGE01" || id == "RMGP01" || id == "RMGJ01" || id == "RMGK01";
 }
 
+void set_touch_quick_action(void (*use_touch)()) noexcept { g_use_touch.store(use_touch, std::memory_order_release); }
+
 bool ensure_game_data(int argc, char** argv) {
     std::string pak;
+    std::string data;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::strcmp(argv[i], "--pak") == 0) {
             pak = argv[i + 1];
+        } else if (std::strcmp(argv[i], "--data") == 0) {
+            data = argv[i + 1];
         }
+    }
+    // The app started from the quick action: before the game reads its settings (runtime_settings.cpp, in --data).
+    if (g_touch_at_start.exchange(false, std::memory_order_relaxed) && !data.empty()) {
+        settings_with_touch(fs::path(data) / "runtime_settings.ini");
     }
     if (pak.empty()) {
         return true;

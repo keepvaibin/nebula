@@ -174,6 +174,10 @@ std::atomic<Uint32> g_wake_event{0u};
 galaxy::WakeWait g_pump_wake;
 #endif
 
+// A tap on the screen while Controller or a Wii Remote mode has nothing in hand: the touch controls asked for, applied on
+// SDL's thread at the next pump (use_touch_controls).
+std::atomic<bool> g_touch_controls_asked{false};
+
 void wake_pump() noexcept {
     if (const Uint32 type = g_wake_event.load(std::memory_order_acquire); type != 0u) {
         SDL_Event wake{};
@@ -1354,9 +1358,14 @@ void ios_hide_controls_for_controller() {
 }
 
 void ios_reveal_controls() {
-    if (galaxy::get_runtime_settings().input_mode == galaxy::RuntimeInputMode::Auto &&
-        !g_ios_controls_wanted.exchange(true, std::memory_order_relaxed)) {
+    const galaxy::RuntimeInputMode mode = galaxy::get_runtime_settings().input_mode;
+    if (mode == galaxy::RuntimeInputMode::Auto && !g_ios_controls_wanted.exchange(true, std::memory_order_relaxed)) {
         ios_apply_controls();
+    }
+    // Controller or a Wii Remote mode with nothing in hand: the finger asks for the touch controls (the lost-controller
+    // message says so), as on Android.
+    if ((mode == galaxy::RuntimeInputMode::Controller || galaxy::is_wii_remote_mode(mode)) && !pad_connected()) {
+        g_touch_controls_asked.store(true, std::memory_order_release);
     }
 }
 
@@ -1880,6 +1889,12 @@ void pump_events(int timeout_ms) noexcept {
             (void)(wanted ? SDL_StartTextInput(g_window) : SDL_StopTextInput(g_window));
         }
     }
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    // The touch controls a finger asked for (g_touch_controls_asked): the menu's Apply, on this thread.
+    if (g_touch_controls_asked.exchange(false, std::memory_order_acq_rel)) {
+        (void)galaxy::render::host_window::use_touch_controls();
+    }
+#endif
     // Every 10 s: this thread's CPU time and how much SDL's event wait took (a wait that polls rather than sleeps).
     static std::int64_t report_cpu = 0;
     static std::int64_t wait_cpu = 0;
@@ -2616,6 +2631,15 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativePlat
     } else {
         std::snprintf(other, sizeof other, "mode %d", static_cast<int>(game_mode));
     }
+    // Said when it changes: the activity reports at each display change, and an LTPO panel's rate turns are display changes.
+    static bool s_any = false;
+    static int s_said = 0;
+    const int said = static_cast<int>(game_mode) * 4 + (power_known == JNI_TRUE ? 2 : 0) + (sustained == JNI_TRUE ? 1 : 0);
+    if (s_any && said == s_said) {
+        return;
+    }
+    s_any = true;
+    s_said = said;
     std::fprintf(stderr, "[platform] game-mode: %s; sustained performance: %s\n", mode,
                  power_known != JNI_TRUE ? "not known (no PowerManager)"
                  : sustained == JNI_TRUE  ? "supported"
@@ -2742,6 +2766,10 @@ OpenedWindow open_game_window(WindowOwner& owner, int window_width, int window_h
         [] { return galaxy::host::corner_buttons_foot(); },
         [](unsigned size, unsigned opacity, bool haptics) { galaxy::host::ios_touch_settings(size, opacity, haptics); },
         [] { galaxy::host::ios_touch_arranging_done(); },
+    });
+    galaxy::ios::set_touch_quick_action([] {
+        galaxy::sdl::g_touch_controls_asked.store(true, std::memory_order_release);
+        galaxy::sdl::wake_pump();
     });
     galaxy::sdl::ios_touch_input_mode_changed();
 #endif
@@ -3782,6 +3810,12 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeTouc
     galaxy::host::g_touch_size.store(static_cast<unsigned>(size), std::memory_order_relaxed);
     galaxy::host::g_touch_opacity.store(static_cast<unsigned>(opacity), std::memory_order_relaxed);
     galaxy::host::g_touch_vibration.store(vibration != JNI_FALSE, std::memory_order_relaxed);
+}
+
+// A finger on the screen while Controller or a Wii Remote mode has nothing in hand (GameActivity.revealControls).
+extern "C" JNIEXPORT void JNICALL Java_dev_nebula_galaxy_GameActivity_nativeUseTouchControls(JNIEnv*, jclass) {
+    galaxy::sdl::g_touch_controls_asked.store(true, std::memory_order_release);
+    galaxy::sdl::wake_pump();
 }
 
 // The on-screen controls' editor has closed (saved, cancelled or the phone's Back).

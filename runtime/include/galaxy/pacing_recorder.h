@@ -66,6 +66,10 @@ void drop_description() noexcept;
 // period_qpc: the display's refresh period then (0: unknown).
 void displayed(std::uint64_t id, std::int64_t moment_qpc, std::int64_t period_qpc) noexcept;
 void not_shown(std::uint64_t id) noexcept;
+// The reports given so far were refused (present timing's stage times off their presents' own moments, another clock:
+// game (10).log's delay_avg_us=99469231398.4 and refresh_ms=4.167 came from its 8 reports): their moments and their
+// period are dropped, and the window's pictures read as not reported. Later reports count again.
+void reports_refused() noexcept;
 // Render thread: the refresh period the window system states for the display (0: unknown, or the refresh varies), for a
 // swap chain whose pictures' moments are not reported (Vulkan under X11: no present timing). A window no report gave a
 // period is judged by it: the line's refresh_ms is the display's, so the pictures shown can be held against the rate

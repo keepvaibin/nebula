@@ -428,7 +428,8 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
     fun back(): Boolean {
         screen = when (screen) {
             Screen.Disc -> if (install != null) Screen.Settings else Screen.Welcome
-            Screen.Settings, Screen.About -> Screen.Home
+            Screen.Settings -> Screen.Home
+            Screen.About -> Screen.Settings
             Screen.Licenses -> Screen.About
             Screen.MotionTest -> Screen.Settings
             else -> return false
@@ -529,6 +530,16 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         if (!SaveTransfer.gameRunning(app)) return false
         transferResult = TransferResult(false, app.getString(R.string.GameRunning), app.getString(R.string.CloseGameToChange))
         return true
+    }
+
+    /** Settings > Reset to touch controls: the next start uses the on-screen controls. Never while the game runs. */
+    fun resetTouchControls() {
+        if (refusedWhileGameRuns()) return
+        transferResult = if (TouchControls.reset(TouchControls.settingsFile(app))) {
+            TransferResult(true, app.getString(R.string.TouchResetTitle), app.getString(R.string.TouchResetText))
+        } else {
+            TransferResult(false, app.getString(R.string.TouchResetFailed), app.getString(R.string.TouchResetFailedText))
+        }
     }
 
     /** From the launcher's activity, so the game joins its task and ends back here. */

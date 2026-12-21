@@ -56,6 +56,8 @@ namespace LayoutFit {
         {"CometScreenFilter", "PicYellowComet", FitWidth | FitHeight},
         {"CometScreenFilter", "PicPurpleComet", FitWidth | FitHeight},
         {"CometScreenFilter", "PicWhiteComet", FitWidth | FitHeight},
+        // The controller-lost and battery messages (GameSystemErrorWatcher): their backing covers the whole picture.
+        {"ErrorMessageWindow", "BG", FitWidth | FitHeight},
         {"FileSelect", "StartButton", FitRight | FitBottom},
         {"FileSelect", "CopyButton", FitTop},
         {"FileSelect", "MiiButton", FitTop},

@@ -62,6 +62,13 @@ void Window::add_picture(const Picture& picture) {
     pictures_.push_back(picture);
 }
 
+void Window::forget_displayed() {
+    for (Picture& p : pictures_) {
+        if (p.displayed_qpc > 0) p.displayed_qpc = 0;
+    }
+    has_before_ = false;
+}
+
 void Window::clear() {
     next();
     has_before_ = false;

@@ -131,6 +131,9 @@ public:
     [[nodiscard]] Summary summarize(std::int64_t refresh_qpc, std::int64_t frequency) const;
     // Empties the window and forgets the one before.
     void clear();
+    // The display moments given so far were no display's (a report refused: present timing's stage times on another
+    // clock): every picture of the window becomes not reported, and none is the one shown before.
+    void forget_displayed();
     // Empties the window for the next one; its last displayed picture stays, the one the next window's first is compared
     // with for a jump.
     void next();

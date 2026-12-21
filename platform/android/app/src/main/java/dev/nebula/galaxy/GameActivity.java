@@ -46,6 +46,8 @@ import org.libsdl.app.SDLSurface;
 public class GameActivity extends SDLActivity implements SensorEventListener {
     private static final String TAG = "Nebula";
     private SensorManager sensors;
+    private boolean started;          // between onStart and onStop
+    private boolean motionListened;   // the phone's sensors registered (syncPhoneMotion)
     private final float[] phoneGyro = new float[3];
     // Controllers' own motion sensors, every sample, to libmain.so.
     private final PadSensors padSensors = new PadSensors(this, new PadSensors.Sink() {
@@ -86,9 +88,14 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     static native int nativeTouchWanted(int which);
     static native void nativeInputDevices(boolean keyboard, boolean mouse);
     static native int nativeInputMode();
+    // The touch controls asked for by a finger (Controller or a Wii Remote mode with nothing in hand).
+    static native void nativeUseTouchControls();
     // As RuntimeInputMode.
     private static final int INPUT_AUTO = 0;
+    private static final int INPUT_CONTROLLER = 2;
+    private static final int INPUT_REAL_WIIMOTE = 3;
     private static final int INPUT_PHONE = 4;
+    private static final int INPUT_WIIMOTE_MOTION = 5;
     static native void nativePointer(int action, int id, float x, float y);
     static native boolean nativeMenuContext();
     static native boolean nativeTitleScreen();
@@ -533,10 +540,22 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         if (!mBrokenLibraries) {
             nativeSetVisible(true);
             soundFocus.start();
-            listenToPhoneMotion(true);
+            started = true;
+            syncPhoneMotion();
             padSensors.start();
             gameModeHandler.removeCallbacks(gameModePoll);
             gameModeHandler.postDelayed(gameModePoll, 1000);
+        }
+    }
+
+    // The phone's own sensors are the touch controls' remote: read while the game is in sight and the touch controls are
+    // the way it is played (Phone, or Auto with no controller in hand), never while a controller is (a hand moving the
+    // phone beside a USB-C pad would shake Mario's spin).
+    private void syncPhoneMotion() {
+        final boolean listen = started && controlsWanted;
+        if (listen != motionListened) {
+            motionListened = listen;
+            listenToPhoneMotion(listen);
         }
     }
 
@@ -589,7 +608,8 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
     protected void onStop() {
         if (!mBrokenLibraries) {
             gameModeHandler.removeCallbacks(gameModePoll);
-            listenToPhoneMotion(false);
+            started = false;
+            syncPhoneMotion();
             padSensors.stop();
             nativeSetVisible(false);
             soundFocus.stop();
@@ -959,12 +979,20 @@ public class GameActivity extends SDLActivity implements SensorEventListener {
         if (controls != null) {
             controls.setControlsShown(controlsWanted && !menuOpen);
         }
+        syncPhoneMotion();
     }
 
     private void revealControls() {
-        if (nativeInputMode() == INPUT_AUTO && !controlsWanted) {
+        final int mode = nativeInputMode();
+        if (mode == INPUT_AUTO && !controlsWanted) {
             controlsWanted = true;
             applyControlsVisibility();
+        }
+        // Controller or a Wii Remote mode with nothing in hand: the finger asks for the touch controls, as the lost
+        // controller's message says (the game applies and saves it, then inputModeChanged shows them).
+        if ((mode == INPUT_CONTROLLER || mode == INPUT_REAL_WIIMOTE || mode == INPUT_WIIMOTE_MOTION)
+                && !controllerConnected() && !realWiimote) {
+            nativeUseTouchControls();
         }
     }
 

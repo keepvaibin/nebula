@@ -9,7 +9,8 @@ and a .lumas in a file manager. A package cannot change them after release, so t
                                              four are about mods; with --touch (the iOS app, build_ios.sh) also
                                              <lang>.lproj/Localizable.strings: the on-screen controls' names VoiceOver
                                              reads (platform/ios/ios_touch.mm), from the rows Android's TalkBack reads
-                                             (NebulaText.tsv's L.Android.Touch*), so both say the same
+                                             (NebulaText.tsv's L.Android.Touch*), so both say the same, and the Home
+                                             Screen quick action's title in InfoPlist.strings
   package_text.py linux [--check]            writes (or checks) platform/linux/dev.nebula.galaxy.xml, the shared MIME
                                              types of *.luma and *.lumas with their names in each language
 """
@@ -58,6 +59,10 @@ TOUCH = [
     ("TouchStick", "L.Android.TouchStick"),
     ("TouchDpad", "L.Android.TouchDpad"),
 ]
+# The iOS app's quick action titles (Info.ios.plist.in UIApplicationShortcutItemTitle, its English text the key).
+QUICK = [
+    ("Reset to touch controls", "Package.TouchReset"),
+]
 # The shared MIME types (freedesktop): each type, the row naming it, its file pattern.
 MIME_TYPES = [
     ("application/x-nebula-luma", "Package.ModType", "*.luma"),
@@ -100,6 +105,8 @@ def apple(resources, no_mods=False, touch=False):
         folder = pathlib.Path(resources) / (lproj + ".lproj")
         folder.mkdir(parents=True, exist_ok=True)
         text = "" if no_mods else "".join("%s = %s;\n" % (strings_text(key), strings_text(rows[row][column])) for key, row in APPLE)
+        if touch:
+            text += "".join("%s = %s;\n" % (strings_text(key), strings_text(rows[row][column])) for key, row in QUICK)
         (folder / "InfoPlist.strings").write_text(text, encoding="utf-16")  # UTF-16 with its mark, as CFBundle reads
         if touch:
             text = "".join("%s = %s;\n" % (strings_text(key), strings_text(touch_value(names[row][column]))) for key, row in TOUCH)

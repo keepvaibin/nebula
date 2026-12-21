@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -29,8 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -193,22 +190,6 @@ fun SwitchRow(title: String, detail: String?, checked: Boolean, onChange: (Boole
     }
 }
 
-@Composable
-fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, label: (Float) -> String, onChange: (Float) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text(label(value), style = MaterialTheme.typography.bodyMedium.merge(Mono), color = Night.TextDim)
-        }
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = Night.Lavender, activeTrackColor = Night.Lavender),
-        )
-    }
-}
-
 /** One choice of several, as a row with a ring that fills when chosen. */
 @Composable
 fun ChoiceRow(title: String, detail: String?, selected: Boolean, onClick: () -> Unit) {
@@ -266,11 +247,6 @@ fun ProgressRing(progress: Float, size: Dp, indeterminate: Boolean, content: @Co
         }
         content()
     }
-}
-
-@Composable
-fun Centered(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, content = content)
 }
 
 @Composable

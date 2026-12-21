@@ -246,6 +246,16 @@ void not_shown(std::uint64_t id) noexcept {
     r.settle(galaxy::qpc_now());
 }
 
+void reports_refused() noexcept {
+    Recorder& r = recorder();
+    const std::lock_guard<std::mutex> lock(r.mutex);
+    r.period_qpc = 0;
+    for (Waiting& w : r.waiting) {
+        if (w.picture.displayed_qpc > 0) w.picture.displayed_qpc = 0;
+    }
+    r.window.forget_displayed();
+}
+
 void stated_period(std::int64_t period_qpc) noexcept {
     Recorder& r = recorder();
     const std::lock_guard<std::mutex> lock(r.mutex);

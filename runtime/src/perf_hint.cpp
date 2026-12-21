@@ -538,18 +538,30 @@ constexpr const char* kNewerCalls[] = {
 // android/thermal.h AThermalStatus 0 to 6, as the log names them.
 constexpr const char* kThermalStatus[] = {"none", "light", "moderate", "severe", "critical", "emergency", "shutdown"};
 
+// A platform line printed only when it says something new: the report is asked at each display change, and an LTPO
+// panel's 60 and 120 Hz turns asked it dozens of times a minute with the same words (game (10).log). The heat reader's
+// thread only.
+void say_once(std::string& last, const std::string& line) {
+    if (line != last) {
+        last = line;
+        std::fputs(line.c_str(), stderr);
+    }
+}
+
 void report_hint_features(void* library) {
+    static std::string s_features;
+    static std::string s_calls;
     using Supported = bool (*)(std::int32_t);
     const auto supported = reinterpret_cast<Supported>(dlsym(library, "APerformanceHint_isFeatureSupported"));
     if (supported == nullptr) {
-        std::fprintf(stderr, "[platform] hint-features: not supported (the system has no APerformanceHint_isFeatureSupported, "
+        say_once(s_features, "[platform] hint-features: not supported (the system has no APerformanceHint_isFeatureSupported, "
                              "API 36)\n");
     } else {
         std::string line;
         for (std::size_t i = 0; i < std::size(kHintFeatures); ++i) {
             line += std::string(" ") + kHintFeatures[i] + (supported(static_cast<std::int32_t>(i)) ? "=yes" : "=no");
         }
-        std::fprintf(stderr, "[platform] hint-features:%s\n", line.c_str());
+        say_once(s_features, "[platform] hint-features:" + line + "\n");
     }
     std::string has;
     std::string lacks;
@@ -557,19 +569,20 @@ void report_hint_features(void* library) {
         std::string& to = dlsym(library, call) != nullptr ? has : lacks;
         to += to.empty() ? call : std::string(", ") + call;
     }
-    std::fprintf(stderr, "[platform] hint-calls: present: %s; absent: %s\n", has.empty() ? "none" : has.c_str(),
-                 lacks.empty() ? "none" : lacks.c_str());
+    say_once(s_calls, "[platform] hint-calls: present: " + (has.empty() ? std::string("none") : has) +
+                          "; absent: " + (lacks.empty() ? std::string("none") : lacks) + "\n");
 }
 
 void report_thermal_thresholds(void* library, void* manager) {
+    static std::string s_thresholds;
     const auto thresholds = reinterpret_cast<Thresholds>(dlsym(library, "AThermal_getThermalHeadroomThresholds"));
     if (thresholds == nullptr) {
-        std::fprintf(stderr, "[platform] thermal-thresholds: not supported (the system has no "
-                             "AThermal_getThermalHeadroomThresholds, API 35)\n");
+        say_once(s_thresholds, "[platform] thermal-thresholds: not supported (the system has no "
+                               "AThermal_getThermalHeadroomThresholds, API 35)\n");
         return;
     }
     if (manager == nullptr) {
-        std::fprintf(stderr, "[platform] thermal-thresholds: not supported (no thermal manager)\n");
+        say_once(s_thresholds, "[platform] thermal-thresholds: not supported (no thermal manager)\n");
         return;
     }
     // The list is the manager's own, cached by it: not freed here.
@@ -577,8 +590,10 @@ void report_thermal_thresholds(void* library, void* manager) {
     std::size_t size = 0;
     const int error = thresholds(manager, &list, &size);
     if (error != 0 || list == nullptr || size == 0) {
-        std::fprintf(stderr, "[platform] thermal-thresholds: not supported (the call answered %d with %zu thresholds)\n", error,
-                     list != nullptr ? size : std::size_t{0});
+        char why[96];
+        std::snprintf(why, sizeof why, "[platform] thermal-thresholds: not supported (the call answered %d with %zu thresholds)\n",
+                      error, list != nullptr ? size : std::size_t{0});
+        say_once(s_thresholds, why);
         return;
     }
     std::string line;
@@ -592,7 +607,7 @@ void report_thermal_thresholds(void* library, void* manager) {
         }
         line += one;
     }
-    std::fprintf(stderr, "[platform] thermal-thresholds:%s\n", line.c_str());
+    say_once(s_thresholds, "[platform] thermal-thresholds:" + line + "\n");
 }
 
 // The headroom at which status "light" begins, for the arbiter's forecast input (G10.6); 0 where the list has none.

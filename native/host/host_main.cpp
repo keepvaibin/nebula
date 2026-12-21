@@ -4621,6 +4621,12 @@ uint32_t svc_option(void*, uint32_t what) {
 #else
         return 0u;
 #endif
+    case NEBULA_OPTION_TOUCH_CONTROLS:
+#if defined(NEBULA_HOST_RENDERER)
+        return galaxy::host::touch_controls_present() ? 1u : 0u;
+#else
+        return 0u;
+#endif
     case NEBULA_OPTION_PRESENT_RATE: {
 #if defined(NEBULA_HOST_RENDERER)
         const double hz = galaxy::render::host_window::measured_present_hz.load(std::memory_order_relaxed);

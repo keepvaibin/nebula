@@ -524,6 +524,9 @@ enum {
        governor is on Auto and at its last level (the console's picture, detail_governor.h). 0: every actor keeps its full
        model at every distance (nebula_view_policy.h). Read each step. */
     NEBULA_OPTION_DISTANCE_MODELS,
+    /* 1 where the system has on-screen controls (phones and tablets): a tap on the screen there turns a lost controller's
+       Controller or Wii Remote mode into the touch controls (galaxy::host::touch_controls_present). 0 elsewhere. */
+    NEBULA_OPTION_TOUCH_CONTROLS,
 };
 
 /* NEBULA_OPTION_HUD's shapes: the corner displays at the picture's edges, or as far apart as on a 16:9 or 21:9 picture. */

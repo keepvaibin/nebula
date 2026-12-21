@@ -75,13 +75,19 @@ int main() {
 
     // The input mode's devices (input_mode_sdl.h): the system's HOME is every mode's, the on-screen buttons are not.
     using Mode = galaxy::RuntimeInputMode;
-    for (const Mode mode : {Mode::Auto, Mode::KeyboardMouse, Mode::Controller, Mode::Phone}) {
+    for (const Mode mode : {Mode::Auto, Mode::KeyboardMouse, Mode::Controller, Mode::Phone, Mode::RealWiimote}) {
         galaxy::sdl::InputState state;
         state.touch_buttons = galaxy::sdl::kTouchHome | galaxy::sdl::kTouchA;
         state.keys.mouse = kLeft;
         state.keys.set_key(0x20u, true);
         state.pads[0].connected = true;
+        state.device_motion.imu_live = true;
+        state.device_motion.gravity_valid = true;
+        state.device_motion.shake_until_us = 1000u;
         galaxy::sdl::keep_input_mode_devices(state, mode);
+        const bool phone_motion = mode == Mode::Auto || mode == Mode::Phone;
+        check(state.device_motion.gravity_valid == phone_motion && (state.device_motion.shake_until_us != 0u) == phone_motion,
+              "the phone's own tilt and shake are the touch controls' and Auto's, never the controller mode's");
         check((state.touch_buttons & galaxy::sdl::kTouchHome) != 0u, "the system's HOME request reaches the game in every input mode");
         check(((state.touch_buttons & galaxy::sdl::kTouchA) != 0u) == (mode == Mode::Auto || mode == Mode::Phone),
               "the on-screen buttons are the phone mode's and Auto's");
