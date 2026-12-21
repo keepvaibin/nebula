@@ -151,6 +151,13 @@ namespace {
             const Ui::Icon& rIcon = *rGlyph.pIcon;
             WriterState::IconRow* const pRows = rLocal.mIconRows.room(rLocal.mIconRowNum + rIcon.rowNum);
             memcpy(pRows + rLocal.mIconRowNum, rIcon.pRows, rIcon.rowNum * sizeof(WriterState::IconRow));
+            // The text's colour mapping, as a picture glyph takes it (Setup put it in the material's first two colours).
+            const f32* const pMapping = rLocal.mMaterial.constants + 0;
+            f32 rMin[4];
+            f32 rMax[4];
+            memcpy(rMin, pMapping, sizeof(rMin));
+            memcpy(rMax, pMapping + 4, sizeof(rMax));
+            Ui::mapIconColours(reinterpret_cast< f32(*)[4] >(pRows + rLocal.mIconRowNum), rIcon.rowNum, rIcon.layerNum, rMin, rMax);
             pInstance->s0 = static_cast< f32 >(rLocal.mIconRowNum);
             pInstance->t0 = static_cast< f32 >(rIcon.layerNum);
             pInstance->s1 = rIcon.width;
