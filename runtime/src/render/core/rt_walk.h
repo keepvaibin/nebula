@@ -1389,6 +1389,11 @@ public:
     std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
+    // rt-lamps (launch_args.h kRtDiagnoseLamps): the lamp ids last told, and how the game's record kept up with the frame
+    // lists over the window (walks, records not new since the walk before, records more than one ahead, failed reads).
+    std::vector<std::uint64_t> lamps_told;
+    std::uint32_t lamps_record_frame = 0u, lamps_list_frame = 0u;
+    std::uint32_t lamps_walks = 0u, lamps_same = 0u, lamps_ahead = 0u, lamps_failed = 0u, lamps_list_same = 0u, lamps_taken = 0u;
     // The Observatory's star core's own glow draw this walk (rt_glue.cpp rt_scene_items): its live colour (0-1, the
     // display's), its body in the world (radius in [3]) and its candela by its luminance and size. The landmark lamp
     // takes them as the frame's lamps are finished; cleared by rt_takes_lamps.

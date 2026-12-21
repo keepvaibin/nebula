@@ -41,5 +41,6 @@ void LightDirector::loadLightCoin() const {
 }
 
 void LightDirector::movement() {
+    GameLightSignal::step();  // the ray-tracing record's lamps age by the scene's movement, as this point light fades
     mPointCtrl->update();
 }

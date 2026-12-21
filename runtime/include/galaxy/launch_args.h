@@ -213,6 +213,10 @@ enum RtDiagnostic : std::uint32_t {
     // rt-frame-counts (the water's proof, 12-20): every frame, the clear layer's pixels the GPU counted and this frame's
     // water rings placed and draws hidden ("[rt] frame N: counts", rt_glue.cpp), so a frame that loses its sea shows in a line
     kRtDiagnoseFrameCounts = 1u << 21u,
+    // rt-lamps (the lamps' proof, gold6 playtest): each tracer frame whose game lamps differ from the frame before by their
+    // ids, whose read of the game's record failed, or that follows a gap past kRtIntervalLongest, one line ("[rt] lamps",
+    // rt_glue.cpp rt_takes_lamps), and every 300 frames how the record kept up with the frame lists. Nothing per frame else
+    kRtDiagnoseLamps = 1u << 22u,
 };
 inline constexpr unsigned kRtDiagnoseSignalShift = 14u, kRtDiagnoseSignalStageShift = 18u;
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
@@ -247,6 +251,7 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-signal-age", 3u << kRtDiagnoseSignalStageShift},
     {"rt-signal-lost", 4u << kRtDiagnoseSignalStageShift},
     {"rt-frame-counts", kRtDiagnoseFrameCounts},
+    {"rt-lamps", kRtDiagnoseLamps},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},

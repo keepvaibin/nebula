@@ -1529,6 +1529,11 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // A pause or a hitch: what the histories show may be long gone (rt_frame.hlsli rt_revalidated).
         in.long_gap = !fixed_steps && rt_->frame_clock_known &&
                       std::chrono::duration<float>(clock_now - rt_->frame_clock).count() > core::kRtIntervalLongest;
+        if (in.long_gap && ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseLamps)) {
+            std::fprintf(stderr, "[rt] lamps frame %llu: a gap of %.1f ms since the tracer's frame before: histories count as revalidated\n",
+                         static_cast<unsigned long long>(frame_index_),
+                         1000.0f * std::chrono::duration<float>(clock_now - rt_->frame_clock).count());
+        }
         if (fixed_steps) {
             rt_->frame_interval = static_cast<float>(1.0 / ::galaxy::kGameStepRate);
         } else if (rt_->frame_clock_known) {
@@ -2316,7 +2321,20 @@ bool RenderCore::rt_takes_lamps() {
     }
     rt_review_hidden();
     NebulaRtSignals signals{};
-    if (!galaxy::rt_game_read(&signals)) {
+    int tries = 0;
+    bool taken = false;
+    // The record the game published with this list (rt_game_bridge.h rt_game_capture), else the live one.
+    const std::uint32_t list_frame = walk_.now != nullptr && walk_.now->list != nullptr ? walk_.now->list->game_frame : 0u;
+    const bool read = galaxy::rt_game_read_for(list_frame, &signals, &taken, &tries);
+    const bool lamp_log = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseLamps);
+    if (lamp_log) {
+        rt_lamps_window(read, signals.frame, taken);
+    }
+    if (!read) {
+        if (lamp_log) {
+            std::fprintf(stderr, "[rt] lamps frame %llu: the game's record not read in %d tries: no game lamp, the raster's point light\n",
+                         static_cast<unsigned long long>(frame_index_), tries);
+        }
         return false;
     }
     rt_drops(signals);
@@ -2362,7 +2380,73 @@ bool RenderCore::rt_takes_lamps() {
             lamps.push_back(lamp);
         }
     }
+    if (lamp_log) {
+        rt_lamps_told(signals);
+    }
     return !lamps.empty();
+}
+
+// rt-lamps: how the game's record kept up with the frame lists, every 300 walks. A record not new since the walk before
+// is one the game did not publish between two of the renderer's frames (a picture with no game step, or a pause); one
+// more than a record ahead skipped records the renderer never read (game steps run back to back).
+void RenderCore::rt_lamps_window(bool read, std::uint32_t record_frame, bool taken) {
+    const std::uint32_t list_frame = walk_.now != nullptr && walk_.now->list != nullptr ? walk_.now->list->game_frame : 0u;
+    ++rt_->lamps_walks;
+    rt_->lamps_taken += taken ? 1u : 0u;
+    if (!read) {
+        ++rt_->lamps_failed;
+    } else {
+        rt_->lamps_same += record_frame == rt_->lamps_record_frame ? 1u : 0u;
+        rt_->lamps_ahead += record_frame > rt_->lamps_record_frame + 1u && rt_->lamps_record_frame != 0u ? 1u : 0u;
+        rt_->lamps_record_frame = record_frame;
+    }
+    rt_->lamps_list_same += list_frame == rt_->lamps_list_frame ? 1u : 0u;
+    rt_->lamps_list_frame = list_frame;
+    if (rt_->lamps_walks >= 300u) {
+        std::fprintf(stderr, "[rt] lamps window to frame %llu: %u walks, records not new %u, records skipped past %u, reads failed %u; "
+                             "frame lists not new %u (game frame %u, record %u); the list's own record %u\n",
+                     static_cast<unsigned long long>(frame_index_), rt_->lamps_walks, rt_->lamps_same, rt_->lamps_ahead, rt_->lamps_failed,
+                     rt_->lamps_list_same, list_frame, rt_->lamps_record_frame, rt_->lamps_taken);
+        rt_->lamps_walks = rt_->lamps_same = rt_->lamps_ahead = rt_->lamps_failed = rt_->lamps_list_same = rt_->lamps_taken = 0u;
+    }
+}
+
+// rt-lamps: the record's lamps by their ids, told when the set differs from the one told before (kind letters: a an
+// actor's point light, c the star core, p the player's form, m a mod's; then the ids that came and went, 12 at most).
+void RenderCore::rt_lamps_told(const NebulaRtSignals& signals) {
+    std::vector<std::uint64_t> ids;
+    std::uint32_t kinds[4] = {};
+    for (std::uint32_t l = 0; l < signals.light_count && l < NEBULA_RT_MAX_LIGHTS; ++l) {
+        const NebulaRtLight& light = signals.lights[l];
+        const int kind = light.kind == NEBULA_RT_LIGHT_ACTOR ? 0 : light.kind == NEBULA_RT_LIGHT_STAR_CORE ? 1
+                       : light.kind == NEBULA_RT_LIGHT_PLAYER ? 2 : light.kind == NEBULA_RT_LIGHT_MOD ? 3 : -1;
+        if (kind < 0) {
+            continue;
+        }
+        ++kinds[kind];
+        ids.push_back(light.id != 0u ? light.id : 0x100000000ull + l);
+    }
+    std::sort(ids.begin(), ids.end());
+    if (ids == rt_->lamps_told) {
+        return;
+    }
+    std::string came, went;
+    int came_n = 0, went_n = 0;
+    std::vector<std::uint64_t> diff;
+    std::set_difference(ids.begin(), ids.end(), rt_->lamps_told.begin(), rt_->lamps_told.end(), std::back_inserter(diff));
+    for (const std::uint64_t id : diff) {
+        if (came_n++ < 12) came += " +" + std::to_string(id);
+    }
+    diff.clear();
+    std::set_difference(rt_->lamps_told.begin(), rt_->lamps_told.end(), ids.begin(), ids.end(), std::back_inserter(diff));
+    for (const std::uint64_t id : diff) {
+        if (went_n++ < 12) went += " -" + std::to_string(id);
+    }
+    std::fprintf(stderr, "[rt] lamps frame %llu (record %u, game frame %u): %zu game lamps (a %u c %u p %u m %u), %d came%s, %d went%s\n",
+                 static_cast<unsigned long long>(frame_index_), signals.frame,
+                 walk_.now != nullptr && walk_.now->list != nullptr ? walk_.now->list->game_frame : 0u, ids.size(), kinds[0], kinds[1],
+                 kinds[2], kinds[3], came_n, came.c_str(), went_n, went.c_str());
+    rt_->lamps_told = std::move(ids);
 }
 
 // The game's drop shadows (NebulaRtDropShadow: a stencil volume under an actor, along its drop): every one is left out
@@ -5725,7 +5809,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
         // The game names its sun only on the frames its object is drawn: the stage keeps the last one it named, in the
         // world, so the traced sun stays one sun.
         NebulaRtSignals signals{};
-        if (galaxy::rt_game_read(&signals)) {
+        if (galaxy::rt_game_read_for(list.game_frame, &signals, nullptr)) {
             for (std::uint32_t l = 0; l < signals.light_count && l < NEBULA_RT_MAX_LIGHTS; ++l) {
                 if (signals.lights[l].kind == NEBULA_RT_LIGHT_SUN) {
                     float named[3]{};

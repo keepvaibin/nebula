@@ -262,6 +262,40 @@ void test_read() {
     galaxy::rt_game_unbind();
 }
 
+// The record taken as each frame list is handed over (rt_game_capture) is the one a later read for that list gets, whatever
+// the game has published since; a list with none taken (or taken before any publish) reads the live record.
+void test_taken() {
+    auto work = std::make_unique<NebulaRtSignals>();
+    auto copy = std::make_unique<NebulaRtSignals>();
+    g_fake.sequence = 0;
+    g_fake.frame = 0;
+    expect(galaxy::rt_game_bind(&resolver_of<fake_export>), "bound for the taken records");
+    bool taken = true;
+    galaxy::rt_game_capture(40u);  // before any publish: nothing taken
+    expect(!galaxy::rt_game_read_for(40u, copy.get(), &taken) && !taken, "a list taken before the first publish: no record, none taken");
+    RtRecord::beginFrame(*work);
+    RtRecord::addLight(*work, light_of(7, 1.0f));
+    work->landing.feet[0] = 41.0f;
+    RtRecord::publish(g_fake, *work);
+    galaxy::rt_game_capture(41u);
+    // The game goes on to its next step and publishes it before the renderer walks list 41.
+    RtRecord::beginFrame(*work);
+    RtRecord::addLight(*work, light_of(8, 1.0f));
+    RtRecord::addLight(*work, light_of(9, 1.0f));
+    work->landing.feet[0] = 42.0f;
+    RtRecord::publish(g_fake, *work);
+    expect(galaxy::rt_game_read_for(41u, copy.get(), &taken) && taken, "list 41 reads the record taken with it");
+    expect(copy->light_count == 1u && copy->lights[0].id == 7u && copy->landing.feet[0] == 41.0f && copy->frame == 1u,
+           "its own step's lamps and landing, not the newer publish");
+    expect(galaxy::rt_game_read_for(42u, copy.get(), &taken) && !taken && copy->light_count == 2u && copy->frame == 2u,
+           "a list with nothing taken reads the live record");
+    galaxy::rt_game_capture(42u);
+    galaxy::rt_game_capture(42u + 8u);  // the slot of 42 taken over by a list eight later
+    expect(galaxy::rt_game_read_for(42u, copy.get(), &taken) && !taken, "a slot taken over by a later list is not read for an older one");
+    galaxy::rt_game_unbind();
+    expect(!galaxy::rt_game_read_for(41u, copy.get(), &taken) && !taken, "unbound: the taken records are forgotten");
+}
+
 // A writer thread publishes records whose every field says its frame number; a reader never gets two numbers in one copy.
 void test_threads() {
     auto reader_copy = std::make_unique<NebulaRtSignals>();
@@ -320,6 +354,7 @@ int main() {
     test_picture_takes();
     test_absent();
     test_read();
+    test_taken();
     test_threads();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

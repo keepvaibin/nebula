@@ -450,6 +450,8 @@ private:
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
     bool rt_takes_lamps();
+    void rt_lamps_window(bool read, std::uint32_t record_frame, bool taken);  // rt-lamps (rt_glue.cpp)
+    void rt_lamps_told(const NebulaRtSignals& signals);
     // The game's drop shadows of this walk's record (rt_takes_lamps reads them): those the tracer draws, and the landing
     // cue's line under the player.
     void rt_drops(const NebulaRtSignals& signals);

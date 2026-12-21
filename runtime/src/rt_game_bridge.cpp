@@ -8,6 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -38,6 +41,29 @@ std::atomic<std::uint32_t> g_takes_told{~0u};
 // Calls to rt_game_signals() while unbound: one in kRetryEvery looks for the module (the first too).
 std::atomic<unsigned> g_unbound_calls{0};
 constexpr unsigned kRetryEvery = 256u;
+
+// The records taken as the game handed over its frame lists (rt_game_capture), by the list's game frame: more slots than
+// lists the renderer can hold at once (the host's three, a picture's in-between ones read the same list).
+constexpr std::uint32_t kTakenSlots = 8u;
+struct Taken {
+    std::uint32_t game_frame = 0u;
+    bool valid = false;
+    NebulaRtSignals record;
+};
+std::mutex g_taken_lock;
+std::unique_ptr<Taken[]> g_taken;
+
+// The header and the counted parts of a record, as rt_game_read moves them.
+void copy_record(NebulaRtSignals* out, const NebulaRtSignals& in) {
+    constexpr std::size_t kHead = offsetof(NebulaRtSignals, lights);
+    const std::uint32_t lights = in.light_count <= NEBULA_RT_MAX_LIGHTS ? in.light_count : NEBULA_RT_MAX_LIGHTS;
+    const std::uint32_t drops = in.drop_shadow_count <= NEBULA_RT_MAX_DROP_SHADOWS ? in.drop_shadow_count : NEBULA_RT_MAX_DROP_SHADOWS;
+    std::memcpy(out, &in, kHead);
+    out->light_count = lights;
+    out->drop_shadow_count = drops;
+    std::memcpy(out->lights, in.lights, sizeof(NebulaRtLight) * lights);
+    std::memcpy(out->drop_shadows, in.drop_shadows, sizeof(NebulaRtDropShadow) * drops);
+}
 
 std::uint32_t load_sequence(const NebulaRtSignals* record, std::memory_order order) {
     // The game writes the field with an atomic store; a read of it is an atomic load of the same word.
@@ -106,6 +132,10 @@ bool rt_game_bind_loaded() {
 }
 
 void rt_game_unbind() {
+    {
+        const std::lock_guard<std::mutex> hold(g_taken_lock);
+        g_taken.reset();
+    }
     g_set_tracing.store(nullptr, std::memory_order_release);
     g_picture_takes.store(nullptr, std::memory_order_release);
     g_takes_told.store(~0u, std::memory_order_relaxed);
@@ -139,13 +169,14 @@ void rt_game_set_picture_takes(std::uint32_t bits) {
     }
 }
 
-bool rt_game_read(NebulaRtSignals* out) {
+bool rt_game_read(NebulaRtSignals* out, int* tries) {
     const NebulaRtSignals* const src = rt_game_signals();
     if (src == nullptr || out == nullptr) return false;
     // The part of the header the game replaces at each publish: from `frame` to the arrays.
     constexpr std::size_t kHeader = offsetof(NebulaRtSignals, lights) - offsetof(NebulaRtSignals, frame);
     constexpr int kTries = 16;
     for (int attempt = 0; attempt < kTries; ++attempt) {
+        if (tries != nullptr) *tries = attempt + 1;
         const std::uint32_t before = load_sequence(src, std::memory_order_acquire);
         if (before == 0u) return false;      // never published
         if ((before & 1u) != 0u) continue;  // the game is writing it
@@ -163,6 +194,37 @@ bool rt_game_read(NebulaRtSignals* out) {
         return true;
     }
     return false;
+}
+
+void rt_game_capture(std::uint32_t game_frame) {
+    // On the game thread: no publish runs beside this read, so it holds at the first try once the game has published.
+    thread_local std::unique_ptr<NebulaRtSignals> record;
+    if (record == nullptr) record = std::make_unique<NebulaRtSignals>();
+    const bool read = rt_game_read(record.get());
+    const std::lock_guard<std::mutex> hold(g_taken_lock);
+    if (g_taken == nullptr) g_taken = std::make_unique<Taken[]>(kTakenSlots);
+    Taken& slot = g_taken[game_frame % kTakenSlots];
+    slot.valid = read;
+    slot.game_frame = game_frame;
+    if (read) copy_record(&slot.record, *record);
+}
+
+bool rt_game_read_for(std::uint32_t game_frame, NebulaRtSignals* out, bool* taken, int* tries) {
+    if (taken != nullptr) *taken = false;
+    if (out == nullptr) return false;
+    {
+        const std::lock_guard<std::mutex> hold(g_taken_lock);
+        if (g_taken != nullptr) {
+            const Taken& slot = g_taken[game_frame % kTakenSlots];
+            if (slot.valid && slot.game_frame == game_frame) {
+                copy_record(out, slot.record);
+                if (taken != nullptr) *taken = true;
+                if (tries != nullptr) *tries = 0;
+                return true;
+            }
+        }
+    }
+    return rt_game_read(out, tries);
 }
 
 }  // namespace galaxy
