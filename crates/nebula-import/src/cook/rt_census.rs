@@ -513,7 +513,7 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { tint_keep: Some(0.10), ..HOLLOW_GLASS };
-pub const GLAZED_WINDOWS: [(&str, &str); 21] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
@@ -533,10 +533,6 @@ pub const GLAZED_WINDOWS: [(&str, &str); 21] = [
     ("glassbottletall", "Glass_00_v"),
     ("waterbazookacapsule", "WBCapsule_Mat_v*"),
     ("bathtubplanet", "lambert3_v"),
-    // The Astro core's crystal shell (gold6 playtest): as a gem it refracted the sky into a flat dark-blue wall
-    // over the facade behind it; a thin clear pane shows the facade.
-    ("astrodecoratepartsa", "CrystalBackFace*"),
-    ("astrodecoratepartsgeara", "CrystalBackFace*"),
 ];
 /// Windows with nothing modelled behind them: the Starshrooms with no cabin (no CockpitMeter_v or UFO_InsideWall_v in
 /// the model) and the wooden ship's window on teardropplanet (its cockpit is the Starshroom's, behind lambert4_v).
@@ -559,6 +555,11 @@ pub const BACKED_COAT: Recipe = Recipe { class: "gloss", roughness: Some(0.02), 
 /// The pane's pale silvery blue (sRGB): the hue of the Starshroom window's program (0.50 0.66 0.70 as cooked), lifted to
 /// a pale silver, the one colour of every backed window.
 pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
+/// The Astro core's crystal shell (gold6 playtest): its dark ring with the red rim, as Enhanced draws it. As a gem it
+/// refracted the sky into a flat dark-blue wall; as a thin clear pane it still traced dark over nothing modelled behind
+/// it. An opaque crisp coat over its own art instead: BACKED_COAT (gloss, roughness 0.02, metal 0), its colour the art's
+/// (never BACKED_COLOUR, which would turn the dark ring pale silver).
+pub const CORE_SHELL_COATS: [(&str, &str); 2] = [("astrodecoratepartsa", "CrystalBackFace*"), ("astrodecoratepartsgeara", "CrystalBackFace*")];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
 pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
