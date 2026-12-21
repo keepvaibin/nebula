@@ -148,6 +148,35 @@ namespace Ui {
         bool mWhole = true;
     };
 
+    // An icon's colours mapped between two (rMin, rMax: 0-1 rgba), as a picture glyph's texel is (font_text.hlsl: lerp(C0,
+    // C1, tex)): a text box that draws its letters as a shadow (a "Sha" box: both colours the shadow's) draws the icon as
+    // the shadow too, not a second icon in its own colours under the first. `rows` are a copy of the icon's; false: the
+    // mapping changes nothing (0 and 1) and they were left as they are.
+    inline bool mapIconColours(f32 (*pRows)[4], u32 rowNum, u32 layerNum, const f32 (&rMin)[4], const f32 (&rMax)[4]) {
+        if (rMin[0] == 0.0f && rMin[1] == 0.0f && rMin[2] == 0.0f && rMin[3] == 0.0f && rMax[0] == 1.0f && rMax[1] == 1.0f &&
+            rMax[2] == 1.0f && rMax[3] == 1.0f) {
+            return false;
+        }
+        u32 at = 0;
+        for (u32 layer = 0; layer < layerNum && at + IconInk::cLayerRows <= rowNum; layer++) {
+            u32 words[4];
+            memcpy(words, pRows[at + 4], sizeof(words));
+            for (u32 w = 0; w < 3; w++) {
+                u32 packed = 0;
+                for (u32 c = 0; c < 4; c++) {
+                    const f32 v = static_cast< f32 >((words[w] >> (24 - 8 * c)) & 255u) / 255.0f;
+                    f32 m = rMin[c] + (rMax[c] - rMin[c]) * v;
+                    m = m < 0.0f ? 0.0f : m > 1.0f ? 1.0f : m;
+                    packed = packed << 8 | static_cast< u32 >(m * 255.0f + 0.5f);
+                }
+                words[w] = packed;
+            }
+            memcpy(pRows[at + 4], words, sizeof(words));
+            at += IconInk::cLayerRows + static_cast< u32 >(pRows[at][3]) * IconInk::cStrokeRows;
+        }
+        return true;
+    }
+
     inline bool Icon::bounds(f32 (&rBox)[4]) const {
         rBox[0] = rBox[1] = 1e6f;
         rBox[2] = rBox[3] = -1e6f;
