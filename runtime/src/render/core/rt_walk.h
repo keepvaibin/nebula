@@ -848,8 +848,13 @@ enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
 //   WallShade:     the player's wall shade (MarioActor::drawWallShade: the mask texture's fan behind the wall he
 //                  stands at, NEBULA_SHADER_TEX_VERTEX_ALPHA, drawn only where the wall is nearer, depth GREATER and
 //                  unwritten): the traced wall's own light darkens the wall about him.
+//   FloorCopy:     the player's copy in a shining floor (rt_floor_copy_draw), both its passes, whatever the parts: the
+//                  floor's reflection is the traced one, faint and soft as the floor's roughness makes it (owner 12-20),
+//                  never a second, painted Mario over it (the console's ice and water copies, modes 3 and 7, are left
+//                  undrawn by LookChoices::reflectScreenBox in the same way). Its depth pass also left his mirrored depth
+//                  under the floor for every later draw. The original and enhanced looks draw it as the console did.
 //   None:          any other draw.
-enum class RtStandsFor : unsigned { None, MirrorView, ShadowCapture, GameShadow, WallShade };
+enum class RtStandsFor : unsigned { None, MirrorView, ShadowCapture, GameShadow, WallShade, FloorCopy };
 struct RtRasterDraw {
     std::uint32_t layer = NEBULA_LAYER_SCENE;  // its pass's NEBULA_LAYER_*
     bool target = false;                       // its pass draws into a texture target
@@ -860,6 +865,25 @@ struct RtRasterDraw {
     std::uint32_t state = 0u;                  // its pipeline's state word (NEBULA_STATE_* in nebula_model.h)
     bool clear_traced = false;                 // the tracer draws the clear layer this frame
 };
+// MR::DrawType_PlayerIndirect (30 the player's body, 31 its indirect draws: MarioActor::drawIndirectModel) as a category.
+inline constexpr std::uint32_t kRtCategoryPlayerIndirect = NEBULA_CATEGORY_DRAW + 31u;
+// Whether a draw is one of the player's copy in a shining floor (MarioActor::drawReflectModel, shadow mode 2: the floor
+// codes 14 and 33 the game calls reflecting glass ground, Rosalina's observatory floor) by its category and state: his body
+// under the reflected pose, front faces culled, first its depth written everywhere a hair farther with no colour
+// (PlayerModel Pass_DepthOnly), then its texture at a quarter added (Pass_AddTexture). It is the console's mirror copy,
+// met by no ray (rt::kPlacedMirrorView), as the mirror camera's draws are: placed, it stood an upside-down Mario under the
+// floor in the world the rays meet. Its raster draw is left out too (RtStandsFor::FloorCopy).
+[[nodiscard]] constexpr bool rt_floor_copy_draw(std::uint32_t category, std::uint32_t site_shader, std::uint32_t state) noexcept {
+    if (category != kRtCategoryPlayerIndirect || site_shader != 0u || (state >> 15u & 3u) != NEBULA_CULL_FRONT) {
+        return false;
+    }
+    // Blend op bits 0-1, its factors bits 2-5 and 6-9; colour written bit 17; depth test 10, function 11-13, write 14.
+    const bool added = (state & 3u) == NEBULA_BLEND_ADD && (state >> 2u & 15u) == NEBULA_FACTOR_SRC_ALPHA &&
+                       (state >> 6u & 15u) == NEBULA_FACTOR_ONE && (state >> 17u & 1u) != 0u;
+    const bool depth_only = (state & 3u) == 0u && (state >> 17u & 1u) == 0u && (state >> 14u & 1u) != 0u && (state >> 10u & 1u) != 0u &&
+                            (state >> 11u & 7u) == NEBULA_COMPARE_ALWAYS;
+    return added || depth_only;
+}
 // The fill's phase (NebulaFramePass.phase: MotionSignal::ScenePhase_SilhouetteAndFillShadow).
 inline constexpr std::uint8_t kRtFillPhase = 6u;
 [[nodiscard]] constexpr RtStandsFor rt_stands_for(const RtRasterDraw& d) noexcept {
@@ -876,6 +900,9 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
     const bool behind_wall = (d.state >> 10u & 1u) != 0u && (d.state >> 11u & 7u) == NEBULA_COMPARE_GREATER && (d.state >> 14u & 1u) == 0u;
     if (d.category == NEBULA_CATEGORY_DRAW_PLAYER && d.site_shader == NEBULA_SHADER_TEX_VERTEX_ALPHA && behind_wall) {
         return RtStandsFor::WallShade;
+    }
+    if (rt_floor_copy_draw(d.category, d.site_shader, d.state)) {
+        return RtStandsFor::FloorCopy;
     }
     return RtStandsFor::None;
 }
