@@ -149,8 +149,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     // screen is found by that too. A still one is not: there a half pixel's history is the mean of its four, and read half a
     // pixel off in every frame it was blurred to three times the error (sim19/half_motion.py: still 0.019 against 0.053; at a
     // pixel a frame and over, 2 to 8 % less error with it).
+    // Moving by the surface's own move and the eye's, not the projection's: the upscaler's jitter moves every pixel by up to a pixel
+    // from frame to frame (a point under a still eye lands (ray_now - ray_before) / step pixels off), and with it counted a still
+    // picture read its history from the wrong visit every other frame, and the bounce light crawled.
+    const float2 jitter = float2((g_ray.y - g_ray_before.y) / g_ray_before.x, (g_ray.w - g_ray_before.w) / g_ray_before.z);
     const float2 visits = 0.5f * (float2(kVisit[turn]) - float2(kVisit[(turn + 3u) & 3u]));
-    const float moving = saturate((length(motion.xy) - 0.25f) / 0.75f);
+    const float moving = saturate((length(motion.xy - jitter) - 0.25f) / 0.75f);
     g_half_motion[id.xy] = rt_finite(float4(motion.xy * 0.5f + visits * moving, motion.z, 0.0f));
     uint seed = rt_seed(id.xy, g_more.y, 29u);
     const uint mode = g_pass.y;

@@ -42,6 +42,7 @@ RtShort short_open(float mean) {
 // picture's edge clamped as the taps are), packed (rt_tile.hlsli: 16 bytes a pixel). Where every pixel of the tile is open and dark, as
 // most of the screen is, the taps say so without being read (s_blocked): their mean is 1 and their light none, whichever of them count.
 static const float kYoungFrames = 4.0f;  // at 60 a second
+static const float kHueHold = 1.5f;      // the spreads each channel of the near light's history may stand from its mean about the pixel
 static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;  // (the walk's dispatch: RtGrid::Tiles)
 static const int kTile = kGroupSide + 4;
 groupshared uint s_slot[kTile * kTile];    // the object's slot (the guide's g, b)
@@ -91,7 +92,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         return;
     }
     float first = 0.0f, square = 0.0f, taps = 0.0f;
-    float3 light_first = float3(0.0f, 0.0f, 0.0f);
+    float3 light_first = float3(0.0f, 0.0f, 0.0f), light_square = float3(0.0f, 0.0f, 0.0f);
     float lum_first = 0.0f, lum_square = 0.0f;
     const float3 normal = rt_unpack_normal(guide.a);
     const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
@@ -113,6 +114,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
                     first += value;
                     square += value * value;
                     light_first += both.rgb;
+                    light_square += both.rgb * both.rgb;
                     const float lum = rt_luminance(both.rgb);
                     lum_first += lum;
                     lum_square += lum * lum;
@@ -172,6 +174,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         first += raw;
         square += raw * raw;
         light_first += raw_light;
+        light_square += raw_light * raw_light;
         lum_first += lum;
         lum_square += lum * lum;
         taps += 1.0f;
@@ -200,7 +203,14 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float3 light = light_sum.rgb / weight;
     const float open_hold = kRtHoldSpread * short_open(open_about.mean).spread + 0.01f;
     const float open_held = lone ? open_was : clamp(open_was, open_about.mean - open_hold, open_about.mean + open_hold);
-    const float3 light_held = lone ? light : rt_hold(light, light_first / max(taps, 1.0f), light_about);
+    float3 light_held = lone ? light : rt_hold(light, light_first / max(taps, 1.0f), light_about);
+    if (!lone && taps >= 3.0f) {
+        // Each channel too within kHueHold of its spread about the pixel: the hold above is the luminance's, and a near thing's
+        // colour that left (a red Star Bit gone by, a blue one come) stayed on the wall beside it at one brightness for a second.
+        const float3 hue_mean = light_first / taps;
+        const float3 hue_reach = kHueHold * sqrt(max(light_square / taps - hue_mean * hue_mean, 0.0f)) + 0.01f;
+        light_held = clamp(light_held, hue_mean - hue_reach, hue_mean + hue_reach);
+    }
     g_out[id.xy] = rt_finite(float4(lerp(open_held, raw, share), count / most_frames(), light_about.mean, light_about.spread));
     g_light[id.xy] = rt_finite(float4(lerp(light_held, raw_light, share), open_about.mean));
 }

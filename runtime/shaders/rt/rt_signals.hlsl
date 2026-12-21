@@ -176,8 +176,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         tick(15u, frames > 16.0f && frames <= 32.0f);
         tick(16u, frames > 32.0f);
         if (signal == kSignalLamps || signal == kSignalBounce) {
-            const float2 moments = g_moments.Load(int3(p, 0)).rg;
-            put(17u, sqrt(max(moments.g - moments.r * moments.r, 0.0f)));
+            const float3 mean = average_at(p);  // the colour's second moment less the average's (rt_lights_variance.hlsl)
+            put(17u, sqrt(max(g_moments.Load(int3(p, 0)).g - dot(mean * mean, kLum), 0.0f)));
         }
         for (uint why = 0u; why <= 6u; ++why) {
             tick(18u + why, lost == why);

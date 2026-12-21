@@ -159,11 +159,12 @@ bool metal_reflects_metal() {
     const std::string main_ = body(text, "void main(uint3 id");
     ok &= expect(holds(main_, "rt_metal_in_metal(") && holds(main_, "rt_metal_next("), "the pass asks for the bounce");
     // A block casts fewer rays than its pixels by what it mirrors alone: never where its four are not one material, a raw signal is
-    // asked for, or its surface is new; the second ray is a whole block's; and the filter over time holds as many frames of light, not of rays.
+    // asked for, or its surface is new; the second ray is a whole block's; and the filter over time holds as many frames as where every pixel
+    // casts (cut by the share of rays cast, a dim floor's sheen held a quarter of its frames and shimmered: gold6 D-4). Planted: the cut.
     const std::string rays = body(text, "uint block_rays("), time = body(shader("rt_reflect_time.hlsl"), "void main(uint3 id");
     ok &= expect(holds(rays, "rt_mirror_rays(pbr_luminance(pbr_mirrors(") && holds(rays, "rt_same_surface_before(") && holds(rays, ".r < 1.5f") &&
                      holds(main_, "const bool blocks = (g_more.z & 2048u) == 0u;") && holds(main_, "g_pass.y >= 3u && every &&") &&
-                     holds(time, "frames_now * taps / max(taps + left_out, 1.0f)"),
+                     !holds(time, "left_out") && !holds(time, "frames_now * taps"),
                  "a dim block's fewer rays");
     // A twin: a polished saucer (0.1, metal 1) bounces, brushed steel past the limit and a painted wall do not.
     const auto bounces = [&](double r, double m) { return m >= metal && r < rough; };
@@ -681,8 +682,71 @@ bool a_settled_light_keeps_its_detail() {
                  raw = text.find("(g_more.z & 2048u) != 0u");
     const double share = constant(shader("rt_lights_space.hlsl"), "kSettled");
     return expect(settled != std::string::npos && taps != std::string::npos && raw != std::string::npos && raw < settled && settled < taps &&
-                      share > 0.0 && share <= 0.05,
-                  "rt_lights_space.hlsl: a settled pixel (its noise at most a small share of its light) keeps its value before any tap");
+                      share > 0.0 && share <= 0.005,
+                  "rt_lights_space.hlsl: a settled pixel (its noise at most a few thousandths of its light: 0.02 left a speckle) keeps its value before any tap");
+}
+
+// The lamps' and the bounce light's noise as the steps over space are told it (gold6 D-1): the colour's variance (each channel's by its share
+// of the luminance: never under the luminance's, more where the hue changes at one brightness), over the root of the frames (the reused
+// rays are not that many draws), over the root of each step; the taps by the colour's distance as well, facing within kSpaceFacing; the
+// highlights and the mirrors told their noise the same way. A twin: a red light then a blue one of one luminance is noise to the colour's
+// variance and none to the luminance's. Planted: the luminance's moments, the frames whole, the step whole, kSettled 0.02.
+bool the_lights_noise_is_told_whole() {
+    const std::string time = shader("rt_lights_time.hlsl"), variance = shader("rt_lights_variance.hlsl"), space = shader("rt_lights_space.hlsl");
+    const std::string spec = shader("rt_spec_space.hlsl"), mirrors = shader("rt_reflect_space.hlsl");
+    bool ok = expect(holds(time, "float2(bright, raw_square)") && !holds(time, "float2(bright, bright * bright)") &&
+                         holds(time, "const float raw_square = dot(raw * raw, kLuminance);") && holds(time, "about.spread = sqrt(about.spread * about.spread + hue_more);"),
+                     "rt_lights_time.hlsl: the colour's second moment, and its spread about the pixel in hue");
+    ok &= expect(holds(variance, "const float over_time = max(m.g - dot(average.rba * average.rba, kLuminance), 0.0f);") &&
+                     holds(variance, ": over_time) * rsqrt(count);") && !holds(variance, "over_time) / count"),
+                 "rt_lights_variance.hlsl: the colour's variance over the root of the frames");
+    ok &= expect(holds(space, "unsure = max(g_deviation.Load(int3(pixel, 0)), 0.0f) * rsqrt(float(g_pass.y));") &&
+                     holds(space, "const float like = 1.0f / (4.0f * unsure + 0.02f * bright + 0.005f);") &&
+                     holds(space, "max(abs(dot(value, kLuminance) - bright), 0.5f * length(value - centre.rba))") &&
+                     holds(space, "if (faces < kSpaceFacing) {") && holds(space, "for (int twice = 0; twice < 4; ++twice)") && constant(space, "kSpaceFacing") == 0.88,
+                 "rt_lights_space.hlsl: each step's noise over the root of its spacing, the taps by colour, cos^16 within 28 degrees");
+    ok &= expect(constant(spec, "kSettled") <= 0.005 && holds(spec, "like = 1.0f / (kEdge * left + 0.02f * bright + 0.003f)") &&
+                     holds(spec, "0.5f * length(value - centre.rgb)") && holds(spec, "about.y * rsqrt(max(frames * 0.25f, 1.0f))"),
+                 "rt_spec_space.hlsl: the highlights' noise told whole, the taps by colour");
+    ok &= expect(constant(mirrors, "kSettled") <= 0.005 && holds(mirrors, "left = max(behind.b, 0.0f) * rsqrt(max(held * 0.25f, 1.0f));") &&
+                     !holds(mirrors, "sqrt(held * float(step_))"),
+                 "rt_reflect_space.hlsl: the mirrors' noise at every step alike");
+    // The twin: frames alternating red (1, 0, 0) / 0.2126 and blue (0, 0, 1) / 0.0722 at luminance 1, and a grey pair 0.8 / 1.2 for scale.
+    const double w[3] = {0.2126, 0.7152, 0.0722};
+    const auto variances = [&](const double a[3], const double b[3], double& luminance, double& colour) {
+        double la = 0.0, lb = 0.0, second = 0.0, mean_sq = 0.0;
+        for (int c = 0; c < 3; ++c) {
+            la += w[c] * a[c];
+            lb += w[c] * b[c];
+            second += w[c] * 0.5 * (a[c] * a[c] + b[c] * b[c]);
+            mean_sq += w[c] * 0.25 * (a[c] + b[c]) * (a[c] + b[c]);
+        }
+        luminance = 0.5 * (la * la + lb * lb) - 0.25 * (la + lb) * (la + lb);
+        colour = second - mean_sq;
+    };
+    const double red[3] = {1.0 / 0.2126, 0.0, 0.0}, blue[3] = {0.0, 0.0, 1.0 / 0.0722}, dim[3] = {0.8, 0.8, 0.8}, bright[3] = {1.2, 1.2, 1.2};
+    double hue_lum = 0.0, hue_colour = 0.0, grey_lum = 0.0, grey_colour = 0.0;
+    variances(red, blue, hue_lum, hue_colour);
+    variances(dim, bright, grey_lum, grey_colour);
+    ok &= expect(std::abs(hue_lum) < 1e-9 && hue_colour > 1.0, "a change of hue at one brightness: no noise to the luminance, much to the colour");
+    ok &= expect(std::abs(grey_colour - grey_lum) < 1e-9 && grey_lum > 0.0, "grey noise: the colour's variance is the luminance's");
+    // The bounce light's and the near field's (gold6 D-5): moving by the surface's and the eye's own move, not the upscaler's jitter; the
+    // near light held in colour as well as brightness; its upsample over five by five. Planted: the jitter counted, the 3 x 3 tent.
+    const std::string indirect = shader("rt_indirect.hlsl"), near_time = shader("rt_near_time.hlsl"), up = shader("rt_indirect_up.hlsl");
+    ok &= expect(holds(indirect, "const float2 jitter = float2((g_ray.y - g_ray_before.y) / g_ray_before.x, (g_ray.w - g_ray_before.w) / g_ray_before.z);") &&
+                     holds(indirect, "saturate((length(motion.xy - jitter) - 0.25f) / 0.75f)"),
+                 "rt_indirect.hlsl: a still picture is still under the upscaler's jitter");
+    ok &= expect(holds(near_time, "light_held = clamp(light_held, hue_mean - hue_reach, hue_mean + hue_reach);") && constant(near_time, "kHueHold") == 1.5,
+                 "rt_near_time.hlsl: the near light's history held in colour");
+    ok &= expect(holds(up, "for (int y = -2; y <= 2; ++y)") && holds(up, "kBinomial[abs(x)] * kBinomial[abs(y)]") && holds(up, "kTile = kGroupSide + 4;") &&
+                     holds(up, "near_seen((int(local.y) + 2) * kTile + int(local.x) + 2, guide, normal)"),
+                 "rt_indirect_up.hlsl: the near field over five by five, its tile two around");
+    // The jitter as the camera terms give it: a point under a still eye lands (ray_now.y - ray_before.y) / step pixels off.
+    const double step = 0.0011, now_off = -0.7 + 0.3 * step, before_off = -0.7 - 0.2 * step, pixel = 917.5;
+    const double seen_before = (pixel * step + now_off - before_off) / step;
+    ok &= expect(std::abs((seen_before - pixel) - (now_off - before_off) / step) < 1e-9 && std::abs((now_off - before_off) / step - 0.5) < 1e-9,
+                 "a still point's motion is the jitter's difference");
+    return ok;
 }
 
 // The mirrors' steps over space read their taps from the group's own tile (rt_reflect_space.hlsl): for every pixel of a
@@ -1518,7 +1582,9 @@ bool a_hard_shadows_edge_stays_dark() {
         return nl > 0.0 ? 1.0 / std::max(nl, 0.35) : 0.0;
     };
     ok &= expect(wide(-0.7, true) == wide(0.7, true) && wide(-0.2, false) == 0.0 && wide(0.7, false) > 0.0, "a sheet's penumbra from behind is its penumbra from before");
-    ok &= expect(holds(blur, "hard = radius <= kHardRadius;") && holds(blur, "(hard ? saturate(1.0f - apart / kHardStep) : 1.0f)") &&
+    ok &= expect(holds(blur, "hard = radius <= kHardRadius;") && holds(blur, "(hard ? saturate(1.0f - apart / step_limit) : 1.0f)") &&
+                     holds(blur, "const float settled = saturate((rt_age_of(centre.a) * 16.0f * rt_history_scale() - 1.0f) / 4.0f);") &&
+                     holds(blur, "const float step_limit = lerp(1.0f, kHardStep, settled);") &&
                      holds(blur, "nl_sun > 0.0f ? 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(nl_sun, 0.35f) : 0.0f") && holds(blur, "rt_unpack_normal(near.a)) < kRtSameFacing") &&
                      !holds(blur, "abs(dot(n, g_sun.xyz))") && holds(blur, "const float apart = max(off.r, max(off.g, off.b));"),
                  "rt_sun_blur.hlsl: a hard shadow's disc stops at its edge, and a turned face has none");
@@ -1609,12 +1675,16 @@ bool a_tints_other_way_is_asked() {
 
 // One light drawn for many (rt_lights.hlsl lamp_shows, rt_shade.hlsli rt_grid_one): however near the chance it is drawn by comes to what it
 // shows, the mean is what they all show, for the kept one is shown whole over its own chance. Three lights, the second in shadow, the third's
-// highlight four times its body's light and left out of the chance (a broad lobe's). Planted: the chance taken for what is shown.
+// highlight four times its body's light and left out of the chance (a broad lobe's, as it once was). Planted: the chance taken for what is shown.
+// The chance is what each shows whole, a rough face's highlight too (gold6 D-3: left out of it, a lamp whose wide highlight lay where
+// its light on the body was weak was drawn seldom and shown over that small chance, and the street's stones sparkled): the second sum
+// below draws by what is shown and its spread about the mean is far under the first's. Planted: the broad highlight left out again.
 bool one_light_stands_for_all() {
     const std::string lights = shader("rt_lights.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl");
-    bool ok = expect(holds(lights, "facing <= 1e-3f || (!whole && on.broad)") && holds(lights, "on.s.roughness > kLampBroad && !(on.s.coat > 0.0f && on.s.coat_roughness <= kLampBroad)") &&
-                         holds(lights, "lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight") && constant(lights, "kLampBroad") == 0.55,
-                     "rt_lights.hlsl: a broad highlight is left out of the draw alone, never of the light shown");
+    bool ok = expect(holds(lights, "if (!on.shines || facing <= 1e-3f) {") && !holds(lights, "on.broad") && !holds(lights, "kLampBroad") &&
+                         holds(lights, "return lays > 0.0f ? lays * g_lamp_on.body + dot(lamp_highlight(g_lamp_on, index, light, place, at, n, false), kLuminance) : 0.0f;") &&
+                         holds(lights, "lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight"),
+                     "rt_lights.hlsl: every highlight is in the draw and in the light shown");
     ok &= expect(holds(body(shade, "bool rt_grid_one("), "light *= sum / rt_lum(light) * rt_lamp_water(place.xyz - at);") && holds(transmit, "lit = rt_grid_one(last.l.h.at,") &&
                      holds(transmit, "lit = rt_grid_whole_light(lamps, k, lamp_self,") && holds(transmit, "rt_grid_whole_took(lamps, light, through);"),
                  "rt_shade.hlsli rt_grid_one: the light drawn carries all of theirs");
@@ -1633,6 +1703,35 @@ bool one_light_stands_for_all() {
         mean += shows[kept] * sum / chance[kept] / tries;
         planted += chance[kept] * sum / chance[kept] / tries;
     }
+    // Drawn by what each shows (the highlight in the chance), the same mean with less spread: the chance follows the light.
+    const double shown_chance[3] = {shows[0] + 0.0, shows[1] + 0.0, shows[2] + 0.0};
+    double by_body = 0.0, by_body_sq = 0.0, by_shown = 0.0, by_shown_sq = 0.0;
+    for (int n = 0; n < tries; ++n) {
+        double sum = 0.0, sum_shown = 0.0;
+        int kept = 0, kept_shown = 0;
+        seed = seed * 1664525u + 1013904223u;
+        const double u = static_cast<double>(seed >> 8u) / 16777216.0;
+        for (int k = 0; k < 3; ++k) {
+            sum += chance[k];
+            sum_shown += shown_chance[k];
+        }
+        double run = 0.0, run_shown = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            run += chance[k] / sum;
+            run_shown += shown_chance[k] / sum_shown;
+            kept = u >= run ? k + 1 : kept;
+            kept_shown = u >= run_shown ? k + 1 : kept_shown;
+        }
+        kept = std::min(kept, 2);
+        kept_shown = std::min(kept_shown, 2);
+        const double a = shows[kept] * sum / chance[kept], b = shown_chance[kept_shown] > 0.0 ? shows[kept_shown] * sum_shown / shown_chance[kept_shown] : 0.0;
+        by_body += a / tries;
+        by_body_sq += a * a / tries;
+        by_shown += b / tries;
+        by_shown_sq += b * b / tries;
+    }
+    const double spread_body = std::sqrt(std::max(by_body_sq - by_body * by_body, 0.0)), spread_shown = std::sqrt(std::max(by_shown_sq - by_shown * by_shown, 0.0));
+    ok &= expect(std::abs(by_shown - 3.5) < 0.03 && spread_shown < 0.25 * spread_body, "drawn by what each shows: the same light, far less noise");
     return ok & expect(std::abs(mean - 3.5) < 0.03, "their light is what all of them show") & expect(std::abs(planted - all) < 0.03 && std::abs(planted - 3.5) > 0.2, "the chance taken for it is not");
 }
 
@@ -1692,8 +1791,9 @@ bool two_steps_soften_as_the_square() {
 bool the_hot_passes_ask_for_less() {
     const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), near_ = shader("rt_near.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
-    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = level >= 2u ? (rt_part_ultra(kPartLights) ? 3u : 2u) : 1u;") && holds(lights, "j < asked; ++j"),
-                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked (one alone showed its grain, 12-19)");
+    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;") && holds(lights, "j < asked; ++j"),
+                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked (one alone showed its grain, 12-19), "
+                     "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
     ok &= expect(holds(lights, "min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |") && holds(near_, "| rt_sun_solid(), o, seed)"),
                  "rt_reflect.hlsl, rt_near.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
@@ -1784,6 +1884,7 @@ int main(int argc, char** argv) {
     ok &= every_traced_draw_has_its_maps();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_settled_light_keeps_its_detail();
+    ok &= the_lights_noise_is_told_whole();
     ok &= a_groups_taps_are_its_tiles();
     ok &= a_passes_groups_are_its_grids();
     ok &= a_groups_memory_is_small();

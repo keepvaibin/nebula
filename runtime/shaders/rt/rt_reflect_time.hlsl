@@ -160,7 +160,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     }
     // What this frame's rays saw around the pixel on the same object.
     float3 first = float3(0.0f, 0.0f, 0.0f);
-    float taps = 0.0f, left_out = 0.0f, length_sum = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
+    float taps = 0.0f, length_sum = 0.0f, lum_first = 0.0f, lum_square = 0.0f;
     const float3 normal = rt_unpack_normal(guide.a);
     const uint slot = rt_halves(guide.g, guide.b), facing = f32tof16(guide.a);
     const int here = (int(local.y) + 2) * kTile + int(local.x) + 2;
@@ -175,8 +175,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float4 value = rt_whole4(s_raw[e]);
             if (value.a != 0.0f) {
                 if (value.a < 0.0f) {
-                    left_out += 1.0f;
-                    continue;
+                    continue;  // no ray cast there this frame (block_rays)
                 }
                 const float lum = dot(value.rgb, kLum);
                 first += value.rgb;
@@ -256,11 +255,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         }
         frames_now = rt_frames_moving(frames, parallax, lobe, kFramesMoving);
     }
-    // High and Ultra, where a block casts fewer rays than it has pixels (rt_reflect.hlsl block_rays): as many frames of light, so fewer
-    // rays, and a change is followed as soon as where every pixel casts.
-    if (rt_part(kPartReflect) >= 3u) {
-        frames_now = max(frames_now * taps / max(taps + left_out, 1.0f), min(frames_now, kFramesMoving));
-    }
+    // High and Ultra, where a block casts fewer rays than it has pixels (rt_reflect.hlsl block_rays), hold as many frames as where
+    // every pixel casts: cut by the share of rays cast, a quarter where one ray of four, the average there held a quarter of its
+    // frames and the dim mirrors that cast fewest (a floor's sheen under 8 % of its light) shimmered most. A change is still followed
+    // by the history's own tests (the surface's, the short average's), not by its length.
     RtShort was_short;
     was_short.mean = kept.y;
     was_short.spread = kept.z;

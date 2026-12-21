@@ -20,8 +20,11 @@
 // A clear coat over a rough body: one signal of two images. The body's rays are the noise, so the body's lobe sets the taps
 // (the coat's, sharp, set none, and a varnished stone kept its body's grain); a tap then counts by its light as well, within
 // kCoatEdge of the noise left, so the coat's sharp image keeps its edges.
-// The noise left is the light's spread about the pixel over the root of the frames it holds (rt_reflect_time.hlsl). Under
-// kSettled of the light the pixel keeps its own value and reads no taps; over it a rough lobe always has the taps beside it,
+// The noise left is the light's spread about the pixel over the root of a quarter of the frames it holds (rt_reflect_time.hlsl):
+// a mirror's rays are reused and its history follows the image as it slides, so the frames are not that many draws apart; at each
+// step alike, for the first step's taps were few on a rough lobe's edge and the second, told half the noise, read none (Beach Bowl's
+// wet sand and Buoy Base's hull shimmered as the eye moved). Under kSettled of the light the pixel keeps its own value and reads no
+// taps; over it a rough lobe always has the taps beside it,
 // for rays that end close by (a chin over a collar, a wheel in its arch) made the footprint less than a pixel, and left them
 // one ray each. Taps that came to less than kFewTaps samples' worth, (sum w)^2 / sum w^2, are no mean of anything: a young
 // pixel takes its surface's plain mean there instead, and one with no such tap stays its own.
@@ -44,7 +47,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 // A sky miss's footprint at most, pixels (before the widening): the kernel's reach at step 2 (2 taps of 2, 4 to 5.7).
 static const float kMissFootprint = 4.0f;
 static const float kCoatEdge = 3.0f;
-static const float kSettled = 0.02f;
+static const float kSettled = 0.004f;
 // The least footprint of a rough lobe whose noise is not settled, pixels: the eight beside it at step 1.
 static const float kLeastFootprint = 2.5f;
 static const float kFewTaps = 2.5f;
@@ -104,7 +107,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             const float frames = lerp(8.0f, 32.0f, saturate((behind.a - 0.05f) / 0.25f)) * rt_history_scale();
             held = clamp(behind.r, 1.0f, frames);
             widen = sqrt(frames / held);
-            left = max(behind.b, 0.0f) / sqrt(held * float(step_));  // the first step's taps have halved it by the second
+            left = max(behind.b, 0.0f) * rsqrt(max(held * 0.25f, 1.0f));  // (above)
             wanted = left > kSettled * bright;
         }
         uint most = 2u;

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The built-in denoiser's second pass (rt_denoiser.h BuiltInDenoiser: temporal, variance, three a-trous steps): the
 // noise each pixel of the average over time is known to have, once for the three steps over space that follow.
-// The variance of the average's luminance: over time by the moments rt_lights_time.hlsl keeps where the history holds four
-// frames or more, else the short average's spread about the pixel (Schied et al. 2017's spatial estimate), over the frames
-// behind it. Here it is smoothed over three by three pixels of the pixel's own surface (the same item, distance and facing:
-// rt_same_surface.hlsli, kRtSameFacing) by the 3 x 3 binomial, SVGF's prefilter, and written as its square root: the
-// luminance's standard deviation, which the a-trous steps weigh their taps by (rt_lights_space.hlsl), divided there by
-// each step's spacing as the noise is halved by each step. A deviation, not a variance, so the half float holds it: a
+// The variance of the average: over time by the moments rt_lights_time.hlsl keeps where the history holds four frames or
+// more (the colour's second moment less the average's own square, each channel by its share of the luminance: a change of hue
+// at one brightness is noise too), else the short average's spread about the pixel (Schied et al. 2017's spatial estimate);
+// over the root of the frames behind it, not the frames: the lamps' rays are reused from frame to frame (ReSTIR keeps a
+// reservoir's sample for up to twenty), so the frames are not that many draws apart, and over all of them the variance said a
+// young average with half its noise left was settled. Here it is smoothed over three by three pixels of the pixel's own surface
+// (the same item, distance and facing: rt_same_surface.hlsli, kRtSameFacing) by the 3 x 3 binomial, SVGF's prefilter, and
+// written as its square root: the standard deviation, which the a-trous steps weigh their taps by (rt_lights_space.hlsl), less
+// at each wider step as each step's taps average it down. A deviation, not a variance, so the half float holds it: a
 // lamp's light in light units runs to thousands, its variance past the half float's 65504.
 // Run for the lamps' light (full size) and the sky and bounce light (half size): rt_walk.h kRtNodes "lights-variance",
 // "indirect-variance". Both layers (g_pass.x): the second layer's pixel without a surface keeps the opaque layer's.
@@ -22,13 +25,15 @@ RT_FORMAT(r16f) RWTexture2D<float> g_deviation : register(u0);
 
 // The binomial's weights by distance from the centre (1 2 1 over 4, each axis).
 static const float kNear[2] = {0.5f, 0.25f};
+static const float3 kLuminance = float3(0.2126f, 0.7152f, 0.0722f);
 
 float variance_at(int2 at) {
     const float4 m = g_moments.Load(int3(at, 0));
+    const float4 average = g_average.Load(int3(at, 0));
     const float most = 32.0f * rt_history_scale();  // rt_lights_time.hlsl most_frames
-    const float count = max(g_average.Load(int3(at, 0)).g * most, 1.0f);
-    const float over_time = max(m.g - m.r * m.r, 0.0f);
-    return (count < 4.0f ? max(over_time, m.a * m.a) : over_time) / count;
+    const float count = max(average.g * most, 1.0f);
+    const float over_time = max(m.g - dot(average.rba * average.rba, kLuminance), 0.0f);
+    return (count < 4.0f ? max(over_time, m.a * m.a) : over_time) * rsqrt(count);
 }
 
 // The three by three about each pixel from the group's tile: its 16 x 16 pixels and one around (18 x 18, each at the picture's edge

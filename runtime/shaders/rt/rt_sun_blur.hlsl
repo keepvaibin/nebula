@@ -33,7 +33,10 @@ static const float2 kDisc[8] = {float2(-0.613f, 0.617f), float2(0.170f, -0.040f)
 
 static const int kGroupSide = 16;  // a group is one tile of rt_sun_tiles.hlsl's (the walk's dispatch: RtGrid::Tiles)
 groupshared uint s_penumbra;
-// A disc of this many pixels at most is a hard shadow's: a tap counts by how near its V is to the pixel's, none from kHardStep apart.
+// A disc of this many pixels at most is a hard shadow's: a tap counts by how near its V is to the pixel's, none from kHardStep apart
+// once the history holds five frames; a young one's V is one toss or two, lit or not, and its neighbours stand a whole step from it
+// as often as not: from a frame's history the bound is 1 (every tap), narrowing to kHardStep over four frames (a Koopa's shadow
+// where it had just moved was each pixel's own toss, a speckle along its edge).
 static const float kHardRadius = 2.0f, kHardStep = 0.25f;
 
 // Whether a tile or one beside it has a penumbra.
@@ -108,6 +111,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     // at any rate.
     radius *= clamp(sqrt(8.0f / max(rt_age_of(centre.a) * 16.0f * rt_history_scale(), 1.0f)), 1.0f, 2.0f);
     const bool second = g_pass.y != 0u, hard = radius <= kHardRadius;
+    const float settled = saturate((rt_age_of(centre.a) * 16.0f * rt_history_scale() - 1.0f) / 4.0f);
+    const float step_limit = lerp(1.0f, kHardStep, settled);
     if (second) {
         radius = max(radius * 0.5f, 1.0f);
     }
@@ -143,7 +148,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
         // Across a hard shadow's edge no light is spread: a fiftieth of the lit side's on skin in full shade shows (pbr_scattered_shadow).
         const float3 off = abs(theirs.rgb - centre.rgb);
         const float apart = max(off.r, max(off.g, off.b));  // in any colour: a tinted shade's edge is one
-        const float w = exp(-2.0f * dot(kDisc[k], kDisc[k])) * (hard ? saturate(1.0f - apart / kHardStep) : 1.0f);
+        const float w = exp(-2.0f * dot(kDisc[k], kDisc[k])) * (hard ? saturate(1.0f - apart / step_limit) : 1.0f);
         sum += theirs.rgb * w;
         weight += w;
     }

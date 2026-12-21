@@ -6,7 +6,8 @@
 // lie (bilinear over the taps that hold a surface).
 // I in light units (irradiance / pi: what a white Lambert surface shows), as the gather wrote it: what the compose
 // step, the reflections' fallback and the second layer read. Where the near field ran (High; g_pass_value[0].z 1),
-// I_far * V_near + the near light, both over three by three pixels of the same object at the same depth
+// I_far * V_near + the near light, both over five by five pixels of the same object at the same depth (the 1 4 6 4 1 binomial: the
+// three by three's tent left Medium's checkerboard of near rays as a grain of two pixels)
 // (rt_near_time.hlsl): the contact occlusion the half-size gather misses, and the light the near things send in its
 // place (a wall's colour on the floor by it).
 // Pass constants: g_pass_value[0].z 1: the near field ran.
@@ -22,11 +23,11 @@ Texture2D<float2> g_near : register(t12);        // V_near over time (rt_near_ti
 Texture2D<float4> g_near_light : register(t13);  // the near light over time (rt_near_time.hlsl), rgb
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
-// The near field's three by three about each pixel from the group's tile: its 16 x 16 pixels and one around (18 x 18, clamped at the
+// The near field's five by five about each pixel from the group's tile: its 16 x 16 pixels and two around (20 x 20, clamped at the
 // picture's edge), packed as the images hold them (16 bytes a pixel), only where the near field found a thing about the group (s_near:
 // all open and no near light is 1 and 0 whatever the taps' weights).
 static const int kGroupSide = 16, kGroupThreads = kGroupSide * kGroupSide;  // (the walk's dispatch: RtGrid::Tiles)
-static const int kTile = kGroupSide + 2;
+static const int kTile = kGroupSide + 4;
 groupshared uint2 s_guide[kTile * kTile];  // its distance and the object's slot, its packed normal (0 where no surface)
 groupshared uint2 s_seen[kTile * kTile];   // V_near, the near light
 groupshared uint s_near;
@@ -35,13 +36,14 @@ groupshared uint s_near;
 float4 near_seen(int here, float4 guide, float3 normal) {
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float weight = 0.0f;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
+    static const float kBinomial[3] = {6.0f, 4.0f, 1.0f};
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
             const int e = here + y * kTile + x;
             const float4 near = rt_whole4(s_guide[e]);
             if (near.a != 0.0f && near.g == guide.g && near.b == guide.b && abs(near.r - guide.r) < 0.02f * guide.r + 1.0f &&
                 (near.a == guide.a || dot(rt_unpack_normal(near.a), normal) >= kRtSameFacing)) {  // rt_same_surface_now
-                const float w = (x == 0 ? 2.0f : 1.0f) * (y == 0 ? 2.0f : 1.0f);  // the 1 2 1 tent
+                const float w = kBinomial[abs(x)] * kBinomial[abs(y)];
                 sum += rt_whole4(s_seen[e]) * w;
                 weight += w;
             }
@@ -60,7 +62,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     }
     GroupMemoryBarrierWithGroupSync();
     if (g_pass_value[0].z > 0.5f) {
-        const int2 origin = int2(group.xy) * kGroupSide - 1;
+        const int2 origin = int2(group.xy) * kGroupSide - 2;
         for (int e = int(flat); e < kTile * kTile; e += kGroupThreads) {
             const int2 at = clamp(origin + int2(e % kTile, e / kTile), int2(0, 0), int2(width, height) - 1);
             const float4 near = g_guide.Load(int3(at, 0));
@@ -112,7 +114,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     float3 light = weight > 1e-4f ? sum / weight : any_weight > 0.0f ? any_sum / any_weight : g_sky_light.rgb;
     light = max(light, 0.0f);
     if (s_near != 0u) {
-        const float4 near = near_seen((int(local.y) + 1) * kTile + int(local.x) + 1, guide, normal);
+        const float4 near = near_seen((int(local.y) + 2) * kTile + int(local.x) + 2, guide, normal);
         light = light * saturate(near.x) + max(near.yzw, 0.0f);  // I_far * V_near + the near light
     }
     g_out[id.xy] = rt_finite(float4(light, 1.0f));

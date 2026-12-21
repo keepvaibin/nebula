@@ -2,13 +2,16 @@
 // The lamps' highlights over space: one step after their average over time (rt_lights_time.hlsl). Every lit surface has them,
 // rough ones no reflection is traced on too, and none was smoothed but by its own frames: a rough floor kept the grain its
 // average still had, and one that moved kept most of it.
-// The noise left is the highlights' spread about the pixel (RtShort) over the root of the frames held. Under kSettled of
+// The noise left is the highlights' spread about the pixel (RtShort) over the root of a quarter of the frames held (the lamps'
+// rays are reused from frame to frame: rt_lights_variance.hlsl). Under kSettled of
 // the light, or on a face smoother than kSmooth (its highlight is a small sharp picture, and one ray finds it), the pixel keeps its own
 // value and reads no tap: most of the screen. A rough body under a sharp coat is smoothed as a rough face, the coat's highlight held by
 // its own light (rt_lobe_blurred): taken for a sharp face whole, a lacquer's body kept its grain. Else the twelve taps of the five by
 // five within two steps of the pixel on its own surface, two pixels apart while it holds few frames:
-// by the plane, the lobe (the normals' turn against the roughness), a like roughness, and a light within kEdge of the noise left,
-// so a highlight's edge stays. Taps that come to less than kFewTaps samples' worth, (sum w)^2 / sum w^2, change nothing but for
+// by the plane, the lobe (the normals' turn against the roughness), a like roughness, and a light within kEdge of the noise left
+// and a fiftieth of its own (by its luminance or half its colour's distance, the larger), so a highlight's edge stays and a red
+// lamp's does not run into a blue one's. kSettled was 0.03: a highlight with a thirtieth of its light still noise was left as it
+// was, and a lamp's on a rough stone at night is most of what shows there. Taps that come to less than kFewTaps samples' worth, (sum w)^2 / sum w^2, change nothing but for
 // a young pixel, which takes its surface's plain mean of them; with none it stays its own.
 // Channels: rgb the highlights in light units, a the frames held over the most (as they came).
 #include "rt_bindings.hlsli"
@@ -25,7 +28,7 @@ Texture2D<float4> g_normals : register(t13);  // rg the shading normal, ba the g
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 
 static const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
-static const float kSettled = 0.03f, kSmooth = 0.1f, kEdge = 3.0f, kFewTaps = 2.5f;
+static const float kSettled = 0.004f, kSmooth = 0.1f, kEdge = 4.0f, kFewTaps = 2.5f;
 
 // What the taps one pixel apart read, once for a group of 16 x 16 and only where a pixel of it has noise left (s_wanted), packed
 // (rt_tile.hlsli: 16 bytes a pixel). Those two apart, a young pixel's, read the images themselves.
@@ -50,7 +53,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const float2 about = g_short.Load(int3(pixel, 0));
     const float frames = max(centre.a * 32.0f * rt_history_scale(), 1.0f);  // rt_lights_time.hlsl most_frames
-    const float left = about.y / sqrt(frames), bright = dot(centre.rgb, kLum);
+    const float left = about.y * rsqrt(max(frames * 0.25f, 1.0f)), bright = dot(centre.rgb, kLum);
     const int step_ = frames < 6.0f * rt_history_scale() ? 2 : 1;
     float own = 0.0f;  // the body's roughness
     bool wanted = false;
@@ -89,7 +92,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float3 normal = rt_unoct(normals.rg), plane = rt_unoct(normals.ba);
     const float3 place = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * guide.r;
     const float off_plane = (1.5f * abs(g_ray.x) * guide.r + 0.002f * guide.r + 0.25f) * float(step_);
-    const float lobe = max(0.5f / (own * own), 4.0f), like = 1.0f / (kEdge * left + 0.002f);
+    const float lobe = max(0.5f / (own * own), 4.0f), like = 1.0f / (kEdge * left + 0.02f * bright + 0.003f);
     const float kOwn = kTap[0] * kTap[0];
     float3 sum = centre.rgb * kOwn, plain = sum;
     float weight = kOwn, squares = kOwn * kOwn, plain_weight = kOwn;
@@ -129,7 +132,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             if (!(place_weight > 0.0f)) {
                 continue;
             }
-            const float w = place_weight * exp(-abs(dot(value, kLum) - bright) * like);
+            const float w = place_weight * exp(-max(abs(dot(value, kLum) - bright), 0.5f * length(value - centre.rgb)) * like);
             sum += value * w;
             weight += w;
             squares += w * w;

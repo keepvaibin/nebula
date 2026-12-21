@@ -415,7 +415,7 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
 // none): I where the sky and bounce light did not run, the lamps' highlights on a frame without lamps, R where the
 // reflections did not run, the specular picture where its pass was refused, the clear layer's colour on a frame
-// without it.
+// without it, the near field where it was not planned (RtPlanInput::near_field: the bounce light's upsample then reads none of it).
 [[nodiscard]] constexpr bool rt_optional_read(const RtNode& node, RtRes res) noexcept {
     const bool traced = node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut;
     return (node.shader == RtShader::Apply && (res == RtRes::Indirect || res == RtRes::Mirror || res == RtRes::Scatter ||
@@ -423,6 +423,7 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
            (node.shader == RtShader::ReflectOut && res == RtRes::SunOut) ||
            (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
            (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
+           (node.shader == RtShader::IndirectUp && (res == RtRes::NearAverage || res == RtRes::NearLight)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecOut)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
@@ -775,6 +776,12 @@ struct RtPartsRequest {
 [[nodiscard]] constexpr std::uint32_t rt_near_checker_phase(std::uint32_t parts, std::uint64_t frame_index) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
     return level == 1u || level == 2u ? 1u + static_cast<std::uint32_t>(frame_index & 1u) : 0u;
+}
+// Whether the near field runs (RtPlanInput::near_field): High's and Ultra's sky and bounce light read it, and the apply's openness where
+// the sky and bounce light or the sun's rays are off; Low and Medium with both on read nothing of it.
+[[nodiscard]] constexpr bool rt_near_wanted(std::uint32_t parts) noexcept {
+    const unsigned level = rt_part_level(parts, 2u);
+    return level == 0u || level >= 3u || rt_part_level(parts, 0u) == 0u;
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
@@ -1808,6 +1815,10 @@ struct RtPlanInput {
     // sun unshadowed (by the near field's openness) and the passes are not planned. Each part plans its own passes alone:
     // the radiance cache and the shading frame run wherever any part that shades hits does (RtPlan::cache).
     bool sun = true;
+    // The near field's rays and filter (rt_near.hlsl, rt_near_time.hlsl): High's bounce light reads them (I_far V_near plus the near
+    // light, rt_indirect_up.hlsl), and the apply's openness O where neither the sky and bounce light nor the sun's rays give it.
+    // Below High with both on nothing reads them: Low and Medium traced them for nothing (rt_near_wanted). (`near`: a Windows macro.)
+    bool near_field = true;
 };
 struct RtPlan {
     std::array<std::uint8_t, kRtNodeCount> nodes{};  // the nodes' indices in kRtNodes, in order

@@ -64,15 +64,16 @@ struct LampSurface {
     PbrTurn turn;  // within the pixel
     float body;   // how bright its body shows light
     bool shines;  // it has faces that mirror, and the preset gives them the lamps' highlights
-    bool broad;   // its highlights are so wide that its body's light alone says near enough which lamp to draw
 };
 // A light's highlight on the pixel's faces at `at`, `n`: `light` what it lays on the body there. `whole`: with what a wide
-// light's lobe loses made good (pbr_look_lit); without, near enough to choose by.
+// light's lobe loses made good (pbr_look_lit); without, near enough to choose by. A rough face's too: chosen by its body's light
+// alone, a lamp whose wide highlight lay where its light on the body was weak was seldom drawn, and shown over that small chance
+// when it was: the street's stones under Star Festival's lamps sparkled in every frame.
 float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, float3 at, float3 n, bool whole) {
     const float3 to = place.xyz - at;
     const float far_ = max(length(to), 1e-3f);
     const float facing = dot(n, to) / far_;
-    if (!on.shines || facing <= 1e-3f || (!whole && on.broad)) {
+    if (!on.shines || facing <= 1e-3f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool body = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;  // RtEmitter kind 1, a glowing mesh
@@ -92,7 +93,6 @@ float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, fl
 // How bright the pixel would show a light at `at`, `n` (its own place, or a neighbour's, as if made of the same stuff); `light`
 // what it lays on a body there.
 // (A chance to draw by, never the light shown: each kept light is shown whole, over the chance it was drawn with.)
-static const float kLampBroad = 0.55f;
 static LampSurface g_lamp_on;
 static uint g_lamp_self = 0xFFFFFFFFu;
 float lamp_shows(uint index, float3 at, float3 n, out float3 light, out float4 place, out uint slot) {
@@ -128,7 +128,7 @@ void lights_at(uint3 id) {
     }
     g_reservoirs[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // none, until the lights say otherwise
     g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    const uint level = rt_part(kPartLights);  // off: none; low: four candidates, the frame before's alone
+    const uint level = rt_part(kPartLights);  // off: none; low: four candidates, the frame before's and one beside it
     if (level == 0u) {
         g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
@@ -183,7 +183,6 @@ void lights_at(uint3 id) {
         on.turn = mirror_turn(g_guide, g_normals, pixel, guide, s.smooth_);
         on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);  // (a hit in a mirror reads a metal's light too)
         on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
-        on.broad = on.s.roughness > kLampBroad && !(on.s.coat > 0.0f && on.s.coat_roughness <= kLampBroad);
         uint seed = rt_hash(id.x + id.y * 8192u + g_more.y * 9781u + 4099u);
         // This frame's candidates: the canonical reservoir (RIS: its contribution weight W, the sum of the candidates'
         // weights over their count and its light's target here).
@@ -252,7 +251,9 @@ void lights_at(uint3 id) {
             const float3 before = rt_eye_ray(g_ray_before, was) * away_before;
             const float3 facing_before = float3(dot(g_before[0].xyz, s.smooth_), dot(g_before[1].xyz, s.smooth_), dot(g_before[2].xyz, s.smooth_));
             const float3 move = float3(g_before[0].w, g_before[1].w, g_before[2].w);
-            const uint asked = level >= 2u ? (rt_part_ultra(kPartLights) ? 3u : 2u) : 1u;
+            // The frame before's own reservoir and one beside it (two beside it at Ultra). Low too: with its own alone its few
+            // candidates (four a frame, half the pixels) reached a street of lamps one by one, and every stone flickered.
+            const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;
             for (uint j = 0u; j < asked; ++j) {
                 float2 from_at = was;
                 if (j != 0u) {

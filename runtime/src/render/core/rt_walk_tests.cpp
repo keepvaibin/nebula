@@ -314,6 +314,7 @@ bool the_indirect_light_plans_its_passes() {
                                    res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                                  (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
                                  (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
+                                 (node.shader == RtShader::IndirectUp && (res == RtRes::NearAverage || res == RtRes::NearLight)) ||
                                  (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
@@ -1850,6 +1851,10 @@ bool the_cache_traces_1440ps_paths_at_4k() {
     ok &= expect(rt_near_checker_phase(kRtPartsHigh, 7u) == 0u && rt_near_checker_phase(kRtPartsUltra, 6u) == 0u &&
                      rt_near_checker_phase(rt_parts_without(kRtPartsHigh, 2u), 6u) == 0u,
                  "High and Ultra (and no traced bounce) trace every pixel");
+    ok &= expect(!rt_near_wanted(kRtPartsLow) && !rt_near_wanted(kRtPartsMedium) && rt_near_wanted(kRtPartsHigh) && rt_near_wanted(kRtPartsUltra),
+                 "the near field at High and Ultra, where the bounce light reads it");
+    ok &= expect(rt_near_wanted(rt_parts_without(kRtPartsMedium, 0u)) && rt_near_wanted(rt_parts_without(kRtPartsLow, 2u)),
+                 "and below them where the sun's rays or the sky and bounce light are off: the apply's openness reads it");
     return ok;
 }
 
@@ -2651,8 +2656,16 @@ bool the_near_field_reads_only_its_own_history() {
     // Another size makes the images anew.
     const auto larger = [](RtFrameInput& in) { in.width = 1280u; in.height = 720u; };
     ok &= expect(none(frame(larger)) && there(frame(larger)), "another size starts it again, once");
-    // Below High the checkerboard goes on whatever the history: the pixels it leaves out are filled from this frame's.
-    const auto low = [](RtFrameInput& in) { in.parts = rt_parts_of_quality(0u); in.cut = true; };
+    // Low and Medium with the sun's rays and the sky and bounce light on read nothing of the near field (RtPlanInput::near_field): it is
+    // not planned, and High after them starts it again. Planted: the near field planned at every level.
+    for (const unsigned quality : {0u, 1u}) {
+        ok &= expect(!frame([quality](RtFrameInput& in) { in.parts = rt_parts_of_quality(quality); }).ran,
+                     "Low and Medium with the sun and the sky on run no near field");
+    }
+    ok &= expect(none(frame(plain)) && there(frame(plain)), "High after them starts it again, once");
+    // Below High the checkerboard goes on whatever the history: the pixels it leaves out are filled from this frame's. The sun's
+    // rays off, the apply's openness reads the near field at Low.
+    const auto low = [](RtFrameInput& in) { in.parts = rt_parts_without(rt_parts_of_quality(0u), 0u); in.cut = true; };
     const Told first = frame(low), second = frame(low);
     ok &= expect(none(first) && none(second) && first.phase != 0u && second.phase != 0u && first.phase != second.phase,
                  "a checkerboard without history still alternates");
@@ -3334,6 +3347,22 @@ bool the_stage_rows_are_read() {
                  "a ball of still water takes its kind's grey loss without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
+    // The owner's night over Star Festival's cooked row (kRtStageLooks): ambient 1.0, the sky's light 0.55 and the moon (sun gain) 0.42
+    // whatever the row says, every other cell the row's; another stage keeps its own gains. Planted: the look not laid over the row.
+    // The ambient a third of what it was: 1.6 on the display's encoding was 1.6^2.4 = 3.1 times the light (rt_records.cpp).
+    RtStageTable night;
+    ok &= expect(night.read("stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\texposure low\n"
+                            "PeachCastleGardenGalaxy\t-0.299 0.906 -0.299\t1.15\t0.0175\t1.6\t3\t40\n"
+                            "OtherGalaxy\t\t1.15\t\t1.6\t3\n") == 2u,
+                 "Star Festival's row and another are read");
+    const RtStage* garden = night.find(rt_stage_hash("PeachCastleGardenGalaxy"));
+    const RtStage* other = night.find(rt_stage_hash("OtherGalaxy"));
+    ok &= expect(garden != nullptr && garden->ambient_gain == 1.0f && garden->sky_gain == 0.55f && garden->sun_gain == 0.42f &&
+                     garden->sun_size == 0.0175f && garden->exposure_low == 40.0f && garden->sun == RtStage::Sun::Fixed,
+                 "Star Festival's night: ambient 1.0, sky 0.55, moon 0.42; the rest as cooked");
+    ok &= expect(std::pow(1.6, 2.4) > 3.0 && std::pow(1.0, 2.4) == 1.0, "the ambient's gain on the display's encoding: 1.6 was 3.1 times the light");
+    ok &= expect(other != nullptr && other->sky_gain == 3.0f && other->sun_gain == 1.15f && other->ambient_gain == 1.6f,
+                 "another stage keeps its row's gains");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
     ok &= expect(rt_stage_exposure(0.0f, 0.0f, 60.0f, 90.0f) == 60.0f && rt_stage_exposure(1.0f, 1.0f, 60.0f, 90.0f) == 90.0f,
                  "a stage's exposure lies between its row's limits");
