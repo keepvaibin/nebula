@@ -2550,13 +2550,13 @@ void RenderCore::rt_review_hidden() {
     // that view; over it the picture was fogged twice and its edges warped) and a sea's bloom (OCEAN_BOWL_BLOOM,
     // OCEAN_RING_BLOOM: over the traced water it brightened it twice). Beside them, the blended surfaces traced as solids
     // (a normal-mapped object, a lit prop), which the raster draws as solids (frame_solid_site).
+    const std::uint32_t parts = rt_requested_parts();
+    // The reference traces no clear layer (RtPlan::clear): its stand-ins stay the game's there, as with Clear off.
+    // OCEAN_SPHERE_ENV was left out whatever the setting: with Clear off, on the toggle's first frames and under
+    // the reference, a water sphere showed no water at all (C5).
+    const bool clear_traced = core::rt_part_level(parts, 4u) != 0u && rt_->clear_ready() &&  // (made: RTQA-051)
+                              !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
     {
-        const std::uint32_t parts = rt_requested_parts();
-        // The reference traces no clear layer (RtPlan::clear): its stand-ins stay the game's there, as with Clear off.
-        // OCEAN_SPHERE_ENV was left out whatever the setting: with Clear off, on the toggle's first frames and under
-        // the reference, a water sphere showed no water at all (C5).
-        const bool clear_traced = core::rt_part_level(parts, 4u) != 0u && rt_->clear_ready() &&  // (made: RTQA-051)
-                                  !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference);
         const bool under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
         // The tracer's point: draws before it are in the depth it reads.
         std::uint32_t tracer_at = list.pass_count;
@@ -2666,7 +2666,10 @@ void RenderCore::rt_review_hidden() {
             // A stand-in hides whatever map it reads, a mirror's view too: Freezeflame's FaceMat (iceringiceplanet,
             // hidden by its row) laid the game's own mirror view, a shifted upright Mario, over the traced reflection
             // under the ice (RTAAA-022). The lake sheet the view was once kept for (BackFaceMat) is traced glass now.
-            if (look.hidden && !look.lens) {
+            // A stand-in of the clear class (water, falling water, glass: the cup fall's back-face twin, a water sphere's
+            // inside) is hidden for the clear layer, which traces that body in its place: with the clear layer untraced
+            // (Water, Glass and Crystals off, its first frames, the reference) it is the game's own again.
+            if (look.hidden && !look.lens && (clear_traced || !rt_class_clear(look.look & 255u))) {
                 hidden.push_back(i);
                 continue;
             }
@@ -2688,8 +2691,11 @@ void RenderCore::rt_review_hidden() {
             // into the sand by the ground's own place, and the player under it is seen through it, not as a mark.
             // Falling water drawn opaque too (Beach Bowl's fall, ExFallMatSplash_v): met as ground, it was lit as rock
             // by the tracer, a dull grey sheet where the game shows its cyan art.
+            // Only where the clear layer is traced (`clear_traced`): it is the one that draws this water in its place.
+            // With Water, Glass and Crystals off (and under the reference) nothing did, and Beach Bowl's falls were
+            // gone, bare rock and their foam in the air (gold6 playtest): there the water stays the game's own draw.
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
-            if (rt_class_water(look.look & 255u) && (state & kRtBlendBits) == 0u &&
+            if (clear_traced && rt_class_water(look.look & 255u) && (state & kRtBlendBits) == 0u &&
                 (state & kRtDepthWrite) != 0u && rt_->geometry().name(std::uint64_t{item.mesh}) != 0u) {
                 hidden.push_back(i);
             }
@@ -4963,6 +4969,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             words[13] = walk_previous_[item.block] + add;
             words[14] = look.through;
             words[15] = look.index;
+            // Water the game draws unblended (Beach Bowl's falls, ExFallMatSplash_v; a shore's shallows), the clear layer's,
+            // where that layer is untraced (Water, Glass and Crystals off, its first frames, the reference): nothing traces its
+            // body, so it shows itself, the game's own draw of it at its place (rt_surface.hlsl rt_shows_itself), as the
+            // title's far Earth does. Lit as a surface by its first map alone, a fall was a smooth dark band with none of
+            // the running foam its second map and warp lay over it (gold6 playtest; the original and enhanced looks' art).
+            if (second && (state & kRtBlendBits) == 0u && rt_class_water(look_class) &&
+                !(core::rt_part_level(rt_requested_parts(), 4u) != 0u && rt_->clear_ready() &&
+                  !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseReference))) {
+                words[15] |= core::kRtLookShowsItself;
+            }
             // The skin of a shape the game draws fur over (the frame's fur draws: its slot and the shape its part names).
             if (!second && item.slot != 0u && !rt_->frame_fur_shapes.empty() &&
                 std::binary_search(rt_->frame_fur_shapes.begin(), rt_->frame_fur_shapes.end(), core::rt_fur_key(item.slot, item.part))) {
