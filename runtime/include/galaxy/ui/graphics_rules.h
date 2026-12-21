@@ -127,43 +127,35 @@ inline Normalized normalize(render::RenderConfig& render, const Capabilities& ca
 // ---- DLSS's mode and the choices that bring one another (gold6 playtest, 2026-12-20). One rule for every way a row is
 // changed (keys, a controller, the mouse, touch): the rows call these, and so do the tests.
 
-// DLSS's named modes in the order the DLSS MODE row lists them, each by its render scale (render_config.h's exact ratios:
-// 67 is 1/1.5, 58 1/1.7, 33 1/3). DLSS has no ultra quality mode: a scale of 77 is a size of the player's own (CUSTOM), run
-// with the nearest mode's model (render::detail::nearest_mode).
+// DLSS's five modes in the order the DLSS MODE row lists them, each by its render scale (render::kDlssModeScales), and no
+// other: no CUSTOM, no DLAA (gold6 playtest, 2026-12-21). ULTRA QUALITY draws 77 percent with DLSS's quality model
+// (streamline_common.h dlss_mode). A scale of no mode runs at the nearest mode (render::render_scale_run), which the row names.
 struct DlssModeName {
     const char* name;
     unsigned scale;
 };
 inline constexpr std::array<DlssModeName, 5> kDlssModes{
-    {{"DLAA", 100u}, {"QUALITY", 67u}, {"BALANCED", 58u}, {"PERFORMANCE", 50u}, {"ULTRA PERFORMANCE", 33u}}};
-inline constexpr unsigned kDlssModeCustom = static_cast<unsigned>(kDlssModes.size());
+    {{"ULTRA QUALITY", 77u}, {"QUALITY", 67u}, {"BALANCED", 58u}, {"PERFORMANCE", 50u}, {"ULTRA PERFORMANCE", 33u}}};
 inline constexpr unsigned kDlssQualityScale = 67u;
-
-// The mode a render scale is, or kDlssModeCustom.
-[[nodiscard]] constexpr unsigned dlss_mode_of(unsigned scale) noexcept {
+static_assert([] {
     for (unsigned i = 0; i < kDlssModes.size(); ++i) {
-        if (kDlssModes[i].scale == scale) return i;
+        if (kDlssModes[i].scale != render::kDlssModeScales[kDlssModes.size() - 1u - i]) return false;
     }
-    return kDlssModeCustom;
+    return true;
+}(), "the DLSS MODE row lists exactly the scales DLSS runs at");
+
+// The mode DLSS runs for a render scale: the one it is, or the nearest (render::render_scale_run). Always one of the five.
+[[nodiscard]] constexpr unsigned dlss_mode_of(unsigned scale) noexcept {
+    const unsigned runs = render::render_scale_run(scale, 3u);
+    for (unsigned i = 0; i < kDlssModes.size(); ++i) {
+        if (kDlssModes[i].scale == runs) return i;
+    }
+    return 0u;
 }
-// The named mode one step from `scale` (the list's order, larger scales first): from a size of the player's own, the
-// nearest named one that way.
+// The mode one step from the one `scale` runs (the list's order, larger scales first), held at the ends.
 [[nodiscard]] constexpr unsigned dlss_mode_step(unsigned scale, int delta) noexcept {
-    const unsigned at = dlss_mode_of(scale);
-    if (at != kDlssModeCustom) {
-        const int next = static_cast<int>(at) + (delta < 0 ? -1 : delta > 0 ? 1 : 0);
-        return kDlssModes[static_cast<unsigned>(std::clamp(next, 0, static_cast<int>(kDlssModes.size()) - 1))].scale;
-    }
-    if (delta < 0) {  // toward the larger scales
-        for (std::size_t i = kDlssModes.size(); i-- > 0;) {
-            if (kDlssModes[i].scale > scale) return kDlssModes[i].scale;
-        }
-        return kDlssModes.front().scale;
-    }
-    for (const DlssModeName& mode : kDlssModes) {
-        if (mode.scale < scale) return mode.scale;
-    }
-    return kDlssModes.back().scale;
+    const int next = static_cast<int>(dlss_mode_of(scale)) + (delta < 0 ? -1 : delta > 0 ? 1 : 0);
+    return kDlssModes[static_cast<unsigned>(std::clamp(next, 0, static_cast<int>(kDlssModes.size()) - 1))].scale;
 }
 // Whether the draft shows DLSS's mode: DLSS chosen (by the player, or with Ray Reconstruction), or AUTO running it.
 [[nodiscard]] constexpr bool dlss_mode_shown(const render::RenderConfig& render, const Capabilities& can) noexcept {

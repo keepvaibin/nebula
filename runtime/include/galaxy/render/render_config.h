@@ -356,14 +356,23 @@ struct RenderConfig {
                                            UpscalerChoice::MetalFx};
     return engine < 7u ? kChoices[engine] : UpscalerChoice::Off;
 }
-// The scale an upscaler runs at for one asked for: at most the output's size with an upscaler; DLSS has no mode between a
-// third and a half, so there it takes the nearer of the two.
+// DLSS's five modes by render scale (gold6 playtest, 2026-12-21: ultra performance, performance, balanced, quality, ultra
+// quality, and nothing else): 33 is 1/3, 50 1/2, 58 1/1.7, 67 1/1.5, 77 1/1.3.
+inline constexpr std::array<unsigned, 5> kDlssModeScales{33u, 50u, 58u, 67u, 77u};
+// The scale an upscaler runs at for one asked for: at most the output's size with an upscaler. DLSS runs only at its five
+// modes: any other scale (a config.ini's 100 or 85, a 40) runs at the nearest of them, the larger on a tie.
 [[nodiscard]] constexpr unsigned render_scale_run(unsigned percent, unsigned engine) noexcept {
     percent = std::clamp(percent, kRenderScaleMin, kRenderScaleMax);
     if (engine == 0u) return percent;
-    if (percent > 100u) return 100u;
-    if (engine == 3u && percent < 50u) return percent < 42u ? 33u : 50u;
-    return percent;
+    if (percent > 100u) percent = 100u;
+    if (engine != 3u) return percent;
+    unsigned best = kDlssModeScales[0];
+    for (const unsigned mode : kDlssModeScales) {
+        const unsigned distance = percent > mode ? percent - mode : mode - percent;
+        const unsigned now = percent > best ? percent - best : best - percent;
+        if (distance <= now) best = mode;
+    }
+    return best;
 }
 // The fields above marked "derived", from cfg.chosen. `auto_upscaler`: what Auto is on this device (engine numbering).
 inline void derive_engine_fields(RenderConfig& cfg, unsigned auto_upscaler) noexcept;

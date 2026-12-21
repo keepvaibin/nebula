@@ -18,8 +18,9 @@ constexpr const char* kUpscalers[] = {"OFF", "FSR 1", "FSR 3", "DLSS", "XESS", "
 // A row's change to the choices: the rules settled, and the fields the renderers read with them.
 void settle(RenderConfig& draft, const GraphicsPageState& state) { (void)normalize(draft, state.can); }
 
-// RENDER SCALE's steps. Above the internal resolution only without an upscaler.
+// RENDER SCALE's steps. Above the internal resolution only without an upscaler; with DLSS only its five modes.
 std::vector<unsigned> scale_steps(const RenderConfig& render) {
+    if (render.upscaler == kEngineDlss) return {render::kDlssModeScales.begin(), render::kDlssModeScales.end()};
     std::vector<unsigned> steps(kRenderScaleSteps.begin(), kRenderScaleSteps.end());
     if (render.chosen.upscaler == UpscalerChoice::Off) steps.insert(steps.end(), {125u, 150u, 200u});
     return steps;
@@ -239,11 +240,12 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
     }
     if (dlss_mode_shown(render, state.can)) {
         // DLSS's mode, right under UPSCALING while DLSS is chosen or AUTO runs it: the same value as RENDER SCALE (one
-        // setting, two rows), named. A scale that is no mode of DLSS's (77 percent) is the player's own: CUSTOM, kept.
+        // setting, two rows), named. Always one of DLSS's five modes: a scale that is none (a config.ini's 100) runs at
+        // the nearest mode, and the row names that mode and its scale, never the one asked for.
         const unsigned scale = render.chosen.render_scale;
         const unsigned mode = dlss_mode_of(scale);
-        std::string value = mode == kDlssModeCustom ? std::string("CUSTOM") : std::string(kDlssModes[mode].name);
-        std::snprintf(text, sizeof(text), " (%u%%)", scale);
+        std::string value = kDlssModes[mode].name;
+        std::snprintf(text, sizeof(text), " (%u%%)", kDlssModes[mode].scale);
         value += text;
         std::string help = "HOW MANY PIXELS DLSS DRAWS BEFORE IT REBUILDS THE PICTURE. FEWER RUN FASTER";
         if (host.link.kind == GraphicsLinkKind::DlssPinned && host.link.holds(render.chosen)) {
@@ -255,9 +257,6 @@ std::vector<SettingsRow> graphics_page(const RenderConfig& render, const Graphic
         if (runs_at != scale) {
             std::snprintf(text, sizeof(text), ". DLSS RUNS AT %u%%", runs_at);
             help += text;
-        } else if (mode == kDlssModeCustom) {
-            // DLSS takes any size between its modes' and runs the nearest mode's model at it (streamline_common.h).
-            help += std::string(". DLSS MODEL FOR THIS SIZE: ") + kDlssModes[render::detail::nearest_mode(scale, true)].name;
         }
         if (state.output_size.first != 0u && state.output_size.second != 0u) {
             // The three sizes: what is drawn, what DLSS makes (the internal resolution), what the screen shows.

@@ -365,7 +365,7 @@ void dlss_mode_workflow() {
     check(config.chosen.upscaler == UpscalerChoice::Fsr3 && config.chosen.frame_generation == FrameGeneration::Fsr,
           "stepping back brings FSR and its frames back");
 
-    // The owner's profile: High, DLSS at 77 percent, BUILT-IN. Opening changes nothing; 77 is CUSTOM, kept by RR.
+    // The owner's profile: High, DLSS at 77 percent, BUILT-IN. Opening changes nothing; 77 is ULTRA QUALITY, kept by RR.
     config = config_of(UpscalerChoice::Dlss, Look::RayTraced);
     config.chosen.render_scale = 77u;
     config.chosen.rt_denoiser = RtDenoiser::BuiltIn;
@@ -373,9 +373,8 @@ void dlss_mode_workflow() {
     const RenderConfig owner = config;
     (void)graphics_page(config, host);
     check(config == owner, "opening the page changes no setting");
-    check(value_of(host, config, "  DLSS MODE") == "CUSTOM (77%)", "77 percent is CUSTOM, as it is");
-    check(help_of(host, config, "  DLSS MODE").find("DLSS MODEL FOR THIS SIZE: QUALITY") != std::string::npos,
-          "and says the model DLSS runs at it");
+    check(value_of(host, config, "  DLSS MODE") == "ULTRA QUALITY (77%)", "77 percent is ULTRA QUALITY");
+    check(help_of(host, config, "  DLSS MODE").find("DLSS RUNS AT") == std::string::npos, "and runs as it is");
     step(host, config, "  DENOISER", -1);
     check(config.chosen.rt_denoiser == RtDenoiser::RayReconstruction && config.chosen.render_scale == 77u &&
               config.chosen.upscaler == UpscalerChoice::Dlss,
@@ -396,21 +395,52 @@ void dlss_mode_workflow() {
     step(host, config, "  DENOISER", 1);
     check(config.chosen.rt_denoiser == RtDenoiser::BuiltIn && config.chosen.upscaler == UpscalerChoice::Dlss, "BUILT-IN keeps DLSS");
 
-    // DLSS MODE's steps: from CUSTOM to the nearest named mode each way, then along the five, with their ends.
+    // DLSS MODE's steps: the five modes and no other (gold6 playtest, 2026-12-21), with their ends.
     config.chosen.render_scale = 77u;
     step(host, config, "  DLSS MODE", -1);
-    check(config.chosen.render_scale == 100u && value_of(host, config, "  DLSS MODE") == "DLAA (100%)", "77 up to DLAA");
-    step(host, config, "  DLSS MODE", -1);
-    check(config.chosen.render_scale == 100u, "DLAA is the end");
+    check(config.chosen.render_scale == 77u && value_of(host, config, "  DLSS MODE") == "ULTRA QUALITY (77%)",
+          "ULTRA QUALITY is the end");
     for (const unsigned expected : {67u, 58u, 50u, 33u, 33u}) {
         step(host, config, "  DLSS MODE", 1);
         check(config.chosen.render_scale == expected, "QUALITY, BALANCED, PERFORMANCE, ULTRA PERFORMANCE, the end");
     }
     check(value_of(host, config, "  DLSS MODE") == "ULTRA PERFORMANCE (33%)", "the last mode");
-    config.chosen.render_scale = 40u;
-    check(value_of(host, config, "  DLSS MODE") == "CUSTOM (40%)" &&
-              help_of(host, config, "  DLSS MODE").find("DLSS RUNS AT 33%") != std::string::npos,
-          "a size DLSS cannot take says the one it runs at");
+    for (const unsigned expected : {50u, 58u, 67u, 77u, 77u}) {
+        step(host, config, "  DLSS MODE", -1);
+        check(config.chosen.render_scale == expected, "and back up to ULTRA QUALITY");
+    }
+    // A scale that is no mode (a config.ini's) runs at the nearest mode, and the row names that mode: never CUSTOM, never
+    // DLAA, never a size DLSS does not run.
+    struct Nearest {
+        unsigned asked;
+        const char* named;
+        const char* said;
+    };
+    const Nearest nearest[] = {{25u, "ULTRA PERFORMANCE (33%)", "DLSS RUNS AT 33%"}, {40u, "ULTRA PERFORMANCE (33%)", "DLSS RUNS AT 33%"},
+                               {42u, "PERFORMANCE (50%)", "DLSS RUNS AT 50%"},        {54u, "BALANCED (58%)", "DLSS RUNS AT 58%"},
+                               {62u, "BALANCED (58%)", "DLSS RUNS AT 58%"},           {63u, "QUALITY (67%)", "DLSS RUNS AT 67%"},
+                               {72u, "ULTRA QUALITY (77%)", "DLSS RUNS AT 77%"},      {85u, "ULTRA QUALITY (77%)", "DLSS RUNS AT 77%"},
+                               {100u, "ULTRA QUALITY (77%)", "DLSS RUNS AT 77%"},     {200u, "ULTRA QUALITY (77%)", "DLSS RUNS AT 77%"}};
+    for (const Nearest& n : nearest) {
+        config.chosen.render_scale = n.asked;
+        check(value_of(host, config, "  DLSS MODE") == n.named, "a scale of no mode names the mode DLSS runs");
+        check(help_of(host, config, "  DLSS MODE").find(n.said) != std::string::npos, "and says the scale it runs at");
+    }
+    for (unsigned asked = galaxy::render::kRenderScaleMin; asked <= galaxy::render::kRenderScaleMax; ++asked) {
+        config.chosen.render_scale = asked;
+        const std::string value = value_of(host, config, "  DLSS MODE");
+        bool listed = false;
+        for (const DlssModeName& mode : kDlssModes) {
+            listed = listed || value == std::string(mode.name) + " (" + std::to_string(mode.scale) + "%)";
+        }
+        check(listed, "every scale shows one of the five modes");
+    }
+    // RENDER SCALE under DLSS steps through the same five and ends at ULTRA QUALITY.
+    config.chosen.render_scale = 67u;
+    step(host, config, "RENDER SCALE", 1);
+    check(config.chosen.render_scale == 77u, "RENDER SCALE up to 77");
+    step(host, config, "RENDER SCALE", 1);
+    check(config.chosen.render_scale == 77u, "and no further with DLSS");
 
     // AUTO that runs DLSS shows its mode; choosing one makes the upscaler DLSS, said.
     config = config_of(UpscalerChoice::Auto, Look::RayTraced);
