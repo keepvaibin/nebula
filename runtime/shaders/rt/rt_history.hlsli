@@ -90,11 +90,16 @@ float3 rt_hold(float3 history, float3 hue, RtShort s) {
 float rt_ray_light(float first, float square, RtShort was) {
     return max(first > 1e-6f ? square / first : 0.0f, was.mean > 1e-6f ? (was.mean * was.mean + was.spread * was.spread) / was.mean : 0.0f);
 }
-// The most a ray may bring where one brings `usual`: kRtOutlier more of log1p, so twice and more again of a bright light, and
-// in the dark no more than would show. In the picture's own white (the composite gives the light as it is: no exposure).
-static const float kRtOutlier = 1.1f;
+// The most a ray may bring where one brings `usual`: kRtOutlier more of log(headroom + usual), headroom - 1 more again. The
+// headroom is a white's worth (log1p: twice and more again of a bright light, so a light one ray in a hundred meets is kept whole)
+// down to kRtOutlierFloor, a thousandth of white, as the usual light falls to none (kRtOutlierDark of it: a quarter of white and up
+// keeps the whole). In the picture's own white (the composite gives the light as it is: no exposure). With a white's headroom in
+// a pitch-black place (usual 0) one stray ray brought 2.0, a hundred and fifty times the light about it, and the steps over space
+// kept it as a red or blue speck on Mario's gloves.
+static const float kRtOutlier = 1.1f, kRtOutlierFloor = 0.001f, kRtOutlierDark = 4.0f;
 float rt_outlier(float usual) {
-    return exp(log(1.0f + max(usual, 0.0f)) + kRtOutlier) - 1.0f;
+    const float u = max(usual, 0.0f), headroom = clamp(kRtOutlierDark * u, kRtOutlierFloor, 1.0f);
+    return (u + headroom) * exp(kRtOutlier) - headroom;
 }
 
 // ---- A shadow's history (rt_sun_time.hlsl): each ray a coin toss, lit or not.
