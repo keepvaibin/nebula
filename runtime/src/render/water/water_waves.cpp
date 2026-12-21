@@ -130,13 +130,15 @@ float directional_spread(const WaveSpectrum& s, float theta) noexcept {
            kSpreadBehind * spread_lobe(sp, d - static_cast<float>(kPiD));
 }
 
-float short_wave_share(float k) noexcept {
-    if (!(k > 0.0f)) return 1.0f;
-    const float from = 2.0f * kPi / (2.0f * kShortWaveFrom);  // an octave longer: whole
+float wave_shape(float k) noexcept {
+    if (!(k > 0.0f)) return kLongWaveGain;
+    const float from = 2.0f * kPi / kLongWaveFrom;
     const float to = 2.0f * kPi / kShortWaveFrom;
-    const float a = std::clamp(std::log(k / from) / std::log(to / from), 0.0f, 1.0f);
+    const float a = std::log(k / from) / std::log(to / from);
+    if (!(a > 0.0f)) return kLongWaveGain;
+    if (a >= 1.0f) return kShortWaveShare;
     const float eased = a * a * (3.0f - 2.0f * a);
-    return 1.0f + (kShortWaveShare - 1.0f) * eased;
+    return kLongWaveGain + (kShortWaveShare - kLongWaveGain) * eased;
 }
 
 std::array<CascadeBand, 3> cascade_bands() noexcept {
@@ -174,7 +176,7 @@ std::vector<std::complex<float>> initial_spectrum(const WaveSpectrum& spectrum, 
             // The wave vector and its opposite each carry this much into the field (evaluate_cascade: h0(k) and conj(h0(-k))),
             // and xi's square is 2 on the mean: a quarter, so the sea's variance is the spectrum's. (By half, the sea stood
             // 1.4 times its wind's height.)
-            const double amp = std::sqrt(sk * dk * dk / 4.0) * static_cast<double>(short_wave_share(k));
+            const double amp = std::sqrt(sk * dk * dk / 4.0) * static_cast<double>(wave_shape(k));
             h0[static_cast<std::size_t>(m) * n + i] =
                 std::complex<float>(static_cast<float>(xi.real() * amp), static_cast<float>(xi.imag() * amp));
         }

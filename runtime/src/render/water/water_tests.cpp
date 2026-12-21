@@ -652,14 +652,17 @@ void test_fft() {
     }
     check(initial_spectrum(spectrum, 1, 7) == h0[1], "h~0 is the same from the same seed");
 
-    // The sea stands as high as its wind's spectrum says: four times the root of its integral over the cascades' bands, which
-    // the mean of eight seeds' squares comes to within 5 %. (By the amplitude of twice the energy it stood 1.41 times as high.)
+    // The sea stands as high as its wind's spectrum says: four times the root of its integral over the cascades' bands, each
+    // wave's height by its shape (wave_shape), which the mean of eight seeds' squares comes to within 5 %. (By the amplitude of
+    // twice the energy it stood 1.41 times as high.)
     {
         double energy = 0.0, made = 0.0;
         constexpr int kSteps = 20000;
         const double lo = dispersion(bands[0].k_min), hi = dispersion(bands[2].k_max);
         for (int i = 0; i < kSteps; ++i) {
-            energy += double{jonswap(spectrum, static_cast<float>(lo + (hi - lo) * (i + 0.5) / kSteps))} * (hi - lo) / kSteps;
+            const double w = lo + (hi - lo) * (i + 0.5) / kSteps;
+            const double shape = wave_shape(static_cast<float>(w * w / kGravity));
+            energy += double{jonswap(spectrum, static_cast<float>(w))} * shape * shape * (hi - lo) / kSteps;
         }
         for (std::uint32_t seed = 1; seed <= 8u; ++seed) {
             for (std::uint32_t c = 0; c < 3u; ++c) {
@@ -4015,36 +4018,40 @@ void test_calm_swell() {
           "swell: the shaders' height and slope take the scale, as bowl_height and bowl_gradient do");
 }
 
-// gold6 playtest: fewer small ripples. Waves shorter than kShortWaveFrom keep kShortWaveShare of their height and slope, the
-// long ones all of theirs, and the share between is smooth; the sea's own wind sets the rest.
-void test_short_waves() {
-    const float k_from = 2.0f * std::numbers::pi_v<float> / kShortWaveFrom;
-    check(short_wave_share(k_from) == kShortWaveShare && short_wave_share(k_from * 8.0f) == kShortWaveShare &&
-              short_wave_share(k_from * 0.5f) == 1.0f && short_wave_share(k_from * 0.1f) == 1.0f,
-          "short waves: the share is kShortWaveShare below kShortWaveFrom, whole an octave above");
-    float last = 1.0f, step = 0.0f;
-    for (int i = 0; i <= 200; ++i) {
-        const float s = short_wave_share(k_from * 0.5f * std::pow(2.0f, static_cast<float>(i) / 200.0f));
+// gold6 playtest: fewer waves, larger ones with a few smaller between. Waves longer than kLongWaveFrom stand kLongWaveGain of their
+// height, waves shorter than kShortWaveFrom keep kShortWaveShare of theirs and of their slope, and the scale between is smooth.
+void test_wave_shape() {
+    constexpr float tau = 2.0f * std::numbers::pi_v<float>;
+    const float k_long = tau / kLongWaveFrom, k_short = tau / kShortWaveFrom;
+    const auto close_to = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    check(close_to(wave_shape(k_long), kLongWaveGain) && wave_shape(k_long * 0.1f) == kLongWaveGain &&
+              close_to(wave_shape(k_short), kShortWaveShare) && wave_shape(k_short * 8.0f) == kShortWaveShare,
+          "wave shape: kLongWaveGain over kLongWaveFrom, kShortWaveShare under kShortWaveFrom");
+    check(kLongWaveGain > 1.0f && kShortWaveShare < 1.0f && kLongWaveFrom > kShortWaveFrom, "wave shape: long waves taller, short ones lower");
+    float last = kLongWaveGain, step = 0.0f;
+    for (int i = 0; i <= 400; ++i) {
+        const float s = wave_shape(k_long * std::pow(k_short / k_long, static_cast<float>(i) / 400.0f));
         step = std::max(step, std::fabs(s - last));
-        check(s <= last + 1e-6f, "short waves: the share only falls toward the short waves");
+        check(s <= last + 1e-6f, "wave shape: the scale only falls toward the short waves");
         last = s;
     }
-    check(step < 0.01f, "short waves: no step in the share");
-    // The finer cascades' slope by the share, the widest's height within 1 % (the share reaches only its shortest waves).
+    check(step < 0.02f, "wave shape: no step in the scale");
+    // A bowl's sea (the cooked wind): the finer cascades' slope by the share, the widest cascade's height up (its peak taller),
+    // and more of the sea's slope in the peak's waves than in the short ones (fewer waves seen, larger ones).
     WaveSpectrum spectrum;
-    const auto cascades = [&spectrum](float share_of_short) {
+    const auto cascades = [&spectrum](bool shaped) {
         std::array<CascadeConstants, 3> out{};
         for (std::uint32_t c = 0; c < 3u; ++c) {
             std::vector<std::complex<float>> h0 = initial_spectrum(spectrum, c, 7u);
-            if (share_of_short != kShortWaveShare) {
-                // The field without the share: each cell back by its own share.
+            if (!shaped) {
+                // The field without the shape: each cell back by its own scale.
                 for (std::uint32_t m = 0; m < WaveSpectrum::kSize; ++m) {
                     for (std::uint32_t i = 0; i < WaveSpectrum::kSize; ++i) {
                         const float tile = WaveSpectrum::kTiles[c];
-                        const float kx = 2.0f * std::numbers::pi_v<float> * (static_cast<float>(i) - 128.0f) / tile;
-                        const float kz = 2.0f * std::numbers::pi_v<float> * (static_cast<float>(m) - 128.0f) / tile;
+                        const float kx = tau * (static_cast<float>(i) - 128.0f) / tile;
+                        const float kz = tau * (static_cast<float>(m) - 128.0f) / tile;
                         const float k = std::sqrt(kx * kx + kz * kz);
-                        if (k > 0.0f) h0[m * WaveSpectrum::kSize + i] /= short_wave_share(k);
+                        if (k > 0.0f) h0[m * WaveSpectrum::kSize + i] /= wave_shape(k);
                     }
                 }
             }
@@ -4052,15 +4059,38 @@ void test_short_waves() {
         }
         return out;
     };
-    const auto now = cascades(kShortWaveShare), before = cascades(1.0f);
-    std::printf("short waves: slope rms %.4f %.4f %.4f (before %.4f %.4f %.4f), height %.2f %.2f %.2f (before %.2f %.2f %.2f)\n",
+    const auto now = cascades(true), before = cascades(false);
+    std::printf("wave shape: slope rms %.4f %.4f %.4f (before %.4f %.4f %.4f), height %.2f %.2f %.2f (before %.2f %.2f %.2f)\n",
                 now[0].slope_rms, now[1].slope_rms, now[2].slope_rms, before[0].slope_rms, before[1].slope_rms, before[2].slope_rms,
                 now[0].significant_height, now[1].significant_height, now[2].significant_height, before[0].significant_height,
                 before[1].significant_height, before[2].significant_height);
     for (std::uint32_t c = 1; c < 3u; ++c) {
-        check(std::fabs(now[c].slope_rms / before[c].slope_rms - kShortWaveShare) < 0.01f, "short waves: the finer cascades' slope by the share");
+        check(std::fabs(now[c].slope_rms / before[c].slope_rms - kShortWaveShare) < 0.01f, "wave shape: the finer cascades' slope by the share");
     }
-    check(std::fabs(now[0].significant_height / before[0].significant_height - 1.0f) < 0.01f, "short waves: the long waves' height is kept");
+    check(now[0].significant_height / before[0].significant_height > 1.0f + 0.5f * (kLongWaveGain - 1.0f),
+          "wave shape: the widest cascade's waves taller");
+    const auto long_share = [&spectrum, tau, k_long](bool shaped) {
+        double long_slope = 0.0, all_slope = 0.0;
+        for (std::uint32_t c = 0; c < 3u; ++c) {
+            const std::vector<std::complex<float>> h0 = initial_spectrum(spectrum, c, 7u);
+            const float tile = WaveSpectrum::kTiles[c];
+            for (std::uint32_t m = 0; m < WaveSpectrum::kSize; ++m) {
+                for (std::uint32_t i = 0; i < WaveSpectrum::kSize; ++i) {
+                    const float kx = tau * (static_cast<float>(i) - 128.0f) / tile, kz = tau * (static_cast<float>(m) - 128.0f) / tile;
+                    const float k = std::sqrt(kx * kx + kz * kz);
+                    if (!(k > 0.0f)) continue;
+                    const double a = std::abs(h0[m * WaveSpectrum::kSize + i]) / (shaped ? 1.0f : wave_shape(k));
+                    const double slope = a * a * double{k} * k;
+                    all_slope += slope;
+                    if (k <= k_long) long_slope += slope;
+                }
+            }
+        }
+        return long_slope / all_slope;
+    };
+    const double long_now = long_share(true), long_before = long_share(false);
+    std::printf("wave shape: the peak's waves carry %.1f %% of the slope (before %.1f %%)\n", 100.0 * long_now, 100.0 * long_before);
+    check(long_now > 2.0 * long_before, "wave shape: the peak's waves carry more of the sea's slope (fewer waves seen, larger ones)");
 }
 
 // A stage's first water frame makes resources, never waves, and a device that will not make them is asked once (RB-09).
@@ -4379,7 +4409,7 @@ int main() {
     test_water_start();
     test_bowl_rim();
     test_calm_swell();
-    test_short_waves();
+    test_wave_shape();
 #endif
     if (failures != 0) {
         std::printf("%d failed\n", failures);

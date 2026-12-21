@@ -74,12 +74,16 @@ inline constexpr float kSpreadCrossTurn = 1.30899694f;   // 75 degrees
 [[nodiscard]] float directional_spread(const WaveSpectrum& spectrum, float theta) noexcept;
 // One lobe: cos^2s(d / 2) normalised over [-pi, pi], d wrapped there.
 [[nodiscard]] float spread_lobe(float spread, float d) noexcept;
-// The short waves' share of their spectrum's amplitude (gold6 playtest: the owner saw too many small ripples on Beach Bowl).
-// Waves shorter than kShortWaveFrom units, the two finer cascades' (397 / 6), keep kShortWaveShare of their height, and so of
-// their slope; over the octave above it the share eases from 1 (smoothstep in the wave number's log). Every stage's spectrum.
-inline constexpr float kShortWaveShare = 0.67f;
-inline constexpr float kShortWaveFrom = 66.0f;   // units of wavelength
-[[nodiscard]] float short_wave_share(float k) noexcept;
+// The spectrum's shape over its wind's (gold6 playtest: the owner asked for fewer waves on Beach Bowl, larger ones with a few
+// smaller between). What is seen of a sea is its slope, and the slope sits in its short waves: on a bowl's wind (900, fetch
+// 300000, peak 546 units) the waves under 200 units carry most of it. Waves longer than kLongWaveFrom units, the peak's,
+// stand kLongWaveGain of their height; waves shorter than kShortWaveFrom keep kShortWaveShare of theirs, and so of their
+// slope; between, the scale eases from one to the other (smoothstep in the wave number's log). Every stage's spectrum.
+inline constexpr float kLongWaveGain = 1.8f;
+inline constexpr float kLongWaveFrom = 400.0f;    // units of wavelength
+inline constexpr float kShortWaveShare = 0.2f;
+inline constexpr float kShortWaveFrom = 120.0f;   // units of wavelength
+[[nodiscard]] float wave_shape(float k) noexcept;
 
 // The band of wave numbers a cascade carries, so no energy is counted twice: cascade 0 from its tile's fundamental up
 // to cascade 1's band start, and so on; the last up to its Nyquist.
