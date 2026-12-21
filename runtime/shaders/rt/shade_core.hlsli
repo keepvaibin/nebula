@@ -74,6 +74,7 @@ PbrSurface shade_surface_of(ShadeMaterial m) {
     s.scatter = float3(0.0f, 0.0f, 0.0f);
     s.film_nm = 0.0f;
     s.emission = float3(0.0f, 0.0f, 0.0f);
+    s.fibre = 0.0f;
     return s;
 }
 

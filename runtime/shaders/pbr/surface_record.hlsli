@@ -84,6 +84,7 @@ PbrSurface pbr_open(PbrRecord r) {
     s.film_nm = float(r.c.x >> 16u) / 16.0f;
     s.scatter = pbr_shared_exponent(r.c.y);
     s.emission = pbr_shared_exponent(r.c.z);
+    s.fibre = float(r.a.y >> 31u);
     return s;
 }
 

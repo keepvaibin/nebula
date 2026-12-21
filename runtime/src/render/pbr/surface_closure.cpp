@@ -32,6 +32,7 @@ PbrSurface closure_surface(const SurfaceNumbers& n) {
     s.scatter = n.scatter;
     s.film_nm = n.film_nm;
     s.emission = n.emission;
+    s.fibre = n.fibre ? 1.0f : 0.0f;
     return s;
 }
 

@@ -285,6 +285,39 @@ void red_felt_stays_red(const std::map<std::string, SurfaceRecord>& golden) {
     expect(planted > 0.35f, "planted: a mirror and a sheen with no hue turn its edge pink");
 }
 
+// Hair's two highlights (surface_closure.hlsli pbr_fibre_tinted): Mario's brown strand under a blue sky in the shade keeps its
+// hue where one colourless mirror greyed it (gold6 playtest), and mirrors no more than that mirror did: no light is added.
+void brown_hair_stays_brown(const std::map<std::string, SurfaceRecord>& golden) {
+    const auto hair = golden.find("hair");
+    expect(hair != golden.end(), "the golden records hold hair");
+    if (hair == golden.end()) {
+        return;
+    }
+    PbrSurface s = closure_surface(unpack_surface(hair->second));
+    expect(s.fibre == 1.0f, "the hair record is a fibre");
+    s.albedo = {0.242f, 0.031f, 0.0021f};  // mariohair's brown as the colour view showed it, linear
+    PbrSurface plain = s;
+    plain.fibre = 0.0f;
+    float worst = 0.0f, planted = 1e9f, most_over = -1.0f;
+    for (const float3 sky : {float3(0.06f, 0.09f, 0.24f), float3(0.10f, 0.12f, 0.20f)}) {
+        for (const float nv : {0.1f, 0.3f, 0.5f, 0.8f, 1.0f}) {
+            const PbrLook o = pbr_look(s, nv, 0.0f, 1e6f), was = pbr_look(plain, nv, 0.0f, 1e6f);
+            const auto warmth = [&](float3 share) {
+                const float3 shown = pbr_srgb_encode(share * sky);
+                return shown.x / max(shown.z, 1e-6f);
+            };
+            planted = min(planted, warmth(was.diffuse + was.sheen + was.mirror));
+            worst = max(worst, 1.0f / warmth(o.diffuse + o.sheen + o.mirror));
+            const float3 all = o.diffuse + o.sheen + o.mirror, all_was = was.diffuse + was.sheen + was.mirror;
+            most_over = max(most_over, max(all.x - all_was.x, max(all.y - all_was.y, all.z - all_was.z)));
+        }
+    }
+    std::printf("brown hair under a blue sky: blue at most %.3f of red as shown (one colourless mirror: red as little as %.3f of blue); most "
+                "added %.5f\n", worst, planted, most_over);
+    expect(worst < 1.0f / planted, "a strand's second highlight keeps its hue");
+    expect(most_over <= 1e-6f, "the tinted highlight adds no light");
+}
+
 // V-09: the same art under the same light on a standard display and on an HDR one, as ten-bit codes of both wires. Art
 // is sRGB codes; `standard` and `bright` are how each chain decodes it. The largest difference where the scene is no
 // brighter than mid grey and holds no light past white in a channel.
@@ -900,6 +933,7 @@ int main(int argc, char** argv) {
     flesh_is_warm_and_gives_no_light();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
+    brown_hair_stays_brown(golden);
     a_backlit_sheet_keeps_its_colour(golden);
     an_opaque_medium_shows_its_colour(folder);
     the_displays_agree();

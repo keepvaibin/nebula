@@ -85,6 +85,7 @@ struct PbrSurface {
     float3 scatter;       // how far light wanders inside, units
     float film_nm;
     float3 emission;      // cd/m2
+    float fibre;          // 1: a pigmented strand (hair), its second highlight of its own colour (pbr_fibre_tinted)
 };
 
 // How a body is shaded by how the game draws it (`cover`: the record's, 0 opaque, 1 cut out, 2 blended, 3 added). A medium
@@ -190,6 +191,15 @@ inline float3 pbr_hue(float3 colour) {
 inline float pbr_matt(float rough, float metalness) {
     return saturate((rough - kPbrMattFrom) / (kPbrMattWhole - kPbrMattFrom)) * (1.0f - metalness);
 }
+// A hair's strand shows two highlights (Marschner 2003): the cuticle's own off its outside, of no colour, and the light that
+// goes into the strand, meets its far wall and comes back out (TRT), through its pigment twice, so of its colour. For a
+// pigmented strand (brown, black, red) the second is about as strong as the first (d'Eon 2011), so half of what a strand
+// mirrors is of its hue. Its energy is the mirror's own, none added: the rest goes to the body. Shaded as one colourless
+// mirror (the record's fibre bit read by nothing), Mario's brown hair in the shade under a blue sky was grey (gold6 playtest).
+static const float kPbrFibreTinted = 0.5f;
+inline float pbr_fibre_tinted(float fibre) {
+    return fibre * kPbrFibreTinted;
+}
 
 // ---- Thin films ----
 
@@ -282,7 +292,7 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
     } else if (thin) {
         mirror = pbr_sheet_mirror(mirror, s.through);
     }
-    mirror = saturate(mirror) * lerp(one, hue, pbr_matt(s.roughness, s.metalness));
+    mirror = saturate(mirror) * lerp(one, hue, max(pbr_matt(s.roughness, s.metalness), pbr_fibre_tinted(s.fibre) * (1.0f - s.metalness)));
     o.mirror = left * mirror;
     o.mirror_boost = o.mirror / max(single, one * 1e-4f);
     left = (left - o.mirror) * (1.0f - s.metalness);

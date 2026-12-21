@@ -155,6 +155,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.s.depth = 0.0f;
         m.s.scatter = float3(0.0f, 0.0f, 0.0f);
         m.s.film_nm = 0.0f;
+        m.s.fibre = 0.0f;
         const float lit = !glows || (dark && !shines) ? 0.0f : being ? 1.0f : strength;
         m.s.emission = float3(lit, lit, lit);
         const uint map = w2.x == 0xFFFFFFFFu ? kPbrNoTexture : (w2.x & kPbrNoTexture) | 1u << 23u | 1u << 25u;
