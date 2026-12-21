@@ -710,6 +710,10 @@ bool the_lights_noise_is_told_whole() {
                      holds(spec, "const int level = max(int(g_pass.y), 1);") && holds(spec, "? 2 : 1) * level;"),
                  "rt_spec_space.hlsl: the highlights' noise told whole, the taps by colour, each step's noise over the root of its spacing and its "
                  "taps that far apart");
+    // The highlights' history is short where the steps over space take their grain: 6 and 24 frames trailed a moving highlight
+    // (the gold rings, 12-21). Planted: 6 and 24.
+    ok &= expect(constant(time, "kSpecSharpFrames") <= 3.0 && constant(time, "kSpecRoughFrames") <= 8.0 && constant(time, "kSpecRough") == 0.5,
+                 "rt_lights_time.hlsl: the highlights held 3 frames on a mirror, 8 on a rough face");
     ok &= expect(constant(mirrors, "kSettled") <= 0.005 && holds(mirrors, "left = max(behind.b, 0.0f) * rsqrt(max(held * 0.25f, 1.0f));") &&
                      !holds(mirrors, "sqrt(held * float(step_))"),
                  "rt_reflect_space.hlsl: the mirrors' noise at every step alike");
