@@ -90,9 +90,10 @@ public:
         // could not be laid beside it): the first kDetailLines, then every kDetailLines-th, with the GPU time it answered.
         if (detail_.level() != detail_before) {
             if (const unsigned said = detail_lines_++; said < kDetailLines || said % kDetailLines == 0u) {
-                std::fprintf(stderr, "[detail] frame %llu: far scenery level %u -> %u (scene GPU %.2f ms of a %.2f ms budget, deepest %u%s; change %u)\n",
-                             static_cast<unsigned long long>(frame), detail_before, detail_.level(), gpu_ms,
-                             resolution_budget_ms(rate, inputs.refresh_hz), detail_.deepest(),
+                std::fprintf(stderr, "[detail] frame %llu: far scenery level %u -> %u (scene GPU %.2f ms of a %.2f ms budget, the %s; "
+                                     "deepest %u%s; change %u)\n",
+                             static_cast<unsigned long long>(frame), detail_before, detail_.level(), gpu_ms, budget_used_ms_,
+                             budget_from_arbiter_ ? "picture arbiter's" : "present rate's", detail_.deepest(),
                              detail_walk_ ? ", walked" : "", said + 1u);
             }
         }
@@ -142,6 +143,8 @@ private:
         if (arbiter_ms > 0.0) {
             budget_ms = arbiter_ms;
         }
+        budget_used_ms_ = budget_ms;  // the [detail] line's
+        budget_from_arbiter_ = arbiter_ms > 0.0;
         // The arbiter's ceiling (G10.9: Android's battery game mode): under 16 the share is held there even with dynamic
         // resolution off, where the GPU's time then moves nothing.
         const unsigned ceiling = g_resolution_ceiling.load(std::memory_order_relaxed);
@@ -206,6 +209,8 @@ private:
     ResolutionGovernor governor_;
     DetailGovernor detail_;
     unsigned detail_lines_ = 0u;
+    double budget_used_ms_ = 0.0;       // the budget the last picture's choice used
+    bool budget_from_arbiter_ = false;  // the picture arbiter's (present_clock.h g_resolution_budget_ms)
     FrameMap extent_{};
     bool on_ = false;
     bool walk_ = false;
