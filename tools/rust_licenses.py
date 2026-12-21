@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The license texts of the Rust crates statically linked into one package's binary.
 

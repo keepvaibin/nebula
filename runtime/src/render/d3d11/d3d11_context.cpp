@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // d3d11::Context (d3d11/d3d11_context.h): the device, the frame fence, textures, upload memory and its address space; and
 // the gpu:: functions gpu_types.h declares for every back end.

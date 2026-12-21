@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The constants watch (constants_watch_d3d11.h, ledger P-332).
 #include "galaxy/render/d3d11/constants_watch_d3d11.h"

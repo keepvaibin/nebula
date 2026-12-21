@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A frame list's shape as the walk's plans read it (walk_plan.h), as text, with the plans made of it. Each pass: its
 // kind, layer, load, depth clear, target, reads of the open frame and its item count; each run of like items: how many,

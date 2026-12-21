@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the files of galaxy_pbr_tests share (pbr_test_tools.cpp).
 #pragma once

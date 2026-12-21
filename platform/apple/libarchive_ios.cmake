@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Read right after libarchive's project() in an iPhone or iPad build (cmake/archive_deps.cmake,
 # CMAKE_PROJECT_libarchive_INCLUDE). libarchive takes any system not named "Darwin" for one with GNU ld and links its

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RenderCore's side of ray tracing (core/rt_walk.h): starting and stopping the tracer with the config.ini flag and the device,
 // handing it the meshes the registries place, and giving it the frame at the scene's opaque end. Built only into the

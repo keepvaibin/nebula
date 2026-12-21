@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The entry point of the Windows x64 host built for AVX2 (root CMakeLists.txt, nebula_host_cpu_entry: compiled without
 // AVX, linked with /ENTRY). It runs before the C runtime, any static initialiser or any code built for AVX2. A CPU with

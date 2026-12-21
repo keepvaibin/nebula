@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's own texts (its windows, menus, file dialogs, the Mac's setup) in the player's language: NebulaText.tsv's
 // host rows ("C.", runtime/src/crash_text_table.inc), found by their English (P-106). The game's texts are NebulaText's

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Fur in the traced picture (W4b): how the sun lights the skin of a furred part (FurCtrl's shapes: rt_glue.cpp marks
 // their items with item word 15 bit 31, kLookFur) as strands, Kajiya and Kay's (1989) cylinders standing along the

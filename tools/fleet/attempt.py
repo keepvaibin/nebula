@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """attempt.py: runs one case of a frozen list and writes what verdict.py reads of it, nebula-result.json (D-15).
 

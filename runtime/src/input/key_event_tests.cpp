@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A key event of a host whose keys are physical places (SDL on Linux; galaxy/input/key_positions.h apply_physical_key_event)
 // against the default keyboard layout: W A S D move, Space is A, Control is Z. The layout binds the letters to places

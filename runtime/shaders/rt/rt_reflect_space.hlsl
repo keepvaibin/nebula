@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reflections over space: an a-trous step (the twelve taps of the 5 by 5 within two steps of the pixel, `step` pixels apart; its
 // outer corners are under a twentieth of the kernel; run with steps 1 and 2). A mirror (roughness under 0.05) stays as it is: it must stay sharp. Otherwise a neighbour counts

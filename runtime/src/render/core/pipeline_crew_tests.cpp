@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // pipeline_crew.h: a stop goes on without a worker the driver holds, and only then. The "driver" here is a gate a test opens.
 #include "pipeline_crew.h"

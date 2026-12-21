@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A surface's decals for C++ (W4d): the shader's own text (runtime/shaders/pbr/surface_decal_core.hlsli), and the game's
 // record of one (nebula_frame_list.h NebulaSurfaceDecal) as the programs read it.

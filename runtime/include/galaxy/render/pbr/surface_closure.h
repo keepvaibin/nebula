@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a surface does with light, for C++: the shader's own text (runtime/shaders/pbr/surface_closure.hlsli) and what the
 // furnace test and the tools ask of it.

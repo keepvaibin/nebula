@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Mods page's sentence for a mod library the system did not load (mod_plugins.cpp), from the loader's reason. Its
 // own header so that a test reads it without the loader.

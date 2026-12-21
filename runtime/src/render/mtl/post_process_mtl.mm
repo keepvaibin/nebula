@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Presentation post-processing on Metal (mtl/post_process_mtl.h), pass for pass vk/post_process_vk.cpp's.
 #import <Metal/Metal.h>

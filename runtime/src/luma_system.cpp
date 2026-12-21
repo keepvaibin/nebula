@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's system services (docs/modding/reference/services/system.md): `system` (facts and the display), `system.clipboard`
 // and `system.links`. The tables, the checks, the requests, the mod log's Notes, the deterministic clipboard and the

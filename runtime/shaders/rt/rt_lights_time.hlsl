@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The local lights' share over time.
 // Red, green, blue in r, b, a, light of any size; g how many frames the average holds, over most_frames().

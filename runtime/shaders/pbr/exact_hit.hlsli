@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pixel's place on the triangle the raster drew there, worked out in closed form: the eye's ray met with the
 // triangle's plane, the place's weights among the corners, and how the place and its coordinates change a pixel right and

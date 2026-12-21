@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The words of HLSL the tracer's own texts use past shader_words.h's, so a test can run those texts on the processor
 // (rt_reference_tests.cpp, rt_reuse_tests.cpp), and the shade core under them.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The compose pass on Metal (mtl/compose_rows_mtl.h), as vk/compose_rows_vk.cpp's.
 #import <Metal/Metal.h>

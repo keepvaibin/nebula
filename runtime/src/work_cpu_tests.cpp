@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The frame threads' processor time spent working (perf_hint.h WorkCpu and perf_hint_work_cpu): the span of a thread's own
 // processor clock from a mark of work to the next mark of waiting. Waiting (a sleep, a timer's spin outside the marks) is not

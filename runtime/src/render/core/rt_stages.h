@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Each stage's ray tracing numbers: the pak's NebulaData/RtStages.tsv, cooked from crates/nebula-import/data/
 // rt_stages.tsv (a mod's pack may lay rows of its own over it; nebula-import cook/rt_data.rs checks every cell).

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A capture device one opener holds at a time (luma_capture.cpp's camera on Linux: V4L2 refuses a second open while the first
 // streams, and SDL3's PipeWire camera the same). A close only marks its item: the item's thread lets the device go at its next

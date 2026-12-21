@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererMtl: the scene target's sets, the scene pass, clears, target passes and pictures, the renderer's own
 // pipelines. As vk/renderer_vk_frame.cpp's first half; where Vulkan changes an image's layout Metal needs nothing.

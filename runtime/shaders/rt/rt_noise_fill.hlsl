@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The blue noise into its image, once (rt_walk.cpp rt_noise_fill): 128 x 128 texels of four bytes, from the bytes
 // rt_blue_noise.inc holds, uploaded to t1 at byte g_pass.w.

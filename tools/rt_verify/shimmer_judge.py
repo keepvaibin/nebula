@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """shimmer_judge.py: Audit 05 section 11's consecutive-frame shimmer test. Eight consecutive ray-traced frames of a
 target, with the camera still and with it moving a fixed step a frame, measured against the 4096-path reference made at

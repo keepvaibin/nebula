@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The parallax hit on a height field and the field's own shadow (rt/height_pom.hlsli, rt/height_displace.h: the same
 // search, the same numbers, which surface_hit_tests.cpp holds this to), one text for both renderers' shaders and C++,

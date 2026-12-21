@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_menu.h's Run benchmark: asked, then Enter starts the run; a mod's live pause refuses it with its reason and
 // never starts it; a start that fails says so. Send to developer is offered while the device is online, hidden while it is

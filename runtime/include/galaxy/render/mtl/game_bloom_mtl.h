@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom on Metal: the operator of game_bloom.h (game_bloom.hlsl, turned to MSL and compiled into the app's
 // utility.metallib at build) over the scene target. When it is not ready the game draws its own chains

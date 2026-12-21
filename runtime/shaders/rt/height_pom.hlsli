@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tier 2 of the `_height` pipeline (audit 02 11.4): parallax occlusion with self-shadowing, one function for the
 // surface pass and the raster alike (the CPU's form, which the tests hold this to: galaxy/render/rt/height_displace.h

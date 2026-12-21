@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The launcher's Mii import on Android (dev.nebula.galaxy.MiiImport): the game's own Mii reader (mii_formats.h), so a
 // phone takes every console's Mii files a PC does. The files go to the folder each start imports (mii_import.h); the

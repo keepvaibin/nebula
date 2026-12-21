@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Nebula Rich Text (rich_text.h) read as luma-validate reads it: each case here is one of rich.rs's own tests, with
 // the same text and the same answer, so the validator and the game cannot read a description two ways.

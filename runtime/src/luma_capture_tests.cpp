@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The capture services (luma_capture.cpp) through their own tables, with a kernel and a device of this test's: a run that has
 // no memory is the mod's event and never the game's end, the player can see which mod has a device, and a device is let go

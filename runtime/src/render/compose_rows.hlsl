@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The compose pass (compose_rows_shape.h, FRAME-MODEL 2.13): the rows the vertex stage reads for a picture, made on the
 // graphics card from the list's joints and the picture's cameras, as the tests' CPU reference makes them

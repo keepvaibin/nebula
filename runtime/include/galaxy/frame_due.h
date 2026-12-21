@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's frame wait keeps its due moments on the runtime's own clock (platform_time.h qpc_now), in nanoseconds, from
 // its first reading to its last. No std::chrono::steady_clock value ever enters it: on Apple steady_clock is

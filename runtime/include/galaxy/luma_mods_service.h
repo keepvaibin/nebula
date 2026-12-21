@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's side of LumaCore's mods services (docs/modding/reference/services/mods.md): the providers of `mods`, `mods.ids` and
 // `mods.install`, and the calls the Mods page and the start make on the numbers' record.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // HDR10 with frame generation (W4 Pillar 2), read from the renderers' sources: no renderer holds the output to 8-bit SDR
 // while DLSS's or AMD's frame generation runs; frame generation's HUD-less picture is in the swap chain's format and

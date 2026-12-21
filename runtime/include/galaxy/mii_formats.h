@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Mii files of every console as the Wii's own Mii records (MiiCharData): the Wii's (.mii, .rcd, .mae, .miigx, .rsd,
 // its RFL_DB.dat, a Wii Remote's Mii block), the DS's (.ncd, .nsd), the 3DS's and Wii U's (.cfcd, .cfsd, .ffcd, .ffsd,

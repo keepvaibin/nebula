@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The validator as the game calls it (validator.md 2): its C functions from the importer's library, one luma_validate
 // call on a package, and the check at import against the packages placed. One copy for every caller: the start's

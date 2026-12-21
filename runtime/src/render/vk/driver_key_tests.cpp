@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan driver key (device_quirks_vk.h), which names the Vulkan pipeline cache file: one file per device, driver
 // build and pipeline cache UUID.

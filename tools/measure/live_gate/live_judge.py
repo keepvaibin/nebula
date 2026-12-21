@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """live_judge.py RUN_FOLDER RECEIPT.json [--minutes 2]: one live gate run's times from its own log and timeline (--diagnostics timeline).
 live_judge.py --all RECEIPT.json...: the gate as a whole, from its runs' receipts.

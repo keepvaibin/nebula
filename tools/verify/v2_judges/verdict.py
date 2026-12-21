@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """What a judge says: one finding a check, with its figure, its limit and where the worst of it is."""
 from __future__ import annotations

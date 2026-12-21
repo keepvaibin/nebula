@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom on Direct3D 11 (d3d11/game_bloom_d3d11.h), pass for pass game_bloom.cpp's.
 #include "galaxy/render/d3d11/game_bloom_d3d11.h"

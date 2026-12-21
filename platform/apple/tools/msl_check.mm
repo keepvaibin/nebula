@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Compiles every stage of a Metal programs' file (programs_msl) with each of this machine's GPUs, as the renderer will:
 // the build's check that Metal's compiler takes what SPIRV-Cross wrote.

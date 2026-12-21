@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's one ray-query form for every back end, from one source (audit 02 §11.6, G-14):
 //  - DXIL, shader model 6.9 (dxc -T cs_6_9 -D NEBULA_SM69): RAYQUERY_FLAG_ALLOW_OPACITY_MICROMAPS, so a structure

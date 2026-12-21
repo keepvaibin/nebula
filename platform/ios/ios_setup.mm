@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The first start on an iPhone or iPad, as on a Mac (platform/apple/setup_apple.mm): the game needs the player's own copy
 // of the disc, once. With no game.pak where the game reads it, Nebula looks in its own folder in the Files app

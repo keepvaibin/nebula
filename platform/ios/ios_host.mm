@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The iPhone and iPad host's own pieces beside SDL's (ios_host.h).
 #include "ios_host.h"

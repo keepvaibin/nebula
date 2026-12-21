@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The checks every back end makes of a program's layout and of its images before it asks its API for them
 // (rt_backend.h, "Programs of their own layout").

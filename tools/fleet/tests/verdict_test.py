@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """verdict_test.py: one small whole release that is green, and every way it was seen or could be made to lie, each of which is red.
 

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The filters' one rule for which pixels are the pixel's own surface (the guides rt_surface.hlsl writes: r the distance,
 // g and b the item, a the packed normal). The same item is not enough: a panel's 45-degree silver bevel is the same item

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where a reflection moves, as the denoiser's guides tell it (rt_rr_motion.hlsli, its own text): a scene of one flat mirror and
 // one thing it shows, both frames worked out whole beside it. In each frame the eye finds its point on the mirror by following

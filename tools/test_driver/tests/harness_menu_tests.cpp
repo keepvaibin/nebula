@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The harness's menu steps (extension/harness.cpp), with no game: a host whose menu is this test's own. Each case is a
 // plan in a process of its own (the harness keeps one run's state), so the program starts itself once for each.

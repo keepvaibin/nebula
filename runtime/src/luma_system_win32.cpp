@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's system services on Windows (docs/modding/reference/services/system.md): the facts, the display snapshot from the
 // game window's procedure, the clipboard through one worker thread that owns a message-only window, and links through

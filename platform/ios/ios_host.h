@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The iPhone and iPad host's own pieces beside SDL's (platform/ios/ios_host.mm): what SDL's UIKit backend does not
 // do for the game. Built into the iOS program only (platform/apple/metal.cmake); called from the SDL host on the main

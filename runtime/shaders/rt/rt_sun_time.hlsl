@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sun filter's second pass: V averaged with what the same surface point had in the frames before,
 // found by where it was (S.motion) and taken only where the pixel there was the same object at the same depth. At

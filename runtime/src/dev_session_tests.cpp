@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Official Dev Mode's session file (dev_session.h): its form, its parent, its age, its place, and the start's take.
 #include "galaxy/dev_session.h"

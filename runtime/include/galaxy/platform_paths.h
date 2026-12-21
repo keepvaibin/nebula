@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Nebula's data folder and file opening on every platform. The folder is the one --data names (launch_args.h; the
 // Android app passes its private files folder), else %LOCALAPPDATA%\Nebula on Windows (the variable, so a test's

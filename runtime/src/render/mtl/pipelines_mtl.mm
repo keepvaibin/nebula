@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // core::Pipelines on Metal (core/pipelines.h; Vulkan's is core/pipelines_vk.cpp, which this follows state for state).
 // A pipeline is a render pipeline state (the two programs, the vertex layout, the blends and the targets' formats),

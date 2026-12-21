@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the game tells the ray tracer, read from the loaded game module (native/petari/include/Game/Util/RtSignals.h).
 // The module exports `nebula_rt_signals`; this finds it, refuses a record of another version, and hands the renderer the

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the water shaders share (audit 03 §5.3, §11.7): the game's constants, the gameplay height functions (W0, from
 // the game's own constants, never fed back), the player-zone cap (T4), the depth field and the ripple grids' reads.

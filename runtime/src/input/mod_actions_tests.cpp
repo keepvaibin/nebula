@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Mods' input actions (mod_actions.h): a key option's defaults by device. A keyboard key or mouse button, a game control
 // or a chord of them, both, and the player's binding taking over from them.

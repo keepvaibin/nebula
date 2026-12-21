@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // UploadRing, and gpu::create_upload_memory for D3D12.
 #include "galaxy/frame_timeline.h"

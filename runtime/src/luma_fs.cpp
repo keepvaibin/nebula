@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's file services (docs/modding/reference/services/fs.md): `fs` (the mod's data folder and its own installed files) and
 // `fs.exchange` (the Exchange folder, permission fs.exchange). A request is checked on the game thread, done on one

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Hit shading: what every ray that meets a surface knows of it and what light it sends back.
 // One model for the real-time passes (the sky and bounce light, reflections, the light volume), the reference path

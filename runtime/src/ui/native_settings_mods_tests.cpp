@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The MODS page with Official Dev Mode's toolkit (--mandatory-mod): its row says it is the Dev toolkit and always on,
 // the player's mod it stands in for says it is off while Dev Mode runs, and the toolkit's page offers neither REMOVE nor

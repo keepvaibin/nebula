@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a start may not be silent about (host_main.cpp, the main loop's once-a-second look): a game thread that has made no
 // frame for a while, and a window that has shown no picture for a while. The first goes to the log, the second also to the

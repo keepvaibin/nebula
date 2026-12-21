@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The SDL builds' shared sources (platform/sdl/CMakeLists.txt), held to the lists the Windows renderers build from:
 check_sdl_sources.py <tree root>

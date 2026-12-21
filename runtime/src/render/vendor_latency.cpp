@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // vendor_latency.h: the pacer AMD's and Intel's low latency share. The renderer's thread drives the frame and the game's
 // marks the input read: one lock keeps the pacer whole between them.

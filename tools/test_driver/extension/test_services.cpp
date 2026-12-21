@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // test.svc and test.secret (luma_test_services.h): services whose versions and permission the registry's tests control.
 // Everything but the posting thread runs on the game thread, as the kernel calls a provider; the posting thread only

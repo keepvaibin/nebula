@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Linux display clock's refresh grid (display_clock.cpp, I-005). No vsync callback reaches an application on Linux,
 // so the grid comes from the presents the Vulkan renderer saw complete: present wait's return, or present timing's own

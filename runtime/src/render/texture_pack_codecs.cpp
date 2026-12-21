@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Texture packs' image codecs (texture_pack.h): PNG through stb_image and stb_image_write, DDS block formats through
 // bcdec (third_party/stb, third_party/bcdec; MIT or public domain), mods' WebP pictures through libwebp's decoder

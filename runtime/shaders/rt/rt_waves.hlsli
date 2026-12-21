@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Falling water's field and what every pass that meets water asks of its item.
 #ifndef NEBULA_RT_WAVES_HLSLI

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Rules of the repository that need only its files: seconds, before every push (the gate's repo/code runs them too).
 

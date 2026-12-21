@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The travel a run in the running game asked for and the scene made for it (benchmark.h take_direct_arrival): that scene
 // starts in play, its opening tour and Mario's flight left out. The game thread asks and takes; any thread may call it off.

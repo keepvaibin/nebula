@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The display's vsync as the game's frame clock (sdl_host.h, wait_display_frame, display_present_target).
 

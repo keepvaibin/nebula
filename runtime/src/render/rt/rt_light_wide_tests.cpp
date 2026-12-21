@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The HDR target's colour into light and back (rt_light_wide.hlsli, its own text), through the half floats both pictures are:
 // ramps, near black, lava and lamps far past white, a glow over a bright sky, the game's fog, and a denoiser's answer outside

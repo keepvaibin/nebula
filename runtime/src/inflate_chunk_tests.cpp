@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // galaxy/inflate_chunk.h (P-287): a read whose bytes fill the output buffer exactly, with the stream not yet at its
 // end, goes on to the next read; the whole entry comes out once, in order. A loop that takes zlib's "nothing to do"

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """w7_visual_audit.py: live pictures for the 16 hard visual release gates (D:/NebulaWork/v2-overhaul/
 MASTER-100PCT-COVERAGE-LEDGER.md section 2), taken by the proof harness, then every judge of

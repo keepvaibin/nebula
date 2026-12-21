@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A small XML reader for mod descriptions (Riivolution's patch and config files): elements and their attributes;
 // text, comments, declarations and CDATA are skipped. The five named entities and numeric references are decoded.

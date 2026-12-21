@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The ocean's wave cascades (audit 03 §5.3, O2, O3): three 256^2 inverse FFTs at incommensurate tiles of 1931, 397 and 83
 // units, batched in three dispatches for the cascades the stagger runs this frame:

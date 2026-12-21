@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the Direct3D 12 back end (rt_backend_d3d12.cpp) reads from a DXIL container itself: the shader model its program
 // was compiled for. The tracer's Shader Model 6.9 table (compile_rt_shaders.py dxil69) is run, and opacity micromaps

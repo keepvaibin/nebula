@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update's install step on Linux, for the two ways Nebula is installed:
 // - An AppImage, replaced in place. $APPIMAGE names the running file (the AppImage runtime sets it); the verified package

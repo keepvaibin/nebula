@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One signal of the tracer's, measured or shown alone (--diagnostics rt-signals, rt-signal-*): never planned in play
 // (rt_walk.cpp rt_plan), so no filter holds a line of it and a frame without it costs nothing. One pass a signal

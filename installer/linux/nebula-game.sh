@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The prepared game of a Linux install: the one way it is locked, prepared, put in place and put back. Read by nebula-launch (from the
 # version folder), by install.sh (from the package) and by AppRun (from the image): `. nebula-game.sh`. Nothing runs when it is read.

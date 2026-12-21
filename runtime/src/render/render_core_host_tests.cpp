@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's frame core over synthetic frames: compose's rows, pairing by identity, joints between two frames. No GPU.
 #include "render/core/compose.h"

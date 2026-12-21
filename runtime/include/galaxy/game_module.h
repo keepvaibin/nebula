@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Two game modules and the choice at start: smg_game carries every LumaCore row;
 // smg_game_plain, beside it, is the game without them. The host loads the plain one unless a mod's code needs rows.

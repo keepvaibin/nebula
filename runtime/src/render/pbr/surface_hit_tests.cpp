@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The place of a pixel on the triangle the raster drew, and the parallax hit on a height map: the shaders' own texts
 // (runtime/shaders/pbr/exact_hit.hlsli, height_core.hlsli) against the visibility buffer's and the height tiers' own

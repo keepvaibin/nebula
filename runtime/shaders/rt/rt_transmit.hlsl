@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What is seen through glass, crystal, ice and water, bent:
 // one pass over the clear layer's pixels (the nearest water or glass in front of the opaque depth: core/rt_walk.h

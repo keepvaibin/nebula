@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the settings name as running (upscaler_status.h): each state a renderer goes through, in its order, and that what the old
 // readout said of them (the configured engine, whatever became of it) is refused.

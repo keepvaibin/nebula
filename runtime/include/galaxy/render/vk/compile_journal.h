@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pipeline compiles in progress, in a small memory-mapped file (vk_compiling.bin). When a driver's compiler
 // crashes the process inside vkCreateGraphicsPipelines (reported for Adreno 740), the pipeline it was building stays

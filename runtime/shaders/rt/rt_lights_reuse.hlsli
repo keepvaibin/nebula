@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // How the lamps' reservoirs are shared (rt_lights.hlsl, ReSTIR DI). A sample is a light AND a point of its disc, so "it
 // reaches the surface" has one answer for it everywhere, in a penumbra too. This frame's candidates leave one, the canonical

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Makes runtime/src/audio/head_response_kemar.inc from the MIT Media Lab's KEMAR measurements.
 

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's Win32 window on both renderers (host_window_win32.h): the window procedure, the pointer, and what the
 // settings menu asks of its platform (host_window.h).

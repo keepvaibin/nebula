@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The test runs' own policy on top of the host's hidden start (galaxy/hidden_start.h): everything a test run reads as
 // the player's or writes stays in its work folder, NEBULA_WORK.

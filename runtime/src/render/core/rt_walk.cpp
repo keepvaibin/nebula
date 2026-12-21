@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RtWalk (rt_walk.h): ray tracing's frame graph. Nothing here runs, allocates or calls the back end unless rt_active().
 #include "render/core/rt_walk.h"

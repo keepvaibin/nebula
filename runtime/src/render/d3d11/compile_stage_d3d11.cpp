@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One stage of a mod's program as DXBC (shader model 5.0) for the Direct3D 11 renderer, with the HLSL compiler every
 // Windows has in its system folder (d3dcompiler_47.dll): the one fxc runs, so a mod's programs are compiled as

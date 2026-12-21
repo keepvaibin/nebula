@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom on Vulkan (game_bloom_vk.h): game_bloom.cpp's chain with Vulkan's resources.
 #include "galaxy/render/vk/game_bloom_vk.h"

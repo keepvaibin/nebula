@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // 1P gamepad + 2P mouse on the SDL hosts (co_star_mouse_sdl.h): with co-star taking the mouse, a mouse's pointer and
 // buttons are player 2's and player 1 has neither; a finger stays player 1's; without co-star nothing changes.

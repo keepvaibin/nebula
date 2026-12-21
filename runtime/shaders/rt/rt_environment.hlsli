@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a mirror shows where its ray meets nothing: the sky along it, spread over the lobe's width. A surface mirrors the
 // scene and the sky and nothing else: no map of the game's stands for its surroundings, and a metal in front of a black

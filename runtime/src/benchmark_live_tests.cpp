@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_live.h: the run panel's line and bars from pictures, clocks and GPU read-backs at known times.
 #include "galaxy/benchmark_live.h"

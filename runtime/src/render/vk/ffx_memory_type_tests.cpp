@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // FSR 3's memory type on Vulkan (render/vk/ffx_memory_type.h): device-local memory the CPU cannot see first, as the SDK
 // chose it, and a host-visible one where a device has no other (lavapipe, Intel's Arc on Mesa: P-366); host-visible memory

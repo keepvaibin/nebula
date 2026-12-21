@@ -147,6 +147,6 @@
     <string>A mod you allowed asks to connect to devices on your local network.</string>
     <!-- mods:end -->
     <key>NSHumanReadableCopyright</key>
-    <string>Nebula is free software under the GNU General Public License, version 3. Not affiliated with Nintendo.</string>
+    <string>Copyright © 2026 keepvaibin. All rights reserved.</string>
 </dict>
 </plist>

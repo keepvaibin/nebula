@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game step's start within a display slot, where the step waits for its vsync (Linux, Android, Apple: sdl_host.h
 // wait_display_frame). Windows' host clock has its own (frame_phase.h FramePhase); this is the same rule for a step woken

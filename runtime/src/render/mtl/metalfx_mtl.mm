@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // MetalFX on Metal: the spatial scaler (mtl/metalfx_mtl.h) and the temporal scaler (mtl/temporal_upscaler_mtl.h).
 // The framework is linked weakly (it came with macOS 13 and iOS 16): every use is behind an availability check and

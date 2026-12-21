@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the command line names (docs/using-nebula/command-line-arguments.md), in every build. The host's main fills it once, before any other
 // thread starts; everything after reads it.

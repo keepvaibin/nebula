@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Presentation post-processing on Metal, the other renderers' chain (post_process.h, vk/post_process_vk.h) with the
 // same shaders: SMAA 1x or FXAA of the 3D scene before the 2D layer draws, so menus and text stay sharp, and the

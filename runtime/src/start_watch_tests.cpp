@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The start's watch (start_watch.h): a game thread that stops, a window that stays empty.
 #include "galaxy/start_watch.h"

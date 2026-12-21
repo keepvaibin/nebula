@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where every random number of the tracer comes from: a 128 x 128 blue-noise texture of four
 // independent channels (void and cluster, Ulichney 1993: tools/dev/make_blue_noise.py), so a pass's error is spread

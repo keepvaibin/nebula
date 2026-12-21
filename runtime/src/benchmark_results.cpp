@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_results.h: the results folder, a result read back, and the frame-time graph.
 #include "galaxy/benchmark_results.h"

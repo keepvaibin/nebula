@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan renderer's shaders that are not materials, compiled at build (E-19): utility_spirv_table.inc,
 // post_programs_vk.inc; tools/dev/utility_spirv.cpp.

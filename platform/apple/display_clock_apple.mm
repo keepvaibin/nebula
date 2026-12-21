@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The display's vsync as the game's frame clock on Apple's systems (sdl_host.h; Android's is display_clock.cpp): the
 // display link's vsync times and the interval between them, on galaxy::qpc_now()'s clock (Mach absolute time in

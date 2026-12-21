@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // nebula_run_sibling (run_sibling_win32.h, P-273): a child that runs to its end gives its code; a child that cannot be put
 // in the job or resumed is ended before it runs, and one that cannot be waited for or whose code cannot be read is ended

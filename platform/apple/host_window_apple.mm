@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game window and input on macOS, in the system's own terms: an AppKit window whose view
 // is a Metal layer, its events (size, focus, quit, keys, the mouse as the pointer), controllers through the Game

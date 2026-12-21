@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The test services the harness's host half provides (services/registry.md 14): "test.svc" 1.3, no permission, and
    "test.secret" 1.0, permission "test.secret"; and, when a test sets GALAXY_TEST_EXTRA_SERVICES to n, "test.extra.n0"

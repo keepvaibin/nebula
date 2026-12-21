@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Mii library: the Miis the game's icon picker shows, in a native file (one text line per Mii, MiiFields), filled
 // by importing any console's Mii files (mii_formats.h). It holds any number of Miis and favourites. A Wii save

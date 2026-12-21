@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pictures in flight on a FIFO swap chain held by present wait (galaxy/render/present_in_flight.h): one while the
 // presents keep their period, more while a wait for one shown costs a refresh (KWin at 60 Hz: a present every 33 ms at

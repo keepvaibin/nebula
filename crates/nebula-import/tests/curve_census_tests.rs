@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 //! The curve census of the game's own disc (E2E P1-5): every model refined as the cook refines it (pn_aen.rs
 //! refine_model), each shape counted curved (its refinement adds points) or flat, and of the shapes whose groups carry an

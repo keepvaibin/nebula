@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Writes runtime/tests/pack-fixture.lumas, the .lumas modpack the runtime's and the importer's tests read: pack.json
 first, then two member .luma files stored (method 0) under mods/, as the .lumas form has them (CONTRACT-M1-M2 6).

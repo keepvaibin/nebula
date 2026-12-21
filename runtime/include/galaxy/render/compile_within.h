@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A mod's program compiled within a time (M-152, M-162): no compiler takes a time limit or can be stopped from outside,
 // so the compile runs on a thread of its own and the caller waits at most kModCompileSeconds. A compile not done by

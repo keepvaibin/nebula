@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Work on a thread of its own whose end somebody waits for: an exception out of a thread ends the process, and one that
 // skips the last steps leaves the page saying the work still runs (C-14). Each step is run whatever the one before it

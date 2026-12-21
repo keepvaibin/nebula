@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The screen's occlusion not drawn (core/ao_misses.h): a renderer holds it off after a few misses in a row, so the game's own
 // shade is drawn, and tries again after the hold; one miss among drawn frames holds nothing.

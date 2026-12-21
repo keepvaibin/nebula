@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sky and bounce light: I, the cosine-weighted mean of the radiance a surface sees over its half of the world, in
 // light units (irradiance / pi: what a white Lambert surface shows under it). Open sky gives the lighting sky's mean

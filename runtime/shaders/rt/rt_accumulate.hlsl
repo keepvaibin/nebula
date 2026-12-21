@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference picture's mean (--diagnostics rt-reference, core/rt_walk.cpp): the sun pass's raw visibility, run again
 // with the next sample of its sequence, added into a running mean with no filter, so the frame's factor is the same model

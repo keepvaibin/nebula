@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // core::Pipelines on Direct3D 11 (core/pipelines.h; pipelines_d3d12.cpp is the model, state for state). A pipeline is the
 // two programs' shader objects, the input layout, and the blend, rasterizer and depth-stencil state objects; the encoder's

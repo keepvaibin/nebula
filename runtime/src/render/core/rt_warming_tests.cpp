@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The rules of ray tracing's warming (rt_warming.h), on work and a clock of the test's own: the work is spread under its share,
 // done once nothing is left in one whole frame, started over for another stage or size, and never without an end.

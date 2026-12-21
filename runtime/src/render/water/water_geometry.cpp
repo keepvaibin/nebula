@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The water surfaces' geometry (water_geometry.h; audit 03 §5.2, §5.5, §6.1, O8).
 //

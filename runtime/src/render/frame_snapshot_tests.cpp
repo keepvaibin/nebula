@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the core frame model's contract (frame_snapshot.h): the snapshot, the picture's time base, the shot (F3) and
 // the reset once per shot (F5).

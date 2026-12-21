@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The interactive ripples (audit 03 §5.3, O4, §11.4, T15): one dispatch steps both player-centred grids.
 //

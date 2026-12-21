@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The 64-byte surface record in a shader: four loads of four words and no branch on what the surface is. The words are
 // galaxy/render/pbr/surface_record.h's.

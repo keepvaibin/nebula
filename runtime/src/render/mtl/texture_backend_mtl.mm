@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // TextureStore's Metal side (texture_backend_mtl.h).
 #include "galaxy/render/gpu_texture_backend.h"

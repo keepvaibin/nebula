@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Turns what the crash handler knows (where, which thread was doing what, this session's mods, the last mod file the
 // game read) into a code the player can look up (docs/using-nebula/error-codes.md), a sentence and what to do. classify() and

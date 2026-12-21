@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What tools/dev/utility_spirv.cpp compiles besides the shared sources: the Vulkan-only shaders, the binding of every
 // D3D12 register (annotate()) and the composition of the presentation passes.

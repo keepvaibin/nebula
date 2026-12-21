@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // When the attached controllers are read again (galaxy/input/device_presence.h): at once on a controller's arrival or
 // loss and on a change of the device in use, else once a second; never twice for one change.

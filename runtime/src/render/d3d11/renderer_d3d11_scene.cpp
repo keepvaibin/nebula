@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererD3D11's scene target (renderer_d3d11.h): its sets and passes, clears, resolves, the target passes and the
 // pictures draws sample, copies of the frame, the output and wide scenes, where the renderer's parts meet the frame

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a surface of the scene is: one reading of its item's words and its cooked record, for a ray's hit (rt_shade.hlsli), a
 // pixel of the screen (rt_mirror.hlsli) and the surface pass that draws one. Nothing after this asks which of them it was, so

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The motor value the SDL hosts hand SDL_RumbleGamepad (0..1, scaled to its 16 bits by the window, host_window_sdl.cpp):
 // the game's level (a byte: native_game_rumble's strength, native_game_co_star_rumble's level) at the player's

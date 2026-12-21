@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One frame written as a GPU trace (gpu_capture_mtl.h): MTLCaptureManager with an MTLCaptureDescriptor whose destination is a
 // trace document and whose object is the renderer's queue, started before the frame's first command buffer is made and

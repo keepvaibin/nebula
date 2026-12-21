@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Direct3D 11 renderer's parts that are not draws of the game's records: the presentation chain (SMAA or FXAA, FSR 1,
 // RCAS, the last write), the game's bloom, ambient occlusion and the scene camera.

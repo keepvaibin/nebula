@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """linux_game_lock_test.py: one program at a time works on the prepared game of a Linux install, and an update can be gone back from.
 

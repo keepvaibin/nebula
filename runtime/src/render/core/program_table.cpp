@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The compiled programs' file, linked into the program. Written by tools/dev/compile_programs.py:
 //   "NBPROG05", vertex rows u32, pixel rows u32, the interface (40 hexadecimal digits), padding to 64 bytes;

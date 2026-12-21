@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The exact hit on the triangle a pixel names (galaxy/render/rt/vis_buffer.h vis_resolve; audit 02 2.5, 4.3.1): the camera
 // ray met with the plane of the triangle the visibility buffer names, the hit's barycentrics, and their derivatives across

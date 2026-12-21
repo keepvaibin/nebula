@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The draw walker's plans (render/core/walk_plan.h) over made-up lists: which target runs are drawn first and which scene
 // depth clears wait for the next pass. No GPU: a lookup gives each pipeline's state word and

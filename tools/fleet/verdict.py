@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """verdict.py: whether a candidate passed, read from what its runs left and from nothing a runner claims about itself as a whole.
 

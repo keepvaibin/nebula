@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A thread's own stack for a fatal signal's handler, and the bounds of its stack for the handler's walk (P-017). A
 // stack overflow leaves no room on the thread's stack for the handler: without a stack of its own (SA_ONSTACK asks for

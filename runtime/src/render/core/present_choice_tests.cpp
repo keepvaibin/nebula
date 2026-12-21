@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Direct3D 12's present choices (PW1, PW2): what the swap chain keeps of the pictures (present_slots.h dxgi_swap_queue,
 // RendererD3D12::swap_queue) follows whether the chain was made with ALLOW_TEARING, and the presents' proof runs only

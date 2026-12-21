@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Windows functions newer than Windows 7 SP1, looked up at their first call (GetProcAddress) so that the programs load on
 // Windows 7 (tools/check_win7_imports.py refuses a program that imports one). Each does what the function does where

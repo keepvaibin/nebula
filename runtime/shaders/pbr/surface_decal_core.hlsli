@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A surface's decals in the traced look (W4d): a print pressed into the ground (FootPrint, the game's
 // footprints in snow and sand), changing the surface before any light reaches it: its colour darker, its roughness by

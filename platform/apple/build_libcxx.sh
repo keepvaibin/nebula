@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The C++ library the Apple builds link: LLVM's libc++ and libc++abi as one static,
 # hermetic archive for one platform and architecture, built with the same clang that builds Nebula. The system's

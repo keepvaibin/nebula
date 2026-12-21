@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Texture lists that live as long as their table (texture_lists.h, FRAME-MODEL 2.10): a list is written once and
 // stands; a place given up is not used again before the GPU's fence passes it; chunks never move. The walk writes each

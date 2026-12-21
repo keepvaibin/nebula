@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Forced into FidelityFX's sources where the compiler is not MSVC: the few Microsoft library calls they use, and the standard headers
 // the sources use without naming them (ffx_vk.cpp calls memset and memcpy and includes no header for them: the Linux build stopped there).

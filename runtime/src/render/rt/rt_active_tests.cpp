@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The gate in front of ray tracing (galaxy/render/rt/rt_active.h), tried with the stand-in back end: rt_active() is false
 // until a back end started on a device that can trace with the setting on; a refused start allocates nothing; every piece

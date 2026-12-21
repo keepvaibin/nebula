@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The particles on a mirror ray's way, shared by the opaque layer's mirrors (rt_reflect.hlsl) and the clear
 // layer's (rt_clear.hlsl: the Observatory's glass floor showed Rosalina without her bubble). Needs rt_shade.hlsli.

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The native water engine's sources (runtime/src/render/water; audit 03 §4-§6, §11), for the root CMakeLists to include:
 #   GALAXY_WATER_SOURCES       the galaxy_water library: the bodies' boundary-clipped surfaces, the waves' CPU

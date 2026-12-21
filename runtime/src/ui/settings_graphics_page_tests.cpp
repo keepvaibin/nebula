@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The GRAPHICS page's rows: what each shows and changes, on devices that run everything and on devices that run little.
 // That every row's change is counted, applied and undone is settings_transaction_tests.cpp's.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What `net.local` reaches, as one judgement used for every address it meets: a connect's and a send's target, a peer a
 // listener accepted, the sender of a datagram. Local is this machine (loopback and the machine's own addresses) and the

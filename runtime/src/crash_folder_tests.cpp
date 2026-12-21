@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where crash dumps and reports go (galaxy/crash_folder.h): --crash-dumps, else the data folder's `crashes` for a player's program
 // (the Linux SDL host too: it took the working directory, ~/crashes for a start from the menu), else the working directory's.

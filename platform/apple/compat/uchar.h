@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* <uchar.h> for C units on Apple's SDKs, which have none (nebula_prelude.h includes it): the two character types, as
    C11 names them. C++ has them as keywords, and libc++'s own <uchar.h> comes before this folder. */

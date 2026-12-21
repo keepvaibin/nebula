@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where a ray that leaves a surface starts (audit 02 4.3; the CPU's form, which the tests hold this to:
 // galaxy/render/rt/rt_offset.h).

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Refused: a token made outside Apply and the start's loader.
 #include "galaxy/render/render_config.h"

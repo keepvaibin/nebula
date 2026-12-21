@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // texture_pack.cpp: the texture-pack index, loaders, resident replacements and dump writer (texture_pack.h).
 

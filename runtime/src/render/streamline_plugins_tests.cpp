@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Which Streamline plugins a start loads (streamline_plugins.h): DLSS Frame Generation (sl.dlss_g.dll, nvngx_dlssg.dll)
 // and its swap chain proxy only when the game starts with it chosen; Reflex, PCL, DLSS and Ray Reconstruction kept.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer on a real Metal device (rt_mtl_backend.mm), as rt_vk_context_tests.cpp is on Vulkan: the device's record as
 // the Metal renderer makes it (renderer_mtl_rt.mm rt_record_caps); start() makes nothing while the setting is off; with it

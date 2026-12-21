@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 //! Two audits of the US disc for the traced picture (E2E P1-4):
 //!  - Gusty Garden's two-sided sheets: every cull-none material of every model its zones place whose geometry is a sheet

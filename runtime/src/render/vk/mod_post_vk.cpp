@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // draw.post and draw.native on Vulkan (docs/modding/reference/services/draw.md; the D3D12 side is
 // mod_post_d3d12.cpp). A post program draws in a pass of its own over the scene target's colour alone: the scene's pass

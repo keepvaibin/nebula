@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Camera-space model blocks must stay fixed in the world under camera rotation.
 #include "render/core/compose_reference.h"

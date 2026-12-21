@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Whether this program has mod support. A build made with CMake NEBULA_MODS=OFF (every top-level project defines
 // NEBULA_NO_MODS then) has none: the host never loads the game module that carries the mod rows (the plain module

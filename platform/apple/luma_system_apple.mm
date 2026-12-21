@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's system services on Apple's systems (contract services-system 3 to 6): the facts, the pasteboard and links
 // on the main queue, answered on a utility queue (which also decodes and encodes), and macOS's display snapshot from

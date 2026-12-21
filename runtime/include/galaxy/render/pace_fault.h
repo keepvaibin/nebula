@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The planted pacing fault of --diagnostics pace-fault, for the pace checks' own proof (tools/gate/pace.py): one render
 // thread sleep every kPaceFaultEverySeconds seconds, kPaceFaultRefreshes refreshes of the display long at the rate the

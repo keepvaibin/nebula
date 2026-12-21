@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The 16 motion scenes: where each is, how its run goes, and which judge looks at what in it.
 

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's binding table, held to one story across files (spec trap 13): the registers rt_bindings.hlsli lists, the
 // slots of rt_backend.h's PassBinds, the SHaRC registers' numbers, and every back end's source (Direct3D 12, Vulkan,

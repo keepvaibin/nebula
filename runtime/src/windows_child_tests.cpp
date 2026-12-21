@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A program started with start_child ends with the program that started it, however that one ends (it exits, it
 // crashes, it is killed from outside), whether that one runs in no job, in a job that lets its children break away

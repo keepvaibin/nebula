@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // SHA-256, base64 and RSA PKCS#1 v1.5 signature verification in portable C++, so the update check needs no crypto
 // library on any platform. Verification only: the public exponent is small and nothing here handles a secret, so the

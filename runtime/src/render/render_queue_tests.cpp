@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // render_queue.h: the game thread's place in the render queue while the render thread is held in any piece of work.
 #include "galaxy/render/render_queue.h"

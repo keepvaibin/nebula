@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // FSR 3 frame generation from AMD's optical flow and frame interpolation contexts, the same on both renderers: the renderers' files
 // give it their backend's interfaces and resources.

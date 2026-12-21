@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The path-traced reference's means (rt_reference.hlsl, --diagnostics rt-paths) as the images the real-time passes
 // leave for the composite, in their own encodings, so the reference picture is the real-time composite (rt_reflect_out,

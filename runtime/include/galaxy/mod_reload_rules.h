@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The decisions of a mod's reload while the game runs (mod_plugins.cpp), apart so that a test holds them without a game
 // module.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """live_judge.py on made timelines: a clean run passes, a hidden one is told apart, and each planted fault is refused.
 The display cases are the independent audit's of 2026-12-19: both false passes of the judge before it, and each limit from both sides."""

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The native sound path's signal processing (audio_dsp.h).
 #include "galaxy/audio_dsp.h"

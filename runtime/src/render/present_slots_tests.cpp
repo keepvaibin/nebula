@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the presentation times (present_slots.h) with simulated displays: interpolated pictures at refresh rates
 // that are and are not multiples of 60, one and two vsyncs apart, and the game's own frames, under steady, varying and

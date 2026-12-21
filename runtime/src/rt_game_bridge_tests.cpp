@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The ray-tracing record: the game side's rules (native/petari/include/Game/Util/RtRecord.hpp, the code the game module runs)
 // and the bridge that finds and reads it (rt_game_bridge.h), against a stand-in for the game module.

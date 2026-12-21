@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // frame_timeline.h on every platform: nothing recorded without --diagnostics timeline; with it, events keep their
 // order, values, clock (galaxy::qpc_now) and thread, and the exit's file is what tools/perf/timeline_digest.py reads

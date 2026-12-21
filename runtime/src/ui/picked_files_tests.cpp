@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A picker's answer (galaxy/picked_files.h, P-342): a desktop picker's paths are every file chosen and no problem; a file
 // Android could not copy is said, for want of room or not, one or several, with what the others gave. A problem left

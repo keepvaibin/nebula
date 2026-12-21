@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The on-screen controls on an iPhone or iPad (ios_touch.h), as Android's TouchControlsView lays them out, takes the
 // fingers and arranges them; places are in points here (Android's dp), the window's pixels at the host.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the OS is told about the player's presence: when the process asks for efficiency (EcoQoS) and when it holds the display on.
 // Pure decisions from times and window states; the OS calls are in windows_power.h and the host's main loop applies them.

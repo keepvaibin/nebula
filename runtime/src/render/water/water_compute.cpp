@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's compute work of one frame, scheduled (water_compute.h): every pass on the async compute queue beside
 // Pass 2 and the shadow maps, one fence before the TLAS build, the outputs acquired by the graphics queue, the BLAS

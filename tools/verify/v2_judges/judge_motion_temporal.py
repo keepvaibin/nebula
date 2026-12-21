@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Motion: boiling, lights that twinkle together, the way into first person, and history that starts again once a cut."""
 from __future__ import annotations

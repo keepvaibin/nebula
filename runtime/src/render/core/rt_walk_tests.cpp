@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RtWalk (core/rt_walk.h) against the stand-in back end. Row 14 of the spec: with ray tracing not active no pass is
 // scheduled and nothing is allocated, whatever else the frame holds. With it active the GPU places the instances, the scene

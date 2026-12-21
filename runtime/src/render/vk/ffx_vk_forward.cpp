@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan names FidelityFX's backend calls, through volk (ffx_vk_names.h).
 #include "galaxy/render/vk/vk_context.h"

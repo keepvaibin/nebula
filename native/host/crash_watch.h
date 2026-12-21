@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The crash watcher (Windows): a second, idle instance of the executable, started with the game, that writes the
 // game's minidump from outside when the game crashes.

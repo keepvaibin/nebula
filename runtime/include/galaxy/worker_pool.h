@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The process's worker threads (P-040): one pool that the game step's passes (an actor's clipping test, a shadow's
 // direction) and the renderer's parallel recording share. A caller hands run() a pass of independent items; the pool's

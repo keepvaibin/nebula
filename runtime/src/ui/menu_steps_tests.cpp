@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The steps a mod UI test is written in (galaxy/ui/menu_steps.h), on the menu itself with the mods those tests use: each
 // screen the tests walk is reached and answered by name. A step that cannot be done changes nothing and says what shows.

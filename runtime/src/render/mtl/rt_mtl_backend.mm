@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The ray tracer's back end on Metal (docs/APPLE.md, "State"). The render core holds a tracer whatever the renderer
 // (rt_backend.h) and starts it only on a device whose capabilities say it can trace (rt_caps.h), which the Metal

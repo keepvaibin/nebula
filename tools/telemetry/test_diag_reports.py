@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """python -m unittest tools/telemetry/test_diag_reports.py. The round trip through the game's own sealing and opening
 runs when NEBULA_DIAG_EXE names a Nebula executable; the rest needs nothing."""

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """route.py: which tests a change can break, asked of the build itself, and the edit loop that builds and runs just those.
 

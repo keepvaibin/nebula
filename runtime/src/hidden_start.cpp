@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A hidden start keeps off the player's data (hidden_start.h).
 #include "galaxy/hidden_start.h"

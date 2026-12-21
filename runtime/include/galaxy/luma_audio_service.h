@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's side of LumaCore's audio service (docs/modding/reference/services/audio.md): the provider of `audio` (layer 1, a
 // mod's cooked sound effects; layer 2, the streams it fills) and the mix the game's audio frame adds.

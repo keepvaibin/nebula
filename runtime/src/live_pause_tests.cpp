@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // live_pause.h: off at start, held while any mod holds it, each mod's hold its own, a mod's hold gone with the mod, every
 // hold gone at the title, and none taken during a benchmark (letting go is never refused).

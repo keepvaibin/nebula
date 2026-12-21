@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's bottom-level structures (rt_geometry.h) against a stand-in back end: ranges are taken best fit and
 // merge when given back; a mesh is built once, named in the frame it is built, compacted when its size is known and

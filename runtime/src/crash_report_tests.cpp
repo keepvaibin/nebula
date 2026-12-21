@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Crash reports: each kind of failure gets its code, the mod read last is named when it is recent, and the report
 // text carries the session's mods.

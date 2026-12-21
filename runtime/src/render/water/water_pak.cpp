@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // NFLD v1, the stage's fluid pak, read in place (water_pak.h). The rules are the cook's reader's
 // (crates/nebula-import/src/cook/fluid_pack.rs read and validate), one for one, so a file the cook writes is the only

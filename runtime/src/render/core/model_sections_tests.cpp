@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of model 14's section table as the game and the host read it (nebula_model.h: nebula_model_section,
 // nebula_model_view; FRAME-MODEL 2.8): every section found by name, a later field or an unknown optional section read

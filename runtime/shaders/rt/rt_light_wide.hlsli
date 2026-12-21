@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The wide target's colour (HDR output) as light for a denoiser that takes light, and its answer back (rt_light_boundary.hlsl).
 // Plain arithmetic, so the same text runs on the processor (rt/rt_light_wide_tests.cpp).

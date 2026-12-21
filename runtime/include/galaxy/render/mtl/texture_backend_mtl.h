@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // TextureStore's Metal side (gpu_texture_backend.h; Vulkan's is vk/texture_backend_vk.h).
 //

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The native game's host services on SDL3 platforms (native_host.h, native_audio.h): the game's sound through SDL's
 // audio stream, player 1's input from the on-screen controls, the finger on the picture, keys and gamepads (through the

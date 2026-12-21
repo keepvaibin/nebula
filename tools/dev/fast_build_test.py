@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """fast_build.py's own checks, run by ctest (galaxy_fast_build_tests): the tree's hash, the times ninja would miss, whose fault
 a failed build is, what stays right after a build that was ended by force, and that a bin folder holds exactly the build's

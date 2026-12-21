@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // nebula_capture_probe: luma_capture.cpp's Linux backend (SDL3's recording and camera, NEBULA_CAPTURE_SDL) against the machine's
 // own microphone and camera, as the SDL host runs it: SDL started on the main thread, which pumps its events (the camera's part

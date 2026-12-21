@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // gpu_types.h's upload memory and render textures on Metal.
 #include "galaxy/render/gpu_types.h"

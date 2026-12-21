@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // HLSL to SPIR-V through glslang (shader_compile_vk.h).
 #include "galaxy/render/vk/shader_compile_vk.h"

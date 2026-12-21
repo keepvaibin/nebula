@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // An import of the FidelityFX SDK's prebuilt frame-generation libraries (their swap chains' threads,
 // cmake/fidelityfx.cmake) that Windows 7 lacks: SetThreadDescription (Windows 10 1607). Their code calls it through its

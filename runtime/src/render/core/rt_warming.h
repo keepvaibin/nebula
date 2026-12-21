@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ray tracing turned on in play (F-025). The first traced frame made everything the later ones find made: the structures of
 // every mesh (73 to 95 ms), the stage's water (23 to 66 ms), the tracer's images (14 to 75 ms). The picture stood still for it.

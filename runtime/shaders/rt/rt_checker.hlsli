@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The clear layer's checkerboard (core/rt_walk.cpp, clear_checker): with WATER, GLASS AND CRYSTALS at Low or Medium, the
 // light through water, glass, ice, bubbles and crystals (rt_transmit.hlsl, rt_clear.hlsl) is traced at half the pixels

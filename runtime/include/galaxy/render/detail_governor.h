@@ -1,4 +1,5 @@
 #pragma once
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 
 // What Nebula draws past the console's picture, held to the GPU's budget (G10.15): what the camera sees past its actor's

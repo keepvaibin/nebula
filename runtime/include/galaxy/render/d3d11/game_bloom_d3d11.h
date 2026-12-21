@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom on Direct3D 11: game_bloom.h's passes (the D3D12 model, game_bloom.cpp) from the same shaders, which
 // fxc already compiles for shader model 5.0 with plain registers (bloom_*.h: b0, t0-t2, u0-u2, s0).

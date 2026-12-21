@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The benchmark (benchmark.h): its stages, the run on the game thread, the per-frame measurements, and the result file
 // with its frame lists (benchmark_results.h). The arithmetic is benchmark_stats.h's.

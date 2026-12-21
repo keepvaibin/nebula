@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The core frame model's contract: World Snapshot, Picture Request and the shot (frame_snapshot.h).
 #include "galaxy/render/frame_snapshot.h"

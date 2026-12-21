@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The opacity micromap of an alpha-tested mesh that stands still, from the item that draws it: the same map,
 // coordinates and threshold cutout_there reads at a hit, so the two cannot disagree. One group a triangle (its number

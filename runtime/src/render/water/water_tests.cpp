@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the native water engine's core (galaxy/render/water): each acceptance test of audit 03 §8 and §11.10 that
 // the core decides, with its planted fault, which the same check must refuse.

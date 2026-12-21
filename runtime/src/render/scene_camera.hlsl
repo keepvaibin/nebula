@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The scene camera (scene_camera.h): the wide scene target back to the display at the 3D scene's end.
 //

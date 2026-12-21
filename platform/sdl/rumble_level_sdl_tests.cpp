@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The SDL hosts' motor value (rumble_level_sdl.h): full level at full strength runs a motor at full, the strength is a
 // percent, vibration off runs nothing, and a strength past 100 is full.

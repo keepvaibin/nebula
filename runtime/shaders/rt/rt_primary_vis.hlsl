@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The visibility buffer the surface pass reads (t6, rt_common.hlsli g_item_map): what the raster drew on each pixel,
 // looked up, never guessed (audit 02 2.5; galaxy/render/rt/vis_buffer.h). The raster writes, for every pixel it draws, the

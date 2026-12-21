@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // vendor_latency.h on Vulkan: AMD Anti-Lag 2 through VK_AMD_anti_lag (enabled by vk_context.cpp where the driver has it).
 // vkAntiLagUpdateAMD at the input stage waits for the frame's best start; at the present stage it tells the driver the

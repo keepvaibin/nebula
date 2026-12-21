@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // The crash and stall dialogs answered from a controller (no mouse, no keyboard): the d-pad moves between Yes and No, A (or Start) answers the one chosen, B answers No. The buttons are the settings overlay's word

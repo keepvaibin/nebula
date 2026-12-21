@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The controllers and the mouse a host extension plays (nebula_host_extension.h `devices`), as each host's input sample
 // takes them in place of the ones attached: a test plugs controllers in and out, plays two at once and moves a mouse on

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Apple's side of LumaCore's capture services (luma_capture_apple.h). The system's question to the player comes the
 // first time a device is opened (AVCaptureDevice requestAccess), never at the start; a refusal, a restricted device

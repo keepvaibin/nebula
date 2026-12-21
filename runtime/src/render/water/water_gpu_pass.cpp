@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's GPU pass (water_gpu_pass.h): the stage's pak, the program table, the constant blocks and the recording.
 

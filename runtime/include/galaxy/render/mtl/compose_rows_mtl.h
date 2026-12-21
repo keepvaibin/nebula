@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The compose pass on Metal (compose_rows.hlsl turned to MSL at build; its inputs in compose_rows_shape.h), as
 // vk/compose_rows_vk.h for Vulkan: one dispatch a walk, with no encoder open, that writes the compose blocks' rows into

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's mods services (docs/modding/reference/services/mods.md): `mods` (the session's list), `mods.ids` (numbers in the
 // game's numbered spaces, kept in the record <settings>/mod-ids.json) and `mods.install` (the import screen's request,

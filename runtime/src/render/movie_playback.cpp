@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's movies (movie_playback.h). The cooked movie decodes with galaxy/movie_video.h on its own thread. An HD
 // replacement decodes with Media Foundation's source reader on Windows, on the GPU's video decoder where it has one for

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What every pass writes is finite: a NaN or an infinity stored once in an image that a later frame reads (the
 // filters' histories, the reservoirs, the radiance cache, the denoisers' inputs) stays there and spreads to its

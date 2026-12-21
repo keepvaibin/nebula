@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pipeline cache files' headers (pipeline_cache_file.h): a good file is taken; a wrong revision, vendor, device, driver, UUID,
 // size, hash or magic, a truncated file and a longer one are refused.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference's T: rt_transmit.hlsl's paths through glass, crystal, ice and
 // water, unchanged, and where they land the light by path tracing as the reference's (rt_reference_paths.hlsli

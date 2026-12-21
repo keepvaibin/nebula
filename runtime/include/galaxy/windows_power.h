@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Thread naming, the timer-resolution hold and the power-throttling opt-out for the host's threads.
 #pragma once

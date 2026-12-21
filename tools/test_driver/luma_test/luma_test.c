@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The harness's game half (test-harness.md section 2): a LumaCore mod that uses only what any mod can use
    (functions, fields and hooks by name) plus the harness service the test extension offers in a harness run

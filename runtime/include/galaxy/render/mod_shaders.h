@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Programs a converted mod brings (a .luma's shaders/ folder): the program table asks here for an id it doesn't hold. One file

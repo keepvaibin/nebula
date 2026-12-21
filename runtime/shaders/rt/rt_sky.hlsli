@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The stage's sky and sun as the tracer reads them, every number from the stage's one celestial record
 // (galaxy/render/pbr/celestial.h): its first body's `toward`, turned into the eye's space by the host once a frame, is

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The clear layer's water where the stage's traced rings take a body (RtWalk::refit_water, place_water): the eye's ray
 // met with the rings, the whole sea's displaced surface (RtWaterScene), in place of the game's own sea draws. The game

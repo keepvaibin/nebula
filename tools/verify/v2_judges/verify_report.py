@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The one report of a verification run: what each benchmark must reach, and the Markdown and JSON made from everything the
 run found. Nothing here starts a program."""

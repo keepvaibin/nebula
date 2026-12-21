@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's waves (water_waves.h; audit 03 §5.3, O2-O4, T4, T15, T17).
 #include "galaxy/render/water/water_waves.h"

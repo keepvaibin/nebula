@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Which upscaler and denoiser drew the last frames, as the renderer that drew them says it: what the settings page, the log and a
 // report may name as running. The configuration and the device's answers (upscaler_caps) say only what could run: a scaler still

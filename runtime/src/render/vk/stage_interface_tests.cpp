@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The stage interface of compile_hlsl's modules (shader_compile_vk.h): a pixel stage keeps every varying its HLSL
 // declares, read or not, so a vertex stage that writes the same Varyings (the program set's pairs share one struct,

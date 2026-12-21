@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's reading of a mod's names (nebula_mod_id.h): every comparison of a running mod with an id a luma.json, a path
 // or an import gives goes through here, so a mod works in a modpack as it does alone.

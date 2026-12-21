@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """What the overhaul added and no older scene shows: the settings menu's rows and letters, light past white and black
 bars, and the effects that the tracer tells of in its own log (a black hole's lens, strand fur, bubbles, lamp beams).

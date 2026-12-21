@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference path tracer: the truth every preset is compared with. Per pixel of
 // the scene's opaque surfaces it estimates the same signals the real-time passes make, by the same model

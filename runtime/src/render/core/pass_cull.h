@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // G2.8 (I-003): what a recorded pass may leave out (pass_replay.h). An item is left out only when one of its view's side

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The tracer's host code and its tests, per graphics API (included once, at the end of the root CMakeLists.txt, after
 # every renderer target exists). Direct3D 11 and Android get nothing from here: rt_active() is false there at compile

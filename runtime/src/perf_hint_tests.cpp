@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // perf_hint's frame work by thread (perf_hint_last_work): two frame threads, one busy about 40 ms of CPU and one about
 // 5 ms, then a frame's end. Each must be named and given its own CPU time (the pacing line, host_main.cpp

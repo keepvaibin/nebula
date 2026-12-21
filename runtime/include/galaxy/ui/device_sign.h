@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sign in the picture's corner while a mod hears the microphone or sees the camera (audit 06, M-16): the words the
 // game draws over everything a mod can draw, one line for each open device.

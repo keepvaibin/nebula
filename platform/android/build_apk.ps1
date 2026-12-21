@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The Android app, from source to a signed APK:
 #   1. per ABI: the game modules (native/, libsmg_game.so and libsmg_game_plain.so), the SDL host with the Vulkan
@@ -274,7 +275,7 @@ $notices = Join-Path $Work "notices"
 & $python -X utf8 -I (Join-Path $root "tools/package_notices.py") $notices
 if ($LASTEXITCODE -ne 0) { throw "tools/package_notices.py failed ($LASTEXITCODE)" }
 $texts = [ordered]@{
-    "GPL-3.0.txt" = @("$root/LICENSE")
+    "GPL-3.0.txt" = @("$root/NOTICE", "$root/LICENSE")
     "NOTICES.md" = @("$notices/THIRD-PARTY-NOTICES.md")
     "Petari.txt" = @("$root/native/petari/LICENSE")
     "SDL.txt" = @("$Deps/SDL3-3.4.18/LICENSE.txt")

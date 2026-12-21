@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's system services, host side (docs/modding/reference/services/system.md): the tables `system`, `system.clipboard` and
 // `system.links` (luma_system.cpp) and what a platform layer gives them (section 7). The platform layer is a table the

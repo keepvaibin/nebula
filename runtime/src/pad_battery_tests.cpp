@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A controller's battery out of each kind's report, and when the corner sign shows it (galaxy/pad_battery.h).
 #include "galaxy/pad_battery.h"

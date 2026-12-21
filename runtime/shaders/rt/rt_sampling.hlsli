@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's random numbers and the directions drawn with them: about a normal by the cosine, over a light's disc, over a
 // GGX lobe. C++ compiles this file too, with shade_core.hlsli and rt_reference_paths.hlsli: rt_reference_tests.cpp runs the

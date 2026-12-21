@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The cook's micromaps uploaded and given to the meshes' structures (galaxy/render/rt/rt_omm_upload.h).
 #include "galaxy/render/rt/rt_omm_upload.h"

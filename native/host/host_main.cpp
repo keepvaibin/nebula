@@ -8220,6 +8220,7 @@ int main(int argc, char** argv) {
     }
     attach_extensions();
     boot_mark("main");
+    log_line("Nebula Engine " NEBULA_VERSION, "\xE2\x80\x94 Copyright (C) 2026 keepvaibin");  // NOTICE
     double seconds = 0;
     [[maybe_unused]] bool benchmark = false;  // --benchmark 1: benchmark.h's run, then exit
     fs::path benchmark_out;

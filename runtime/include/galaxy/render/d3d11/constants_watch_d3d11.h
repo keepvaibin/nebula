@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The constants watch (--diagnostics constants-watch, ledger P-332). Once a frame a piece of the constant ring holds three
 // words (a running number, the ring's generation, the piece's first byte in the ring) and is bound for the compute stage

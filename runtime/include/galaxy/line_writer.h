@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One thread that writes what every other thread hands it, so no thread but it waits on an output: a log file on a
 // slow or busy disk, a pipe its reader stopped draining, a console. Text keeps the order it was handed in, across

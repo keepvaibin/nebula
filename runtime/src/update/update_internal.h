@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What update.cpp asks of a platform (update_transport_*.cpp, update_install_*.cpp) and what the tests replace.
 #pragma once

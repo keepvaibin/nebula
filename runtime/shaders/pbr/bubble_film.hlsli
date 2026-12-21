@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A soap film's colours for the drawn bubble of the enhanced look (W4b; BigBubbleDrawer,
 // runtime/src/render/materials/big_bubble.hlsl): the same film the traced picture shades (rt_clear.hlsl rt_film_swing and

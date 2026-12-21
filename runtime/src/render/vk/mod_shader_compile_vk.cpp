@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One stage of a mod's material as SPIR-V, through the renderer's own HLSL front end, as galaxy_native_spirv does at build.
 #include "galaxy/render/mod_post.h"

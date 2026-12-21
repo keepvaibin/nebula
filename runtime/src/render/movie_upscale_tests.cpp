@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the movie pass and the movie cadence (movie_upscale.h): the colour (MV1), the upscale, its anti-ringing and
 // the blue-noise dither (MV2), the pass's constants against its shader, and the frame each picture shows against the

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The sheets a person looks at: 3840 x 2160 PNGs with the judges' verdicts in a bar at the top.
 

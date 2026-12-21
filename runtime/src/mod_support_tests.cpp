@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Mod support in a build and in a test run (mod_support.h), and the settings pages it takes away (ui/settings_tabs.h).
 // The game module's choice under it is tested with the mods (mods_tests.cpp, module_choice).

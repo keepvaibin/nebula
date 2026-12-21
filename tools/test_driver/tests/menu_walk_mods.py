@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """menu_walk_mods.py: the mod UI tests' steps walked on the settings menu itself, with no game.
 

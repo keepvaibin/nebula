@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The near field of the sky and bounce light (COMPLETENESS 1, grounding): per full-size pixel of the opaque
 // layer, two cosine-weighted rays about the smooth normal within rt_near_reach (1 % of the eye distance, 20..60

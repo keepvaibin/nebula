@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's extensions (nebula_host_extension.h, --extension): attached at start, before any other thread, and asked at
 // fixed points. Without one each question is a load and a branch.

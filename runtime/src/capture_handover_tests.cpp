@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The camera's hand-over between a closed opener and the next (galaxy/capture_handover.h, M-012 on Linux): the next open waits
 // for a closed holder to let the device go, never for a holder still open, no longer than its bound or its own item's close;

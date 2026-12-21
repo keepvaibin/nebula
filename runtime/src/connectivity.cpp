@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // connectivity.h: the system's own word on whether there is a way to the internet.
 #include "galaxy/connectivity.h"

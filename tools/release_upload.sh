@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # release_upload.sh TAG FILE...: the release workflow's one way to add files to a release (gh release upload --clobber).
 # Only a draft takes them. A release that is published (or not there) is refused, so a workflow run again after the

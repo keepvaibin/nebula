@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The near field's filter over time: V_near averaged with what the same surface point had in the frames
 // before, found by where it was (S.motion) and taken only where the pixel there was the same object at the same depth,

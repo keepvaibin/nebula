@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 //! Every stage of the game lit from outside by one fixed key, on the game's own disc: the whole section cooked, each
 //! stage's record checked as the renderer checks it (celestial.cpp), and its key (its sun, else its brightest wide

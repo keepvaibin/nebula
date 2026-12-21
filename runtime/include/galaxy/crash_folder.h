@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where crash dumps and reports go (host_main.cpp crash_folder; docs/using-nebula/command-line-arguments.md --crash-dumps):
 // --crash-dumps, else `crashes` in Nebula's data folder for a player's program, else `crashes` in the working directory (the

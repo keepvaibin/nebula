@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The opaque layer's specular picture (rt_apply.hlsl adds it to the light on the body): rgb what the surface's faces
 // mirror, its own and its clear coat's: their shares of even light (pbr_mirrors) x Spec + the sun's highlight; a what they

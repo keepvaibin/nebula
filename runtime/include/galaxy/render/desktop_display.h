@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The desktop SDL host's displays and the rules that choose and place the game's window, as plain numbers: the list of
 // displays as the settings show it, which one a saved setting names, whether and how the window is placed again when a

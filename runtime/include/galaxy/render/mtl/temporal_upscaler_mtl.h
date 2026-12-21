@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Temporal upscaling of the Metal scene: MetalFX's temporal scaler (Apple GPUs from the A14 and M1) and Snapdragon
 // Game Super Resolution 2 (two fragment passes on any Metal device). As vk/temporal_upscaler_vk.h for Vulkan. And MetalFX's

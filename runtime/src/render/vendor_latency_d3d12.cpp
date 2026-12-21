@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // vendor_latency.h on Direct3D 12: AMD Anti-Lag 2 through the AMD driver's own extension interface, Intel XeLL through
 // libxell.dll. Neither is linked.

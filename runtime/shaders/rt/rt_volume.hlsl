@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The light volume: the light in the air over the scene camera's view, for what is drawn
 // unlit in it (smoke, dust, steam: particles that are not lights themselves) as Unreal's translucency lighting

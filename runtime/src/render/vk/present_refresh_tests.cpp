@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The refresh period the pacing recorder judges presents by (galaxy/render/vk/present_refresh.h): the swap chain's own, else the
 // window system's rate where present timing says "not known" (NVIDIA 620.85.02 on KDE's Wayland, a 240 Hz panel), never under a

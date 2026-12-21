@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's audio service (docs/modding/reference/services/audio.md). Layer 1: a mod's cooked sound effects (sound.md 4, the
 // NSFX the game's start cooks from `layers/<l>/assets/<path>.sound.json`), read in place from the store and played as

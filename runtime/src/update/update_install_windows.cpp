@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update on Windows: the game checks (update.cpp over update_transport_winhttp.cpp) and offers the release on the
 // home screen; the install is Nebula Setup's. Choosing Update starts the install folder's Nebula-Setup.exe with

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's side of LumaCore's file services (docs/modding/reference/services/fs.md): the providers of `fs` and `fs.exchange`, the
 // folders they use, and what save.game's offer, mods.install and the Mods page's REMOVED MODS line read of them.

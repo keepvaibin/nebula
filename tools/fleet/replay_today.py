@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """replay_today.py: the requests for the graphics card that fleet.py really had, played again with other orders of the queue (a simulation beside the
 observed waits: `estimate x 0` is the order without the job's length and must come out as observed)."""

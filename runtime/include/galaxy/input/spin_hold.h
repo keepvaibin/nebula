@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A spin button held down, as the presses the game reads: one when it goes down and, with SPIN WHILE HELD on, another
 // every kAgain seconds while it stays down. The game starts a spin on a press only when Mario can spin, so the presses in

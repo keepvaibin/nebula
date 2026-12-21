@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Reads a .luma's luma.json in the one form (luma-format; the validator, crates/luma-validate rules/manifest.rs, is the

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """route_test.py: the router on a small tree with the real ninja and the real CTest. The "compiler" is a Python program that writes the list of
 headers a compiler would, and each "test program" is a batch file that fails when a file it was made from or reads holds the word BROKEN.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The importer of setup_engine_tests' packages: as nebula-import.exe, it names every folder a game and makes a game.pak of the store version
 // it was built with; as nebula_import.dll, it says that version.

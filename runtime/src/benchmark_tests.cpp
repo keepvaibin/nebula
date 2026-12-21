@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The benchmark's measures (benchmark.h, render/gpu_pass_times.h): each on numbers worked out by hand, and each with a
 // planted fault its check must refuse. A check that a fault passes is no check: the last test runs them all and fails

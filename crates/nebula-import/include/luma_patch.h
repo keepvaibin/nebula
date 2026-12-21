@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Patches by key, as the game applies them (table-keys.md): one game table and the patches of every mod that is
    on, from the bottom of the mod list up, make the table the game reads: the last given (the mod higher in the list)

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Fetches the dependency sources the SDL builds take from one folder (NEBULA_DEPS: platform/sdl/CMakeLists.txt for
 # Linux and Android, platform/apple/CMakeLists.txt for Apple's systems), at the versions and under the folder names

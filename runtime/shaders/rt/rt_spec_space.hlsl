@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The lamps' highlights over space: three steps after their average over time (rt_lights_time.hlsl), one, two and four pixels
 // apart (g_pass.y), each reading the step before's (rt_walk.h kRtNodes), as the lamps' light is smoothed. Every lit surface has

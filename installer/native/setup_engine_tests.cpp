@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Windows Setup's engine on throwaway folders: what it installs, updates, restores and removes, and that a file of the player's is never
 // among it (D-02); that a version is only put back with the packed game it opens (D-03); and that a switch ended half way is mended.

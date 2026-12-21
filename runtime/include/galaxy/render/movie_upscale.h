@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A movie frame's colour at the output's resolution (audit 01 section 8.3), and when each movie frame is shown.
 // - MV1: a movie's YCbCr (BT.601, BT.709 or BT.2020, full or studio range) to R'G'B' and on to linear light through the

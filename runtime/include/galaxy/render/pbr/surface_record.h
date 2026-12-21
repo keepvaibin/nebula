@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A surface's numbers as the importer cooks them and a shader loads them: sixteen words, four loads of four
 // (ByteAddressBuffer::Load4, vk::RawBufferLoad<uint4>), one buffer, nothing to switch on. The importer makes the same

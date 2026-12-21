@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The programs' file for the Metal renderer: tools/dev/compile_programs.py's SPIR-V file with every stage turned to
 // MSL text (runtime/src/render/mtl/shader_msl.cpp). The same header and rows (core/program_table.cpp reads either);

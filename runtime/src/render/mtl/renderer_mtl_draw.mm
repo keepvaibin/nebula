@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererMtl: the draws' textures and samplers, parallel recording, test captures, and the temporal
 // scene. As vk/renderer_vk_frame.cpp's second half.

@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The smallest host extension: it opens no sound device and changes nothing else. tools/fleet/background.py gives it to a game that a test
    tool starts without the test extension (the benchmark), so the run is silent whatever the build. */

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests for galaxy/render/scene_camera_shape.h's MeterClock: in a run of fixed steps the eye adapts by the frames drawn
 // since the last meter, whatever the clock did (P-387: the clock's time made a few pixels differ run to run while the

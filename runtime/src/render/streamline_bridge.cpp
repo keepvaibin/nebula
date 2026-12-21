@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // NVIDIA Streamline at run time: DLSS super resolution, DLSS Frame Generation and Reflex (streamline_bridge.h).
 #include "galaxy/render/streamline_bridge.h"

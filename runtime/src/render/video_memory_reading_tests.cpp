@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // video_memory_reading.h (P-011): the renderers' video memory read. The driver is asked once for any number of reads
 // within 100 ms, again after them; at once when the OS moved the budget; an answer with no budget or a failed ask is

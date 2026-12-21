@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ambient occlusion on Metal: ambient_occlusion.cpp's passes (ambient_occlusion.hlsl, turned to MSL at build), as
 // vk/ambient_occlusion_vk.h for Vulkan.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // AMD's and Intel's low latency through the one pacer (render/vendor_latency.h), on a stand-in vendor: nothing happens
 // while none is bound; bound, Streamline's sleep and markers reach it in the frame's order; Off marks without sleeping;

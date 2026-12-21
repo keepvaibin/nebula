@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 //! The cook's fluid numbers against the water shaders' (runtime/shaders/water): the sea's medium a pass takes where
 //! the stage's pak gives none (water_optics.hlsli kSeaSigmaA, kSeaSigmaS, kScatterG), water's index and gravity

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's side of LumaCore's service registry (services-registry 7, 13): registers the services the host provides
 // and the extensions' "test." services with the game module, once, before the first mod loads.

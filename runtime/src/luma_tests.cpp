@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // luma.json in the one form (docs/modding/reference/luma-json.md; the validator is the rule): what the reader takes,
 // pre_standard's rows (OLD-ROWS.md), and what a person might get wrong. Refusals are the validator's, tested there.

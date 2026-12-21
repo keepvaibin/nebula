@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reference path tracer's paths: every bounce traced, no cache, every surface whole: its record by the one closure
 // (rt_hit_surface, pbr_look, pbr_light: the body, the mirror, the coat, the fuzz, the sheet's far side), as the real-time

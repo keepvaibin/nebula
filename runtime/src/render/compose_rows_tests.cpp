@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The compose pass (compose_rows.hlsl, R5.1 to R5.4) against the walk's CPU rows (draw_walker.cpp: joints_at, then
 // compose_rows and compose_world_rows) on the WARP device, through ComposeRowsD3D12, the matrix ring's memory

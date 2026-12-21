@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host half's after-step waits, without the game (tools/lumacore/tests/harness_wait_test.py builds and runs it).
 //

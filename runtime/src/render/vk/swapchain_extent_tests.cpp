@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The swap chain's size (galaxy/render/vk/swapchain_extent.h): a surface that reports its size keeps it, a surface that does not
 // (Wayland) follows the window.

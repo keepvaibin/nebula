@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The guard's host half (luma_guard.h): the fault handler that resumes a mod's fault at the
 // kernel's innermost frame when that is safe, and names the mod in the crash report when it is not.

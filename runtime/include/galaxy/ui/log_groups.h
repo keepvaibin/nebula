@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // The Mods > Log page's rows: a mod's entries that say one thing of each platform's code (a finding of the same code

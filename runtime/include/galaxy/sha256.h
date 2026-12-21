@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // SHA-256 (FIPS 180-4) for what a player's answer is tied to: a mod's libraries, its permissions and its certificates
 // (mods.h, mod_consent.h). Header only, so that a test that builds those files alone needs nothing more.

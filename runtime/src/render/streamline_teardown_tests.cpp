@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Streamline's end while other threads call its plugins (streamline_teardown.h): no call runs once they are unloaded.
 #include "streamline_teardown.h"

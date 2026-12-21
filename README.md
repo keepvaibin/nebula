@@ -276,7 +276,9 @@ attach the crash report: [where it is on each system](docs/using-nebula/error-co
 
 ## License
 
-Nebula is licensed under the GNU General Public License v3.0 only ([LICENSE](LICENSE)). Third-party code and its
+Nebula is Copyright (C) 2026 keepvaibin and licensed under the GNU General Public License v3.0 only
+([LICENSE](LICENSE)). It is open source, closed contribution: forks must keep the attribution [NOTICE](NOTICE) asks
+for, and pull requests are not accepted at this time ([CONTRIBUTING.md](CONTRIBUTING.md)). Third-party code and its
 licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Nebula builds on the Petari decompilation (SMGCommunity), Aurora, Dusklight, SMAA, AMD FidelityFX, NVIDIA

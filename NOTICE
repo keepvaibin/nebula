@@ -1,0 +1,21 @@
+Nebula Engine
+Copyright (C) 2026 keepvaibin
+
+All original source code in the Nebula Engine (including runtime/, native/host/,
+platform/, crates/, installer/, localization/, and tools/) is copyrighted by
+keepvaibin and licensed under the GNU General Public License v3.0 only
+(GPL-3.0-only). See LICENSE for the full license text.
+
+Pursuant to Section 7(b) of the GNU General Public License v3.0, any
+redistribution, fork, clone, or derivative work of the Nebula Engine in source
+or binary form must preserve this NOTICE file, all SPDX-FileCopyrightText
+copyright headers, and attribution to keepvaibin and the Nebula Engine in
+documentation and user-facing legal/About notices.
+
+Third-party components and the Petari decompilation (native/petari/, CC0-1.0)
+remain under their respective licenses and copyright notices; see
+THIRD-PARTY-NOTICES.md and native/petari/LICENSE.
+
+Nebula is an unofficial project and is not affiliated with or endorsed by
+Nintendo. Super Mario Galaxy and all related trademarks and assets belong to
+Nintendo; game files come from the user's own disc.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The memory the test run's process holds as its own, for the harness's process.memory fact (plan line
 // `memory <seconds>`): what a soak run watches for growth.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a pixel of the screen is made of: the surface the surface pass left there (S.material, S.base) with its item's own
 // record (rt_material.hlsli), the very surface a ray finds at that point. Every pass that shades a pixel takes it from here:

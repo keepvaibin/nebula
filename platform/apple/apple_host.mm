@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host on Apple's systems, outside SDL (apple_host.h).
 #include "apple_host.h"

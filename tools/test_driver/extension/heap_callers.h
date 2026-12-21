@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The C runtime heap's live blocks by the call stack that made them (P-343: what holds the blocks a soak's heap grows by).
 #pragma once

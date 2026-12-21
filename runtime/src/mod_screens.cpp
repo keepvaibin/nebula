@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Mods screens a mod's request opens (galaxy/mod_screens.h): the calls the services make, passed to the Mods page's
 // hooks, and the answers' queue, run on the game thread at a frame's start.

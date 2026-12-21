@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // 1P gamepad + 2P mouse on the SDL hosts (Linux, a tablet with a mouse) and the Mac, as the Windows host has it
 // (host_input.cpp, co_star.h IN3): in co-star mode with one controller and a mouse, the mouse is player 2's. Its place on

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Snapdragon Game Super Resolution 2 on Metal (mtl/temporal_upscaler_mtl.h; the shaders: sgsr2.hlsl, turned to MSL
 // at build). Two fragment passes, no compute: the depth separation at the render size, then the upsample at the

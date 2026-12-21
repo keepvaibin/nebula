@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The traced colour on its way to the scene's target. Every pass that writes a colour in place of the scene's comes
 // through rt_tone (rt_apply.hlsl, the opaque layer; rt_clear.hlsl, water and glass), so the layers meet at one

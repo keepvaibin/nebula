@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """gate.py OUT visible|hidden: the live gate's real-clock tests (Revision 3's Mandatory Live Gate, steps 2 and 3), into the folder OUT.
 The declared configuration that must hold 60 pictures a second is live-switch's and live-builtin's; live-ultra and ultra-beach are the two

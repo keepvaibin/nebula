@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The light volume's froxels (core/rt_walk.h kRtFroxels): 96 x 54 across the scene's viewport, 48 slices in depth at
 // z = kAirNear (kAirFar / kAirNear)^(k / 48), z the distance along the view's axis. rt_volume.hlsl fills them,

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The devices the system took away (galaxy/capture_removals.h): an unplugged camera SDL still lists while it is open is
 // known as removed on the camera's thread once the event thread marked it; another camera is not.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The real Wii Remote on a Mac (wiimote_link.h) through IOKit's HID manager: a remote on a DolphinBar (a USB HID
 // device in its Wii Remote mode), or one paired over Bluetooth where macOS's HID driver passes its output reports.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A raw device closed by its mod at each moment it can be (galaxy/input/mod_raw_reports.h, C-13): it is freed exactly once, never while its
 // events are still being delivered, and no event follows the close.

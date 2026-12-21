@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // perf_hint.h BusyWindow (P-069): a frame thread's work is the wall time from its marks of work to its marks of
 // waiting, by windows. Time blocked inside the work counts, the wait for the next does not; work still going at a

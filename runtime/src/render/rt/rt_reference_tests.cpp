@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The path-traced reference against light known in closed form. The presets are judged by the reference, and both shade with
 // one model: what is wrong in that model, in the directions drawn or in the way a path is weighed looks right in every such

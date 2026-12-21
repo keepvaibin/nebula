@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A particle as the tracer takes it (rt_particles.h): between its two game frames, and its light packed and read back as
 // rt_mirror_sprites.hlsli reads it.

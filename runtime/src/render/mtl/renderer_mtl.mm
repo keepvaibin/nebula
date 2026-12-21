@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Metal renderer (mtl/renderer_mtl.h): device, the window's layer, frames and present. The scene target, draws,
 // and copies are renderer_mtl_scene.mm and renderer_mtl_draw.mm.

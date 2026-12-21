@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The display's vblanks on Windows (host_window::vblank_grid): a thread waits on each vblank of the monitor the game
 // window is on (IDXGIOutput::WaitForVBlank, any adapter's output) and keeps the grid on galaxy::qpc_now()'s clock.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The world's radiance cache's three passes (rt_sharc.hlsli), RtShader SharcClear, SharcUpdate, SharcResolve:
 //   sharc_clear   every slot and cell to 0: on a new stage (g_sharc.x changed) and when the cache is made. One thread a

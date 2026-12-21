@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pipeline caches' files, apart from the API calls (pipelines_d3d12.cpp, pipelines_vk.cpp): a header naming what the data is
 // good for, then the driver's data. A file whose header differs from what this run expects, is short or long, or whose data does

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // TextureStore's Direct3D 11 side (gpu_texture_backend.h; the other back ends' are gpu_texture_backend_d3d12.cpp,
 // vk/texture_backend_vk.h, mtl/texture_backend_mtl.h).

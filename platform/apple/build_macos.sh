@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Builds Nebula for macOS and packs it as Nebula.app: the Metal renderer and Apple's own
 # host, the game module beside it. Nothing of another system's is in the app.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The on-screen Wii Remote and Nunchuk on an iPhone or iPad (ios_touch.mm): Android's TouchControlsView, its layout,
 // its fingers and its arranging, as a transparent UIKit view over the game's Metal view. Unlike Android, where the

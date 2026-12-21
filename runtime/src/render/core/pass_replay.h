@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // G2.8 (I-003, FRAME-MODEL 2.16 target 8): a draw pass recorded once per list, at the list's first picture, and replayed by

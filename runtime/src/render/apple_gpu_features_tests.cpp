@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // apple_gpu_features.h: an Intel Mac's GPU (no Apple family) takes no Apple-GPU feature whatever it answers; an Apple
 // GPU takes memoryless targets and the MetalFX scalers it says it has, and no more.

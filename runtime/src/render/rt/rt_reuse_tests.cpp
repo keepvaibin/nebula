@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the tracer keeps from frame to frame adds no light and takes none. Its lamps and its bounce light are estimates shared
 // between pixels and frames; shared wrongly they look smooth and are the wrong brightness, which no picture says. Here the

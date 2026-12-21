@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The offline probe on Linux and Apple's systems (Transport::unreachable): the server's name looked up and one TCP
 // connection opened, beside the request. A failure ends the start's wait for the check at once; success, or a proxy

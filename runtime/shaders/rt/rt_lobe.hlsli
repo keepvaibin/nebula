@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // How sharp the image in a pixel's faces is, for the reflections' filters: the sharper of its own lobe and its coat's. A coat's
 // sharp image stands over a rough body's blurred one in the same signal, and filtered as the body's it was smeared.

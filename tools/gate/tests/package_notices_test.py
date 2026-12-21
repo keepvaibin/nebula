@@ -35,7 +35,7 @@ class PackageNoticesTest(unittest.TestCase):
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="notices-"))
         self.addCleanup(shutil.rmtree, self.root, True)
         self.tree = self.root / "tree"
-        for path, text in {"LICENSE": "GPL", "THIRD-PARTY-NOTICES.md": NOTICES, "third_party/a/LICENSE": "A license",
+        for path, text in {"LICENSE": "GPL", "NOTICE": "Kept by every copy", "THIRD-PARTY-NOTICES.md": NOTICES, "third_party/a/LICENSE": "A license",
                            "third_party/a/PATENTS": "A patents", "third_party/a/a.c": "int a;",
                            "docs/licenses/rust.txt": "crate texts"}.items():
             (self.tree / path).parent.mkdir(parents=True, exist_ok=True)
@@ -50,6 +50,7 @@ class PackageNoticesTest(unittest.TestCase):
         self.assertNotIn("### third_party/a/a.c", text, "a source file is no license text")
         self.assertEqual((self.out / "docs/licenses/rust.txt").read_text(encoding="utf-8"), "crate texts")
         self.assertEqual((self.out / "LICENSE").read_text(encoding="utf-8"), "GPL")
+        self.assertEqual((self.out / "NOTICE").read_text(encoding="utf-8"), "Kept by every copy")
         self.assertEqual(package_notices.check(self.out), [])
 
     def test_planted_a_list_the_repository_lacks_is_refused_before_anything_is_written(self):
@@ -65,6 +66,7 @@ class PackageNoticesTest(unittest.TestCase):
         # What the Linux and Windows packages did before (D-37): the repository's notices alone.
         self.out.mkdir()
         shutil.copyfile(self.tree / "LICENSE", self.out / "LICENSE")
+        shutil.copyfile(self.tree / "NOTICE", self.out / "NOTICE")
         shutil.copyfile(self.tree / "THIRD-PARTY-NOTICES.md", self.out / "THIRD-PARTY-NOTICES.md")
         self.assertEqual(package_notices.check(self.out),
                          ["third_party/a/LICENSE", "third_party/a/PATENTS", "docs/licenses/rust.txt"])
@@ -83,6 +85,16 @@ class PackageNoticesTest(unittest.TestCase):
         self.assertEqual(package_notices.check(self.out), ["LICENSE"])
         (self.out / "THIRD-PARTY-NOTICES.md").unlink()
         self.assertEqual(package_notices.check(self.out), ["THIRD-PARTY-NOTICES.md"])
+
+    def test_planted_a_package_without_the_attribution_notice_fails_the_check(self):
+        self.assertEqual(package_notices.write(self.out, self.tree), [])
+        (self.out / "NOTICE").unlink()
+        self.assertEqual(package_notices.check(self.out), ["NOTICE"])
+
+    def test_planted_a_repository_without_the_attribution_notice_is_refused(self):
+        (self.tree / "NOTICE").unlink()
+        self.assertEqual(package_notices.write(self.out, self.tree), ["NOTICE"])
+        self.assertFalse(self.out.exists())
 
     def pinned_tree(self, vendor_version="1.4", notice="## libfoo 1.4 (MIT)\n\nlibfoo 1.4 reads things.\n", sdl=None):
         (self.tree / "third_party").mkdir(exist_ok=True)

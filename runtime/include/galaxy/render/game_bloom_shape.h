@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom chain at the internal resolution (game_bloom.h): its resolutions and the widths of the Gaussians
 // standing for the game's rings, shared by the Direct3D 12 and Vulkan renderers.

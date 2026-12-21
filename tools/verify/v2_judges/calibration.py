@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """What the judges are held to: the owner's 21 pictures of defects, the audits' pairs, captures of the same places with
 and without each defect, and made scenes with one fault planted. One table; test_judges.py holds every row, README.md's

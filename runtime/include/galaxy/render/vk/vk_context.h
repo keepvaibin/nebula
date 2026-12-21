@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan device every Vulkan object shares: instance and device through volk, one graphics
 // queue, VMA for memory. Every submission gets the next fence value (as D3D12's fence): one timeline semaphore the

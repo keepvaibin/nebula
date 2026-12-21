@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The C runtime heap's live blocks by the call stack that made them (heap_callers.h).
 #include "heap_callers.h"

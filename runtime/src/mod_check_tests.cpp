@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The validator as the game calls it (mod_check.h): what it is given when the game's own tables are there, are not expected,
 // or are missing from an install, which refuses every mod instead of leaving rules unchecked (M-19).

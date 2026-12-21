@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // draw.post's registry (mod_post.cpp) without a device: post_register's results, the prelude around the mod's text, ids
 // never reused, freed programs gone, the no-motion refusal, the error cut to its capacity.

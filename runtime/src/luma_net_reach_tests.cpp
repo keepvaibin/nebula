@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // net.local's one judgement of an address (galaxy/luma_net_reach.h) over a table: the ranges, the IPv4-mapped forms
 // of a dual-stack socket's peer, carrier NAT and public addresses; then this machine's own addresses from a list (an

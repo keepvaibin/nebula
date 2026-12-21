@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // XeSS Super Resolution behind TemporalUpscaler (temporal_upscaler.h).
 #include "galaxy/render/halton.h"

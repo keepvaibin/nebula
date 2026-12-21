@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // galaxy/bounded_call.h: a call that waits on a lock another thread holds returns within its time (P-067: on Linux,
 // macOS and Android the fatal-error path wrote achievements and stats inline and waited for ever on such a lock).

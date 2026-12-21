@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update core's rules (update.h) with a stand-in transport and platform: versions and channels, listing selection
 // and malformed answers, notes, SHA-256 and RSA against known vectors, the release key's copy, the check's timing

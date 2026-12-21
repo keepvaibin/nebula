@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's gate on the builds that hold no tracer (Direct3D 11 and Android, spec row 14): rt_active.h is compiled with
 // the build's own macro (NEBULA_GPU_D3D11 or __ANDROID__, set by the test's target), so the answer is a constant false at

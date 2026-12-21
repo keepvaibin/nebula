@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Removes Nebula from this folder. Saves, settings, mods and the prepared game stay unless --all is given.
 # Started with no terminal and a screen (the menu entry's "Uninstall Nebula"), it asks in a window (zenity or kdialog)

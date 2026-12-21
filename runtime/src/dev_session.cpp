@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Official Dev Mode's session (dev_session.h): where the file may be, its parent and its age; the start's take. The
 // file's form is read in luma.cpp, with the manifest's JSON reader.

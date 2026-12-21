@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The stick's shape (galaxy/input/stick_shape.h): the inner and outer dead zones and the response curve on a push at any
 // angle, the defaults equal to the one radial dead zone the controls had, and the trigger threshold's range.

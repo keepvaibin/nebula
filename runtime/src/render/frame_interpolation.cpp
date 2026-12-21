@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Camera, transform and light motion between two game frames (frame_interpolation.h).
 #include "galaxy/render/frame_interpolation.h"

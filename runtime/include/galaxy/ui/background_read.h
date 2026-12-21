@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A reading of the disk a menu page shows (the mods folder's scan), made on a thread of its own: the page draws what it has
 // and takes the new one when it is there, so no page waits for a disk under its own lock (C-15).

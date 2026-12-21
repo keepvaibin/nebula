@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_compare.h: two results side by side.
 #include "galaxy/benchmark_compare.h"

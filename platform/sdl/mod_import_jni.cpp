@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The launcher's mod import on Android (dev.nebula.galaxy.ModImport): galaxy::mods::import_mod, the importer the
 // desktop runs, so a phone reads every archive and layout a PC does (.luma, zip, 7z, RAR 4 and 5), checked by the

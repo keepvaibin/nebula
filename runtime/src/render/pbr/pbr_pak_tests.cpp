@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The importer's section as the renderer reads it (pbr_pak_golden.txt, written by crates/nebula-import/src/cook/
 // pbr_pack.rs): the same bytes on both sides, every planted fault refused, and no read past the end of a cut one.

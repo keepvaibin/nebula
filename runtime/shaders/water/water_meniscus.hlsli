@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The waterline (audit 03 §5.5-§5.6): the meniscus, the shore's foam and the wet sand, one model for the tracer's
 // clear layer (runtime/shaders/rt: rt_clear.hlsl, rt_transmit.hlsl).

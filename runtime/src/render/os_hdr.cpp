@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Windows HDR for the game's display (os_hdr.h).
 #include "galaxy/render/os_hdr.h"

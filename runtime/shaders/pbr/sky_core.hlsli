@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sky's arithmetic, one text for the shaders (rt/rt_sky.hlsli) and for C++
 // (pbr_pak_tests.cpp): where a direction lies on the stage's cube and in the tracer's picture of the sky, a

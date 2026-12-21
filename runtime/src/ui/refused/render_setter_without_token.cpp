@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Refused: a page, a dialog or a finished download that sets the graphics settings itself.
 #include "galaxy/render/render_config.h"

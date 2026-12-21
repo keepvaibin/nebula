@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The test runs' host extension (nebula_host_extension.h), loaded with --extension: it runs the harness's plan
 // (LUMA_HARNESS_PLAN, harness.cpp), which drives the controls, menu keys, window sizes, device losses, pictures and the

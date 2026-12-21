@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the GPU's time by pass (gpu_pass_times.h, P-022), the one copy every renderer uses: the billing of each
 // interval between two timestamps, of spans that overlap (gpu_pass_times_spans.h, Metal's command buffers and encoders),

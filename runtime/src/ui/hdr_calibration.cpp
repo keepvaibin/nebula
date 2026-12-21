@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // hdr_calibration.h: the settings menu's HDR calibration.
 #include "galaxy/ui/hdr_calibration.h"

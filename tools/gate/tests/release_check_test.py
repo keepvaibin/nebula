@@ -228,6 +228,7 @@ def setup_exe(path, zipped):
 
 def assembler_labels(folder):
     """The names NASM gives a macro's own labels, as a Mac program's symbol table holds them: no e-mail address."""
+    # release-check: allow (a binary's decorated names, made up here)
     tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": b"\0..@900.end\0..@1034.branch_instr\0"}))
 
 

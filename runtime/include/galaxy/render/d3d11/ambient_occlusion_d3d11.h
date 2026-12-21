@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ambient occlusion on Direct3D 11: ambient_occlusion.h's passes (the D3D12 model, ambient_occlusion.cpp: distance, GTAO
 // or SSAO, denoise, then the multiply, which makes the full-size multiplier itself from the depth and the denoised

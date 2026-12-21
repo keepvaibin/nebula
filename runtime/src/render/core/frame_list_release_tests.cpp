@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A frame list let go of (nebula_frame_list.h, P-005): the renderer's reads of a list come before its `released`
 // store, and the game's reuse of the list's memory after a load that sees it. Two threads hand one list back and forth

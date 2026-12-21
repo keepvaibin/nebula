@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The light every surface of a frame takes, one rule for the screen (rt_apply.hlsl), the hits (rt_shade.hlsli), the
 // reflections' rough lobe (rt_reflect_out.hlsl) and the radiance cache (rt_sharc.hlsl): the stage's one sun by its

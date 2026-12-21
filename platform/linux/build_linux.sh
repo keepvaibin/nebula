@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Builds Nebula for Linux into the program folder installer/package-linux.sh packs: the SDL host with the Vulkan
 # renderer (nebula, libSDL3.so), the game module with and without the function rows (libsmg_game.so,

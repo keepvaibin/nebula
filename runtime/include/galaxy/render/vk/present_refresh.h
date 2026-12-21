@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The refresh period the pacing recorder judges a timed swap chain's presents by (pacing_recorder.h displayed): present
 // timing's refreshDuration (VK_EXT_present_timing), else the display's rate the window system gives. NVIDIA's Linux driver

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The retire ring (retire_ring.h): an owner is destroyed only at its own slot's release, never in the frame that retired
 // it, exactly once, oldest first; release_all destroys the rest; the bytes add up and fall. A fake renderer completes a

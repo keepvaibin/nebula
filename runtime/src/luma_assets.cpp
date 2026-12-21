@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's assets service (docs/modding/reference/services/assets.md). Layer 1: `assets`, the game's files by path through
 // the host's AssetStore (game.pak, with the mods' store over it). The store is mapped for the whole session and never

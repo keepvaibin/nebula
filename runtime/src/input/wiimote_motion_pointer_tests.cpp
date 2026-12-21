@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The MotionPlus's samples, the Nunchuk passed through it, and the motion pointer (docs/using-nebula/using-a-wii-remote.md).
 #include "galaxy/input/wiimote_input.h"

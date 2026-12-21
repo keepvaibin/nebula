@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The settings from a changed row to the files and back (galaxy/ui/settings_transaction.h), over the real readers and
 // writers of config.ini and runtime_settings.ini: every setting of settings_keys.inc and every value it takes is counted

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A mesh whose vertices carry their own matrices, as the scene draws it this frame: each vertex through its draw
 // matrix's place (the walk's rows, three of every six), then back through the block's root matrix, into the tracer's

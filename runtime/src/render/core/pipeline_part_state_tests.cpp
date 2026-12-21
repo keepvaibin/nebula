@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The dynamic state of each part of a graphics pipeline library (core/pipeline_part_state.h): the stencil reference a fading
 // draw sets is the fragment shader part's, so a pipeline linked from parts reads it as a whole one does.

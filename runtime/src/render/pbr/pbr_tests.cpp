@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The shared shading on the CPU, the same text the shaders run:
 //   records  the importer's sixteen words and this side's are one (surface_record_golden.txt)

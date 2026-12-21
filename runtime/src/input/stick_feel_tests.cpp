@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A controller's feel settings (input_bindings.h SchemeTuning: stick_outer, stick_curve, trigger_threshold): read and
 // written in runtime_settings.ini, held to their ranges, stepped by the controls page, and the trigger threshold a pad's

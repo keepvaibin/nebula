@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // F5 in the walk (core/temporal_continuity.h): the upscaler's history (DLSS, FSR, XeSS, DLSS-RR) and the tracer's reset
 // once a shot, on its first picture, never on each picture of a cut's step (four at 240 Hz), and the walk resets the

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Builds Nebula for iPhone and iPad (or the iOS Simulator) and packs it as Nebula.app: the Metal renderer with the SDL
 # host (platform/apple/metal.cmake nebula_metal; SDL's UIKit window, touch and lifecycle), the game module in the app's

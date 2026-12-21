@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's side of LumaCore's input services (docs/modding/reference/services/input.md): the providers of `input`, `input.inject` and
 // `input.dev`, which every host registers (services-registry 1), and what the host feeds them. A host that samples no

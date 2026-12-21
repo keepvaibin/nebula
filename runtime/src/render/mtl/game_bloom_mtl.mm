@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom on Metal (mtl/game_bloom_mtl.h): game_bloom.cpp's chain, pass for pass vk/game_bloom_vk.cpp's.
 #import <Metal/Metal.h>

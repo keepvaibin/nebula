@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The overhaul's verification on the graphics card, whole: fresh game data, cold compiles, six benchmarks, 16 scenes in three
 looks on two renderers, 4,096-path references, the milestones (milestones.py: the menu, HDR, the bars, the tracer's effects),

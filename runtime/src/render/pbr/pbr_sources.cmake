@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The shared shading: what a surface does with light, a stage's sun and sky and the cooked section they are read from, for
 # every graphics API. The shaders' half is runtime/shaders/pbr; the C++ here includes the same text. Included once, at the

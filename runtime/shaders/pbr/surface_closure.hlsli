@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a surface does with light: the one closure of the enhanced raster picture and the traced one. Linear Rec.709.
 //

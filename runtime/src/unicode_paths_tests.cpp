@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Paths no code page holds (INST-02): a Windows account or a mod file named in Japanese, Korean or with an emoji. On
 // Windows path.string() converts to the system's code page and throws "No mapping for the Unicode character exists in the

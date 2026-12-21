@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sun filter's first pass (plan 7.3): each 16 x 16 tile of the picture, one group a tile, says whether its rays
 // all met the same kind of thing on the way to the sun: nothing (0: all lit), something solid (0.5: all shadowed),

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Compiled shaders kept by content, for compile_rt_shaders.py; and what a source includes, for compile_programs.py too.
 

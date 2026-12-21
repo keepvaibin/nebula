@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // The platform's overlay over the game's picture (G10.12): on Android the touch controls, drawn by the activity's view

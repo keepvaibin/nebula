@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sun filter's blur, run twice (g_pass.y 0, then 1: the disc turned a quarter and half as wide): V
 // spread over a disc half as wide as the penumbra really is at the pixel. Each ray already goes to a point of the

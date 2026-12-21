@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A program the game starts for its own work and waits for (the mods' cook, the shader compiler) ends with the game,
 // however the game ends (exit, crash, killed from outside): it runs in one job object of this process that kills its

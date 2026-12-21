@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The vsync grid (galaxy/vsync_grid.h) the Android and Apple display clocks run the game's frames on: the interval
 // through jitter, callbacks the platform skipped, rate changes up and down, a long gap and the system's stated period;

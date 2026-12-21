@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Metal renderer's own functions (utility_msl.h renderer_function): from the app's utility.metallib, compiled at build
 // by platform/apple/tools/compile_metallib.py, each under the name of its text's hash. A text the library lacks (a build

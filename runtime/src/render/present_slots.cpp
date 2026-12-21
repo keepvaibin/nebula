@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // present_slots.h: the vsync each picture asks to be shown at, and the pipeline depth.
 #include "galaxy/render/present_slots.h"

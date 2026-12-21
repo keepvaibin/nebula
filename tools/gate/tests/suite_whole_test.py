@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """suite_whole_test.py: every test folder beside a suite.json is in that suite or another list, and every name of a suite is a test folder.
 

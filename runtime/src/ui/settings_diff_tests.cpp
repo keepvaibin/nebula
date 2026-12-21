@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The leave question's list and the rows' marks (ui/settings_diff.h), and the menus' one input map (ui/menu_keys.h): which
 // rows count as changed, what the list says of each, its pages, and which keys move a list how far.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererMtl: where the renderer's parts (fx_mtl.h) meet the frame: the game's bloom, ambient occlusion, the scene's
 // anti-aliasing and the wide scene with its camera. As the same functions of vk/renderer_vk_frame.cpp.

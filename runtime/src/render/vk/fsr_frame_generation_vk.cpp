@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // FSR 3 frame generation on Vulkan (fsr_frame_generation_vk.h).
 #include "galaxy/render/vk/fsr_frame_generation_vk.h"

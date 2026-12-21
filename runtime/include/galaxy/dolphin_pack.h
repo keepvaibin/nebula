@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Dolphin texture packs, converted to the game's texture names. A Dolphin pack names a file by its source texture's
 // contents (a data convention, implemented from its public description):

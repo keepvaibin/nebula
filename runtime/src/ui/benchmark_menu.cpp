@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_menu.h: the settings menu's benchmark rows, questions and results window.
 #include "galaxy/ui/benchmark_menu.h"

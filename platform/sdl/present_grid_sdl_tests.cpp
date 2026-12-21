@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Linux display clock's refresh grid (present_grid_sdl.h), which the frame phase's step slots come from: present
 // timing's stamps give it at once, present wait's only after a run of gaps on refreshes, a load's present wait stamps

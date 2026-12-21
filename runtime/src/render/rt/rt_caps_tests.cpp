@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The ray tracing capability record (rt_caps.h): a device traces only when it reports everything the tracer needs, each
 // missing piece has its own reason, unified memory refuses nothing, the stored record reads back as set, and a Direct3D 12

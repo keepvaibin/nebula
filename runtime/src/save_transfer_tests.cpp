@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests for galaxy/save_transfer.h. Every input is built here: GameData.bin in the Wii's, the Switch's and Nebula 1.0's
 // layouts, Nebula.sav, the banner, the Mii database, a Wii SD card save under the SD key, zips (stored, and one deflated

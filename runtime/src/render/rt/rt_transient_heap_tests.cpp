@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The transient heap (rt_transient_heap.h) over a frame of images whose lives cross: the packing is sound at 1440p and 4K
 // (the memory it saves is printed), each planted fault is refused by name, and the plan made real on the stand-in back

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The size of a swap chain: what the surface says, else what the window last told. A surface whose size is set by the swap chain
 // itself reports 0xFFFFFFFF for both (the Vulkan specification names Wayland): the swap chain then takes the window's size, which

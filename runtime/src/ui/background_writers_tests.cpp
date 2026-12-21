@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // galaxy/ui/background_writers.h: the game's end waits for a save import's or a mod import's write still running, at most
 // its limit, and goes on once it ended (INST-05: the writer was a detached thread nothing waited for).

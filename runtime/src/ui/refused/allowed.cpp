@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the files beside this one are refused for, done the right way: this compiles, so a refusal there is the rule's and
 // not a missing header's (CMakeLists.txt, galaxy_settings_refused_*).

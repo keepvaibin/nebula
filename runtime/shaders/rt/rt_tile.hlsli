@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a filter's group keeps of the pixels under its taps, packed. A group of 16 x 16 reads each pixel once for all its threads
 // where a thread of its own would read 25; but a processor runs only as many groups at a time as its shared memory holds, so what a

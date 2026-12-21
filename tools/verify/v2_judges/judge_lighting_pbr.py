@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Light: one sun that stays where it is, highlights that surfaces can have, and a picture after tone mapping without
 fireflies or bands, skin that is warm and a red cap that is red."""

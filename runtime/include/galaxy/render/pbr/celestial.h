@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A stage's sun, moons and planets: one fixed record, read as the stage loads and the same until the next one does. The
 // light on the ground, its shadow, the disc the eye sees and the flare read one `toward`, in the stage's own space;

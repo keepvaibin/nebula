@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A call on a thread of its own, waited for at most a time: for the last work of a process that ends the hard way (a
 // crash, a fatal error), where the thread that failed may hold a lock the call needs. No heap: the call's state is the

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // streamline_vk.h.
 #include "galaxy/render/vk/streamline_vk.h"

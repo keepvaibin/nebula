@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Vulkan device's ray tracing (vk_context.h rt_caps, rt/rt_caps.h): on a device with ray queries and acceleration
 // structures the context makes the device with them and stores the capability record; on any other device it makes the

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererMtl's draw.native (luma_draw_native.h): a mod's own Metal commands at a draw point, as
 // RendererVk::record_native_call does it on Vulkan.

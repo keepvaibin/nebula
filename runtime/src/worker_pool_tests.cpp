@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The process's worker threads (worker_pool.h, P-040): every item of a pass runs once and only items below its count,
 // the caller sees every item's writes when run() returns, passes of every size follow each other at once (a thread that

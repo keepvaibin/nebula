@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The Linux build's toolchain (platform/linux/build_linux.sh): clang and lld from the LLVM folder in the environment
 # variable NEBULA_LLVM. lld links every program and library, because the system's GNU linkers read ThinLTO's bitcode

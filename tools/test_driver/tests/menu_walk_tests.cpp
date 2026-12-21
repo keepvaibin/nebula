@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A mod UI test's plan walked with no game (menu_walk_test.py): the runner's own plan, the test extension with the
 // harness in it, and the host's own settings menu on the test's mods. What stands in for the game is here: it asks for

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // os_hdr.h: what the game turns on and off, what it leaves to the player, and the list file.
 #include "galaxy/render/os_hdr.h"

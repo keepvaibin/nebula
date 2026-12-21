@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Work on a thread of its own with a throw planted at each of its places (guarded_steps.h, C-14): every item still has its
 // outcome, every last step still runs, and the thread ends.

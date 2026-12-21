@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // SPIR-V to MSL through SPIRV-Cross (shader_msl.h).
 #include "galaxy/render/mtl/shader_msl.h"

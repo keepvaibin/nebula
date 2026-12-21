@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The scene's picture into light and back, around a denoiser that takes light (DLSS Ray Reconstruction, which denoises and
 // upscales linear HDR alone: Streamline's DLSS-RR guide). The scene's target holds one encoding (rt_tone.hlsli), the traced

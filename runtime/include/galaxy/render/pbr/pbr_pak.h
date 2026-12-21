@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pak's section of surfaces, stages and skies (`NPBR`, version 1), read where it lies: open() holds every count,
 // place and number to what the importer writes (crates/nebula-import/src/cook/pbr_pack.rs, which lists the sections), and

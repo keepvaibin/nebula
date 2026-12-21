@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Runs the microphone and camera devices of luma_capture_apple.mm outside the game:
 //

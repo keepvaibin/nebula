@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update's HTTP on Windows (the game's check and the Setup's download): WinHTTP, so the system's TLS, certificate
 // store and proxy settings apply. HTTPS only; a redirect is followed only to HTTPS (GitHub's release files redirect to

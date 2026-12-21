@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Made pictures and sequences: each defect planted in a scene that is clean without it. Every maker takes `fault`, and
 the two pictures differ in the planted thing alone. Deterministic: each uses its own generator with a fixed seed."""

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The written materials' own colour functions (materials/<name>.hlsl material_color) run on Windows' software device
 // (WARP, Direct3D 11): the file as it is, with a small native_material.hlsli of the harness's in place of the renderer's

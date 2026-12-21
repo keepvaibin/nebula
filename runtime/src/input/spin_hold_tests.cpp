@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A held spin button as the presses the game reads.
 #include "galaxy/input/spin_hold.h"

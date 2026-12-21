@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The test runs' extension (--extension, tools/test_driver/extension) alone, for a Mac: the Apple builds
 # (platform/apple, platform/ios) do not configure the root CMakeLists.txt, whose test_driver.cmake makes it on Windows and

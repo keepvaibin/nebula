@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A window of samples for a diagnostics line, in fixed memory: counted in bins one unit wide (bin i holds the samples of
 // i whole units; the last bin also holds every larger one), with their count, sum and largest. The render thread fills

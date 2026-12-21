@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the Metal renderer's parts agree on for a draw: the pipeline a draw binds, what pipelines are built against,
 // and a draw's own tables. Plain C++ (mtl_context.h): the shared renderer code names these through gpu_types.h.

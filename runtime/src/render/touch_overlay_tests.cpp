@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The platform overlay's pieces (galaxy/render/touch_overlay.h, G10.12): straight alpha back from the view's premultiplied
 // pixels, pieces cut to the view and the sheet, the store's versions.

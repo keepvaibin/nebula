@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the GRAPHICS page may say of an upscaler from the renderer's own account (render/upscaler_status.h, D-29): the account is of
 // the setting in use, so a draft that chooses another one is only expected to run.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's transient images in one placed heap (rt_transient_heap.h).
 #include "galaxy/render/rt/rt_transient_heap.h"

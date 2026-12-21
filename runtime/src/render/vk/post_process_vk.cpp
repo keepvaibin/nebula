@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Presentation post-processing on Vulkan (post_process_vk.h).
 #include "galaxy/render/gpu_wait.h"

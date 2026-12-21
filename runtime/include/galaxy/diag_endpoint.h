@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where diagnostics reports go and the key they are sealed to (diag_report.h, tools/telemetry/worker/README.md).
 // Empty in the sources: such a build refuses --send-report and every app hides the upload choice, so a fork never

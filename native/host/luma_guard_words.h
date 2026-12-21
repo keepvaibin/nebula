@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The guard's word scan (luma_guard.cpp, why_not_words), as a function of its inputs alone so a test can give it a
 // stack of its own making (luma_guard_words_tests.cpp).

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The file services (luma_fs.cpp) through their own tables, with a kernel of this test's: what FORGET does to a data folder
 // that is a link (M-15), a folder of a path made a link while a mod writes through it (M-24), and what one mod may take of

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's capture services (docs/modding/reference/services/audio.md): `audio.microphone` and
 // `capture.camera`. Each open starts a thread of its own that opens the device, reads it, converts what it gives

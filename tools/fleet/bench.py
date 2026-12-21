@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """bench.py: how long the edit loop takes, in independent trials of one kind, for timings.tsv.
 

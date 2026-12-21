@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Refused: a member of a settings struct with no line in the list (the check render_config.cpp, runtime_settings.cpp and
 // settings_transaction.cpp hold their structs to).

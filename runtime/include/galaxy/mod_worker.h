@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One thread for the slow parts of a reload while the game runs (mod_plugins.cpp): the checks of a mod's code and luma.json,
 // and the mods' cook. Its jobs run one after another in the order given, so an older cook never ends after a newer one. The

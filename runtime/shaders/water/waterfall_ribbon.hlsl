@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The falls' feet (audit 03 section 6). The sheets themselves are the tracer's (rt_waves.hlsli, from the falls' table).
 //

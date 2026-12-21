@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // draw.post and draw.native on D3D12 (docs/modding/reference/services/draw.md): a mod's post
 // program drawn full screen over the frame (RenderCore::walk_post), and a mod's native function given the device, the

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Variable refresh (I-007, docs/plan/native/05-NATIVE-LANE-G.md G2.3.5): told by the system where it says so, else
 // proved from the presents. A variable display shows each picture for the presents' own interval inside its range; a

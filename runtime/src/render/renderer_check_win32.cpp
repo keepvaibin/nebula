@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The renderer check (renderer_check.h): Direct3D 12, Direct3D 11 and Vulkan asked of every card the way each renderer
 // asks when it chooses its device (renderer_d3d12.cpp, d3d11_context.cpp, vk_context.cpp), the answers judged by the

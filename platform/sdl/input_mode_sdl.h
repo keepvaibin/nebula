@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The input mode's own devices on the SDL and Apple hosts: what the others gave is let go before the controls read it.
 #pragma once

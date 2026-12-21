@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of the native sound path's signal processing (audio_dsp.h, AD1/AD4/AD5/AD6/AD7): impulse stability, frequency
 // response, ramps with no click, NaN and denormal immunity, and the whole chain under -1 dBTP through the output's

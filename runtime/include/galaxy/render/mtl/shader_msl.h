@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // SPIR-V to the Metal Shading Language, through SPIRV-Cross. The Metal renderer's shaders
 // are the Vulkan renderer's: one HLSL source, compiled to SPIR-V by shader_compile_vk.cpp, then to MSL here, with

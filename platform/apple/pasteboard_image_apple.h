@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pictures on Apple's pasteboards, decoded by ImageIO (M-090): a picture another program put there is never
 // handed to the game's own codec (stb_image); the system's decoder reads it, its sides are checked from its header

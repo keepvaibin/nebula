@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The scene camera on Direct3D 11 (d3d11/scene_camera_d3d11.h), pass for pass scene_camera.cpp's.
 #include "galaxy/render/d3d11/scene_camera_d3d11.h"

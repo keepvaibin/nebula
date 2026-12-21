@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update's install step on macOS: the running Nebula.app swapped with the verified release's. The package (the .app
 // zipped by `ditto -c -k --keepParent`) is extracted with /usr/bin/ditto into a staging folder beside the bundle (the

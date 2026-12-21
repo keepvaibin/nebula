@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update check's HTTP on Linux (and the diagnostics report's one POST): the system's libcurl (its TLS and
 // certificate store, its proxy variables), loaded with dlopen so Nebula starts and plays on a system without it (the

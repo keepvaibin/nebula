@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // How a stick's push becomes the game's: one radial dead zone at the centre (P-073: a small push at an angle keeps its

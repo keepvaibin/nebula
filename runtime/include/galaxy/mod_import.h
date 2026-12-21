@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Imports a mod into the mods folder (mods.h) from a folder or an archive (zip, 7z, RAR 4 and 5, read with libarchive;
 // mod_archive_formats.h).

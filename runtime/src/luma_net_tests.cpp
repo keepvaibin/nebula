@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The net services (luma_net.cpp) through their own tables, with a kernel of this test's: a redirect to another server never
 // carries the mod's keys and one to the same server does, a dropped body takes its description with it, and a mod's pipe is

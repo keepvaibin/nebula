@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The crash watcher (crash_watch.h) with a real watcher process: this program, started again with --crash-watch.
 // A dump request that gives up while the watcher still writes its dump, then a second request: the second gets its

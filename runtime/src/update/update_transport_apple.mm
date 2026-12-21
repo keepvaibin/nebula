@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The update check's HTTP on Apple's systems: NSURLSession (the system's TLS, certificate trust and proxy settings).
 // Each call runs one task and waits for it on the calling thread (a thread of the update core's own, or the diagnostics

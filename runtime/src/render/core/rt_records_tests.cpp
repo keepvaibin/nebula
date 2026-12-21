@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pak's surfaces as the tracer takes them (core/rt_records.h), on the importer's own golden section: a material finds
 // its record and its maps, one whose colour's map is another has none, a damaged section gives nothing, a stage has the

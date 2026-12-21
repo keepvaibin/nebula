@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's textures by name, and what each is: the category of the game file that holds it, so that a texture pack's
 // textures can be sorted and turned on and off by kind. A texture's name is "<model stem>/<texture>" or "<file stem>"

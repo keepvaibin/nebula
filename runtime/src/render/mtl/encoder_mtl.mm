@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // gpu::Encoder on Metal (core/gpu_encoder.h).
 #include "render/core/gpu_encoder.h"

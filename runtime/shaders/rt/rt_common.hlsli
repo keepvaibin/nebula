@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the passes of a frame's traced light share (rt_surface, rt_sun, rt_lights, and the passes of the
 // sky, reflections, the light volume and the reference): the frame's bindings by register, the mesh memory and how a

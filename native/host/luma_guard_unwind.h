@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A function's first byte, from a mod library's own unwind tables (luma_guard.cpp function_at: a cut names the export
 // it was in). The tables are the mod's file: every read is bounded by the bytes the caller says are there, so a

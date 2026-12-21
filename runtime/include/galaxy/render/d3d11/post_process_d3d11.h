@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The presentation chain on Direct3D 11: post_process.h's passes (the D3D12 model, post_process.cpp: SMAA or FXAA of the
 // scene, FSR 1 EASU and RCAS, the box-filter resample and the exact-size copy, the last write, HDR10) from the same

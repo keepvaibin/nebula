@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // From the scene's light to the display's, for C++: the shader's own text (runtime/shaders/pbr/display_transform.hlsli),
 // and a picture at a time for what leaves the game as a file (screenshots, the calibration page's preview).

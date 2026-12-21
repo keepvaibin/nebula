@@ -1,6 +1,7 @@
 #include "galaxy/display_timeline.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/ambient_occlusion_shape.h"
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests of frame interpolation and the sky-sun search.
 #include "galaxy/render/frame_interpolation.h"

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Build tool (cmake/native_materials.cmake): a native material's shader as SPIR-V, through the renderer's own HLSL
 // front end and bindings (shader_compile_vk.h), written as a C++ header.

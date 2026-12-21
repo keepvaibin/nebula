@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Set 0's constant buffers (core/constants_standin.h): one no draw named since a reset is the renderer's stand-in at offset 0,
 // never a null buffer at a stale offset; a named one is kept as it is.

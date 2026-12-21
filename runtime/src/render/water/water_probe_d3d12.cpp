@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // galaxy_water_probe: follows one water contact from the pass's input to the displaced surface, without the game.
 //

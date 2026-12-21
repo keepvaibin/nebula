@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Every setting of Nebula, declared once. The readers and writers of the files, the count of changes, Apply, Undo,
 // settings_table.tsv and settings_transaction_tests.cpp are made from this list; a member of a settings struct that is

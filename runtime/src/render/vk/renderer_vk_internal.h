@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererVk's helpers shared by its sources (renderer_vk.cpp, renderer_vk_frame.cpp).
 #pragma once

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // When a reader of the attached controllers (the button icons, the settings' device list) reads the list again: at once

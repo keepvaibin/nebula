@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Nebula's update check and install on the desktop hosts (Windows, Linux, macOS): the check starts as the process
 // starts, a start takes its answer within kFreshBudgetMs or else the last kept answer, offline ends the wait at once, within an

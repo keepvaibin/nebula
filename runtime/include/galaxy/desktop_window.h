@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Whether the game's window is a desktop window, for the features only a desktop has.
 #pragma once

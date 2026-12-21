@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Runs the pasteboard picture path of luma_system_apple.mm (pasteboard_image_apple.mm) outside the game:
 //

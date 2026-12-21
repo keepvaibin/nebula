@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Mods screens a mod's request opens over the game: mods.install's (services-mods 9, J-SM1) and save.game's offer
 // (services-save 8, J-SV4). Each opens the menu on MODS with the game paused as by Start, and answers once, on the

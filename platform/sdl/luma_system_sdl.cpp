@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // LumaCore's system services on SDL (contract services-system 3 to 6): Linux and SteamOS, Android, and the SDL build
 // on macOS. The clipboard and links through SDL on its main thread (SDL_RunOnMainThread), answered from one worker

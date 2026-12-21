@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """visual_loop.py: the fast loop over shimmer_judge.py's targets. It keeps that judge as it is and changes what surrounds it:
 

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ray tracing's hooks on Metal (renderer_mtl.h; the render core's core/rt_glue.cpp drives them), as RendererVk's: the
 // device's record, the frame's command buffer and texture table for the tracer's passes (rt_mtl_backend.mm), the scene's

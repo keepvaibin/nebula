@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // FSR 3 frame generation on D3D12 (fsr_frame_generation.h).
 #include "galaxy/render/fsr_frame_generation.h"

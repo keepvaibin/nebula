@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // windows_paths.h's library_path: the \\?\ form of a long library path, its parts folded; and a library 300 and 255
 // characters deep (past MAX_PATH, and under it) with its import beside it, which the plain path cannot load

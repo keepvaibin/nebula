@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Apple devices under LumaCore's capture services (luma_capture.cpp): AVAudioEngine's input for the microphone and
 // AVCaptureSession with a video data output for the camera, on macOS and iOS alike. Each call runs on the device

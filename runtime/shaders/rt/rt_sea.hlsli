@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sea as a ray meets it: the same waves, ripples, swell and bed that raise the water's mesh (water_displace_clipmap.hlsl,
 // through water_common.hlsli), read where the ray stands. The surface's normals (rt_surface.hlsl), the bed's caustics

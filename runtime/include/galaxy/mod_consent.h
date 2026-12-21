@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A mod's consent facts (docs/modding/concepts/permissions.md, facts half): its code and the permissions its luma.json declares, with
 // the player's stored answers. The Mods page's question (J's screen half) reads and records through this; the start

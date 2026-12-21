@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Mii import (mii_import.h, mii_formats.h): file formats, merging into the library, its file, the library's files.
 

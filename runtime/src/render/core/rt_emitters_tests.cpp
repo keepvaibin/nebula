@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RtEmitterList::bin, the emitters' screen tiles (rt_emitters.h): the same tiles and lists as the sort it replaced, on
 // scenes drawn at random and on the edges, no allocation once warm, and the Observatory's load under 0.3 ms.

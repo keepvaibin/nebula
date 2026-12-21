@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The desktop SDL host's displays, and the choice and placement of the game's window (galaxy/render/desktop_display.h), with
 // made-up displays: a 2560 x 1440 display at 240 Hz at a scale of 150 % (the owner's Linux PC), two displays of one model, a

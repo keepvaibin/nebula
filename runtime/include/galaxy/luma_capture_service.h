@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's side of LumaCore's capture services (docs/modding/reference/services/audio.md): the
 // providers of `audio.microphone` and `capture.camera`.

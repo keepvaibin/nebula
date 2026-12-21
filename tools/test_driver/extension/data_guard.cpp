@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The test runs' work-folder policy (data_guard.h).
 #include "data_guard.h"

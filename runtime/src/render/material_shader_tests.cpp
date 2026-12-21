@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What the written materials draw, from their own files (material_shader_harness.h): the movie's planes, text, the layouts' pictures.
 #include "material_shader_harness.h"

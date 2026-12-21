@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The import check of P-059: every texture record in a store (game.pak) judged by the runtime's detail::authored_levels,
 // and the answer compared with the bit the cook's judge wrote (NEBULA_TEXTURE_AUTHORED_LEVELS, cook/texture.rs

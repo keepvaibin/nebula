@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The benchmark's run panel as it is drawn (native/petari/include/Game/Screen/NebulaRunPanel.hpp, NebulaRunGraph.hpp): its
 // bands stand under one another and inside the card on every shape of screen, the two lists beside one another, and the

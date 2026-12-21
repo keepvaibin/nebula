@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The DLSS and XeSS downloader (galaxy/vendor_download.h) over a zip served from memory: a whole download, a connection
 // that keeps breaking, a cancel while a read waits, a wrong file, a full disk, a refused request, the queue, each feature's

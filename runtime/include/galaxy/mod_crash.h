@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The crash record (when-a-mod-fails.md, "The next start after a crash"): what a crash with mods on leaves for the next start, in the
 // mods folder's .crash. The next start reads it (mods.h take_safe_start): the mod it names is off for that start and

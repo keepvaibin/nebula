@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // How the bounce light's reservoirs are shared (rt_indirect.hlsl, ReSTIR GI: Ouyang et al. 2021). A pixel's new ray is the
 // canonical sample; the frame before's reservoir of its own surface and some neighbours' are each paired with it, and a sample

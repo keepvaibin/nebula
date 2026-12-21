@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The mods' code spans the guard's handler reads (luma_guard.cpp): every mod library's executable part while it is
 // loaded. No fixed limit: the table is a list of chunks of slots that grows by a chunk when every slot is taken; a

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The devices the system has taken away (luma_capture.cpp, the Linux SDL backend): SDL3 keeps an unplugged camera that is
 // still open in SDL_GetCameras and makes blank frames for it until it is closed (its "zombie"), so the camera's thread cannot

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The milestones: short runs of their own for what the overhaul added and none of the 16 motion scenes shows. The settings
 menu, light past white, the bars round the picture, the effects the tracer counts, the console's shading gone from the

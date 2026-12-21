@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The GPU's time by pass (gpu_pass_times.h).
 #include "galaxy/render/gpu_pass_times.h"

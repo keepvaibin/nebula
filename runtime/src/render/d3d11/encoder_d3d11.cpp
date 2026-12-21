@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // gpu::Encoder on Direct3D 11 (core/gpu_encoder.h): the changes it lets through, as DrawOps in the open pass's stream.
 #include "render/core/draw_record.h"

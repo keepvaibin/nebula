@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's measuring rays: what one ray a pixel costs on this GPU, by kind. Mode 0 a camera ray and a ray to the sun
 // (any hit ends it), 1 a camera ray and a short occlusion ray, 2 a camera ray and a bounce ray (nearest hit), 3 the

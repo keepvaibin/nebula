@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The first start's own choice, told once (first_start_note.h, P-364), with a fake host: its frames, and whether each
 // shows a picture.

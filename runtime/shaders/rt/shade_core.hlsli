@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The shading model's plain form, for a pass that knows a surface only by its colour, roughness, metalness and index (the
 // surface images of the screen, a clear face): a ShadeMaterial, its lobes and a light's highlight. Every number comes

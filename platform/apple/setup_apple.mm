@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The first start on a Mac: the game needs the player's own copy of the disc, once. With
 // no game.pak where the game reads it, a small window asks for the disc image, has the importer (crates/nebula-import,

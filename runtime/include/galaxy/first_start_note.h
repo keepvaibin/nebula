@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What a first start chose for the player by itself, told to the player once (P-364): an Intel Mac drawing with its
 // integrated graphics draws the scene at the display's size in points and enlarges it with FSR 1

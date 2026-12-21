@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // RendererMtl's helpers shared by its Objective-C++ sources: mtl::Object back to Metal's own types.
 #pragma once

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pak's surfaces and suns as the tracer takes them (NebulaData/Surfaces.npbr, pbr/pbr_pak.h): which cooked 64-byte
 // record a model's material is, which of the draw's maps it reads, its colour as the game has it at this draw, and the

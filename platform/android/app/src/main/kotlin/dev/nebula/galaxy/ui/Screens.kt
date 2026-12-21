@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.nebula.galaxy.ui
 
@@ -874,6 +875,8 @@ private fun AboutScreen(model: LauncherModel) {
             Mark(112.dp)
             Text("Nebula", style = MaterialTheme.typography.headlineMedium)
             Text(stringResource(R.string.Version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium, color = Night.TextDim)
+            // The attribution NOTICE asks every copy to keep: a legal line, the same in every language.
+            Text("Copyright (C) 2026 keepvaibin \u00b7 GPL-3.0-only", style = MaterialTheme.typography.bodySmall, color = Night.TextDim)
             Gap(20.dp)
             Lead(stringResource(R.string.AboutText))
             Gap(24.dp)

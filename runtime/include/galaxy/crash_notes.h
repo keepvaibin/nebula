@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Crash-log facts known before a crash: a few fixed lines (build, CPU, GPU) and the last notable events
 // (a skipped graphics command, a recovered error), each a copy into a static buffer.

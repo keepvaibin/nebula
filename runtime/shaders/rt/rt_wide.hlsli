@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Four words on sixteen bytes read as one (RT_WIDE; RT_WIDE3 its first three). Vulkan's compiler makes a raw buffer's Load4 four
 // reads of a word each, the driver told of no more than a word's place: the surface pass, the light's and the sun's through water,

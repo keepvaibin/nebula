@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The real Wii Remote on Android (wiimote_link.h): a remote on a DolphinBar, through Android's USB host
 // (dev.nebula.galaxy.WiimoteUsb). Its Java side reads the open slot's reports on its own thread and hands them here;

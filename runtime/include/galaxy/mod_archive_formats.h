@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The archive formats a mod may come in, as libarchive is asked to read them: zip, 7z and RAR 4 and 5, nothing else
 // (D-33). No tar, no stream filter (gzip, xz, bzip2, zstd, lz4...): a format or filter libarchive was built without

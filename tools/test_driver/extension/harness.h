@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The proof harness's host half (docs/modding/how-tos/testing-a-mod.md): reads the plan the runner
 // (tools/lumacore/luma_test.py) wrote, keeps the test clock, drives the controls and menu keys, keeps the pictures

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // What every pass of the tracer binds, by register (rt_backend.h PassBinds; the same numbers on every back end):
 //   t0       the scene: every instance of the frame, in the scene camera's eye space

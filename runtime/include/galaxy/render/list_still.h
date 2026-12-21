@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Telling a picture that repeats the one before it (G10.13, M-034): a refresh missed while the screen shows the same

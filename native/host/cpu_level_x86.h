@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Whether this CPU runs code built for x86-64-v3: AVX, AVX2, FMA3, F16C, MOVBE, BMI1, BMI2, LZCNT, with the OS saving
 // the AVX registers. The host loads the game module built for that level, else the x86-64-v2 build beside it (Windows:

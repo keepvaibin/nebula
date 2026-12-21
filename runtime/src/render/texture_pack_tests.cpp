@@ -1,6 +1,7 @@
 #include "galaxy/texture_categories.h"
 #include "galaxy/test_wait.h"
 #include "galaxy/test_temp.h"
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Texture packs: hashes, names, DDS layouts and decodes, PNG round trips, the index, loads, the budget and dumps, and
 // the texture cache swapping a replacement in on a WARP device.

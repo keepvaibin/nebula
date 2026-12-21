@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A mod's reload while the game runs, through the host's own loader (mod_plugins.cpp): real libraries in a real mods folder,
 // and a stand-in for the game module that only counts what it is given. Code the player did not allow never runs (M-1), a

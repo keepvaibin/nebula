@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The settings menu's pages by their numbers (runtime/src/ui/native_settings.cpp keeps their rows): which of them a player
 // is shown, in what order. MODS is shown only where the program has mod support (galaxy/mod_support.h), ADVANCED only in a test build or

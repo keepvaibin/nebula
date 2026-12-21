@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The harness's test services for LumaCore's registry (luma_test_services.h; services/registry.md 14).
 #pragma once

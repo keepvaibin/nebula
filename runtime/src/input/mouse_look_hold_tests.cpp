@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A mod's look's mouse hold, as the window's thread decides it (M-061): given back at the window's own message that
 // ends it (minimised, another window in front, moved, gone), with no controller read after it.

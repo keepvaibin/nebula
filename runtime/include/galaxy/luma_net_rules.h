@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Two judgements of the net services, apart from their sockets so that tests ask them directly: which addresses are public
 // (net.internet reaches those alone), and which of a request's headers follow it through a redirect.

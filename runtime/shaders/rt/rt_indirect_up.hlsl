@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sky and bounce light from half to full resolution: each pixel takes the four nearest
 // half-res values (the filter's last step: rgb in r, g, b), weighed by where they lie and by how surely they are its

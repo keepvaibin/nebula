@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The visibility buffer's words (galaxy/render/rt/vis_buffer.h; audit 02 2.5), as the tracer's passes read them
 // (rt_primary_vis.hlsl, with VIS_BUFFER_WORDS_ONLY defined).

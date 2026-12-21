@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The pose pass (render/rt/rt_pose_pass.h): a skinned mesh's vertices placed once for the frame from the cook's four
 // joints and weights a vertex (SKN4) and the frame's joint palette, into the tracer's posed vertex buffer that its

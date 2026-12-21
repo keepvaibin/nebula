@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The tracer's shader rules that no GPU run is needed to hold, read from the shader sources themselves (the tree's root is
 // the argument) and checked by C++ twins of the code that uses them:

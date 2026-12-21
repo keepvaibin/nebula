@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One read's compressed bytes through zlib's inflate, every buffer of output handed on (vendor_download.cpp's ZIP
 // entries). A user that wants zlib's names prefixed (Z_PREFIX) defines it before it includes this.

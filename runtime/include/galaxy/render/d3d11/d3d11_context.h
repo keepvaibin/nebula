@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Direct3D 11's objects as the renderer and its parts hold them: the device and its one immediate context, textures with
 // their views, buffers with their place in the renderer's address space, pipelines, a draw's own tables, and the

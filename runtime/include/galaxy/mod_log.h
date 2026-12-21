@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The mod log's host half (docs/modding/how-tos/reading-the-mod-log.md): the host tells the game module's log what it found about the mods (the
 // validator's findings, the loader's and the order's refusals, the cook's failures) as entries, in the played language

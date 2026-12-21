@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ambient occlusion on Metal (mtl/ambient_occlusion_mtl.h), pass for pass vk/ambient_occlusion_vk.cpp's.
 #import <Metal/Metal.h>

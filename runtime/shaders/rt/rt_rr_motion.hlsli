@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where a mirror's picture moves from frame to frame: the motion the denoiser's guides give a reflection (rt_rr_guides.hlsl).
 // Plain arithmetic on what it is handed, so the same text runs on the processor (rt/rt_rr_motion_tests.cpp).

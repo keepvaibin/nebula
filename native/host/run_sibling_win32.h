@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One program of the Windows x64 host running another in its place (host_entry_win32.cpp): the AVX2 host's entry on
 // a CPU without x86-64-v3 (<name>-x86-64-v2.exe), and the Direct3D 12 host's hand-off to Direct3D 11 (host_main.cpp,

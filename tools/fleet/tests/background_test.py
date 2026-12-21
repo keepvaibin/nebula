@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """background_test.py: the silent mode of test runs. The planted window lies far outside every screen and the planted sound is one step of 16
 bits, so nobody sees or hears this test either. No game, no graphics card."""

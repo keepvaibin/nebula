@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The native sound path's signal processing, in the mixer's float chain ahead of the output's true-peak limiter
 // (audio_limiter.h):

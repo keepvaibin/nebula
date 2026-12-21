@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Build check: the texts utility_msl.bin carries (utility_msl.cpp wrote it; compile_metallib.py compiles it into
 // utility.metallib) are the texts the Metal renderer makes (runtime/src/render/mtl/utility_msl.cpp renderer_msl_texts),

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The clear layer's sun visibility as it is shown (rt_transmit.hlsl, rt_clear.hlsl): the sun pass's second layer is its raw ray a pixel
 // (rt_sun.hlsl), which over water and falls drew a salt-and-pepper of lit and shadowed pixels across every penumbra. Averaged over the

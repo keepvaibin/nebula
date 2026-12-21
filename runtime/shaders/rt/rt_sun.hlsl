@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The sun pass: how much of the stage's one shadow sun reaches each pixel's surface. One ray a pixel
 // toward a point of the sun's disc, from a place within the pixel (both by rt_sample: another each frame, so the

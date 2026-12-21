@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // dolphin_pack.cpp: Dolphin texture-pack names, and their one-time conversion to the game's names (dolphin_pack.h).
 

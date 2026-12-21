@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The benchmark's results pages (settings_benchmark_page.h) and their graph (benchmark_results.h): the table's marks
 // as the game reads them, and the graph's scale and stage columns.

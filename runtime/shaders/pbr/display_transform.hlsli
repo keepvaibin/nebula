@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // From the scene's light to the display's: one operator for the traced and the enhanced picture, for every display.
 //

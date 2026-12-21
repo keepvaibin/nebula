@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Forced into FidelityFX's Vulkan backend (ffx_vk_forward.cpp).
 #pragma once

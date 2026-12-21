@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Whether the game's step follows the display's refreshes (Windows' frame phase, the Android and Apple display clocks)
 // or the host's own clock at exactly 60 steps a second.

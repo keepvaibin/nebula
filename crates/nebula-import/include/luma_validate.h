@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* The validator of a .luma, as the game calls it (docs/modding/reference/validator-rules.md). One library with
    LumaLink's: the same rules, the same findings, the same text in every language.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The upscaler's reactive mask where the added light changed: rt_lights_time.hlsl puts in its moments' a
 // whether the filtered light moved by more than a quarter from its history; there FSR 3, DLSS and XeSS take this

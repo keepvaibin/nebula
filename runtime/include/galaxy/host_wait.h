@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The SDL host's waits (P-281, docs/plan/native/05-NATIVE-LANE-G.md G2.3.6), under host_wait_tests.cpp: the event pump's
 // block that an event or a queued request ends at once, and the display clock's sleep that only an interruption sends

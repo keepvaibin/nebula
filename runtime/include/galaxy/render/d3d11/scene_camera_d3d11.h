@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The scene camera on Direct3D 11 (the enhanced lighting's exposure and tone map): scene_camera.h's passes (the D3D12
 // model, scene_camera.cpp) from the same shaders, which fxc already compiles for shader model 5.0 with plain registers

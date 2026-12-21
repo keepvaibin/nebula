@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """Do the tests notice a judge that no longer judges, or a run that no longer tells? Each mutant is a copy of this folder with
 one limit loosened or one line changed; the tests must fail on every one: test_judges.py for the judges, test_gpu_verify.py

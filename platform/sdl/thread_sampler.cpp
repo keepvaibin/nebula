@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Where the busy threads spend their time, without a profiler (sdl_host.h, start_thread_sampler): Android only, when
 // `adb shell setprop debug.nebula.profile <seconds>` asks for it.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The guides an outside denoiser that takes the composited picture reads (DLSS Ray
 // Reconstruction through Streamline), written only while the tracer hands its signals over raw (g_more.z bit 2048),

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # Nebula on Apple's systems: macOS on Intel and Apple silicon, iOS and iPadOS. The host is the SDL
 # host (platform/sdl), whose build this one wraps: the same sources, with the shader tools built here for the build

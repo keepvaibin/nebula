@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The unit sphere the tracer draws a particle bubble as (rt_glue.cpp rt_scene_items: a bubble effect's particles, each a
 // traced sphere of the clear layer at its place and size): an icosahedron's 20 faces, each cut into four `cuts` times,

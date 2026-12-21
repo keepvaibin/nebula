@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The game's bloom on Vulkan: the operator of game_bloom.h (game_bloom.hlsl, compiled on the device on a worker
 // thread) over the RGBA8 scene target. Until it is ready the game draws its own chains (NEBULA_OPTION_BLOOM 0).

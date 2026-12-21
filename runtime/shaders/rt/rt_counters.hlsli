@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The passes' counters (rt_backend.h kCounters, read back by the host a frame slot later: rt_walk.cpp rt_report, the
 // exposure's meter, the dome's mean): u8, bound where a pass's binds ask for it (PassBinds::counters).

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 # The checks of a packed Nebula.app that need a Mac: its program finds its game module and the system loads it. Run by
 # release.yml and check.yml on the app as unpacked from the zip.

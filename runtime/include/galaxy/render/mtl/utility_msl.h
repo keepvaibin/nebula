@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Metal renderer's shaders that are not materials: the Vulkan renderer's (vk/utility_spirv_table.inc,
 // vk/post_programs_vk.inc), turned to MSL at build (platform/apple/tools/utility_msl.cpp), and MetalFX's depth copy. Each

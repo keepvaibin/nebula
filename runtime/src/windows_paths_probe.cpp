@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // windows_paths_tests' two libraries: the probe imports the probe's dependency, as the test extension and a mod plugin
 // import what sits beside them, so loading the probe makes Windows look for the dependency in the probe's own folder

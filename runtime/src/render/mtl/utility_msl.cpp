@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The MSL platform/apple/tools/utility_msl.cpp generates at build (utility_msl.h).
 #include "galaxy/render/mtl/utility_msl.h"

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The ACCESSIBILITY page and the HUD rows of DISPLAY: every row changes its own setting and only it, a slider stops at its
 // ends, a filter's strength is shown with the filter, and nothing is changed but the draft.

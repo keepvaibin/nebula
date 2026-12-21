@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // GPU work timed as spans that may overlap, billed so that no instant counts twice. Metal times its work this way: each
 // command buffer by its GPUStartTime and GPUEndTime, each encoder by its boundary samples. A command buffer the GPU

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The world lights' rules (core/world_lights.h): a list in order with its owners' lights passes; an id out of order or
 // twice, an unknown kind, a value that is not finite, an owner or a stage light the list does not hold, and an id that

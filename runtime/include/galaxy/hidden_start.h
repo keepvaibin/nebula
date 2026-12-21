@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A hidden start (LaunchArgs::started_hidden: a tool's run, never a player's) keeps off the player's data.
 #pragma once

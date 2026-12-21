@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Snapdragon Game Super Resolution 2 on Vulkan (temporal_upscaler_vk.h; the shaders: sgsr2.hlsl). Two fragment passes, no
 // compute: the depth separation at the render size, then the upsample at the output size, which writes the output and

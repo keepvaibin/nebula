@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // settings_benchmark_page.h: the benchmark's results window, page by page.
 #include "galaxy/ui/settings_benchmark_page.h"

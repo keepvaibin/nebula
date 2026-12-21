@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The reports of one raw device (input.dev) on their way from its reader thread to its mod, and the end of them. A mod may close the device
 // from inside its own event, the last one above all, and a mod stopped by a fault in its event is closed there too: the device is then

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // FSR 3.1 on Vulkan (temporal_upscaler_vk.h).
 #include "galaxy/render/halton.h"

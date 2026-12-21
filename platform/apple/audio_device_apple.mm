@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The system's sound output on the Mac (audio_device.h): Core Audio's default output unit, which follows the default
 // device and converts the game's rate to the device's; it pulls float samples on its own thread, as the device needs

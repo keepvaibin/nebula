@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The words of the shader language the shared shading files (runtime/shaders/pbr/*.hlsli) are written in, for C++: vectors
 // of two, three and four, the arithmetic between them channel by channel, and the few functions those files call. With it

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """release_verdict_test.py: a package that was tested as it is is green, and each way it was not is red (tools/release_verdict.py,
 tools/fleet/attempt.py). The programs are small files; the runs are real ones of attempt.py in a small checkout.

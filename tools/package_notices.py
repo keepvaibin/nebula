@@ -1,10 +1,12 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The license files a package carries, written into one folder, and the check that a package holds them.
 
     python -I tools/package_notices.py <folder>
     python -I tools/package_notices.py --check <folder>
 
-The first form writes <folder>/LICENSE (Nebula's own, GPL-3.0), <folder>/THIRD-PARTY-NOTICES.md and the license lists
+The first form writes <folder>/LICENSE (Nebula's own, GPL-3.0), <folder>/NOTICE (the attribution every copy keeps,
+GPLv3 section 7(b)), <folder>/THIRD-PARTY-NOTICES.md and the license lists
 the notices link to. THIRD-PARTY-NOTICES.md is the repository's notices, then the full text of every license file under
 third_party/ they name in backticks (BoringSSL's, FidelityFX FSR 1's, libwebp's PATENTS and AUTHORS, ...), each under a
 heading "### <path>". A file under docs/licenses/ that the notices link to (the Rust crates' license lists) is copied to
@@ -135,10 +137,12 @@ def stale_pins(root=ROOT):
 def write(out, root=ROOT):
     """Writes the package's license files into out; returns the files the repository does not hold."""
     text, missing = notices_text(root)
+    missing = ([] if (root / "NOTICE").is_file() else ["NOTICE"]) + missing
     if missing:
         return missing
     out.mkdir(parents=True, exist_ok=True)
     (out / "LICENSE").write_bytes((root / "LICENSE").read_bytes())
+    (out / "NOTICE").write_bytes((root / "NOTICE").read_bytes())
     (out / NOTICES).write_bytes(text.encode("utf-8"))
     for path in linked(text):
         (out / path).parent.mkdir(parents=True, exist_ok=True)
@@ -152,7 +156,7 @@ def check(folder):
     if not notices_file.is_file():
         return [NOTICES]
     notices = notices_file.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-    missing = [] if (folder / "LICENSE").is_file() else ["LICENSE"]
+    missing = [name for name in ("LICENSE", "NOTICE") if not (folder / name).is_file()]
     sections = set(re.findall(r"^### (\S+)$", notices, re.M))
     missing += [path for path in named(notices) if path not in sections]
     missing += [path for path in linked(notices) if not (folder / path).is_file()]
@@ -180,7 +184,7 @@ def main(argv):
     if missing:
         print("package_notices.py: the notices name files the repository does not hold: " + ", ".join(missing))
         return 1
-    print("package_notices.py: %s, %s and the license lists it links to in %s" % ("LICENSE", NOTICES, out))
+    print("package_notices.py: LICENSE, NOTICE, %s and the license lists it links to in %s" % (NOTICES, out))
     return 0
 
 

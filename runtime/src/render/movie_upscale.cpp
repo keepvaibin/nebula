@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The movie's reference and its constants, and the movie cadence (movie_upscale.h).
 #include "galaxy/render/movie_upscale.h"

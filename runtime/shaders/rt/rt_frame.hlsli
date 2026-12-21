@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The constants every pass of a frame's traced light reads (rt_walk.cpp RtFrameConstants, field for field): b0, the
 // frame's, written once a frame and shared by every pass and both layers; b1, the pass's own (RtPassConstants).

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Co-star mode (runtime_settings co_star): with two or more controllers connected, the one attached last is player 2.
 // It aims a second pointer that collects Star Bits, and player 1 no longer hears it. With one controller and a mouse, the

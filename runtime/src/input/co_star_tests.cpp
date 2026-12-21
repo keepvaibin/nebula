@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Co-star mode's player 2 (co_star.h). The route: one decision from the controllers as they were sampled, whatever is
 // attached, so two controllers and a mouse are never one controller and a mouse (the mouse took player 2's place then).

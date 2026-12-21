@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The tables of docs/modding/reference/validator-rules.md against the validator: each rule's code, level and words, each
 reason's key and words, as localization/NebulaText.tsv and crates/luma-validate have them.

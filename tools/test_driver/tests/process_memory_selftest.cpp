@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // process_video_bytes against a known allocation (harness_memory_test.py builds and runs it on Windows): a 64 MB render
 // target on the first hardware adapter, cleared so the driver makes it resident, must raise the figure by at least 60 MB,

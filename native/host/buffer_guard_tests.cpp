@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The host's compile options (CMakeLists.txt galaxy_host_options, D-43) stop a program whose stack a reader wrote past: a child of
 // this program, built with those options, writes past a buffer and must end with the buffer security check's own code, before its

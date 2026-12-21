@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The GPU's time by pass, one way for every renderer (P-022): the passes they mark, the time each frame's marks give
 // each pass, the settings page's running averages, the logs' window and the benchmark's hook. A renderer keeps only

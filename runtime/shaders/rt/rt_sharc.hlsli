@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // SHaRC: the world's radiance cache (spec 3.2). A cell holds the light that reaches a static surface from the scene's
 // other surfaces and the sky (its indirect light, the `o` a hit is shaded with: rt_shade.hlsli rt_hit_radiance_with),

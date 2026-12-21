@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Mods > Log page's rows (galaxy/ui/log_groups.h): one finding of each platform's code is one row naming them all.
 #include "galaxy/ui/log_groups.h"

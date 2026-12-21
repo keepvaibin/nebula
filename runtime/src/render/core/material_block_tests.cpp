@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Step 3's engine on the render thread (material_block.h, FRAME-MODEL 2.11, R3.2d's proof 1): a form's block from its
 // registered rows (CBLK) and CROW with a set of sources equals the rows each row's source gives for the same values (the

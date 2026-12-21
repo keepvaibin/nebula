@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """harness_request_test.py: a run that was not the one asked for is no pass (luma_test.py request_checks, audit D-38).
 

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The wide 3D scene's camera (scene_camera.h, scene_camera.hlsl turned to MSL at build) on Metal, as
 // vk/scene_camera_vk.h for Vulkan. meter runs with no encoder open, widen and draw inside the scene pass they name.

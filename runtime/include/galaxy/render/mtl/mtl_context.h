@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The Metal device every Metal object shares: the device, one command queue, and what the device says
 // it has. As vk::Context for Vulkan: every committed command buffer gets the next fence value, objects released while

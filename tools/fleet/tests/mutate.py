@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """mutate.py: whether a tool's tests see its rules. Each rule is taken out alone, in a copy, and the tests must fail.
 

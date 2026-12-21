@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The choice between the two game modules at start (game_module.h).
 #include "galaxy/game_module.h"

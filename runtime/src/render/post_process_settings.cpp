@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Post-processing settings, pass planning, FSR 1 constants, the AA self-test and the overlay's status text.
 #if defined(NEBULA_GPU_VULKAN)

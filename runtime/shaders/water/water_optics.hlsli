@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's optics (audit 03 §5.4-§5.6, §6.2-§6.3, R1): what a surface sample does with light. Shared by the
 // surface's hit shading and the tracer's clear layer.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Mods are folders in the mods folder (next to the settings). A mod can hold any of:
 //   riivolution/*.xml  a Riivolution mod as it sits on an SD card (file, folder, savegame and memory patches; options)

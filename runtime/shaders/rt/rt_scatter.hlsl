@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Light in the air (High): sunlight and lamplight scattered toward the eye by the air between
 // it and what it sees: shafts of sun between Honeyhive's trees, a glow in dusty air about a fire, nothing in space

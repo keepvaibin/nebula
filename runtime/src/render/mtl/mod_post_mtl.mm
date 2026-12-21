@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // draw.post on Metal (docs/modding/reference/services/draw.md), as RendererVk::record_mod_post (vk/mod_post_vk.cpp):
 // a post program draws in a pass of its own over the scene target's colour, reading the frame so far, the scene's

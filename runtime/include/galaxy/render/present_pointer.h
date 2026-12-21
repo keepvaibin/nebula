@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // The pointer and the finger as they are at a picture's moment, for the draws that follow them (NebulaFrameMove, G2.6:

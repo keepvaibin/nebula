@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // One stage of a mod's program on Metal (mod_shaders.h): the Vulkan renderer's HLSL front end (shader_compile_vk.cpp,
 // linked into the Metal renderer for this) makes the SPIR-V, SPIRV-Cross turns it to MSL with the options the game's own

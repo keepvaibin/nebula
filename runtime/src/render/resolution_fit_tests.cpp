@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // resolution_fit.h beyond render_config_tests.cpp's cases: least squares over noisy samples, the clamps, the budget, the
 // pixel counts and the cap above the output.

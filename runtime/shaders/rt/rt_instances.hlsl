@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The scene's instances, written on the graphics card from the frame's rows (core/rt_walk.cpp RtWalk::frame): each
 // instance's transform is the first three rows of its draw matrix, as the compose pass made them for the draws (the

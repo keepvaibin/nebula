@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The tracer's and the water's shaders for Metal: translate_rt_shaders_msl.py DXC SPIRV_CROSS OUT.h
 

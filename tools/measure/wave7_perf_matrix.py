@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """wave7_perf_matrix.py: the game's own benchmark (--benchmark 1) over one matrix of settings on both Windows renderers,
 read back into one table, and two such tables side by side (before and after a wave of work).

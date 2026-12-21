@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Build tool: the Metal renderer's shaders that are not materials. Takes the SPIR-V tools/dev/utility_spirv.cpp made
 // (linked in: vk/utility_spirv.cpp over utility_spirv_data.h) and writes a header of MSL texts, each through

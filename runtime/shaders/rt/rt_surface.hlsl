@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The surface pass: what every later pass of the frame needs to know of a pixel's surface, worked out once from the
 // visibility buffer and written to the surface images (rt_common.hlsli): its distance and object, its smooth and geometric

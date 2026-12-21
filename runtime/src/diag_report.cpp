@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // diag_report.h: the report's schema, the log tail's stripping, the one HTTPS POST and the host modes.
 #include "galaxy/diag_report.h"

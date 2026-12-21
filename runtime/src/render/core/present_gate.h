@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Direct3D 12: no pipeline creation spans a Present. NVIDIA's D3D12 driver (nvwgf2umx.dll, GeForce 610.88) trims a
 // device-wide cache of compiled pipelines inside Present, and full dumps of cold starts show it freeing entries that a

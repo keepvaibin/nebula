@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A fatal signal's report in the log (sdl_host.h, install_crash_log) on Linux, Android, macOS and iOS: the signal, the
 // address it names, the thread, the registers that locate the fault, the stack as raw addresses (the faulting pc, the

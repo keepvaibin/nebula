@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A folder held open, and what is in it reached only through it, one name at a time, never through a link (M-24). A name
 // looked at and then opened again by its full path can be a link by then, and a write would land outside the mod's

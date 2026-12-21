@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // connectivity.h: Linux's tables of routes as they are written with and without a way out, and the system's answer taken
 // quickly and without a failure whatever it is.

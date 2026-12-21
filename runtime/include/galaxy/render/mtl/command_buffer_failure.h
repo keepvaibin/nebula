@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // A Metal command buffer that ended in an error, in words the render core's recovery reads (crash_report.cpp
 // gpu_lost). Apart from the system's own process plain C++, so that the rule is tested on every platform.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The developer's tool for diagnostics reports (runtime/include/galaxy/diag_report.h). Opening uses the game's own code
 (Nebula --open-report), so there is one crypto implementation.

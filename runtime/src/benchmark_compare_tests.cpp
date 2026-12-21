@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_compare.h: two results' figures side by side, which is better, and the JSON and CSV files read back.
 #include "galaxy/benchmark_compare.h"

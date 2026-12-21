@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The settings menu's lock (galaxy/ui/settings_lock.h) over every window, every screen of its own and every key: what
 // the rules say a key may do there, checked one state and one key at a time. Each planted fault (a rule bent the way the

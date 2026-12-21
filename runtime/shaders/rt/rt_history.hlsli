@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // How a noisy light's average over time forgets: the filters over time of the lamps, the bounce light, the near field and the
 // reflections (rt_lights_time, rt_near_time, rt_reflect_time.hlsl). A long average is held near a SHORT one (the usual way a

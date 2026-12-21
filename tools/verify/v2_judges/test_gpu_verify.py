@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
 """The verification run around the judges: measures against a reference, contact sheets, scenes, limits of speed, the report,
 and a whole live run in which stand-in programs take the game's place (no game is started, the machine's lock is not touched).

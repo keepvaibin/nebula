@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The built-in denoiser's second pass (rt_denoiser.h BuiltInDenoiser: temporal, variance, three a-trous steps): the
 // noise each pixel of the average over time is known to have, once for the three steps over space that follow.

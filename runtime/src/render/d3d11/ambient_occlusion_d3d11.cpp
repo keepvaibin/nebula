@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // Ambient occlusion on Direct3D 11 (d3d11/ambient_occlusion_d3d11.h), pass for pass ambient_occlusion.cpp's.
 #include "galaxy/render/d3d11/ambient_occlusion_d3d11.h"

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The surfaces' vertex displacement (audit 03 §5.3, O8, O9, T4), one thread a vertex, written to the buffer that both
 // the raster pass draws and the body's BLAS refits from (ring-local: the clipmap's snap is the TLAS transform).

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // benchmark_stats.h: frame-time statistics, a slow frame's cause and the frame-list file.
 #include "galaxy/benchmark_stats.h"

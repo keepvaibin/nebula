@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The water's per-frame decisions (water_plan.h; audit 03 §11.5 R1, §11.7 O1, O3, O4, O5, O9, O10).
 #include "galaxy/render/water/water_plan.h"

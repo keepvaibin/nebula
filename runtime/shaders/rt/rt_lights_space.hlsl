@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The local lights' light (red, green, blue in r, b, a; g the frames averaged) over space, after the average over time
 // (rt_lights_time.hlsl): an a-trous step, the twelve taps of the 5 by 5 within two steps of the pixel, `step` pixels apart, run with steps 1, 2 and 4. A neighbour counts

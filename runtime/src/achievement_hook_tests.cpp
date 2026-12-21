@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // achievement_hook.h: the targets it takes, its events' lines, a file and a socket receiving them, the extensions' sink,
 // and no event during a benchmark or a test run (dropped) or the HDR calibration (held until it closes).
