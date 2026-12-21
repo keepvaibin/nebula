@@ -95,9 +95,10 @@ float bulge_at(int2 pixel, int here, uint slot, uint facing, float3 normal, uint
 
 // The frame before's average about `centre` (a pixel's middle there), and its n, from the taps that showed the same
 // surface (`taken`: rt_footprint's bits): their weight (0: none).
-float history_at(float2 centre, uint taken, out float3 value, out float3 count) {  // n, the short average
+float history_at(float2 centre, uint taken, out float3 value, out float3 count, out float near) {  // n, the short average; 1 / its length
     value = float3(0.0f, 0.0f, 0.0f);
     count = float3(0.0f, 0.0f, 0.0f);
+    near = 0.0f;
     const float2 at = centre - 0.5f;
     const float2 corner = floor(at);
     const float2 part = at - corner;
@@ -115,11 +116,13 @@ float history_at(float2 centre, uint taken, out float3 value, out float3 count) 
         const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
         value += history.rgb * w;
         count += g_frames_before.Load(int3(from, 0)).rgb * w;
+        near += w / max(history.a, 1.0f);
         weight += w;
     }
     if (weight > 0.0f) {
         value /= weight;
         count /= weight;
+        near /= weight;
     }
     return weight;
 }
@@ -203,12 +206,13 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float ray_length = traced ? raw.a : taps > 0.0f ? length_sum / taps : 1000.0f;
     // The history of the surface's point and of the mirror image's.
     float3 history = float3(0.0f, 0.0f, 0.0f), kept = float3(0.0f, 0.0f, 0.0f);  // kept: n, the short average
+    float held_near = 0.0f;                                                       // 1 / the history's length
     float frames_now = frames;
     bool found = false;
     if (g_kept.z != 0u && (g_pass.w & 1u) != 0u) {
         float3 by_surface = float3(0.0f, 0.0f, 0.0f), by_image = float3(0.0f, 0.0f, 0.0f);
         float3 surface_kept = float3(0.0f, 0.0f, 0.0f), image_kept = float3(0.0f, 0.0f, 0.0f);
-        float surface_weight = 0.0f, image_weight = 0.0f;
+        float surface_weight = 0.0f, image_weight = 0.0f, surface_near = 0.0f, image_near = 0.0f;
         float2 surface_centre = float2(-1.0e9f, -1.0e9f), image_centre = float2(-1.0e9f, -1.0e9f);
         const float4 motion = g_motion.Load(int3(pixel, 0));
         const float3x4 to_before = float3x4(g_before[0], g_before[1], g_before[2]);
@@ -227,7 +231,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
             float3 then;
             const uint taken = rt_footprint(g_guide_before, int2(floor(surface_centre - 0.5f)), size, guide, motion.z, normal_before, moves, kRtSameFacing, then);
             normal_before = then;
-            surface_weight = history_at(surface_centre, taken, by_surface, surface_kept);
+            surface_weight = history_at(surface_centre, taken, by_surface, surface_kept, surface_near);
         }
         // The mirror image's point: the surface's, carried on along the view by the ray's length.
         const float bulge = bulge_at(pixel, here, slot, facing, normal, width, height), met = min(ray_length, 1000000.0f);
@@ -255,7 +259,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         if (image_centre.x > -1.0e8f && !(surface_weight > 0.01f && one_image)) {
             float3 then;
             const uint taken = rt_footprint(g_guide_before, int2(floor(image_centre - 0.5f)), size, guide, -was.z * along, normal_before, false, kRtSameFacing, then);
-            image_weight = history_at(image_centre, taken, by_image, image_kept);
+            image_weight = history_at(image_centre, taken, by_image, image_kept, image_near);
         }
         bool take_surface = image_weight <= 0.01f;
         if (surface_weight > 0.01f && image_weight > 0.01f) {
@@ -266,6 +270,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         if (found) {
             history = take_surface ? by_surface : by_image;
             kept = take_surface ? surface_kept : image_kept;
+            held_near = take_surface ? surface_near : image_near;
         }
         frames_now = rt_frames_moving(frames, parallax, lobe, kFramesMoving);
         if (found && take_surface) {
@@ -323,7 +328,16 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         g_frames[id.xy] = rt_finite(float4(0.0f, 0.0f, 0.0f, roughness));
         return;
     }
-    g_out[id.xy] = rt_finite(float4(now, ray_length));
+    // The length the steps over space go by, held as the light is (the header's): this frame's ray takes 1 / n of it, an untraced
+    // pixel keeps its history's. Averaged as nearness, 1 / t, so a miss (kNoOccluder) among hits counts as far, not as the mean of
+    // the two, and a length all misses stays a miss.
+    float held_length = ray_length;
+    if (found && held_near > 0.0f) {
+        const float near_now = traced ? lerp(held_near, 1.0f / max(ray_length, 1.0f), 1.0f / max(n, 1.0f)) : held_near;
+        held_length = 1.0f / max(near_now, 1.0f / kNoOccluder);
+        held_length = held_length >= 0.5f * kNoOccluder ? kNoOccluder : held_length;
+    }
+    g_out[id.xy] = rt_finite(float4(now, held_length));
     g_moved[id.xy] = rt_finite(moved);
     g_frames[id.xy] = rt_finite(float4(n, about.mean, about.spread, roughness));
 }
