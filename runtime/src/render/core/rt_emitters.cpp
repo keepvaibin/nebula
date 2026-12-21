@@ -1229,4 +1229,102 @@ std::uint32_t RtEmitterList::grid_cells_over(std::uint32_t most) const noexcept 
     return over;
 }
 
+bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept {
+    float e[3];
+    for (unsigned r = 0; r < 3u; ++r) {
+        e[r] = eye_from_world[r][0] * at[0] + eye_from_world[r][1] * at[1] + eye_from_world[r][2] * at[2] + eye_from_world[r][3];
+    }
+    const float across = std::fabs(ray[1]), up = std::fabs(ray[3]);
+    if (!std::isfinite(e[0] + e[1] + e[2] + across + up + radius) || e[2] > radius) {
+        return false;  // behind the eye
+    }
+    return std::fabs(e[0]) + across * e[2] <= radius * std::sqrt(1.0f + across * across) &&
+           std::fabs(e[1]) + up * e[2] <= radius * std::sqrt(1.0f + up * up);
+}
+
+std::uint32_t rt_hold_unseen_lamps(const std::vector<RtLamp>& drawn, std::vector<RtHeldLamp>& held, std::uint32_t now,
+                                   const float eye_from_world[3][4], const float ray[4], std::vector<RtLamp>& unseen) {
+    std::vector<std::uint64_t> ids;
+    ids.reserve(drawn.size());
+    for (const RtLamp& lamp : drawn) {
+        ids.push_back(lamp.id);
+    }
+    std::sort(ids.begin(), ids.end());
+    std::vector<RtHeldLamp> kept;
+    kept.reserve(held.size() + drawn.size());
+    std::uint32_t added = 0u;
+    for (const RtHeldLamp& h : held) {
+        const std::uint32_t age = now - h.seen;
+        if (std::binary_search(ids.begin(), ids.end(), h.lamp.id) || age >= kRtUnseenLampSteps ||
+            rt_sphere_in_view(h.lamp.position, h.lamp.radius, eye_from_world, ray)) {
+            continue;  // drawn again (its new place is below), held its longest, or gone where the eye sees
+        }
+        RtLamp lamp = h.lamp;
+        if (age > kRtUnseenLampSteps - kRtUnseenLampFade) {
+            lamp.candela *= static_cast<float>(kRtUnseenLampSteps - age) / static_cast<float>(kRtUnseenLampFade);
+        }
+        unseen.push_back(lamp);
+        kept.push_back(h);
+        ++added;
+    }
+    for (const RtLamp& lamp : drawn) {
+        kept.push_back({lamp, now});
+    }
+    if (kept.size() > kRtUnseenLampsMost) {  // the longest unseen go first
+        std::stable_sort(kept.begin(), kept.end(), [now](const RtHeldLamp& a, const RtHeldLamp& b) { return now - a.seen < now - b.seen; });
+        kept.resize(kRtUnseenLampsMost);
+    }
+    held = std::move(kept);
+    return added;
+}
+
+std::uint32_t rt_steady_lamps(std::vector<RtLamp>& lamps, std::vector<RtSteadyLamp>& steady, std::uint32_t steps) {
+    const float keep = std::exp(-static_cast<float>(steps) / kRtEffectLightSteps);
+    std::vector<std::pair<std::uint64_t, std::size_t>> drawn;
+    drawn.reserve(lamps.size());
+    for (std::size_t n = 0; n < lamps.size(); ++n) {
+        drawn.push_back({lamps[n].id, n});
+    }
+    std::sort(drawn.begin(), drawn.end());
+    std::vector<bool> known(lamps.size(), false);
+    std::vector<RtSteadyLamp> next;
+    next.reserve(steady.size() + lamps.size());
+    std::uint32_t fading = 0u;
+    for (const RtSteadyLamp& was : steady) {
+        RtSteadyLamp now = was;
+        float target = 0.0f;
+        for (auto at = std::lower_bound(drawn.begin(), drawn.end(), std::make_pair(was.lamp.id, std::size_t{0}));
+             at != drawn.end() && at->first == was.lamp.id; ++at) {
+            if (!known[at->second]) {  // two of one name: each its own, in order
+                known[at->second] = true;
+                now.lamp = lamps[at->second];
+                target = lamps[at->second].candela;
+                break;
+            }
+        }
+        now.candela = target + (was.candela - target) * keep;
+        if (target == 0.0f) {
+            if (!(now.candela > kRtEffectLightGone * std::max(was.lamp.candela, 1e-3f))) {
+                continue;  // faded out
+            }
+            ++fading;
+        }
+        next.push_back(now);
+    }
+    for (std::size_t n = 0; n < lamps.size(); ++n) {
+        if (!known[n]) {
+            next.push_back({lamps[n], lamps[n].candela * (1.0f - keep)});
+        }
+    }
+    lamps.clear();
+    for (const RtSteadyLamp& e : next) {
+        if (e.candela > 0.0f) {
+            lamps.push_back(e.lamp);
+            lamps.back().candela = e.candela;
+        }
+    }
+    steady = std::move(next);
+    return fading;
+}
+
 }  // namespace galaxy::render::core

@@ -722,6 +722,116 @@ void test_lamps_keep_their_names() {
     expect(twins.remap().size() == 2u && twins.remap()[0] == 0u && twins.remap()[1] == 1u, "lamps: two of one name are told apart by their order");
 }
 
+// A glowing part the game stops drawing as the eye turns from it keeps its lamp where it was, so what it lit in the view
+// keeps its light; one not drawn where the eye sees it is gone at once; one held its longest dims and goes. The fault: a
+// lamp only while drawn (planted as a view that sees everything, so nothing is held): its light went out with the turn.
+bool holds_a_turned_lamp(const float ray[4], bool& gone_at_once, bool& dims_and_goes) {
+    using galaxy::render::core::RtHeldLamp;
+    using galaxy::render::core::kRtUnseenLampSteps;
+    using galaxy::render::core::kRtUnseenLampFade;
+    float eye[3][4];
+    for (unsigned r = 0; r < 3u; ++r) {
+        for (unsigned c = 0; c < 4u; ++c) {
+            eye[r][c] = kIdentityEye[r * 4u + c];
+        }
+    }
+    const RtLamp ahead = lamp_at(1u, 0.0f, 0.0f, -1000.0f, 700.0f, 20.0f, 1u), aside = lamp_at(2u, 3000.0f, 0.0f, -1000.0f, 700.0f, 20.0f, 1u),
+                 taken = lamp_at(3u, 100.0f, 0.0f, -1500.0f, 700.0f, 20.0f, 1u);
+    std::vector<RtHeldLamp> held;
+    std::vector<RtLamp> unseen;
+    galaxy::render::core::rt_hold_unseen_lamps({ahead, aside, taken}, held, 100u, eye, ray, unseen);
+    bool kept = unseen.empty();
+    gone_at_once = true;
+    for (std::uint32_t step = 101u; step < 200u; ++step) {  // the aside one and the taken one no longer drawn
+        unseen.clear();
+        galaxy::render::core::rt_hold_unseen_lamps({ahead}, held, step, eye, ray, unseen);
+        kept = kept && unseen.size() == 1u && unseen[0].id == 2u && unseen[0].candela == 700.0f;
+        for (const RtLamp& lamp : unseen) {
+            gone_at_once = gone_at_once && lamp.id != 3u;
+        }
+    }
+    unseen.clear();
+    galaxy::render::core::rt_hold_unseen_lamps({ahead}, held, 100u + kRtUnseenLampSteps - kRtUnseenLampFade / 2u, eye, ray, unseen);
+    dims_and_goes = unseen.size() == 1u && std::fabs(unseen[0].candela - 350.0f) < 1.0f;
+    unseen.clear();
+    galaxy::render::core::rt_hold_unseen_lamps({ahead}, held, 100u + kRtUnseenLampSteps, eye, ray, unseen);
+    dims_and_goes = dims_and_goes && unseen.empty();
+    return kept;
+}
+
+void test_unseen_lamps_held() {
+    float ray[4], everything[4];
+    eye_ray(2560u, 1440u, 45.0f, ray);
+    eye_ray(2560u, 1440u, 179.0f, everything);
+    float in_view[3] = {0.0f, 0.0f, -1000.0f}, aside[3] = {3000.0f, 0.0f, -1000.0f}, behind[3] = {0.0f, 0.0f, 1000.0f};
+    float eye[3][4];
+    for (unsigned r = 0; r < 3u; ++r) {
+        for (unsigned c = 0; c < 4u; ++c) {
+            eye[r][c] = kIdentityEye[r * 4u + c];
+        }
+    }
+    using galaxy::render::core::rt_sphere_in_view;
+    expect(rt_sphere_in_view(in_view, 1.0f, eye, ray) && !rt_sphere_in_view(aside, 20.0f, eye, ray) && !rt_sphere_in_view(behind, 20.0f, eye, ray) &&
+               rt_sphere_in_view(aside, 2500.0f, eye, ray),
+           "lamps held out of the view: in the view ahead, out of it aside and behind, in it once its sphere reaches the side");
+    bool gone = false, dims = false, planted_gone = false, planted_dims = false;
+    const bool held = holds_a_turned_lamp(ray, gone, dims);
+    const bool planted = holds_a_turned_lamp(everything, planted_gone, planted_dims);
+    expect(held && gone && dims && !planted,
+           "lamps held out of the view: one the eye turned from lights on, one gone in the view goes, the longest held dims and goes; "
+           "a lamp only while drawn (planted) refused");
+}
+
+// An effect's lamp follows its particles' light over time: a sparkle's light that sawtoothed by a tenth at 6 a second and
+// came and went whole is a steady light at its mean, rising and fading over a quarter second; a world held still holds it.
+// The fault: the light frame by frame (planted as steps too long to remember): steps of all its light refused.
+double steady_effect_step(std::uint32_t steps, double& mean, double& given, bool& gone, bool& held_still) {
+    using galaxy::render::core::RtSteadyLamp;
+    std::vector<RtSteadyLamp> steady;
+    double most_step = 0.0, before = 0.0, sum = 0.0, drawn = 0.0;
+    int counted = 0;
+    for (int frame = 0; frame < 400; ++frame) {
+        const bool on = frame >= 20 && frame < 300 && frame % 37 != 0;  // out a frame now and then, and gone at 300
+        std::vector<RtLamp> lamps;
+        if (on) {
+            lamps.push_back(lamp_at(9u, 0.0f, 0.0f, -500.0f, 470.0f + 52.0f * static_cast<float>(frame % 10) / 9.0f, 30.0f, 2u));
+        }
+        const double light = lamps.empty() ? 0.0 : lamps[0].candela;
+        galaxy::render::core::rt_steady_lamps(lamps, steady, steps);
+        const double now = lamps.empty() ? 0.0 : lamps[0].candela;
+        if (frame > 20) {
+            most_step = std::max(most_step, std::fabs(now - before) / 496.0);
+        }
+        if (frame >= 150 && frame < 300) {
+            sum += now;
+            drawn += light;
+            ++counted;
+        }
+        before = now;
+        if (frame == 299) {
+            std::vector<RtLamp> still{lamp_at(9u, 0.0f, 0.0f, -500.0f, 2000.0f, 30.0f, 2u)};
+            std::vector<RtSteadyLamp> copy = steady;
+            galaxy::render::core::rt_steady_lamps(still, copy, 0u);
+            held_still = still.size() == 1u && std::fabs(still[0].candela - static_cast<float>(now)) < 1e-3f;
+        }
+    }
+    mean = sum / std::max(counted, 1);
+    given = drawn / std::max(counted, 1);
+    gone = steady.empty();
+    return most_step;
+}
+
+void test_effect_light_steady() {
+    double mean = 0.0, given = 0.0, planted_mean = 0.0, planted_given = 0.0;
+    bool gone = false, held = false, planted_gone = false, planted_held = false;
+    const double step = steady_effect_step(1u, mean, given, gone, held);
+    const double planted = steady_effect_step(100000u, planted_mean, planted_given, planted_gone, planted_held);
+    std::printf("an effect's light frame to frame: its largest step %.3f of it (frame by frame, planted: %.3f), its mean %.1f cd of the drawn %.1f\n", step, planted,
+                mean, given);
+    expect(step < 0.08 && std::fabs(mean - given) < given * 0.01 && gone && held && planted > 0.9,
+           "an effect's light: no step past 8 % of it, its mean kept, gone after its particles, held while the world is; frame by frame (planted) refused");
+}
+
 int main() {
     test_same_as_the_sort();
     test_edges();
@@ -729,6 +839,8 @@ int main() {
     test_ties_at_nothing();
     test_observatory_load();
     test_lamps_keep_their_names();
+    test_unseen_lamps_held();
+    test_effect_light_steady();
     if (g_failures != 0) {
         std::printf("rt emitters: %d failed\n", g_failures);
         return 1;

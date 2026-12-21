@@ -41,6 +41,7 @@ normal's own packing (the largest step between neighbouring cells of rt_pack_nor
 under 0.95; and the shaders'
 constants are the CPU's that the tests hold them to (rt_offset.h, height_displace.h, vis_buffer.h)."""
 import os
+import re
 import subprocess
 import sys
 
@@ -197,6 +198,10 @@ void main(uint3 id : SV_DispatchThreadID) {
 WATER_VIS_HOLDS = ("kMaskBlended", "kItemRinged", "RAY_FLAG_FORCE_NON_OPAQUE")
 WATER_VIS_FORBIDDEN = ("g_depth_map", "rt_eye_z", "kPlanetBulge", "slack", "kMaskOpaque", "kMaskSolid", "kMaskDraws", "kMaskCutout", "TraceRay(")
 WATER_VIS_ASKED = "g_pass.x == 1u && g_pass.y == 1u"
+# The one slack the rings may name: the clear layer's (rt_common.hlsli kClearSlack), and only where their ray ends past the
+# drawn surface (water_vis_reach: a length, from the visibility buffer's place, no depth read or compared). Caught by "slack",
+# it refused the gate with every rule held; any other slack, or this one elsewhere in the rings, is still refused.
+WATER_VIS_SLACK, WATER_VIS_SLACK_IN = "kClearSlack", "float water_vis_reach("
 # What rt_primary_vis may not use: a ray, the drawn depth, or anything of the depth-slack test it replaced.
 PRIMARY_VIS_FORBIDDEN = ("RayQuery", "TraceRay", "RayDesc", "rt_query_", "rt_eye_ray", "nearest_on_ray", "rt_eye_z", "kPlanetBulge", "slack",
                          "second_on_depth", "planet_behind", "clear_on_ray", "g_depth_map", "rt_far", "g_scene")
@@ -273,8 +278,15 @@ def check_gate_rules():
     for word in WATER_VIS_HOLDS:
         if word not in rings:
             failures.append("rt_water_vis.hlsli has no %s: the clear layer's ray meets the blended rings alone" % word)
+    reach_at = rings.find(WATER_VIS_SLACK_IN)
+    reach_end = rings.find("\n}", reach_at) if reach_at >= 0 else -1
+    reach = rings[reach_at:reach_end] if reach_end >= 0 else ""
+    if rings.count(WATER_VIS_SLACK) != reach.count(WATER_VIS_SLACK):
+        failures.append("rt_water_vis.hlsli uses %s outside water_vis_reach: the rings' ray meets the blended rings alone and reads no depth"
+                        % WATER_VIS_SLACK)
+    unslacked = re.sub(r"\b%s\b" % WATER_VIS_SLACK, "", rings)
     for word in WATER_VIS_FORBIDDEN:
-        if word.lower() in rings.lower():
+        if word.lower() in unslacked.lower():
             failures.append("rt_water_vis.hlsli uses %s: the rings' ray meets the blended rings alone and reads no depth" % word)
     if rings.count("TraceRayInline") != 1:
         failures.append("rt_water_vis.hlsli traces %d rays: one, the eye's against the rings" % rings.count("TraceRayInline"))

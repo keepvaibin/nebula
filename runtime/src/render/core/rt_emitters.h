@@ -278,4 +278,46 @@ inline constexpr std::uint32_t kRtGridWholeRays = 8u;
 inline constexpr float kRtGridCell = 400.0f;
 inline constexpr std::size_t kRtGridMostEntries = std::size_t{1} << 19u;
 
+// A glowing part the game stopped drawing as it left the view (ClippingActorInfo::isDrawnWhileClipped: an actor outside
+// the camera's draw volume is stopped and not drawn) is still where it was, as the game froze it: its lamp stays there,
+// in the colour it last had, while its place is out of the view, for kRtUnseenLampSteps world steps at most, dimming over
+// the last kRtUnseenLampFade. Made from the frame's draws alone, its light went out on all the view showed the moment the
+// camera turned from it and came back as the camera turned again: a 60 degree turn at the Observatory's lit corner
+// dropped and took back 75 lamps, each 55 to 86 degrees off the view's axis, one 11 m away (the owner's lights popping
+// in as Mario walked, gold6 12-21; with ray tracing off a glow lights nothing about it, so nothing popped). One whose
+// place is in the view and is not drawn is gone (taken, turned off, hidden), dropped that frame.
+inline constexpr std::uint32_t kRtUnseenLampSteps = 60u * 60u, kRtUnseenLampFade = 60u * 4u;
+inline constexpr std::size_t kRtUnseenLampsMost = 1024u;
+struct RtHeldLamp {
+    RtLamp lamp;             // as last drawn
+    std::uint32_t seen = 0u;  // the world step it was
+};
+
+// Whether a sphere about `at` (the world's) of `radius` is in the view: its place in the eye's space (the eye looks along
+// -z) against the four sides, `ray` rt_eye_ray's terms (the half width and height at a unit's depth |ray[1]|, |ray[3]|).
+[[nodiscard]] bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept;
+
+// The held lamps to light this frame besides `drawn` (this frame's), into `unseen`; `held` made this frame's: every drawn
+// lamp at step `now`, and the held ones still out of the view. Returns how many it adds.
+std::uint32_t rt_hold_unseen_lamps(const std::vector<RtLamp>& drawn, std::vector<RtHeldLamp>& held, std::uint32_t now,
+                                   const float eye_from_world[3][4], const float ray[4], std::vector<RtLamp>& unseen);
+
+// A particle effect's light is its particles' (its row's luminance by the faces drawn this frame), and an effect's
+// particles come and go: a sparkle's burst, a trail's last. Its lamp's light follows them over kRtEffectLightSteps world
+// steps: it rises from none where an effect starts, and where its particles are gone it fades at the place and colour it
+// last had, dropped under kRtEffectLightGone of what it gave. Taken frame by frame, an effect 5 m from the Observatory's
+// walking camera stepped by 98 % of its light from one frame to the next, sawtoothed 10 % at 6 a second while on, and
+// another lit its lamp corner 1.4 % up and down (the owner's lights pulsing as Mario walked, each its own way, and the
+// lit corner's flicker, gold6 12-21; with ray tracing off a sprite lights nothing). Its sprites sparkle as before; their
+// light is their mean.
+inline constexpr float kRtEffectLightSteps = 15.0f;  // world steps (60 a second) to come 63 % of the way
+inline constexpr float kRtEffectLightGone = 0.02f;
+struct RtSteadyLamp {
+    RtLamp lamp;             // as last drawn
+    float candela = 0.0f;    // the light it gives now
+};
+// `lamps` (this frame's, drawn) made the lights they give now, after `steps` world steps since the last call (0: the world
+// held still, nothing changes); `steady` the lamps' state. Returns how many fade, their particles gone.
+std::uint32_t rt_steady_lamps(std::vector<RtLamp>& lamps, std::vector<RtSteadyLamp>& steady, std::uint32_t steps);
+
 }  // namespace galaxy::render::core

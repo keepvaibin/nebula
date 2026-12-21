@@ -462,8 +462,10 @@ constexpr std::size_t kRtClipsMost = 64u, kRtClipWords = 16u;
 // A clip volume's model past this many vertices is the game's sphere (ClipVolumeSphere), else its box (ClipVolumeBox).
 constexpr std::uint32_t kRtClipBoxVertices = 36u;
 // The glowing parts the emitter list takes, at most, and the widest (an emitter's largest radius, rt_emitters.cpp
-// add_lamp); the share of its bound's disc a part fills; a particle point's radius, units.
-constexpr std::size_t kRtGlowLampsMost = 128u;
+// add_lamp); the share of its bound's disc a part fills; a particle point's radius, units. Room for those kept out of
+// the view (rt_hold_unseen_glows) besides the drawn: the Observatory drew 124 at its lit corner, and at 128 a lamp held
+// behind the camera and one drawn took each other's place as the eye moved, by which lit the view more.
+constexpr std::size_t kRtGlowLampsMost = 256u;
 // A landmark lamp's score past the list's cap (RtLamp::macro): above any lamp's, under rt_keep_strongest's bar for no room.
 constexpr float kRtLandmarkScore = 1e30f;
 constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
@@ -626,6 +628,39 @@ std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t c
         }
     }
     return links;
+}
+
+// The glowing parts' lamps the game stopped drawing as they left the view, as candidates where they were last drawn
+// (rt_emitters.h rt_hold_unseen_lamps). A new stage, or the stage begun again (its world's steps back), drops them all.
+void rt_hold_unseen_glows(core::RtWalk& rt, const core::RtFrameInput& in) {
+    const std::uint32_t stage = core::rt_stage_now(), now = rt.frame_world_steps;
+    if (stage != rt.held_glow_stage || now < rt.held_glow_steps) {
+        rt.held_glow_stage = stage;
+        rt.held_glows.clear();
+    }
+    rt.held_glow_steps = now;
+    std::vector<core::RtLamp> drawn, unseen;
+    drawn.reserve(rt.frame_glow_candidates.size());
+    for (const core::RtWalk::GlowCandidate& c : rt.frame_glow_candidates) {
+        drawn.push_back(c.lamp);
+    }
+    rt.frame_glow_held = core::rt_hold_unseen_lamps(drawn, rt.held_glows, now, in.eye_from_world, in.ray, unseen);
+    for (const core::RtLamp& lamp : unseen) {
+        rt.frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
+    }
+}
+
+// The particle effects' lamps, their light over time (rt_emitters.h rt_steady_lamps). A world held still (the pause menu)
+// holds it; a new stage, or the stage begun again, starts it afresh.
+void rt_steady_effect_lamps(core::RtWalk& rt) {
+    const std::uint32_t stage = core::rt_stage_now(), now = rt.frame_world_steps;
+    if (stage != rt.steady_effect_stage || now < rt.steady_effect_steps) {
+        rt.steady_effect_stage = stage;
+        rt.steady_effects.clear();
+        rt.steady_effect_steps = now;
+    }
+    rt.frame_effects_fading = core::rt_steady_lamps(rt.frame_effect_lamps, rt.steady_effects, now - rt.steady_effect_steps);
+    rt.steady_effect_steps = now;
 }
 
 // The glowing parts that are lamps this frame: the kRtGlowLampsMost candidates that light the view most, each listed
@@ -1587,6 +1622,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.stage_seconds = core::rt_stage_seconds(walk_.before != nullptr ? walk_.before->list->world_steps : list.world_steps,
                                                   list.world_steps, walk_.time.t);
         in.under_water = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;  // the game's camera in its water areas
+        rt_->frame_world_steps = list.world_steps;
         const auto items_from = std::chrono::steady_clock::now();
         rt_scene_items(pass, in);
         const auto items_to = std::chrono::steady_clock::now();
@@ -2178,12 +2214,12 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(-turn[10]), static_cast<double>(turn[1]), static_cast<double>(turn[5]), static_cast<double>(turn[9]),
                          static_cast<double>(turn[3]), static_cast<double>(turn[7]), static_cast<double>(turn[11]));
             std::fprintf(stderr,
-                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u casting no shadow; %u past the cap made area lights), %u "
-                         "particle effects as lamps (of %u draws of a lit effect, %u particles, %u coloured by their sprite), %u lamp beams (of %zu volumes and cones; %u glowing cones; %zu whose draws give way to the traced beam); "
+                         "[rt] frame %llu: emitters: %u game lamps, %u glowing parts as lamps (%u of them held out of the view where last drawn; of %u glowing draws, %u of them chains, %u skinned bodies by their root; %u casting no shadow; %u past the cap made area lights), %u "
+                         "particle effects as lamps (%u of them fading, their particles gone; of %u draws of a lit effect, %u particles, %u coloured by their sprite), %u lamp beams (of %zu volumes and cones; %u glowing cones; %zu whose draws give way to the traced beam); "
                          "%u area lights (the farthest side of a bound %.0f units from the eye%s)\n",
-                         static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows,
+                         static_cast<unsigned long long>(frame_index_), rt_->frame_lamps_game, rt_->frame_lamps_glows, rt_->frame_glow_held,
                          rt_->frame_glow_draws, rt_->frame_glow_chains, rt_->frame_glow_skinned, rt_->frame_glow_unshadowed, rt_->frame_glow_left, rt_->frame_lamps_effects,
-                         rt_->frame_effect_draws,
+                         rt_->frame_effects_fading, rt_->frame_effect_draws,
                          rt_->frame_effect_particles, rt_->frame_effect_sprites, rt_->frame_lamps_beams, rt_->frame_beam_lamps.size(),
                          rt_->frame_glow_cones, rt_->frame_hidden_lights.size(), rt_->frame_area_lights, static_cast<double>(rt_->frame_area_reach),
                          rt_->frame_far_glow ? ", past the gathered rays' reach: they look on for it" : "");
@@ -5665,7 +5701,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         std::fprintf(stderr, "[rt] frame %llu: bubbles: %u traced as spheres in %u draws, %u left as the game's sprites\n",
                      static_cast<unsigned long long>(frame_index_), rt_->frame_bubbles, rt_->frame_bubble_draws, rt_->frame_bubbles_left);
     }
+    rt_hold_unseen_glows(*rt_, in);
     rt_keep_glow_lamps(*rt_, items);
+    rt_steady_effect_lamps(*rt_);
     const std::size_t item_count = items.size() / core::kRtItemWords;  // before the blocks join them
     if (rt_->frame_clip_active) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes

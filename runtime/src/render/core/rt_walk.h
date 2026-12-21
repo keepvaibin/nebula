@@ -1570,6 +1570,13 @@ public:
     };
     std::vector<GlowCandidate> frame_glow_candidates;
     std::uint32_t frame_glow_left = 0u;  // candidates past kRtGlowLampsMost, made area lights
+    // The glowing parts' lamps as last drawn (rt_hold_unseen_lamps: one the game stops drawing as it leaves the view is kept
+    // there), and the particle effects' as their light follows their particles (rt_steady_lamps); the stage each is of, and
+    // the world step it was at; this frame's held glows and fading effects.
+    std::vector<RtHeldLamp> held_glows;
+    std::vector<RtSteadyLamp> steady_effects;
+    std::uint32_t held_glow_stage = 0xFFFFFFFFu, held_glow_steps = 0u, steady_effect_stage = 0xFFFFFFFFu, steady_effect_steps = 0u;
+    std::uint32_t frame_world_steps = 0u, frame_glow_held = 0u, frame_effects_fading = 0u;
     // The placed meshes by their forms' programs (core::FormMap vertex and pixel hashes, mixed: rt_glue.cpp
     // rt_material_mesh), built again when the count of meshes changes or an entry no longer holds; and each pipeline
     // drawn with another model's material, told once for each pipeline and mesh (rt_material_told_key): a pipeline many

@@ -1452,6 +1452,94 @@ bool the_clear_layer_averages_light() {
                   "rt_clear_time.hlsl: light in the history, the tone and the fog on its average");
 }
 
+// A ray where its own surface has too few taps to judge it (a finger, a bevel one to three pixels wide, a tight curve) is bounded
+// by every surface's rays about it, in each filter over time that bounds a spike: the lamps' light and highlights, the mirrors'
+// firefly guard, and the near light. The near light's had no bound there (the planted fault: its else taken away), and a
+// bounce off Mario's red shirt or blue overalls stood on his glove as a speck in the Observatory's dark (the owner, 12-21).
+// A bound only: no light of another surface is taken into the pixel's own, and the same-surface test is untouched.
+bool a_few_taps_ray_is_bounded_by_all_about_it() {
+    const std::string near_time = body(shader("rt_near_time.hlsl"), "void main(uint3 id"), lights = body(shader("rt_lights_time.hlsl"), "void main(uint3 id");
+    bool ok = expect(holds(near_time, "} else {\n            raw_light *= min(1.0f, rt_outlier(rt_ray_light(any_first, any_square, was)) / max(rt_luminance(raw_light), 1e-6f));") &&
+                         holds(near_time, "any_first += any_lum;") && holds(near_time, "if (s_slot[e] != slot || !rt_tile_faces(s_facing[e], facing, normal)) {"),
+                     "rt_near_time.hlsl: a ray with under three taps of its surface is bounded by every surface's about it");
+    ok &= expect(holds(lights, "raw *= min(1.0f, rt_outlier(rt_ray_light(any_first, any_square, was)) / max(dot(raw, kLuminance), 1e-6f));") &&
+                     holds(lights, "rt_outlier(rt_ray_light(spec_any_first, spec_any_square, spec_was))"),
+                 "rt_lights_time.hlsl: the lamps' light and highlights the same");
+    // Their light is never taken in: any_first feeds no sum of the pixel's own.
+    for (const char* sum : {" first += any", " light_first += any", " lum_first += any", " spec_first += any"}) {
+        ok &= expect(!holds(near_time, sum) && !holds(lights, sum), "no light of another surface is taken into the pixel's own");
+    }
+    // The near light over five by five by how nearly each tap faces the same way, the far field's eighth power: a curved finger's
+    // neighbours 20 degrees off count 0.53 each, a wall's corner 0. Held to 16 degrees (the planted fault), the finger had its own.
+    const std::string up = body(shader("rt_indirect_up.hlsl"), "float4 near_seen(");
+    const auto eighth = [](double degrees) { return std::pow(std::cos(degrees * 3.14159265358979 / 180.0), 8.0); };
+    ok &= expect(eighth(20.0) > 0.5 && eighth(90.0) < 1e-6 && eighth(45.0) < 0.07, "a curve's neighbours count, a corner's not");
+    ok &= expect(holds(up, "const float w = kBinomial[abs(x)] * kBinomial[abs(y)] * facing;") && holds(up, "facing *= facing;") &&
+                     !holds(up, ">= kRtSameFacing"),
+                 "rt_indirect_up.hlsl: the near light by how nearly each tap faces the same way");
+    return ok;
+}
+
+// Where a reflection's two histories are both read (the surface's place and its mirror image's: rt_reflect_time.hlsl), the
+// one nearer this frame's light about the pixel is right for a clear mirror, whose rays agree. Where a few bright rays carry
+// the light (one in twenty meeting a lamp), the read holding no bright ray stood nearer that mean nearly every frame, and the
+// read holding one was let go: the gold ring pad in the Observatory lost 22 % of its light while the eye moved (gold6 12-21).
+// Taken evenly there (rt_even_reads), each read is the light's mean and so is their average. Simulated: a row of pixels, two
+// reads 3 pixels apart from one history of 16 frames, rays of 20 with a chance of 1 in 20, this frame's 25 about each pixel.
+// The planted fault, the nearer alone, keeps under 90 % of the light; the even reads keep it within 2 %. A held length (the
+// history's nearness) places the image read: by this frame's ray it was looked for in a new place each frame.
+bool a_reflections_two_reads_keep_their_light() {
+    const std::string text = shader("rt_reflect_time.hlsl"), time = body(text, "void main(uint3 id");
+    const auto even_reads = [](double mean, double spread) { return std::clamp(2.0 * spread / std::max(mean, 1.0e-4) - 1.0, 0.0, 1.0); };
+    const auto kept_light = [&](bool even) {
+        const int width = 256, frames = 16, apart = 3;
+        const double bright = 20.0, chance = 0.05, mean = bright * chance, spread = bright * std::sqrt(chance * (1.0 - chance));
+        std::vector<double> history(width, mean), next(width), rays(width);
+        std::uint32_t seed = 5u;
+        double sum = 0.0;
+        int counted = 0;
+        for (int frame = 0; frame < 3000; ++frame) {
+            for (double& ray : rays) {
+                seed = seed * 1664525u + 1013904223u;
+                ray = static_cast<double>(seed >> 8u) / 16777216.0 < chance ? bright : 0.0;
+            }
+            for (int x = 0; x < width; ++x) {
+                double about = 0.0;
+                for (int k = -12; k <= 12; ++k) {
+                    about += rays[static_cast<std::size_t>((x + k + width) % width)];
+                }
+                about /= 25.0;
+                const double surface = history[static_cast<std::size_t>(x)], image = history[static_cast<std::size_t>((x + apart) % width)];
+                const double nearer = std::abs(surface - about) < std::abs(image - about) ? 0.0 : 1.0;
+                const double to_image = even ? nearer + (0.5 - nearer) * even_reads(mean, spread) : nearer;
+                const double held = surface + (image - surface) * to_image;
+                next[static_cast<std::size_t>(x)] = held + (rays[static_cast<std::size_t>(x)] - held) / frames;
+            }
+            history.swap(next);
+            if (frame >= 1000) {
+                for (const double h : history) {
+                    sum += h;
+                }
+                counted += width;
+            }
+        }
+        return sum / counted / mean;
+    };
+    const double evenly = kept_light(true), planted = kept_light(false);
+    std::cout << "two reads: the even reads keep " << evenly << " of the light, the nearer alone (planted) " << planted << "\n";
+    bool ok = expect(std::abs(evenly - 1.0) < 0.02 && planted < 0.9, "where a few bright rays carry the light, the two reads are taken evenly");
+    ok &= expect(even_reads(1.0, 0.1) == 0.0 && even_reads(1.0, 0.5) == 0.0 && even_reads(1.0, 1.0) == 1.0 && even_reads(1.0, 4.4) == 1.0,
+                 "a clear mirror's agreeing rays keep the nearer read");
+    ok &= expect(holds(text, "return saturate(2.0f * spread / max(mean, 1.0e-4f) - 1.0f);") &&
+                     holds(time, "to_image = one_image ? 0.0f : lerp(nearer, 0.5f, rt_even_reads(surface_kept.y, surface_kept.z));") &&
+                     holds(time, "history = lerp(by_surface, by_image, to_image);") && holds(time, "kept = lerp(surface_kept, image_kept, to_image);") &&
+                     !holds(time, "history = take_surface ? by_surface : by_image;"),
+                 "rt_reflect_time.hlsl: the two reads, the nearer or evenly by the rays' spread");
+    return ok & expect(holds(time, "const float held_away = surface_weight > 0.01f && surface_near > 0.0f ? 1.0f / surface_near : ray_length;") &&
+                           holds(time, "met = min(held_away, 1000000.0f);") && !holds(time, "met = min(ray_length, 1000000.0f);"),
+                       "rt_reflect_time.hlsl: the image is looked for by the held length");
+}
+
 // A rough body under a sharp coat is smoothed by its body (rt_reflect_space.hlsl, rt_lobe.hlsli), and a moving or bulging mirror's
 // image is looked for where it stood (rt_reflect_time.hlsl; the optics: rt_reuse_tests.cpp).
 bool a_reflections_history_goes_with_its_surface() {
@@ -1947,6 +2035,8 @@ int main(int argc, char** argv) {
     ok &= every_history_forgets_by_one_rule();
     ok &= the_clear_layer_averages_light();
     ok &= a_reflections_history_goes_with_its_surface();
+    ok &= a_reflections_two_reads_keep_their_light();
+    ok &= a_few_taps_ray_is_bounded_by_all_about_it();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
