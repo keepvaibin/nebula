@@ -57,6 +57,16 @@ void rt_game_unbind();
 // A whole copy of the record as the game last published it, safe from any thread (the sequence number around the copy; a
 // few tries while the game is mid-publish). False (`out` then holds nothing to use) when none is bound, none was published yet, or the
 // game kept publishing under every try.
-[[nodiscard]] bool rt_game_read(NebulaRtSignals* out);
+// `tries`, when given, takes the tries the read took (its last on a failure).
+[[nodiscard]] bool rt_game_read(NebulaRtSignals* out, int* tries = nullptr);
+
+// The record as it stood when the game handed over the frame list of `game_frame` (host_main.cpp svc_submit_frame, on the
+// game thread, after its draw published the record): taken there, so the renderer lights a list by the lamps, drop
+// shadows and landing cue of the same step. Read live, the record was the one the game thread had reached by the walk:
+// in real time the list's step or the next (one in five walks in the owner's Observatory route, gold6), so lamps and
+// shadows stood a step off the geometry they were drawn with now and then.
+void rt_game_capture(std::uint32_t game_frame);
+// That record for `game_frame` (true), else the live one as rt_game_read gives it (`taken` false).
+[[nodiscard]] bool rt_game_read_for(std::uint32_t game_frame, NebulaRtSignals* out, bool* taken, int* tries = nullptr);
 
 }  // namespace galaxy

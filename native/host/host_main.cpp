@@ -88,6 +88,7 @@
 #include "galaxy/ui/safe_area.h"
 #if defined(NEBULA_HOST_RENDERER)
 #include "galaxy/display_aspect.h"
+#include "../../runtime/src/rt_game_bridge.h"  // the ray-tracing record taken with each frame list (svc_submit_frame)
 #include "galaxy/render/rt/rt_fluid_stage.h"
 #include "galaxy/render/rt/rt_stage.h"
 #include "galaxy/render/rt/rt_shaders.h"
@@ -3669,6 +3670,8 @@ void svc_submit_frame(void*, NebulaFrameList* list) {
         if (!gStartDone) note_start_done();
     }
     list->game_frame = gGameFrames.load(std::memory_order_relaxed);
+    // The ray-tracing record as this list's step left it, for the renderer to light this list by (rt_game_bridge.h).
+    galaxy::rt_game_capture(list->game_frame);
     galaxy::render::attach_frame_list(list);
     // Its picture is shown when the frame clock shows the game's picture and the start does not skip frames: with
     // in-between pictures its sequence then starts as it arrives (I-004), not at the present the next frame asks for,
