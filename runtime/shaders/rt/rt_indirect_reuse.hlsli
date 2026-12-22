@@ -73,6 +73,23 @@ float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     return jacobian <= kMostJacobian && jacobian * kMostJacobian >= 1.0f ? jacobian : -1.0f;
 }
 
+// A kept sample's light is the light of the frame that found it, up to `most` rays ago (forty pictures at High): a lamp that had swung away still lit the
+// stones a second later, and the shadows it now laid there came as slowly. So in one of a pixel's four rays (gi_sure) no new way is drawn: the ray goes
+// the kept sample's way, and whatever it `met` is the sample from now on. (Sample validation: Ouyang et al. 2021, 4.3.) As unbiased as before: the weight
+// is the way's, seen from the receiver, and stands for how it was drawn, whatever comes from there today. (Emptied where another thing was met, the light
+// of what is left stood 4 % too high.) One grown past four times is held to that, or it would stand out; and where another thing stands there now the
+// reservoir counts for few, so that what else has changed is soon found. `kept` has its weight moved to this receiver already. The light it shows.
+static const float kLookAgainFrom = 4.0f;  // samples a reservoir stands for: a younger one draws anew
+float3 gi_look_again(RT_INOUT(GiReservoir) kept, GiReservoir met, float3 x, float3 n) {
+    const float3 to = met.at - x;
+    kept.w *= min(1.0f, 4.0f * rt_lum(kept.light) / max(rt_lum(met.light), 1e-6f));
+    kept.m = length(met.at - kept.at) < 0.03f * length(to) + 3.0f ? kept.m : min(kept.m, kLookAgainFrom);
+    kept.at = met.at;
+    kept.n = met.n;
+    kept.light = met.light;
+    return met.light * (max(dot(n, to) / max(length(to), 1e-3f), 0.0f) * kept.w / kRtPi);
+}
+
 // The pixel's new sample and the others, one at a time: no list of them is held, which cost the card more than their rays do.
 // `fresh`: a cosine ray's sample (its count 1). `shown` is the light of every one of them by its share (over pi: the estimate), not the one kept
 // sample's: the draw goes by the luma, and where a yellow sand and a blue sky are as bright as each other each pixel stood in the colour of
