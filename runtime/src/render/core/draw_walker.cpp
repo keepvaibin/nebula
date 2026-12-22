@@ -59,10 +59,10 @@ void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel) {
 namespace galaxy::render {
 
 using core::game_lod_bias;
-using core::keeps_first_level;
 using core::kRowsPerLight;
 using core::kRowsPerMatrix;
 using core::sampler_generation_in;
+using core::take_made_levels;
 using core::ListData;
 using core::WalkTime;
 
@@ -1211,11 +1211,8 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
-            // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
-            if (keeps_first_level(handle.generated_mips, native_look)) {
-                mode.min_lod = 0.0f;
-                mode.max_lod = 0.0f;
-            }
+            // Original keeps to the game's first level; Enhanced and Ray Traced read the cook's levels too.
+            take_made_levels(mode, handle.generated_mips, native_look);
             const std::uint32_t slot = core.renderer_.sampler_slot(
                 make_sampler_key(mode, handle.mip_levels, handle.lod_shift, handle.lod_arbitrary, handle.authored_levels));
             const auto bias = sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels);
@@ -1290,10 +1287,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
             mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
-            if (keeps_first_level(handle.generated_mips, native_look)) {
-                mode.min_lod = 0.0f;
-                mode.max_lod = 0.0f;
-            }
+            take_made_levels(mode, handle.generated_mips, native_look);
             table.list_pairs[2u * i + 1u] = static_cast<std::uint32_t>(sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels))
                                             << gpu::kTableBiasShift;
         }
@@ -1346,11 +1340,8 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 mode.min_lod = t.min_lod;
                 mode.max_lod = t.max_lod;
                 const TextureHandle& handle = handles[i];
-                // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
-                if (keeps_first_level(handle.generated_mips, native_look)) {
-                    mode.min_lod = 0.0f;
-                    mode.max_lod = 0.0f;
-                }
+                // Original keeps to the game's first level; Enhanced and Ray Traced read the cook's levels too.
+                take_made_levels(mode, handle.generated_mips, native_look);
                 keys[i] = make_sampler_key(mode, handle.mip_levels, handle.lod_shift, handle.lod_arbitrary,
                                            handle.authored_levels);
                 table.map_bias |= static_cast<std::uint32_t>(

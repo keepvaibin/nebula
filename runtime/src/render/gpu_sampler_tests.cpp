@@ -1,4 +1,5 @@
 // Native sampler precision, descriptors, table identity and heap-page growth.
+#include "galaxy/render/dxgi_blocks.h"
 #include "galaxy/render/render_core.h"
 #include <nebula_clip.h>
 #include <nebula_model.h>
@@ -265,6 +266,34 @@ bool alpha_only_forms(ID3D12Device* device) {
     }
     registry.apply(ops, 1u);
     registry.shutdown();
+    return passed;
+}
+
+// Every level's copy as Direct3D itself counts it: whole blocks for a block format, also where the level is smaller than
+// one. A footprint of 2 by 2 texels breaks the rule, and a driver may then copy nothing.
+bool level_copies(ID3D12Device* device) {
+    using galaxy::render::dxgi_copy_rows, galaxy::render::dxgi_copy_texels;
+    bool passed = true;
+    for (const DXGI_FORMAT format : {DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8_UNORM}) {
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = 64;
+        desc.Height = 24;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 7;
+        desc.Format = format;
+        desc.SampleDesc.Count = 1;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT asked[7]{};
+        UINT rows[7]{};
+        UINT64 total = 0;
+        device->GetCopyableFootprints(&desc, 0, 7, 0, asked, rows, nullptr, &total);
+        for (unsigned level = 0; level < 7u; ++level) {
+            const std::uint32_t w = std::max(1u, 64u >> level), h = std::max(1u, 24u >> level);
+            passed &= expect(dxgi_copy_texels(format, w) == asked[level].Footprint.Width &&
+                                 dxgi_copy_texels(format, h) == asked[level].Footprint.Height && dxgi_copy_rows(format, h) == rows[level],
+                             "a level is copied in the blocks Direct3D counts");
+        }
+    }
     return passed;
 }
 
@@ -940,6 +969,7 @@ int main() {
                 "oversized vertex and pixel constant ranges do not overlap");
         }
         registry.shutdown();
+        passed &= level_copies(device.Get());
         passed &= followed_meshes(device.Get());
         passed &= traced_maps(device.Get());
         passed &= alpha_only_forms(device.Get());
