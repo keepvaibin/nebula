@@ -4,8 +4,8 @@
 
     python -X utf8 -I tools/gate/tests/suite_whole_test.py
 
-A folder that no suite names is played by no check and nothing says so (four of tests/engine were, audit D-18). The mods' tests have no
-suite: their runner reads the folders."""
+A folder that no suite names is played by no check and nothing says so (four of tests/engine were, audit D-18). The mods' suites
+(tests/mods/*/suite.json) are held to the same: their runner plays what a suite names (tools/lumacore/mod_tests.py)."""
 import json
 import pathlib
 import sys
@@ -37,10 +37,17 @@ def faults(suite, by_hand=()):
             + ["%s is named twice" % n for n in sorted({n for n in named if named.count(n) > 1})])
 
 
+def unsuited(tests):
+    """The folders that hold test folders and no suite.json: nothing names their tests."""
+    return ["%s holds tests and has no suite.json" % p.relative_to(tests).as_posix()
+            for p in sorted({t.parent.parent for t in tests.glob("**/test.json")}) if not (p / "suite.json").is_file()]
+
+
 def main():
-    bad, suites = [], sorted((TREE / "tests").glob("*/suite.json"))
-    if len(suites) < 5:
+    bad, suites = [], sorted((TREE / "tests").glob("*/suite.json")) + sorted((TREE / "tests" / "mods").glob("*/suite.json"))
+    if len(suites) < 50:
         bad.append("only %d suites were found" % len(suites))
+    bad += unsuited(TREE / "tests")
     for suite in suites:
         bad += ["%s: %s" % (suite.relative_to(TREE).as_posix(), f) for f in faults(suite, {n.rsplit("/", 1)[1] for n in BY_HAND if (TREE / n).parent == suite.parent})]
     bad += ["%s is not there any more" % n for n in BY_HAND if not (TREE / n / "test.json").is_file()]
@@ -53,6 +60,10 @@ def main():
         (folder / "suite.json").write_text('{"tests": ["a", "a", "gone"]}', encoding="utf-8")
         if faults(folder / "suite.json") != ["left-out is in no suite", "gone has no test.json", "a is named twice"]:
             bad.append("a suite that leaves a folder out is not refused: %s" % faults(folder / "suite.json"))
+        (folder / "bare" / "t").mkdir(parents=True)
+        (folder / "bare" / "t" / "test.json").write_text("{}", encoding="utf-8")
+        if unsuited(folder) != ["bare holds tests and has no suite.json"]:
+            bad.append("a folder of tests with no suite is not refused: %s" % unsuited(folder))
     for line in bad:
         print("suite_whole_test: " + line)
     print("suite_whole_test: %s (%d suites)" % ("FAIL" if bad else "pass", len(suites)))

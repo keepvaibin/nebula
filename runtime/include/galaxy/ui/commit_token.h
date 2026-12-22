@@ -20,6 +20,7 @@ void load_runtime_settings_from_file();
 namespace galaxy::render {
 void load_render_config_from_file();
 bool reload_render_config_if_changed();
+bool read_held_render_config();
 }  // namespace galaxy::render
 
 namespace galaxy::ui {
@@ -41,6 +42,7 @@ class StartupLoader {
     friend void galaxy::load_runtime_settings_from_file();
     friend void galaxy::render::load_render_config_from_file();
     friend bool galaxy::render::reload_render_config_if_changed();
+    friend bool galaxy::render::read_held_render_config();
 };
 
 namespace detail {

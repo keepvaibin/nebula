@@ -17,7 +17,8 @@
 #            stops without them.
 #   -r       the folder of rt_shaders_spirv.h, the ray tracer's programs (tools/dev/compile_rt_shaders.py spirv; dxc makes
 #            them on any system). Without -r they are made here by a dxc on PATH that writes SPIR-V; with neither the
-#            program holds no tracer, and says so.
+#            program holds no tracer, and says so. A build that makes a package with ray tracing (NEBULA_REQUIRE_RT=ON, as
+#            release.yml sets it) stops without them.
 #   -j       how many compiles run at once (default: the build tool's own choice)
 #   -n       a build with no mod support (CMake NEBULA_MODS=OFF; the environment variable NEBULA_MODS=OFF does the same): only
 #            the plain game module (libsmg_game_plain.so), no function rows, no self-description
@@ -47,11 +48,11 @@ while getopts "d:l:w:s:r:j:n" option; do
     r) spirv=$OPTARG ;;
     j) jobs="--parallel $OPTARG" ;;
     n) nomods=1 ;;
-    *) sed -n '7,23p' "$0" >&2; exit 2 ;;
+    *) sed -n '7,24p' "$0" >&2; exit 2 ;;
     esac
 done
 if [ -z "$deps" ] || [ -z "$llvm" ] || [ -z "$work" ]; then
-    sed -n '7,23p' "$0" >&2
+    sed -n '7,24p' "$0" >&2
     exit 2
 fi
 # Every CMake project reads this (cmake/nebula_options.cmake).
@@ -75,6 +76,15 @@ fi
 if [ -n "$spirv" ]; then
     [ -f "$spirv/rt_shaders_spirv.h" ] || { echo "build_linux.sh: $spirv holds no rt_shaders_spirv.h (-r: the tracer's SPIR-V)" >&2; exit 2; }
 fi
+# The ray tracer (platform/sdl/CMakeLists.txt): a build that must hold it stops here, before anything is built.
+case "${NEBULA_REQUIRE_RT:-}" in
+ON | on | 1 | TRUE | true | YES | yes | Y | y)
+    if [ -z "$spirv" ] && ! command -v dxc >/dev/null 2>&1; then
+        echo "build_linux.sh: this build makes a package with ray tracing, and no -r <SPIR-V headers> was given and no dxc is on PATH" >&2
+        exit 2
+    fi
+    ;;
+esac
 mkdir -p "$work"
 deps=$(cd "$deps" && pwd)
 [ -z "$shaders" ] || shaders=$(cd "$shaders" && pwd)

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-// A vendor library held against writes and deletes from before its signature is checked until it is loaded, so the file
-// that was checked is the file that loads (LoadLibrary takes a path, not a handle). Readers, including the signature check
-// and the loader, are not affected.
+// A vendor library held against writes and deletes from before it is checked (its signature, or its SHA-256) until it is
+// loaded, so the file that was checked is the file that loads (LoadLibrary takes a path, not a handle). Readers, including
+// the check and the loader, are not affected.
 
 #include "galaxy/windows_api.h"
 

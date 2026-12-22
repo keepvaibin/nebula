@@ -29,7 +29,7 @@ import live as lv  # noqa: E402
 import long_results  # noqa: E402
 
 QUEUE_HEAD = "time\tbranch\tagent\tstate\tcommit\trun folder\tnote\talso\n"
-RENDERERS = ("d3d12", "d3d11", "vulkan")
+RENDERERS = ("d3d12", "d3d12-rt", "d3d11", "vulkan")
 
 
 class Nightly(unittest.TestCase):
@@ -84,7 +84,7 @@ class Nightly(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "priority classes are Windows'")
     def test_the_pair_starts_at_normal_priority(self):
         g, w, calls, started = self.play()
-        self.assertEqual([f for _, f, _ in started], [subprocess.NORMAL_PRIORITY_CLASS] * 3)
+        self.assertEqual([f for _, f, _ in started], [subprocess.NORMAL_PRIORITY_CLASS] * len(RENDERERS))
         self.assertFalse(getattr(gate.LANE, "normal_priority", False), "the flag is given back")
 
     def test_a_worse_renderer_makes_the_check_worse_and_the_others_are_still_measured(self):
@@ -92,7 +92,7 @@ class Nightly(unittest.TestCase):
         row = self.row(g)
         self.assertEqual(row["state"], "worse", row["detail"])
         self.assertIn("d3d12.cpu_work_ms", row["detail"])
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), len(RENDERERS))
         self.assertEqual((g.verdict, g.code), ("fail", 1))
 
     def test_worse_is_not_hidden_by_a_renderer_that_did_not_run(self):
@@ -169,7 +169,7 @@ class Nightly(unittest.TestCase):
             self.addCleanup(patch.stop)
         g, w, calls, _ = self.play(setup=setup)
         self.assertEqual(waited, [(0, False)], "it waited before the first pair, holding no lock")
-        self.assertEqual((self.row(g)["state"], len(calls)), ("pass", 3))
+        self.assertEqual((self.row(g)["state"], len(calls)), ("pass", len(RENDERERS)))
 
     def test_a_run_that_did_not_ask_for_it_plays_none(self):
         g, w, calls, _ = self.play(selected={"soak"})

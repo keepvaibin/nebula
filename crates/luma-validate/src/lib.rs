@@ -23,6 +23,23 @@ mod saved;
 mod source;
 mod text;
 
+/// The mod library reader on any bytes, for tools/fuzz/library_fuzz.cpp (a fuzz build only).
+///
+/// # Safety
+/// `data` points at `size` readable bytes.
+#[cfg(nebula_fuzz)]
+#[no_mangle]
+pub unsafe extern "C" fn luma_fuzz_library(data: *const u8, size: usize) {
+    if size == 0 {
+        return;
+    }
+    if let Ok(library) = binary::read(std::slice::from_raw_parts(data, size)) {
+        if let Some(&at) = library.exports.get("luma_mod") {
+            let _ = binary::mod_info(&library, at);
+        }
+    }
+}
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 

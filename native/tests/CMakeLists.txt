@@ -361,6 +361,13 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT NEBULA_SANITIZE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/check_win7_imports.py"
                 ${native_win7_modules})
 endif()
+# Every test of this folder is named by tools/gate/unit-tests.tsv, the list the gate counts unit/game against
+# (tools/gate/unit_list.py).
+if(WIN32)
+    add_test(NAME native_unit_list_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_LIST_DIR}/../../tools/gate/unit_list.py" --check unit/game
+                --build "${CMAKE_BINARY_DIR}" --ctest "${CMAKE_CTEST_COMMAND}")
+endif()
 # Every test built with the game's arenas (NebulaArena.cpp, which defines operator new/delete as in the module) under
 # the sanitizers, found by its own sources (a list kept by hand here missed native_quat_blend_tests, whose thread
 # sanitizer build then did not link): on Windows the sanitizer runtime's own operators give way (N-1062); on Linux the

@@ -734,6 +734,13 @@ fn excuses(reason: &str) -> Vec<u8> {
     if why.trim().is_empty() { Vec::new() } else { rules.unwrap_or_default() }
 }
 
+/// The material a numbered copy is a copy of: `Metal_v(2)` of `Metal_v`; None for a name with no number. A row for a name
+/// holds for its copies too, unless they have a row of their own.
+pub fn copy_of(name: &str) -> Option<&str> {
+    let (base, number) = name.strip_suffix(')')?.rsplit_once('(')?;
+    (!base.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
 pub struct Materials {
     rows: Vec<Row>,
     by_key: HashMap<(u64, String), usize>,
@@ -795,10 +802,14 @@ impl Materials {
         Materials { rows, by_key }
     }
 
-    /// The row of a surface: its material's own, its model's, or its signature's.
+    /// The row of a surface: its material's own, its model's, or its signature's. A numbered copy with no row of its own
+    /// takes the row of the material it copies (`copy_of`).
     pub fn row(&self, signature: u64, model: &str, material: &str) -> Option<&Row> {
         let get = |only: String| self.by_key.get(&(signature, only)).map(|&k| &self.rows[k]);
-        get(format!("{model}/{material}")).or_else(|| get(model.to_string())).or_else(|| get(String::new()))
+        get(format!("{model}/{material}"))
+            .or_else(|| get(format!("{model}/{}", copy_of(material)?)))
+            .or_else(|| get(model.to_string()))
+            .or_else(|| get(String::new()))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Row> {
@@ -1017,6 +1028,20 @@ mod tests {
         assert_eq!((x.roughness, x.emission), (0.5, [0.0; 3]));
         let colour = x.art.at([1.0; 3], [0.0; 3]);
         assert!(colour.iter().zip([0.2, 0.3, 0.4]).all(|(a, b)| (a - b).abs() < 1e-6), "{colour:?}");
+    }
+
+    #[test]
+    fn a_numbered_copy_takes_its_materials_row_unless_it_has_its_own() {
+        let s = two();
+        let m = Materials::parse(
+            "signature\tonly\tsubstance\tset\tstate\treason\tseen on\n00000000000000aa\t\trock\t\tverified\n00000000000000aa\tship/Hull\tgem\t\tproposed\tits hull is one\n00000000000000aa\tship/Hull(3)\trock\trough=0.1\tproposed\tthe third is not\n",
+            &s,
+        )
+        .unwrap();
+        assert_eq!(m.row(0xaa, "ship", "Hull(2)").unwrap().substance, "gem");
+        assert_eq!(m.row(0xaa, "ship", "Hull(3)").unwrap().set.roughness, Some(0.1));
+        assert_eq!(m.row(0xaa, "ship", "Deck(2)").unwrap().substance, "rock");
+        assert_eq!((copy_of("Hull(2)"), copy_of("Hull"), copy_of("Hull(x)"), copy_of("(2)")), (Some("Hull"), None, None, None));
     }
 
     #[test]

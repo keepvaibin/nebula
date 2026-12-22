@@ -8,7 +8,7 @@
 // none waits for the frame's best start. The interface and its two records are the Anti-Lag 2.0 SDK's (FidelityFX SDK
 // 1.1.4 sdk/libs/antilag2/ffx_antilag2_dx12.h, MIT): the driver's ABI, declared here as the SDK declares it.
 //
-// XeLL: libxell.dll from the XeSS folder (xess_library.h), its signature checked: a context on the device, its sleep mode,
+// XeLL: libxell.dll from the XeSS folder, only the pinned file (xess_library.h): a context on the device, its sleep mode,
 // its sleep and its markers (XeSS SDK 3.0.2 inc/xell/xell.h, xell_d3d12.h; the C ABI declared here).
 #include "galaxy/render/vendor_latency.h"
 

@@ -7,6 +7,7 @@
 #include "galaxy/render/interval_bins.h"
 #include "galaxy/render/resolution_governor.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/test_files.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/ui/settings_schema.h"
@@ -789,6 +790,26 @@ int main() {
             passed &= expect(galaxy::render::get_render_config().gpu[0] == '\0' && galaxy::render::next_start_gpu().empty() &&
                     galaxy::render::save_render_config_to_file() && saved_gpu().empty(),
                 "a file without the key is the automatic choice, and saves as one");
+        }
+        {
+            // A config.ini another program holds as the game starts (a sync client, a virus scanner): the game starts on
+            // the first values, writes nothing over the file, and takes the player's settings once it can read it.
+            const std::string theirs = "max_fps=120\nbloom=140\n";
+            galaxy::test::put_bytes(path, theirs);
+            galaxy::render::set_render_config(galaxy::render::RenderConfig{});
+            galaxy::test::Held held(path);
+            passed &= expect(held.ok(), "config.ini is held by another program");
+            galaxy::render::load_render_config_from_file();
+            passed &= expect(galaxy::render::get_render_config().max_fps == 60.0f &&
+                    !galaxy::render::save_render_config_to_file(),
+                "a config.ini that cannot be read is not written");
+            held.release();
+            passed &= expect(galaxy::test::bytes_of(path) == theirs, "and keeps the player's settings");
+            passed &= expect(galaxy::render::save_render_config_to_file() &&
+                    galaxy::render::get_render_config().max_fps == 120.0f &&
+                    galaxy::test::bytes_of(path).find("max_fps=120\n") != std::string::npos,
+                "once it can be read the player's settings are taken, and the next save keeps them");
+            galaxy::render::set_render_config(galaxy::render::RenderConfig{});
         }
         for (float invalid : {std::numeric_limits<float>::quiet_NaN(),
                 -std::numeric_limits<float>::infinity(), -1.0f, 0.00001f}) {

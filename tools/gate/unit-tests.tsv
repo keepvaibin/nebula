@@ -160,10 +160,13 @@ unit/windows	galaxy_rt_caps_tests
 unit/windows	galaxy_rt_character_light_check
 unit/windows	galaxy_rt_character_light_check_tests
 unit/windows	galaxy_rt_colour_invariants_tests
+unit/windows	galaxy_rt_continuity_tests
 unit/windows	galaxy_rt_denoiser_tests
 unit/windows	galaxy_rt_emitters_tests
 unit/windows	galaxy_rt_game_bridge_tests
 unit/windows	galaxy_rt_geometry_tests
+unit/windows	galaxy_rt_judge_run_tests
+unit/windows	galaxy_rt_judges_tests
 unit/windows	galaxy_rt_light_wide_tests
 unit/windows	galaxy_rt_particles_tests
 unit/windows	galaxy_rt_pass_times_tests
@@ -173,7 +176,11 @@ unit/windows	galaxy_rt_reference_tests
 unit/windows	galaxy_rt_reuse_tests
 unit/windows	galaxy_rt_rr_motion_tests
 unit/windows	galaxy_rt_shader_rules_tests
+unit/windows	galaxy_rt_shimmer_judge_tests
 unit/windows	galaxy_rt_transient_heap_tests
+unit/windows	galaxy_rt_verify_tests
+unit/windows	galaxy_rt_visual_audit_tests
+unit/windows	galaxy_rt_visual_loop_tests
 unit/windows	galaxy_rt_vk_context_elsewhere_tests
 unit/windows	galaxy_rt_vk_context_tests
 unit/windows	galaxy_rt_walk_tests
@@ -227,6 +234,7 @@ unit/windows	galaxy_texture_lists_tests
 unit/windows	galaxy_texture_pack_tests
 unit/windows	galaxy_touch_overlay_tests
 unit/windows	galaxy_unicode_paths_tests
+unit/windows	galaxy_unit_list_check
 unit/windows	galaxy_update_tests
 unit/windows	galaxy_upscaler_status_tests
 unit/windows	galaxy_vendor_download_tests
@@ -350,6 +358,7 @@ unit/game	native_text_string_tests
 unit/game	native_traced_mesh_tests
 unit/game	native_ui_data_check_tests
 unit/game	native_uninstall_choice_tests
+unit/game	native_unit_list_check
 unit/game	native_unused_helpers_check
 unit/game	native_unused_helpers_self_test
 unit/game	native_view_policy_tests

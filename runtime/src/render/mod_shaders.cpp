@@ -18,6 +18,12 @@ namespace {
 
 constexpr std::size_t kHeaderBytes = 56u;
 constexpr std::size_t kEntryBytes = 32u;
+// A binary program (SPIR-V, DXIL) is whole 32-bit words; Metal's, this build's on Apple, is source text of any length.
+#if defined(__APPLE__)
+constexpr std::uint64_t kProgramLengthMask = 0u;
+#else
+constexpr std::uint64_t kProgramLengthMask = 3u;
+#endif
 
 struct Key {
     std::uint64_t id;
@@ -110,9 +116,9 @@ ModShadersResult load_mod_shaders(const std::filesystem::path& file) {
         std::memcpy(&id, entry, 8);
         std::memcpy(&offset, entry + 16, 8);
         std::memcpy(&length, entry + 24, 8);
-        // A program starts on a word of 8 bytes (the writer pads to it) and is whole 32-bit words: SPIR-V is read as words.
+        // A program starts on a word of 8 bytes (the writer pads to it); a binary one is read as 32-bit words.
         if (entry[8] >= kProgramStored || entry[9] > 1u || offset > total || length > total - offset || length == 0u ||
-            (offset & 7u) != 0u || (length & 3u) != 0u) {
+            (offset & 7u) != 0u || (length & kProgramLengthMask) != 0u) {
             return ModShadersResult::Unreadable;
         }
         found.emplace_back(key_of(id, entry[8], entry[9] != 0u), ProgramBytes{bytes + offset, static_cast<std::size_t>(length)});

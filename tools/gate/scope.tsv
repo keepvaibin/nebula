@@ -76,6 +76,12 @@ tools/rt_colour_invariants*.py	build,unit
 tools/rt_pass_times*.py	build,unit
 tools/rt_raster_rows*.py	build,unit
 tools/verify/self_draw_inventory*.py	build,unit
+tools/gate/unit_list.py	build,unit
+tools/rt_verify/**	build,unit
+tools/verify/v2_judges/**	build,unit
+tools/verify/tests/w7_visual_audit_test.py	build,unit
+tools/verify/w7_visual_audit.py	build,unit
+tools/verify/mod_check/**	import
 tools/test_driver/**	build,unit,start,pictures,android,github
 tools/lumacore/luma_test.py	pictures
 tools/lumacore/luma_test_android.py	android,tablet12

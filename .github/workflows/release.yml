@@ -1,7 +1,7 @@
 name: Release
 
 # Pushing a tag v<version> (or running this workflow with one) makes the draft release "Nebula <version>" and builds
-# every package into it: the Windows Setup (installer/build-native-setup.ps1), the Linux package
+# every package (the last job puts them on it, below): the Windows Setup (installer/build-native-setup.ps1), the Linux package
 # (platform/linux/build_linux.sh, installer/package-linux.sh), the Mac app (platform/apple/build_macos.sh) and the
 # Android app (platform/android/build_apk.ps1). Nothing built here is signed: the keys stay on the release PC, where
 # installer/sign-release.ps1 signs the Android app and adds the signatures the updates check. The release is
@@ -16,6 +16,11 @@ name: Release
 # A release is built only from a commit main holds whose Check run (check.yml) passed: the first job asks GitHub
 # (tools/release_guard.py) and every package job needs it; a dry run only reports the answer. Each package job ends
 # with the start check check.yml runs, on the package as built (P-023).
+# No package job adds to the release. Each keeps its package as the run's artifact, and the "check" job alone puts it on the
+# release, after tools/release_check.ps1 passed it (private paths and secrets, test switches and test parts, Nintendo file
+# names, the ray tracer in the Windows and Linux programs): a package that was not checked is not handed out.
+# The Windows Setup, the Linux package and the Mac app hold the ray tracer; its shaders are compiled where the DirectX
+# Shader Compiler runs (the rt-spirv job), and the Linux build stops without them (NEBULA_REQUIRE_RT).
 # AMD's FSR 3 is in the Windows, Linux and Android packages: those jobs set NEBULA_REQUIRE_FSR3, so a build that leaves it out stops
 # (cmake/fidelityfx_vk_shaders.cmake). Its shader compiler runs on Windows only: the ffx-shaders job makes the headers and the Linux
 # job takes them (.github/actions/ffx-vk-shaders). Each package is checked to hold it (tools/check_fsr3_package.py).
@@ -471,38 +476,26 @@ jobs:
           for package in "$RUNNER_TEMP"/dist/*Setup.exe; do
             python -X utf8 -I tools/release_manifest.py "$package" "$VERSION"
           done
-      - name: Keep it (dry run)
-        if: needs.release.outputs.publish != 'true'
+      # Handed to the "check" job, which puts it on the release; a dry run keeps it.
+      - name: Keep it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: windows-setup
           path: ${{ runner.temp }}/dist/*Setup.exe
+          retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
-      - name: Keep its manifest (dry run)
-        if: needs.release.outputs.publish != 'true'
+      - name: Keep its manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: windows-setup-manifest
           path: ${{ runner.temp }}/dist/*Setup.exe.manifest
+          retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
-      - name: Add it to the release
-        if: needs.release.outputs.publish == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe
-      - name: Add its manifest to the release
-        if: needs.release.outputs.publish == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*Setup.exe.manifest
 
-  # The Mac app's ray tracing: its shaders compiled where the DirectX Shader Compiler runs (.github/actions/rt-spirv).
+  # The ray tracing of the Mac app and the Linux package: the shaders compiled where the DirectX Shader Compiler runs
+  # (.github/actions/rt-spirv for the Mac; compile_rt_shaders.py with the same compiler for Linux).
   rt-spirv:
-    name: The tracer's shaders for the Mac app
+    name: The tracer's shaders for the Mac and Linux builds
     needs: release
     runs-on: windows-latest
     timeout-minutes: 20
@@ -511,17 +504,28 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.ref }}
       - uses: ./.github/actions/rt-spirv
+      - name: The tracer's shaders for the Linux build (rt_shaders_spirv.h)
+        shell: bash
+        run: |
+          python -X utf8 -I tools/dev/compile_rt_shaders.py spirv "$RUNNER_TEMP/dxc/bin/x64/dxc.exe" "$RUNNER_TEMP/rt-header/rt_shaders_spirv.h"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: rt-spirv-linux
+          path: ${{ runner.temp }}/rt-header/rt_shaders_spirv.h
+          retention-days: 7
+          if-no-files-found: error
 
   linux:
     name: Linux package
-    needs: [release, lumakit, ffx-shaders]
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.ffx-shaders.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
+    needs: [release, lumakit, ffx-shaders, rt-spirv]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.ffx-shaders.result == 'success' && needs.rt-spirv.result == 'success' && (needs.lumakit.result == 'success' || needs.lumakit.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
       NEBULA_MODS: ${{ needs.release.outputs.mods }}
       NEBULA_VERSION_SUFFIX: ${{ needs.release.outputs.suffix }}
       NEBULA_REQUIRE_FSR3: 'ON'
+      NEBULA_REQUIRE_RT: 'ON'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -559,10 +563,15 @@ jobs:
         with:
           name: ffx-vk-shaders
           path: ${{ runner.temp }}/ffx-vk-shaders
+      # The tracer's SPIR-V, made by the rt-spirv job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-linux
+          path: ${{ runner.temp }}/rt-header
       - name: Build Nebula
-        # NEBULA_MODS=OFF (no mod support) is read by the script and by every CMake project; NEBULA_REQUIRE_FSR3 by the script and
-        # by CMake: without the shader headers the build stops.
-        run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders"
+        # NEBULA_MODS=OFF (no mod support) is read by the script and by every CMake project; NEBULA_REQUIRE_FSR3 and
+        # NEBULA_REQUIRE_RT by the script and by CMake: without the shader headers, FSR 3's or the tracer's, the build stops.
+        run: sh platform/linux/build_linux.sh -d "$RUNNER_TEMP/deps" -l "$RUNNER_TEMP/llvm" -w "$RUNNER_TEMP/work" -s "$RUNNER_TEMP/ffx-vk-shaders" -r "$RUNNER_TEMP/rt-header"
       - name: appimagetool and the AppImage runtime (pinned, their SHA-256 checked)
         run: |
           cd "$RUNNER_TEMP"
@@ -693,21 +702,16 @@ jobs:
           for package in "$RUNNER_TEMP"/dist/*.tar.gz; do
             python3 -X utf8 -I tools/check_mod_support_package.py "$package" $mode
           done
-      - name: Keep it (dry run)
-        if: needs.release.outputs.publish != 'true'
+      # Handed to the "check" job, which puts it on the release; a dry run keeps it.
+      - name: Keep it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: linux-x64
           path: |
             ${{ runner.temp }}/dist/*
             ${{ runner.temp }}/dist-appimage/*
+          retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
-      - name: Add it to the release
-        if: needs.release.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/* "$RUNNER_TEMP"/dist-appimage/*
 
   macos:
     name: Mac app
@@ -855,20 +859,15 @@ jobs:
           for package in "$RUNNER_TEMP"/dist/*.zip; do
             python3 -X utf8 -I tools/check_mod_support_package.py "$package" $mode
           done
-      # Kept in a dry run, and for a day in a release run: the Intel Mac's start check below takes it from here.
-      - name: Keep it (dry run) and hand it to the Intel check
+      # Kept in a dry run, and for a day in a release run: the Intel Mac's start check below and the "check" job, which puts
+      # it on the release, take it from here.
+      - name: Keep it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: macos-universal
           path: ${{ runner.temp }}/dist/*
           retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
-      - name: Add it to the release
-        if: needs.release.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*
 
   # The Mac app's Intel half on an Intel Mac (GitHub's last Intel image): the universal app as packed, started to its first
   # pictures on Metal. The macos job above starts only its Apple silicon half (and the Intel half through Rosetta, told).
@@ -993,17 +992,49 @@ jobs:
           for package in "$RUNNER_TEMP"/dist/*.apk; do
             python -X utf8 -I tools/check_mod_support_package.py "$package" $mode
           done
-      - name: Keep it (dry run)
-        if: needs.release.outputs.publish != 'true'
+      # Handed to the "check" job, which puts it on the release; a dry run keeps it.
+      - name: Keep it
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: android
           path: ${{ runner.temp }}/dist/*
+          retention-days: ${{ needs.release.outputs.publish == 'true' && 1 || 90 }}
           if-no-files-found: error
+
+  # The release check (tools/release_check.ps1) on every package, and only then the package goes on the release: nothing
+  # else in this workflow adds to it, so a package that was not checked, or was refused, is not handed out. Each package on
+  # its own: one that did not build (its artifact is not there) does not hold back the others. The personal terms are on the
+  # release PC alone, where installer/sign-release.ps1 runs the check again with them and with Defender, before it signs.
+  check:
+    name: Release check (${{ matrix.package }})
+    needs: [release, windows-setup, linux, macos, android]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [windows-setup, linux-x64, macos-universal, android]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          pattern: ${{ matrix.package }}*
+          merge-multiple: true
+          path: ${{ runner.temp }}/dist
+      - name: Release check
+        shell: powershell
+        run: |
+          .\tools\release_check.ps1 -Path (Join-Path $env:RUNNER_TEMP 'dist') -SkipDefender -NoPrivateTerms
+          exit $LASTEXITCODE
       - name: Add it to the release
         if: needs.release.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: bash tools/release_upload.sh "$TAG" "$RUNNER_TEMP"/dist/*
+        run: |
+          mapfile -d '' files < <(find "$(cygpath -u "$RUNNER_TEMP")/dist" -type f -print0 | sort -z)
+          bash tools/release_upload.sh "$TAG" "${files[@]}"

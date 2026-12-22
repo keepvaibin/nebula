@@ -56,6 +56,7 @@ struct GeneralPageState {
     bool discord_offered = false;     // Discord's desktop IPC exists here (galaxy::discord::supported)
     // SAVES: where the game has a save folder (save_transfer).
     bool saves_offered = false;
+    bool saves_of_mod = false;  // the save in play is a mod's own: export and import act on it, and say so
     SavesStep saves_step = SavesStep::Idle;
     bool saves_replace = false;      // Confirm: the import replaces a save that is there
     std::string saves_import_status;  // the last import's result, shown as the row's help
