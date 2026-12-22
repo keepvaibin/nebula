@@ -737,14 +737,18 @@ void rt_hit_read_shape(uint item, uint triangle_, float2 where_, float far_, flo
 float3 rt_sky_picture(float3 dir) {
     return rt_sky_picture_by(g_wrap, dir);
 }
+// The lighting sky along `dir` (rt_sky.hlsli rt_sky_lit): what lights a wall is what a metal mirrors.
 float3 rt_sky_light(float3 dir) {
-    return rt_sky_picture(dir);
+    return rt_sky_lit(rt_sky_picture(dir), dir);
 }
 // The sky's own mesh where a ray meets it: the picture along that point from the eye, about which it is drawn; its first
-// map where no picture is drawn.
-float3 rt_dome_light(RtHit h) {
+// map where no picture is drawn. As drawn (the eye's), and as the lighting sky (every other ray's).
+float3 rt_dome_drawn(RtHit h) {
     const bool drawn = rt_sky_drawn() && dot(h.at, h.at) > 0.0f;
-    return drawn ? rt_sky_light(rt_safe_normalize(h.at, float3(0.0f, 0.0f, -1.0f))) : rt_lin(h.base) + h.emission;
+    return drawn ? rt_sky_picture(rt_safe_normalize(h.at, float3(0.0f, 0.0f, -1.0f))) : rt_lin(h.base) + h.emission;
+}
+float3 rt_dome_light(RtHit h) {
+    return rt_sky_lit(rt_dome_drawn(h), rt_safe_normalize(h.at, float3(0.0f, 0.0f, -1.0f)));
 }
 
 // The dome's mean luminance as the bounce rays see it (0 until the host has measured it).
@@ -754,13 +758,13 @@ float rt_dome_mean_lum() {
     }
     return g_shade.look.z > 0.0f ? 1.0f / g_shade.look.z : 0.0f;
 }
-// The lighting sky along a direction where the dome there shows `dome` (linear, as drawn): at most kSkyPatchMost
-// times its mean (a dark dome's painted sun is the traced sun's light, and a patch a hundred times the mean is a
-// sample the reservoirs spread as discs).
+// The lighting sky's light a gathered ray takes where it shows `sky`: at most kSkyPatchMost times its mean (a dark
+// sky's painted sun is the traced sun's light, and a patch a hundred times the mean is a sample the reservoirs spread as
+// discs).
 static const float kSkyPatchMost = 8.0f;
-float3 rt_sky_lighting(float3 dome) {
-    const float mean = rt_dome_mean_lum();
-    return mean > 0.0f ? rt_sky_mean() * min(rt_lum(dome) / mean, kSkyPatchMost) : rt_sky_mean();
+float3 rt_sky_lighting(float3 sky) {
+    const float most = kSkyPatchMost * rt_lum(rt_sky_mean()), lum = rt_lum(sky);
+    return lum > most && most > 0.0f ? sky * (most / lum) : sky;
 }
 
 // The dome's luminance into the counters (fixed point, kDomeUnit a unit, each direction held to 8: the 4096 directions
@@ -798,7 +802,7 @@ void rt_count_dome_directions(uint2 id) {
     }
     RtHit h;
     rt_hit_read(item, triangle_, where_, far_, float3(0.0f, 0.0f, 0.0f), dir, 0.05f, h);
-    const float3 dome = rt_dome_light(h);
+    const float3 dome = rt_dome_drawn(h);
     rt_count_dome(dome);  // the mean in linear light, as every ratio to it
     // The dome's brightest part, where its painted sun is (counters 53 to 56): each direction by how far its light
     // stands over kSunOverMean times the dome's mean, in the world (fixed point, kSunUnit a unit, a weight held to
@@ -1468,6 +1472,8 @@ static bool g_look_no_glass = false;
 // dome drawn blended, which the solid walk never meets (kMaskBlended). Without them the floor under Rosalina's bubble
 // and the Kamek barriers mirrored the one inside and no shell (the owner, 12-09).
 static bool g_look_shells = false;
+// The look is the eye's own, through glass, water or a lens: the sky at its end is the drawn one, not the lighting sky.
+static bool g_look_eye = false;
 // The item a shell look leaves from (rt_clear.hlsl: a glass dome's own mirror ray), never met as a shell on its way.
 static uint g_look_shells_own = 0xFFFFFFFFu;
 static const uint kLookShellsMost = 4u;
@@ -1577,6 +1583,7 @@ struct RtLook {
     float3 shown;  // where it ended on the sky (a dome item met, the dome along it, or g_sky): that light
     bool hit;      // it ended on `h`, to be shaded
     bool met;      // the solid walk met something (a dome item, a face, the hit)
+    bool eye;      // the eye's look through glass or water (g_look_eye): its sky the drawn one
     uint faces;    // clear faces passed
     float far_;    // the way to the first thing met (`reach` where none)
     RtHit h;
@@ -1615,6 +1622,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     l.shown = float3(0.0f, 0.0f, 0.0f);
     l.hit = false;
     l.met = false;
+    l.eye = g_look_eye;
     l.faces = 0u;
     l.far_ = -1.0f;
 #if RT_LOOK_SHAPE
@@ -1711,8 +1719,8 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
                 }
                 if (rt_sky_drawn()) {
                     // The sky picture along the ray: what the screen shows that way past the scene (the dome as met from
-                    // the eye, and what is drawn about it), with no ray of its own.
-                    l.shown = rt_sky_light(dir);
+                    // the eye, and what is drawn about it), with no ray of its own; for a ray not the eye's, lit.
+                    l.shown = l.eye ? rt_sky_picture(dir) : rt_sky_light(dir);
                     break;
                 }
                 dome = true;
@@ -1794,7 +1802,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
 #if RT_LOOK_SHAPE
             rt_look_keep(l, item, triangle_, where_, t, origin, dir, cone, true);
 #else
-            l.shown = rt_dome_light(h);
+            l.shown = l.eye ? rt_dome_drawn(h) : rt_dome_light(h);
 #endif
             break;
         }
@@ -1808,7 +1816,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
 #if RT_LOOK_SHAPE
             rt_look_keep(l, item, triangle_, where_, t, origin, dir, cone, true);
 #else
-            l.shown = rt_dome_light(h);
+            l.shown = l.eye ? rt_dome_drawn(h) : rt_dome_light(h);
 #endif
             break;
         }
@@ -1838,7 +1846,7 @@ void rt_look_read(inout RtLook l) {
         RtHit h;
         rt_hit_read(l.read_item, l.read_triangle, l.read_where, l.read_t, l.read_origin, l.read_dir, l.read_cone, h);
         if (l.pending_dome) {
-            l.shown = rt_dome_light(h);
+            l.shown = l.eye ? rt_dome_drawn(h) : rt_dome_light(h);
         } else {
             l.h = h;
         }

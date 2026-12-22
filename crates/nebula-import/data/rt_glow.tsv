@@ -17,8 +17,8 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 1000 a metre, the beams 800, the barriers 600, Good Egg's capsule lamps 80 to 150; lava pools a saturated
-# orange-red at 500 cd per square metre (class:lava's: a black body's at 1290 K, fresh molten basalt; 30 was one's at
+# rail 200 a metre (a neon sign's arc), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
 starpiece	own	50
@@ -113,8 +113,8 @@ astrobasecenterb/purplemetalmat_v	own	0
 astrobasecenterb/whitemetalmat_v	own	0
 fireball	1.0 0.50 0.15	500
 firebubble	1.0 0.50 0.15	400
-firebarball	1.0 0.50 0.15	300
-firebarcore	1.0 0.50 0.15	150
+firebarball	1.0 0.50 0.15	120
+firebarcore	1.0 0.50 0.15	60
 firebullet	1.0 0.50 0.15	400
 koopafire	1.0 0.50 0.15	3000
 dinopackunfireball	1.0 0.50 0.15	800
@@ -123,12 +123,12 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	1000
-electricrailmoving	own	1000
-electricrailpoint	own	800
+electricrail	own	200
+electricrailmoving	own	200
+electricrailpoint	own	160
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
-phantomcandlestand	0.55 0.75 1.0	150
+phantomcandlestand	0.55 0.75 1.0	50
 teresamansioncandlestand	1.0 0.60 0.25	150
 gravitylighta	own	500
 spotmarklight	own	300
@@ -244,7 +244,7 @@ smallmazeplanet/torchlightmat(11)	own	-1000
 smallmazeplanet/torchlightmat(12)	own	-1000
 smallmazeplanet/torchlightmat(13)	own	-1000
 smallmazeplanet/torchlightmat(14)	own	-1000
-class:lava	own	500
+class:lava	own	300
 class:fire	own	400
 class:electric	own	600
 class:lamp	own	1000
