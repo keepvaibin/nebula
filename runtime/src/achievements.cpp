@@ -361,7 +361,7 @@ std::filesystem::path backup_path_of(const std::filesystem::path& file) {
 // The state file's number; false when it has none (a file from before RC4) or none can be read.
 bool state_generation(const std::filesystem::path& state_file, std::uint64_t& generation) {
     std::string json;
-    if (io::read_file(state_file, json) != io::ReadResult::Read) return false;
+    if (io::read_file(state_file, json) != io::ReadResult::Found) return false;
     const std::size_t at = json.rfind("\"generation\"");
     if (at == std::string::npos) return false;
     std::size_t i = json.find(':', at);
@@ -395,7 +395,7 @@ void read_store_locked(State& s) {
     const io::ReadResult result = file.empty() ? io::ReadResult::Missing : io::read_file(file, text);
     Parsed parsed;
     bool use_backup = false;
-    if (result == io::ReadResult::Unreadable) {
+    if (result == io::ReadResult::Held) {
         if (!s.load_failed) {
             std::cerr << "[achievements] " << file.filename().string()
                       << " is there but cannot be read: nothing is written over it until it can be\n";
@@ -404,7 +404,7 @@ void read_store_locked(State& s) {
         use_backup = true;
     } else {
         s.load_failed = false;
-        if (result == io::ReadResult::Read) {
+        if (result == io::ReadResult::Found) {
             parsed = parse_store(text);
             if (parsed.bad_lines != 0u) {
                 std::cerr << "[achievements] " << parsed.bad_lines << " line(s) of " << file.filename().string()
@@ -416,7 +416,7 @@ void read_store_locked(State& s) {
     Parsed backup;
     bool backup_read = false;
     std::string backup_text;
-    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Read) {
+    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Found) {
         backup = parse_store(backup_text);
         backup_read = true;
     }
@@ -426,7 +426,7 @@ void read_store_locked(State& s) {
     }
     for (const auto& [id, when] : parsed.unlocked) (void)put_earliest(s.unlocked, id, when);
     for (const auto& [id, when] : parsed.kept) (void)put_earliest(s.kept, id, when);
-    if (result != io::ReadResult::Read) return;
+    if (result != io::ReadResult::Found) return;
     if (parsed.generation > s.generation) s.generation = parsed.generation;
     if (parsed.bad_lines != 0u) {
         start_writer_locked(s);
@@ -458,7 +458,7 @@ void load_locked(State& s) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(import, error)) return;
     std::string text;
-    if (io::read_file(import, text) != io::ReadResult::Read) return;
+    if (io::read_file(import, text) != io::ReadResult::Found) return;
     if (merge_locked(s, text) == 0u) {
         std::filesystem::remove(import, error);
         return;

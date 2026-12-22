@@ -18,11 +18,11 @@
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <mutex>
 #include <span>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -103,7 +103,10 @@ inline bool finish_commit_locked(const std::filesystem::path& folder) {
     if (folder.empty()) return true;
     const std::filesystem::path journal = folder / kJournalName;
     std::error_code error;
-    if (!std::filesystem::exists(journal, error)) return true;
+    std::string text;
+    const io::ReadResult read = io::read_file(journal, text);
+    if (read == io::ReadResult::Missing) return true;
+    if (read != io::ReadResult::Found) return false;  // held: not an empty journal, which would be removed
     struct Listed {
         std::filesystem::path file;
         bool gone;
@@ -111,7 +114,7 @@ inline bool finish_commit_locked(const std::filesystem::path& folder) {
     std::vector<Listed> listed;
     bool staging = false;
     {
-        std::ifstream in(journal, std::ios::binary);
+        std::istringstream in(text);
         for (std::string line; std::getline(in, line);) {
             staging = staging || line == detail::kStaging;
             if (line.size() < 2u || (line[0] != '=' && line[0] != '-')) continue;
@@ -166,7 +169,7 @@ inline Committed commit_files(const std::filesystem::path& folder, std::span<con
     if (!io::write_file_atomically(folder / kJournalName, std::string(detail::kStaging) + '\n' + list)) return give_up();
     for (const StagedFile& staged : files) {
         if (killed()) return Committed::No;
-        if (detail::read_only(staged.file) ||
+        if (detail::read_only(staged.file) || io::writes_held(staged.file) ||
             (!staged.gone && !io::write_file_atomically(detail::staged_name(staged.file), staged.text))) {
             return give_up();
         }

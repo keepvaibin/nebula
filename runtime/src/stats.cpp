@@ -199,19 +199,19 @@ void read_store_locked(State& s) {
     const std::string file_name = file.filename().string();
     Parsed parsed;
     bool use_backup = false;
-    if (result == io::ReadResult::Unreadable) {
+    if (result == io::ReadResult::Held) {
         if (!s.load_failed) {
             std::cerr << "[stats] " << file_name << " is there but cannot be read: nothing is written over it until it can be\n";
         }
         use_backup = true;
-    } else if (result == io::ReadResult::Read) {
+    } else if (result == io::ReadResult::Found) {
         parsed = parse_store(text, file_name);
         use_backup = parsed.bad_lines != 0u;
     }
     Parsed backup;
     bool backup_read = false;
     std::string backup_text;
-    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Read) {
+    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Found) {
         backup = parse_store(backup_text, {});
         backup_read = true;
     }
@@ -221,7 +221,7 @@ void read_store_locked(State& s) {
             if (value > count) count = value;
         }
     }
-    if (result == io::ReadResult::Unreadable) {
+    if (result == io::ReadResult::Held) {
         // Shown meanwhile: the backup's counts with this session's added.
         if (!s.load_failed) {
             for (auto& [name, value] : s.counters) {
@@ -246,7 +246,7 @@ void read_store_locked(State& s) {
     s.load_failed = false;
     for (const std::string& merged : s.merged_unread) (void)merge_locked(s, merged);
     s.merged_unread.clear();
-    if (result != io::ReadResult::Read) {
+    if (result != io::ReadResult::Found) {
         if (was_failed) start_writer_locked(s);
         return;
     }
@@ -279,7 +279,7 @@ void load_locked(State& s) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(import, error)) return;
     std::string text;
-    if (io::read_file(import, text) != io::ReadResult::Read) return;
+    if (io::read_file(import, text) != io::ReadResult::Found) return;
     if (merge_locked(s, text) == 0u || io::write_file_atomically(file, file_text_locked(s))) {
         std::filesystem::remove(import, error);
     }
