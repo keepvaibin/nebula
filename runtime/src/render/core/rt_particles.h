@@ -82,6 +82,11 @@ inline bool rt_item_unplaced(std::uint32_t not_placed, bool band, bool bubbles) 
     return not_placed != 0u && !band && !bubbles;
 }
 
+// Whether this frame traces its effects' bubbles. A sphere behind a water surface is not seen through it (the water's
+// refracted ray meets the solid scene alone), so a bubble under a sea looked at from above would be gone: there they stay
+// the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres.
+inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn) noexcept { return camera_in_water || !water_drawn; }
+
 // The light a draw gives its particles, in four words: the light from all about and the key light with as much of it as
 // reaches the emitter (each ten bits a channel of its root over kRtSpriteLightMost), the way to the key light (each part
 // in ten bits), and the gain over white (sixteenths, 16 bits), Henyey and Greenstein's g (8 bits, 0 to 1) and the

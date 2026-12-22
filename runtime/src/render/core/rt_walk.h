@@ -1551,6 +1551,7 @@ public:
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
+    bool frame_bubbles_traced = true;  // effects' bubbles are spheres this frame (rt_particles.h rt_bubbles_traced)
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1624,6 +1625,7 @@ public:
     std::uint32_t frame_bubble_draws = 0u, frame_bubbles = 0u, frame_bubbles_left = 0u;
     // The unit sphere a bubble is drawn as (rt_sphere.h rt_sphere_corners), its corners in threes; made once.
     std::vector<std::array<float, 3>> bubble_sphere;
+    std::vector<std::array<float, 3>> bubble_sphere_fine;  // one cut more, for a frame of few (rt_bubble_cuts)
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.

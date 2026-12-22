@@ -101,6 +101,9 @@ void an_effects_bubbles_reach_the_tracer() {
     expect(rt_item_unplaced(NEBULA_ITEM_RING, false, false) && !rt_item_unplaced(NEBULA_ITEM_BAND, true, false) &&
                !rt_item_unplaced(0u, false, false),
            "the frame's own vertices stay out but a known band; a registered mesh goes in");
+    // A bubble behind a water surface is not seen through it: over a sea looked at from above the sprites stay.
+    expect(rt_bubbles_traced(true, true) && rt_bubbles_traced(true, false) && rt_bubbles_traced(false, false) && !rt_bubbles_traced(false, true),
+           "spheres with the camera in the water or on a stage with none, sprites above a sea");
 }
 
 int main() {
