@@ -53,25 +53,32 @@ void denoise_sides(float3 n, out float3 side, out float3 up) {
 }
 
 // How much the pixel's surface bulges for its mirror image (rt_bulge_of), from its neighbours two pixels off.
-// `turn`: how far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last
-// pixel before its edge is flat).
-float denoise_bends(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size, out float turn) {
+float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size) {
     float ways[2] = {0.0f, 0.0f};
-    const float3 normal = rt_unpack_normal(guide.a);
-    turn = 0.0f;
     [unroll] for (int way = 0; way < 2; ++way) {
         const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
         const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, size - 1);
         const float4 at_a = guides.Load(int3(a, 0)), at_b = guides.Load(int3(b, 0));
-        if (denoise_same_item(guide, at_a) && denoise_same_item(guide, at_b)) {
-            turn = max(turn, 0.5f * min(length(rt_unpack_normal(at_a.a) - normal), length(rt_unpack_normal(at_b.a) - normal)));
-        }
         if (rt_same_surface_now(guide, at_a) && rt_same_surface_now(guide, at_b)) {
             ways[way] = rt_bulge(denoise_place(b, at_b.r) - denoise_place(a, at_a.r),
                                  rt_unoct(normals.Load(int3(b, 0)).rg) - rt_unoct(normals.Load(int3(a, 0)).rg));
         }
     }
     return rt_bulge_of(ways[0], ways[1]);
+}
+
+// How far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last pixel
+// before its edge is flat). By the guide alone: with the bulge in one, held through a pass's taps, the pass took a tenth of a millisecond more.
+float denoise_turns(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
+    const float3 normal = rt_unpack_normal(guide.a);
+    float most = 0.0f;
+    [unroll] for (int way = 0; way < 2; ++way) {
+        const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
+        const float4 at_a = guides.Load(int3(max(pixel - by, int2(0, 0)), 0)), at_b = guides.Load(int3(min(pixel + by, size - 1), 0));
+        const float3 a = rt_unpack_normal(at_a.a) - normal, b = rt_unpack_normal(at_b.a) - normal;
+        most = max(most, denoise_same_item(guide, at_a) && denoise_same_item(guide, at_b) ? min(dot(a, a), dot(b, b)) : 0.0f);
+    }
+    return 0.5f * sqrt(most);
 }
 
 // How a wide disc is laid where the surface bends: `side` the way it turns least, `up` across, the way its normal goes. Returns how fast it turns
@@ -132,11 +139,6 @@ float4 sum_mean(Sum t) {
     const float held = min(1.0f, rt_lone_most(others) / max(t.bright_luma, 1e-6f));
     const float3 light = t.light - t.bright * (t.bright_weight * (1.0f - held));
     return t.weight > 0.0f ? float4(light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
-}
-
-float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size) {
-    float turn;
-    return denoise_bends(guides, normals, pixel, guide, size, turn);
 }
 
 // The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl), made ready as the built-in
