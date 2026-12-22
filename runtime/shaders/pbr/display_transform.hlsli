@@ -2,14 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // From the scene's light to the display's: one operator for the traced and the enhanced picture, for every display.
 //
-// In: scene-linear Rec.709 after exposure, 1.0 = reference white (100 cd/m2). Out: linear Rec.709 over paper white, 0 to
-// `peak` (the display's peak over its paper white; a standard display is peak 1), and the encodings that go to the wire.
+// In: scene-linear Rec.709, 1.0 = the stage's white. Out: linear Rec.709 over paper white, 0 to `peak` (the display's peak
+// over its paper white; a standard display is peak 1), and the encodings that go to the wire.
 //
-// The intensity is compressed in ICtCp (BT.2100), where equal steps look equal and hue stays when the intensity moves.
-// Up to mid grey the operator is the identity, whatever the display: a standard and an HDR display show the same shade
-// there, to the code. Above it the curve leaves mid grey with slope 1 and reaches the peak at kPbrSceneMost. A colour
-// the display cannot hold gives up saturation until it fits and never clips one channel alone: lava goes to white on a
-// standard display and stays orange longer on a bright one.
+// The curve is Khronos PBR Neutral's (github.com/KhronosGroup/ToneMapping, PBR_Neutral, 2024): colours are shown as they are
+// up to kPbrShoulder, and what is brighter rolls off along one hyperbola, by the brightest channel, all three scaled alike.
+// Hue and saturation stay: lava is a deep orange however bright, and no channel is ever cut alone. Its shoulder starts where
+// the stage's white, a white wall in full sun, shows at 235 of 255: white looks white, and 20 levels are left for the sun on
+// water, metal and crystal. (The curve before left mid grey at once: white stood at 202 and 64 times that light at 255.)
+// Its step for the reflection of a glossy face (F90) is left out: it takes 0.04 off every dark colour. Light far past white
+// (kPbrBlazing) goes toward white, as film and eyes see it.
+//
+// A brighter display goes on where the standard one runs out: up to the stage's white both show the same light, above it
+// the curve leaves with the same slope and ends at the display's own peak. Its inverse is closed, for a denoiser that takes
+// light.
 //
 // Art is decoded with the sRGB curve once, where a texture is read (pbr_srgb_decode), and the display's signal is
 // encoded once, here at the end. No 2.2 power stands anywhere in the chain.
@@ -19,7 +25,12 @@
 #define NEBULA_PBR_DISPLAY_TRANSFORM_HLSLI
 
 static const float kPbrMidGrey = 0.18f;
-static const float kPbrSceneMost = 64.0f;     // six stops over reference white: the peak
+static const float kPbrSceneMost = 64.0f;     // six stops over white: the most light a shown colour is taken back to
+static const float kPbrShoulder = 0.66f;      // up to here a colour shows as it is; white at 1 - (1 - this) / 2 = 0.83: 235 of 255
+static const float kPbrBlazing = 12.0f;       // the light past which a colour goes toward white
+static const float kPbrWhiten = 0.03f;        // how fast
+static const float kPbrHighlight = 0.35f;     // a brighter display's: how soon the light past white takes the room there is
+static const float kPbrWidePeak = 8.0f;       // what a target for an HDR display holds (post_process.hlsl kHdrHeadroom brings it to the display's own)
 static const float kPbrReferenceNits = 100.0f;
 
 // ---- Curves ----
@@ -91,31 +102,38 @@ inline float3 pbr_from_ictcp(float3 i) {
 
 // ---- The operator ----
 
-// The intensity's curve, scene over reference white to display over paper white: the identity to mid grey, then a
-// shoulder that meets it with slope 1 and stands at `peak` at kPbrSceneMost (Reinhard's extended curve over what is
-// left above mid grey).
+// The brightest channel's curve, scene to display over paper white: the identity to kPbrShoulder, a hyperbola to 1 above it.
+// `peak` over 1: the same up to white; past it one that leaves white with the same slope, a quarter, and ends at `peak`.
 inline float pbr_shoulder(float x, float peak) {
-    if (x <= kPbrMidGrey) {
+    if (x <= kPbrShoulder) {
         return x;
     }
-    const float room = peak - kPbrMidGrey;
-    const float u = (min(x, kPbrSceneMost) - kPbrMidGrey) / room;
-    const float most = (kPbrSceneMost - kPbrMidGrey) / room;
-    return kPbrMidGrey + room * (u * (1.0f + u / (most * most)) / (1.0f + u));
+    const float room = 1.0f - kPbrShoulder;
+    if (x <= 1.0f || peak <= 1.0f) {
+        return 1.0f - room * room / (x - kPbrShoulder + room);
+    }
+    const float white = 1.0f - 0.5f * room, left = peak - white;
+    const float past = x - 1.0f, u = 0.25f / left * past * (1.0f + kPbrHighlight * past);
+    return white + left * u / (1.0f + u);
 }
 
-// The curve back: the scene's intensity for a display's, kPbrSceneMost at the peak and past it (what the raster adds over
-// white says no more than white).
+// The curve back: the scene's light for a display's, kPbrSceneMost at the peak and past it.
 inline float pbr_shoulder_inverse(float y, float peak) {
-    if (y <= kPbrMidGrey) {
+    if (y <= kPbrShoulder) {
         return y;
     }
-    const float room = peak - kPbrMidGrey;
-    const float most = (kPbrSceneMost - kPbrMidGrey) / room;
-    const float r = min((y - kPbrMidGrey) / room, 1.0f);
-    // u of r = u (1 + u / most^2) / (1 + u), in the form that loses no digits near r = 0.
-    const float u = 2.0f * r / ((1.0f - r) + sqrt((1.0f - r) * (1.0f - r) + 4.0f * r / (most * most)));
-    return kPbrMidGrey + room * u;
+    const float room = 1.0f - kPbrShoulder, white = 1.0f - 0.5f * room;
+    if (y <= white || peak <= 1.0f) {
+        return min(room * room / max(1.0f - y, 1e-6f) + kPbrShoulder - room, kPbrSceneMost);
+    }
+    const float left = peak - white, r = (y - white) / left;
+    const float c = 4.0f * left * r / max(1.0f - r, 1e-6f);
+    return min(1.0f + 2.0f * c / (1.0f + sqrt(1.0f + 4.0f * kPbrHighlight * c)), kPbrSceneMost);
+}
+
+// How much of its colour a light keeps: all of it up to kPbrBlazing times white.
+inline float pbr_colour_kept(float x) {
+    return 1.0f / (1.0f + kPbrWhiten * max(x - kPbrBlazing, 0.0f));
 }
 
 // A colour brought into the display's box toward the grey of its own intensity.
@@ -133,67 +151,62 @@ inline float3 pbr_fit(float3 c, float grey, float peak) {
     return g + (c - g) * saturate(keep);
 }
 
-// The operator before its last step: the colour over paper white, its channels under 0 and over `peak` kept (w: its
-// intensity, the grey pbr_fit brings it toward). `c` linear Rec.709, `seen` the same colour in ICtCp.
-inline float4 pbr_display_open(float3 c, float3 seen, float peak) {
-    const float x = pbr_pq_decode1(seen.x) / kPbrReferenceNits;
-    if (x <= kPbrMidGrey) {
-        return float4(c.x, c.y, c.z, x);
-    }
-    const float y = pbr_shoulder(x, peak);
-    const float i = pbr_pq_encode1(y * kPbrReferenceNits);
-    // Saturation falls with the intensity that was taken off.
-    const float keep = i / max(seen.x, 1e-6f);
-    const float3 o = pbr_from_ictcp(float3(i, seen.y * keep, seen.z * keep));
-    return float4(o.x, o.y, o.z, y);
-}
-
 // The scene's colour as the display shows it: linear Rec.709 over paper white, 0 to `peak`.
 inline float3 pbr_display(float3 scene, float peak) {
     const float3 c = max(scene, float3(0.0f, 0.0f, 0.0f));
-    const float4 o = pbr_display_open(c, pbr_to_ictcp(c), peak);
-    return pbr_fit(float3(o.x, o.y, o.z), o.w, peak);
+    const float most = max(max(c.x, c.y), c.z);
+    if (most <= kPbrShoulder) {
+        return c;
+    }
+    const float y = pbr_shoulder(most, peak), kept = pbr_colour_kept(most);
+    return lerp(float3(y, y, y), c * (y / most), kept);
 }
-// The same of light in Rec.2020.
+// The scene's colour a display's was: pbr_display's inverse. A colour deeper than any light that bright keeps (a pure red at the
+// peak, drawn by the raster) is taken for the brightest light that shows as deep a colour.
+inline float3 pbr_display_inverse(float3 shown, float peak) {
+    const float3 c = max(shown, float3(0.0f, 0.0f, 0.0f));
+    const float y = max(max(c.x, c.y), c.z);
+    if (y <= kPbrShoulder) {
+        return c;
+    }
+    const float pale = min(min(c.x, c.y), c.z) / y;
+    const float deepest = kPbrBlazing + pale / max(kPbrWhiten * (1.0f - pale), 1e-6f);
+    const float most = min(pbr_shoulder_inverse(y, peak), deepest), kept = pbr_colour_kept(most);
+    const float3 hue = (c * (1.0f / y) - float3(1.0f - kept, 1.0f - kept, 1.0f - kept)) / kept;
+    return max(hue, float3(0.0f, 0.0f, 0.0f)) * most;
+}
+// Light in Rec.2020: what lies outside Rec.709 gives up saturation at its own luminance until it fits, before the curve.
 inline float3 pbr_display_2020(float3 scene, float peak) {
     const float3 w = max(scene, float3(0.0f, 0.0f, 0.0f));
-    const float4 o = pbr_display_open(pbr_rec2020_to_rec709(w), pbr_ictcp_of_2020(w), peak);
-    return pbr_fit(float3(o.x, o.y, o.z), o.w, peak);
+    const float grey = dot(w, float3(0.2627002120f, 0.6779980715f, 0.0593017165f));
+    return pbr_display(pbr_fit(pbr_rec2020_to_rec709(w), grey, 3.0e38f), peak);
 }
 
 // ---- Through a denoiser that takes the scene's light ----
 //
 // A picture denoised and upscaled as light (DLSS Ray Reconstruction) holds the tracer's light and what the raster drew over
-// it or beside it in the display's values: the sky, effects, overlays. Both lie in the target in one encoding, the display's
-// with no box (pbr_encode_open of pbr_display_open: a half float target), so every blend is the one the display's picture
-// makes; pbr_scene_2020 gives the light of either back. A noisy pixel keeps what is past the box: brought into it first, a
-// saturated light lit one frame in twenty averaged 86 codes of 255 off its colour. Light is carried in Rec.2020, where none of
-// it has a channel under 0: the light of a saturated art colour lies outside Rec.709.
-
-inline float pbr_srgb_encode_open1(float v) {
-    return v < 0.0f ? -pbr_srgb_encode1(-v) : pbr_srgb_encode1(v);
+// it or beside it in the display's values: the sky, effects, overlays. Both lie in the target in the display's encoding (a
+// half float target), so every blend is the one the display's picture makes; pbr_scene_2020 gives the light of either back.
+// A standard display's code ends at 1, whose last steps in a half float are far apart in light: a noisy pixel, twenty times too
+// bright one frame in twenty, came back a third off. So the tracer writes light past kPbrOpenFrom a tenth over that code for
+// each doubling (pbr_encode_open); what the raster draws ends at 1, a light a little over kPbrOpenFrom and under kPbrBlazing, so
+// its deepest colours stay. Light is carried in Rec.2020.
+static const float kPbrOpenFrom = 11.0f, kPbrOpenStep = 0.1f;
+inline float pbr_open_code() {
+    return pbr_srgb_encode1(pbr_shoulder(kPbrOpenFrom, 1.0f));
 }
-inline float pbr_srgb_decode_open1(float v) {
-    return v < 0.0f ? -pbr_srgb_decode1(-v) : pbr_srgb_decode1(v);
-}
-// The scene's colour (linear Rec.709) as the target holds it for such a denoiser; in the display's box it is the display's
-// own code (pbr_encode_sdr of pbr_display).
-inline float3 pbr_encode_open(float3 scene, float peak) {
+// Light as a standard display's target takes it where such a denoiser follows: the display's code, going on past 1.
+inline float3 pbr_encode_open(float3 scene) {
     const float3 c = max(scene, float3(0.0f, 0.0f, 0.0f));
-    const float4 o = pbr_display_open(c, pbr_to_ictcp(c), peak);
-    return float3(pbr_srgb_encode_open1(o.x), pbr_srgb_encode_open1(o.y), pbr_srgb_encode_open1(o.z));
+    const float most = max(max(c.x, c.y), c.z), over = max(most / kPbrOpenFrom, 1.0f);
+    return pbr_srgb_encode(pbr_display(c / over, 1.0f)) * (1.0f + kPbrOpenStep * log2(over));
 }
-// The target's colour as the light that shows so: linear Rec.2020, 1 = reference white.
+
+// The target's colour as the light that shows so: linear Rec.2020, 1 = the stage's white.
 inline float3 pbr_scene_2020(float3 code, float peak) {
-    const float3 w = pbr_rec709_to_rec2020(float3(pbr_srgb_decode_open1(code.x), pbr_srgb_decode_open1(code.y), pbr_srgb_decode_open1(code.z)));
-    const float3 seen = pbr_ictcp_of_2020(w);
-    const float y = pbr_pq_decode1(seen.x) / kPbrReferenceNits;
-    if (y <= kPbrMidGrey) {
-        return max(w, float3(0.0f, 0.0f, 0.0f));
-    }
-    const float i = pbr_pq_encode1(pbr_shoulder_inverse(y, peak) * kPbrReferenceNits);
-    const float keep = i / max(seen.x, 1e-6f);
-    return max(pbr_2020_of_ictcp(float3(i, seen.y * keep, seen.z * keep)), float3(0.0f, 0.0f, 0.0f));
+    const float past = peak > 1.0f ? 1.0f : max(max(max(code.x, code.y), code.z) / pbr_open_code(), 1.0f);
+    const float3 light = pbr_display_inverse(pbr_srgb_decode(code / past), peak) * exp2((past - 1.0f) / kPbrOpenStep);
+    return max(pbr_rec709_to_rec2020(light), float3(0.0f, 0.0f, 0.0f));
 }
 
 // ---- The wire ----

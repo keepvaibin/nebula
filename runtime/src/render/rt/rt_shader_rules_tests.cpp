@@ -170,19 +170,19 @@ bool metal_reflects_metal() {
 }
 
 // The colour Ray Reconstruction takes is linear HDR, all of it: the tracer writes its picture in the encoding the raster's
-// sky and effects are drawn in, with its box open (bit 11, rt_walk.h kRtRawSignals), and one pass turns the whole target into
+// sky and effects are drawn in, by the one display curve, which goes back to light, and one pass turns the whole target into
 // light right before the denoiser, one shows it right after. A frame whose tracer wrote plain light beside an encoded sky
 // gave the denoiser two encodings in one picture and no display curve after it. The albedo guides are half floats.
 bool ray_reconstruction_takes_linear_light() {
     const std::string tone = shader("rt_tone.hlsli");
     bool ok = expect(!tone.empty(), "rt_tone.hlsli is read");
-    ok &= expect(constant(tone, "kRtToneOpen") == 2048.0, "kRtToneOpen is the raw-signal bit (2048)");
     const std::string curve = body(tone, "float3 rt_tone(float3 c)");
     const std::size_t linear = curve.find("if ((g_more.z & kRtSceneLinear) != 0u) {\n        return light;");
     ok &= expect(linear != std::string::npos && curve.find("return light;", linear + 60u) == std::string::npos,
                  "plain light goes only into a target that holds light");
-    ok &= expect(holds(curve, "(g_more.z & kRtToneOpen) != 0u ? pbr_encode_open(light, 1.0f) : pbr_encode_sdr(pbr_display(light, 1.0f))"),
-                 "for an outside denoiser the display's encoding, its box open");
+    ok &= expect(holds(curve, "return rt_display_wide(pbr_display(light, kPbrWidePeak));") && holds(curve, "(g_more.z & kRtToneOpen) != 0u ? pbr_encode_open(light) : pbr_encode_sdr(pbr_display(light, 1.0f))"),
+                 "one curve for a standard and an HDR display, going on past white's code for an outside denoiser");
+    ok &= expect(constant(tone, "kRtToneOpen") == 2048.0, "kRtToneOpen is the raw-signal bit (2048)");
     const std::string boundary = body(shader("rt_light_boundary.hlsl"), "void main(uint3 id");
     ok &= expect(holds(boundary, "wide ? rt_wide_to_light(c) : pbr_scene_2020(c, 1.0f)"), "the whole target to light");
     ok &= expect(holds(boundary, "c = min(c, max(traced, 1.0f));") && holds(boundary, "traced = lerp(traced, clear.rgb, saturate(clear.a));") &&

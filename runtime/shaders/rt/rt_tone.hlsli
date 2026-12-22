@@ -6,17 +6,18 @@
 //
 // Where the scene's target holds light (kRtSceneLinear, the post chain of galaxy/render/pbr/hdr_post.h) the colour goes
 // on untouched: exposure, bloom, the display transform and the encode are the chain's, once, after every layer. Where it
-// still holds the display's values, this is the display transform at a paper white of peak 1: one encoding for the traced
-// picture, the raster's sky and everything blended over them, whichever denoiser takes the picture after.
+// still holds the display's values, this is the display transform: one encoding for the traced picture, the raster's sky and
+// everything blended over them, whichever denoiser takes the picture after. A standard display's target ends at white, an
+// HDR display's at kPbrWidePeak times paper white; up to the stage's white both hold the same light.
 #ifndef NEBULA_RT_TONE_HLSLI
 #define NEBULA_RT_TONE_HLSLI
 
 #include "../pbr/display_transform.hlsli"
 
-// g_more.z: the scene's target holds linear light (bit 22), or the display's values with light past white kept (bit 19);
-// bit 11 (2048, rt_walk.h kRtRawSignals) an outside denoiser takes the picture as light (DLSS Ray Reconstruction): the
-// display's encoding with its box left open, which rt_light_boundary.hlsl turns back into light, the sky's with it, right
-// before the denoiser, and shows once right after it.
+// g_more.z: the scene's target holds linear light (bit 22), or the display's values with light past white kept (bit 19); an
+// outside denoiser takes the signals as traced (bit 11, rt_walk.h kRtRawSignals).
+// Where an outside denoiser takes the picture as light (DLSS Ray Reconstruction), rt_light_boundary.hlsl turns the target
+// back into light, the sky's with it, right before the denoiser, and shows it once right after.
 static const uint kRtSceneLinear = 1u << 22u, kRtSceneWide = 1u << 19u, kRtToneOpen = 1u << 11u;
 
 // sRGB's encode, unclamped above 1.
@@ -36,9 +37,9 @@ float3 rt_tone(float3 c) {
         return light;
     }
     if ((g_more.z & kRtSceneWide) != 0u) {
-        return rt_display_wide(light);
+        return rt_display_wide(pbr_display(light, kPbrWidePeak));
     }
-    return (g_more.z & kRtToneOpen) != 0u ? pbr_encode_open(light, 1.0f) : pbr_encode_sdr(pbr_display(light, 1.0f));
+    return (g_more.z & kRtToneOpen) != 0u ? pbr_encode_open(light) : pbr_encode_sdr(pbr_display(light, 1.0f));
 }
 
 #endif
