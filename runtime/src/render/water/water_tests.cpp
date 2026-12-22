@@ -5115,11 +5115,14 @@ void test_clear_bodies() {
               std::string::npos,
           "ice: a white row does not bleach a blue block: the art says the colour");
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
-    check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
-          "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
-    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce)&&!under_look&&!l.hit){") != std::string::npos &&
+    check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
+          "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
+    check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
+          "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
+    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
               clear.find("own_body?max(art,float3(0.35f,0.35f,0.35f))*kIceHue:art;") != std::string::npos &&
-              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),glass_surround(dir,n)));") != std::string::npos,
+              clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
+              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
 }
 

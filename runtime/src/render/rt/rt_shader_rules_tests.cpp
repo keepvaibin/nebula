@@ -1430,7 +1430,7 @@ bool a_pools_froth_is_beside_its_mirror() {
     const std::string text = shader("rt_clear.hlsl");
     bool ok = expect(holds(text, "const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;") &&
                          holds(text, "foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;") &&
-                         holds(text, "const float3 below = keep_rgb * under + froth;") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
+                         holds(text, "const float3 below = keep_rgb * under * film_dye + froth;") && holds(text, "film_dye = float3(1.0f, 1.0f, 1.0f);") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
                      "rt_clear.hlsl: white water's light is laid whole on its own share of the pixel");
     for (const double p : {0.0, 0.1, 0.5, 0.9, 1.0}) {
         for (const double f : {0.0, 0.02, 0.5, 1.0}) {

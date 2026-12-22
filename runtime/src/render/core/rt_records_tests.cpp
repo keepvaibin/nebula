@@ -983,7 +983,8 @@ void the_sky_tilt(const std::string& golden) {
                    ("the drawn sun stands within a degree of the light's: " + stage).c_str());
         }
     }
-    expect(stages == 12 && suns == 10, "the table's twelve such stages, ten with a sun in numbers");
+    // Gateway's sun stood under the ground the player starts on; its row is a light on the drawn sun's bearing now (sky-sun).
+    expect(stages == 12 && suns == 9, "the table's twelve such stages, nine with a sun in numbers");
     // The game turns it so itself, or holds it upright as the table does: nothing is added.
     const float tabled[3] = {0.3536f, 0.8660f, 0.3536f}, upright[3] = {0.0f, 1.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f};
     for (const auto& [drawn, held] : {std::pair{tabled, tabled}, std::pair{upright, upright}, std::pair{side, upright}}) {
