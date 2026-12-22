@@ -1004,7 +1004,9 @@ float4 probe(NativeVaryings i) {
 
 // ---- silhouette_rim.hlsl: the player's body behind a surface in the enhanced and traced looks (W4d). The eye at the
 // origin looking down -z at a sphere's front: its normals turn from facing the eye at its middle to square to the view
-// at its silhouette. The rim follows pow(1 - |N.V|, exponent): bright at the edge, nearly clear where it faces the eye.
+// at its silhouette. The colour is the share of the hiding surface's own light the rim adds (the pass multiplies it by the
+// colour already there): pow(1 - |N.V|, exponent) of it, all at the edge, nearly none where he faces the eye, and never
+// more than the surface's light once over. The alpha is not blended.
 void test_silhouette_rim() {
     constexpr const char* kProbe = R"(
 float4 probe(NativeVaryings i) {
@@ -1019,25 +1021,31 @@ float4 probe(NativeVaryings i) {
         expect(false, "silhouette_rim.hlsl compiles: " + shader.error());
         return;
     }
-    // The constants as SilhouetteRim.hpp gives them: light 0.88 1.25 1.6, edge 1, exponent 3, core 0.04.
-    const std::vector<float> constants = {0.88f, 1.248f, 1.6f, 1.0f, 3.0f, 0.04f, 0.0f, 0.0f};
-    const auto rim = [&](float degrees) {  // the normal turned from the eye by `degrees`, the place on the view's axis
+    // The constants as SilhouetteRim.hpp gives them: the share 0.55 0.78 1, all of it at the edge, exponent 2, core 0.04.
+    const std::vector<float> constants = {0.55f, 0.78f, 1.0f, 1.0f, 2.0f, 0.04f, 0.0f, 0.0f};
+    const auto rim_by = [&](const std::vector<float>& rows, float degrees) {  // the normal turned from the eye by `degrees`, the place on the view's axis
         const float a = degrees * 3.14159265f / 180.0f;
         Pixels p;
         p.color1 = {std::sin(a), 0.0f, std::cos(a), 0.0f};
-        return shader.draw(p, constants).front();
+        return shader.draw(p, rows).front();
     };
+    const auto rim = [&](float degrees) { return rim_by(constants, degrees); };
     const Texel centre = rim(0.0f), half_way = rim(45.0f), edge = rim(88.0f), grazing = rim(80.0f);
-    const float expect_edge = 0.04f + 0.96f * std::pow(1.0f - std::cos(88.0f * 3.14159265f / 180.0f), 3.0f);
-    std::cout << "silhouette rim: " << centre[3] << " facing the eye, " << half_way[3] << " at 45 degrees, " << grazing[3] << " at 80, " << edge[3]
-              << " at its edge; its light " << edge[0] << ' ' << edge[1] << ' ' << edge[2] << '\n';
-    expect(edge[3] > 3.0f * centre[3] && edge[3] > half_way[3] && half_way[3] > centre[3], "the rim is brighter at the silhouette's edge than where it faces the eye (rim_edge > 3 rim_center)");
-    expect(std::fabs(edge[3] - expect_edge) < 1e-4f && std::fabs(centre[3] - 0.04f) < 1e-5f, "the rim is the Fresnel term of the normal: " + std::to_string(edge[3]));
-    expect(edge[2] > 1.0f && std::fabs(edge[0] - 0.88f) < 1e-6f, "the rim's light is linear and passes white in a wide target");
+    const float expect_edge = 0.04f + 0.96f * std::pow(1.0f - std::cos(88.0f * 3.14159265f / 180.0f), 2.0f);
+    std::cout << "silhouette rim, blue: " << centre[2] << " facing the eye, " << half_way[2] << " at 45 degrees, " << grazing[2] << " at 80, " << edge[2]
+              << " at its edge; its light there " << edge[0] << ' ' << edge[1] << ' ' << edge[2] << '\n';
+    expect(edge[2] > 3.0f * centre[2] && edge[2] > half_way[2] && half_way[2] > centre[2], "the rim is brighter at the silhouette's edge than where it faces the eye (rim_edge > 3 rim_center)");
+    expect(std::fabs(edge[2] - expect_edge) < 1e-4f && std::fabs(centre[2] - 0.04f) < 1e-5f, "the rim is the Fresnel term of the normal: " + std::to_string(edge[2]));
+    expect(std::fabs(edge[0] - 0.55f * expect_edge) < 1e-4f && std::fabs(edge[1] - 0.78f * expect_edge) < 1e-4f, "the rim keeps its colour's shares");
+    expect(edge[0] <= 1.0f && edge[1] <= 1.0f && edge[2] <= 1.0f, "the rim adds no more than the surface's own light");
+    // A strength past one is held at one: the surface never shows more than twice its light.
+    std::vector<float> strong = constants;
+    strong[3] = 4.0f;
+    expect(rim_by(strong, 88.0f)[2] <= 1.0f, "a stronger rim adds no more than the surface's own light either");
     // A normal facing away (a back face the culling would drop) shows the same share as its mirror: |N.V|.
     Pixels back;
     back.color1 = {0.0f, 0.0f, -1.0f, 0.0f};
-    expect(std::fabs(shader.draw(back, constants).front()[3] - centre[3]) < 1e-6f, "the rim reads |N.V|");
+    expect(std::fabs(shader.draw(back, constants).front()[2] - centre[2]) < 1e-6f, "the rim reads |N.V|");
 }
 
 

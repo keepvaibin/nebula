@@ -14,6 +14,7 @@
 #include "render/core/fade_stencil.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
+#include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
@@ -2611,7 +2612,9 @@ bool the_denoiser_reads_only_its_own_history() {
         std::uint32_t bit;
     };
     const Reader readers[] = {{RtShader::DenoisePreblur, 3u, 8u}, {RtShader::DenoiseTemporal, 3u, 1u}, {RtShader::DenoisePostblur, 3u, 1u},
-                              {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u}};
+                              {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u},
+                              // The water's filter and the air's, which run on a frame with either alone.
+                              {RtShader::ClearTime, 3u, 1u}, {RtShader::Volume, 2u, 1u}};
     struct Told {
         std::uint32_t ran = 0u, history = 0u;  // of the readers, by bit
     };
@@ -2678,6 +2681,16 @@ bool the_denoiser_reads_only_its_own_history() {
         ok &= expect(none(frame(plain)), "nor the denoiser a history");
         ok &= expect(there(frame(plain)), "then it is there again");
     }
+    // The first water or glass, and the first beam of light in the air, make images of their own: the rest of the picture keeps its history.
+    const auto water = [](RtFrameInput& in) { in.clear = true; };
+    const auto beam = [](RtFrameInput& in) { in.air = 1.0f; };
+    constexpr std::uint32_t kWater = 32u, kAir = 64u;
+    const auto told = [](const Told& t, std::uint32_t ran, std::uint32_t history) { return t.ran == ran && t.history == history; };
+    ok &= expect(told(frame(water), kAll | kWater, kAll), "the first water in view leaves the picture its history, and has none of its own");
+    ok &= expect(told(frame(water), kAll | kWater, kAll | kWater), "then it has its own");
+    ok &= expect(there(frame(plain)) && told(frame(water), kAll | kWater, kAll), "gone and come again, it starts again alone");
+    ok &= expect(told(frame(beam), kAll | kAir, kAll) && told(frame(beam), kAll | kAir, kAll | kAir), "and so does the first light in the air");
+    ok &= expect(there(frame(plain)), "the picture's own is there throughout");
     ok &= expect(none(frame([](RtFrameInput& in) { in.cut = true; })), "a cut starts it again");
     ok &= expect(there(frame(plain)), "once");
     const auto larger = [](RtFrameInput& in) { in.width = 1280u; in.height = 720u; };
@@ -3582,6 +3595,25 @@ bool a_record_reads_back_whole() {
                  "a row the game tints, tints the light");
     const float off[3] = {0.0f, 0.0f, 0.0f};
     ok &= expect(rt_live_glow(look, off, colour) == 0.0f, "a row the game turns black turns the light off");
+    // Rainbow Mario (rt_glow.tsv invinciblemario, his register C0 160 0 0 in the file): the hue the game has him at.
+    RtLook rainbow;
+    rainbow.glow[0] = 1.0f;
+    rainbow.glow[1] = rainbow.glow[2] = 0.0f;
+    rainbow.glow[3] = 600.0f;
+    rainbow.glow_cooked_known = true;
+    rainbow.glow_cooked[0] = 160.0f / 255.0f;
+    rainbow.glow_cooked[1] = rainbow.glow_cooked[2] = 0.0f;
+    const float file_red[3] = {160.0f / 255.0f, 0.0f, 0.0f};
+    ok &= expect(std::fabs(rt_live_glow(rainbow, file_red, colour) - 600.0f) < 1e-2f && colour[0] == 1.0f && colour[1] == 0.0f && colour[2] == 0.0f,
+                 "the file's red: the table's own light");
+    const float green[3] = {0.0f, 180.0f / 255.0f, 0.0f};
+    ok &= expect(std::fabs(rt_live_glow(rainbow, green, colour) - 675.0f) < 1.0f && colour[0] == 0.0f && colour[1] == 1.0f && colour[2] == 0.0f,
+                 "his register turned green: a green light, no cyan");
+    const float violet[3] = {20.0f / 255.0f, 20.0f / 255.0f, 200.0f / 255.0f};
+    ok &= expect(rt_live_glow(rainbow, violet, colour) > 0.0f && colour[2] == 1.0f && std::fabs(colour[0] - 0.1f) < 1e-3f && std::fabs(colour[1] - 0.1f) < 1e-3f,
+                 "blue: each channel by its own value");
+    rainbow.glow_cooked[0] = 0.0f;
+    ok &= expect(rt_live_glow(rainbow, file_red, colour) > 600.0f && colour[0] == 1.0f && colour[1] == 0.0f, "a row cooked black lights by its live value");
     // Flags 2 (byte 101): a back-face twin is hidden and a twin; the review's hidden alone is no twin; a lens is a lens.
     std::uint8_t flagged[kRtmtBytes]{};
     flagged[0] = kRtmtWater;
@@ -4197,6 +4229,19 @@ bool the_raster_names_list_items() {
         ok &= expect(source.find("uint2 vis : SV_Target2;") != std::string::npos &&
                          source.find("uint2(draw_vis_item + i.vis_instance, i.vis_primitive)") != std::string::npos,
                      "the vis form writes (the draw's item plus its instance, the triangle) to the third target");
+        // A hand-written program's pixels name theirs too, or the raster's own colour stays on a surface the tracer holds
+        // (rows 651 and 334): the triangle its pixel stage's own input, never a member of the structure both stages share.
+        std::ifstream written_file(hlsli.parent_path() / "native_material.hlsli");
+        std::stringstream written_text;
+        written_text << written_file.rdbuf();
+        const std::string written = written_text.str();
+        const std::size_t shared = written.find("struct NativeVaryings {");
+        ok &= expect(written.find("NativeOut native_ps(NativeVaryings i NATIVE_PS_VIS) {") != std::string::npos &&
+                         written.find("#define NATIVE_PS_VIS , uint vis_primitive : SV_PrimitiveID") != std::string::npos &&
+                         written.find("uint2(draw_vis_item + i.vis_instance, vis_primitive)") != std::string::npos,
+                     "a hand-written program's pixel names its draw's item and its triangle");
+        ok &= expect(shared != std::string::npos && written.find("SV_PrimitiveID;", shared) == std::string::npos,
+                     "the structure both stages share holds no SV_PrimitiveID, which no vertex stage writes");
     }
     // The tracer's lookup through the list map.
     const std::uint32_t map[] = {0u, 5u, 1u, 9u};  // list item 0 holds no tracer item; 1 is item 4; 2 item 0; 3 item 8
@@ -4331,6 +4376,56 @@ bool the_code_drawn_props_are_lit_and_traced() {
     ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_VERTEX_ALPHA, true, true) == RtSiteProp::None &&
                      rt_site_prop(NEBULA_SHADER_NORMAL_MAP, true, true) == RtSiteProp::None,
                  "another program's mesh is no prop");
+    // A snow floor's layers (row 651: Snow Cap's small planet had no snow while tracing): the layer's colour on the floor's
+    // heights, the second map; the first, the raster's own field, is a target no ray reads.
+    ok &= expect(rt_site_prop(NEBULA_SHADER_SNOW_SURFACE, true, true) == RtSiteProp::Lit, "a snow floor's layer is a lit traced surface");
+    constexpr std::uint32_t kTarget = 1u << 31u;
+    const std::uint32_t maps[] = {7u | kTarget, 0u, 9u, 0u};
+    const float rows[2][4] = {{220.0f / 255.0f, 217.0f / 255.0f, 250.0f / 255.0f, 0.5f}, {41.0f, 0.3f, 0.5f, 1.0f}};
+    const RtSnowLayer layer = rt_snow_layer(maps, 2u, rows, 2u, true, kTarget);
+    ok &= expect(layer.there && layer.map == 9u && layer.colour == (220u | 217u << 8u | 250u << 16u), "its colour, and its heights' map");
+    ok &= expect(layer.cutoff > 41.0f / 255.0f && layer.cutoff <= 42.0f / 255.0f, "a height at the threshold is no snow, the next one is");
+    ok &= expect(!rt_snow_layer(maps, 1u, rows, 2u, true, kTarget).there && !rt_snow_layer(maps, 2u, nullptr, 0u, true, kTarget).there &&
+                     !rt_snow_layer(maps, 2u, rows, 2u, false, kTarget).there,
+                 "without its heights, its rows or a coordinate the layer is left out, never traced whole");
+    const std::uint32_t both[] = {7u | kTarget, 0u, 9u | kTarget, 0u};
+    ok &= expect(!rt_snow_layer(both, 2u, rows, 2u, true, kTarget).there, "a target is no map of the tracer's");
+    return ok;
+}
+
+// Row 334: ropes, vines, stalks, webs and water plants are bands, whose corners stand in no mesh. The tracer places them as
+// native_material.hlsli does, and takes the light painted on their faces off.
+bool a_band_stands_where_the_raster_draws_it() {
+    bool ok = true;
+    const auto stands_at = [](const float (&a)[3], float x, float y, float z) {
+        return std::fabs(a[0] - x) < 1e-4f && std::fabs(a[1] - y) < 1e-4f && std::fabs(a[2] - z) < 1e-4f;
+    };
+    // The view: right (0.6, 0, -0.8), up (0, 1, 0), its third axis (0.8, 0, 0.6).
+    const float view[3][3] = {{0.6f, 0.0f, -0.8f}, {0.0f, 1.0f, 0.0f}, {0.8f, 0.0f, 0.6f}};
+    float at[3];
+    const float own[12] = {10.0f, 20.0f, 30.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 4.0f, -2.0f, 1.0f};
+    rt_band_corner(own, view, at);
+    ok &= expect(stands_at(at, 8.0f, 20.0f, 34.0f), "a rope's corner: its point, x along its side and y along its front");
+    const float flat[12] = {10.0f, 20.0f, 30.0f, 9.0f, 9.0f, 9.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f};
+    rt_band_corner(flat, view, at);
+    ok &= expect(stands_at(at, 22.0f, 20.0f, 14.0f), "a water plant's corner: along the view's right, whatever its record's side");
+    const float turned[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 5.0f, 2.0f};
+    rt_band_corner(turned, view, at);
+    ok &= expect(stands_at(at, -3.0f, 0.0f, 4.0f), "a trail's corner: a quarter turned about the view");
+    const float flake[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 3.0f, 3.0f};
+    rt_band_corner(flake, view, at);
+    ok &= expect(stands_at(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
+    std::uint32_t colour = 0u;
+    for (const std::uint32_t corner : {0xFF646464u, 0xFFFFFFFFu, 0xFF969696u}) {
+        rt_band_colour(corner, colour);
+    }
+    ok &= expect(colour == 0xFFFFFFFFu, "a stalk's painted sides are one white");
+    colour = 0u;
+    rt_band_colour(0xFFD7C8C8u, colour);
+    ok &= expect(colour == 0xFFD7C8C8u, "a cocoon's one colour stays");
+    ok &= expect(rt_site_band(NEBULA_SHADER_TEX_MODULATE) && rt_site_band(NEBULA_SHADER_WATER_PLANT) && rt_site_band(NEBULA_SHADER_SPIDER_THREAD) &&
+                     !rt_site_band(NEBULA_SHADER_NONE) && !rt_site_band(NEBULA_SHADER_SNOW_SURFACE),
+                 "the bands the tracer takes");
     return ok;
 }
 
@@ -4351,6 +4446,15 @@ bool the_fur_shells_name_their_skin() {
     // The shells are drawn before the tracer's point: not held, the traced picture covers them. The skin itself and any other
     // blended draw before the point is as it was.
     ok &= expect(rt_held_over(NEBULA_SHADER_FUR, true, true, true, false), "fur: its shells are laid over the traced picture");
+    // Held, a shell multiplies the lit skin under it (materials/fur.hlsl writes half the factor): its own blend laid the
+    // game's light over the tracer's, and Bee Mario's collar glowed in the dark.
+    constexpr std::uint32_t kLaid = static_cast<std::uint32_t>(NEBULA_BLEND_ADD) | static_cast<std::uint32_t>(NEBULA_FACTOR_SRC_ALPHA) << 2u |
+                                    static_cast<std::uint32_t>(NEBULA_FACTOR_INV_SRC_ALPHA) << 6u | 1u << 10u | 3u << 11u |
+                                    static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE | NEBULA_STATE_ALPHA_WRITE);
+    constexpr std::uint32_t kOver = rt_fur_over_state(kLaid);
+    ok &= expect((kOver & 3u) == NEBULA_BLEND_ADD && (kOver >> 2u & 15u) == NEBULA_FACTOR_DST_COLOR && (kOver >> 6u & 15u) == NEBULA_FACTOR_SRC_COLOR,
+                 "fur: a held shell multiplies what is under it");
+    ok &= expect((kOver & ~0x3FFu) == (kLaid & ~(0x3FFu | static_cast<std::uint32_t>(NEBULA_STATE_ALPHA_WRITE))), "fur: its depth test and colour write stand");
     ok &= expect(!rt_held_over(NEBULA_SHADER_FUR, false, true, true, false) && !rt_held_over(NEBULA_SHADER_FUR, true, true, false, false) &&
                      !rt_held_over(NEBULA_SHADER_WATER_PLANT, true, true, true, false) && !rt_held_over(0u, true, true, true, false) &&
                      rt_held_over(0u, true, true, true, true),
@@ -4392,6 +4496,59 @@ bool a_normal_mapped_object_keeps_its_colour_and_relief() {
 
 // Every pass the walk times lands in a bucket of the benchmark's frame table (gpu_pass_times.h): its nodes, its builds,
 // and the water's async submission. A name with none would end a traced benchmark with a fault.
+// A mesh the game gives no normals: Drip Drop's round grass is a fan of wedges about its middle, and each wedge took its own
+// flat normal and stood out in its own brightness. The made normals are shared by the wedges that meet; a crate's edges
+// and a card with two sides keep the flat triangle's.
+bool a_mesh_without_normals_is_round_where_its_faces_are() {
+    using core::made_normals;
+    bool ok = true;
+    // The fan as the game stores it: every wedge with vertices of its own.
+    std::vector<float> places;
+    std::vector<std::uint16_t> corners;
+    const auto corner = [&](float x, float y, float z) {
+        corners.push_back(static_cast<std::uint16_t>(places.size() / 3u));
+        places.insert(places.end(), {x, y, z});
+    };
+    constexpr std::uint32_t kWedges = 12u;
+    const auto rim = [&](std::uint32_t k) {
+        const float turn = 6.2831853f * static_cast<float>(k % kWedges) / static_cast<float>(kWedges);
+        corner(1000.0f * std::cos(turn), 0.0f, 1000.0f * std::sin(turn));
+    };
+    for (std::uint32_t k = 0; k < kWedges; ++k) {
+        corner(0.0f, 200.0f, 0.0f);
+        rim(k + 1u);
+        rim(k);
+    }
+    const auto made = [&] {
+        return made_normals(reinterpret_cast<const std::byte*>(places.data()), static_cast<std::uint32_t>(places.size() / 3u),
+                            [&](std::uint32_t n) { return std::uint32_t{corners[n]}; }, static_cast<std::uint32_t>(corners.size()));
+    };
+    const auto fan = made();
+    const auto alike = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::abs(a[0] - b[0]) < 1e-4f && std::abs(a[1] - b[1]) < 1e-4f && std::abs(a[2] - b[2]) < 1e-4f;
+    };
+    for (std::uint32_t k = 0; k < kWedges; ++k) {
+        const std::uint32_t next = (k + 1u) % kWedges;
+        ok &= expect(alike(fan[3u * k], {0.0f, 1.0f, 0.0f}), "the middle of a round fan looks straight up from every wedge");
+        ok &= expect(alike(fan[3u * k + 1u], fan[3u * next + 2u]), "two wedges share the normal where they meet: no step between them");
+        ok &= expect(fan[3u * k + 1u][1] > 0.9f, "the rim's normal is unit and looks up");
+    }
+    // A crate's corner: three faces a right angle apart.
+    places.clear(), corners.clear();
+    const auto side = [&](std::array<float, 3> a, std::array<float, 3> b, std::array<float, 3> c) {
+        corner(a[0], a[1], a[2]), corner(b[0], b[1], b[2]), corner(c[0], c[1], c[2]);
+    };
+    side({0, 0, 0}, {1, 0, 0}, {0, 1, 0}), side({0, 0, 0}, {0, 1, 0}, {0, 0, 1}), side({0, 0, 0}, {0, 0, 1}, {1, 0, 0});
+    const auto crate = made();
+    ok &= expect(alike(crate[0], {0, 0, 0}) && alike(crate[3], {0, 0, 0}) && alike(crate[6], {0, 0, 0}), "a crate's corner stays sharp");
+    // A card with two sides: its faces cancel.
+    places.clear(), corners.clear();
+    side({0, 0, 0}, {1, 0, 0}, {0, 1, 0}), side({0, 0, 0}, {0, 1, 0}, {1, 0, 0});
+    const auto card = made();
+    ok &= expect(alike(card[0], {0, 0, 0}) && alike(card[5], {0, 0, 0}), "a card with two sides keeps its flat faces");
+    return ok;
+}
+
 bool every_timed_pass_has_a_bucket() {
     bool ok = true;
     for (const RtNode& node : kRtNodes) {
@@ -4467,8 +4624,10 @@ int main(int argc, char** argv) {
     ok &= the_effect_rows_are_read();
     ok &= the_game_passes_the_trace_stands_for_are_left_out();
     ok &= the_code_drawn_props_are_lit_and_traced();
+    ok &= a_band_stands_where_the_raster_draws_it();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
+    ok &= a_mesh_without_normals_is_round_where_its_faces_are();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

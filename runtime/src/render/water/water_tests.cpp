@@ -2138,6 +2138,13 @@ void test_shader_guard() {
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
+    check(walk.find(":water_body&&!rt_eye_under()?kGlobeIor:") != std::string::npos,
+          "water: a globe is a hollow shell, so what it holds is seen upright and in its place");
+    check(squash(strip_comments(shader_source("rt/rt_transmit.hlsl"))).find("kGlobeIor=1.0f;") != std::string::npos, "water: a globe turns the look nowhere");
+    check(walk.find("if(!rt_eye_under()&&ring_on_rail(rt_item_ring(at))){t=channel_water(t,seen);}") != std::string::npos &&
+              squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=channel_water(r,rt_sky_mean());") != std::string::npos &&
+              squash(strip_comments(shader_source("water/water_meniscus.hlsli"))).find("kChannelTint=0.18f,kChannelLeast=0.75f;") != std::string::npos,
+          "water: a channel is a slight cyan and never darker than three quarters of what stands behind it");
     check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
           "water: froth takes no more light than a white thing there");
 
@@ -2277,7 +2284,7 @@ void test_water_kinds() {
     // water's own backscatter alone (TearDrop's black ball) and a bluer deep.
     const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
     const auto light_cyan = [&](Vec3 d) { return never_blue(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
-    for (const WaterKind k : {WaterKind::Sea, WaterKind::Cave, WaterKind::Still}) {
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Fresh, WaterKind::Cave, WaterKind::Still}) {
         check(light_cyan(water_optics(k).deep), "water kinds: deep water is light, cyan and never blue, never black");
     }
     check(!light_cyan({0.0048f, 0.029f, 0.029f}), "water kinds: planted: a black ball of water is refused");
@@ -2286,9 +2293,7 @@ void test_water_kinds() {
               std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
           "water kinds: a lagoon over no floor is water over its white sand");
     check(!never_blue({0.03f, 0.296f, 0.356f}), "water kinds: planted: a bluer deep is refused");
-    const Vec3 fresh_deep = water_optics(WaterKind::Fresh).deep;
-    check(std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}),
-          "water kinds: a fresh stream's deep water near grey");
+    check(!light_cyan({0.04f, 0.06f, 0.055f}), "water kinds: planted: a dark grey fresh water is refused");
     check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
 }
@@ -5017,6 +5022,9 @@ void test_ring_water() {
                 red_kept(depth_, 4000.0f), red_kept(depth_, 2200.0f), red_kept(700.0f, 4000.0f));
     check(red_kept(depth_, 4000.0f) < 0.8f && red_kept(depth_, 2200.0f) > 0.5f, "ring water: thin over the sky it still reads a slight cyan");
     // A swimmer the depth holds behind the surface is no bed: the aim at it would lay him straight over the bent view of him.
+    check(transmit.find("if(stage==0u&&water_body&&first&&segment==0u&&!k.moving){") != std::string::npos &&
+              transmit.find("}elseif(stage==4u){if(got.met&&got.moving){k=got;") != std::string::npos,
+          "water: a swimmer in a ball of water shows where the game draws him");
     check(transmit.find("}elseif(got.met&&!got.moving){") != std::string::npos &&
               transmit.find("k.moving=k.l.hit&&(g_items.Load(g_at.x+k.l.h.item*kItemBytes+4u)&kItemMoves)!=0u;") != std::string::npos,
           "water: the look is aimed at the drawn bed only where that is no swimmer");
@@ -5086,8 +5094,8 @@ void test_clear_bodies() {
     check(transmit.find("returnmax(lerp(cast,lin/max(max(lin.r,max(lin.g,lin.b)),0.002f),dyed),1e-4f);") != std::string::npos &&
               transmit.find("kGlassPale=0.35f,kGlassDyed=0.7f;") != std::string::npos,
           "glass: saturated art is a dye: it passes that hue whole, not a tenth of its colour (the door jewels)");
-    check(transmit.find("constboolblack=(colour&0xFFFFFFu)==0u;constfloat3art=configured&&!black?") != std::string::npos,
-          "glass: a black row is no cast on a stone: the pixel's paint colours it (the green warp star)");
+    check(transmit.find("constboolblank=clear_blank_row(colour);constfloat3art=configured&&!blank?") != std::string::npos,
+          "glass: a black or white row is no cast on a stone: the pixel's paint colours it (the green warp star, the door jewels)");
     check(clear.find("constfloatkIceFrost=0.2f,kIcePaintedFrost=0.7f;") != std::string::npos &&
               clear.find("constfloatpainted=lerp(kIceFrost,kIcePaintedFrost,smoothstep(kIceArtFrom,kIceArtWhite,luminance(art)));") != std::string::npos,
           "ice: its frost follows its art, so a white floor is seen to stand on");
@@ -5099,6 +5107,10 @@ void test_clear_bodies() {
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
           "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
+    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce)&&!under_look&&!l.hit){") != std::string::npos &&
+              clear.find("own_body?max(art,float3(0.35f,0.35f,0.35f))*kIceHue:art;") != std::string::npos &&
+              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),glass_surround(dir,n)));") != std::string::npos,
+          "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
 }
 
 void test_water_owner() {

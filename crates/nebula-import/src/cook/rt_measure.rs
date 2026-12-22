@@ -300,7 +300,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, table: Option<&
     // A character's face part (a skinned mesh's, rt_marks.tsv) is a plain surface and never a sheen body.
     let face = super::programs::mesh_skinned(ir, m) && hit_record::face_kind(&m.name) != 0;
     // A review row's class stands over the readings below (rt_census.rs, the universal families): the body under a
-    // painted sheen and an unlit tone are the cook's guesses from the program, the row the review's choice.
+    // painted sheen is the cook's guess from the program, the row the review's choice.
     let reviewed = r.rule == hit_record::REVIEW_RULE;
     // The body under a painted sheen mirrors for real (the sheen is not drawn while tracing).
     if let Some(hit_record::SheenRole::Body { kind, .. }) = hit_record::sheen_roles_kept(ir, stem).get(material).copied() {
@@ -338,11 +338,6 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, table: Option<&
     // The record's colour is a gain on the map alone, so the map's own mean (the material's registers are not in the gain).
     if let Some(map) = colour_map_mean(ir, m) {
         hit_record::metal_kind_over_paint(named_kind, [map[0], map[1], map[2]], r);
-    }
-    // An unlit tone shows itself (hit_record::unlit_tone_rule), whatever a review row named it but a bare metal.
-    if table.is_none() || matches!(r.class, Class::Gloss | Class::Dielectric) {
-        hit_record::unlit_tone_rule(m, r);
-        r.roughness = table.map_or(r.roughness, |t| t.surface.roughness);
     }
     hit_record::review_unmetal(reviewed && was_metal, art, r);
     hit_record::coat_in_its_sheen(reviewed, r);
@@ -666,12 +661,11 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
-/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it
-/// shows itself, as does a review's painted row of kind art (its art as the game draws it, unlit: an inside lit by its
-/// paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
+/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). A review's painted row of kind art is never painted and lit: it
+/// shows itself (its art as the game draws it: an inside lit by its paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
 /// (model_write::unpainted).
 pub fn flags2(m: &MaterialIr, r: &Reading, unpainted: bool) -> u8 {
-    let shows_art = r.rule == hit_record::UNLIT_TONE || painted_as_art(r);
+    let shows_art = painted_as_art(r);
     let painted_lit = r.class == Class::Painted && !shows_art && (super::debake::debakes(m) || unpainted);
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
@@ -714,8 +708,8 @@ pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
 /// 103 u8 through (share of the sun x 255)
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
-/// 118 u8 base_coord (the coordinate the colour map is read through where a matrix moves the mesh's first, from 1; 0 the
-///        mesh's own first)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
+/// 118 u8 base_coord (the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
+///        another)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
 ///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5; bit 6 RTMT_ENV_ADDED)
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
@@ -827,14 +821,16 @@ pub fn env_coordinate(m: &MaterialIr, env_map: u8) -> [u8; 2] {
 }
 
 /// The coordinate the colour map (the first stage that reads a map's colour, programs.rs describe's base_slot) is read
-/// through, from 1, where it is the mesh's first coordinate moved by a matrix (two rows: a scrolling fall's, a lava's
-/// flow, a stretched tile): the tracer reads the map through the same rows the draw gives it (rt_glue.cpp
-/// rt_coordinates, rt_common.hlsli rt_base_coordinate). 0 where the mesh's own first coordinate is what it reads.
+/// through, from 1, where it is the mesh's first coordinate (two rows: a scrolling fall's, a lava's flow, a stretched
+/// tile): the tracer reads the map through the same rows the draw gives it (rt_glue.cpp rt_coordinates, rt_common.hlsli
+/// rt_base_coordinate). One with no matrix in the file is among them: an animation gives it one as it plays (the toy
+/// key's picture is four squares of colour, and the game slides it to the red one), and until then its rows are the
+/// identity. 0 where it is no first coordinate of the mesh.
 pub fn base_coordinate(m: &MaterialIr) -> u8 {
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
     let Some(stage) = m.stages[..count].iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)) else { return 0 };
     let Some(c) = m.coords.get(usize::from(stage.coord)) else { return 0 };
-    if c.source != 4 || c.kind != 1 || c.matrix == NONE || stage.coord == 0xFF {
+    if c.source != 4 || c.kind != 1 || stage.coord == 0xFF {
         return 0;
     }
     stage.coord + 1
@@ -1020,7 +1016,10 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
                 coords[1] |= high;
             }
         }
-        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::unpainted(ir, stem, i))];
+        // A painted surface that is solid and gives no light takes the stage's light like any other (a butterfly, an
+        // eye, a tree of sweets): it showed the game's flat picture, and no lamp or shadow reached it.
+        let solid = r.signals.blend == 0 && glow[3] == 0.0 && r.emission == [0.0; 3];
+        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && (solid || super::model_write::unpainted(ir, stem, i)))];
         census_row(stem, &m.name, &r, flags, glow, rule, &measures[i], paint);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
@@ -1378,13 +1377,13 @@ mod tests {
         r.env_map = 1;
         let env = env_coordinate(&m, 1);
         let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [env[0], env[1], base_coordinate(&m), 0]);
-        assert_eq!(bytes[116..120], [2, ENV_EYE, 0, 0], "the colour map read through the mesh's own coordinate");
+        assert_eq!(bytes[116..120], [2, ENV_EYE, 1, 0], "the colour map read through the mesh's first coordinate, the material's 0, from 1");
         assert_eq!(bytes[100], 1, "env_map");
     }
 
-    /// The colour map's coordinate is in its record (byte 118) where a matrix moves the mesh's first coordinate (a
-    /// scrolling fall): its number from 1; 0 for the mesh's own coordinate, a three-row one, one from the normal, a
-    /// second coordinate set, a material whose stages read no map's colour.
+    /// The colour map's coordinate is in its record (byte 118) where it is the mesh's first (a scrolling fall's, or one an
+    /// animation gives a matrix): its number from 1; 0 for a three-row one, one from the normal, a second coordinate
+    /// set, a material whose stages read no map's colour.
     #[test]
     fn a_moved_colour_maps_coordinate_is_in_its_record() {
         use crate::cook::model_ir::{CoordIr, CoordMatrixIr};
@@ -1397,7 +1396,7 @@ mod tests {
         m.coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 4, matrix: 1 }];
         assert_eq!(base_coordinate(&m), 2, "the first colour stage's coordinate 1, from 1");
         m.coords[1].matrix = NONE;
-        assert_eq!(base_coordinate(&m), 0, "no matrix: the mesh's own coordinate");
+        assert_eq!(base_coordinate(&m), 2, "no matrix in the file: an animation gives it one");
         m.coords[1] = CoordIr { kind: 0, source: 4, matrix: 1 };
         assert_eq!(base_coordinate(&m), 0, "three rows");
         m.coords[1] = CoordIr { kind: 1, source: 5, matrix: 1 };
@@ -1433,7 +1432,7 @@ mod tests {
         let fall = record_of("foresthomeplanetindirect", "FallBackFaceMat_v");
         assert_eq!((fall[0], fall[101] & HIT2_TWIN_BACKFACE), (Class::WaterFoam as u8, HIT2_TWIN_BACKFACE));
         // Any other material: no bit.
-        assert_eq!(record_of("testmodel", "Rock_v")[101], 0);
+        assert_eq!(record_of("testmodel", "Rock_v")[101] & HIT2_TWIN_BACKFACE, 0);
     }
 
     /// A black hole's core (rt_materials.tsv `traced` lens) is a lens and hidden; a stand-in the review hides (the cup's

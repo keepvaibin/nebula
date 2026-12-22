@@ -128,7 +128,8 @@ inline constexpr float kFallFlowSpeed = 1800.0f;       // units/s down a fall's 
 //           white bed under metres of it reads luminous cyan; more particles over its sand than the open sea's
 //   fresh   water that is incidental to its place (Honeyhive's streams and falls, a garden's pond, a fountain): pure
 //           water's red, its blue taken a little more than green as a clear lake's humic matter takes it, and deep
-//           water dark and near grey, so it reads as clear water over its bed with no sea's colour laid on it
+//           water with nothing behind it a light faint cyan, a touch greyer than the sea's: never dark (the owner;
+//           near black it made Good Egg's water planet a dull grey ball)
 //   cave    a sea in a cave: the sea's
 //   still   a ball of water the game draws with no absorption at all (Bonefin's arena): the sea's, with a grey loss
 // A fall of each kind (rt_transmit.hlsl fall_water_light): its sheet a thin slab of that water, aerated, its optical depth
@@ -161,7 +162,7 @@ inline constexpr Vec3 kLagoonDeep{0.01335f, 0.2273f, 0.2273f};
 inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
     {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
     {kLagoonAbsorb, 1.0f, kLagoonDeep, 8.0f, 0.090f, 0.020f},
-    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0400f, 0.0600f, 0.0550f}, 8.0f, 0.012f, 0.012f},
+    {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0600f, 0.2300f, 0.2250f}, 8.0f, 0.012f, 0.012f},
     {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
     {kSeaAbsorb, 0.0f, kClearDeep, 8.0f, 0.050f, 0.020f},
 }};

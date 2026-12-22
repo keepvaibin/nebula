@@ -3,14 +3,14 @@
 // The wide target's colour (HDR output) as light for a denoiser that takes light, and its answer back (rt_light_boundary.hlsl).
 // Plain arithmetic, so the same text runs on the processor (rt/rt_light_wide_tests.cpp).
 //
-// The wide target holds linear Rec.709 over paper white by a power of 1 / 2.2 (rt_tone.hlsli rt_display_wide), light past white
-// kept; the last write brings it to the display's own peak (post_process.hlsl FinalWriteHdr). What a glow adds past white stays
-// here as it stays without the denoiser: this target has no box at white, so there is nothing to take off.
+// The wide target holds linear Rec.709 over paper white by a power of 1 / 2.2 (rt_tone.hlsli rt_display_wide), by the
+// display curve at kPbrWidePeak; the last write brings that to the display's own peak (post_process.hlsl FinalWriteHdr). What a
+// glow adds past white stays here as it stays without the denoiser: this target does not end at white.
 #ifndef NEBULA_RT_LIGHT_WIDE_HLSLI
 #define NEBULA_RT_LIGHT_WIDE_HLSLI
 
 inline float3 rt_wide_to_light(float3 code) {
-    return pbr_rec709_to_rec2020(pow(max(code, float3(0.0f, 0.0f, 0.0f)), 2.2f));
+    return max(pbr_rec709_to_rec2020(pbr_display_inverse(pow(max(code, float3(0.0f, 0.0f, 0.0f)), 2.2f), kPbrWidePeak)), float3(0.0f, 0.0f, 0.0f));
 }
 
 // Light in Rec.709. What lies outside gives up saturation at its own luminance until it fits; a channel under 0 cut off alone
@@ -22,7 +22,7 @@ inline float3 rt_light_to_709(float3 light) {
 }
 // A denoiser's answer may lie outside Rec.709: it mixes colours in Rec.2020, and rings about a bright edge.
 inline float3 rt_light_to_wide(float3 light) {
-    return pow(rt_light_to_709(light), 1.0f / 2.2f);
+    return pow(pbr_display(rt_light_to_709(light), kPbrWidePeak), 1.0f / 2.2f);
 }
 
 #endif

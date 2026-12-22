@@ -1,0 +1,47 @@
+{
+  "harness": 1,
+  "name": "landing-heading",
+  "about": "Mario stands after his arrival flight at Sea Slide as he does on the console (its front, read from the original at rest): his front laid level: with his side kept from the banked flight instead he stands 51 degrees off.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2
+      ],
+      "HoneyBeeKingdomGalaxy": [
+        1
+      ]
+    }
+  },
+  "stage": {
+    "name": "OceanRingGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 181,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "landed.front"
+    },
+    {
+      "at": 185,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "landed.front",
+      "near": [
+        -0.937,
+        0.021,
+        0.348
+      ],
+      "within": 0.15
+    }
+  ]
+}

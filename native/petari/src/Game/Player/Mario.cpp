@@ -391,10 +391,20 @@ void Mario::updateMorphResetTimer() {
     return;
 }
 
+namespace {
+    // Whether two directions are the same as far as a float tells. The console read no angle between two directions under
+    // 0.72 degrees unless they were one direction, so its margins for his front and head (mFrontAngleFixMargin,
+    // mHeadAngleFixMargin: 0.57 degrees in a frame) held only what had not turned. Held against the exact angle they
+    // stopped every slow turn: his head never made the last 8 degrees toward sloping ground, and he stood leaning.
+    bool isOneDirection(const Vec3f& rA, const Vec3f& rB) {
+        return rA.dot(rB) >= rA.length() * rB.length();
+    }
+}  // namespace
+
 void Mario::doExtraServices() {
     Vec3f jumpOffGravity;
     Vec3f fallOffGravity;
-    if (MR::diffAngleAbs(mPrevFrontVec, mFrontVec) < mActor->mConst->getTable()->mFrontAngleFixMargin) {
+    if (isOneDirection(mPrevFrontVec, mFrontVec)) {
         setFrontVec(mPrevFrontVec);
     }
 
@@ -631,11 +641,11 @@ void Mario::fixHeadFrontVecByGravity() {
         fixFrontVecFromUpSide();
     }
 
-    if (MR::diffAngleAbs(mPrevFrontVec, mFrontVec) < mActor->getConst().getTable()->mFrontAngleFixMargin) {
+    if (isOneDirection(mPrevFrontVec, mFrontVec)) {
         setFrontVec(mPrevFrontVec);
     }
 
-    if (MR::diffAngleAbs(mHeadVec, headVecCopy) < mActor->getConst().getTable()->mHeadAngleFixMargin) {
+    if (isOneDirection(mHeadVec, headVecCopy)) {
         mHeadVec = headVecCopy;
         MR::normalize(&mHeadVec);
     }
@@ -692,7 +702,6 @@ void Mario::createMtxDir(MtxPtr pMtx, const Vec3f& rFront, const Vec3f& rUp, con
         if (mMovementStates.mode2D || mActionStates.circular2D) {
             f32 sideAngleDiff = MR::diffAngleAbs(side, mPrevMtxSide);
             f32 frontAngleDiff = MR::diffAngleAbs(front, mPrevMtxFront);
-            f32 upAngleDiff = MR::diffAngleAbs(up, mPrevMtxUp);
             if (sideAngleDiff < mActor->mConst->getTable()->mVibrationAbsorbAngleS) {
                 side = mPrevMtxSide;
             } else {
@@ -705,7 +714,7 @@ void Mario::createMtxDir(MtxPtr pMtx, const Vec3f& rFront, const Vec3f& rUp, con
                 mPrevMtxFront = front;
             }
 
-            if (upAngleDiff < mActor->mConst->getTable()->mVibrationAbsorbAngleH) {
+            if (isOneDirection(up, mPrevMtxUp)) {
                 up = mPrevMtxUp;
             } else {
                 mPrevMtxUp = up;
@@ -1844,7 +1853,7 @@ bool Mario::postureCtrl(MtxPtr) {
 
     slopeTiltHead(&vec2);
 
-    if (MR::diffAngleAbs(vec1, vec2) > mActor->getConst().getTable()->mHeadAngleFixMargin && !MR::vecBlendSphere(vec1, vec2, &vec1, headRotateRatio)) {
+    if (!isOneDirection(vec1, vec2) && !MR::vecBlendSphere(vec1, vec2, &vec1, headRotateRatio)) {
         Mtx34f mtx;
         NebulaMtxRotAxisRad(mtx, &mSideVec, 0.1f);
         NebulaMtxMultVecSR(mtx, vec1, &vec1);

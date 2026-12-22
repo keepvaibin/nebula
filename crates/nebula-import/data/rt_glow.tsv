@@ -61,28 +61,28 @@ ticoshopgoodslifeup	1.0 0.45 0.45	60
 # of the form's seven drawn materials 1500 and the form 10500 cd. The form's light is split over its materials by their
 # share of the body (rt_census.rs FORM_LIGHTS: the shares sum to the form's light), its model row 0 for the rest.
 invinciblemario	own	0
-invinciblemario/body1_v	own	600
-invinciblemario/cap_v	own	250
-invinciblemario/face_v	own	250
-invinciblemario/hair_v	own	150
-invinciblemario/hand_v	own	125
-invinciblemario/hand_v(2)	own	125
+invinciblemario/body1_v	1.0 0.0 0.0	600
+invinciblemario/cap_v	1.0 0.0 0.0	250
+invinciblemario/face_v	1.0 0.0 0.0	250
+invinciblemario/hair_v	1.0 0.0 0.0	150
+invinciblemario/hand_v	1.0 0.0 0.0	125
+invinciblemario/hand_v(2)	1.0 0.0 0.0	125
 invinciblemario/eyelid_v	own	0
 invinciblemario/eyeballl_v	own	0
 invinciblemario/eyeballr_v	own	0
 invincibleluigi	own	0
-invincibleluigi/body1_v	own	600
-invincibleluigi/cap_v	own	250
-invincibleluigi/face_v	own	250
-invincibleluigi/hair_v	own	150
-invincibleluigi/hand_v	own	125
-invincibleluigi/hand_v(2)	own	125
+invincibleluigi/body1_v	1.0 0.0 0.0	600
+invincibleluigi/cap_v	1.0 0.0 0.0	250
+invincibleluigi/face_v	1.0 0.0 0.0	250
+invincibleluigi/hair_v	1.0 0.0 0.0	150
+invincibleluigi/hand_v	1.0 0.0 0.0	125
+invincibleluigi/hand_v(2)	1.0 0.0 0.0	125
 invincibleluigi/eyelid_v	own	0
 invincibleluigi/eyeballl_v	own	0
 invincibleluigi/eyeballr_v	own	0
 # The rainbow hands (a model drawn in place of Mario's hands, eight poses of one material each): 15 cd a draw.
-invinciblemariohandl	own	15
-invinciblemariohandr	own	15
+invinciblemariohandl	1.0 0.0 0.0	15
+invinciblemariohandr	1.0 0.0 0.0	15
 # astrodomecomet: no light (12-10, Agent 9's 09:27): a comet sprite in the Observatory dome's sky, far from anything it
 # could light; as a bloom-rule light of -150 it only lifted the dome
 astrodomecomet	own	0
@@ -166,7 +166,9 @@ icemeramera	0.75 0.92 1.0	200
 icemerameraking	0.75 0.92 1.0	400
 # Ice Mario and Ice Luigi: a cold light of their ice (D16). Fire Mario is the plain model in other colours (no row:
 # every Mario would glow); his light is his form's (GameLightSignal.cpp, NEBULA_RT_LIGHT_PLAYER), as the Red Star's
-# flying form's. Rainbow Mario is invinciblemario above.
+# flying form's. Rainbow Mario is invinciblemario above. Its colour is its register as cooked (C0, 160 0 0), which
+# the game walks through the rainbow: the light takes the hue it has now (rt_record.h rt_live_glow). By `own` it was what
+# its reflection could still add to that red, a cyan.
 # m17: split over the form's materials as the rainbow form's (rt_census.rs FORM_LIGHTS), 350 cd the form.
 icemario	0.59 0.82 0.92	0
 icemario/body1_v	0.59 0.82 0.92	140
@@ -447,3 +449,24 @@ reversegravitytowerinside/downglight	1.0 0.85 0.65	450
 # lamp it read white over its orange (RTAAA-033). Both lamps 450 (12-11): each is one mesh of many fixtures, lit as a
 # chain of lamps scaled by 2 x a fixture's radius in metres (about 0.5), and at 150 the tower stayed dark.
 reversegravitytowerinside/lambert39	own	450
+# Surfaces the tracer showed glowing that lit nothing (12-22): those whose art is a lamp, a lit sign or an energy
+# barrier. Flat sheets, highlights, halos, water and skies among them give no light and have no row.
+dorayakifortressplanet/barriermat_v	own	600
+piefortress/barriermat_v	own	600
+piefortresslow/barriermat_v	own	600
+teresamansionglaringlighta/lambert3_v_x	own	400
+sandriverglaringlighta/lambert3_v_x	own	400
+ghostshipcaveplanet/teresaroomglaringlight01:lightmat_v_x	own	400
+warppod/lightmat_v	own	150
+astrodomeobservatory/z_spotlight_v	own	150
+heavensdoorappearstepa/appearlightmat_v	own	80
+gravitylightroad/gravitylightmat_v_x	own	150
+gravitylightroad/agravitylightmat_v_x	own	150
+astrocountdownplate/starnumber01_v_x	own	60
+astrocountdownplate/starnumber01_v_x(2)	own	60
+astrostarplatebedroom/stoneflatmat_v_x	own	60
+astrostarplatekitchen/stoneflatmat_v_x	own	60
+astrostarplatemachine/stoneflatmat_v_x	own	60
+astrostarplateobservatory/stoneflatmat_v_x	own	60
+astrostarplatetower/stoneflatmat_v_x	own	60
+astrostarplatewell/stoneflatmat_v_x	own	60

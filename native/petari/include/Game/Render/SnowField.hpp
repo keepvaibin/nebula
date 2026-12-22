@@ -104,6 +104,16 @@ namespace SnowFields {
         return count;
     }
 
+    // A floor's heights as its texture holds them (NEBULA_TEXTURE_LINEAR_LA8): the height the alpha, which every reader cuts
+    // by (color_tex_alpha.hlsl, snow_field.hlsl), the colour white. The tracer reads the same texel as the layer's colour
+    // map (rt_walk.h rt_snow_layer).
+    inline constexpr u32 cHeightBytes = 2;
+    inline void writeHeight(u8* pImage, u32 index, f32 depth) {
+        const s32 whole = static_cast< s32 >(depth);
+        pImage[index * cHeightBytes] = 255;
+        pImage[index * cHeightBytes + 1] = static_cast< u8 >(whole < 0 ? 0 : whole > 255 ? 255 : whole);
+    }
+
     // The two targets a floor keeps and its waiting stamps. The floor's draw is const; the field's turn is the draw's.
     class Field {
     public:

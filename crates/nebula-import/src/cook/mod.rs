@@ -546,7 +546,7 @@ const SKY_SIDE: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
 /// `tell` takes the share done by now, and says whether the player lets it go on.
 fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> bool, stats: &mut Stats) -> Result<Vec<store::Placed>> {
     let tables = census_invariants::shipped()?;
-    let gathered = std::mem::take(&mut stats.gathered);
+    let mut gathered = std::mem::take(&mut stats.gathered);
     let item = |bytes: Vec<u8>| vec![StoreItem { path: String::new(), order: 0, bytes: Some(bytes) }];
     let start = *at;
     let mut skies = 0usize;
@@ -555,8 +555,16 @@ fn place_surfaces(pak: &mut File, at: &mut u64, tell: &mut dyn FnMut(f64) -> boo
         skies += 1;
         if tell(skies as f64 / count as f64) { Ok(()) } else { Err(anyhow::Error::new(Cancelled)) }
     };
+    // The finished colour pictures the section's records name (pbr_pack.rs Gathered::finish): placed with it or not at all.
+    let pictures = gathered.take_pictures();
     match gathered.cook(&tables, SKY_SIDE, &mut drop_sky) {
-        Ok((pack, _)) => place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats),
+        Ok((pack, _)) => {
+            let mut placed = place(pak, at, pbr_pack::PATH, item(pack.to_bytes()), stats)?;
+            for (hash, record) in pictures {
+                placed.extend(place(pak, at, &pbr_pack::picture_path(hash), item(record), stats)?);
+            }
+            Ok(placed)
+        }
         // A stop, or a disk that does not take it, ends the import.
         Err(why) if why.is::<Cancelled>() || why.chain().any(|e| e.is::<std::io::Error>()) => Err(why),
         Err(why) => {

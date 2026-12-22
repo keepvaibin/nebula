@@ -30,14 +30,21 @@ struct RtStageRecord {
     float lighting = 0.0f;                          // the lighting sky's least mean, cd/m2 (celestial.tsv lighting)
     // A room (no sun): its light falls from above. Where a portal of it comes from above (toward.y at least
     // kRtPortalFromAbove) the brightest such is `key`, traced as a sun is, soft by the portal's width: what stands in the
-    // room casts a shadow. A room of level windows alone keeps its even light.
+    // room casts a shadow. Every other portal lights it evenly (rt_room_key); a room of level windows alone so.
     bool room = false;
     // The brightest of its wide bodies besides the key (a planet below, a sea of lava): it lights too, from where it
     // lies in the lighting sky (rt_sky.hlsli). Black: none.
     pbr::float3 fill_toward{0.0f, -1.0f, 0.0f};
     float fill_radius = 0.0f;                       // radians
     pbr::float3 fill_light{0.0f, 0.0f, 0.0f};       // lux on a face square to it
+    // Where the table's turn (celestial.tsv `turn`) puts the sky model's up, in the stage's world. The record's sun and
+    // the sky's light are turned so; the sky the game draws is brought to it (rt_sky_tilt).
+    float sky_up[3]{0.0f, 1.0f, 0.0f};
 };
+// The turn, in the stage's world, that brings a drawn sky's own up (`drawn_up`: the model's up as the game places it) to
+// the table's (`table_up`): the rows of a rotation about the line square to both. Identity where they agree within a
+// degree (the game turns it so itself) or stand more than 45 apart (another way to hold the model, not a tilt).
+void rt_sky_tilt(const float drawn_up[3], const float table_up[3], float (&rows)[9]) noexcept;
 inline constexpr float kRtPortalFromAbove = 0.25f;
 // The key of a room by its portals (none: unchanged).
 void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> portals) noexcept;
@@ -58,18 +65,37 @@ struct RtStageLight {
     float white = kRtWhiteDefault;
     float body[3]{};           // the second body's light where it lies (fill_light), the scene's units
     float body_rim = 1.0f;     // the cosine of its radius
+    float held = 0.0f;         // the share of its saturation the sky's light has given up (rt_white_held)
+    float taken = 0.0f;        // the share of the lighting sky a day's sun keeps from bodies (kRtSunToSky); mirrors see it all
 };
+// The share of its saturation the sun's and the sky's light each give up so that a white face stays near white. `sun`:
+// the sun's light on a face square to it (black: none), `sky`: the lighting sky's mean. The sky alone (open shade) has
+// its most channel at kRtShadeTint times its least at the most, and so has the sun by itself. A level face under the sun
+// half way up and the sky: under a white day's sun (warm or neutral, within kRtShadeTint) at kRtWhiteTint at the most;
+// under a night's, or a sunset's or lava's own colour, at kRtShadeTint; under any warm sun red is the most (never green
+// or cyan). The sky gives up first, the sun only where no sky's share does it. Each keeps its luminance. Mirrors and the
+// eye see the sky as it is: only what lights a body takes this.
+inline constexpr float kRtShadeTint = 1.35f, kRtWhiteTint = 1.12f, kRtFullSun = 0.7071f;
+struct RtWhiteHeld {
+    float sun = 0.0f, sky = 0.0f;  // 0: all of its colour is kept; 1: grey
+};
+[[nodiscard]] RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept;
+// By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it.
+inline constexpr float kRtSunToSky = 4.5f;
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
 // is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none
-// yet, the record's mean of it), and where that alone is dimmer than the stage's least (celestial.tsv lighting; a room with
-// none: kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
+// yet, the record's mean of it), and where that alone is dimmer than the stage's least (in the open kRtOpenShare, or
+// celestial.tsv lighting where that is more; a room: celestial.tsv lighting, with none kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
 // colours no shade); by the row's sky and ambient gains. No `record` (a mod's stage): an even white sun, the least
 // kRtSkyShare.
 [[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept;
 inline constexpr float kRtSkyShare = 0.127f;
 // A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).
 inline constexpr float kRtRoomShare = 0.214f;
+// The least mean the lighting sky of an open stage has, in the white's units, the same for every stage: under a black
+// or night sky the shaded side of things stays readable (space play: a mine's walls, a planet's far side).
+inline constexpr float kRtOpenShare = 0.22f;
 
 class RtSurfaces {
 public:
