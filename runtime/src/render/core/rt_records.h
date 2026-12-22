@@ -66,6 +66,7 @@ struct RtStageLight {
     float body[3]{};           // the second body's light where it lies (fill_light), the scene's units
     float body_rim = 1.0f;     // the cosine of its radius
     float held = 0.0f;         // the share of its saturation the sky's light has given up (rt_white_held)
+    float taken = 0.0f;        // the share of the lighting sky a day's sun keeps from bodies (kRtSunToSky); mirrors see it all
 };
 // The share of its saturation the sun's and the sky's light each give up so that a white face stays near white. `sun`:
 // the sun's light on a face square to it (black: none), `sky`: the lighting sky's mean. The sky alone (open shade) has
@@ -79,6 +80,8 @@ struct RtWhiteHeld {
     float sun = 0.0f, sky = 0.0f;  // 0: all of its colour is kept; 1: grey
 };
 [[nodiscard]] RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept;
+// By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it.
+inline constexpr float kRtSunToSky = 4.5f;
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
 // is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none
