@@ -13,6 +13,7 @@
 #include <optional>
 #include <complex>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace galaxy::render::water {
@@ -63,8 +64,29 @@ inline constexpr float kRingEdge = 2.0f / 7.0f;
 // How far off its bank is goes to the shaders with the still surface's normal, as its length (water_common.hlsli ring_bank_of).
 inline constexpr float kRingBankShare = 1e-4f;
 [[nodiscard]] Vec3 ring_normal(Vec3 normal, float bank) noexcept;
+inline constexpr std::array<float, 2> kRingTurns{0.0003f, 0.0025f};   // its two waves' turn a unit along, the game's
 [[nodiscard]] float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
-                                float rate) noexcept;
+                                float rate, std::array<float, 2> turns = kRingTurns) noexcept;
+// Those of a channel `length` units round that closes on itself (0: one with two ends, the game's): the nearest that go round it a
+// whole number of times, so its waves meet where its ends do. The game's count along `game_length`.
+[[nodiscard]] std::array<float, 2> ring_turns(float length, float game_length) noexcept;
+// What stands of a ring's waves away from Mario (water_common.hlsli ring_share).
+inline constexpr float kRingNear = 3000.0f, kRingFar = 6000.0f, kRingNarrow = 900.0f, kRingWide = 1800.0f, kRingNarrowShare = 0.35f;
+[[nodiscard]] float ring_share(float bank, float level, float away) noexcept;
+// A channel's rail between the rows the light has of it, as the curve it is (water_common.hlsli rail_way, rail_curve).
+[[nodiscard]] Vec3 rail_way(Vec3 before, Vec3 after) noexcept;
+[[nodiscard]] Vec3 rail_curve(Vec3 from, Vec3 to, Vec3 way_from, Vec3 way_to, float share, Vec3& way) noexcept;
+// Where `at` stands by the rail through `rows` (each a place on it, in order; `closed`: the last is the first again), as the light
+// finds it (rt_sea.hlsli sea_rail): the nearest of the stretches `first` on (`every`: of all; else from it on while each next is as near),
+// its share of it, how far along the straight lines that is, the rail's place there and the way it runs.
+struct RailSpot {
+    std::uint32_t stretch = 0u;
+    float share = 0.0f;
+    float along = 0.0f;
+    Vec3 place{}, way{};
+};
+[[nodiscard]] RailSpot rail_spot(std::span<const Vec3> rows, std::span<const float> along, bool closed, Vec3 at, std::uint32_t first = 0u,
+                                 bool every = true) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
 // The spectrum (Tessendorf 2001; JONSWAP, Hasselmann et al. 1973; Mitsuyasu spreading).

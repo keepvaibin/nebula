@@ -4715,7 +4715,14 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
                 if (site_clear) {
-                    rt_->frame_clear_draws.emplace_back(i, skin.key);  // its raster draw left out once its structure is built
+                    // Its raster draw left out once its structure is built, but a bubble's: a soap film sends back a few
+                    // parts in a hundred of what stands round it, not seen in a dim stage, so the game's painted film is
+                    // drawn over the traced one, as a crystal cage's highlight is (RtLook::raster).
+                    if (site_bubble) {
+                        rt_->frame_raster_over.push_back(i);
+                    } else {
+                        rt_->frame_clear_draws.emplace_back(i, skin.key);
+                    }
                     ++rt_->frame_blended;
                     ++rt_->frame_site_water;
                 } else {

@@ -135,9 +135,39 @@ static const float kRingBankShare = 1e-4f;
 float ring_bank_of(float3 normal) {
     return max((length(normal) - 1.0f) / kRingBankShare, 0.0f);
 }
-// WaterPoint::calcHeight: rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
-float ring_height(float theta1, float theta2, float height1, float height2, float across, float along, float rate) {
-    return rate * (height1 * sin(theta1 + 0.003f * across + 0.0003f * along) + height2 * sin(theta2 + 0.0025f * along));
+// WaterPoint::calcHeight: rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)). `turns`: the two waves' turn
+// a unit along, the game's 0.0003 and 0.0025 or, round a channel that closes on itself, the nearest that go round it a whole number
+// of times (water_waves.h ring_turns): Loopdeeswoop's stood 0.5 and 0.7 of a turn apart where its ends meet, a step across the water.
+float ring_height(float theta1, float theta2, float height1, float height2, float across, float along, float rate, float2 turns) {
+    return rate * (height1 * sin(theta1 + 0.003f * across + turns.x * along) + height2 * sin(theta2 + turns.y * along));
+}
+// What stands of a ring's waves `away` units from Mario. The game raises them about him alone (OceanRing::updatePoints: to 6,000
+// units ahead), whole there, since he swims on them; past that its water lies flat. Ours keeps a share: the whole on level water as
+// wide as an open sea, less on a narrow course and on one that falls (`level`: the still normal's part along the body's up), where
+// waves 180 units high stood over the rim in lumps.
+static const float kRingNear = 3000.0f;
+static const float kRingFar = 6000.0f;
+static const float kRingNarrow = 900.0f;   // units from the rail to a bank
+static const float kRingWide = 1800.0f;
+static const float kRingNarrowShare = 0.35f;
+float ring_share(float bank, float level, float away) {
+    const float far_ = lerp(kRingNarrowShare, 1.0f, smoothstep(kRingNarrow, kRingWide, bank)) * saturate(level) * saturate(level);
+    return lerp(1.0f, far_, smoothstep(kRingNear, kRingFar, away));
+}
+// A channel's rail between two of its rows as the curve it is, not the straight line between them: the way it runs at a row, from
+// the stretch before and the one after (either of no length: the other's) ...
+float3 rail_way(float3 before, float3 after) {
+    const float a = length(before), b = length(after);
+    if (a < 1e-3f || b < 1e-3f) {
+        return (a < 1e-3f ? after : before) / max(max(a, b), 1e-6f);
+    }
+    return normalize(before * (b / a) + after * (a / b));
+}
+// ... and its place `share` of the way over, `way` how it runs there a whole share on (a cubic by its ends and their ways).
+float3 rail_curve(float3 from, float3 to, float3 way_from, float3 way_to, float share, out float3 way) {
+    const float reach = length(to - from), s = share, r = 1.0f - share;
+    way = 6.0f * s * r * (to - from) + reach * (r * (1.0f - 3.0f * s) * way_from - s * (2.0f - 3.0f * s) * way_to);
+    return from + s * s * (3.0f - 2.0f * s) * (to - from) + reach * s * r * (r * way_from - s * way_to);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -258,6 +288,13 @@ float4 ripples_shade_at(Texture2DArray<float4> shade, RippleView fine, RippleVie
 // caustics under it (rt/rt_sea.hlsli), so a crest that stands up is the crest that shines.
 //
 // Value noise on the plane, 0 to 1, smooth (a cell a unit; an integer hash a corner: no sine of large numbers).
+float sea_corner(int2 c) {
+    uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u;
+    h ^= h >> 15u;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12u;
+    return float(h & 0xFFFFu) / 65535.0f;
+}
 float sea_noise(float2 p) {
     const float2 cell = floor(p);
     float2 f = p - cell;
@@ -265,13 +302,44 @@ float sea_noise(float2 p) {
     const int2 c = int2(cell);
     float corner[4];
     [unroll] for (uint k = 0u; k < 4u; ++k) {
-        uint h = uint(c.x + int(k & 1u)) * 0x8DA6B343u ^ uint(c.y + int(k >> 1u)) * 0xD8163841u;
-        h ^= h >> 15u;
-        h *= 0x2C1B3C6Du;
-        h ^= h >> 12u;
-        corner[k] = float(h & 0xFFFFu) / 65535.0f;
+        corner[k] = sea_corner(c + int2(k & 1u, k >> 1u));
     }
     return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
+}
+// sea_noise (x) and how it rises along the plane's two axes (y, z).
+float3 sea_noise_rise(float2 p) {
+    const float2 cell = floor(p), t = p - cell, f = t * t * (3.0f - 2.0f * t), df = 6.0f * t * (1.0f - t);
+    const int2 at = int2(cell);
+    const float a = sea_corner(at), b = sea_corner(at + int2(1, 0)), c = sea_corner(at + int2(0, 1)), d = sea_corner(at + int2(1, 1));
+    return float3(lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y), df.x * lerp(b - a, d - c, f.y), df.y * (lerp(c, d, f.x) - lerp(a, b, f.x)));
+}
+// Where the waves of a place are read. A wave set comes again a tile further on, the long one 1931 units away and the gusts over it
+// too slight to hide it: from afar the sea there was the near one's likeness by 0.6. So the place wanders, up to kSeaWander units
+// each way by a slow noise, and no two tiles hold the same waves. What is read there is turned and drawn out as the wander turns and
+// draws it (by_x, by_z: how `at` moves as the place moves along x, along z): the light on the waves is the light of the waves drawn.
+struct SeaPlace {
+    float2 at;
+    float2 by_x, by_z;
+};
+static const float kSeaWander = 280.0f;
+static const float kSeaWanderCell = 2200.0f;
+SeaPlace sea_place(float2 p) {
+    const float3 x = sea_noise_rise(p / kSeaWanderCell + float2(3.0f, 71.0f)), z = sea_noise_rise(p / kSeaWanderCell + float2(44.0f, 9.0f));
+    const float rise = 2.0f * kSeaWander / kSeaWanderCell;
+    SeaPlace q;
+    q.at = p + 2.0f * kSeaWander * (float2(x.x, z.x) - 0.5f);
+    q.by_x = float2(1.0f + rise * x.y, rise * z.y);
+    q.by_z = float2(rise * x.z, 1.0f + rise * z.z);
+    return q;
+}
+// The place `off` along the plane from it, near enough that the wander is the same.
+SeaPlace sea_beside(SeaPlace q, float2 off) {
+    q.at += off.x * q.by_x + off.y * q.by_z;
+    return q;
+}
+// A slope (or a pull along one) read at a place, along the plane's own axes.
+float2 sea_by_place(SeaPlace q, float2 rise) {
+    return float2(dot(rise, q.by_x), dot(rise, q.by_z));
 }
 // The three wave sets each repeat by their tile. Each is laid twice: the wind's own sea, and a lower one across it, turned by
 // kSeaTurn, moved, and its waves kSeaStretch times as long. Their heights' squares sum to 1 (kSeaShare): the sea's energy is
@@ -306,15 +374,34 @@ float3 sea_gusts(float2 p) {
     return float3(sea_gust(p / kSeaPatch.x, float2(51.0f, 15.0f)), sea_gust(p * kSeaStreak / kSeaPatch.y, float2(17.0f, 5.0f)),
                   sea_gust(p * kSeaStreak / kSeaPatch.z, float2(34.0f, 10.0f)));
 }
-// How much of each wave set a body takes at `p`: its share of the sea's (`waves`), the gusts', and what the bed leaves: a wave
-// shorter than the depth does not feel it, a longer one is held by it. A spring (0.25, the Observatory's) lies stiller yet: no
-// wind has room to raise it. From kSeaStill.y up, a fountain's 0.30 and a pool's 0.35, the share is the share, and the two finer
-// sets stand at least at kPoolRipples: a still pool out of doors is never glass, its light runs over it.
+// What a shore leaves of the waves over `bed` units of water: they die down as the bed comes up under them, and lap onto the sand
+// rather than break over it. A pool no deeper than that all over (Honeyhive's fountain, Queen Bee's) is no shore: past kPoolBed.x units
+// of water its ripples keep kPoolKept of their height, whole by kPoolBed.y, so it lives; a lagoon or a sea (kPoolWaves.y and up) laps.
+static const float kShoreCalm = 60.0f;
+static const float kPoolKept = 0.75f;
+static const float2 kPoolBed = float2(4.0f, 14.0f);
+static const float2 kPoolWaves = float2(0.36f, 0.44f);
+float sea_kept(float waves, float bed) {
+    const float pool = kPoolKept * smoothstep(kPoolBed.x, kPoolBed.y, bed) * (1.0f - smoothstep(kPoolWaves.x, kPoolWaves.y, waves));
+    return max(smoothstep(0.0f, kShoreCalm, bed), pool);
+}
+// How much of each wave set a body has over `depth` units of water: its share of the sea's (`waves`). A spring (0.25, the
+// Observatory's) lies stiller yet: no wind has room to raise it. From kSeaStill.y up, a fountain's 0.30 and a pool's 0.35, the share is
+// the share, and a pool's two finer sets stand at least at kPoolRipples: a still pool out of doors is never glass, its light runs over
+// it. A lagoon (0.45) takes its own share alone: raised with the pools, its smallest ripples stood 1.8 times as high and wrote a field
+// of bright scratches over its sand. And over a shore they lie down to kShoreRipples of it, for the bed there is what one looks at.
 static const float2 kSeaStill = float2(0.24f, 0.30f);
 static const float3 kPoolRipples = float3(0.0f, 0.45f, 0.80f);
+static const float kShoreRipples = 0.5f;
+float3 sea_share(float waves, float depth) {
+    const float lives = smoothstep(kSeaStill.x, kSeaStill.y, waves), pool = lives * (1.0f - smoothstep(kPoolWaves.x, kPoolWaves.y, waves));
+    const float fine = lerp(kShoreRipples, 1.0f, sea_kept(waves, depth));
+    return max(waves * lerp(0.35f, 1.0f, lives), kPoolRipples * pool) * float3(1.0f, fine, fine);
+}
+// The waves' heights at `p`: that share, the gusts', and what the depth leaves: a wave shorter than it does not feel the bed, a longer
+// one is held by it.
 float3 sea_heights(float2 p, float waves, float depth, float3 k_mean) {
-    const float lives = smoothstep(kSeaStill.x, kSeaStill.y, waves);
-    return max(waves * lerp(0.35f, 1.0f, lives), kPoolRipples * lives) * sea_gusts(p) * tanh(min(k_mean * depth, 10.0f));
+    return sea_share(waves, depth) * sea_gusts(p) * tanh(min(k_mean * depth, 10.0f));
 }
 // The mip whose texels are `footprint` units across.
 float sea_lod(float footprint, float tile) {
@@ -322,9 +409,9 @@ float sea_lod(float footprint, float tile) {
 }
 // The sea's shift of the surface at `p` (x, z along the plane, y up) and, in w, how much of its area is left there (the
 // Jacobian's determinant: under 1 at a crest, where the water draws together).
-float4 sea_shift(Texture2DArray<float4> shift, SamplerState wrap, float3 tile, float3 heights, float2 p, float footprint) {
+float4 sea_shift(Texture2DArray<float4> shift, SamplerState wrap, float3 tile, float3 heights, SeaPlace place, float footprint) {
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
-    const float2 q = sea_turned(p);
+    const float2 p = place.at, q = sea_turned(p);
     [unroll] for (uint c = 0u; c < kCascades; ++c) {
         const float4 a = shift.SampleLevel(wrap, float3(p / tile[c], float(c)), sea_lod(footprint, tile[c]));
         const float4 b = shift.SampleLevel(wrap, float3(q / tile[c], float(c)), sea_lod(footprint / kSeaStretch, tile[c]));
@@ -333,10 +420,12 @@ float4 sea_shift(Texture2DArray<float4> shift, SamplerState wrap, float3 tile, f
         const float sideways = min(heights[c], kSeaDrawMost);
         sum += float4(sideways * side.x, heights[c] * (kSeaShare.x * a.y + kSeaShare.y * b.y), sideways * side.y, sideways * drawn);
     }
+    // Drawn together as much as where they are read, no more: a wave the wander makes shorter pulls less far, or it folds.
+    sum.xz = sea_by_place(place, sum.xz) * (2.0f / (dot(place.by_x, place.by_x) + dot(place.by_z, place.by_z)));
     sum.w += 1.0f;
     return sum;
 }
-// How the sea rises along the plane at `p`, one wave set.
+// How the sea rises where it is read (SeaPlace at), one wave set: sea_by_place turns the sum of the three back.
 float2 sea_slope(Texture2DArray<float2> slopes, SamplerState wrap, float tile, uint c, float2 p, float lod) {
     const float2 a = slopes.SampleLevel(wrap, float3(p / tile, float(c)), lod);
     const float2 b = slopes.SampleLevel(wrap, float3(sea_turned(p) / tile, float(c)), max(lod - kSeaStretchLod, 0.0f));

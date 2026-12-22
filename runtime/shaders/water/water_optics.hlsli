@@ -249,7 +249,7 @@ static const float kFallFlowSpeed = 1800.0f;
 // kind's from its frame (rt_frame.hlsli g_water_absorb, g_water_body).
 static const float3 kClearAbsorbRatio = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
 static const float kClearParticleWays = 8.0f;
-static const float3 kWaterDeepBody = float3(0.0300f, 0.2960f, 0.3560f);
+static const float3 kWaterDeepBody = float3(0.06f, 0.30f, 0.30f);  // water_plan.h kClearDeep, the sea's
 
 struct ClearMedium {
     float3 sigma_a;
@@ -292,6 +292,19 @@ float3 water_light(float3 sigma_a, float3 sigma_s, float g, float cos_theta, flo
     const float3 sigma_t = sigma_a + sigma_s;
     const float3 sun = single_scatter(sigma_s, sigma_t, cos_theta, g, sun_at_surface, 0.0f, view_sink, sun_sink, length);
     return sun + diffuse * deep * (1.0f - exp(-sigma_t * max(length, 0.0f)));
+}
+
+// Water thinner than this along the look to the ground behind it shows ever less of its own surface, down to nothing: its
+// mirror, its colour and its bend. A sixth of a ring's swell (180 units): where a swell lies a few units over stone it
+// mirrored the sky at full strength and ended in a straight edge, an oily blue film on the rock. Its white water stays.
+static const float kWaterEdgeWay = 30.0f;
+float water_edge_share(float way) {
+    return smoothstep(0.0f, kWaterEdgeWay, way);
+}
+
+// A row colour that gives a clear thing no cast of its own, white or black: its art's colour stands for it.
+bool clear_blank_row(uint colour) {
+    return (colour & 0xF0F0F0u) == 0xF0F0F0u || (colour & 0xFFFFFFu) == 0u;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
