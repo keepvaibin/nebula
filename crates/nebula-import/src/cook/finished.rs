@@ -435,5 +435,8 @@ mod tests {
         assert!(kept(&made(0, false), &[]), "paint in a map, taken out at the corners whatever the record's vertex colour");
         assert!(!kept(&made(0, false), &[0]), "paint already out of the finished picture");
         assert!(!kept(&made(super::super::super::materials_table::NO_TEXTURE, false), &[]), "a flat colour holds no map's paint");
+        let mut metal = made(0, false);
+        metal[0].surface.f0_from_art = true;
+        assert!(!kept(&metal, &[]), "a metal's picture is its reflectance");
     }
 }

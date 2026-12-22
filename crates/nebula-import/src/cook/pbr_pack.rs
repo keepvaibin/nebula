@@ -820,7 +820,7 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let held = tint.is_some()
         || s.art.vertex_on_map
         || s.art.vertex_on_base
-        || (!super::debake::debakes(m) && named.is_some() && !picture_of_its_own.as_ref().is_some_and(|p| p.2));
+        || (!super::debake::debakes(m) && !s.f0_from_art && named.is_some() && !picture_of_its_own.as_ref().is_some_and(|p| p.2));
     let words = |shape: usize, v: usize| -> V3 {
         let gain = gains.get(shape).and_then(|g| g.get(v)).filter(|_| held && share > 0.0).map_or(1.0, |&stops| 2f64.powf(stops * share));
         let own = tint.as_ref().and_then(|t| t.iter().find(|t| t.0 == shape)).and_then(|t| t.1.get(v));
@@ -1192,7 +1192,9 @@ pub const PLAIN_KEY: u64 = 0x706C_6169_6E5F_7761;
 /// with corner tints holds its whole art, and keeps them): the
 /// tracer multiplies a surface's colour by its corners' gains wherever they stand (rt_shade.hlsli rt_paint_at). Paint
 /// on the corners is in the record only where the record reads the vertex colour; paint in a map wherever the record
-/// reads a map, save where the paint is already out of its finished picture (`done`).
+/// reads a map, save where the paint is already out of its finished picture (`done`) and where the paint is a metal's
+/// reflectance (f0_from_art): what a metal's picture draws is what it sends back, and taken out as light it left steel
+/// doors black.
 fn held_stops(ir: &ModelIr, made: &[Made], done: &BTreeSet<u32>, tints: &[Vec<V3>], stops: &mut [Vec<f64>]) {
     let tinted: BTreeSet<u32> = ir.shapes.iter().zip(tints).filter(|(_, t)| !t.is_empty()).map(|(s, _)| s.material).collect();
     for one in made {
@@ -1200,7 +1202,7 @@ fn held_stops(ir: &ModelIr, made: &[Made], done: &BTreeSet<u32>, tints: &[Vec<V3
         let held = tinted.contains(&one.material)
             || s.art.vertex_on_map
             || s.art.vertex_on_base
-            || (!super::debake::debakes(&ir.materials[one.material as usize]) && s.texture[0] & NO_TEXTURE != NO_TEXTURE && !done.contains(&one.material));
+            || (!super::debake::debakes(&ir.materials[one.material as usize]) && !s.f0_from_art && s.texture[0] & NO_TEXTURE != NO_TEXTURE && !done.contains(&one.material));
         if !held {
             for (shape, of) in stops.iter_mut().enumerate() {
                 if ir.shapes[shape].material == one.material {
