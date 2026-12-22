@@ -48,7 +48,6 @@ copper	metal	0.02 0.90	0.95 0.64 0.54	0.99 0.90 0.82	2.0	0.25				opaque								p
 painted-metal	paint	0.02 0.85			1.5	0.5		1.0 0.15 1.5		opaque								warp pipes, machines, hulls: paint under a clear coat
 lacquer	paint	0.02 0.85			1.5	0.5		1.0 0.08 1.5		opaque								flip panels, polished toys
 paint-matte	paint	0.03 0.85			1.5	0.65				opaque								flat paint on a wall or a board
-rust	paint	0.02 0.45			1.5	0.75				opaque								rusted iron: its own oxide covers the metal
 plastic	plastic	0.03 0.85			1.46	0.35				opaque								toys, buttons
 rubber	rubber	0.02 0.60			1.5	0.7				opaque								tyres, boots, belts, balloons
 cotton	cloth	0.03 0.85			1.46	0.9			0.05 0.05 0.05 0.5	opaque								clothes, sails, flags, beds, rope
