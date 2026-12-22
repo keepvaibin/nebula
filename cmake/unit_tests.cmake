@@ -76,6 +76,9 @@ galaxy_test(galaxy_save_files_tests SOURCES ${rt}/save_files_tests.cpp LIBS gala
 galaxy_test(galaxy_bounded_call_tests SOURCES ${rt}/bounded_call_tests.cpp)
 galaxy_test(galaxy_save_format_tests SOURCES ${rt}/save_format_tests.cpp)
 target_include_directories(galaxy_save_format_tests PRIVATE "${galaxy_root}/native/petari/include")
+# The player's flat copy behind a wall (Game/Render/SilhouetteNear.hpp, header only): his soles stand before the floor.
+galaxy_test(galaxy_silhouette_near_tests SOURCES ${rt}/silhouette_near_tests.cpp)
+target_include_directories(galaxy_silhouette_near_tests PRIVATE "${galaxy_root}/native/petari/include")
 galaxy_test(galaxy_launch_args_tests SOURCES ${rt}/launch_args_tests.cpp)
 # The host's reading of the game's message text (native/host/message_text.h, header only): a tag skipped by its length,
 # never past the text's end (P-275).
