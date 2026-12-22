@@ -1032,6 +1032,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
         let flat = row.set.albedo.is_some();
         s.art = if flat || reading.decided.colour.is_some() { s.art } else { colour.art };
+        if let Some(tint) = row.set.tint {
+            s.art = s.art.tinted(tint);
+        }
         if let Some(under) = row.set.under {
             s.art = s.art.over(under);
         }
