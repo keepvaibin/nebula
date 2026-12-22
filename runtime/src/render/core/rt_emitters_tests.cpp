@@ -481,9 +481,10 @@ bool test_ties_at_nothing() {
     eye_ray(kWidth, kHeight, 60.0f, ray);
     RtEmitterList list;
     list.begin();
-    list.add_lamp(lamp_at(1u, -756.0f, 0.0f, -900.0f, 40.0f, 20.0f, 0u), kIdentityEye);
+    // 49.7 cd of luminance: the reach (788 units) at which the tile below is one past every lamp's middle ray.
+    list.add_lamp(lamp_at(1u, -756.0f, 0.0f, -900.0f, 49.7f, 20.0f, 0u), kIdentityEye);
     for (unsigned n = 0; n < 10u; ++n) {
-        list.add_lamp(lamp_at(2u + n, -720.0f, 0.0f, -900.0f, 40.0f, 20.0f, 0u), kIdentityEye);
+        list.add_lamp(lamp_at(2u + n, -720.0f, 0.0f, -900.0f, 49.7f, 20.0f, 0u), kIdentityEye);
     }
     list.finish(40.0f / 3.14159265f);
     list.bin(kWidth, kHeight, ray);
