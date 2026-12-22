@@ -38,10 +38,11 @@ struct About {
     float3 middle, room;  // perceived: their mean, their spread
     float3 grain;         // the spread about a slope laid through them (rt_grain)
     float count;
+    float lone;           // how surely one of them alone is far brighter than all the rest, 0 to 1
 };
 struct Sums {
     float3 light, first, square, across, down;
-    float count;
+    float count, top;
 };
 void sums_add(inout Sums s, float3 light, float x, float y) {
     const float3 v = rt_perceive(light);
@@ -51,6 +52,7 @@ void sums_add(inout Sums s, float3 light, float x, float y) {
     s.across += v * x;
     s.down += v * y;
     s.count += 1.0f;
+    s.top = max(s.top, v.x);
 }
 About sums_about(Sums s) {
     About a;
@@ -61,6 +63,7 @@ About sums_about(Sums s) {
     const float3 variance = max(s.square / n - a.middle * a.middle, 0.0f);
     a.room = sqrt(variance);
     a.grain = a.room;
+    a.lone = rt_lone(s.top, s.first.x, s.square.x, s.count);
     if (s.count > 8.5f) {
         const float3 across = s.across / 6.0f, down = s.down / 6.0f;
         a.grain = float3(rt_grain(variance.x, across.x, down.x), rt_grain(variance.y, across.y, down.y), rt_grain(variance.z, across.z, down.z));
@@ -203,10 +206,10 @@ void remember_pixel(uint2 id, int2 size) {
     float changed_d = 0.0f, changed_s = 0.0f;
     RtMemory d = was_d, s = was_s;
     if (about_d.count > 0.0f) {
-        d = rt_remember(was_d, own_d.a >= 0.0f ? own_d.rgb : about_d.mean, about_d.mean, about_d.middle, about_d.room, rt_lasts(kRtSlowFrames, rate), rate, changed_d);
+        d = rt_remember(was_d, own_d.a >= 0.0f ? lerp(own_d.rgb, about_d.mean, about_d.lone) : about_d.mean, about_d.mean, about_d.middle, about_d.room, rt_lasts(kRtSlowFrames, rate), rate, changed_d);
     }
     if (about_s.count > 0.0f) {
-        s = rt_remember(was_s, own_s.a >= 0.0f ? own_s.rgb : about_s.mean, about_s.mean, about_s.middle, about_s.room, max(move.w, 1.0f), rate, changed_s);
+        s = rt_remember(was_s, own_s.a >= 0.0f ? lerp(own_s.rgb, about_s.mean, about_s.lone * smoothstep(0.03f, 0.2f, move.z)) : about_s.mean, about_s.mean, about_s.middle, about_s.room, max(move.w, 1.0f), rate, changed_s);
     }
     g_diffuse_slow[id] = rt_finite(float4(d.slow, d.frames));
     g_diffuse_fast[id] = rt_finite(float4(d.fast, d.spread));

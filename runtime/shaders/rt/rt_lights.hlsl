@@ -23,6 +23,7 @@
 // The second layer (g_pass.x 1: the nearest blended surface a pixel) is done the same way, with its own reservoirs.
 #include "rt_common.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
+#include "rt_history.hlsli"  // rt_shuffled, rt_penumbra
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -104,17 +105,23 @@ float lamp_shows(uint index, float3 at, float3 n, out float3 light, out float4 p
 // Whether the light's point reaches a surface from `from` (just off it): one ray, stopping short of the source's own body.
 // Cutouts too: a railing, a card, leaves cast the lamp's shadow, their holes not. The light's own body (its model's glowing
 // parts) is passed over, the model's other parts shadow beyond the light's radius (inside it they are the source itself).
+static float3 g_lamp_from = float3(0.0f, 0.0f, 0.0f);  // where the pixel's own rays leave
+static float g_lamp_penumbra = 0.0f;                  // the narrowest penumbra they found, its width at the surface; 0: none
 bool lamp_reaches(float3 from, float4 place, uint slot, uint point_) {
     const float3 to = place.xyz - from;
     const float far_ = length(to);
     const float3 aim = rt_within(to / max(far_, 1e-3f), place.w / max(far_, max(place.w, 1e-3f)), lamp_point(point_));
     const float reach = rt_short_of_light(from, aim, far_, place);
     // A light of no body (an effect's, the stage's) has no part to pass over: the plain walk, which ends at its first hit.
-    return !(reach > 1.0f) || !shadow_walk(from, aim, reach, kMaskSolid | kMaskCutout | kMaskShadowOnly, slot, true, place, slot == 0xFFFFFFFFu);
+    const bool reaches = !(reach > 1.0f) || !shadow_walk(from, aim, reach, kMaskSolid | kMaskCutout | kMaskShadowOnly, slot, true, place, slot == 0xFFFFFFFFu);
+    [branch] if (!reaches && all(from == g_lamp_from)) {
+        const float across = rt_penumbra(place.w, s_shadow_at, far_);
+        g_lamp_penumbra = g_lamp_penumbra > 0.0f ? min(g_lamp_penumbra, across) : across;
+    }
+    return reaches;
 }
 
 #include "rt_lights_reuse.hlsli"
-#include "rt_history.hlsli"  // rt_shuffled
 
 // ---- The group's lamps. A tile lists every lamp whose reach covers it in the picture, at any depth: hundreds in the Observatory, of which a few
 // reach the wall behind. The lamps near the eye's way were its four strongest and laid nothing there, and the one that lit the wall was tried
@@ -440,6 +447,7 @@ void lights_at(uint3 id, out float4 held) {
         }
         // (A light new this frame was none of the others' tries: its light a frame ago is 0.)
         const bool known = canon.index != 0xFFFFFFFFu && asfloat(g_drops.Load(g_kept.x + max(g_kept.y, 1u) * 4u + canon.index * 16u + 12u)) > 0.0f;
+        g_lamp_from = s.origin;
         LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, most_light, seed);
         kept.weight = min(rt_finite(kept.weight), 60000.0f);
         if (kept.weight > 0.0f) {
@@ -451,7 +459,7 @@ void lights_at(uint3 id, out float4 held) {
             const float arrives = kept.weight * kept.shows * canon.count / max(sum, 1e-20f), all_shown = lamp_all_shown(arrives);
             // Far over what a picture shows is cut.
             added = min(lerp(kept.light * kept.weight, all_light * arrives, all_shown), float3(32.0f, 32.0f, 32.0f));
-            wide = clamp(2.0f * kept.place.w, 1.0f, kNoOccluder);
+            wide = clamp(length(kept.place.xyz - s.at), 1.0f, kNoOccluder);
             const float3 whole = lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true);
             const float rough_ = dot(lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, false), kLuminance);
             // (The candidates' highlights are without what a wide light's lobe loses: made good as the kept one's is.)
@@ -462,6 +470,7 @@ void lights_at(uint3 id, out float4 held) {
                                                     clamp(lerp(length(kept.place.xyz - s.at), shine_way, all_shown), 1.0f, kNoOccluder)));
         }
         held = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
+        wide = g_lamp_penumbra > 0.0f ? min(wide, max(g_lamp_penumbra / 0.3f, 1.0f)) : wide;  // (rt_diffuse_radius then blurs by half of the penumbra)
     }
     g_lights[id.xy] = rt_finite(float4(added, wide));
 }

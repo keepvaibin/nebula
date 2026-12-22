@@ -579,6 +579,75 @@ static void an_uncovered_patch_stays_smooth() {
     std::printf("an uncovered patch: grain %.3f on its fifth frame, %.3f on its eighth, %.3f settled; the old light shown counts %.2f after a change: %s\n", fifth, eighth, settled, static_cast<double>(old),
                 good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
+// One ray far over its eight neighbours is shared with them, none of its light lost (rt_lone, rt_denoise_temporal.hlsl): a wall of dim rays, one in 400
+// of them 60 times as bright. How far the pixels stray from the wall's light, and the wall's mean. A slope, an edge and a wall of grain are none. The
+// fault: the ray in its own mean and spread, as it was: never past them.
+static void a_lone_ray_is_shared() {
+    uint seed = 41u;
+    std::vector<float> raw(kWide * kWide), out(raw);
+    for (float& v : raw) {
+        v = rt_random(seed) < 0.0025f ? 6.0f : 0.1f + 0.02f * rt_random(seed);
+    }
+    const auto lone_of = [&](const auto& at) {
+        float top = 0.0f, first = 0.0f, square = 0.0f;
+        for (int k = 0; k < 9; ++k) {
+            const float v = rt_perceived(at(k));
+            top = max(top, v);
+            first += v;
+            square += v * v;
+        }
+        return g_blind ? rt_lone(first / 9.0f, first, square, 9.0f) : rt_lone(top, first, square, 9.0f);
+    };
+    double before = 0.0, after = 0.0, strays = 0.0, strayed = 0.0;
+    for (int y = 0; y < kWide; ++y) {
+        for (int x = 0; x < kWide; ++x) {
+            const auto at = [&](int k) { return raw[static_cast<size_t>((y + k / 3 - 1 + kWide) % kWide * kWide + (x + k % 3 - 1 + kWide) % kWide)]; };
+            float mean = 0.0f;
+            for (int k = 0; k < 9; ++k) {
+                mean += at(k) / 9.0f;
+            }
+            const float own = at(4), shown = lerp(own, mean, lone_of(at));
+            before += own;
+            after += shown;
+            strayed = std::max(strayed, static_cast<double>(own));
+            strays = std::max(strays, static_cast<double>(shown));
+        }
+    }
+    const float slope = lone_of([](int k) { return 0.2f + 0.1f * static_cast<float>(k % 3); }), edge = lone_of([](int k) { return k % 3 == 0 ? 2.0f : 0.1f; }),
+                grain = lone_of([](int k) { return k % 2 == 0 ? 1.0f : 0.4f; });
+    const bool good = g_blind ? strays > 5.0 : strays < 1.6 && std::abs(after / before - 1.0) < 0.02 && slope == 0.0f && edge == 0.0f && grain == 0.0f;
+    g_ok = g_ok && good;
+    std::printf("a lone ray of %.1f on a wall of 0.1: %.2f is shown, the wall's light %.3f of what it was; a slope, an edge, grain: %.2f %.2f %.2f: %s\n", strayed, strays, after / before,
+                static_cast<double>(slope), static_cast<double>(edge), static_cast<double>(grain), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// Mario's image leaves a mirror's pixel, 200 units off, and the wall's comes, 3000 off: how many frames the pixel still looks where his stood (its way
+// more than a tenth short of the wall's). A floor whose lobe holds many things at once keeps its slow way. The fault: 15 % a frame for all.
+static void another_things_image() {
+    const auto frames = [](float rough) {
+        float held = 200.0f;
+        int count = 0;
+        for (; count < 60 && held < 2700.0f; ++count) {
+            held = 1.0f / lerp(1.0f / held, 1.0f / 3000.0f, max(0.15f, g_blind ? 0.0f : rt_other_image(rough, 3000.0f, held)));
+        }
+        return count;
+    };
+    const int mirror = frames(0.05f), wide = frames(0.5f);
+    const bool same = rt_other_image(0.05f, 1100.0f, 1000.0f) == 0.0f && rt_other_image(0.05f, 1000.0f, 1400.0f) == 0.0f;
+    const bool good = same && wide > 20 && (g_blind ? mirror > 20 : mirror <= 2);
+    g_ok = g_ok && good;
+    std::printf("another thing's image in a mirror: %d frames at the old one's place, in a wide lobe %d: %s\n", mirror, wide, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+// How far the blur reaches in a lamp's shadow (rt_lights.hlsl): half of the penumbra there, by what stopped the ray. A lamp of radius 30, 1000 off, a pixel
+// of 1 unit: a foot 5 units from the floor (a penumbra of 0.3), a post 500 off (60). The fault: twice the lamp's size for both.
+static void a_shadow_is_blurred_by_its_penumbra() {
+    const auto reach = [](float stopped) { return rt_diffuse_radius(g_blind ? 60.0f : max(rt_penumbra(30.0f, stopped, 1000.0f) / 0.3f, 1.0f), 1.0f, 1.0f); };
+    const float foot = reach(5.0f), post = reach(500.0f), lit = rt_diffuse_radius(1000.0f, 1.0f, 1.0f);
+    const bool good = g_blind ? post < 15.0f : foot == kRtDiffuseLeast && std::abs(post - 30.0f) < 1.0f && lit == kRtDiffuseMost;
+    g_ok = g_ok && good;
+    std::printf("a lamp's shadow is blurred over %.1f pixels at a foot and %.1f under a post (half its penumbra 30), its open light over %.1f: %s\n", static_cast<double>(foot), static_cast<double>(post),
+                static_cast<double>(lit), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
 static void over_time() {
     double worst = 0.0;
     for (const float bright : {2.0f, 8.0f}) {
@@ -1634,6 +1703,9 @@ int main() {
         a_seldom_lamp_is_not_lost();
         a_memory_lasts_as_long_at_any_rate();
         an_uncovered_patch_stays_smooth();
+        a_lone_ray_is_shared();
+        another_things_image();
+        a_shadow_is_blurred_by_its_penumbra();
         shadow_passes();
         light_gone();
         shadows();

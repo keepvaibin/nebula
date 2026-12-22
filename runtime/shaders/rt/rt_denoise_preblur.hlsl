@@ -134,6 +134,7 @@ void gather_pixel(uint2 id, int2 size) {
     const float2 centre = float2(pixel) + 0.5f;
     float3 normal_before = rt_normal_before(normal);
     bool moves = false;
+    float other = 0.0f;
     if (motion.z > 0.0f && g_kept.z != 0u) {
         const int2 was = int2(floor(centre + motion.xy));
         moves = rt_surface_moves(pixel, guide.r, motion);
@@ -145,7 +146,8 @@ void gather_pixel(uint2 id, int2 size) {
                 }
                 const float held = (g_pass.w & 8u) != 0u ? g_specular_before.Load(int3(was, 0)).a : 0.0f;
                 if (held > 0.0f && rough >= 0.03f) {
-                    hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, 0.15f) : held;
+                    other = have_r ? rt_other_image(rough, hit, held) : 0.0f;
+                    hit = have_r ? 1.0f / lerp(1.0f / held, 1.0f / hit, max(0.15f, other)) : held;
                 }
             }
         }
@@ -170,15 +172,14 @@ void gather_pixel(uint2 id, int2 size) {
             whole = float2((image_before.x / -image_before.z - g_ray_before.y) / g_ray_before.x,
                            (image_before.y / -image_before.z - g_ray_before.w) / g_ray_before.z) - centre;
         }
-        // A body that moves by itself, where the rays met one: its own move, by how many of the rays about the pixel did (a mirror's one ray
-        // is all there is to it).
-        if (met > 0.0f) {
-            whole = lerp(whole, bodies / met, met / asked);
-        }
+        // A body that moves by itself, where most of the rays about the pixel met one: its own move (a mirror's one ray is all there is to it). One or
+        // the other: at the mean of the two moves stood the image of neither.
+        whole = met > 0.5f * asked ? bodies / met : whole;
         move = lerp(motion.xy, whole, share);
         // What the widened lobe leaves unfollowed drags behind: the frames held fall with it.
         const float hides = rt_lobe_hides(smooth_as, guide.r, image, abs(g_ray.x));
         most = rt_frames_drifting(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(move, whole), hides, rt_lasts(4.0f, rate));
+        most = lerp(most, min(most, kRtFreshFrames), other);
     } else {
         most = 0.0f;
     }

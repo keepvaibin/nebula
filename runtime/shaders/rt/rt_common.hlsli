@@ -1190,6 +1190,7 @@ bool blocked(float3 origin, float3 direction, float reach, uint mask, bool any, 
 // `plain`: blocked's walk instead, the same answer as blocked(origin, direction, reach, mask, true, met) (`own`, `body`
 // and `sphere` unread): forced opaque unless the mask holds cutouts, the first hit ends it, a cutout's only where its
 // texture is there. One walk for both, so a caller that picks between them by its `own` traces one ray query, not two.
+static float s_shadow_at = -1.0f;  // how far the last walk went to what stopped it; under 0: nothing did
 bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere, bool plain) {
     RayDesc ray;
     ray.Origin = origin;
@@ -1223,7 +1224,9 @@ bool shadow_walk(float3 origin, float3 direction, float reach, uint mask, uint o
         }
     }
     rt_count(17u);
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    const bool stopped = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    s_shadow_at = stopped ? query.CommittedRayT() : -1.0f;
+    return stopped;
 }
 bool blocked_but(float3 origin, float3 direction, float reach, uint mask, uint own, bool body, float4 sphere) {
     return shadow_walk(origin, direction, reach, mask, own, body, sphere, false);

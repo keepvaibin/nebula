@@ -60,6 +60,15 @@ static const float kRtFreshFrames = 3.0f;  // what is left of an age where the l
 static const float kRtSpreadFrames = 16.0f;
 static const float kRtBoxSpreads = 2.5f, kRtBoxSoft = 0.1f;
 
+// How surely one of a pixel's nine is a lone bright ray: `top` the brightest's perceived luma, `first` and `square` the sums of all their lumas and of
+// those squared. Measured against the others alone: with the ray in its own mean and spread nothing was ever past them. All nine then show their
+// mean, so the ray's light is spread and none of it lost: the same test holds about each of the nine.
+float rt_lone(float top, float first, float square, float count) {
+    const float n = max(count - 1.0f, 1.0f), mean = (first - top) / n, strays = sqrt(max((square - top * top) / n - mean * mean, 0.0f));
+    const float room = 3.0f * strays + 0.1f * mean + 0.01f;
+    return count > 2.5f ? saturate((top - mean - room) / room) : 0.0f;
+}
+
 struct RtMemory {
     float3 slow, fast;
     float frames;  // behind the slow one; 0: nothing is remembered
@@ -159,6 +168,13 @@ float rt_outlier(float usual) {
     return (u + headroom) * exp(kRtOutlier) - headroom;
 }
 
+// ---- What a mirror's pixel shows now against what it showed (rt_denoise_preblur.hlsl): how surely another thing's image, 0 to 1. `hit` how far this
+// frame's rays went and `held` how far the image stood: nearer or farther by half again is another thing, by as much as the lobe shows one thing at
+// a time. Mario's image had gone from a floor and its way was let go by 15 % a frame: his colours stood where the wall's image was read by his way.
+float rt_other_image(float rough, float hit, float held) {
+    return (1.0f - smoothstep(0.12f, 0.35f, rough)) * saturate(2.0f * max(hit / held, held / hit) - 3.0f);
+}
+
 // ---- Two lights fused into one signal: how far off what brings it stands, by how much of the light each is.
 float rt_fused_hit(float light_a, float hit_a, float light_b, float hit_b) {
     return (light_a * hit_a + light_b * hit_b) / max(light_a + light_b, 1e-6f);
@@ -171,6 +187,10 @@ static const float kRtDiffuseLeast = 4.0f, kRtDiffuseMost = 40.0f, kRtSpecularMo
 float rt_diffuse_radius(float hit, float pixel, float noise) {
     const float wide = clamp(0.15f * hit / max(pixel, 1e-6f), kRtDiffuseLeast, kRtDiffuseMost);
     return lerp(kRtDiffuseLeast, wide, saturate(noise));
+}
+// How wide the penumbra is that a round lamp of radius `size`, `away` from the surface, throws from an edge `stopped` along the way to it.
+float rt_penumbra(float size, float stopped, float away) {
+    return max(2.0f * size * stopped / max(away - stopped, 0.05f * away), 0.1f);
 }
 // The specular disc's: the footprint of the GGX lobe at the image, seen from the eye, and never past kRtSpecularMost: a mirror's under
 // two pixels, a brushed metal's wide.
