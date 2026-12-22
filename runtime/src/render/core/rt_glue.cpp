@@ -1476,6 +1476,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.height = height;
         in.image_width = renderer_.frame_extent().width;
         in.image_height = renderer_.frame_extent().height;
+        in.texture_level = scene_mip_bias_;
         in.depth = depth;
         in.sky = sky_read ? sky : rt::TextureView{};
         in.allocate = [this](std::size_t bytes, std::size_t alignment) {

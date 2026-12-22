@@ -501,7 +501,9 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
         const float longer = sqrt(max(max(a2, b2), 1e-12f));
         const float shorter = abs(a.x * b.y - a.y * b.x) / longer;
         const float ratio = clamp(longer / max(shorter, 1e-6f), 1.0f, float(taps));
-        const float level = max(log2(longer / ratio) + bias, 0.0f);
+        // g_fall.z: under an upscaler the picture is shown larger than traced, so the level is the shown pixel's (its
+        // makers' guides; the raster's programs take the same step, draw_walker.cpp).
+        const float level = max(log2(longer / ratio) + bias + g_fall.z, 0.0f);
         const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
         // A footprint within a texel is one read, however long it is.
         const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;

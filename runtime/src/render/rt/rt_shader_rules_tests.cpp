@@ -607,6 +607,26 @@ bool maps_are_read_at_their_footprint() {
     return ok;
 }
 
+// An upscaler shows more pixels than are traced, so a map read at the traced pixel's level is softer than the raster's,
+// whose programs take log2(traced / shown) off the level (draw_walker.cpp): the tracer takes the same step (g_fall.z).
+bool an_upscalers_textures_are_read_at_the_shown_size() {
+    const auto source = [](const char* path) {
+        std::ifstream in(g_root + path, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const std::string shade = shader("rt_shade.hlsli");
+    const std::string walk = source("/runtime/src/render/core/rt_walk.cpp");
+    const std::string glue = source("/runtime/src/render/core/rt_glue.cpp");
+    bool ok = expect(holds(body(shade, "float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint taps)"),
+                           "log2(longer / ratio) + bias + g_fall.z"),
+                     "a map's level takes the upscaler's step");
+    ok &= expect(holds(walk, "o.fall_scatter / water::kFallStrandWay, in.texture_level, 0.0f};"), "g_fall.z is the frame's texture step");
+    ok &= expect(holds(glue, "in.texture_level = scene_mip_bias_;"), "the traced frame takes the raster's frame bias");
+    return ok;
+}
+
 // Every draw a ray meets has its maps, whatever the raster did with it: the two places that read a draw's table walk it
 // first (rt_draw_maps.h; the walk itself on the registries' tables: gpu_sampler_tests.cpp), and no class of draw is left out.
 bool every_traced_draw_has_its_maps() {
@@ -1875,6 +1895,7 @@ int main(int argc, char** argv) {
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
     ok &= maps_are_read_at_their_footprint();
+    ok &= an_upscalers_textures_are_read_at_the_shown_size();
     ok &= every_traced_draw_has_its_maps();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_passes_groups_are_its_grids();
