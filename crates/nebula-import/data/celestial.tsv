@@ -115,7 +115,7 @@ FileSelect	sky-sun	0.5119 0.6826 0.5215	1	314 305 290						the game's key for th
 EpilogueDemoStage	stage						40 120			the ending's stage
 EpilogueDemoStage	sky-sun	-0.2381 0.1713 0.956	1	314 305 290						the game's key of the ending, which stays in the world (its light data: -24902 17920 100000)
 EpilogueDemoStage	phase			0.55 0.45 0.38	1		25 90	0.6		the story is read: evening
-FactoryGalaxy	interior				childroomsky	8 0 0	45 120		34	a child's room about the toys: daylit, 34 cd/m2 from every way (some 110 lux on the floor)
+FactoryGalaxy	interior				childroomsky	8 0 0	45 120			a child's room about the toys: lit by its four windows (their light spread over it: some 35 cd/m2)
 FactoryGalaxy	portal	0 -0.0249 -0.9997	10	105 112 120						the window in the -z wall, as the room's picture has it
 FactoryGalaxy	portal	0 -0.2995 0.9541	10	105 112 120						the window in the +z wall, as the room's picture has it
 FactoryGalaxy	portal	0.9865 -0.1622 -0.0228	10	105 112 120						the window in the +x wall, as the room's picture has it

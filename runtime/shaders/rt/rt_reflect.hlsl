@@ -107,7 +107,7 @@ bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out f
     }
     rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, next);
     if ((next.item_flags & kItemSky) != 0u) {
-        sky = rt_sky_lighting(rt_dome_light(next));
+        sky = rt_sky_patch(rt_dome_light(next));
         return false;
     }
     o = rt_sky_about(next.ns);

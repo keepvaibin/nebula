@@ -765,9 +765,15 @@ float rt_dome_mean_lum() {
 // sky's painted sun is the traced sun's light, and a patch a hundred times the mean is a sample the reservoirs spread as
 // discs).
 static const float kSkyPatchMost = 8.0f;
-float3 rt_sky_lighting(float3 sky) {
+float3 rt_sky_patch(float3 sky) {
     const float most = kSkyPatchMost * rt_lum(rt_sky_mean()), lum = rt_lum(sky);
     return lum > most && most > 0.0f ? sky * (most / lum) : sky;
+}
+// The same as it lights a body: less the colour the stage's sky light has given up (g_sky_up.w, core::rt_sky_held),
+// as the mean already is (rt_sky_mean).
+float3 rt_sky_lighting(float3 sky) {
+    const float3 patch = rt_sky_patch(sky);
+    return lerp(patch, rt_lum(patch).xxx, saturate(g_sky_up.w));
 }
 
 // The dome's luminance into the counters (fixed point, kDomeUnit a unit, each direction held to 8: the 4096 directions

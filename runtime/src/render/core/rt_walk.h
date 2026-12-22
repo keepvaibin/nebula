@@ -1200,7 +1200,7 @@ struct RtFrameInput {
     float dome_colour[3]{};
     // The landing cue under the player (rt_apply.hlsl landing_cue), in the eye's space: the feet and the body's radius
     // across the drop; the drop's way (unit) and how far it falls from the feet; where the cue starts (from the feet
-    // along the drop: less than 0, above them). Read where landing_cue.
+    // along the drop: less than 0, above them); the player's own shadow's strength (core::rt_player_shadow). Read where landing_cue.
     float cue[3][4]{};
     bool landing_cue = false;
     // A developer's view of the composite (rt_apply.hlsl; NEBULA_RT_VIEW): 0 the picture, 1 what each pixel is shaded

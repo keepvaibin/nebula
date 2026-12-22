@@ -87,6 +87,15 @@ bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[
     return along >= kSeenCos;
 }
 
+float rt_player_shadow(float rise) noexcept {
+    constexpr float kWhole = 0.0349f, kNone = 0.2079f;  // sin 2, sin 12 degrees
+    if (!std::isfinite(rise)) {
+        return 0.0f;
+    }
+    const float t = std::clamp((rise - kWhole) / (kNone - kWhole), 0.0f, 1.0f);
+    return kRtPlayerShadow * (1.0f - t * t * (3.0f - 2.0f * t));
+}
+
 void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept {
     // A sun no one sees under 18 degrees lifted to 22 (a key light's way laid flat over the ground the game lights
     // square); a sun the player sees stays at its own height, no lower than 4 degrees (its shadows long, never endless).

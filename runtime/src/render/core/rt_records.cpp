@@ -19,14 +19,18 @@ void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> po
     if (!record.room) {
         return;
     }
-    float most = 0.0f;
+    float most = 0.0f, all = 0.0f;
     for (const pbr::CelestialPortal& p : portals) {
         const float light = 0.2126f * p.illuminance.x + 0.7152f * p.illuminance.y + 0.0722f * p.illuminance.z;
+        all += std::isfinite(light) ? std::max(light, 0.0f) : 0.0f;
         if (p.toward.y >= kRtPortalFromAbove && light > most) {
             most = light;
             record.key = {p.toward, p.angular_radius, p.illuminance, 0u, pbr::CelestialKind::AuthoredSkySun, false};
         }
     }
+    // The windows the key is not (level ones, a second from above): their light spread over the room, which a face takes
+    // in the mean over every way it may turn (lux / 4 pi as a luminance), where the row's lighting is not more.
+    record.lighting = std::max(record.lighting, (all - most) / (4.0f * 3.14159265f));
 }
 
 void rt_second_body(RtStageRecord& record, std::span<const pbr::CelestialBody> bodies) noexcept {
@@ -114,6 +118,47 @@ std::optional<RtStageRecord> RtSurfaces::stage(std::uint32_t stage) const noexce
     return stage != 0u && it != stages_.end() ? std::optional(it->second) : std::nullopt;
 }
 
+RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept {
+    const auto luminance = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    const auto ratio = [](const float (&c)[3]) {
+        return std::max({c[0], c[1], c[2]}) / std::max(std::min({c[0], c[1], c[2]}), 1e-6f);
+    };
+    const float sky_lum = luminance(sky), sun_lum = luminance(sun);
+    if (!std::isfinite(sky_lum) || !std::isfinite(sun_lum)) {
+        return {};
+    }
+    const bool lit = sun_lum > 1e-4f, warm = lit && sun[0] >= sun[2];
+    const float own[3] = {sun[0], sun[1], sun[2]};
+    const float most = warm && ratio(own) <= kRtShadeTint ? kRtWhiteTint : kRtShadeTint;
+    // The most of each colour kept that holds every bound; both grey holds them all.
+    for (int of_sun = 50; of_sun >= 0; --of_sun) {
+        const float keep_sun = static_cast<float>(of_sun) * 0.02f;
+        float lamp[3];
+        for (int c = 0; c < 3; ++c) {
+            lamp[c] = std::max(sun_lum + keep_sun * (sun[c] - sun_lum), 0.0f);
+        }
+        if (lit && ratio(lamp) > kRtShadeTint) {
+            continue;
+        }
+        for (int of_sky = 100; of_sky >= 0; --of_sky) {
+            const float keep_sky = static_cast<float>(of_sky) * 0.01f;
+            float shade[3], floor[3];
+            for (int c = 0; c < 3; ++c) {
+                shade[c] = std::max(sky_lum + keep_sky * (sky[c] - sky_lum), 0.0f);
+                floor[c] = kRtFullSun * lamp[c] + shade[c];
+            }
+            if (sky_lum > 1e-5f && ratio(shade) > kRtShadeTint) {
+                continue;
+            }
+            // One part in a hundred past red is neutral.
+            if (!lit || (ratio(floor) <= most && (!warm || std::max(floor[1], floor[2]) <= floor[0] * 1.01f))) {
+                return {lit ? 1.0f - keep_sun : 0.0f, sky_lum > 1e-5f ? 1.0f - keep_sky : 0.0f};
+            }
+        }
+    }
+    return {1.0f, 1.0f};
+}
+
 RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept {
     constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
     // The least light of the lighting sky: open space's starlight, so a silhouette under a black sky is never quite black.
@@ -182,6 +227,16 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         out.glow[c] = add * hue[c] * gain;
         out.sky[c] = drawn[c] * out.drawn + out.glow[c];
     }
+    // A painted sky's own blue, as light, made sunlit sand mint and its shade cyan (Dusty Dune): the light gives up what
+    // of its colour would tint a white face past the bounds; the picture stays.
+    const RtWhiteHeld held = rt_white_held(out.sun, out.sky);
+    const float bright = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * out.sky[2];
+    const float shines = kLuma[0] * out.sun[0] + kLuma[1] * out.sun[1] + kLuma[2] * out.sun[2];
+    for (int c = 0; c < 3; ++c) {
+        out.sky[c] += (bright - out.sky[c]) * held.sky;
+        out.sun[c] += (shines - out.sun[c]) * held.sun;
+    }
+    out.held = held.sky;
     // The second body where it lies: its lux over pi, as a lamp's on a white face, and in the mean what it gives past the
     // sky already there, over its share of every direction.
     if (record != nullptr) {

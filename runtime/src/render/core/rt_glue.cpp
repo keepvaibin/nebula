@@ -1622,8 +1622,16 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                 // Airborne: none while the game has him on ground, whatever the ground's shape. By his height over each
                 // pixel alone, a small planet's face curving away beside his boots read as a drop: a grey disc under
                 // grounded Mario on Boo's Boneyard (RTAAA-039). Classic keeps its disc, as its name says.
-                in.landing_cue = cue_mode != RenderConfig::kRtLandingShadowOff &&
-                                 !(cue_mode == RenderConfig::kRtLandingShadowAirborne && rt_->frame_on_ground);
+                // His own shadow where the traced sun does not reach his ground (a plate's far side from the sun, a
+                // room with no key): without it he stood there with none, a figure laid over the picture. By the sun's
+                // height over HIS ground, the drop's way being his gravity.
+                const float rise = rt_->sun_traced
+                                       ? -(in.sun[0] * in.cue[1][0] + in.sun[1] * in.cue[1][1] + in.sun[2] * in.cue[1][2])
+                                       : -1.0f;
+                in.cue[2][2] = core::rt_player_shadow(rise);
+                in.landing_cue = in.cue[2][2] > 0.0f ||
+                                 (cue_mode != RenderConfig::kRtLandingShadowOff &&
+                                  !(cue_mode == RenderConfig::kRtLandingShadowAirborne && rt_->frame_on_ground));
             }
         }
         // The stage's water (rt_walk.h RtFrameInput::water, rt_water_scene.h): the world's view, Mario's feet (the ripple
@@ -6104,6 +6112,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
         in.sky_up[c] = up_length > 1e-6f ? up_eye[c] / up_length : 0.0f;
         in.sky_bright[c] = bright_length > 1e-6f ? bright[c] / bright_length : 0.0f;
     }
+    in.sky_up[3] = light.held;  // rt_shade.hlsli rt_sky_lighting
     rt_set_fills(list, view_now, in);
     rt_room(list, in);
     in.water_clear = stage.water_clear;

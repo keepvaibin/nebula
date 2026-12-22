@@ -78,7 +78,7 @@ cbuffer FrameConstants : register(b0) {
                             // scattering a unit, every colour alike (water_plan.h fall_absorb, fall_scatter); zw unused
     float4 g_sky_glow;      // the lighting sky past the drawn one (rt_sky.hlsli rt_sky_lit): rgb the soft glow's mean; w the
                             // share of the drawn picture in it (the stage row's sky gain)
-    float4 g_sky_up;        // xyz: the world's up, in the eye's space (the glow is brighter above)
+    float4 g_sky_up;        // xyz: the world's up, in the eye's space (the glow is brighter above); w: rt_sky_lighting
     float4 g_sky_bright;    // xyz: the sky's brightest part, in the eye's space (and toward it)
     float4 g_sky_body;      // rgb: the light of the stage's second body where it lies (rt_sky.hlsli), black: none
     float4 g_sky_body_way;  // xyz: the way to it, in the eye's space; w the cosine of its radius
