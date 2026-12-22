@@ -36,8 +36,8 @@
 #if defined(NEBULA_RT_SHARC)
 ByteAddressBuffer g_sharc_hash_read : register(t30);      // 2^20 slots of a uint2 key (8 MB)
 ByteAddressBuffer g_sharc_data_read : register(t31);      // 2^20 cells of a uint4 (16 MB)
-RWByteAddressBuffer g_sharc_hash_rw : register(u10);      // the same memory as t30, in write use
-RWByteAddressBuffer g_sharc_data_rw : register(u11);      // the same memory as t31, in write use
+RWByteAddressBuffer g_sharc_hash_rw : register(u10);      // the keys of the table this pass writes: never the one at t30
+RWByteAddressBuffer g_sharc_data_rw : register(u11);      // the cells of the table this pass writes: never the one at t31
 static const uint kSharcCells = 1048576u;                 // rt_backend.h kSharcCells
 #endif
 

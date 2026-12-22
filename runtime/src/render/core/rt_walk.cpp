@@ -158,6 +158,7 @@ constexpr std::size_t kNodeAccumulateFirst = node_named("accumulate-first");
 constexpr std::size_t kNodeAccumulate = node_named("accumulate");
 constexpr std::size_t kNodeAccumulateBack = node_named("accumulate-back");
 constexpr std::size_t kNodeSharcClear = node_named("sharc-clear");
+constexpr std::size_t kNodeSharcResolve = node_named("sharc-resolve");
 static_assert(kRtTimedCount <= rt::kTimedPasses, "every node of the frame graph, and each extra stretch, has a timed stretch of its own");
 static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && kNodeAccumulate < kRtNodeCount &&
               kNodeAccumulateBack < kRtNodeCount && kNodeSharcClear < kRtNodeCount);
@@ -828,11 +829,9 @@ bool RtWalk::start(gpu::Device* device, void* texture_layout) {
     if (!backend_.start(device, texture_layout)) {
         return false;
     }
-    sharc_hash_ = backend_.make_buffer(rt::kSharcHashBytes, "sharc-hash");
-    sharc_data_ = backend_.make_buffer(rt::kSharcDataBytes, "sharc-data");
-    if (sharc_hash_ == rt::kNoBuffer || sharc_data_ == rt::kNoBuffer) {
+    if (!ensure_cache(true, 0u)) {
         std::fprintf(stderr, "[rt] the device has no memory for the radiance cache (%.0f MB): ray tracing is off\n",
-                     static_cast<double>(rt::kSharcHashBytes + rt::kSharcDataBytes) / 1048576.0);
+                     static_cast<double>(2u * (rt::kSharcHashBytes + rt::kSharcDataBytes)) / 1048576.0);
         stop();
         return false;
     }
@@ -880,7 +879,9 @@ void RtWalk::stop() noexcept {
     images_width_ = images_height_ = 0u;
     light_images_[0] = light_images_[1] = {};
     traced_[0] = traced_[1] = rt::kNoImage;
-    sharc_hash_ = sharc_data_ = rt::kNoBuffer;
+    std::fill(std::begin(sharc_hash_), std::end(sharc_hash_), rt::kNoBuffer);
+    std::fill(std::begin(sharc_data_), std::end(sharc_data_), rt::kNoBuffer);
+    sharc_rest_ = 0u;
     instance_buffer_ = rt::kNoBuffer;
     instance_capacity_ = 0u;
     skin_buffer_ = rt::kNoBuffer;
@@ -1185,26 +1186,28 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
 // The radiance cache's buffers while a part reads them. Retired with no part that does, made again (and cleared before
 // its next update: a new buffer holds nothing) when one does.
 bool RtWalk::ensure_cache(bool wanted, std::uint64_t frame_index) {
-    if (!wanted) {
-        for (std::uint32_t* buffer : {&sharc_hash_, &sharc_data_}) {
-            if (*buffer != rt::kNoBuffer) {
-                retired_buffers_.emplace_back(frame_index, *buffer);
-                *buffer = rt::kNoBuffer;
+    bool whole = true;
+    for (std::uint32_t t = 0u; t < 2u; ++t) {
+        if (!wanted) {
+            for (std::uint32_t* buffer : {&sharc_hash_[t], &sharc_data_[t]}) {
+                if (*buffer != rt::kNoBuffer) {
+                    retired_buffers_.emplace_back(frame_index, *buffer);
+                    *buffer = rt::kNoBuffer;
+                }
             }
+            continue;
         }
-        return true;
+        if (sharc_hash_[t] == rt::kNoBuffer) {
+            sharc_hash_[t] = backend_.make_buffer(rt::kSharcHashBytes, t == 0u ? "sharc-hash" : "sharc-hash-2");
+            sharc_clear_ = true;
+        }
+        if (sharc_data_[t] == rt::kNoBuffer) {
+            sharc_data_[t] = backend_.make_buffer(rt::kSharcDataBytes, t == 0u ? "sharc-data" : "sharc-data-2");
+            sharc_clear_ = true;
+        }
+        whole = whole && sharc_hash_[t] != rt::kNoBuffer && sharc_data_[t] != rt::kNoBuffer;
     }
-    if (sharc_hash_ != rt::kNoBuffer && sharc_data_ != rt::kNoBuffer) {
-        return true;
-    }
-    if (sharc_hash_ == rt::kNoBuffer) {
-        sharc_hash_ = backend_.make_buffer(rt::kSharcHashBytes, "sharc-hash");
-    }
-    if (sharc_data_ == rt::kNoBuffer) {
-        sharc_data_ = backend_.make_buffer(rt::kSharcDataBytes, "sharc-data");
-    }
-    sharc_clear_ = true;
-    return sharc_hash_ != rt::kNoBuffer && sharc_data_ != rt::kNoBuffer;
+    return whole;
 }
 
 // The buffer the instance pass writes and the scene's build reads: room for `count` instances, grown to the next power
@@ -1768,12 +1771,16 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
         }
         binds.writes[i] = image_name;
     }
+    const std::uint32_t rest = sharc_rest_, other = rest ^ 1u;
     if (node.cache == RtCache::Write) {
-        binds.sharc_hash_write = sharc_hash_;
-        binds.sharc_data_write = sharc_data_;
-    } else if (node.cache == RtCache::Read) {
-        binds.sharc_hash_read = sharc_hash_;
-        binds.sharc_data_read = sharc_data_;
+        const std::uint32_t to = node.shader == RtShader::SharcUpdate ? other : rest;
+        binds.sharc_hash_write = sharc_hash_[to];
+        binds.sharc_data_write = sharc_data_[to];
+    }
+    if (node.cache == RtCache::Read || node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve) {
+        const std::uint32_t from = node.shader == RtShader::SharcResolve ? other : rest;
+        binds.sharc_hash_read = sharc_hash_[from];
+        binds.sharc_data_read = sharc_data_[from];
     }
     return true;
 }
@@ -1782,7 +1789,7 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
 // (t1, at byte g_pass.w) into the Rgba8 image (rt_noise_fill.hlsl). False when it could not be recorded this frame (the
 // next tries again; the passes read the image as it is meanwhile).
 bool RtWalk::fill_noise(const RtFrameInput& in, const rt::PassBinds& common) {
-    static_assert(sizeof(kRtBlueNoise) == std::size_t{kRtBlueNoiseSize} * kRtBlueNoiseSize * 4u);
+    static_assert(sizeof(kRtBlueNoise) == std::size_t{128u} * 128u * 4u);  // one slice; the shader makes the others from it
     const RtUpload bytes = in.allocate(sizeof(kRtBlueNoise), 256u);
     const RtUpload pass = in.allocate(256u, 256u);
     if (bytes.cpu == nullptr || pass.cpu == nullptr) {
@@ -2475,7 +2482,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The near rays' (rt_near.hlsl): half the pixels a frame below High; their filter (rt_near_time.hlsl) fills the rest.
     const std::uint32_t near_checker = plan.paths ? 0u : rt_near_checker_phase(in.parts, walk_count_);
-    int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
     // has for it) and recorded (dispatched, and what it wrote noted). A level of the schedule is staged whole, its
@@ -2522,11 +2528,13 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
         ready = ready && bind_node(node, binds, plan.roughness_apart);
         if (ready && node.cache != RtCache::None) {
-            const int want = node.cache == RtCache::Read ? 1 : 0;
-            if (cache_use != want) {
-                backend_.buffer_for(sharc_hash_, want == 1);
-                backend_.buffer_for(sharc_data_, want == 1);
-                cache_use = want;
+            // Each table in the use this pass has of it (a table already there costs nothing); the clear writes both.
+            for (std::uint32_t t = 0u; t < 2u; ++t) {
+                const bool writes = node.shader == RtShader::SharcClear || binds.sharc_hash_write == sharc_hash_[t];
+                if (writes || binds.sharc_hash_read == sharc_hash_[t]) {
+                    backend_.buffer_for(sharc_hash_[t], !writes);
+                    backend_.buffer_for(sharc_data_[t], !writes);
+                }
             }
         }
         const RtUpload pass = ready ? in.allocate(256u, 256u) : RtUpload{};
@@ -2729,6 +2737,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 backend_.time_mark(stretch, false);
             }
             done = backend_.dispatch(rt_node_shader(node, in.lens[0][3] > 0.0f, transmit_level(in.parts) != 0u), binds, staged.groups[0], staged.groups[1]);
+            if (done && node.shader == RtShader::SharcClear) {  // the cache's other table
+                rt::PassBinds second = binds;
+                second.sharc_hash_write = sharc_hash_[sharc_rest_ ^ 1u];
+                second.sharc_data_write = sharc_data_[sharc_rest_ ^ 1u];
+                done = backend_.dispatch(RtShader::SharcClear, second, staged.groups[0], staged.groups[1]);
+            }
             // Transmit's three dispatches are timed apart (kRtTimedExtraNames): its own stretch ends after the water's,
             // each of the other two has its own.
             unsigned last_stretch = stretch;
@@ -3026,6 +3040,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         }
     }
     last_frame_ = in.frame_index;
+    if (report.ran[kNodeSharcResolve] != 0u) {
+        sharc_rest_ ^= 1u;  // the table the update added to is whole and at rest now
+    }
     if (report.recorded != 0u) {
         ++walk_count_;
         whole_walks_ -= whole_walks_ != 0u ? 1u : 0u;
