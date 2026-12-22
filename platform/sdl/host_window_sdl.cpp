@@ -3555,7 +3555,7 @@ void note_keyboard_input() noexcept {
 char16_t key_character(input::InputSource source) noexcept {
     // A Key binding of a letter names the layout's letter already (logical_key_of); everything else names a place.
     if (source.kind == input::SourceKind::Key && source.code >= 'A' && source.code <= 'Z') return source.code;
-    return g_key_characters[source.code].load(std::memory_order_relaxed);
+    return galaxy::sdl::g_key_characters[source.code].load(std::memory_order_relaxed);
 }
 
 bool key_opens_home(std::uintptr_t virtual_key) noexcept {
