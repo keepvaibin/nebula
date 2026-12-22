@@ -1,0 +1,47 @@
+{
+  "harness": 1,
+  "name": "landing-slow-turn",
+  "about": "On Dreadnought's sloped deck Mario goes on turning to the ground slowly after he lands, and stands as on the console: when turns under half a degree a frame are left out he stops 19 degrees short.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2
+      ],
+      "HoneyBeeKingdomGalaxy": [
+        1
+      ]
+    }
+  },
+  "stage": {
+    "name": "CannonFleetGalaxy",
+    "scenario": 3
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 181,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "landed.front"
+    },
+    {
+      "at": 185,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "landed.front",
+      "near": [
+        0.974,
+        0.045,
+        -0.224
+      ],
+      "within": 0.1
+    }
+  ]
+}

@@ -45,7 +45,8 @@ int main() {
 
     // The player behind a surface (Game/Render/SilhouetteRim.hpp, W4d). The original look marks the stencil as the console
     // did (depth GEQUAL, no colour, the stencil counted up) for the fill's half black; the others draw a rim of light
-    // strictly behind the depth, added by its share, and mark nothing, so the fill lays no box over his outline.
+    // strictly behind the depth, a share of the surface's own light added to it, and mark nothing, so the fill lays no box
+    // over his outline.
     const SilhouetteRim::BehindPass mark = SilhouetteRim::behindPass(LookChoices::cOriginal);
     expect(!SilhouetteRim::drawsRim(LookChoices::cOriginal) && mark.depth_test == 1 && mark.depth_func == NEBULA_COMPARE_GEQUAL && mark.depth_write == 0 &&
                mark.cull == NEBULA_CULL_BACK && mark.blend_op == NEBULA_BLEND_REPLACE && mark.blend_src == NEBULA_FACTOR_ONE && mark.blend_dst == NEBULA_FACTOR_ZERO &&
@@ -54,7 +55,7 @@ int main() {
     for (const u32 look : {LookChoices::cEnhanced, LookChoices::cTraced}) {
         const SilhouetteRim::BehindPass rim = SilhouetteRim::behindPass(look);
         expect(SilhouetteRim::drawsRim(look) && rim.depth_test == 1 && rim.depth_func == NEBULA_COMPARE_GREATER && rim.depth_write == 0 &&
-                   rim.cull == NEBULA_CULL_BACK && rim.blend_op == NEBULA_BLEND_ADD && rim.blend_src == NEBULA_FACTOR_SRC_ALPHA &&
+                   rim.cull == NEBULA_CULL_BACK && rim.blend_op == NEBULA_BLEND_ADD && rim.blend_src == NEBULA_FACTOR_DST_COLOR &&
                    rim.blend_dst == NEBULA_FACTOR_ONE && rim.color_write == 1 && rim.alpha_write == 0 && rim.stencil_func == NEBULA_STENCIL_OFF &&
                    rim.stencil_op == NEBULA_STENCIL_KEEP,
                "the enhanced and traced looks draw the rim strictly behind the depth and mark nothing for the fill's box");
@@ -62,8 +63,9 @@ int main() {
     f32 color[4];
     f32 shape[4];
     SilhouetteRim::rows(color, shape);
-    expect(color[2] > 1.0f && color[3] == 1.0f && shape[0] >= 2.0f && shape[1] > 0.0f && shape[1] < 0.1f,
-           "the rim's light passes white in a wide target, its edge whole, its exponent and core");
+    expect(color[0] > 0.0f && color[0] <= 1.0f && color[1] > 0.0f && color[1] <= 1.0f && color[2] > 0.0f && color[2] <= 1.0f && color[3] == 1.0f &&
+               shape[0] >= 2.0f && shape[1] > 0.0f && shape[1] < 0.1f,
+           "the rim adds at most the surface's own light again, its edge whole, its exponent and core");
 
     // A footprint as a decal (Game/Render/SurfaceDecal.hpp, W4d): the original look draws its quad; the others record it
     // while the host's picture takes decals, and draw the quad while it does not (P0-5: no look loses its prints).
