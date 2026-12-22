@@ -766,6 +766,17 @@ bool installed(Feature feature, const std::filesystem::path& directory) {
     return parts_in_place(feature == Feature::Xess ? Package::Xess : Package::Dlss, directory, &feature);
 }
 
+bool is_pinned(Package package, const std::filesystem::path& file) {
+    const Release& release = release_of(package);
+    for (std::size_t i = 0u; i < release.part_count; ++i) {
+        const Part& part = release.parts[i];
+        if (file.filename() != part.file) continue;
+        std::error_code error;
+        return std::filesystem::file_size(file, error) == part.size && !error && file_sha256(file) == part.sha256;
+    }
+    return false;
+}
+
 unsigned download_megabytes(Package package) {
     const Release& release = release_of(package);
     std::uint64_t bytes = 0u;

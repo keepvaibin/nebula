@@ -142,8 +142,8 @@ function(nebula_host_guard_link target)
     endif()
 endfunction()
 
-# Libraries only a movie (Media Foundation, D3D11 for its decoder), a download (WinHTTP) and the XeSS library's signature
-# check (WinTrust) call: loaded at that first call instead of before main. A library a back end does not import is
+# Libraries only a movie (Media Foundation, D3D11 for its decoder) and a download (WinHTTP) call: loaded at that first
+# call instead of before main. A library a back end does not import is
 # skipped by the linker (LNK4199). Direct3D 12 and the Windows Runtime (Bluetooth LE controllers, switch2_ble_win.cpp) are
 # delay-loaded so that the programs start on Windows 7, which has neither: renderer_d3d12.cpp says no card runs Direct3D 12
 # there before its first call (the start goes on with the next renderer), and switch2_ble_win.cpp calls the Windows
@@ -154,7 +154,7 @@ function(nebula_host_delay_loads target)
         # CreateDXGIFactory2).
         target_sources(${target} PRIVATE native/host/windows7_imports_win32.cpp)
         target_link_options(${target} PRIVATE /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll /DELAYLOAD:d3d11.dll
-            /DELAYLOAD:winhttp.dll /DELAYLOAD:wintrust.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
+            /DELAYLOAD:winhttp.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
             /DELAYLOAD:api-ms-win-core-winrt-error-l1-1-1.dll /IGNORE:4199)
         target_link_libraries(${target} PRIVATE delayimp)
     endif()
@@ -892,7 +892,9 @@ galaxy_test(galaxy_vendor_latency_tests SOURCES ${rt}/render/vendor_latency_test
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
 # The DLSS and XeSS downloader over a zip served from memory.
-galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render)
+galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render
+    ARGS "$<TARGET_FILE:galaxy_paths_probe>" "$<TARGET_FILE:galaxy_paths_probe_dep>")
+add_dependencies(galaxy_vendor_download_tests galaxy_paths_probe)
 galaxy_test(galaxy_os_hdr_tests SOURCES ${rt}/render/os_hdr_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_window_owner_tests SOURCES ${render_src}/window_owner_tests.cpp ${render_src}/window_owner.cpp)
 target_link_libraries(galaxy_window_owner_tests PRIVATE dwmapi)
