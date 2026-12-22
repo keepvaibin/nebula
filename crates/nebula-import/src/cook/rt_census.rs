@@ -85,8 +85,9 @@ pub const CLEAR_BODY: f32 = 0.10;
 /// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
 /// through it. Its body stays in CLEAR_BODY_RANGE.
 pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
+/// So is the crystal box an item stands in: bright green in the game, a faint grey-blue diamond at CLEAR_CRYSTAL.
 /// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
-pub const TINTED_CAGES: [(&str, &str); 5] = [("crystalcage*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
+pub const TINTED_CAGES: [(&str, &str); 6] = [("crystalcage*", "IndTex*"), ("crystalbox*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
 pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
 pub const CLEAR_CRYSTALS: [(&str, &str); 13] = [
     ("demopeachcastlegate", "StarPiece1_v*"),
@@ -348,7 +349,11 @@ pub const SPHERE_CASTS: [(&str, &str); 2] = [("ufobluestarcupsule", "FaceMat"), 
 /// whose program reads grey or white, took the hut's wood as rose-pink rims). The crystal body's hue is the record's
 /// colour alone (Agent 10, AAA 12-10), so each crystal whose program carries no hue holds a cast here.
 /// The cages' second IndTex (crystalcagem, crystalcages) is their cracks, a picture of its own: no cast.
-pub const CRYSTAL_CASTS: [(&str, &str); 9] = [
+pub const CRYSTAL_CASTS: [(&str, &str); 11] = [
+    // The box an item stands in: green in the game before any background, though its MAT0 alone is a pale blue (the
+    // green is its added sheen and what is set live), and a faint grey-blue diamond traced by its MAT0.
+    ("crystalbox", "IndTex*"),
+    ("crystalboxbreak", "IndTex*"),
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcagel", "IndTex*"),
     ("crystalcagelbreak", "IndTex*"),
@@ -365,10 +370,6 @@ pub const CRYSTAL_CASTS: [(&str, &str); 9] = [
 /// their stage's own: K0 (0 136 131) x (1 - MAT0) + the screen x MAT0, over the dark (Agent 3 12-10 20:33).
 pub const CRYSTAL_CAST_HUE: (f32, f32) = (150.0, 200.0);
 pub const CRYSTAL_CAST_SAT: (f32, f32) = (0.45, 0.85);
-/// The Star Bit boxes: their stage is the screen behind them times MAT0, cooked CRYSTAL_BOX_MAT0, a pale blue filter
-/// (Agent 3 12-10 20:33); each row's colour is that MAT0 over its largest channel. A placement's MAT0 is set live.
-pub const CRYSTAL_BOXES: [(&str, &str); 2] = [("crystalbox", "IndTex*"), ("crystalboxbreak", "IndTex*")];
-pub const CRYSTAL_BOX_MAT0: [f32; 3] = [161.0, 188.0, 238.0];
 /// Space Junk's blue (0.45 0.80 1.0, AAA 12-10) at hue 202 and saturation 0.55.
 pub const SPHERE_CAST_HUE: (f32, f32) = (185.0, 205.0);
 pub const SPHERE_CAST_SAT: (f32, f32) = (0.3, 0.7);
