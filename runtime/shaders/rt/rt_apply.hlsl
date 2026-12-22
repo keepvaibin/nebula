@@ -3,8 +3,8 @@
 // The traced picture, as two images the renderer puts over the scene's opaque layer: it multiplies the scene's colour
 // by Factor, then adds Added (out = scene x Factor + Added). Where the tracer knows a surface's own colour (S.base, a
 // 1), the scene's colour goes (Factor 0) and Added is the traced shading: the colour under full light, linear, by the
-// light the surface takes, the sun's (its traced visibility V, its facing), the sky's and the bounce's (I, where the
-// sky and bounce light ran; else the open sky by the near field's openness O), the lamps' (D), in the raster's own light
+// light the surface takes, the sun's (its traced visibility V, its facing) and in one the lamps', the sky's and the bounce's
+// (DiffuseOut = D + I; the open sky where neither ran), in the raster's own light
 // (rt_tone.hlsli: no exposure; a dark stage as dark as the game made it), so a ground under a low sun is darker than a
 // face square to it, as it is lit, and a shadow is the sky's share alone, the colour the sky and the bounce give it.
 // Then the display's range: a shoulder on the brightest channel that keeps the hue, so a lit highlight bends to white
@@ -15,13 +15,9 @@
 // Under the player, the landing cue (the menu's PLATFORMING LANDING SHADOW): airborne by default, a gentle soft disc
 // along his drop only while he is in the air, so where he will land shows; none while he stands on the ground, where
 // his boots' traced shadow is his only one. Every other shadow is the traced sun's and the lamps' alone.
-// The surface's specular picture (rt_reflect_out.hlsl: the reflections, or I's light over the specular albedo, the
-// lamps' highlights, the sun's highlight) adds over the diffuse, which takes the diffuse share its alpha holds.
-// The lamps' light D in light units goes to LampsSeen, which the next frame's gather and reflections read at the hits
-// the screen shows (rt_screen_lights).
+// The surface's specular picture (rt_reflect_out.hlsl: the reflections, the lamps' highlights, the sun's highlight) adds over the diffuse, which takes the diffuse share its alpha holds.
 // Where water, glass or ice of the clear layer stands in front of the opaque surface, its colour (rt_clear.hlsl, in the
-// display's range already) goes in place of the scene's; the raster leaves those draws out. The lamps' light the next
-// frame's hits read stays the opaque surface's.
+// display's range already) goes in place of the scene's; the raster leaves those draws out.
 // About a black hole's core (g_lens) the rays bend (rt_lens): the sky, the stars and what stands behind it are seen
 // warped about its black horizon, and the faces near it take its disc's warm and violet light.
 // Between the eye and what it sees, the air (a stage with air: rt_scatter.hlsl): the light it scatters toward the eye
@@ -29,8 +25,8 @@
 // between trees. Not over the sky: the game's sky is a picture with its own air painted in (the volume's reach of air
 // over it lifted Freezeflame's black aurora sky from 1 to 24 of 255, turned Ghostly's navy grey-white and paled
 // Dusty Dune's blue).
-// Pass constants: g_pass.w bit 0 the near field is bound (t13), bit 1 the lamps' D (t14), bit 2 I (t16), bit 3 the
-// specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none). The radiance
+// Pass constants: g_pass.w bit 0 the lamps' light as traced (t13), bit 1 the denoiser's diffuse (t14: the raw two are not read), bit 2 I
+// as traced (t16), bit 3 the specular picture (t17), bit 4 the air's scatter (t18), bit 5 the sun's V (t11; its part off: none). The radiance
 // cache is read for a thin sheet's far side (rt_sharc.hlsli rt_sharc_find_smooth).
 // Two builds: NEBULA_RT_LENS 1 (rt_apply_lens.hlsl) on a frame with a black hole in view, 0 on every other, with no bent ray in it.
 #ifndef NEBULA_RT_LENS
@@ -44,15 +40,16 @@
 #include "rt_fur.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
 #include "../pbr/exact_hit.hlsli"
+#include "rt_denoise_common.hlsli"  // denoise_filled
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
 Texture2D<float4> g_sun_v : register(t11);     // rgb V filtered (rt_sun_blur's last step)
 Texture2D<float4> g_material : register(t12);
-Texture2D<float2> g_near : register(t13);      // x V_near over time (rt_near_time.hlsl); bound where g_pass.w bit 0
-Texture2D<float4> g_lamps : register(t14);     // rgb D, the lamps' light filtered (rt_lights_space.hlsl's last step); bit 1
+Texture2D<float4> g_lamps : register(t13);     // rgb D as traced (rt_lights.hlsl); bit 0
+Texture2D<float4> g_diffuse : register(t14);   // DiffuseOut: rgb D + I, the light on the body from all but the sun; bit 1
 Texture2D<float4> g_base : register(t15);      // S.base: rgb the surface's colour under full light; bit 1
-Texture2D<float4> g_indirect : register(t16);  // rgb I, the sky and bounce light (rt_indirect_up.hlsl); bit 2
+Texture2D<float4> g_indirect : register(t16);  // rgb I as traced, the sky and bounce light (rt_indirect.hlsl); bit 2
 Texture2D<float4> g_mirror : register(t17);    // rgb the specular picture in light units, a the diffuse share; bit 3
 Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (rt_scatter.hlsl, rt_air_seen); bit 4
 // Matter Splatter's blurred edge picture (FallOutFieldDraw's mEdgeBlurred, a quarter of the frame), where g_clip.z has
@@ -60,7 +57,6 @@ Texture3D<float4> g_scatter : register(t18);   // the air in front, integrated (
 Texture2D<float4> g_edge_picture : register(t8);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_factor : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_added : register(u1);  // rgb what is added over the scene's colour
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_lamps_seen : register(u2);  // rgb D in light units (the next frame's hits)
 
 // The landing cue's modes (g_pass_value[2].y: RenderConfig::ray_tracing_landing_shadow): off, airborne, classic.
 static const uint kCueOff = 0u, kCueAirborne = 1u, kCueClassic = 2u;
@@ -306,7 +302,6 @@ void main(uint3 id : SV_DispatchThreadID) {
             g_lens_seen = rt_tone(seen);
             if (share >= 1.0f) {
                 apply_put(id.xy, float4(0.0f, 0.0f, 0.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
-                g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
                 return;
             }
         }
@@ -315,7 +310,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
         apply_put(id.xy, view == 1u ? float4(1.0f, 0.25f, 0.25f, 1.0f) : float4(1.0f, 1.0f, 1.0f, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
-        g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
     // The census of items (--diagnostics rt-items; rt_glue.cpp rt_print_items): the pixel's item, its pixels and the
@@ -369,7 +363,6 @@ void main(uint3 id : SV_DispatchThreadID) {
         } else {
             apply_put(id.xy, float4(hot, hot, hot, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
         }
-        g_lamps_seen[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         return;
     }
     const float turned = dot(smooth_, rt_sun_about(smooth_));
@@ -380,10 +373,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 eye_place = place_at(pixel.xy);
     const float3 eye_way = dot(eye_place, eye_place) > 0.0f ? normalize(-eye_place) : smooth_;
     const bool sun_traced = (g_more.z & 1u) != 0u;
-    // The sky's light by how open the surface is to it near by (O: a foot's contact, a corner; 1 in the reference).
-    const float open_ = (g_pass.w & 1u) != 0u ? saturate(g_near.Load(pixel).x) : 1.0f;
-    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed but for the near field's contact shade.
-    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : open_.xxx;
+    // The sun's V as traced (g_pass.w bit 5); with its part off, unshadowed.
+    const float3 reached = !sun_traced ? float3(0.0f, 0.0f, 0.0f) : (g_pass.w & 32u) != 0u ? saturate(g_sun_v.Load(pixel).rgb) : float3(1.0f, 1.0f, 1.0f);
     // What it is made of (rt_mirror.hlsli), as a ray finds it. A face turned from the sun takes none of it, but for a thin
     // sheet (a leaf, a petal, a crown of leaves: PbrLook::behind), whose far side the sun lights (rt_sun.hlsl traces V from
     // that side), and for one where light wanders inside (skin, fruit, snow), whose shade's edge is soft and warm (PbrLook::wrap,
@@ -397,14 +388,20 @@ void main(uint3 id : SV_DispatchThreadID) {
                                     scatters ? rt_item_bend(own_at, g_item_map.Load(pixel).y) : kRtFlat);
     const float3 v = pbr_scattered_shadow(reached * (1.0f - g_material.Load(pixel).a), made.scatter);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
-    // The sky's and the bounce's light as the surface takes it: I where the sky and bounce light ran (it holds the near
-    // field's openness where that ran with it), held to its limits against the open sky; else the open sky by O.
-    float3 sky_seen = sky * open_;
-    if ((g_pass.w & 4u) != 0u) {
-        sky_seen = rt_indirect_held(g_indirect.Load(pixel).rgb);
+    // The lamps', the sky's and the bounce's light on it, in one: the denoiser's, or where another denoiser follows this frame's rays
+    // (a pixel the checkerboard left out by those beside it), in the light units the specular picture is kept in.
+    float3 light = sky;
+    if ((g_pass.w & 2u) != 0u) {
+        light = max(g_diffuse.Load(pixel).rgb, 0.0f);
+    } else {
+        float4 raw;
+        if ((g_pass.w & 4u) != 0u && denoise_filled(g_indirect, g_guide, pixel.xy, guide, raw)) {
+            light = rt_indirect_held(raw.rgb);
+        }
+        if ((g_pass.w & 1u) != 0u && denoise_filled(g_lamps, g_guide, pixel.xy, guide, raw)) {
+            light += max(raw.rgb, 0.0f);
+        }
     }
-    // The light it takes, in the light units the lamps and the specular picture are kept in (the display's).
-    const float3 lamps = (g_pass.w & 2u) != 0u ? max(g_lamps.Load(pixel).rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float cue = 1.0f;
     if ((g_more.z & 8192u) != 0u) {
         cue = landing_cue(pixel.xy, smooth_, dot(v, kLuminance));
@@ -416,7 +413,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 to_eye, to_sun;
     rt_in_frame(smooth_, eye_way, rt_sun_about(smooth_), to_eye, to_sun);
     const float3 sun_shown = furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way)) : pbr_light_body(made, shares, to_sun) * kPbrPi;
-    float3 light = sky_seen;  // from every side
     // The light as it falls, past white too (no console clamp at white): the display curve (rt_tone.hlsli rt_shoulder)
     // rolls a blazing sunlit face toward white keeping its hue, so the sun's highlights and the shade beside them keep
     // their whole range.
@@ -425,13 +421,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         light += rt_accretion(place_at(pixel.xy), smooth_);
     }
 #endif
-    // The lamps' light, for the next frame's hits the screen shows.
-    g_lamps_seen[id.xy] = rt_finite(float4(lamps, 0.0f));
     const float4 mirror = (g_pass.w & 8u) != 0u ? g_mirror.Load(pixel) : float4(0.0f, 0.0f, 0.0f, 1.0f);
     if (view != 0u) {
         const float3 shown = view == 1u ? (base.a > 0.5f ? float3(0.2f, 0.9f, 0.2f) : float3(0.2f, 0.3f, 1.0f)) * (0.4f + 0.6f * saturate(turned))
                            : view == 2u ? rt_lin(base.rgb)
-                           : view == 3u ? (square * saturate(turned) + light + lamps) * 0.5f  // the sun's, the sky's and the lamps'
+                           : view == 3u ? (square * saturate(turned) + light) * 0.5f  // the sun's, and the sky's and the lamps'
                            : view == 5u ? max(mirror.rgb, 0.0f)
                            : view >= 6u ? ((g_pass.w & 4u) != 0u ? max(g_indirect.Load(pixel).rgb, 0.0f) : sky) * 0.5f
                            : square * saturate(turned) * 0.5f;
@@ -450,7 +444,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light. All of it by
     // the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
     // specular picture's, or where none was made the light from every side.
-    const float3 around = pbr_flesh_light(light * cue + lamps, made.scatter);
+    const float3 around = pbr_flesh_light(light * cue, made.scatter);
     const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
     // A thin sheet's far side takes its own side's light (the radiance cache's), through it toward the eye by its `behind` and
     // `straight` shares; its near side's light here passed the face's own light through to itself (W5 thin-sheet

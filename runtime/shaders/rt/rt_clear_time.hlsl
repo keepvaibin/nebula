@@ -8,7 +8,7 @@
 // one ray. Averaged after them, a glint's thousand counted as one, and water and crystal read darker the noisier they were.
 // The history is held inside what this frame shows over three by three pixels of the same item and face (kFacetAgree), their mean give or
 // take 1.25 of their spread, so a wave's or a moving reflection's change is taken at once; the pixel's own ray does not widen
-// that. A spike is first brought down to what a ray brings there (rt_outlier, every signal's one limit).
+// that. A spike is first brought down to what a ray brings there (rt_outlier).
 // The frames it holds are counted: a pixel just come into view is the mean of its face about it for the most part, then takes a
 // half, a third, as its frames come, where a fixed eighth kept its first ray's grain in it for as many frames. The cover (a) is this frame's: the renderer draws rgb over the scene by
 // it (RenderCore::rt_clear_over), so an edge stays where it is.
@@ -37,6 +37,12 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_shown : register(u1);  // as the render
 // The frames the average holds at most: water's waves move its reflections every frame, so a short memory.
 float most_frames() {
     return 8.0f * rt_history_scale();
+}
+
+// The light of a ray that does meet a light here, as a rule: the squares' sum over the light's (a light one ray in forty meets at forty
+// times the mean is forty by this, not one), from the rays about the pixel, or the history's own light, the larger.
+float ray_light(float first, float square, float was) {
+    return max(first > 1e-6f ? square / first : 0.0f, max(was, 0.0f));
 }
 
 float rt_luma(float3 c) {
@@ -174,10 +180,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     // The pixel's own ray, first held to what a ray brings there (a filled pixel is its neighbours' mean already).
     float3 here = raw.rgb;
     if (!skipped && (taps >= 3.0f || known)) {
-        RtShort was;
-        was.mean = known ? rt_luma(sum / weight) : 0.0f;
-        was.spread = 0.0f;
-        here *= min(1.0f, rt_outlier(rt_ray_light(lum_first, lum_square, was)) / max(rt_luma(here), 1e-6f));
+        const float was = known ? rt_luma(sum / weight) : 0.0f;
+        here *= min(1.0f, rt_outlier(ray_light(lum_first, lum_square, was > 1e-6f ? was : 0.0f)) / max(rt_luma(here), 1e-6f));
     }
     if (!skipped || taps == 0.0f) {
         first += here;
@@ -206,7 +210,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     // The history's age by how much of the reprojected footprint is the same surface: half or more keeps it whole
-    // (rt_near_time.hlsl's rule), a sliver beside a disocclusion little.
+    // (rt_sun_time.hlsl's rule), a sliver beside a disocclusion little.
     const float count = min(rt_revalidated(frames / weight) * saturate(weight * 2.0f) + 1.0f, most_frames());
     put(id, guide, lerp(clamp(sum / weight, max(mean - room, 0.0f), mean + room), here, 1.0f / count), count, raw.a);
 }

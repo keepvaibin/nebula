@@ -9,6 +9,7 @@
 #include "galaxy/render/render_config.h"
 #include "render/rt/rt_backend_d3d12.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
@@ -140,23 +141,33 @@ bool the_dlssd_options_pin_the_latest_model() {
     return ok;
 }
 
-// The built-in denoiser: temporal, variance, three a-trous steps 1, 2 and 4 apart, each writing a half float, the
-// variance before the steps that read it.
+// The built-in denoiser: five passes over the two signals, in their order, each its own shader and node, each writing half floats alone.
+// Planted: a pass out of its place, a pass that writes bytes.
 bool the_builtin_denoiser_has_five_half_float_passes() {
     bool ok = expect(kBuiltInPassCount == 5u, "five passes");
     const BuiltInPass* p = builtin_denoiser_passes();
-    ok &= expect(p[0].step == BuiltInStep::Temporal && p[0].shader == RtShader::LightsTime, "1: the temporal pass");
-    ok &= expect(p[1].step == BuiltInStep::Variance && p[1].shader == RtShader::LightsVariance && p[1].writes == ImageFormat::R16f,
-                 "2: the variance pass, its deviation in R16F");
-    const std::uint8_t spacing[3] = {1u, 2u, 4u};
-    for (unsigned i = 0; i < 3u; ++i) {
-        ok &= expect(p[2u + i].step == BuiltInStep::Atrous && p[2u + i].shader == RtShader::LightsSpace && p[2u + i].spacing == spacing[i],
-                     "3-5: the a-trous steps 1, 2 and 4 apart");
-    }
-    for (std::size_t i = 0; i < kBuiltInPassCount; ++i) {
-        ok &= expect(is_half_float(p[i].writes), "every pass writes a half float");
-        ok &= expect(p[i].node != nullptr && std::strncmp(p[i].node, "lights-", 7u) == 0, "each names its node");
-    }
+    const BuiltInPass want[] = {{BuiltInStep::PreBlur, RtShader::DenoisePreblur, ImageFormat::Rgba16f, "denoise-preblur"},
+                                {BuiltInStep::Temporal, RtShader::DenoiseTemporal, ImageFormat::Rgba16f, "denoise-temporal"},
+                                {BuiltInStep::HistoryFix, RtShader::DenoiseHistoryFix, ImageFormat::Rgba16f, "denoise-history-fix"},
+                                {BuiltInStep::Blur, RtShader::DenoiseBlur, ImageFormat::Rgba16f, "denoise-blur"},
+                                {BuiltInStep::PostBlur, RtShader::DenoisePostblur, ImageFormat::Rgba16f, "denoise-postblur"}};
+    const auto right = [&want](const BuiltInPass* passes) {
+        for (std::size_t i = 0; i < kBuiltInPassCount; ++i) {
+            if (passes[i].step != want[i].step || passes[i].shader != want[i].shader || !is_half_float(passes[i].writes) || passes[i].node == nullptr ||
+                std::strcmp(passes[i].node, want[i].node) != 0) {
+                return false;
+            }
+        }
+        return true;
+    };
+    ok &= expect(right(p), "before the blur over time, over time, its young pixels, the blur, the last: each its shader and node, in half floats");
+    BuiltInPass planted[kBuiltInPassCount];
+    std::copy(p, p + kBuiltInPassCount, planted);
+    std::swap(planted[1], planted[2]);
+    ok &= expect(!right(planted), "a pass out of its place is told");
+    std::swap(planted[1], planted[2]);
+    planted[4].writes = ImageFormat::Rgba8;
+    ok &= expect(!right(planted), "a pass that writes bytes is told");
     ok &= expect(!is_half_float(ImageFormat::Rgba8) && !is_half_float(ImageFormat::Rgba32f), "the check refuses other formats");
     ok &= expect(kRtSameFacing == 0.96f, "a history or tap keeps its facing within 0.96");
     return ok;

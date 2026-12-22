@@ -1,0 +1,84 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+// The unified denoiser's third pass: a pixel new on the picture (uncovered, or its light just changed) has a frame or two of rays behind it
+// and would show their grain. Until it has four it takes the older averages of its own surface from as far as sixteen pixels about it, less
+// of them with each frame of its own. A pixel with four or more is handed on as it is: nearly all of a picture, for a load and a store.
+#include "rt_denoise_common.hlsli"
+
+Texture2D<float4> g_diffuse : register(t9);   // rgb, a the frames
+Texture2D<float4> g_specular : register(t10);
+Texture2D<float4> g_guide : register(t11);
+Texture2D<float4> g_move : register(t12);     // z the lobe's roughness
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);
+
+static const float kYoung = 4.0f;  // frames
+static const uint kTaps = 16u;
+
+// A pixel: its young signals filled, the others handed on.
+void fix_pixel(uint2 id, int2 size) {
+    const int2 pixel = int2(id);
+    const int3 here = int3(pixel, 0);
+    float4 diffuse = g_diffuse.Load(here), specular = g_specular.Load(here);
+    const bool young_d = diffuse.a < kYoung, young_s = specular.a < kYoung;
+    [branch] if (young_d || young_s) {
+        const float4 guide = g_guide.Load(here);
+        if (guide.a != 0.0f) {
+            const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
+            const float rough = g_move.Load(here).z, turn = denoise_turn(id, g_more.y);
+            // The step between taps, pixels: eight for a pixel with nothing behind it, four for one that is nearly done.
+            const float reach_d = 2.0f * lerp(8.0f, 4.0f, saturate(diffuse.a / kYoung));
+            const float reach_s = 2.0f * lerp(8.0f, 4.0f, saturate(specular.a / kYoung)) * smoothstep(0.0f, 0.25f, rough);
+            const float room = 0.004f * guide.r + 1.0f;
+            // Its own light counts for the frames behind it, a neighbour's for a share of its.
+            float weight_d = 0.25f + diffuse.a, weight_s = 0.25f + specular.a;
+            float3 sum_d = diffuse.rgb * weight_d, sum_s = specular.rgb * weight_s;
+            [loop] for (uint k = 0u; k < kTaps; ++k) {
+                const float2 disc = denoise_tap(k, kTaps, turn);
+                [unroll] for (uint signal = 0u; signal < 2u; ++signal) {
+                    if (signal == 0u ? !young_d : !young_s) {
+                        continue;
+                    }
+                    const int2 at = pixel + int2(floor(disc * (signal == 0u ? reach_d : reach_s) + 0.5f));
+                    if (any(at < 0) || any(at >= size) || all(at == pixel)) {
+                        continue;
+                    }
+                    const float4 there = g_guide.Load(int3(at, 0));
+                    if (!denoise_same_item(guide, there)) {
+                        continue;
+                    }
+                    const float facing = dot(rt_unpack_normal(there.a), normal);
+                    const float w = denoise_plane(denoise_place(at, there.r), place, normal, room) *
+                                    (signal == 0u ? rt_diffuse_facing(facing) : rt_specular_facing(facing, rough));
+                    if (!(w > 0.0f)) {
+                        continue;
+                    }
+                    if (signal == 0u) {
+                        const float4 d = g_diffuse.Load(int3(at, 0));
+                        const float by = w * min(d.a, 8.0f) * 0.5f;
+                        sum_d += d.rgb * by;
+                        weight_d += by;
+                    } else {
+                        const float4 s = g_specular.Load(int3(at, 0));
+                        const float by = w * min(s.a, 8.0f) * 0.5f;
+                        sum_s += s.rgb * by;
+                        weight_s += by;
+                    }
+                }
+            }
+            diffuse.rgb = young_d ? sum_d / weight_d : diffuse.rgb;
+            specular.rgb = young_s ? sum_s / weight_s : specular.rgb;
+        }
+    }
+    g_diffuse_out[id] = rt_finite(diffuse);
+    g_specular_out[id] = rt_finite(specular);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint width, height;
+    g_diffuse_out.GetDimensions(width, height);
+    if (id.x < width && id.y < height) {
+        fix_pixel(id.xy, int2(width, height));
+    }
+}

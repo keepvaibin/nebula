@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The sun filter's second pass: V averaged with what the same surface point had in the frames before,
 // found by where it was (S.motion) and taken only where the pixel there was the same object at the same depth. At
-// most 16 frames: a shadow must follow its moving caster (the lights keep 32). The history is held inside what this
+// most kRtSunFrames, whatever the frame rate: a shadow must follow its moving caster. The history is held inside what this
 // frame's rays saw around the pixel (their mean, give or take 1.25 of their spread, over five by five pixels of the
 // same object; the spread never under what 25 rays leave open, rt_toss_error). The pixel's own ray does not widen that: one
 // toss let any history through in the half of the frames that agreed with it, a caster's trail in specks.
@@ -22,7 +22,7 @@
 #include "rt_history.hlsli"
 
 Texture2D<float4> g_raw : register(t9);             // rgb V, a the occluder's distance (kNoOccluder: none)
-Texture2D<float4> g_history : register(t10);        // the frame before's averages: rgb V, a frames / 16
+Texture2D<float4> g_history : register(t10);        // the frame before's averages: rgb V, a its age and dark run (rt_age_with)
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_guide_before : register(t12);
 Texture2D<float4> g_motion : register(t13);         // xy the move in pixels, z the distance before (0: not known)
@@ -48,11 +48,6 @@ bool in_penumbra(int2 tile) {
 
 // The rays' spread about a new pixel from which its surface's mean crosses a shadow's edge.
 static const float kEdgeSpread = 0.25f;
-// The most frames a history holds: 16 at 60 frames a second, as many seconds at any rate.
-float most_frames() {
-    return 16.0f * rt_history_scale();
-}
-
 // How far the point of pixel `p` moved by itself since the frame before, in pixels: where it was, less where the eye's move alone puts it.
 float moved_itself(int2 p, float away, float2 motion) {
     const float4 at = float4(rt_eye_ray(g_ray, float2(p) + 0.5f) * away, 1.0f);
@@ -113,7 +108,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     const float own_distance = raw.a >= 0.0f && raw.a < kNoOccluder ? raw.a : 0.0f;
     // Raw signals: copied through. A face turned from the sun keeps an age of 0: no history for the frame after, no tap for the blur.
     if (guide.a == 0.0f || raw.a < 0.0f || !penumbra) {
-        g_out[id.xy] = rt_finite(float4(raw.rgb, raw.a < 0.0f ? 0.0f : 1.0f));
+        g_out[id.xy] = rt_finite(float4(raw.rgb, raw.a < 0.0f ? 0.0f : rt_age_with(1.0f, 0.0f)));
         g_distance[id.xy] = rt_finite(own_distance);
         return;
     }
@@ -219,7 +214,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
         // lit ones (a hard shadow's side of its edge) says so for itself: three quarters of the mean there were light in full shade, and
         // skin, whose curve lifts a faint light (pbr_scattered_shadow), showed it as a brown rim on a walking leg.
         const bool edge = max(spread.r, max(spread.g, spread.b)) > kEdgeSpread && all(raw.rgb < 0.05f);
-        g_out[id.xy] = rt_finite(float4(lerp(mean, raw.rgb, edge ? 1.0f : 0.25f), 1.0f / most_frames()));
+        g_out[id.xy] = rt_finite(float4(lerp(mean, raw.rgb, edge ? 1.0f : 0.25f), rt_age_with(1.0f / kRtSunFrames, 0.0f)));
         g_distance[id.xy] = rt_finite(distance_now);
         return;
     }
@@ -227,18 +222,18 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 local 
     // 1 where all four are): a pixel next to a disocclusion, a sliver of its footprint matched, takes an age in
     // proportion (twice the matched share) rather than the sliver's whole age, which held the ghost a moving edge
     // trails. Half the footprint or more keeps the whole age.
-    const float count = min(rt_revalidated(frames / weight * most_frames()) * saturate(weight * 2.0f) + 1.0f,
-                            rt_moved_frames(most_frames(), max(moved, stirred), rt_history_scale()));
-    const float share = max(1.0f / count, 1.0f / most_frames());
+    const float count = min(rt_revalidated(frames / weight * kRtSunFrames) * saturate(weight * 2.0f) + 1.0f,
+                            rt_moved_frames(kRtSunFrames, max(moved, stirred)));
+    const float share = max(1.0f / count, 1.0f / kRtSunFrames);
     const float3 held = clamp(sum / weight, low, high);
-    const float told = taps >= 9.0f ? rt_toss_told(max(spread.r, max(spread.g, spread.b)), count, rt_history_scale()) : 0.0f;
+    const float told = taps >= 9.0f ? rt_toss_told(max(spread.r, max(spread.g, spread.b)), count) : 0.0f;
     run = rt_dark_run(run < 1.0e8f ? run : 0.0f, rays_about, lit_about <= 0.0f);
     const float3 now = rt_dark_gone(run) ? float3(0.0f, 0.0f, 0.0f) : lerp(lerp(held, mean, max(0.5f * moved, told)), raw.rgb, share);
-    g_out[id.xy] = rt_finite(float4(now, rt_age_with(count / most_frames(), run)));
+    g_out[id.xy] = rt_finite(float4(now, rt_age_with(count / kRtSunFrames, run)));
     const float before = distance_weight > 0.01f ? distance_was / distance_weight : 0.0f;
     // No caster met by any of the rays about it: gone, as fast as the shadow's own history goes, else slowly (the thin edge of
     // a wide penumbra has frames like that).
-    const float gone = hits > 0.0f || taps < 9.0f ? 0.0f : max(moved, 0.1f / rt_history_scale());
+    const float gone = hits > 0.0f || taps < 9.0f ? 0.0f : max(moved, 0.1f);
     g_distance[id.xy] = rt_finite(before > 0.0f && distance_now > 0.0f ? lerp(before, distance_now, max(max(share, 0.2f), moved))
                                                                        : max(before * (1.0f - gone), distance_now));
 }

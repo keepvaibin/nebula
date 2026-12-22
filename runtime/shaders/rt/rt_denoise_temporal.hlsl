@@ -1,0 +1,202 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+// The unified denoiser's second pass: each signal over time, by two averages of fixed lengths (rt_history.hlsli rt_remember): the slow of
+// up to 30 frames is the light shown, the fast of 5 says where the light has gone, in its luma and both chromas. No length follows the
+// frame rate.
+// The diffuse is found by its surface's move, the specular by its image's (rt_denoise_preblur.hlsl): one place each, tested for the same
+// surface there (rt_footprint) and read between its pixels by a cubic of five filtered reads where all four about the place are the
+// surface's own, inside those four's range (never negative, never past them). Where the image's place shows another surface the
+// surface's own place is read and its age cut short, so the light starts near what it was.
+// Writes the averages, and for the blurs how far each signal strays from frame to frame and pixel to pixel, both together: the variance
+// about the pixel is never dropped, however old its history.
+// Pass constants: g_pass.w bit 0 the frame before's averages are there.
+#include "rt_denoise_common.hlsli"
+
+Texture2D<float4> g_diffuse : register(t9);
+Texture2D<float4> g_specular : register(t10);
+Texture2D<float4> g_guide : register(t11);
+Texture2D<float4> g_guide_before : register(t12);
+Texture2D<float4> g_motion : register(t13);
+Texture2D<float4> g_move : register(t14);  // xy the image's move, z the lobe's roughness, w the frames it may hold
+Texture2D<float4> g_diffuse_slow_before : register(t15);   // rgb, a the frames
+Texture2D<float4> g_diffuse_fast_before : register(t16);   // rgb, a the spread
+Texture2D<float4> g_specular_slow_before : register(t17);
+Texture2D<float4> g_specular_fast_before : register(t18);
+SamplerState g_linear : register(s0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_slow : register(u0);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_fast : register(u1);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_slow : register(u2);
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_fast : register(u3);
+// x, y the diffuse's and the specular's spread, perceived; z the diffuse's change; a -1 where the diffuse changed (rt_reactive.hlsl)
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_noise : register(u4);
+RT_FORMAT(r16f) RWTexture2D<float> g_specular_changed : register(u5);  // 1 where the specular changed (rt_reactive.hlsl)
+
+struct About {
+    float3 mean;          // the light of the 3 x 3 of the pixel's surface
+    float3 middle, room;  // perceived: their mean, their spread
+    float count;
+};
+struct Sums {
+    float3 light, first, square;
+    float count;
+};
+void sums_add(inout Sums s, float3 light) {
+    const float3 v = rt_perceive(light);
+    s.light += light;
+    s.first += v;
+    s.square += v * v;
+    s.count += 1.0f;
+}
+About sums_about(Sums s) {
+    About a;
+    const float n = max(s.count, 1.0f);
+    a.count = s.count;
+    a.mean = s.light / n;
+    a.middle = s.first / n;
+    a.room = sqrt(max(s.square / n - a.middle * a.middle, 0.0f));
+    return a;
+}
+
+// What the frame before remembers about `centre` (a pixel's middle there), from the four pixels `taken` names. False: nothing.
+bool memory_at(Texture2D<float4> slow, Texture2D<float4> fast, float2 centre, uint taken, float2 size, out RtMemory m) {
+    m.slow = m.fast = float3(0.0f, 0.0f, 0.0f);
+    m.frames = m.spread = 0.0f;
+    const float2 at = centre - 0.5f, corner = floor(at), part = at - corner;
+    float3 least = float3(1.0e9f, 1.0e9f, 1.0e9f), most = float3(0.0f, 0.0f, 0.0f);
+    float weight = 0.0f;
+    [unroll] for (int tap = 0; tap < 4; ++tap) {
+        if ((taken >> uint(tap) & 1u) == 0u) {
+            continue;
+        }
+        const int2 offset = int2(tap & 1, tap >> 1);
+        const int3 from = int3(int2(corner) + offset, 0);
+        const float4 s = slow.Load(from);
+        if (!(s.a > 0.0f)) {
+            taken &= ~(1u << uint(tap));
+            continue;
+        }
+        const float4 f = fast.Load(from);
+        const float w = (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y);
+        m.slow += s.rgb * w;
+        m.fast += f.rgb * w;
+        m.frames += s.a * w;
+        m.spread += f.a * w;
+        least = min(least, s.rgb);
+        most = max(most, s.rgb);
+        weight += w;
+    }
+    const bool found = weight >= 0.01f;
+    weight = max(weight, 0.01f);
+    m.slow /= weight;
+    m.fast /= weight;
+    m.frames = m.frames / weight * saturate(2.0f * weight);  // a sliver of its surface is little to go by
+    m.spread /= weight;
+    [branch] if (taken == 15u && any(part > 0.02f) && any(part < 0.98f)) {
+        // Catmull-Rom by five filtered reads: the four corners' shares are next to nothing.
+        const float4 across = rt_cubic(part.x), down = rt_cubic(part.y);
+        const float2 mid = float2(across.y + across.z, down.y + down.z);
+        const float2 inner = (corner + 0.5f + float2(across.z, down.z) / mid) / size;
+        const float2 low = (corner - 0.5f) / size, high = (corner + 2.5f) / size;
+        const float w0 = mid.x * mid.y, w1 = across.x * mid.y, w2 = across.w * mid.y, w3 = mid.x * down.x, w4 = mid.x * down.w;
+        const float3 sum = slow.SampleLevel(g_linear, inner, 0.0f).rgb * w0 + slow.SampleLevel(g_linear, float2(low.x, inner.y), 0.0f).rgb * w1 +
+                           slow.SampleLevel(g_linear, float2(high.x, inner.y), 0.0f).rgb * w2 +
+                           slow.SampleLevel(g_linear, float2(inner.x, low.y), 0.0f).rgb * w3 +
+                           slow.SampleLevel(g_linear, float2(inner.x, high.y), 0.0f).rgb * w4;
+        m.slow = clamp(sum / (w0 + w1 + w2 + w3 + w4), least, most);
+    }
+    return found;
+}
+
+// A pixel of a surface: both signals averaged.
+void remember_pixel(uint2 id, int2 size) {
+    const int2 pixel = int2(id);
+    const int3 here = int3(pixel, 0);
+    const float4 guide = g_guide.Load(here);
+    const float3 normal = rt_unpack_normal(guide.a);
+    const float4 own_d = g_diffuse.Load(here), own_s = g_specular.Load(here), move = g_move.Load(here);
+    Sums sum_d = (Sums)0, sum_s = (Sums)0;
+    [unroll] for (int y = -1; y <= 1; ++y) {
+        [unroll] for (int x = -1; x <= 1; ++x) {
+            const int3 at = int3(pixel + int2(x, y), 0);
+            if (any(at.xy < 0) || any(at.xy >= size)) {
+                continue;
+            }
+            const bool middle = x == 0 && y == 0;
+            if (!middle && !rt_same_surface_now(guide, g_guide.Load(at))) {
+                continue;
+            }
+            const float4 d = g_diffuse.Load(at), s = g_specular.Load(at);
+            if (d.a >= 0.0f) {
+                sums_add(sum_d, d.rgb);
+            }
+            if (s.a >= 0.0f) {
+                sums_add(sum_s, s.rgb);
+            }
+        }
+    }
+    const About about_d = sums_about(sum_d), about_s = sums_about(sum_s);
+    RtMemory was_d = (RtMemory)0, was_s = (RtMemory)0;
+    if ((g_pass.w & 1u) != 0u && g_kept.z != 0u) {
+        const float4 motion = g_motion.Load(here);
+        if (motion.z > 0.0f) {
+            const float3 carried = rt_normal_before(normal);
+            const bool moves = rt_surface_moves(pixel, guide.r, motion);
+            const float2 stood = float2(pixel) + 0.5f + motion.xy, seen = float2(pixel) + 0.5f + move.xy;
+            float3 then;
+            const uint taken = rt_footprint(g_guide_before, int2(floor(stood - 0.5f)), size, guide, motion.z, carried, moves, kRtSameFacing, then);
+            const bool known = memory_at(g_diffuse_slow_before, g_diffuse_fast_before, stood, taken, float2(size), was_d);
+            was_d.frames = known ? rt_revalidated(was_d.frames) : 0.0f;
+            // The image's place: a point of the surface's plane there.
+            const float3 on = rt_eye_ray(g_ray_before, stood) * motion.z, ray = rt_eye_ray(g_ray_before, seen);
+            const float along = dot(ray, then);
+            const float away = along < -1e-4f ? dot(on, then) / along : -1.0f;
+            bool found = false;
+            if (away > 0.0f) {
+                float3 ignored;
+                const uint image = rt_footprint(g_guide_before, int2(floor(seen - 0.5f)), size, guide, away, then, true, 0.9f, ignored);
+                found = memory_at(g_specular_slow_before, g_specular_fast_before, seen, image, float2(size), was_s);
+            }
+            if (!found && memory_at(g_specular_slow_before, g_specular_fast_before, stood, taken, float2(size), was_s)) {
+                was_s.frames = min(was_s.frames, kRtFreshFrames);
+                found = true;
+            }
+            was_s.frames = found ? rt_revalidated(was_s.frames) : 0.0f;
+        }
+    }
+    float changed_d = 0.0f, changed_s = 0.0f;
+    RtMemory d = was_d, s = was_s;
+    if (about_d.count > 0.0f) {
+        d = rt_remember(was_d, own_d.a >= 0.0f ? own_d.rgb : about_d.mean, about_d.mean, about_d.middle, about_d.room, kRtSlowFrames, changed_d);
+    }
+    if (about_s.count > 0.0f) {
+        s = rt_remember(was_s, own_s.a >= 0.0f ? own_s.rgb : about_s.mean, about_s.mean, about_s.middle, about_s.room, max(move.w, 1.0f), changed_s);
+    }
+    g_diffuse_slow[id] = rt_finite(float4(d.slow, d.frames));
+    g_diffuse_fast[id] = rt_finite(float4(d.fast, d.spread));
+    g_specular_slow[id] = rt_finite(float4(s.slow, s.frames));
+    g_specular_fast[id] = rt_finite(float4(s.fast, s.spread));
+    // Over space and over time at once, never the one for the other.
+    const float stray_d = sqrt(about_d.room.x * about_d.room.x + d.spread * d.spread), stray_s = sqrt(about_s.room.x * about_s.room.x + s.spread * s.spread);
+    const bool lit_d = was_d.frames >= 1.0f && changed_d > 0.5f && rt_apart(rt_perceive(d.slow), rt_perceive(was_d.slow)) > 0.2f;
+    const bool lit_s = was_s.frames >= 1.0f && changed_s > 0.5f && rt_apart(rt_perceive(s.slow), rt_perceive(was_s.slow)) > 0.2f;
+    g_noise[id] = rt_finite(float4(stray_d, stray_s, changed_d, lit_d ? -1.0f : 1.0f));
+    g_specular_changed[id] = lit_s ? 1.0f : 0.0f;
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    uint width, height;
+    g_diffuse_slow.GetDimensions(width, height);
+    if (id.x < width && id.y < height) {
+        if (g_guide.Load(int3(id.xy, 0)).a != 0.0f) {
+            remember_pixel(id.xy, int2(width, height));
+        } else {
+            g_diffuse_slow[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_diffuse_fast[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_specular_slow[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_specular_fast[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_noise[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+            g_specular_changed[id.xy] = 0.0f;
+        }
+    }
+}

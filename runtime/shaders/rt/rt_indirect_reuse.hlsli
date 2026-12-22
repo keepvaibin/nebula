@@ -8,15 +8,16 @@
 // side's light and the pixel's own share of that light was cut as if the neighbour had looked for it and found none: the shaded
 // side of a corner stood 2 to 11 times too bright, the lit side at 0.6 to 0.9 of its light.
 // C++ compiles this file too (rt_reuse_tests.cpp): the shared estimate in a room with a wall against the mean of plain rays.
-// Asks its includer for gi_sees(at, normal, sample): whether a sample is in sight of a surface (and past what the near field
-// covers there).
+// Asks its includer for gi_sees(at, normal, sample): whether a sample is in sight of a surface.
 #ifndef NEBULA_RT_INDIRECT_REUSE_HLSLI
 #define NEBULA_RT_INDIRECT_REUSE_HLSLI
 
 #include "rt_sampling.hlsli"
 
-static const float kMostJacobian = 10.0f;
-static const uint kGiOthers = 4u;  // the pixel's own reservoir of the frame before and three neighbours
+// A sample is moved between two receivers only where the solid angle it covers changes by no more than three times either way. Past that it is
+// not shared at all, by the one rule for either of them (gi_jacobian): a change cut to the bound would bring light that is not there.
+static const float kMostJacobian = 3.0f;
+static const uint kGiOthers = 3u;  // the pixel's own reservoir of the frame before and two neighbours
 
 struct GiReservoir {
     float3 at;     // the sample's place (eye space of this frame)
@@ -41,7 +42,7 @@ float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
 
 // The sample seen from receiver `x` rather than from `q`: the Jacobian of the solid angle it covers, (|cos at the sample
 // toward x| / |toward q|) * (distance to q / distance to x)^2 (the reconnection shift's; ReSTIR course notes 2023 eq.
-// 6.15). Below 0 where it cannot be moved: degenerate, or over kMostJacobian. The one rule for a sample either of them drew, so
+// 6.15). Below 0 where it cannot be moved: degenerate, or outside 1 / kMostJacobian to kMostJacobian. The one rule for a sample either of them drew, so
 // what the neighbour may not bring the pixel's own ray answers for whole.
 float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     const float3 to_r = x - sample_at, to_q = q - sample_at;
@@ -55,7 +56,7 @@ float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
         return -1.0f;
     }
     const float jacobian = cos_r / cos_q * far_q / far_r;
-    return jacobian <= kMostJacobian ? jacobian : -1.0f;
+    return jacobian <= kMostJacobian && jacobian * kMostJacobian >= 1.0f ? jacobian : -1.0f;
 }
 
 // The pixel's reservoir of its new sample and `count` others. `fresh`: a cosine ray's sample (its count 1). `sum` the kept

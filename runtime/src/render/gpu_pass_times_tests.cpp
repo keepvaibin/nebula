@@ -127,17 +127,18 @@ void test_overlapping_spans() {
 }
 
 void test_tracer_buckets() {
-    // Every pass the tracer times has a bucket (core/rt_walk.h kRtNodes): the variance passes of the lamps' and the
-    // bounce light's filters were missing, and every traced frame's table was refused for them.
-    const char* const tracer[] = {"lights-variance", "indirect-variance", "lights-time", "indirect-time", "clear", "transmit",
+    // Every pass the tracer times has a bucket (core/rt_walk.h kRtNodes): the variance passes of two filters since
+    // replaced were missing, and every traced frame's table was refused for them.
+    const char* const tracer[] = {"denoise-preblur", "denoise-temporal", "denoise-history-fix", "denoise-blur", "denoise-postblur", "clear", "transmit",
+                                  "transmit-raw", "reflect-out-raw", "apply-raw",
                                   "sun-clear", "sun-soft-1", "sun-soft-2", "surface-clear", "primary-vis-clear", "clear-time",
                                   // transmit's other two dispatches, timed apart (core/rt_walk.h kRtTimedExtraNames)
                                   "transmit-under", "transmit-glass"};
     for (const char* name : tracer) {
         check(frame_bucket(name) != FrameBucket::Count, name);
     }
-    check(frame_bucket("lights-variance") == FrameBucket::Denoise && frame_bucket("indirect-variance") == FrameBucket::Denoise,
-          "a filter's variance is the denoiser's");
+    check(frame_bucket("denoise-preblur") == FrameBucket::Denoise && frame_bucket("denoise-postblur") == FrameBucket::Denoise,
+          "the denoiser's five passes are its bucket's");
     check(frame_bucket("no-such-pass") == FrameBucket::Count, "a name no table lists has no bucket");
 }
 

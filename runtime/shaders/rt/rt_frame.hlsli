@@ -44,7 +44,7 @@ cbuffer FrameConstants : register(b0) {
                            // where each emitter of this frame's list was in the frame before (float4 each: centre in
                            // that frame's eye space, reach; reach 0: it was not there); y: how many the frame before had;
                            // z 1: there is a frame before to read (the filters' history and the reservoirs'); w the
-                           // histories' length factor (a float: rt_history_scale)
+                           // pictures a second over 60 (a float: rt_history_scale)
     uint4 g_clip;          // the clip areas' volumes (clip_shows): x their first byte in the items' buffer
                            // (after the items; 64 each: the rows from the eye to the unit shape, then the shape), y how
                            // many, z where the clipped map parts show: 1 inside a volume, 2 outside every one, 0 whole; w the mirror sprites'
@@ -202,8 +202,9 @@ bool rt_second_layer() {
     return g_pass.x != 0u;
 }
 
-// How long the filters' histories are against 60 frames a second: clamp(pictures a second / 60, 0.5, 4), so a history
-// lasts as many seconds at 30, 120 or 240 pictures a second (each picture's own motion, not the game step's).
+// Pictures a second against 60: clamp(pictures a second / 60, 0.5, 4). What is measured in seconds by it: the radiance cache's hold
+// (rt_sharc.hlsl) and the clear layer's (rt_clear_time.hlsl). No count of a denoiser's or a reservoir's frames is stretched by it: at 240
+// pictures a second a metal's colours were dragged behind it for 64 frames.
 #define NEBULA_RT_HISTORY_SCALE 1
 float rt_history_scale() {
     const float scale = asfloat(g_kept.w);
@@ -211,10 +212,11 @@ float rt_history_scale() {
 }
 
 // The frames behind a history after a picture held for longer than a quarter of a second (rt_walk.h kRtIntervalLongest; bit 25 of
-// g_more.z, set by the walk): what it shows may be long gone, so it counts as kRevalidated frames and is checked as it is used,
-// whatever its length; else its own. A cut's history is none at all (g_kept.z).
+// g_more.z, set by the walk): what it shows may be old, so it counts as kRevalidated frames at most and is checked as it is used; else its
+// own. At two frames, one slow picture (a stage's piece loading) showed every still surface's grain again. A cut's history is none
+// at all (g_kept.z).
 static const uint kLongGap = 1u << 25u;
-static const float kRevalidated = 2.0f;
+static const float kRevalidated = 8.0f;
 float rt_revalidated(float frames) {
     return (g_more.z & kLongGap) != 0u ? min(frames, kRevalidated) : frames;
 }

@@ -5,8 +5,8 @@
 // An outside denoiser of the traced light. The built-in filters are
 // the default and run unless the renderer runs a denoiser that takes the signals raw: today DLSS Ray Reconstruction
 // through Streamline, which replaces the filters and the upscaler both while the player has chosen DLSS, the tracer
-// runs and NVIDIA's plug-in is installed and supported. Then the tracer's filters pass this frame's signals through as
-// traced (g_more.z bit 2048), the programs composite them as always, and the tracer hands the guides below to the
+// runs and NVIDIA's plug-in is installed and supported. Then the built-in denoiser is not run: the programs composite
+// this frame's signals as traced (g_more.z bit 2048), and the tracer hands the guides below to the
 // renderer, which tags them for the denoiser with the composited picture, depth and motion.
 
 #include "galaxy/render/frame_snapshot.h"
@@ -61,31 +61,29 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // capability for the scaler), false everywhere else. The renderer fills DenoiserCaps::metalfx_denoised from it.
 [[nodiscard]] bool metalfx_denoised_scaler_available() noexcept;
 
-// The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Five passes over
-// each noisy diffuse signal (the lamps' light D at full size, the sky and bounce light I at half size; rt_walk.h kRtNodes),
-// every image they write a half float (FP16):
-//   1 temporal   rt_lights_time.hlsl      the frame before's average found again by the point's motion, kept where the
-//                                         pixel there was the same surface (rt_same_surface.hlsli: the same item, its
-//                                         distance within 2 %, its normal within kRtSameFacing), held inside this
-//                                         frame's neighbourhood; the luminance's two moments over time and the variance
-//                                         of the average (spatial where under four frames: Schied et al. 2017);
-//   2 variance   rt_lights_variance.hlsl  that variance smoothed once over 3 x 3 pixels of the same surface, written as
-//                                         the deviation (R16F: a variance in light units runs past the half float);
-//   3-5 a-trous  rt_lights_space.hlsl     5 x 5 taps 1, 2 and 4 pixels apart, edge-stopped by the same surface, the
-//                                         pixel's plane, its facing (cos^32) and the luminance against the deviation over
-//                                         the step's spacing.
-// The sun's visibility and the reflections keep their own filters (rt_sun_time/rt_sun_blur: a penumbra as wide as its
-// caster's distance; rt_reflect_time/rt_reflect_space: the mirror image's own motion and the lobe's footprint), which
-// read the same history rules.
-// While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these filter: each
-// pass hands its input through (g_more.z bit 2048): never both denoisers in one frame.
-enum class BuiltInStep : std::uint8_t { Temporal, Variance, Atrous };
+// The built-in denoiser: what runs whenever no outside tier does (DenoiserTier::None), on every API. Five passes at full size (rt_walk.h
+// kRtNodes, "denoise-"), each over two signals together, the surface's colours divided out: the diffuse, the lamps' light and the sky and bounce
+// light in one (D + I), and the specular, the reflections and the lamps' highlights in one (R + S). Every image they write is a half float
+// (FP16). Light is averaged as light and compared as the eye tells it apart: log2(1 + luma) with both chromas (rt_history.hlsli rt_perceive).
+//   1 PreBlur     rt_denoise_preblur.hlsl      this frame's rays over a small turned disc of the pixel's surface, the checkerboard's
+//                                              other pixels filled, a lone ray far over the others held; the two signals made; where the
+//                                              specular's image stood in the frame before;
+//   2 Temporal    rt_denoise_temporal.hlsl     two averages of fixed lengths, whatever the frame rate: a slow one of up to 30 frames,
+//                                              shown, held to a fast one of 5 within its own noise in luma and chroma; the specular
+//                                              followed by its image's move, the diffuse by its surface's; the variance over space and time;
+//   3 HistoryFix  rt_denoise_history_fix.hlsl  pixels under four frames old filled from their surface's older ones; the rest handed on;
+//   4 Blur        rt_denoise_blur.hlsl         a turned disc of ten taps, as wide as the light's distance or the lobe's footprint allows,
+//                                              drawn in as the noise goes, stopped by plane, facing and light;
+//   5 PostBlur    rt_denoise_postblur.hlsl     specks drawn to the 3 x 3's median, a third of this frame over what was shown.
+// The sun's visibility keeps its own filter (rt_sun_time, rt_sun_blur: a penumbra as wide as its caster's distance).
+// While an outside denoiser takes the signals raw (raw_signals() != 0: Ray Reconstruction) none of these is planned (rt_walk.cpp rt_plan):
+// never both denoisers in one frame.
+enum class BuiltInStep : std::uint8_t { PreBlur, Temporal, HistoryFix, Blur, PostBlur };
 struct BuiltInPass {
     BuiltInStep step;
     RtShader shader;
-    std::uint8_t spacing;  // the a-trous step's pixels between taps (g_pass.y); 0 for the others
-    ImageFormat writes;    // the image it writes (each a half float)
-    const char* node;      // its node in rt_walk.h kRtNodes, for the lamps' light ("indirect-" for the bounce)
+    ImageFormat writes;  // the images it writes of each signal (each a half float)
+    const char* node;    // its node in rt_walk.h kRtNodes
 };
 inline constexpr std::size_t kBuiltInPassCount = 5u;
 [[nodiscard]] const BuiltInPass* builtin_denoiser_passes() noexcept;  // kBuiltInPassCount of them, in order
