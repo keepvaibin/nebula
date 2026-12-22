@@ -143,7 +143,9 @@ struct StencilState {
                                                                                             : StencilCompare::Always;
             s.front = s.back = {compare, StencilOp::Replace};
             s.compare_mask = static_cast<std::uint8_t>(kGameStencilMask);
-            s.write_mask = static_cast<std::uint8_t>(kGameStencilMask | kParkStencilBit);
+            // A game draw with no stencil of its own (the player's rim, RenderCore::rt_review_hidden) leaves the game's
+            // bits as they are: the bit alone is set.
+            s.write_mask = static_cast<std::uint8_t>(test == 0u ? kParkStencilBit : kGameStencilMask | kParkStencilBit);
         } else {
             s.front = s.back = {form == 1u ? StencilCompare::Equal : StencilCompare::Always, StencilOp::Zero};
             s.compare_mask = form == 1u ? static_cast<std::uint8_t>(kParkStencilBit) : std::uint8_t{0u};

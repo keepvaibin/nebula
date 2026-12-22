@@ -253,8 +253,12 @@ void Pairing::pair(ListData& now, const ListData* before) {
             const NebulaFrameItem& other = last.items[pair];
             // The textures may differ: they are discrete (a flipbook's next picture, an effect's texture pattern), shown as
             // this frame's between frames while the item's place, colours and vertices move.
-            if (item.pipeline != other.pipeline || item.mesh != other.mesh || item.matrix != other.matrix ||
-                item.flags != other.flags || item.source_hash != other.source_hash || now.block_before[item.block] != other.block) {
+            // A kept shape that changed is a new mesh that names the one before (NEBULA_ITEM_BEFORE_MESH): the same draw
+            // whether it moved this step, the step before, or neither.
+            const bool moved = (item.flags & NEBULA_ITEM_BEFORE_MESH) != 0u && (item.flags & NEBULA_ITEM_RING) == 0u && item.ring_count == other.mesh;
+            if (item.pipeline != other.pipeline || (item.mesh != other.mesh && !moved) || item.matrix != other.matrix ||
+                ((item.flags ^ other.flags) & ~static_cast<std::uint32_t>(NEBULA_ITEM_BEFORE_MESH)) != 0u ||
+                item.source_hash != other.source_hash || now.block_before[item.block] != other.block) {
                 continue;
             }
             if (((item.flags | other.flags) & NEBULA_ITEM_DISCRETE_VERTICES) != 0u) {

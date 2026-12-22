@@ -1282,6 +1282,9 @@ and `WarpPod.cpp:61-78` (site 42, R4.1).
   `SiteStateMesh`), written whole at each draw through `BandStrips` and handed only when they differ from the last;
   a shape that changed names the mesh it replaces as its motion (`NEBULA_ITEM_BEFORE_MESH`, the previous positions
   where the vertex count is the same: the corner's offset from the point a list before), one that stayed has none.
+  The walker draws a changed shape between the two lists' positions at its t (`core/shape_walk.h`: the same vertex
+  count, and the list before the one just walked), as it moves a ring's vertices; without that the ropes, vines, webs,
+  flags and ribbons stood still between two steps while what holds them moved.
   The ropes and vines (`Creeper`, `PlantStalk`, `SwingRope`, `Trapeze`, `SpaceCocoon`) and the spider web
   (`SpiderThread`'s parts, one mesh for the web) are on it; `Creeper` and `SpaceCocoon` make their material once with
   their texture (P-194). A strip site's own vertices are kept the same way (`KeptStrips`): the flag's cloth and stick

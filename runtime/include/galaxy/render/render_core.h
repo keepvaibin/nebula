@@ -504,6 +504,7 @@ private:
     // written and the stencil set to 0 where they pass the depth: where the game draws him over its fill.
     [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t draw) const noexcept;
     [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass& pass) const noexcept;
+    [[nodiscard]] bool rt_fills_in(const NebulaFramePass& pass) const noexcept;  // the pass has a held fill or rim draw
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_zero_ids_;
@@ -553,6 +554,7 @@ private:
     [[nodiscard]] bool rt_holds_overlay(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_zeroes_stencil(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_zeroes_in(const NebulaFramePass&) const noexcept { return false; }
+    [[nodiscard]] bool rt_fills_in(const NebulaFramePass&) const noexcept { return false; }
     [[nodiscard]] gpu::Pipeline* rt_zero_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
         return nullptr;
     }
@@ -603,6 +605,7 @@ private:
         std::uint32_t rows_base = 0u;
         gpu::Address rows_address = 0u, instances = 0u, ring_vertices = 0u, ring_indices = 0u;
         bool between = false, same_list_ring = false;
+        bool same_list_shapes = false, shapes_from_before = false;  // where the kept shapes were on the picture before
         bool compose_gpu = false;  // the compose pass makes the blocks' rows this walk (ListData::gpu_block: the blocks it makes)
         float mip_lines = 0.0f;  // log2 of the frame's lines over the authored lines, taken once per walk (every draw's table reads it)
     };
@@ -757,6 +760,26 @@ private:
     [[nodiscard]] bool item_culled_pair(const NebulaFrameItem& item, const NebulaFramePass& pass, std::uint32_t state,
                                         const core::GpuMesh* mesh) const noexcept;
     [[nodiscard]] gpu::Address ring_item_before(std::uint32_t index, gpu::Address own) const noexcept;
+    // The kept shapes that changed (NEBULA_ITEM_BEFORE_MESH) drawn at t, as the ring's vertices are (shape_walk.h).
+    void walk_kept_shapes(const core::ListData& now, const core::ListData* before, const core::WalkTime& time, bool any_placed);
+    // The vertices item `index` draws its kept shape from at this picture, and where they were on the picture before.
+    [[nodiscard]] gpu::Address shape_positions(std::uint32_t index) const;
+    [[nodiscard]] gpu::Address shape_before(std::uint32_t index) const;
+    // A live mesh as this walk draws it: its vertices moved at t where it is a kept shape drawn between steps.
+    template <class Visit>
+    bool with_walk_mesh(std::uint32_t id, Visit&& visit) {
+        const std::byte* drawn = nullptr;
+        for (const KeptShape& shape : walk_shapes_) {
+            if (shape.mesh == id && shape.address != 0u) {
+                drawn = walk_shape_bytes_.data() + shape.at;
+                break;
+            }
+        }
+        return registries_.with_live_mesh(id, [&](const std::byte* vertices, std::uint32_t bytes, std::uint32_t stride,
+                                                  const std::uint32_t* indices, std::uint32_t count) {
+            visit(drawn != nullptr ? drawn : vertices, bytes, stride, indices, count);
+        });
+    }
     void walk_scene_begin(const NebulaFramePass& pass);
     void walk_opaque_end(const NebulaFramePass& pass);
     // The file an extension keeps this present's picture in (present_snapshot_path), the scene camera's line logged with it.
@@ -847,6 +870,17 @@ private:
     std::vector<std::uint8_t> walk_constants_known_;
     std::vector<std::uint32_t> walk_material_at_;  // per entry: its rows' place in walk_lerped_, the list's, or not yet
     std::vector<std::byte> walk_ring_stage_;        // the ring's vertices with positions moved at t, before they are copied out
+    // The kept shapes this walk and the last walk drew: the mesh, where its moved copy lies in walk_shape_bytes_ and the
+    // address it was drawn from (0: the mesh's own positions, the newest).
+    struct KeptShape {
+        std::uint32_t mesh = 0u, bytes = 0u;
+        std::size_t at = 0u;
+        bool copied = false, moved = false;
+        gpu::Address address = 0u;
+    };
+    std::vector<KeptShape> walk_shapes_, walk_shapes_last_;
+    std::vector<std::byte> walk_shape_bytes_, walk_shape_from_;
+    std::vector<std::uint32_t> walk_shape_from_indices_;
     std::uint64_t walk_view_stamp_ = 0u;
     gpu::Address walk_rows_ring_ = 0u, walk_vertex_ring_ = 0u, walk_ring_previous_ = 0u;
     std::byte* walk_rows_upload_ = nullptr;  // the same rows in the frame's upload memory
