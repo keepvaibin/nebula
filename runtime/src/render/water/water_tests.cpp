@@ -5094,8 +5094,8 @@ void test_clear_bodies() {
     check(transmit.find("returnmax(lerp(cast,lin/max(max(lin.r,max(lin.g,lin.b)),0.002f),dyed),1e-4f);") != std::string::npos &&
               transmit.find("kGlassPale=0.35f,kGlassDyed=0.7f;") != std::string::npos,
           "glass: saturated art is a dye: it passes that hue whole, not a tenth of its colour (the door jewels)");
-    check(transmit.find("constboolblack=(colour&0xFFFFFFu)==0u;constfloat3art=configured&&!black?") != std::string::npos,
-          "glass: a black row is no cast on a stone: the pixel's paint colours it (the green warp star)");
+    check(transmit.find("constboolblank=clear_blank_row(colour);constfloat3art=configured&&!blank?") != std::string::npos,
+          "glass: a black or white row is no cast on a stone: the pixel's paint colours it (the green warp star, the door jewels)");
     check(clear.find("constfloatkIceFrost=0.2f,kIcePaintedFrost=0.7f;") != std::string::npos &&
               clear.find("constfloatpainted=lerp(kIceFrost,kIcePaintedFrost,smoothstep(kIceArtFrom,kIceArtWhite,luminance(art)));") != std::string::npos,
           "ice: its frost follows its art, so a white floor is seen to stand on");
