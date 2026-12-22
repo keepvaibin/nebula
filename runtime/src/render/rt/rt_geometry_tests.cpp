@@ -1224,6 +1224,36 @@ bool offset_rays_never_meet_their_own_triangle() {
     return ok;
 }
 
+// A ship's plank: one face 600 wide whose corners' normals lean 40 degrees out over its round edges, Mario's leg (40 high) on it, the sun 45
+// degrees up behind him. The whole lift starts the plank's ray over the leg, so he threw no shadow on what he stood on; the part a ray toward
+// that sun takes meets the leg. A ray along the face or behind it keeps the whole (the round edge's soft shade).
+bool a_ray_meets_what_stands_on_a_round_things_face() {
+    const OffsetVec a[3] = {{-300.0f, 0.0f, 0.0f}, {300.0f, 0.0f, 0.0f}, {0.0f, 900.0f, 0.0f}};
+    const float lean = std::sin(0.7f), up = std::cos(0.7f);
+    const OffsetVec n[3] = {{-lean, 0.0f, up}, {lean, 0.0f, up}, {0.0f, lean, up}};
+    const float b[3] = {0.4f, 0.4f, 0.2f};
+    const OffsetVec p{0.0f, 180.0f, 0.0f};
+    const float lift = terminator_lift(p, a, n, b).z;
+    const auto meets_leg = [](float start) {  // the leg 20 units on, 40 high, by a ray at 45 degrees
+        const float height = start + 20.0f;
+        return height >= 0.0f && height <= 40.0f;
+    };
+    const float facing = std::sqrt(0.5f);
+    bool ok = expect(lift > 40.0f && !meets_leg(lift), "the plank's whole lift passes over the leg (what the shadow lost)");
+    ok &= expect(meets_leg(lift_toward(lift, facing, 900.0f)), "a ray toward the sun meets the leg that stands on its own plank");
+    ok &= expect(lift_toward(lift, 0.0f, 900.0f) == lift && lift_toward(lift, -0.5f, 900.0f) == lift, "along the face and behind it the whole lift");
+    ok &= expect(lift_toward(1.5f, 1.0f, 900.0f) == 1.5f && lift_toward(-0.25f, 1.0f, 900.0f) == -0.25f,
+                 "what a place is not known to is kept for every ray");
+    float last = lift;
+    bool falls = true;
+    for (int i = 0; i <= 40; ++i) {
+        const float now = lift_toward(lift, 0.01f * static_cast<float>(i), 900.0f);
+        falls &= now <= last + 1e-4f && last - now < 0.08f * lift;
+        last = now;
+    }
+    return ok & expect(falls, "between them it falls in small steps: no edge in a shadow");
+}
+
 // 4.3: Hanika's lift only lifts outward and is nothing where the vertex normals are the facet's (a crease: no leak);
 // Chiang's factor is 1 where the normals agree and fades smoothly to 0 at the geometric terminator; THIN comes from
 // the cooked record's transport, never from the cull state.
@@ -1600,6 +1630,7 @@ int main() {
     ok &= a_mesh_takes_a_micromap();
     ok &= offset_rays_never_meet_their_own_triangle();
     ok &= the_terminator_lift_and_factor_hold();
+    ok &= a_ray_meets_what_stands_on_a_round_things_face();
     ok &= parallax_occlusion_is_exact_and_free_without_height();
     ok &= height_geometry_tier_holds();
     ok &= the_visibility_words_round_trip();

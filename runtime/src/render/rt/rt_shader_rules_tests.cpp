@@ -1663,11 +1663,17 @@ bool a_hard_shadows_edge_stays_dark() {
 // A ray that lights something takes the sun in a hit's mirror from every side (rt_reuse_tests.cpp a_highlight_lights_every_way has the numbers); a
 // mirror's own ray sees the highlight. Planted: the highlight for all of them.
 bool a_highlight_is_no_speck() {
+    const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
+    const auto seen_wide = [](const std::string& shade, const std::string& mirror) {
+        return holds(shade, "pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide)") && holds(mirror, "s_rt_lobe_wide = roughness >= 0.03f ? 2.0f * roughness * roughness : 0.0f;");
+    };
     std::string lit = body(shader("rt_shade.hlsli"), "float3 rt_hit_lit(");
     const std::string ask = "if (lighting && (options & kRtShadeLampsShown) == 0u) {\n        lights += pbr_mirrors(look) * square * (max(l.z, 0.0f) / kPbrPi);\n    } else {";
     const bool good = holds(lit, ask.c_str());
     const std::size_t at = lit.find(ask);
-    return expect(good && !holds(at == std::string::npos ? lit : lit.replace(at, 11u, "if (false &&"), ask.c_str()), "rt_shade.hlsli: a chrome pipe's highlight is no speck on the wall it lights");
+    return expect(good && !holds(at == std::string::npos ? lit : lit.replace(at, 11u, "if (false &&"), ask.c_str()), "rt_shade.hlsli: a chrome pipe's highlight is no speck on the wall it lights") &
+           expect(seen_wide(shader("rt_shade.hlsli"), shader("rt_reflect.hlsl")) && !seen_wide(shader("rt_shade.hlsli"), changed(shader("rt_reflect.hlsl"), "2.0f * roughness * roughness : 0.0f", "0.0f : 0.0f")),
+                  "rt_reflect.hlsl: nor on the brushed metal that mirrors it");
 }
 
 // A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it

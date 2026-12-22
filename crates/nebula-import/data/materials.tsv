@@ -16,7 +16,7 @@ signature	only	substance	set	state	reason	seen on
 003866ea6b846fbb		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/surface_v(2) +5
 005696d4f958bdfc		chitin		verified		dropofwatercore/lambert15_v +2
 00598864d64e0985		chitin		verified		kotebug/lambert25_v +1
-0067d2157652246d		lacquer		verified		flagdiscplaneta/Red_v +4
+0067d2157652246d		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplaneta/Red_v +4
 007b10506875ec1c		rock		verified		underseatunnelplanet/MRock2_v
 0097b043cb157a59		iron		verified		bumpappearplanet/tetsu_v
 009ab1ef24505a06		brick		verified		koopavs3cylinderinsideplanet/FloorMat_v
@@ -52,7 +52,7 @@ signature	only	substance	set	state	reason	seen on
 024494371d9dbaf7		painted-metal		verified		hugebattleshipplanet/wall_v
 0262b53c5b809e82		water		verified		oceanringpipematinside/WRingInnerMat
 026bbe5711f0b4e4		leaf		verified		billboarder/DummyMat +28
-026eec78b6078ff0		lacquer		verified		flagdiscplaneta/Orange02_v +3
+026eec78b6078ff0		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplaneta/Orange02_v +3
 02794856809f8426		earth		verified		waterroadcaveplanet/tekkoututi_v
 027c747d0152e68b		lava-crust	emission=75	verified		otakingbath/ColdLavaMat_v
 02cc438c9a306faa		eye		verified		luiginpcmiddle/EyeballL_v +1
@@ -168,7 +168,7 @@ signature	only	substance	set	state	reason	seen on
 0a955bed2b375de9		panel	emission=45	verified		astrocountdownplate/StarNumber01_v_x +1
 0ab3684996dd9d63		cream		verified		birthdaycakeplanetlow/cream01Low_v +1
 0acd2997936a260a		skin-smooth		verified		dinopackun/Head_Mat_v +1
-0af2e0deabb09a78		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplanetc/cream06_v +1
+0af2e0deabb09a78		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplanetc/cream06_v +1
 0af81dcbb40604bc		brick		verified		waterroadcaveplanet/renga_v
 0afad5a88510e024		painted-metal		verified		koopajrnormalshipalow/k_tetu01_v +5
 0b191ab013e71cff		glass-pane		verified		astrodomeentrancemachine/glass_v
@@ -835,7 +835,7 @@ signature	only	substance	set	state	reason	seen on
 3c68c1b3357e42b3		chitin		verified		submarinevolcanoplanetlow/BigCalamOp_defaultMat1_v +1
 3c70646fbe3f287f		grass	through=0,0,0	verified		holeplanetlow/lambert153_v
 3c819058ecf35205		painted-metal		proposed	its art is purple over iron: paint	lavafloatingstepd/SteelMat_v +2
-3ca2e43f53291311		sand		verified	the star-shaped planet of sand: matt grains, not smooth plastic	stareggroadplanet/blinn1_v
+3ca2e43f53291311		sand	tint=0.9,0.65,0.35	verified	the star-shaped planet of sand: matt orange grains as the game draws them, not beige	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
 3ccc09120e126f1c		rock		verified		phantomdecoratepartshole/lambert3_v
@@ -924,7 +924,7 @@ signature	only	substance	set	state	reason	seen on
 43651a8116040563		fur		verified		beeluigi/Cap_v
 436a3c3a9eb4d8b5		eye		verified		rosetta/EyeballLMat_v +3
 436d04d2ca750b03		sky		verified		childroomsky/white_v
-438a5b416adce2dc		lacquer		verified		flagdiscplaneta/Blue_v +4
+438a5b416adce2dc		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplaneta/Blue_v +4
 439618e308fef159		gold		verified		otakingbathplanet/SteelMat_v
 43aa915b9f94fa71		fur		verified		dodoryurabbit/TrickRabbit_m_v
 43d59a3f688fe09c		skin-smooth		verified		balloonfish/BodyMat_v +2
@@ -1250,7 +1250,7 @@ signature	only	substance	set	state	reason	seen on
 59df1554e131e214		gold		verified		astrodomebedroom/gold_v
 59e526d337d6494c		wood		verified		phantomfirewood/lambert30_v
 59e9468225f4296a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	icemountainplanet/rust10S_v
-5a04171b0cf0a142		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplanetalow/cream06_v
+5a04171b0cf0a142		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplanetalow/cream06_v
 5a0a8b8083528bbb		painted-metal		verified		hugebattleshipplanet/KillerGunnerMat_v
 5a131d930d0a75e4		gold		verified		questioncoin/lambert9_v
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
@@ -2386,7 +2386,7 @@ a6eb3bc6e960b182		wood		verified		forestpoihanafencea/kirikabu_white_v +1
 a6f1d6d2ea56c4b5		water		verified		honeyqueenplanetlow/water_v
 a726587303de19ba		painted-metal		verified		cannonstormspaceshipplanet/duct01_v
 a72a6c2d2f0ac5e6		lava	emission=300	verified		lavahomevolcanoinnerflow/LavaMat_v
-a74ed90e1c0757ca		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplaneta/cream06_v
+a74ed90e1c0757ca		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplaneta/cream06_v
 a762c81c02170ac5		brick		verified		teresaracegoalplanet/Goal_Mat_v +1
 a78377d1ba601339		ember	emission=50	verified		lavaprominencetriple/ProminenceMat_v
 a7843ad361cd4786		painted-metal		verified		bombbirdbomb/BombBirdBomb_Mat
@@ -2415,7 +2415,7 @@ a8dc102a7ed1fd87		grass	through=0,0,0	verified		stareggroadeggplanetalow/siba_lo
 a8e1106f9d46686f		rock		verified		submarinevolcanoplanetlow/CutStoneB_v +1
 a8fd19279eff5a5f		tile		verified		astroroomlibrary/GreenHachiMat_v
 a9310c7a1df9b0d0		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanet/BeanFace2_v
-a9310c7a1df9b0d0	broadbeancrowdplanet/BeanFace2_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
+a9310c7a1df9b0d0	broadbeancrowdplanet/BeanFace2_v	fruit-skin	coat=0 rough=0.95	verified	C-05: one side is painted darker than the four stops a gain may lift; matt like the other beans
 a94044c91d469cc7		painted-metal		verified	its art is painted in colours no bare metal has	tripod2bosslow/IronEdge3_v +1
 a951fbb6774d583b		eye		verified		tetukuri/eye
 a95cd822f0f72f59		not-drawn		verified		lavajambosunplanetbloom/BloomMat_v
@@ -2525,7 +2525,7 @@ b084a98617553353		brick		verified		teresamansionplaneta/soto_06_mm_v +1
 b09c3ba5c5f47cf1		cake		verified		choconveyorplanetdlow/sponge01_v
 b0a7bb790ea79660		ghost		verified		ghostluigi/EyeLid_v +8
 b0af381531ea4572		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripod2bosslow/MetalBody_v +1
-b0c46841dc05c49c		lacquer		verified		flagdiscplaneta/Orange_v +2
+b0c46841dc05c49c		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplaneta/Orange_v +2
 b0ccf03ed852a1dc		rock		verified		submarinevolcanoinside/GroundMapParts_SandA_v +1
 b10536b7ba76db9f		felt		verified	the bean planets are furry and matt, not varnished	broadbeanplanetdlow/BeanFace_v
 b118c79a7b31ee7a		bone		verified		deathpromenade2dplanet/BoneMarioBody_v
@@ -3204,7 +3204,7 @@ e0ac837482faa0ed		skin-smooth		verified		hanachanhead/HanachanAngly1_v +1
 e0adb5dc8530d2bd		chitin		verified		bossstinkbug/Eyelid_v +1
 e0d1ba67975631e5		cake		verified		birthdaycakeplanet/sponge01_v +5
 e0d3a20d5d9ea27e		rock		verified		submarinevolcanoplanetlow/CutStoneA_v
-e0d3c88b4d008f3a		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplanetclow/cream06_v
+e0d3c88b4d008f3a		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036 rough=0.75	verified	the cake's swirl: dark brown chocolate with a soft gloss; a sharp mirror on it read as a pale film	choconveyorplanetclow/cream06_v
 e0f06badb5825780		wood		verified		icemountainseesawnoslipa/Wood01_v
 e10622c24b6f4fe8		wood-varnished		verified	its picture is mostly wood; its gold trim is painted on it	astrolibrary/Telescope_v
 e127e2b67faacc47		sand		verified		sandcolumn/Dummy01(2)
@@ -3298,7 +3298,7 @@ e49ac41fefb86a02		fruit-skin		verified		lavamazecubeplanet/Fruit_v
 e4bf2130cb4da73b		lacquer		verified		elementblockfire/ElementBlockMat +3
 e4c5dc275c64d08d		rock		verified		deathsandenvironmentrock/RockAMat_v
 e4d82f76fdff93d4		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanet/BeanFace_v +3
-e4d82f76fdff93d4	broadbeanplanetc/BeanFace_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
+e4d82f76fdff93d4	broadbeanplanetc/BeanFace_v	fruit-skin	coat=0 rough=0.95	verified	C-05: one side is painted darker than the four stops a gain may lift; matt like the other beans
 e4d82f76fdff93d4	wormeatenplanetd/blinn2_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
 e4d855f5f0682725		brick		verified		minireversekingdomgalaxy/StoneJ_v +1
 e4e0a63129cd0c2c		painted-metal		verified		asteroidblockrotatestepa/NutMat_v
@@ -3571,7 +3571,7 @@ f3a5cf90ebd5d958		honey		verified		minihoneybeeexgalaxy/honey_v_x
 f3b66bff269734ec		iron		verified		koopavs2partsrestclipc/saku00_v +1
 f3b917a14c91a52c		steel		verified		questionboxmovestepa/MetalMat_v +4
 f3bf0f48b0a0ae06		rock		verified		tsukidashikunbig/lambert2
-f3fa863a13f4c0a2		lacquer		verified		flagdiscplanetd/Blue_v
+f3fa863a13f4c0a2		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplanetd/Blue_v
 f4146ca854f8c15e		painted-metal		verified		koopashipmanholecover/lambert23_v +1
 f41fe0ea30fa7abd		fruit-skin		verified		birthdaycakeplanet/strawberry_v +2
 f43484fc5f01f99b		ghost		verified		minioceanphantomcavegalaxy/body_m_v +1

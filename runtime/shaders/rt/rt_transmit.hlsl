@@ -149,10 +149,11 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
         // first, whatever the game paints over it (a cage's program paints the copy of the frame it is drawn over, which
         // the tracer does not lay: through that paint the crystals read cream); else the pixel's own colour; else white.
         const uint colour = g_items.Load(at + 48u);
-        // A black cast is none (no stone passes nothing: the green warp star's row): the pixel's paint instead.
-        const bool black = (colour & 0xFFFFFFu) == 0u;
-        const float3 art = configured && !black ? rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f)
-                           : own || (black && layer.a > 0.5f * kRtLayerOwn) ? rt_lin(layer.rgb)
+        // A black or white row is no cast (no stone passes nothing: the green warp star's; a row that only says how clear
+        // says no hue: the Observatory's door jewels, which by their rows' white went white): the pixel's paint instead.
+        const bool blank = clear_blank_row(colour);
+        const float3 art = configured && !blank ? rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f)
+                           : own || (blank && layer.a > 0.5f * kRtLayerOwn && max(layer.r, max(layer.g, layer.b)) > 0.04f) ? rt_lin(layer.rgb)
                                                                             : float3(1.0f, 1.0f, 1.0f);
         return clamp(art / max(max(art.r, max(art.g, art.b)), 0.002f), 1e-4f, 1.0f);
     }

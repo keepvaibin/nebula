@@ -2101,6 +2101,16 @@ void test_shader_guard() {
                   of.find("max(fall_filaments(x,cells,band),kFallDeepWhite*air*air);") != std::string::npos &&
                   waves.find("kFallDeepWhite=0.6f;") != std::string::npos,
               "water: a fall is white down its whole drop, more the farther it has fallen");
+        // And broken as it whitens: threads of white over the whole sheet, its face rougher and its sharp mirror gone to
+        // the sky's mean light, or it mirrors whole palm trees as polished glass (the owner, 12-22).
+        check(of.find("w.white=max(w.white,kFallSprayWhite*air*air*fall_filaments(x,cells,air));w.air=air;") != std::string::npos &&
+                  waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
+                  squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
+              "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
+        const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,kSeaFarCalm*far_sea)));") != std::string::npos &&
+                  seen_far.find("r=lerp(r,rt_environment_sky(g_wrap,dir,kSeaFarRough),far_sea);") != std::string::npos,
+              "water: far waves under a pixel leave the mirror's normal for the sky's blur, no white specks over the far sea");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
         // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
         check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
@@ -5094,8 +5104,8 @@ void test_clear_bodies() {
     check(transmit.find("returnmax(lerp(cast,lin/max(max(lin.r,max(lin.g,lin.b)),0.002f),dyed),1e-4f);") != std::string::npos &&
               transmit.find("kGlassPale=0.35f,kGlassDyed=0.7f;") != std::string::npos,
           "glass: saturated art is a dye: it passes that hue whole, not a tenth of its colour (the door jewels)");
-    check(transmit.find("constboolblack=(colour&0xFFFFFFu)==0u;constfloat3art=configured&&!black?") != std::string::npos,
-          "glass: a black row is no cast on a stone: the pixel's paint colours it (the green warp star)");
+    check(transmit.find("constboolblank=clear_blank_row(colour);constfloat3art=configured&&!blank?") != std::string::npos,
+          "glass: a black or white row is no cast on a stone: the pixel's paint colours it (the green warp star, the door jewels)");
     check(clear.find("constfloatkIceFrost=0.2f,kIcePaintedFrost=0.7f;") != std::string::npos &&
               clear.find("constfloatpainted=lerp(kIceFrost,kIcePaintedFrost,smoothstep(kIceArtFrom,kIceArtWhite,luminance(art)));") != std::string::npos,
           "ice: its frost follows its art, so a white floor is seen to stand on");

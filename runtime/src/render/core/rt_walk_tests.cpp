@@ -1151,6 +1151,10 @@ bool water_is_told_by_the_items() {
     bool ok = expect(!rt_items_hold_water(items) && rt_items_hold_glass(items), "glass is no water");
     items[2u * kRtItemWords + kRtItemClassWord] = kRtItemClassWater | 0x12340000u;
     ok &= expect(rt_items_hold_water(items) && !rt_items_hold_water({}), "an item of water is, whatever its other bytes");
+    // An item no raster draws (a bubble's sphere) is told too: the clear layer's visibility then sends the eye's ray.
+    ok &= expect(!rt_items_ray_found(items), "no item of these is found by the ray");
+    items[kRtItemWords + 1u] = kRtItemRinged;
+    ok &= expect(rt_items_ray_found(items) && !rt_items_ray_found({}), "a marked item is");
     return ok;
 }
 

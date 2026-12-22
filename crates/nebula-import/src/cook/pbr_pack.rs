@@ -955,6 +955,21 @@ struct Made {
 /// What white paper gives under the game's light, cd/m2 (substances.tsv): a review row's emission of 1.
 const WHITE_CD: f32 = 100.0;
 
+/// The surfaces that are a light of their own behind a shell (data/rt_face.tsv: an assembly block's cores).
+const FACE_TABLE: &str = include_str!("../../data/rt_face.tsv");
+
+/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives.
+fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
+    let one = format!("{model}/{}", material.to_ascii_lowercase());
+    let share = FACE_TABLE.lines().filter(|line| !line.starts_with('#')).find_map(|line| {
+        let (key, share) = line.split_once('\t')?;
+        (key == one).then(|| share.trim().parse::<f32>().ok()).flatten()
+    });
+    if let Some(share) = share {
+        s.emission = s.art.gain.map(|v| v * WHITE_CD * share);
+    }
+}
+
 /// A surface with what was decided of it by name laid over what its signature's substance gives (hit_record.rs `Decided`).
 /// The order a number is settled in, each over the one before: the substance (substances.tsv), the signature's row
 /// (materials.tsv), the material's own review row (rt_materials.tsv, the packs' after), the painted-metal law
@@ -1381,6 +1396,9 @@ impl Gathered {
                     Err(_) => (BTreeSet::new(), Vec::new()),
                 };
                 held_stops(ir, &made, &done, &tints, &mut stops);
+                for m in &mut made {
+                    face_glow(&model, &ir.materials[m.material as usize].name, &mut m.surface);
+                }
                 if tints.iter().any(|t| !t.is_empty()) {
                     let _ = ir.tints.set(tints);
                 }
@@ -1618,6 +1636,27 @@ mod tests {
 
     /// The order a number is settled in: the substance, the review row over it, the painted-metal law over both; and what
     /// a rule of the tracer's only guessed is never laid over the substance.
+    #[test]
+    fn an_assembly_blocks_core_glows_its_own_colour() {
+        let core = |model: &str, material: &str| {
+            let mut s = materials_table::Surface { art: ArtColour { gain: [0.0, 0.8, 0.5], ..ArtColour::MAP }, ..Default::default() };
+            face_glow(model, material, &mut s);
+            s.emission
+        };
+        for model in ["assemblyblockpartsa", "assemblyblockpartse", "assemblyblockpartstimera"] {
+            for material in ["coreA_v", "coreE_v"] {
+                let e = core(model, material);
+                assert!(e[0] == 0.0 && (e[1] - 104.0).abs() < 0.01 && (e[2] - 65.0).abs() < 0.01, "{model}/{material}: a light inside the glass, {e:?}");
+            }
+        }
+        assert_eq!(core("assemblyblockpartsa", "crystal_v"), [0.0; 3], "its shell is glass, not a light");
+        assert_eq!(core("assemblyblockplanet", "coreA_v"), [0.0; 3], "no other model's core");
+        for stem in ["a", "b", "c", "d", "e", "timera"] {
+            let name = format!("assemblyblockparts{stem}");
+            assert!(hit_record::glow_with_rule(&name, "coreA_v", &hit_record::read(&Default::default())).0[3] > 100.0, "{name}: its lamp lights the glass and who stands on it");
+        }
+    }
+
     #[test]
     fn what_was_decided_stands_over_the_substance_and_a_guess_does_not() {
         use super::super::hit_record::{read, Decided};

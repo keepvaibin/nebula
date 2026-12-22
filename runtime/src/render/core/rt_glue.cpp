@@ -530,15 +530,6 @@ float rt_glow_thinness(const std::byte* vertices, std::uint32_t count, std::uint
 }
 
 using core::RtGlowLink;
-// Each link's share of its part's length (rt_emitters.h rt_chain_lengths).
-std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
-    std::vector<float> at(chain.size() * 3u), radius(chain.size());
-    for (std::size_t c = 0; c < chain.size(); ++c) {
-        std::copy_n(chain[c].at, 3u, at.data() + c * 3u);
-        radius[c] = chain[c].radius;
-    }
-    return core::rt_chain_lengths(at.data(), radius.data(), chain.size());
-}
 // A glow candidate's item where no traced body stands for it (a code-drawn glow the raster draws: an electric rail,
 // a warp pod's tube): a lamp if it is among the strongest, never an area light.
 constexpr std::uint32_t kRtGlowNoItem = 0xFFFFFFFFu;
@@ -3292,8 +3283,9 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 continue;
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
-            if ((state & kRtColourWrite) == 0u) {
-                continue;
+            const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
+            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble)) {
+                continue;  // no colour, or bubbles: traced as spheres (rt_scene_items), which every ray meets
             }
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
             std::uint32_t alpha_mode = 0u, flags = 0u;
@@ -4181,7 +4173,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // A band of the programs the tracer takes stands on its record's corners (core::rt_band_corner).
             const bool band = (item.flags & kRtItemNotPlaced) == NEBULA_ITEM_BAND && item.mesh < registries_.mesh_count() &&
                               core::rt_site_band(rt_site_shader(registries_.pipeline(item.pipeline).desc.vertex));
-            if (((item.flags & kRtItemNotPlaced) != 0u && !band) || item.block >= list.block_count) {
+            const core::RtEffect* const effect = (item.flags & NEBULA_ITEM_INSTANCES) != 0u ? core::rt_effect_row(item.source_hash) : nullptr;
+            const bool bubbles = core::rt_item_bubbles(item.flags, item.mesh, effect != nullptr && effect->bubble);
+            if (core::rt_item_unplaced(item.flags & kRtItemNotPlaced, band, bubbles) || item.block >= list.block_count) {
                 tell_left(item, "not placed");
                 continue;
             }
@@ -4255,12 +4249,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // painted disc. Their corners are written as a code-drawn part's (the water arena, posed by the skin pass
             // through the draw's own row: the camera's, its particles' places in the world) and take the hero bubble's
             // record (kRtSiteBubbleLook): rt_clear.hlsl reads an air bubble with the eye under water, a film in air.
-            // The draw is left out once their structure is built (frame_clear_draws). The nearest kRtBubblesMost of the
-            // frame are traced; a draw with one past them stays the game's whole.
-            if ((item.flags & NEBULA_ITEM_INSTANCES) != 0u && item.mesh == core::kParticleShapeRows && blended &&
-                std::uint64_t{item.ring_at} + std::uint64_t{item.ring_count} * core::kParticleShapeRows <= list.instance_row_count) {
-                const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
-                if (effect != nullptr && effect->bubble) {
+            // The raster draws no sphere, so no visibility word of the clear layer names one: the eye's ray finds them
+            // (kRtItemRinged, rt_water_vis.hlsli). The draw is left out once their structure is built (frame_clear_draws).
+            // The nearest kRtBubblesMost of the frame are traced; a draw with one past them stays the game's whole.
+            if (bubbles) {
+                if (blended && std::uint64_t{item.ring_at} + std::uint64_t{item.ring_count} * core::kParticleShapeRows <= list.instance_row_count) {
                     const Affine34& eye = walk_cameras_[pass.scene_camera];
                     const auto way_of = [&](const float* at) {
                         float seen[3];
@@ -4281,7 +4274,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         case NEBULA_PARTICLE_D_BILLBOARD: r = kRtParticleQuadHalf * std::max(std::abs(s.a[0]), std::abs(s.a[1])); break;
                         default: return false;  // a line, a stripe or a point is no bubble's shape
                         }
-                        std::copy_n(s.now, 3u, at);
+                        const NebulaParticleShape shown = core::rt_particle_at(s, walk_.time.t);  // where the picture shows it
+                        std::copy_n(shown.now, 3u, at);
                         way = way_of(at);
                         return (s.prm & 255u) != 0u && r > 0.0f && std::isfinite(r + way + at[0] + at[1] + at[2]);
                     };
@@ -4363,7 +4357,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
                         std::uint32_t words[core::kRtItemWords]{};
                         words[0] = item.block;
-                        words[1] = kRtItemSurface | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
+                        words[1] = kRtItemSurface | core::kRtItemRinged | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                                    (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
                                    item_set_kind(item) | kRtItemDynamic;
                         words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
@@ -4401,7 +4395,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         continue;
                     }
                     rt_->frame_bubbles_left += spheres + past;
+                } else {
+                    rt_->frame_bubbles_left += item.ring_count;
                 }
+                continue;
             }
             const std::uint32_t state = drawn_state;
             // The second layer's: a blended draw, and water however it is drawn (a shore's shallows drawn opaque before
@@ -4800,14 +4797,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
                 if (site_clear) {
-                    // Its raster draw left out once its structure is built, but a bubble's: a soap film sends back a few
-                    // parts in a hundred of what stands round it, not seen in a dim stage, so the game's painted film is
-                    // drawn over the traced one, as a crystal cage's highlight is (RtLook::raster).
-                    if (site_bubble) {
-                        rt_->frame_raster_over.push_back(i);
-                    } else {
-                        rt_->frame_clear_draws.emplace_back(i, skin.key);
-                    }
+                    // Its raster draw left out once its structure is built: the clear layer's visibility names the
+                    // draws listed here alone (rt_water_vis), so one left out of them is traced nowhere the eye looks.
+                    // No painted film is laid over a traced bubble.
+                    rt_->frame_clear_draws.emplace_back(i, skin.key);
                     ++rt_->frame_blended;
                     ++rt_->frame_site_water;
                 } else {
@@ -4860,15 +4853,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 site_chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
                             }
                         });
-                        const std::vector<float> link_lengths = rt_glow_chain_lengths(site_chain);
+                        const std::vector<float> link_lengths = core::rt_glow_chain_lengths(site_chain);
                         for (std::size_t c = 0; c < site_chain.size(); ++c) {
                             core::RtLamp lamp;
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
-                            std::copy_n(site_chain[c].at, 3u, lamp.position);
-                            lamp.radius = site_chain[c].radius;
+                            core::rt_place_link(lamp, site_chain[c]);
                             std::copy_n(glow_colour, 3u, lamp.colour);
                             lamp.candela = per_metre * (link_lengths[c] / core::kRtUnitsPerMetre);
-                            lamp.kind = 1u;
                             lamp.slot = item.block;
                             rt_->frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
                         }
@@ -5354,7 +5345,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         });
                     }
                 } else if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride == 0u &&
-                           mesh.spine.size() >= 3u && !surface_glow && core::glow_lights_as_chain(sides, mesh.area, second) &&
+                           mesh.spine.points.size() >= 3u && !surface_glow && core::glow_lights_as_chain(sides, mesh.area, second) &&
                            block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
                            (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && block.joints != nullptr) {
                     // A model's long glowing part (an electric rail's model, RTQA-022): the chain along its spine
@@ -5369,9 +5360,22 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
                         joint = model->draw_matrices[item.matrix].index;
                     }
-                    if (joint < block.joint_count) {
-                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(mesh.spine.data()),
-                                              static_cast<std::uint32_t>(mesh.spine.size() / 3u), 12u, block.joints + 3u * joint);
+                    // A part drawn through several joints (the RingBeamer's ring: three) stands each point under its own.
+                    std::vector<float> posed;
+                    float posed_rows[3][4];
+                    const auto joint_of = [&](std::uint32_t matrix) {
+                        return model != nullptr && matrix < model->draw_matrix_count && model->draw_matrices[matrix].weighted == 0u
+                                   ? std::uint32_t{model->draw_matrices[matrix].index}
+                                   : 0u;
+                    };
+                    if ((item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u && model != nullptr &&
+                        core::rt_spine_posed(mesh.spine, block.joints, block.joint_count, joint_of, posed, posed_rows)) {
+                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(posed.data()),
+                                                    static_cast<std::uint32_t>(posed.size() / 3u), 12u, posed_rows);
+                    } else if (joint < block.joint_count) {
+                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(mesh.spine.points.data()),
+                                                    static_cast<std::uint32_t>(mesh.spine.points.size() / 3u), 12u,
+                                                    block.joints + 3u * joint);
                     }
                 }
                 if (census && lamp_strength != 0.0f && glow_shapes_told < 24u) {
@@ -5389,17 +5393,15 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                  hot_rock ? ", hot rock" : "");
                 }
                 // Each link's share of the part's length (rt_chain_lengths): a per-metre strength over the part once.
-                const std::vector<float> link_lengths = rt_glow_chain_lengths(chain);
+                const std::vector<float> link_lengths = core::rt_glow_chain_lengths(chain);
                 for (std::size_t c = 0; c < chain.size(); ++c) {
                     core::RtLamp lamp;
                     lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
-                    std::copy_n(chain[c].at, 3u, lamp.position);
-                    lamp.radius = chain[c].radius;
+                    core::rt_place_link(lamp, chain[c]);
                     std::copy_n(colour, 3u, lamp.colour);
-                    const float metres = chain[c].radius / core::kRtUnitsPerMetre;
+                    const float metres = std::max(chain[c].half, chain[c].radius) / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength * (link_lengths[c] / core::kRtUnitsPerMetre)
                                                    : -strength * 3.14159265f * metres * metres * kRtGlowShare;
-                    lamp.kind = 1u;
                     lamp.slot = item.block;
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});

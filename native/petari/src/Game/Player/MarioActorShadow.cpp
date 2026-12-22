@@ -1,5 +1,8 @@
 #include "Game/LiveActor/HitSensor.hpp"
 #include "Game/Render/FrameList.hpp"
+#include "Game/Render/SilhouetteNear.hpp"
+#include "Game/Render/SilhouetteRim.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/Map/HitInfo.hpp"
 #include "Game/Player/PlayerModel.hpp"
 #include "Game/Player/JetTurtleShadow.hpp"
@@ -430,6 +433,10 @@ void MarioActor::calcViewSilhouetteModel() {
     }
 
     MR::setMtxTrans(matrix, translation.x, translation.y, translation.z);
+    // The floor before his soles lies nearer than that plane: the rim would show on it (SilhouetteNear.hpp).
+    if (SilhouetteRim::drawsRim(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+        SilhouetteRim::bringNearer(matrix, &mCamPos.x, (translation - mCamPos).dot(direction));
+    }
     NebulaMtxConcat(matrix, mModelUnbaseMtx.mMtx, matrix);
     pSimple->viewCalcRef(PlayerModel::View_Silhouette, pModel);
     pSimple->takeNormalsFrom(PlayerModel::View_SilhouetteNormals);

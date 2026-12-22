@@ -76,7 +76,7 @@ float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, fl
     if (!on.shines || facing <= 1e-3f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const bool body = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;  // RtEmitter kind 1, a glowing mesh
+    const bool body = (g_drops.Load(g_glow.x + index * 48u + 36u) & 0xFFFBu) == 1u;  // RtEmitter kind 1 or 5 (a tube): a glowing mesh
     const PbrSurface lit = pbr_lit_on(on.s, place.w / far_, on.turn.by);
     float3 v, l;
     rt_in_frame(n, -rt_safe_normalize(at, float3(0.0f, 0.0f, -1.0f)), to / far_, v, l);
@@ -105,16 +105,24 @@ float lamp_shows(uint index, float3 at, float3 n, out float3 light, out float4 p
 // Whether the light's point reaches a surface from `from` (just off it): one ray, stopping short of the source's own body.
 // Cutouts too: a railing, a card, leaves cast the lamp's shadow, their holes not. The light's own body (its model's glowing
 // parts) is passed over, the model's other parts shadow beyond the light's radius (inside it they are the source itself).
-static float3 g_lamp_from = float3(0.0f, 0.0f, 0.0f);  // where the pixel's own rays leave
+static float3 g_lamp_from = float3(0.0f, 0.0f, 0.0f);  // where the pixel's own rays leave, its whole lift taken
+static float4 g_lamp_facet = float4(0.0f, 0.0f, 0.0f, 0.0f);  // its facet's normal, and that lift (rt_offset.hlsli lift_toward)
 static float g_lamp_penumbra = 0.0f;                  // the narrowest penumbra they found, its width at the surface; 0: none
-bool lamp_reaches(float3 from, float4 place, uint slot, uint point_) {
+bool lamp_reaches(float3 leaves, float4 place, uint slot, uint point_) {
+    float3 from = leaves;
+    const bool own = all(leaves == g_lamp_from);
+    [branch] if (own && g_lamp_facet.w > kLiftLeast) {
+        const float3 facet = leaves - g_lamp_facet.xyz * g_lamp_facet.w;
+        const float facing = dot(g_lamp_facet.xyz, rt_safe_normalize(place.xyz - facet, g_lamp_facet.xyz));
+        from = facet + g_lamp_facet.xyz * lift_toward(g_lamp_facet.w, facing, length(facet));
+    }
     const float3 to = place.xyz - from;
     const float far_ = length(to);
     const float3 aim = rt_within(to / max(far_, 1e-3f), place.w / max(far_, max(place.w, 1e-3f)), lamp_point(point_));
     const float reach = rt_short_of_light(from, aim, far_, place);
     // A light of no body (an effect's, the stage's) has no part to pass over: the plain walk, which ends at its first hit.
     const bool reaches = !(reach > 1.0f) || !shadow_walk(from, aim, reach, kMaskSolid | kMaskCutout | kMaskShadowOnly, slot, true, place, slot == 0xFFFFFFFFu);
-    [branch] if (!reaches && all(from == g_lamp_from)) {
+    [branch] if (!reaches && own) {
         const float across = rt_penumbra(place.w, s_shadow_at, far_);
         g_lamp_penumbra = g_lamp_penumbra > 0.0f ? min(g_lamp_penumbra, across) : across;
     }
@@ -172,7 +180,7 @@ float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, fl
     [branch] if (faces.x + faces.z > 0.0f && lays > 0.0f) {
         const float3 to = place.xyz - at;
         const float far_ = max(length(to), 1e-3f);
-        const float2 share = min(faces.y, faces.w) < 1.0f && g_drops.Load(record + 36u) == 1u ? faces.yw : float2(1.0f, 1.0f);
+        const float2 share = min(faces.y, faces.w) < 1.0f && (g_drops.Load(record + 36u) & 0xFFFBu) == 1u ? faces.yw : float2(1.0f, 1.0f);
         shows += faces.x * share.x * lamp_gloss(on.s.roughness, n, v, to / far_, place.w / far_);
         // (A coat is the sharper of the two: by the body's lobe its small bright highlight was a rare find.)
         [branch] if (faces.z > 0.0f) {
@@ -448,6 +456,7 @@ void lights_at(uint3 id, out float4 held) {
         // (A light new this frame was none of the others' tries: its light a frame ago is 0.)
         const bool known = canon.index != 0xFFFFFFFFu && asfloat(g_drops.Load(g_kept.x + max(g_kept.y, 1u) * 4u + canon.index * 16u + 12u)) > 0.0f;
         g_lamp_from = s.origin;
+        g_lamp_facet = float4(s.normal, s.lift);
         LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, most_light, seed);
         kept.weight = min(rt_finite(kept.weight), 60000.0f);
         if (kept.weight > 0.0f) {

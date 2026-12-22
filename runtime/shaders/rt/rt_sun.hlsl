@@ -120,7 +120,7 @@ float4 sun_ray(int2 pixel, bool second) {
     // From inside it, past every inner wall, the ray of a leg under an open shell went out through the shell and answered lit beside
     // places whose own rays meet that shell: a brown mottle the filter laid on them (the walking Koopa's).
     const float3 from_surface = (a.edge ? s.origin + rt_wander_lift(s.smooth_, a.way, -a.turned, a.wander)
-                                 : a.turned >= 0.0f ? s.origin : s.at - s.normal * s.skin) + within_pixel;
+                                 : a.turned >= 0.0f ? rt_origin_toward(s, a.way) : s.at - s.normal * s.skin) + within_pixel;
     // A two-sided cutout's ray starts kCardClear out; distances stay counted from the surface.
     const uint card_item = a.thin ? a.item : 0u;
     const float clear = card_item != 0u && (g_items.Load(g_at.x + (card_item - 1u) * kItemBytes + 4u) & kItemAlphaTested) != 0u

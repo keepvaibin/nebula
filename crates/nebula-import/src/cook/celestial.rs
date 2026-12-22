@@ -687,4 +687,97 @@ mod tests {
         assert_eq!(of("BattleShipGalaxy").bodies[0].kind, Kind::PlanetShine);
         assert_eq!(of("CocoonExGalaxy").bodies[0].toward, Toward::Mesh);
     }
+
+    /// Where the player starts, the stage's sun or moon stands over the ground. Each open stage with one: the start's up
+    /// as a run logged it ("[rt] the ground's up there"), and for a sun the cook finds in the sky, where it found it.
+    const STARTS: &[(&str, [f64; 3], Option<[f64; 3]>)] = &[
+        ("AstroGalaxy", [0.000, 1.000, 0.000], None),
+        ("AstroDome", [0.000, 1.000, 0.000], None), // assumed: not logged
+        ("HeavensDoorGalaxy", [-0.133, -0.940, -0.315], None),
+        ("BreakDownPlanetGalaxy", [0.000, 1.000, 0.000], None),
+        ("CannonFleetGalaxy", [-0.273, 0.948, -0.162], None),
+        ("TransformationExGalaxy", [0.000, 1.000, 0.000], None),
+        ("OceanPhantomCaveGalaxy", [0.000, 1.000, 0.000], None),
+        ("CubeBubbleExLv2Galaxy", [0.000, 0.000, 1.000], None),
+        ("EggStarGalaxy", [0.000, 1.000, 0.000], None),
+        ("KoopaJrShipLv1Galaxy", [0.000, 1.000, 0.000], None),
+        ("TriLegLv1Galaxy", [0.857, 0.290, -0.426], None),
+        ("CocoonExGalaxy", [0.000, 1.000, 0.000], Some([-0.001, 0.505, -0.863])),
+        ("FloaterOtaKingGalaxy", [-0.166, 0.551, 0.818], None),
+        ("StarDustGalaxy", [0.000, 1.000, 0.000], None),
+        ("SandClockGalaxy", [0.181, 0.897, 0.404], None),
+        ("HeavenlyBeachGalaxy", [0.000, 1.000, 0.000], None),
+        ("OceanRingGalaxy", [0.000, 1.000, 0.000], None),
+        ("SurfingLv2Galaxy", [0.000, 1.000, 0.000], None),
+        ("SurfingLv1Galaxy", [0.000, 1.000, 0.000], None),
+        ("OceanFloaterLandGalaxy", [0.000, 1.000, 0.000], None),
+        ("PhantomGalaxy", [0.002, -1.000, 0.001], None),
+        ("TeresaMario2DGalaxy", [0.025, -0.996, -0.085], None),
+        ("SkullSharkGalaxy", [0.010, 1.000, -0.015], Some([-0.343, 0.237, 0.909])),
+        ("PeachCastleGardenGalaxy", [0.000, 1.000, 0.000], Some([-0.391, 0.877, -0.280])),
+        ("PeachCastleFinalGalaxy", [0.000, 1.000, 0.000], Some([-0.391, 0.877, -0.280])),
+        ("TearDropGalaxy", [0.038, 0.994, 0.101], Some([-0.884, 0.343, 0.316])),
+        ("KoopaBattleVs3Galaxy", [0.000, 1.000, 0.000], Some([-0.884, 0.343, 0.316])),
+        ("KoopaBattleVs2Galaxy", [0.000, 1.000, 0.000], Some([-0.624, 0.348, 0.700])),
+        ("KoopaBattleVs1Galaxy", [-0.746, 0.626, 0.225], None),
+        ("CosmosGardenGalaxy", [0.000, 1.000, 0.000], Some([0.402, 0.331, -0.854])),
+        ("IceVolcanoGalaxy", [-0.087, 0.992, 0.087], Some([0.000, 1.000, 0.000])),
+        ("SnowCapsuleGalaxy", [0.000, 0.918, 0.398], Some([0.000, 1.000, 0.000])),
+        ("HoneyBeeKingdomGalaxy", [0.000, 1.000, 0.000], None),
+        ("ReverseKingdomGalaxy", [0.000, 1.000, 0.000], Some([0.000, 1.000, 0.000])),
+        ("HoneyBeeExGalaxy", [0.000, 1.000, 0.000], None), // assumed: not logged
+        ("BeltConveyerExGalaxy", [0.000, 1.000, 0.000], Some([0.000, 1.000, 0.000])),
+        ("TamakoroExLv1Galaxy", [0.000, 1.000, 0.000], Some([0.000, 1.000, 0.000])),
+        ("TamakoroExLv2Galaxy", [0.000, 1.000, 0.000], Some([0.000, 1.000, 0.000])),
+        ("CubeBubbleExLv1Galaxy", [0.000, 0.000, 1.000], None),
+        ("FlipPanelExGalaxy", [0.000, 1.000, 0.000], None),
+        ("FishTunnelGalaxy", [0.000, 1.000, 0.000], Some([0.512, 0.683, 0.522])), // assumed: not logged
+        ("FileSelect", [0.000, 1.000, 0.000], None), // assumed: not logged
+    ];
+
+    /// The stages whose sun or moon stands less than 0.2 (the sine of 11.5 degrees) over the ground the player starts
+    /// on, and those with no start written down.
+    fn under_the_start(stages: &[Stage], starts: &[(&str, [f64; 3], Option<[f64; 3]>)]) -> Vec<String> {
+        let mut out = Vec::new();
+        // The epilogue is a cutscene nobody plays.
+        for s in stages.iter().filter(|s| !s.interior && s.name != "EpilogueDemoStage") {
+            for b in s.bodies.iter().filter(|b| b.kind.is_sun()) {
+                let start = starts.iter().find(|x| x.0 == s.name);
+                let toward = match b.toward {
+                    Toward::At(v) => Some(v),
+                    _ => start.and_then(|x| x.2),
+                };
+                let (Some(start), Some(toward)) = (start, toward) else {
+                    out.push(format!("{}: no start written down to hold its {:?} against", s.name, b.kind));
+                    continue;
+                };
+                let length = start.1.iter().map(|v| v * v).sum::<f64>().sqrt();
+                let over = (0..3).map(|k| toward[k] * start.1[k] / length).sum::<f64>();
+                if over < 0.2 {
+                    out.push(format!("{}: its {:?} stands {over:.2} over the ground the player starts on", s.name, b.kind));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_sun_stands_over_the_ground_the_player_starts_on() {
+        assert_eq!(under_the_start(&shipped().unwrap(), STARTS), Vec::<String>::new());
+        let below = read("One\tstage\t\t\t\torbit\t\t60 120\nOne\tsky-sun\t-0.6148 0.4898 -0.6182\t1\t1 1 1\n").unwrap();
+        assert!(under_the_start(&below, &[("One", [0.0, 0.0, 1.0], None)])[0].contains("-0.62"), "planted: Bubble Blast's old sun");
+        assert!(under_the_start(&below, &[])[0].contains("no start"), "planted: a stage nobody measured");
+    }
+
+    /// A lamp of rt_glow.tsv at the level that floods its hall (Ghostly's blue candle stands: walls and tiles lost their
+    /// colours, the stone Bowser black).
+    fn floods(table: &str) -> bool {
+        table.lines().filter(|l| l.starts_with("phantomcandlestand\t")).all(|l| l.split('\t').nth(2).is_none_or(|v| v.trim().parse::<f32>().is_ok_and(|cd| cd > 60.0)))
+    }
+
+    #[test]
+    fn the_blue_candle_stands_do_not_flood_their_hall() {
+        assert!(!floods(include_str!("../../data/rt_glow.tsv")), "phantomcandlestand is above 60 candela, or has no row");
+        assert!(floods("phantomcandlestand\t0.55 0.75 1.0\t150\n"), "planted: the level that flooded the hall");
+    }
 }

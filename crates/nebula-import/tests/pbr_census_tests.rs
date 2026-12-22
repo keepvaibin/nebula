@@ -446,7 +446,7 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("*", "HiLightMat*", "not-drawn"),
     ("*", "CrystalFaceMat*", "not-drawn"),
     ("lavabegoman*", "MetalMat", "steel steel-brushed"),
-    ("ufo*", "MetalMat*", "steel"),
+    ("ufo*", "MetalMat*", "steel steel-brushed"),
     ("biribiribegomanspike*", "MetalMat_v", "steel"),
     ("vsbegomanspikeplanet", "MetalMat_v", "steel"),
     ("electricrail*", "*", "energy"),

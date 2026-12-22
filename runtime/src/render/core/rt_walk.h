@@ -568,7 +568,8 @@ inline constexpr std::uint32_t kRtFurPartFirst = 0x1000u, kRtFurPartStep = 64u;
 // word 15's other bits: rt_record.h's looks, a clear thing's index and tint keep, a water's wave scale).
 inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // Item word 1 bit 25 (rt_frame.hlsli kItemRinged): a water draw whose body the traced rings take this frame
-// (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
+// (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). A glass item
+// marked so is an effect's bubbles (rt_glue.cpp): no raster draws them, the eye's ray finds their own triangles. Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
 // Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass and the rest; rt_transmit.hlsl transmit_kind).
@@ -590,6 +591,16 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 [[nodiscard]] inline bool rt_items_hold_water(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
         if ((items[at] & 255u) == kRtItemClassWater) {
+            return true;
+        }
+    }
+    return false;
+}
+// Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
+// effect's bubbles, which no raster draws as spheres).
+[[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = 1u; at < items.size(); at += kRtItemWords) {
+        if ((items[at] & kRtItemRinged) != 0u) {
             return true;
         }
     }

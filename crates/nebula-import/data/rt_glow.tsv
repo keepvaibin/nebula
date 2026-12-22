@@ -378,7 +378,12 @@ astromapboard/screen_v	own	60
 heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
 heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0
 hellballguidepartsa/light_v	own	60
-assemblyblockpartstimera/crystal_v	own	40
+assemblyblockpartsa/corea_v	own	150
+assemblyblockpartsb/corea_v	own	150
+assemblyblockpartsc/corea_v	own	150
+assemblyblockpartsd/corea_v	own	150
+assemblyblockpartse/corea_v	own	150
+assemblyblockpartstimera/corea_v	own	150
 tripodbossbodya/arrow_v	own	60
 tripodbossfoot/arrow	own	60
 tripodbossleg2a/arrow	own	60
