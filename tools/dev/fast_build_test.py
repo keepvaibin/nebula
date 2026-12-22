@@ -164,7 +164,7 @@ class BuildTest(TreeCase):
             return {"start": 0, "compiled": 0, "edges": [], "text": ""}
 
         args = unittest.mock.Mock(tree=str(self.tree), root=str(self.out), host=None, profile="release", targets=["Nebula"], bin=None,
-                                  renderers="d3d12", pak=None, jobs=2, deps=None, dxc=".", ninja="ninja")
+                                  renderers="d3d12", pak=None, jobs=2, deps=None, dxc=".", ninja="ninja", pgo=False)
         with unittest.mock.patch.object(fb.Folder, "build", ninja), unittest.mock.patch.object(fb, "note_moved", fb.note_moved):
             fb.run(args, {"spans": {}, "targets": {}})
 
@@ -372,6 +372,37 @@ class ConfigureTest(Scratch):
         self.source.mkdir()
         with self.assertRaises(fb.Env):
             self.configure({})
+
+
+class PackagedTest(Scratch):
+    """--pgo: the game part as the packages build it, and a build without ThinLTO or the profile refused."""
+    FLAGS = " -flto=thin -fprofile-instr-use=D:/o/game.profdata "
+    COMMANDS = ("C:/LLVM/bin/clang++.exe" + FLAGS + "-o a.obj -c a.cpp\n"
+                "C:/LLVM/bin/clang.exe -flto=thin -fno-profile-instr-use -o w.obj -c nebula_runtime_win.c\n"
+                "cmd.exe /C \"clang.exe -shared -o smg_game.dll" + FLAGS + "@smg_game.rsp\"\n"
+                "cmd.exe /C \"clang.exe -shared -o smg_game_plain.dll" + FLAGS + "@p.rsp\"\n"
+                "cmd.exe /C \"cmake.exe -E cmake_llvm_rc x.rc x.pp clang.exe -DA -c x.rc\"\n")
+    IPO = {"NEBULA_HOST_IPO": "ON"}
+
+    def test_the_settings(self):
+        tree = unittest.mock.Mock(folder=self.root / "tree")
+        args = unittest.mock.Mock(profile="release", deps=None, root=str(self.root / "out"), pgo=True)
+        game = fb.settings_of(args, tree)[0]
+        self.assertEqual(game.get("NEBULA_PGO"), "ON")
+        self.assertEqual(game.get("NEBULA_PGO_PROFILE"), (self.root / "out/game/pgo/game.profdata").as_posix())
+        args.pgo = False
+        self.assertNotIn("NEBULA_PGO", fb.settings_of(args, tree)[0])
+
+    def test_a_build_without_them_is_refused(self):
+        self.assertEqual(fb.not_as_packaged(self.COMMANDS, self.IPO), ("", (2, 2)))
+        for gone in (" -flto=thin", " -fprofile-instr-use=D:/o/game.profdata"):
+            for at in ("-o a.obj", "-o smg_game.dll"):
+                lines = [l.replace(gone, "") if at in l else l for l in self.COMMANDS.splitlines()]
+                why = fb.not_as_packaged("\n".join(lines), self.IPO)[0]
+                self.assertIn(at[3:] + " is ", why)
+                self.assertIn(gone.strip()[:12], why)
+        self.assertIn("NEBULA_HOST_IPO", fb.not_as_packaged(self.COMMANDS, {"NEBULA_HOST_IPO": "OFF"})[0])
+        self.assertIn("0 compiles", fb.not_as_packaged("", self.IPO)[0])
 
 
 class FaultTest(Scratch):

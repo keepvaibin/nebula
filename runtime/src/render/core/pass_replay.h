@@ -39,6 +39,8 @@ enum class ReplayFixKind : std::uint8_t {
     Arrays,       // the texture arrays of table record slot `index` (bindless)
     Tables,       // the bound tables of table record slot `index`
     Root,         // its DrawRoot's table and maps from table record slot `index`
+    ShapePositions,  // a[0]: the kept shape item `index` is drawn from at this picture
+    ShapeBefore,     // a[0]: where item `index`'s kept shape was on the picture before
 };
 
 struct ReplayFix {
@@ -115,6 +117,12 @@ void patch_replay(PassReplay& replay, gpu::Address rows, gpu::Address instances,
             break;
         case ReplayFixKind::RingIndices:
             op.a[0] = resolve.ring_indices();
+            break;
+        case ReplayFixKind::ShapePositions:
+            op.a[0] = resolve.shape_positions(fix.index);
+            break;
+        case ReplayFixKind::ShapeBefore:
+            op.a[0] = resolve.shape_before(fix.index);
             break;
         case ReplayFixKind::Zero:
             op.a[0] = resolve.zero(fix.index);

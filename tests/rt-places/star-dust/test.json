@@ -1,0 +1,85 @@
+{
+ "harness": 1,
+ "name": "star-dust",
+ "about": "a ray traced picture of the place, judged by what is always wrong (tools/gate/rt_places.py)",
+ "renderers": [
+  "d3d12"
+ ],
+ "stage": {
+  "name": "StarDustGalaxy",
+  "scenario": 1
+ },
+ "save": {
+  "spin": true,
+  "power_stars": {
+   "EggStarGalaxy": [
+    1,
+    2
+   ],
+   "HoneyBeeKingdomGalaxy": [
+    1
+   ]
+  }
+ },
+ "window": [
+  2560,
+  1440
+ ],
+ "limit_seconds": 600,
+ "settings": [
+  "GALAXY_LOOK=ray_traced",
+  "GALAXY_RT_PRESET=high",
+  "GALAXY_UPSCALER=dlss",
+  "GALAXY_RENDER_SCALE=77",
+  "GALAXY_RAY_TRACING_DENOISER=built-in",
+  "GALAXY_FRAME_GENERATION=off",
+  "GALAXY_DYNAMIC_RESOLUTION=0",
+  "GALAXY_MAX_FPS=60",
+  "GALAXY_VSYNC_INTERVAL=1",
+  "GALAXY_HDR=0"
+ ],
+ "diagnostics": [
+  "rt-frame-counts"
+ ],
+ "steps": [
+  {
+   "at": 420,
+   "stick": [
+    0.0,
+    0.9
+   ],
+   "frames": 90
+  },
+  {
+   "at": 478,
+   "freeze": true
+  },
+  {
+   "at": 479,
+   "picture": "moved"
+  },
+  {
+   "at": 600,
+   "picture": "still"
+  },
+  {
+   "at": 603,
+   "picture": "again"
+  },
+  {
+   "at": 606,
+   "end": true
+  }
+ ],
+ "expect": [
+  {
+   "log": "\\[rt\\] ray tracing started"
+  },
+  {
+   "no_log": "DEVICE REMOVED"
+  },
+  {
+   "no_log": "DLSS was chosen and cannot run here"
+  }
+ ]
+}

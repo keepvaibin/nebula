@@ -57,6 +57,54 @@ void layouts() {
           "unmapped position is unavailable");
 }
 
+// Row 881: the controls page names the keys by what the keyboard prints on them. French and German, as Windows' own
+// layout tables give them (position, key and character; no layout is loaded here).
+void names() {
+    const auto config = default_controls_config();
+    const auto& table = config.table(ControlScheme::Keyboard);
+    KeyPositionMap azerty;
+    azerty.keys['A'-'A'] = 'Q'; azerty.keys['Q'-'A'] = 'A';
+    azerty.keys['W'-'A'] = 'Z'; azerty.keys['Z'-'A'] = 'W';
+    azerty.keys['M'-'A'] = keys::OEM_COMMA;
+    const auto french = [&](InputSource source) -> char16_t {
+        const std::uint8_t key = source.kind == SourceKind::KeyPosition ? azerty.source(source.code) : source.code;
+        if (key == keys::OEM_COMMA) return u',';
+        if (key == keys::OEM_3) return u'\u00f9';  // the key right of M: u grave
+        return key >= 'A' && key <= 'Z' ? static_cast<char16_t>(key) : char16_t{0};
+    };
+    check(menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickUp], french).starts_with("Z"), "French: up is Z");
+    check(menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickLeft], french).starts_with("Q"), "French: left is Q");
+    check(menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickDown], french).starts_with("S"), "French: down is S");
+    check(menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickRight], french).starts_with("D"), "French: right is D");
+    TargetBindings punctuation{};
+    punctuation[0] = InputSource{SourceKind::KeyPosition, 'M'};
+    punctuation[1] = InputSource{SourceKind::Key, keys::OEM_3};
+    check(menu_binding_names(ControlScheme::Keyboard, punctuation, french) == ",, \xc3\x99", "French: the comma key and u grave, a capital");
+    KeyPositionMap qwertz;
+    qwertz.keys['Y'-'A'] = 'Z'; qwertz.keys['Z'-'A'] = 'Y';
+    const auto german = [&](InputSource source) -> char16_t {
+        const std::uint8_t key = source.kind == SourceKind::KeyPosition ? qwertz.source(source.code) : source.code;
+        if (key == keys::OEM_1) return u'\u00fc';
+        return key >= 'A' && key <= 'Z' ? static_cast<char16_t>(key) : char16_t{0};
+    };
+    TargetBindings crouch{};
+    crouch[0] = InputSource{SourceKind::KeyPosition, 'Z'};
+    crouch[1] = InputSource{SourceKind::Key, keys::OEM_1};
+    check(menu_binding_names(ControlScheme::Keyboard, crouch, german) == "Y, \xc3\x9c", "German: the Z place prints Y, and u umlaut");
+    TargetBindings named{};
+    named[0] = InputSource{SourceKind::Key, keys::SPACE};
+    named[1] = InputSource{SourceKind::Mouse, 0};
+    check(menu_binding_names(ControlScheme::Keyboard, named, german) ==
+              format_target_bindings(ControlScheme::Keyboard, named), "a named key and a mouse button keep their names");
+    check(menu_binding_names(ControlScheme::Keyboard, TargetBindings{}, german) == "None", "nothing bound");
+    check(printed_key_name(u'\u0444').empty() && printed_key_name(u' ').empty() && printed_key_name(u'\u00df') == "\xc3\x9f",
+          "a letter the menus may not hold falls back; sharp s stays");
+    std::cout << "French up/left/down/right: " << menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickUp], french)
+              << " / " << menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickLeft], french)
+              << " / " << menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickDown], french)
+              << " / " << menu_binding_names(ControlScheme::Keyboard, table[GameInput::StickRight], french) << "\n";
+}
+
 void persistence() {
     const InputSource position{SourceKind::KeyPosition, 'W'};
     check(format_input_source(ControlScheme::Keyboard, position) == "Position.W" &&
@@ -103,6 +151,6 @@ void persistence() {
 }
 }
 int main() {
-    try { layouts(); persistence(); std::cout << "keyboard positions, labels and migration passed\n"; return 0; }
+    try { layouts(); names(); persistence(); std::cout << "keyboard positions, labels and migration passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

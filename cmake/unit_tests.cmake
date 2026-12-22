@@ -353,7 +353,7 @@ target_include_directories(galaxy_retire_ring_tests PRIVATE "${galaxy_root}/runt
 galaxy_test(galaxy_material_block_tests SOURCES ${render_src}/core/material_block_tests.cpp ${render_src}/frame_interpolation.cpp
     ${render_src}/affine.cpp)
 target_include_directories(galaxy_material_block_tests PRIVATE "${galaxy_root}/runtime/src" "${galaxy_root}/native/include")
-# The walker builds every sampler through keeps_first_level and keys its caches by the look (draw_walker.cpp, read as text).
+# The walker builds every sampler through take_made_levels and keys its caches by the look (draw_walker.cpp, read as text).
 target_compile_definitions(galaxy_material_block_tests PRIVATE
     GALAXY_DRAW_WALKER_CPP="${galaxy_root}/runtime/src/render/core/draw_walker.cpp")
 galaxy_test(galaxy_model_sections_tests SOURCES ${render_src}/core/model_sections_tests.cpp)

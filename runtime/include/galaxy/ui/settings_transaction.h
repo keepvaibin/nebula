@@ -11,6 +11,7 @@
 //   write     every file as one (settings_journal.h), on the settings' own thread;
 //   finish    published to the engine when the files hold them; else the device goes back and the draft stays as it was.
 
+#include "galaxy/controller_roster.h"
 #include "galaxy/input_bindings.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/runtime_settings.h"
@@ -96,7 +97,16 @@ public:
     // A change of scope Confirm runs and waits for the player's answer: until it, the files keep `before`'s rows of that
     // scope, whoever writes them. Null: answered.
     virtual void unconfirmed(const SettingsValues* before) = 0;
+    // Whether the Apply that changes a setting of scope Confirm from `before` to `next` asks the player to keep it.
+    [[nodiscard]] virtual bool asks(const SettingsValues& /*next*/, const SettingsValues& /*before*/) const { return true; }
 };
+
+// A choice of input mode that leaves dead the controller it was made with (keyboard and mouse only, or a Wii Remote's
+// modes): asked about, and gone back from by itself, since without a keyboard there would be no way back.
+[[nodiscard]] inline bool input_mode_asks(RuntimeInputMode next, const std::optional<input::DeviceKey>& chosen_with) noexcept {
+    return chosen_with.has_value() && chosen_with->scheme != input::ControlScheme::Keyboard &&
+           (next == RuntimeInputMode::KeyboardMouse || is_wii_remote_mode(next));
+}
 
 // The device and swap chain made again for `next`, whole or not at all (false with `why`: it runs as before). A renderer
 // that can do it while the game runs sets this; with none set the settings of scope Rebuild take effect as the renderer
@@ -182,6 +192,7 @@ private:
     SettingsValues mark_{};  // while the files are written: a row of the draft that differs from it was changed since
     bool dropped_ = false;   // Undo, or the menu closed, while the files are written
     bool given_up_ = false;  // go_back while the files are written
+    bool asked_ = false;     // what is being written asks to be kept (SettingsHost::asks)
     std::optional<SettingsValues> before_confirm_;  // what ran before the display change now waiting for an answer
     std::vector<SettingsPart*> parts_;
     std::vector<SettingsPart*> staged_parts_;  // the ones that had changes at prepare

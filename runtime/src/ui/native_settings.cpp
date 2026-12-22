@@ -54,6 +54,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_screens.h"
 #include "galaxy/luma_fs_service.h"
+#include "galaxy/input/key_positions.h"
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/luma.h"
 #include "galaxy/mods.h"
@@ -460,6 +461,7 @@ ui::TouchChoices& touch_draft_settings() { return s_transaction.draft().touch; }
 
 std::vector<host_window::SettingsMonitor> s_settings_monitors;
 std::uint64_t s_display_confirm_deadline_ms = 0u;
+bool s_asking_input = false;  // the question under way is about the input mode, not the display
 std::uint64_t s_settings_applied_ms = 0u;
 constexpr std::uint64_t kDisplayConfirmMs = 15000u;
 
@@ -655,14 +657,10 @@ void sanitize_settings_draft(RenderConfig& render) {
     }
 }
 
-// A binding as the menu shows it: a key by position shows its letter, not the settings file's "Position." form.
+// A binding as the menu shows it: a key by what the keyboard in use prints on it (Z, Q, S, D on a French one).
 std::string menu_bindings(galaxy::input::ControlScheme scheme, const galaxy::input::TargetBindings& bindings) {
-    std::string text = galaxy::input::format_target_bindings(scheme, bindings);
-    constexpr std::string_view prefix = "Position.";
-    for (std::size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at)) {
-        text.erase(at, prefix.size());
-    }
-    return text;
+    return galaxy::input::menu_binding_names(scheme, bindings,
+                                             [](galaxy::input::InputSource source) { return galaxy::host::key_character(source); });
 }
 
 // The declared actions on the scheme being edited (none until the first code mod begins: services/input.md 3).
@@ -1132,6 +1130,20 @@ public:
     }
     void unconfirmed(const ui::SettingsValues* before) override {
         hold_unconfirmed_settings(before != nullptr ? std::optional<RenderConfig>(before->config.render) : std::nullopt);
+        galaxy::hold_unconfirmed_input_mode(before != nullptr ? std::optional<galaxy::RuntimeInputMode>(before->runtime.input_mode)
+                                                             : std::nullopt);
+    }
+    // A new display always; a new input mode only when it would leave the controller in the player's hand dead.
+    bool asks(const ui::SettingsValues& next, const ui::SettingsValues& before) const override {
+        for (const char* id : {"DisplayMode", "Monitor", "WindowWidth", "WindowHeight"}) {
+            if (ui::setting_differs(next, before, id)) {
+                s_asking_input = false;
+                return true;
+            }
+        }
+        const bool input = ui::input_mode_asks(next.runtime.input_mode, galaxy::host::last_input_device());
+        if (input) s_asking_input = true;
+        return input;
     }
 
 private:
@@ -8030,7 +8042,7 @@ NativeSettingsView build_native_settings_view() {
         fill_vendor_view(view);
     } else if (settings_display_confirming()) {
         const std::uint64_t left_ms = s_display_confirm_deadline_ms > now_ms ? s_display_confirm_deadline_ms - now_ms : 0u;
-        view.status = NativeSettingsStatus::KeepDisplay;
+        view.status = s_asking_input ? NativeSettingsStatus::KeepInput : NativeSettingsStatus::KeepDisplay;
         view.status_number = static_cast<int>((left_ms + 999u) / 1000u);
     } else if (s_settings_save.error.load(std::memory_order_acquire)) {
         view.status = NativeSettingsStatus::SaveFailed;

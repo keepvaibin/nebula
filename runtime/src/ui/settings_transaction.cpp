@@ -284,7 +284,8 @@ bool SettingsTransaction::prepare(SettingsHost& host) {
         }
         rebuilt_ = true;
     }
-    const bool confirm = scope_differs(next_, base_, Scope::Confirm);
+    const bool confirm = scope_differs(next_, base_, Scope::Confirm) && host.asks(next_, base_);
+    asked_ = confirm;
     const bool already = before_confirm_.has_value();
     if (confirm && !already) before_confirm_ = base_;
     prepared_over_ = base_;
@@ -342,7 +343,7 @@ SettingsTransaction::Outcome SettingsTransaction::finish(SettingsHost& host) {
     if (given_up) {
         // The display goes back before it was ever shown; the files hold the old one already (staged).
         take_rows(published, host.live(), [](const Descriptor& setting) { return setting.scope == Scope::Confirm; });
-    } else if (!before_confirm_ && scope_differs(next_, prepared_over_, Scope::Confirm)) {
+    } else if (!before_confirm_ && asked_ && scope_differs(next_, prepared_over_, Scope::Confirm)) {
         before_confirm_ = prepared_over_;
         host.unconfirmed(&*before_confirm_);
     }

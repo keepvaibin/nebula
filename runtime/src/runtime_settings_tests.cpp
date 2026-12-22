@@ -228,6 +228,22 @@ int main() {
             galaxy::RuntimeInputMode::Controller,
         "input_mode=controller is accepted");
 
+    // A choice still asked about (row 887): every write keeps the mode before it, until the question is answered.
+    {
+        galaxy::RuntimeSettings asked = galaxy::get_runtime_settings();
+        asked.input_mode = galaxy::RuntimeInputMode::KeyboardMouse;
+        const auto written = [&asked](std::string_view line) {
+            return galaxy::runtime_settings_text_to_apply(asked, galaxy::input::ControlsConfig{}, "").find(line) !=
+                   std::string::npos;
+        };
+        galaxy::hold_unconfirmed_input_mode(galaxy::RuntimeInputMode::Controller);
+        passed &= expect(written("input_mode=controller\n"), "an input mode still asked about is not written");
+        galaxy::note_runtime_settings_written(asked);
+        passed &= expect(written("input_mode=controller\n"), "nor after a write that happened meanwhile");
+        galaxy::hold_unconfirmed_input_mode(std::nullopt);
+        passed &= expect(written("input_mode=keyboard_mouse\n"), "kept, the choice is written");
+    }
+
     // Without a link to a remote (wiimote_link.h: macOS, Linux, iOS) a Wii Remote mode reads as the mode before it.
     constexpr bool kRemote = galaxy::host::wiimote_link::kBuilt;
     append_text(settings_path, "input_mode=wiimote\n");

@@ -3,9 +3,12 @@
 // Camera-space model blocks must stay fixed in the world under camera rotation.
 #include "render/core/compose_reference.h"
 #include "render/core/frame_core.h"
+#include "render/core/fade_stencil.h"
+#include "render/core/shape_walk.h"
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <vector>
 using namespace galaxy::render;
 using namespace galaxy::render::core;
 using namespace galaxy::render::core::reference;
@@ -130,7 +133,183 @@ Affine34 view(float yaw) {
     return {c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0};
 }
 
+// A kept strip (a rope, a vine, a flag: NEBULA_ITEM_BEFORE_MESH) whose shape moves is a new mesh every step. Its draw pairs
+// with itself through the mesh it names, so that its corners can be drawn between the steps.
+int kept_strip_pairing_test() {
+    NebulaFrameBlock block{};
+    block.slot = 7u;
+    block.generation = 1u;
+    block.joint_count = 1u;
+    block.camera = NEBULA_NONE32;
+    NebulaFrameView view{};
+    const auto strip = [](std::uint32_t mesh, std::uint32_t before_mesh) {
+        NebulaFrameItem item{};
+        item.mesh = mesh;
+        item.ring_count = before_mesh;
+        item.count = 24u;
+        item.slot = 7u;
+        item.generation = 1u;
+        item.light_set = NEBULA_NONE32;
+        item.flags = NEBULA_ITEM_INDEXED | NEBULA_ITEM_ONE_MATRIX | NEBULA_ITEM_BAND | (before_mesh != 0u ? NEBULA_ITEM_BEFORE_MESH : 0u);
+        return item;
+    };
+    // At rest, then moving two steps, then at rest again: every step's draw pairs with the one before.
+    NebulaFrameItem steps[5] = {strip(11u, 0u), strip(12u, 11u), strip(13u, 12u), strip(13u, 0u), strip(13u, 0u)};
+    NebulaFrameList lists[5]{};
+    ListData data[5]{};
+    Pairing pairing;
+    for (std::uint32_t n = 0u; n < 5u; ++n) {
+        lists[n].blocks = &block;
+        lists[n].block_count = 1u;
+        lists[n].items = &steps[n];
+        lists[n].item_count = 1u;
+        lists[n].constants_count = 1u;
+        lists[n].views = &view;
+        lists[n].view_count = 1u;
+        data[n].list = &lists[n];
+        data[n].serial = n + 1u;
+        pairing.pair(data[n], n == 0u ? nullptr : &data[n - 1u]);
+        if (n != 0u && data[n].item_before[0] != 0u) {
+            std::printf("kept strip: step %u is not paired with the step before\n", n);
+            return 51;
+        }
+    }
+    if (!shape_pair_matches(steps[1], steps[0]) || !shape_pair_matches(steps[2], steps[1]) || shape_pair_matches(steps[3], steps[2])) {
+        return 52;
+    }
+    // A mesh the draw does not name is not its shape before: a skipped step, or another thing drawn in its place.
+    NebulaFrameItem other = strip(20u, 19u);
+    NebulaFrameList last{}, next{};
+    last.blocks = next.blocks = &block;
+    last.block_count = next.block_count = 1u;
+    last.items = &steps[2];
+    next.items = &other;
+    last.item_count = next.item_count = 1u;
+    last.constants_count = next.constants_count = 1u;
+    last.views = next.views = &view;
+    last.view_count = next.view_count = 1u;
+    ListData before{}, now{};
+    before.list = &last;
+    now.list = &next;
+    Pairing skipped;
+    skipped.pair(now, &before);
+    return now.item_before[0] == NEBULA_NONE32 ? 0 : 53;
+}
+
+// The player's rim behind a surface, held over the traced picture (rt_review_hidden) by the fill's parked forms: its own
+// draw has no stencil, so at its place it sets the parked bit alone and the game's four bits (the shadows' marks) stay;
+// the fill, which tests them, still clears them where it draws.
+int player_rim_park_test() {
+    const StencilState rim = stencil_state(kStateFillPark), fill = stencil_state(NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_SET, NEBULA_STENCIL_ZERO) | kStateFillPark);
+    if (rim.front.compare != StencilCompare::Always || rim.write_mask != kParkStencilBit) {
+        std::printf("rim park: writes 0x%02x, not the parked bit alone\n", rim.write_mask);
+        return 61;
+    }
+    return fill.write_mask == (kGameStencilMask | kParkStencilBit) ? 0 : 62;
+}
+
+// A rope's corners between steps, measured picture by picture at 60, 120 and 240 pictures a second: the path goes on by the
+// same share of each step's way, and the rope's end stays where the hand holding it is (a joint drawn on the line between
+// the two steps, as the walk draws Mario).
+int kept_strip_path_test() {
+    struct Band {
+        float point[3], side[3], front[3], corner[3];
+        std::uint32_t colour;
+        float uv[2];
+    };
+    constexpr unsigned kPoints = 6u, kSteps = 30u;
+    const auto swing = [](unsigned step, unsigned point, float out[3]) {
+        const float angle = 0.9f * std::sin(0.35f * static_cast<float>(step)), length = 60.0f * static_cast<float>(point);
+        out[0] = length * std::sin(angle);
+        out[1] = -length * std::cos(angle);
+        out[2] = 3.0f * static_cast<float>(step);
+    };
+    const auto shape = [&](unsigned step) {
+        std::vector<Band> corners(kPoints);
+        for (unsigned p = 0u; p < kPoints; ++p) {
+            Band& c = corners[p];
+            c = {};
+            swing(step, p, c.point);
+            c.side[0] = std::cos(0.1f * static_cast<float>(step));
+            c.front[2] = 1.0f;
+            c.corner[0] = 5.0f;
+            c.colour = 0x11223344u;
+        }
+        return corners;
+    };
+    std::vector<std::uint32_t> indices(kPoints);
+    for (unsigned p = 0u; p < kPoints; ++p) indices[p] = p;
+    const auto mesh_of = [&](const std::vector<Band>& corners) {
+        return ShapeMesh{reinterpret_cast<const std::byte*>(corners.data()), static_cast<std::uint32_t>(corners.size() * sizeof(Band)),
+                         sizeof(Band), indices.data(), kPoints};
+    };
+    int fault = 0;
+    for (const unsigned rate : {60u, 120u, 240u}) {
+        const unsigned per_step = rate / 60u;
+        float least = 1e9f, most = 0.0f, gap = 0.0f, share_fault = 0.0f, previous[3]{};
+        bool first = true;
+        for (unsigned step = 1u; step < kSteps; ++step) {
+            const std::vector<Band> from = shape(step - 1u), to = shape(step);
+            float a[3], b[3];
+            swing(step - 1u, kPoints - 1u, a);
+            swing(step, kPoints - 1u, b);
+            const float whole = std::sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+            for (unsigned k = 1u; k <= per_step; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(per_step);
+                std::vector<Band> drawn = to;
+                if (!blend_shape(mesh_of(to), 0u, mesh_of(from), 0u, kPoints, 9u, t, reinterpret_cast<std::byte*>(drawn.data()))) {
+                    return 54;
+                }
+                const Band& end = drawn[kPoints - 1u];
+                if (end.colour != 0x11223344u || end.corner[0] != 5.0f) return 55;  // the corner's own numbers stay
+                float hand[3];
+                for (unsigned c = 0u; c < 3u; ++c) hand[c] = a[c] + (b[c] - a[c]) * t;
+                float off = 0.0f, moved = 0.0f;
+                for (unsigned c = 0u; c < 3u; ++c) {
+                    off += (end.point[c] - hand[c]) * (end.point[c] - hand[c]);
+                    moved += (end.point[c] - previous[c]) * (end.point[c] - previous[c]);
+                }
+                gap = std::fmax(gap, std::sqrt(off));
+                if (!first) {
+                    least = std::fmin(least, std::sqrt(moved));
+                    most = std::fmax(most, std::sqrt(moved));
+                    share_fault = std::fmax(share_fault, std::fabs(std::sqrt(moved) - whole / static_cast<float>(per_step)));
+                }
+                first = false;
+                std::memcpy(previous, end.point, 12u);
+            }
+        }
+        std::printf("rope end at %3u pictures a second: moves %.3f to %.3f units a picture, %.4f from an even share, %.4f from the hand\n",
+                    rate, least, most, share_fault, gap);
+        if (gap > 0.001f) fault = 56;
+        if (share_fault > 0.01f) fault = 57;
+    }
+    if (fault != 0) return fault;
+    // Polygons sorted anew each step (a shadow's): each draw blends with its own corners, wherever they stand in the mesh.
+    const float then[2][3] = {{0.0f, 0.0f, 0.0f}, {100.0f, 0.0f, 0.0f}}, now[2][3] = {{102.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}};
+    const std::uint32_t order[2] = {0u, 1u};
+    const ShapeMesh was{reinterpret_cast<const std::byte*>(then), sizeof(then), 12u, order, 2u};
+    const ShapeMesh is{reinterpret_cast<const std::byte*>(now), sizeof(now), 12u, order, 2u};
+    float out[2][3];
+    std::memcpy(out, now, sizeof(out));
+    if (!blend_shape(is, 0u, was, 1u, 1u, 3u, 0.5f, reinterpret_cast<std::byte*>(out)) ||
+        !blend_shape(is, 1u, was, 0u, 1u, 3u, 0.5f, reinterpret_cast<std::byte*>(out)) || out[0][0] != 101.0f || out[1][0] != 1.0f) {
+        return 58;
+    }
+    // A run past its mesh is left as the newest.
+    return blend_shape(is, 1u, was, 0u, 2u, 3u, 0.5f, reinterpret_cast<std::byte*>(out)) ? 59 : 0;
+}
+
 int main() {
+    if (const int result = kept_strip_pairing_test(); result != 0) {
+        return result;
+    }
+    if (const int result = kept_strip_path_test(); result != 0) {
+        return result;
+    }
+    if (const int result = player_rim_park_test(); result != 0) {
+        return result;
+    }
     auto a = view(0), b = view(.1f);
     Affine34 world = {1, 0, 0, 500, 0, 1, 0, 200, 0, 0, 1, -10000};
     auto ja = affine_multiply(a, world), jb = affine_multiply(b, world);

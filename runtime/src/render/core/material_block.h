@@ -10,6 +10,8 @@
 // only when its source took another value: a coordinate's matrix as a matrix (tex_matrix_at), the others component by
 // component, as the walk moved whole blocks before. No GPU, no Windows: material_block_tests.cpp.
 
+#include "galaxy/render/texture_sampler.h"
+
 #include <nebula_frame_list.h>
 #include <nebula_model.h>
 
@@ -318,12 +320,25 @@ private:
     std::uint32_t sweep_at_ = 0u;
 };
 
-// Whether a draw samples a texture's first level only. Most of the game's textures have one level, and the cook makes the
-// rest (texture_store.h's generated_mips). Original keeps to the first level, as the console's draws did. Enhanced and Ray
-// Traced sample the whole chain, trilinear and anisotropic as the sampler asks, so far ground and walls do not shimmer.
-// Levels the game authored are sampled in every look.
-[[nodiscard]] constexpr bool keeps_first_level(bool generated_mips, bool native_look) noexcept {
-    return generated_mips && !native_look;
+// What a draw of the look reads of a map whose levels the cook made (texture_store.h's generated_mips; most of the game's
+// textures have one level on the disc, so the game's own sampler for them reads the first only). Original keeps to the
+// first level, as the console's draws did. Enhanced and Ray Traced read a tiling picture (repeating or mirrored along
+// both axes, filtered linear: ground, walls, water) between its levels, anisotropic as the settings ask, so what is far
+// off does not shimmer. A picture held at an edge is placed by its coordinates (eyes, toon ramps, highlights, decals):
+// it and a point-sampled one stay as the game asks. Levels the game authored are sampled in every look.
+inline constexpr float kMadeLevelsMaxLod = 16.0f;  // past any texture's last level, which the view holds the read to
+constexpr void take_made_levels(TextureSampler& mode, bool generated_mips, bool native_look) noexcept {
+    if (!generated_mips) {
+        return;
+    }
+    if (!native_look) {
+        mode.min_lod = 0.0f;
+        mode.max_lod = 0.0f;
+    } else if (mode.wrap_s != TexWrap::Clamp && mode.wrap_t != TexWrap::Clamp && mode.min_linear && mode.mag_linear) {
+        mode.mip = 2u;
+        mode.min_lod = 0.0f;
+        mode.max_lod = kMadeLevelsMaxLod;
+    }
 }
 // A game map's own level bias as a look takes it. The console sharpened some maps with a negative bias (-1 to -2) for its
 // 480-line picture; at a modern resolution that samples finer than a pixel's footprint, and the map shimmers as the camera

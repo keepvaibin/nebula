@@ -314,6 +314,7 @@ enum class NativeSettingsStatus : unsigned {
     HdrCalibration,      // the HDR calibration (ui/hdr_calibration.h): status_number its step, the slider's place and its
                          // last place, status_text the level (next or save: Apply, back: Revert, cancel: Close; the
                          // slider: Change, SetValue)
+    KeepInput,           // keep this input mode? status_number the seconds left (yes: Apply, no: Close)
 };
 // A picture the menu shows (a mod's icon or one of its pictures): RGBA8 rows, tightly packed, straight alpha.
 struct NativeSettingsPicture {

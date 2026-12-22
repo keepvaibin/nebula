@@ -1153,6 +1153,114 @@ void test_load_workers(Gpu& gpu, const std::filesystem::path& root) {
     expect(gpu.device->GetDeviceRemovedReason() == S_OK, "device alive after the load workers' textures");
 }
 
+// The levels the cook made follow the look: on the card in Enhanced and Ray Traced, not in Original (which reads the
+// first alone), and a change of look in play remakes the pictures a few each frame while each draws as it is.
+void test_made_levels(Gpu& gpu) {
+    const auto record = [](std::uint32_t side, std::uint32_t levels) {
+        std::vector<std::byte> bytes(NEBULA_TEXTURE_HEADER + nebula_texture_level_bytes(side, side, levels, NEBULA_TEXTURE_RGBA8));
+        nebula_texture_init(bytes.data(), side, side, levels, NEBULA_TEXTURE_RGBA8, NEBULA_TEXTURE_GENERATED_LEVELS);
+        reinterpret_cast<NebulaTexture*>(bytes.data())->source_format = 6u;  // cooked from the disc
+        return bytes;
+    };
+    const auto image_of = [](std::vector<std::byte>& bytes, std::uint32_t side) {
+        NebulaTextureImage image{};
+        image.bytes = bytes.data();
+        image.size = static_cast<std::uint32_t>(bytes.size());
+        image.width = side;
+        image.height = side;
+        image.format = NEBULA_TEXTURE_IMAGE;
+        image.levels = 1u;
+        return image;
+    };
+    constexpr std::uint32_t kMany = 80u;  // more than one frame remakes
+    static_assert(kMany > TextureStore::kFollowPerFrame * 2u);
+    std::vector<std::byte> ground = record(64u, 7u);
+    std::vector<std::byte> later = record(64u, 7u);
+    std::vector<std::vector<std::byte>> many(kMany, record(16u, 5u));
+    const auto owner = std::make_unique<TextureStore>();
+    TextureStore& store = *owner;
+    DeviceGate gate;
+    gate.set_device(gpu.device.Get());
+    expect(store.initialize(gpu.device.Get(), gate), "made levels: the store initializes");
+    store.follow_made_levels(false);
+    bool wanted = false;
+    unsigned frame = 0;
+    std::vector<std::uint32_t> freed;
+    const auto next_frame = [&] {
+        if (frame != 0u) {
+            gpu.run();
+        }
+        store.begin_frame(frame++ % 2u, 2u);
+        store.backend().set_upload_list(gpu.list.Get());
+        store.follow_made_levels(wanted);
+        if (const auto ops = store.take_ops()) {
+            store.apply_ops(*ops, freed);
+        }
+    };
+    const auto frames = [&](unsigned count) {
+        for (unsigned i = 0; i < count; ++i) {
+            next_frame();
+        }
+    };
+    const auto levels = [&](std::uint32_t id) {
+        const TextureHandle handle = store.handle(id);
+        return handle.resource != nullptr ? static_cast<std::uint32_t>(handle.resource->GetDesc().MipLevels) : 0u;
+    };
+    const std::uint32_t ground_id = store.register_image(image_of(ground, 64u));
+    std::vector<std::uint32_t> ids;
+    for (std::vector<std::byte>& bytes : many) {
+        ids.push_back(store.register_image(image_of(bytes, 16u)));
+    }
+    const auto upgraded = [&] {
+        std::uint32_t count = 0u;
+        for (const std::uint32_t id : ids) {
+            count += levels(id) == 5u ? 1u : 0u;
+        }
+        return count;
+    };
+    frames(1u);
+    expect(levels(ground_id) == 1u && store.handle(ground_id).generated_mips, "Original: the first level alone is on the card");
+    expect(upgraded() == 0u && store.budget_stats().made == kMany + 1u && store.budget_stats().made_held == 0u,
+           "Original: no picture holds the levels the cook made");
+
+    // The player turns Enhanced or ray tracing on: nothing is ever blank, and no frame remakes everything.
+    wanted = true;
+    frames(1u);
+    expect(levels(ground_id) != 0u && upgraded() <= TextureStore::kFollowPerFrame,
+           "the first frame of the change remakes a few, and each draws");
+    frames(1u);
+    expect(upgraded() < kMany, "the change takes more than a frame or two");
+    frames(8u);
+    expect(levels(ground_id) == 7u && upgraded() == kMany && store.budget_stats().made_held == kMany + 1u,
+           "Enhanced and Ray Traced: every made level is on the card");
+    const std::uint32_t later_id = store.register_image(image_of(later, 64u));
+    frames(1u);
+    expect(levels(later_id) == 7u, "a picture that arrives in Enhanced has its levels at once");
+
+    // And back: the first level alone again.
+    wanted = false;
+    frames(12u);
+    expect(levels(ground_id) == 1u && levels(later_id) == 1u && upgraded() == 0u && store.budget_stats().made_held == 0u,
+           "back in Original the made levels leave the card");
+
+    // A picture staged while Original stood and applied after the change is made again too; so is a change undone
+    // before its remakes landed.
+    std::vector<std::byte> queued = record(64u, 7u);
+    const std::uint32_t queued_id = store.register_image(image_of(queued, 64u));
+    wanted = true;
+    frames(12u);
+    expect(levels(queued_id) == 7u && levels(ground_id) == 7u, "a picture staged before the change follows it");
+    wanted = false;
+    frames(1u);
+    wanted = true;
+    frames(12u);
+    expect(levels(ground_id) == 7u && upgraded() == kMany, "a change undone in flight ends with the levels on the card");
+    gpu.run();
+    store.backend().set_upload_list(nullptr);
+    store.shutdown();
+    expect(gpu.device->GetDeviceRemovedReason() == S_OK, "made levels: the device is alive after the remakes");
+}
+
 // A sprite's mean colour (TextureStore::mean_colour, the tracer's particle lamps): each texel by its alpha, so a clear
 // half adds nothing; worked out again when the image's bytes change; nothing for an id with no image.
 void test_mean_colour(Gpu& gpu) {
@@ -1222,6 +1330,7 @@ int main() {
             test_restart(gpu);
             test_load_workers(gpu, root);
             test_mean_colour(gpu);
+            test_made_levels(gpu);
         } catch (const std::exception& error) {
             std::cerr << "FAILED: threw: " << error.what() << std::endl;
             ++failures;

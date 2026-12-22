@@ -50,6 +50,8 @@ void SoundSystem::setOutputMode(u32 mode) {
     next(SOUND_OUTPUT_MODE).mValue = mode;
     send();
     sOutputMode = mode;
+    static const char* const cModes[] = {"mono", "stereo", "surround"};
+    nebula_log("audio: the game mixes for %s\n", mode < 3 ? cModes[mode] : "surround");
 }
 
 SoundReset::SoundReset() {

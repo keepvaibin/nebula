@@ -1,0 +1,21 @@
+{
+  "harness": 1,
+  "name": "dev-mode-hand-over",
+  "about": "A Dev Mode start that hands on to the Vulkan program stays in Dev Mode: its saves are the session's, never the player's.",
+  "bare": true,
+  "dev": true,
+  "settings": ["GALAXY_RENDERER=vulkan"],
+  "renderers": ["d3d12"],
+  "limit_seconds": 180,
+  "steps": [
+    {
+      "at": 600,
+      "end": true
+    }
+  ],
+  "expect": [
+    {"log": "host: Vulkan takes the start"},
+    {"log": "dev mode: on; saves in "},
+    {"no_log": "dev mode: off"}
+  ]
+}
