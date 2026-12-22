@@ -152,6 +152,8 @@ private:
     unsigned composite_add_failed_ = 0u;  // composite_add_ entries that failed
     Target keep_;         // the kept scene (MSAA fallback) or reusable glow image (single-sample trade)
     Target glow_;         // the glow models drawn over black (handed back after keep_ traded back)
+    Target lit_;          // the scene a traced frame's glow is added to: its composite reads what it writes over. Its own: a picture
+                          // left in keep_ would be freed by the next frame's trade while the card still reads it
     Target work_;         // level 1's resolution: the frame in boxes
     Target box_tmp_;      // the footprint's horizontal box
     Target mask_;         // the selection

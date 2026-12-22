@@ -91,7 +91,7 @@ void GameBloom::shutdown() noexcept {
     glow_given_ = false;
     pending_ = false;
     pending_additive_ = false;
-    for (std::shared_ptr<Texture>* t : {&dummy_, &dummy_out_, &keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (std::shared_ptr<Texture>* t : {&dummy_, &dummy_out_, &keep_, &glow_, &lit_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         t->reset();
     }
     for (auto& t : blur_h_) t.reset();
@@ -243,6 +243,7 @@ void GameBloom::trim_idle() {
     const auto idle = [&](std::uint64_t used) { return idle_since(used); };
     if (idle(keep_used_)) keep_.reset();
     if (idle(glow_used_)) glow_.reset();
+    if (idle(lit_used_)) lit_.reset();
     if (idle(work_used_)) {
         for (std::shared_ptr<Texture>* t : {&work_, &box_tmp_, &mask_, &level1_, &blur_h_[0]}) t->reset();
     }
@@ -424,7 +425,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
         }
         [compute endEncoding];
     }
-    if (additive && !added && !copy_frame(commands, in, keep_, "bloom kept scene")) {
+    if (additive && !added && !copy_frame(commands, in, lit_, "bloom lit scene")) {
         return false;
     }
     Constants& c = composite_constants_;
@@ -436,7 +437,8 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    composite_inputs_[0] = added ? level1_.get() : keep_.get();
+    lit_used_ = idle_clock();
+    composite_inputs_[0] = added ? level1_.get() : additive ? lit_.get() : keep_.get();
     composite_inputs_[1] = level1_.get();
     composite_inputs_[2] = normal ? level2_.get() : level1_.get();
     pending_ = true;

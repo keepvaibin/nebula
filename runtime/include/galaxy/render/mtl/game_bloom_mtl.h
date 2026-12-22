@@ -131,11 +131,12 @@ private:
     std::shared_ptr<Texture> dummy_out_;  // unused slots that are written
     std::shared_ptr<Texture> keep_;    // the scene (MSAA fallback) or reusable glow texture
     std::shared_ptr<Texture> glow_;    // dedicated glow target (handed back after keep_ traded back)
+    std::shared_ptr<Texture> lit_;    // the scene a traced frame's glow is added to (its composite reads what it writes over)
     std::shared_ptr<Texture> work_, box_tmp_, mask_, level1_, level2_in_, level2_;
     std::array<std::shared_ptr<Texture>, 3> blur_h_;
     std::array<std::shared_ptr<Texture>, 3> blur2_h_;
     // idle_clock() at the last use of each group.
-    std::uint64_t keep_used_ = 0;
+    std::uint64_t keep_used_ = 0, lit_used_ = 0;
     std::uint64_t glow_used_ = 0;
     std::uint64_t work_used_ = 0;
     std::uint64_t normal_used_ = 0;
