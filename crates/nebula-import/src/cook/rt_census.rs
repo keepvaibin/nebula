@@ -1002,14 +1002,9 @@ pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalam
 /// asteroidclow read lit in their file's colour channel, but at the launch stop the game draws every asteroid_v unlit
 /// (engine log d150, 359 items: "set 3, unlit"), and with only the other three shown as drawn the frame did not move
 /// (Agent 3 12-10 05:09): the rocks in view are these.
-pub const UNLIT_INSIDES: [(&str, &str); 7] = [
+pub const UNLIT_INSIDES: [(&str, &str); 1] = [
+    // The drifting backdrop rocks (asteroid*/Asteroid_v) are out: lit like every other surface.
     ("whiteroom", "LiughtStreamMat_v"),
-    ("asteroidb", "Asteroid_v"),
-    ("asteroidblow", "Asteroid_v"),
-    ("asteroidmovea", "Asteroid_v"),
-    ("asteroida", "Asteroid_v"),
-    ("asteroidc", "Asteroid_v"),
-    ("asteroidclow", "Asteroid_v"),
 ];
 
 /// Lit physically, never a flat unlit row (AAA 12-10): Good Egg's capsule inside (by its lamps, CAPSULE_LAMPS) and every

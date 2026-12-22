@@ -5,7 +5,7 @@
 # signature    sixteen hex digits
 # only         empty: every surface of the signature; else the one model, or the one model/material, the row is for
 # substance    a row of substances.tsv
-# set          what it changes of the substance: rough= coat= under=r,g,b (a colour under a grey picture) albedo=r,g,b through=r,g,b emission= f0=art wet=mask proxy=...
+# set          what it changes of the substance: rough= coat= under=r,g,b (a colour under a grey picture) tint=r,g,b albedo=r,g,b through=r,g,b emission= f0=art wet=mask proxy=...
 # state        proposed, or verified: the surface was looked at on its contact sheet
 # reason       why, where it is not plain from the art; "C-nn:" in front excuses the row from that rule alone
 # seen on      a model/material that has it, and how many more
@@ -168,7 +168,7 @@ signature	only	substance	set	state	reason	seen on
 0a955bed2b375de9		panel	emission=45	verified		astrocountdownplate/StarNumber01_v_x +1
 0ab3684996dd9d63		cream		verified		birthdaycakeplanetlow/cream01Low_v +1
 0acd2997936a260a		skin-smooth		verified		dinopackun/Head_Mat_v +1
-0af2e0deabb09a78		cream		verified		choconveyorplanetc/cream06_v +1
+0af2e0deabb09a78		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplanetc/cream06_v +1
 0af81dcbb40604bc		brick		verified		waterroadcaveplanet/renga_v
 0afad5a88510e024		painted-metal		verified		koopajrnormalshipalow/k_tetu01_v +5
 0b191ab013e71cff		glass-pane		verified		astrodomeentrancemachine/glass_v
@@ -1250,7 +1250,7 @@ signature	only	substance	set	state	reason	seen on
 59df1554e131e214		gold		verified		astrodomebedroom/gold_v
 59e526d337d6494c		wood		verified		phantomfirewood/lambert30_v
 59e9468225f4296a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	icemountainplanet/rust10S_v
-5a04171b0cf0a142		cream		verified		choconveyorplanetalow/cream06_v
+5a04171b0cf0a142		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplanetalow/cream06_v
 5a0a8b8083528bbb		painted-metal		verified		hugebattleshipplanet/KillerGunnerMat_v
 5a131d930d0a75e4		gold		verified		questioncoin/lambert9_v
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
@@ -2374,7 +2374,7 @@ a6eb3bc6e960b182		wood		verified		forestpoihanafencea/kirikabu_white_v +1
 a6f1d6d2ea56c4b5		water		verified		honeyqueenplanetlow/water_v
 a726587303de19ba		painted-metal		verified		cannonstormspaceshipplanet/duct01_v
 a72a6c2d2f0ac5e6		lava	emission=300	verified		lavahomevolcanoinnerflow/LavaMat_v
-a74ed90e1c0757ca		cream		verified		choconveyorplaneta/cream06_v
+a74ed90e1c0757ca		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplaneta/cream06_v
 a762c81c02170ac5		brick		verified		teresaracegoalplanet/Goal_Mat_v +1
 a78377d1ba601339		ember	emission=50	verified		lavaprominencetriple/ProminenceMat_v
 a7843ad361cd4786		painted-metal		verified		bombbirdbomb/BombBirdBomb_Mat
@@ -3192,7 +3192,7 @@ e0ac837482faa0ed		skin-smooth		verified		hanachanhead/HanachanAngly1_v +1
 e0adb5dc8530d2bd		chitin		verified		bossstinkbug/Eyelid_v +1
 e0d1ba67975631e5		cake		verified		birthdaycakeplanet/sponge01_v +5
 e0d3a20d5d9ea27e		rock		verified		submarinevolcanoplanetlow/CutStoneA_v
-e0d3c88b4d008f3a		cream		verified		choconveyorplanetclow/cream06_v
+e0d3c88b4d008f3a		cream	tint=0.35,0.35,0.35 under=0.001,0.043,0.036	verified	the cake's swirl: dark brown chocolate, not red	choconveyorplanetclow/cream06_v
 e0f06badb5825780		wood		verified		icemountainseesawnoslipa/Wood01_v
 e10622c24b6f4fe8		wood-varnished		verified	its picture is mostly wood; its gold trim is painted on it	astrolibrary/Telescope_v
 e127e2b67faacc47		sand		verified		sandcolumn/Dummy01(2)
