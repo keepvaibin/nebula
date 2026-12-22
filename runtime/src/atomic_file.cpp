@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
+#include <set>
 #include <string>
 #include <system_error>
 
@@ -152,7 +154,7 @@ bool detail::write_file_atomically_with_hooks(
     HANDLE file = INVALID_HANDLE_VALUE;
     bool owns_temporary = false;
     try {
-        if (destination.empty() || destination.filename().empty()) {
+        if (destination.empty() || destination.filename().empty() || writes_held(destination)) {
             return false;
         }
 
@@ -249,22 +251,27 @@ bool detail::write_file_atomically_with_hooks(
     }
 }
 
-ReadResult read_file(const std::filesystem::path& path, std::string& contents) noexcept {
+ReadResult read_file(const std::filesystem::path& path, std::string& contents, std::error_code* why) noexcept {
     contents.clear();
+    if (why != nullptr) why->clear();
     if (path.empty()) return ReadResult::Missing;
     for (unsigned retry = 0u;; ++retry) {
+        DWORD error = ERROR_SUCCESS;
         try {
             HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
             if (file == INVALID_HANDLE_VALUE) {
-                const DWORD error = GetLastError();
+                error = GetLastError();
                 if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return ReadResult::Missing;
             } else {
                 bool ok = true;
                 LARGE_INTEGER size{};
-                if (GetFileSizeEx(file, &size) == FALSE || size.QuadPart < 0 ||
-                    static_cast<unsigned long long>(size.QuadPart) > kReadLimitBytes) {
+                if (GetFileSizeEx(file, &size) == FALSE) {
                     ok = false;
+                    error = GetLastError();
+                } else if (size.QuadPart < 0 || static_cast<unsigned long long>(size.QuadPart) > kReadLimitBytes) {
+                    ok = false;
+                    error = ERROR_FILE_TOO_LARGE;
                 } else {
                     contents.resize(static_cast<std::size_t>(size.QuadPart));
                     std::size_t offset = 0u;
@@ -273,6 +280,7 @@ ReadResult read_file(const std::filesystem::path& path, std::string& contents) n
                         if (offset == contents.size()) {
                             if (contents.size() >= kReadLimitBytes) {
                                 ok = false;
+                                error = ERROR_FILE_TOO_LARGE;
                                 break;
                             }
                             contents.resize(contents.size() + 4096u);
@@ -281,6 +289,7 @@ ReadResult read_file(const std::filesystem::path& path, std::string& contents) n
                         const DWORD request = static_cast<DWORD>(std::min<std::size_t>(contents.size() - offset, 1u << 20u));
                         if (ReadFile(file, contents.data() + offset, request, &got, nullptr) == FALSE) {
                             ok = false;
+                            error = GetLastError();
                             break;
                         }
                         if (got == 0u) break;
@@ -289,13 +298,49 @@ ReadResult read_file(const std::filesystem::path& path, std::string& contents) n
                     contents.resize(ok ? offset : 0u);
                 }
                 CloseHandle(file);
-                if (ok) return ReadResult::Read;
+                if (ok) return ReadResult::Found;
                 contents.clear();
             }
         } catch (...) {
             contents.clear();
+            error = ERROR_NOT_ENOUGH_MEMORY;
         }
-        if (retry >= kReadRetries) return ReadResult::Unreadable;
+        if (retry >= kReadRetries) {
+            if (why != nullptr) *why = std::error_code(static_cast<int>(error), std::system_category());
+            return ReadResult::Held;
+        }
+        Sleep(kReadRetryStepMs * (retry + 1u));
+    }
+}
+
+ReadResult look_at_file(const std::filesystem::path& path, std::error_code* why) noexcept {
+    if (why != nullptr) why->clear();
+    if (path.empty()) return ReadResult::Missing;
+    for (unsigned retry = 0u;; ++retry) {
+        std::error_code error;
+        try {
+            WIN32_FILE_ATTRIBUTE_DATA data{};
+            if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) == FALSE) {
+                const DWORD failed = GetLastError();
+                if (failed == ERROR_FILE_NOT_FOUND || failed == ERROR_PATH_NOT_FOUND || failed == ERROR_INVALID_NAME) {
+                    return ReadResult::Missing;
+                }
+                error.assign(static_cast<int>(failed), std::system_category());
+            } else if ((data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0u) {
+                return (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0u ? ReadResult::Missing : ReadResult::Found;
+            } else {
+                // A link, or a file a cloud program keeps: what it names.
+                const std::filesystem::file_status status = std::filesystem::status(path, error);
+                if (status.type() == std::filesystem::file_type::not_found) return ReadResult::Missing;
+                if (!error) return std::filesystem::is_regular_file(status) ? ReadResult::Found : ReadResult::Missing;
+            }
+        } catch (...) {
+            error.assign(ERROR_NOT_ENOUGH_MEMORY, std::system_category());
+        }
+        if (retry >= kReadRetries) {
+            if (why != nullptr) *why = error;
+            return ReadResult::Held;
+        }
         Sleep(kReadRetryStepMs * (retry + 1u));
     }
 }
@@ -348,6 +393,7 @@ std::size_t remove_stale_temporaries(const std::filesystem::path& folder) noexce
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -421,7 +467,7 @@ bool detail::write_file_atomically_with_hooks(
     int file = -1;
     bool owns_temporary = false;
     try {
-        if (destination.empty() || destination.filename().empty()) {
+        if (destination.empty() || destination.filename().empty() || writes_held(destination)) {
             return false;
         }
 
@@ -484,35 +530,64 @@ bool detail::write_file_atomically_with_hooks(
     }
 }
 
-ReadResult read_file(const std::filesystem::path& path, std::string& contents) noexcept {
+ReadResult read_file(const std::filesystem::path& path, std::string& contents, std::error_code* why) noexcept {
     contents.clear();
+    if (why != nullptr) why->clear();
     if (path.empty()) return ReadResult::Missing;
     for (unsigned retry = 0u;; ++retry) {
+        int error = 0;
         try {
             const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
             if (file < 0) {
-                if (errno == ENOENT || errno == ENOTDIR) return ReadResult::Missing;
+                error = errno;
+                if (error == ENOENT || error == ENOTDIR) return ReadResult::Missing;
             } else {
                 bool ok = true;
                 char buffer[65536];
                 for (;;) {
                     const ssize_t got = read(file, buffer, sizeof(buffer));
                     if (got < 0 && errno == EINTR) continue;
-                    if (got < 0 || contents.size() + static_cast<std::size_t>(got > 0 ? got : 0) > kReadLimitBytes) {
+                    if (got < 0) {
                         ok = false;
+                        error = errno;
+                        break;
+                    }
+                    if (contents.size() + static_cast<std::size_t>(got) > kReadLimitBytes) {
+                        ok = false;
+                        error = EFBIG;
                         break;
                     }
                     if (got == 0) break;
                     contents.append(buffer, static_cast<std::size_t>(got));
                 }
                 (void)close(file);
-                if (ok) return ReadResult::Read;
+                if (ok) return ReadResult::Found;
                 contents.clear();
             }
         } catch (...) {
             contents.clear();
+            error = ENOMEM;
         }
-        if (retry >= kReadRetries) return ReadResult::Unreadable;
+        if (retry >= kReadRetries) {
+            if (why != nullptr) *why = std::error_code(error, std::generic_category());
+            return ReadResult::Held;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kReadRetryStepMs * (retry + 1u)));
+    }
+}
+
+ReadResult look_at_file(const std::filesystem::path& path, std::error_code* why) noexcept {
+    if (why != nullptr) why->clear();
+    if (path.empty()) return ReadResult::Missing;
+    for (unsigned retry = 0u;; ++retry) {
+        struct stat facts {};
+        if (stat(path.c_str(), &facts) == 0) return S_ISREG(facts.st_mode) ? ReadResult::Found : ReadResult::Missing;
+        const int error = errno;
+        if (error == ENOENT || error == ENOTDIR) return ReadResult::Missing;
+        if (retry >= kReadRetries) {
+            if (why != nullptr) *why = std::error_code(error, std::generic_category());
+            return ReadResult::Held;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(kReadRetryStepMs * (retry + 1u)));
     }
 }
@@ -568,6 +643,74 @@ std::filesystem::path linked_file(std::filesystem::path path) noexcept {
     } catch (...) {
     }
     return {};
+}
+
+namespace {
+
+// The files whose writes are held. Never destroyed: a store's writer may run at exit.
+struct Unwritten {
+    std::mutex mutex;
+    std::set<std::filesystem::path> files;
+};
+
+Unwritten& unwritten() {
+    static Unwritten* const held = new Unwritten;
+    return *held;
+}
+
+}  // namespace
+
+ReadResult read_checked(const std::filesystem::path& path, std::string& contents,
+                        const std::function<bool(std::string_view)>& sound, std::error_code* why) noexcept {
+    const ReadResult result = read_file(path, contents, why);
+    if (result != ReadResult::Found) return result;
+    try {
+        return sound(contents) ? ReadResult::Found : ReadResult::Damaged;
+    } catch (...) {
+        return ReadResult::Damaged;
+    }
+}
+
+std::filesystem::path keep_damaged(const std::filesystem::path& path, std::string_view contents) noexcept {
+    try {
+        std::filesystem::path kept;
+        for (int number = 1; number <= 9; ++number) {
+            kept = path;
+            kept += number == 1 ? std::string(".damaged") : ".damaged-" + std::to_string(number);
+            std::string there;
+            const ReadResult result = read_file(kept, there);
+            if (result == ReadResult::Found && there == contents) return kept;
+            if (result == ReadResult::Missing) break;
+        }
+        return write_file_atomically(kept, contents) ? kept : std::filesystem::path();
+    } catch (...) {
+        return {};
+    }
+}
+
+void hold_writes(const std::filesystem::path& path) noexcept {
+    try {
+        const std::lock_guard<std::mutex> lock(unwritten().mutex);
+        unwritten().files.insert(path.lexically_normal());
+    } catch (...) {
+    }
+}
+
+void allow_writes(const std::filesystem::path& path) noexcept {
+    try {
+        const std::lock_guard<std::mutex> lock(unwritten().mutex);
+        unwritten().files.erase(path.lexically_normal());
+    } catch (...) {
+    }
+}
+
+bool writes_held(const std::filesystem::path& path) noexcept {
+    try {
+        const std::lock_guard<std::mutex> lock(unwritten().mutex);
+        return !unwritten().files.empty() && unwritten().files.contains(path.lexically_normal());
+    } catch (...) {
+        return false;
+    }
 }
 
 }  // namespace galaxy::io

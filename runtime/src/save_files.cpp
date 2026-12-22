@@ -139,7 +139,7 @@ void keep_other_format(const std::filesystem::path& path, std::string_view conte
 // A whole copy, written as a save is (atomic_file.h): a reader of `to` sees the old copy or the new, never a part.
 bool copy_atomically(const std::filesystem::path& from, const std::filesystem::path& to) noexcept {
     std::string bytes;
-    return io::read_file(from, bytes) == io::ReadResult::Read && io::write_file_atomically(to, bytes);
+    return io::read_file(from, bytes) == io::ReadResult::Found && io::write_file_atomically(to, bytes);
 }
 
 std::uint32_t crc32(const unsigned char* bytes, std::size_t size) {
@@ -158,7 +158,7 @@ bool is_damaged_save(const std::filesystem::path& path, std::string_view content
     constexpr std::string_view kTag = "NBSV";
     constexpr std::size_t kHeader = 16;
     std::string had;
-    if (contents.size() < kHeader || !contents.starts_with(kTag) || io::read_file(path, had) != io::ReadResult::Read) return false;
+    if (contents.size() < kHeader || !contents.starts_with(kTag) || io::read_file(path, had) != io::ReadResult::Found) return false;
     if (had.size() < kHeader || !had.starts_with(kTag)) return true;
     const auto* const bytes = reinterpret_cast<const unsigned char*>(had.data());
     if (little_u32(bytes + 4) > little_u32(reinterpret_cast<const unsigned char*>(contents.data()) + 4)) return false;

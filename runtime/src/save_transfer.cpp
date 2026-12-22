@@ -1483,7 +1483,7 @@ bool move_whole(const fs::path& from_path, const fs::path& to_path) {
         return !error;
     }
     std::string bytes;
-    return io::read_file(from, bytes) == io::ReadResult::Read && io::write_file_atomically(to, bytes) && fs::remove(from, error) &&
+    return io::read_file(from, bytes) == io::ReadResult::Found && io::write_file_atomically(to, bytes) && fs::remove(from, error) &&
            !error;
 }
 
