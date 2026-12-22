@@ -57,7 +57,7 @@ fn every_use_has_one_answer() {
     let mut written = Written::default();
     walk(&disc, &mut |file, bytes| {
         if file.to_ascii_lowercase().ends_with(".brk") {
-            written.add(&super::super::clip::read(&bytes)?);
+            written.add(file, &super::super::clip::read(&bytes)?);
         }
         Ok(())
     })

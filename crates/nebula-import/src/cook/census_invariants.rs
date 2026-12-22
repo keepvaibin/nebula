@@ -294,7 +294,7 @@ pub(super) fn written(disc: &Path) -> Result<Written> {
     walk(disc, &mut |name, bytes| {
         // C-13: the file's kind, by its ending.
         if name.to_ascii_lowercase().ends_with(".brk") {
-            out.add(&super::clip::read(&bytes).with_context(|| name.to_string())?);
+            out.add(name, &super::clip::read(&bytes).with_context(|| name.to_string())?);
         }
         Ok(())
     })?;

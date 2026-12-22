@@ -900,7 +900,6 @@ signature	only	substance	set	state	reason	seen on
 415367b4ebbf9847		skin-smooth		verified		shellfish/ShellFishTongue_m_v
 41545a07503f51f3		chitin		verified		unizoland/FurUnizo_Mat
 418d438566a91b8e		painted-metal		verified		astrobasecenterb/PinkMetalMat_v +2
-418d438566a91b8e	astrobasecentera/PinkMetalMat_v	painted-metal	albedo=0.35,0.08,0.12	verified	its pink was in its painted reflection; one plain colour on many models; this one's numbers are its own
 418d438566a91b8e	astrodomeentrancemachine/mekadome1_v	steel		verified	the engine room's dome is pale steel, not glass
 41c98e80a34d9e14		gem		verified		astrodomeentrancebedroom/jewelry1_v +5
 41e4f2fee3d4e3b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/TeppanLow_v
@@ -3548,7 +3547,6 @@ f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v
 f1e40469a27c25a1		chitin		verified		submarinevolcanoplanet/lambert14_v
 f1e8cdf4c1aad761		painted-metal		verified		cannonfortressplanet/black_v +1
 f1f0a5161bc38d8f		painted-metal		verified		astrobasecenterb/WhiteMetalMat_v +3
-f1f0a5161bc38d8f	astrobasecentera/WhiteMetalMat_v	painted-metal	albedo=0.6,0.57,0.5	verified	its white was in its painted reflection; one plain colour on many models; this one's numbers are its own
 f20da544a746a820		brick		verified		starduststepa/lambert2_v +4
 f2468ad25f937813		steel		verified		iceupdownshutterdoora/Orange02_v
 f266d21a38fa5f24		painted-metal		verified		cannonfortressbreakstepa/yellowfloorfuti_v +1
