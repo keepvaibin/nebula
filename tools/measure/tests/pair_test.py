@@ -113,6 +113,7 @@ class Fake:
             code, text = what, "runner: the game could not start\n"
         else:
             plant(folder / "runs" / "measure-pair" / renderer, **what)
+        self.logs[(side, str(folder))] = command
         pathlib.Path(log_path).write_text(text, encoding="utf-8")
         return type("Started", (), {"wait": lambda self: code})()
 
@@ -869,6 +870,32 @@ try:
 finally:
     m.pair_body = real
 check(given == ["every", "median"], "--verdict: every unless it is given as median: %s" % given)
+
+# ================= The ray traced run kind (d3d12-rt): the route with the tracer on, judged by its own bands =================
+def traced_slow(side, r, n, a):
+    return {"gpu_ms": 3.0} if side == "cand" else {}  # the planted timeline counts whole milliseconds
+
+
+code, said, fake, result, out, folder = go(traced_slow, runs="d3d12-rt", bands={"d3d12": BANDS})
+check(code == 0 and result["runs"]["d3d12-rt"]["state"] == "no-baseline", "the raster's band is not the tracer's: %s %s" % (
+    code, result["runs"]["d3d12-rt"]["state"]))
+code, said, fake, result, out, folder = go(traced_slow, runs="d3d12-rt", bands={"d3d12-rt": BANDS})
+check(code == 1 and result["runs"]["d3d12-rt"]["state"] == "worse" and result["runs"]["d3d12-rt"]["figures"]["gpu_ms"]["verdict"] == "worse",
+      "a slower traced picture is worse: %s %s" % (code, result["runs"]["d3d12-rt"]["state"]))
+commands = list(fake.logs.values())
+check(all(c[c.index("--renderer") + 1] == "d3d12" and c[c.index("run") + 1] == str(folder / "work" / "route-rt") for c in commands),
+      "both sides play the traced route on Direct3D 12: %s" % commands[:1])
+traced = json.loads((folder / "work" / "route-rt" / "test.json").read_text(encoding="utf-8"))
+plain = json.loads((folder / "work" / "route" / "test.json").read_text(encoding="utf-8"))
+check({"GALAXY_LOOK=ray_traced", "GALAXY_RT_PRESET=high", "GALAXY_DYNAMIC_RESOLUTION=0", "GALAXY_FRAME_GENERATION=off",
+       "GALAXY_MAX_FPS=120", "GALAXY_VSYNC_INTERVAL=0"} <= set(traced["settings"])
+      and len(traced["settings"]) == len({s.split("=")[0] for s in traced["settings"]}), "each setting once: %s" % traced["settings"])
+check(not any("RT_PRESET" in s for s in plain["settings"]), "the raster route is left as it was")
+check({"log": r"\[rt\] ray tracing started"} in traced["expect"] and {"no_log": "DEVICE REMOVED"} in traced["expect"]
+      and traced["window"] == [2560, 1440] and traced["steps"] == plain["steps"],
+      "a run without the tracer is no run, and the steps are the route's: %s" % traced["expect"])
+code, said, fake, result, out, folder = go(lambda side, r, n, a: 1, runs="d3d12-rt", bands={"d3d12-rt": BANDS})
+check(code == 2 and result["runs"]["d3d12-rt"]["state"] == "tool", "a traced run that did not start the tracer is a tool fault: %s" % code)
 
 if failures:
     print("pair_test.py: FAILED:\n  " + "\n  ".join(failures))
