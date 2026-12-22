@@ -987,11 +987,11 @@ bool active_runs_the_graph() {
     ++world.frame_index;
     const RtFrameReport first = walk.frame(world.input());
     ok &= expect(first.scene && first.instances == 2u && log.scene_instances == 2u, "the first frame builds its meshes and its scene");
-    ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 3u, "the instances are written into a buffer of the tracer's");
-    // The instances, the noise (once), and every node.
+    ok &= expect(walk.instance_buffer() != rt::kNoBuffer && log.buffers == 5u, "the instances are written into a buffer of the tracer's");
+    // The instances, the noise (once), the cache's second table cleared (once), and every node.
     const std::uint32_t nodes = real_time_nodes();
     ok &= expect(first.recorded == nodes && first.refused == 0u && first.factor, "every pass of the graph is recorded and the factor written");
-    ok &= expect(log.passes == nodes + 2u, "and the back end saw them with the instances' pass and the noise's");
+    ok &= expect(log.passes == nodes + 3u, "and the back end saw them with the instances' pass, the noise's and the second table's clear");
     ok &= expect(log.faults == 0u, "no buffer is both read and written");
     ok &= expect(log.images != 0u, "the images were made by the frame that needed them");
     const std::uint32_t images = log.images;
@@ -2946,7 +2946,7 @@ bool a_skinned_draw_is_posed_on_the_gpu() {
     ok &= expect(placed.size() == 3u && placed[2].from == rt::kPlaceFromView && placed[0].from == rt::kPlaceFromRows &&
                      placed[1].from == rt::kPlaceFromRows,
                  "it is placed by the camera's view, the standing meshes by their rows");
-    ok &= expect(log.passes == passes + real_time_nodes() + 3u, "one skin pass besides the instances', the noise's and the graph's");
+    ok &= expect(log.passes == passes + real_time_nodes() + 4u, "one skin pass besides the instances', the noise's, the second table's clear and the graph's");
 
     ++world.frame_index;
     in = world.input();
