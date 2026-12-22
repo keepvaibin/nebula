@@ -5031,9 +5031,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     for (std::uint32_t n = 0u; rt_->micromap_pack_key != 0u && n < std::min(material.made.source_count, core::kRtMadeSources); ++n) {
                         packed = packed || texture_store_.texture_pack_replaces(material.made.sources[n]);
                     }
-                    const std::uint32_t id = packed ? 0u : registries_.pictures().texture(material.made.picture);
-                    if (const TextureHandle handle = id != 0u ? texture_store_.handle(id) : TextureHandle{}; handle.resource != nullptr) {
-                        texture_store_.touch(id);  // named: the budget keeps its levels
+                    const std::uint32_t picture = packed ? 0u : registries_.pictures().texture(material.made.picture);
+                    if (const TextureHandle handle = picture != 0u ? texture_store_.handle(picture) : TextureHandle{}; handle.resource != nullptr) {
+                        texture_store_.touch(picture);  // named: the budget keeps its levels
                         made = renderer_.texture_slot(handle) & pbr::kNoTexture;
                     }
                 }
