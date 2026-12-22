@@ -404,8 +404,12 @@ void MarioActor::calcViewSilhouetteModel() {
     PlayerModel* pSimple = getSimpleModel();
     Vec3f direction(mPosition - mCamPos);
     MR::normalizeOrZero(&direction);
-    NebulaMtxCopy(pModel->getBaseTRMtx(), pSimple->getBaseTRMtx());
     MtxPtr matrix = pSimple->getBaseTRMtx();
+    // His own shape first: the model laid flat below has no normal along the view, and the rim of the enhanced and traced
+    // looks (materials/silhouette_rim.hlsl) is bright where the normal is square to the view, so all of it would be.
+    NebulaMtxConcat(pModel->getBaseTRMtx(), mModelUnbaseMtx.mMtx, matrix);
+    pSimple->viewCalcRef(0, pModel);
+    NebulaMtxCopy(pModel->getBaseTRMtx(), matrix);
     Vec3f x;
     MR::extractMtxXDir(matrix, &x);
     MR::vecKillElement(x, direction, &x);
@@ -428,6 +432,7 @@ void MarioActor::calcViewSilhouetteModel() {
     MR::setMtxTrans(matrix, translation.x, translation.y, translation.z);
     NebulaMtxConcat(matrix, mModelUnbaseMtx.mMtx, matrix);
     pSimple->viewCalcRef(1, pModel);
+    pSimple->takeNormalsFrom(0);
 }
 
 f32 MarioActor::calcCylinderToCenter(const AreaObj* pAreaObj, Vec3f* pVec) {

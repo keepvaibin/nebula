@@ -37,6 +37,9 @@
 namespace galaxy::render::core {
 
 namespace {
+// The jobs finished while a drain waits for them, across devices (pipelines_prepared, the host's hang report).
+std::atomic<std::uint32_t> g_draining{0u};
+std::atomic<std::uint64_t> g_prepared{0u};
 
 // The physical memory free now, bytes (0: not known): what the start's compiles may take a share of (pipeline_workers.h).
 std::uint64_t available_physical_bytes() noexcept {
@@ -830,6 +833,9 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
             } catch (...) {
             }
         }
+        if (g_draining.load(std::memory_order_relaxed) != 0u) {
+            g_prepared.fetch_add(1u, std::memory_order_relaxed);
+        }
         bool emptied = false;
         if (job.cold) {
             vis_left_.fetch_sub(1u, std::memory_order_acq_rel);
@@ -860,6 +866,7 @@ void Pipelines::worker(std::atomic<bool>& raised_outside) {
 
 void Pipelines::drain() {
     set_hurried(true);
+    g_draining.fetch_add(1u, std::memory_order_relaxed);
     {
         // Told every kDrainToldS while it waits: how far it is (a cold driver cache makes thousands, and the host sees the
         // render thread make no frame meanwhile; RTQA-046).
@@ -877,6 +884,7 @@ void Pipelines::drain() {
                          static_cast<unsigned long long>(created_.load(std::memory_order_relaxed) - made_before));
         }
     }
+    g_draining.fetch_sub(1u, std::memory_order_relaxed);
     set_hurried(false);
 }
 
@@ -1259,3 +1267,11 @@ bool replace_file(const std::filesystem::path& file, const char* bytes, std::siz
 }
 
 }  // namespace galaxy::render::core
+
+namespace galaxy::render {
+
+std::uint64_t pipelines_prepared() noexcept {
+    return core::g_prepared.load(std::memory_order_relaxed);
+}
+
+}  // namespace galaxy::render
