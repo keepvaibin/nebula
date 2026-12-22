@@ -1457,6 +1457,12 @@ bool RenderCore::planted_drop(const ListEntry& entry) noexcept {
            (at == 0u || (at >= ::galaxy::kRtDropEvery / 2u && at < ::galaxy::kRtDropEvery / 2u + 3u));
 }
 
+void RenderCore::note_planted_drop(const ListEntry& entry) {
+    if (planted_drop(entry)) {
+        std::cerr << "[rt] planted drop: list " << entry.data.serial << " has no picture\n";
+    }
+}
+
 void RenderCore::note_list_undrawn() {
     if (++undrawn_lists_ % 1800u == 1u) {
         std::cerr << "[frame-rate] lists left undrawn, at the present rate or for a newer one behind a late one: " << undrawn_lists_ << '\n';
@@ -2823,6 +2829,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         if (!schedule_.waiting() && interp_entry_ != nullptr && !interp_entry_->ops_waiting && calibration_.stage == 0u &&
             !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && deferred_room(entry) && (late_for_newer(chunk) || planted_drop(entry))) {
             entry.undrawn = true;
+            note_planted_drop(entry);
             defer_list_ops(entry);
             note_list_undrawn();
             return;
@@ -2862,6 +2869,9 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // (begin_walk_frame); with no picture made nothing presents (frame_end_present), and an asked present repeats the shown
     // picture, which it skips. The next list pairs with the one drawn before it (list_arrived).
     entry.undrawn = shows && (list_may_go_undrawn(chunk, list) || (planted_drop(entry) && !chunk.black && core::may_go_undrawn(list)));
+    if (entry.undrawn) {
+        note_planted_drop(entry);
+    }
     if (entry.undrawn && !chunk.present_swap_chain && !chunk.black && deferred_room(entry)) {
         defer_list_ops(entry);
         // Nothing to present either (a frame's end presents only a picture made in it): the step's work ends here.

@@ -1194,6 +1194,7 @@ private:
                         std::uint32_t list_game_frame, ListEntry* walked);
     void note_list_undrawn();
     [[nodiscard]] static bool planted_drop(const ListEntry& entry) noexcept;  // rt-dropped-pictures (launch_args.h)
+    static void note_planted_drop(const ListEntry& entry);  // a line for each, so a run shows that its drops took place
     std::uint64_t undrawn_lists_ = 0u;  // since the start
     std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
     LateLists late_lists_;              // the render thread's
