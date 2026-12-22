@@ -361,7 +361,7 @@ std::filesystem::path backup_path_of(const std::filesystem::path& file) {
 // The state file's number; false when it has none (a file from before RC4) or none can be read.
 bool state_generation(const std::filesystem::path& state_file, std::uint64_t& generation) {
     std::string json;
-    if (io::read_file(state_file, json) != io::ReadResult::Read) return false;
+    if (io::read_file(state_file, json) != io::ReadResult::Found) return false;
     const std::size_t at = json.rfind("\"generation\"");
     if (at == std::string::npos) return false;
     std::size_t i = json.find(':', at);
@@ -385,8 +385,9 @@ void start_writer_locked(State& s) {
 }
 
 // Reads the file into `s`, merged with what `s` holds (unlocks made while the file could not be read). Missing: an
-// empty store. Unreadable: the backup's unlocks are shown, and load_failed holds every write back (RC1). Lines that
-// cannot be read: the backup's unlocks are merged in, the lines' own kept out, and a clean file written.
+// empty store. Held: the backup's unlocks are shown, and load_failed holds every write back (RC1). Damaged (lines that
+// cannot be read, or fewer unlocks than the backup holds: a file left empty or cut off; the game never takes one back):
+// the backup's unlocks are merged in, the file is kept aside and a clean one written.
 void read_store_locked(State& s) {
     const std::filesystem::path file = file_path_locked(s);
     if (!file.empty() && !s.loaded) (void)io::remove_stale_temporaries(file.parent_path());
@@ -395,7 +396,7 @@ void read_store_locked(State& s) {
     const io::ReadResult result = file.empty() ? io::ReadResult::Missing : io::read_file(file, text);
     Parsed parsed;
     bool use_backup = false;
-    if (result == io::ReadResult::Unreadable) {
+    if (result == io::ReadResult::Held) {
         if (!s.load_failed) {
             std::cerr << "[achievements] " << file.filename().string()
                       << " is there but cannot be read: nothing is written over it until it can be\n";
@@ -404,7 +405,7 @@ void read_store_locked(State& s) {
         use_backup = true;
     } else {
         s.load_failed = false;
-        if (result == io::ReadResult::Read) {
+        if (result == io::ReadResult::Found) {
             parsed = parse_store(text);
             if (parsed.bad_lines != 0u) {
                 std::cerr << "[achievements] " << parsed.bad_lines << " line(s) of " << file.filename().string()
@@ -416,31 +417,47 @@ void read_store_locked(State& s) {
     Parsed backup;
     bool backup_read = false;
     std::string backup_text;
-    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Read) {
+    if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Found) {
         backup = parse_store(backup_text);
         backup_read = true;
     }
+    // Cut off between two lines, or inside a day: every line it has reads.
+    bool cut = false;
+    if (result == io::ReadResult::Found && parsed.bad_lines == 0u && backup_read) {
+        const auto lost = [](const std::map<std::string, std::string>& map, const std::string& id, const std::string& when) {
+            const auto it = map.find(id);
+            return it == map.end() || (it->second.size() < when.size() && when.starts_with(it->second));
+        };
+        for (const auto& [id, when] : backup.unlocked) cut = cut || lost(parsed.unlocked, id, when);
+        for (const auto& [id, when] : backup.kept) cut = cut || (lost(parsed.kept, id, when) && lost(parsed.unlocked, id, when));
+        if (cut) {
+            std::cerr << "[achievements] " << file.filename().string()
+                      << " holds less than its backup: the backup's unlocks are merged in and a clean file written\n";
+            use_backup = true;
+        }
+    }
     if (use_backup && backup_read) {
-        for (const auto& [id, when] : backup.unlocked) (void)put_earliest(parsed.unlocked, id, when);
-        for (const auto& [id, when] : backup.kept) (void)put_earliest(parsed.kept, id, when);
+        const auto take = [](std::map<std::string, std::string>& map, const std::string& id, const std::string& when) {
+            const auto it = map.find(id);
+            if (it != map.end() && it->second.size() < when.size() && when.starts_with(it->second)) it->second = when;
+            else (void)put_earliest(map, id, when);
+        };
+        for (const auto& [id, when] : backup.unlocked) take(parsed.unlocked, id, when);
+        for (const auto& [id, when] : backup.kept) take(parsed.kept, id, when);
     }
     for (const auto& [id, when] : parsed.unlocked) (void)put_earliest(s.unlocked, id, when);
     for (const auto& [id, when] : parsed.kept) (void)put_earliest(s.kept, id, when);
-    if (result != io::ReadResult::Read) return;
+    if (result != io::ReadResult::Found) return;
     if (parsed.generation > s.generation) s.generation = parsed.generation;
-    if (parsed.bad_lines != 0u) {
+    if (parsed.bad_lines != 0u || cut) {
+        if (backup.generation > s.generation) s.generation = backup.generation;
+        (void)io::keep_damaged(file, text);
         start_writer_locked(s);
         return;
     }
-    // The last good file, kept beside it: refreshed only by a clean file that holds every unlock the backup holds
-    // (the game never takes one back, so a file with fewer was cut short, and the backup is what it lost).
-    bool covers_backup = true;
-    for (const auto& [id, when] : backup.unlocked) covers_backup = covers_backup && parsed.unlocked.count(id) != 0u;
-    if (!text.empty() && (!backup_read || (covers_backup && backup_text != text))) {
+    // The last good file, kept beside it: refreshed only by a clean file.
+    if (!text.empty() && (!backup_read || backup_text != text)) {
         (void)io::write_file_atomically(backup_path_of(file), text);
-    } else if (!covers_backup) {
-        std::cerr << "[achievements] " << file.filename().string()
-                  << " holds fewer unlocks than its backup: the backup is kept as it is\n";
     }
     // RC4: a state file written with another file (or before the number) is written again with this one.
     std::uint64_t written = 0u;
@@ -458,7 +475,7 @@ void load_locked(State& s) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(import, error)) return;
     std::string text;
-    if (io::read_file(import, text) != io::ReadResult::Read) return;
+    if (io::read_file(import, text) != io::ReadResult::Found) return;
     if (merge_locked(s, text) == 0u) {
         std::filesystem::remove(import, error);
         return;

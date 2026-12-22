@@ -151,8 +151,9 @@ struct ImportResult {
 
 // At the start, before the game reads its save: an import that stopped half way (its journal is still there: the
 // process ended, the power went) is undone, the replaced files put back and the new ones and the import's folders
-// removed. Returns what it did, for the log; empty when there was no journal.
-[[nodiscard]] std::string recover_import(const std::filesystem::path& save_root) noexcept;
+// removed. Returns what it did, for the log; empty when there was no journal. `unfinished` (when given): the journal is
+// still there, so the saves are half changed: nothing of them is read, written or exported until a later call undoes it.
+[[nodiscard]] std::string recover_import(const std::filesystem::path& save_root, bool* unfinished = nullptr) noexcept;
 
 // The install's achievements and stats as their files hold them (achievements::text, stats::text); an export carries
 // them as nebula-achievements.ini and nebula-stats.ini, an empty one left out.

@@ -272,22 +272,29 @@ void set_aside_unreadable_settings(const std::filesystem::path& path) {
     }
 }
 
-void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& controls) {
+// False: the file is there and cannot be read now (galaxy/atomic_file.h); nothing was taken from it.
+bool parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& controls) {
     const std::filesystem::path path = settings_path();
     if (path.empty()) {
-        return;
+        return true;
     }
     unsigned controls_version = 0u;
 
-    FILE* file = open_path(path, "rb");
-    const int open_error = file != nullptr ? 0 : errno;
-    std::unique_ptr<FILE, decltype(&std::fclose)> owned_file(file, &std::fclose);
-    if (open_error != 0 || file == nullptr) {
-        if (open_error == ENOENT) {
-            return;
-        }
-        throw std::runtime_error("cannot open runtime settings file");
+    std::string content;
+    std::error_code why;
+    const io::ReadResult read = io::read_file(path, content, &why);
+    if (read == io::ReadResult::Missing) {
+        return true;
     }
+    if (read != io::ReadResult::Found) {
+        std::fprintf(stderr, "[settings] the settings file cannot be read now (%s): nothing is written over it until it can be\n",
+                     why.message().c_str());
+        return false;
+    }
+    std::size_t at = 0u;
+    const auto next_character = [&content, &at] {
+        return at < content.size() ? static_cast<int>(static_cast<unsigned char>(content[at++])) : EOF;
+    };
 
     std::vector<std::pair<std::string, std::string>> unknown;
     std::string line;
@@ -296,7 +303,7 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
     for (;;) {
         line.clear();
         int character = 0;
-        while ((character = std::fgetc(file)) != EOF && character != '\n') {
+        while ((character = next_character()) != EOF && character != '\n') {
             if (character == 0 || line.size() >= 4096u) {
                 unreadable = true;
                 break;
@@ -305,9 +312,6 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
         }
         if (unreadable) {
             break;
-        }
-        if (std::ferror(file) != 0) {
-            throw std::runtime_error("cannot read runtime settings file");
         }
         if (character == EOF && line.empty()) {
             break;
@@ -336,11 +340,10 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
         }
     }
     if (unreadable) {
-        owned_file.reset();
         set_aside_unreadable_settings(path);
         settings = RuntimeSettings{};
         controls = input::default_controls_config();
-        return;
+        return true;
     }
     s_settings_lock.lock();
     s_unknown_settings = std::move(unknown);
@@ -351,6 +354,7 @@ void parse_settings_file(RuntimeSettings& settings, input::ControlsConfig& contr
     }
 #endif
     migrate_settings_file(controls, controls_version);
+    return true;
 }
 
 }  // namespace
@@ -813,11 +817,30 @@ void load_runtime_settings_from_file() {
     static_cast<void>(settings::finish_commit(path.parent_path()));
     RuntimeSettings settings{};
     input::ControlsConfig controls = input::default_controls_config();
-    parse_settings_file(settings, controls);
+    // A file that cannot be read now: the settings stay as they are, and nothing is written over it until it has been
+    // read (read_held_runtime_settings).
+    if (!parse_settings_file(settings, controls)) {
+        io::hold_writes(path);
+        return;
+    }
+    io::allow_writes(path);
     const RuntimeInputMode file_mode = sanitize_settings(settings).input_mode;
     set_runtime_settings(settings, ui::StartupLoader::token());
     input::set_controls_config(controls);
     record_input_mode_sync(file_mode, get_runtime_settings().input_mode);
+}
+
+bool read_held_runtime_settings() {
+    try {
+        const std::filesystem::path path = settings_path();
+        if (!io::writes_held(path)) {
+            return true;
+        }
+        load_runtime_settings_from_file();
+        return !io::writes_held(path);
+    } catch (...) {
+        return false;
+    }
 }
 
 namespace {
@@ -845,6 +868,9 @@ bool save_runtime_settings_to_file() {
         return false;  // a benchmark's settings are its own, never the player's file
     }
     try {
+        if (!read_held_runtime_settings()) {
+            return false;
+        }
         const RuntimeSettings settings = get_runtime_settings();
         const std::filesystem::path path = settings_path();
         if (path.empty() || !settings::finish_commit(path.parent_path())) {

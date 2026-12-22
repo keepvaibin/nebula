@@ -788,6 +788,10 @@ void record_render_driver(std::string version) noexcept;
 // When config.ini changed on disk since this process last read or wrote it (Nebula Settings saved it while the game
 // runs), reads it over the live settings, as the in-game menu would apply them, and returns true.
 bool reload_render_config_if_changed();
+// A config.ini that could not be read when the game loaded it (held by another program, a drive's error) is written by
+// nobody until it has been read: read here, and once it can be, its settings are taken and saves work again
+// (save_render_config_to_file and the menu's Apply ask first). False: it still cannot be read.
+bool read_held_render_config();
 
 // Texture packs are mods (mods.h). TextureDumps beside config.ini takes dumps; empty when unknown.
 [[nodiscard]] std::filesystem::path texture_dump_directory();

@@ -1075,6 +1075,9 @@ public:
         return now;
     }
     void settle(ui::SettingsValues& next) const override {
+        // A settings file that was held when the game loaded it is read before the Apply writes over it.
+        static_cast<void>(read_held_render_config());
+        static_cast<void>(galaxy::read_held_runtime_settings());
         RenderConfig& render = next.config.render;
         sanitize_settings_draft(render);
         (void)ui::normalize(render, graphics_capabilities());
@@ -7600,6 +7603,9 @@ namespace {
 void look_at_render_config_file() {
     // A save asked for since would read as a change made outside the game.
     if (s_settings_save.pending() || s_transaction.step() != ui::SettingsTransaction::Step::Idle) return;
+    // A settings file held at the game's start is read as soon as it can be: what it holds is the player's.
+    static_cast<void>(read_held_render_config());
+    static_cast<void>(galaxy::read_held_runtime_settings());
     const bool changed = render_config_changed_outside();
     if (changed && !s_config_changed_outside.exchange(changed, std::memory_order_acq_rel)) {
         std::cerr << "[settings] config.ini was changed outside the game: the settings ask whether to load it\n";
