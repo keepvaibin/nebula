@@ -136,11 +136,12 @@ void the_stage_light() {
     expect(near(luma(day.sun), 1.0f - kRtSkyShare), "a white face in the day's sun shows white with the sky's even share");
     expect(day.white >= 80.0f && day.white <= 160.0f, "the day's white lies between its record's limits");
     expect(near(day.sun[0] / day.sun[2], 314.0f / 275.0f), "the sun has its record's colour");
-    expect(near(day.sky[0], 0.397f) && near(day.sky[1], 0.532f) && near(day.sky[2], 0.796f) && luma(day.glow) == 0.0f && day.drawn == 1.0f,
-           "a day's sky lights as it is drawn, its own colour, with no glow (not measured: the record's mean of it)");
+    const float painted_sky[3] = {0.397f, 0.532f, 0.796f};
+    expect(near(luma(day.sky), luma(painted_sky)) && luma(day.glow) == 0.0f && day.drawn == 1.0f && day.sky[2] >= day.sky[0],
+           "a day's sky lights as bright as it is drawn, with no glow (not measured: the record's mean of it)");
     const float seen[3] = {0.25f, 0.3f, 0.45f};
     const RtStageLight measured = rt_stage_light(&beach, plain, seen);
-    expect(near(measured.sky[0], 0.25f) && near(measured.sky[2], 0.45f) && std::equal(day.sun, day.sun + 3, measured.sun),
+    expect(near(luma(measured.sky), luma(seen)) && std::equal(day.sun, day.sun + 3, measured.sun),
            "the dome as measured is the sky's light; the sun is the record's alone");
     // A night: the drawn sky too dim, a glow of its hue up to the least the row gives (celestial.tsv lighting), in cd/m2.
     const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 12.0f);
@@ -195,6 +196,75 @@ void the_sky_glow() {
     expect(rt_sky_glow_shape(1.0f, 0.0f) > 2.0f * rt_sky_glow_shape(-1.0f, 0.0f), "brighter above than below");
     expect(rt_sky_glow_shape(0.0f, 1.0f) > rt_sky_glow_shape(0.0f, 0.0f) && rt_sky_glow_shape(0.0f, -1.0f) == rt_sky_glow_shape(0.0f, 0.0f),
            "brighter toward its brightest part");
+}
+
+// White stays white: under every sun colour (every hue, pale to strong, and none) and every sky colour (every hue, pale
+// to full, dim to bright), so under every stage's, the sky alone tints a white face by kRtShadeTint at the most, and a
+// level face in the sun and the sky by kRtWhiteTint in a white day's sun (kRtShadeTint in a night's or a coloured one),
+// red the most under any warm sun. Dusty Dune's measured sky made its sand mint (the colours below).
+void white_stays_white() {
+    const auto most_over_least = [](const float (&c)[3]) { return std::max({c[0], c[1], c[2]}) / std::min({c[0], c[1], c[2]}); };
+    const auto light_of = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    const auto colour = [](int hue, float full, float bright, float (&out)[3]) {
+        for (int c = 0; c < 3; ++c) {
+            const float turn = std::fmod(hue / 6.0f + 6.0f - 2.0f * c + 3.0f, 6.0f) - 3.0f;
+            out[c] = bright * (1.0f - full + full * std::clamp(2.0f - std::fabs(turn), 0.0f, 1.0f)) + 0.001f;
+        }
+    };
+    bool shade_held = true, floor_held = true, lum_kept = true;
+    for (int sun_hue = 0; sun_hue < 12; ++sun_hue) {
+        for (float sun_full : {0.0f, 0.15f, 0.25f, 0.6f, -1.0f}) {
+            float sun[3] = {0.0f, 0.0f, 0.0f};
+            if (sun_full >= 0.0f) {
+                colour(sun_hue * 3, sun_full, 0.9f, sun);
+            }
+            for (int hue = 0; hue < 36; hue += 2) {
+                for (float full : {0.1f, 0.4f, 1.0f}) {
+                    for (float bright : {0.02f, 0.2f, 0.9f}) {
+                        float sky[3];
+                        colour(hue, full, bright, sky);
+                        const RtWhiteHeld held = rt_white_held(sun, sky);
+                        const bool lit = sun_full >= 0.0f, warm = lit && sun[0] >= sun[2];
+                        const float bound = warm && most_over_least(sun) <= kRtShadeTint ? kRtWhiteTint : kRtShadeTint;
+                        float shade[3], floor[3];
+                        for (int c = 0; c < 3; ++c) {
+                            shade[c] = sky[c] + (light_of(sky) - sky[c]) * held.sky;
+                            floor[c] = kRtFullSun * (lit ? sun[c] + (light_of(sun) - sun[c]) * held.sun : 0.0f) + shade[c];
+                        }
+                        lum_kept = lum_kept && std::fabs(light_of(shade) - light_of(sky)) < 1e-4f;
+                        shade_held = shade_held && most_over_least(shade) <= kRtShadeTint + 0.001f;
+                        floor_held = floor_held && (!lit || (most_over_least(floor) <= bound + 0.001f &&
+                                                             (!warm || std::max(floor[1], floor[2]) <= floor[0] * 1.011f)));
+                    }
+                }
+            }
+        }
+    }
+    expect(lum_kept, "held colour keeps the sky's luminance");
+    expect(shade_held, "open shade under any sky keeps white within the shade's bound");
+    expect(floor_held, "a level white face in any sun and sky stays near white, red the most under a warm sun");
+    const float dune_sun[3] = {0.938f, 0.867f, 0.739f}, dune_sky[3] = {0.091f, 0.609f, 0.938f};
+    const RtWhiteHeld dune = rt_white_held(dune_sun, dune_sky);
+    expect(dune.sun == 0.0f && dune.sky > 0.7f, "Dusty Dune keeps its warm sun; its sky's light gives up its cyan");
+    const float soft[3] = {0.21f, 0.22f, 0.23f};
+    const RtWhiteHeld kept = rt_white_held(dune_sun, soft);
+    const float white_sun[3] = {0.88f, 0.86f, 0.84f};
+    expect(rt_white_held(white_sun, soft).sun == 0.0f && rt_white_held(white_sun, soft).sky == 0.0f && kept.sky == 0.0f,
+           "a sun and sky that tint nothing keep all their colour");
+    // As the stage takes it.
+    RtStageRecord sands{};
+    sands.key.body = 0;
+    sands.key.kind = pbr::CelestialKind::Sun;
+    sands.key.illuminance = {330.0f, 305.0f, 260.0f};
+    sands.white_low = 50.0f;
+    sands.white_high = 200.0f;
+    const RtStageLight light = rt_stage_light(&sands, RtStage{}, dune_sky);
+    float floor[3];
+    for (int c = 0; c < 3; ++c) {
+        floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
+    }
+    expect(most_over_least(floor) <= kRtWhiteTint + 0.001f && floor[1] <= floor[0] * 1.011f && most_over_least(light.sky) <= kRtShadeTint + 0.001f,
+           "a stage's sunlit sand under a cyan painted sky is not mint");
 }
 
 // A room has no sun: the brightest of its portals from above is its key, traced as a sun is, so what stands in it casts
@@ -670,6 +740,7 @@ int main(int count, char** arguments) {
     the_stage_light();
     the_sky_glow();
     the_room_key();
+    white_stays_white();
     the_second_body();
     the_live_colour();
     the_two_colour_blend();

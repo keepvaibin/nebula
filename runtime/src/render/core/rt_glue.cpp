@@ -5945,6 +5945,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
         in.sky_up[c] = up_length > 1e-6f ? up_eye[c] / up_length : 0.0f;
         in.sky_bright[c] = bright_length > 1e-6f ? bright[c] / bright_length : 0.0f;
     }
+    in.sky_up[3] = light.held;  // rt_shade.hlsli rt_sky_lighting
     rt_set_fills(list, view_now, in);
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;

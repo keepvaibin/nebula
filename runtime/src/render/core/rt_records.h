@@ -58,7 +58,20 @@ struct RtStageLight {
     float white = kRtWhiteDefault;
     float body[3]{};           // the second body's light where it lies (fill_light), the scene's units
     float body_rim = 1.0f;     // the cosine of its radius
+    float held = 0.0f;         // the share of its saturation the sky's light has given up (rt_white_held)
 };
+// The share of its saturation the sun's and the sky's light each give up so that a white face stays near white. `sun`:
+// the sun's light on a face square to it (black: none), `sky`: the lighting sky's mean. The sky alone (open shade) has
+// its most channel at kRtShadeTint times its least at the most, and so has the sun by itself. A level face under the sun
+// half way up and the sky: under a white day's sun (warm or neutral, within kRtShadeTint) at kRtWhiteTint at the most;
+// under a night's, or a sunset's or lava's own colour, at kRtShadeTint; under any warm sun red is the most (never green
+// or cyan). The sky gives up first, the sun only where no sky's share does it. Each keeps its luminance. Mirrors and the
+// eye see the sky as it is: only what lights a body takes this.
+inline constexpr float kRtShadeTint = 1.35f, kRtWhiteTint = 1.12f, kRtFullSun = 0.7071f;
+struct RtWhiteHeld {
+    float sun = 0.0f, sky = 0.0f;  // 0: all of its colour is kept; 1: grey
+};
+[[nodiscard]] RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept;
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
 // is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none
