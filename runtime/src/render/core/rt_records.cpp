@@ -77,6 +77,10 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
         RtStageRecord record{light->key(), {}, stage.celestial.exposure_low, stage.celestial.exposure_high, stage.sky.lighting};
         rt_room_key(record, stage.celestial.portals());
         rt_second_body(record, stage.celestial.bodies());
+        const pbr::float3 up = pbr::sky_to_stage(stage.celestial, {0.0f, 1.0f, 0.0f});
+        record.sky_up[0] = up.x;
+        record.sky_up[1] = up.y;
+        record.sky_up[2] = up.z;
         if (stage.celestial.sky_radiance < pak->skies().size()) {
             const pbr::float3 fill = pak->skies()[stage.celestial.sky_radiance].fill;
             const float scale = stage.celestial.sky_scale / 100.0f;
@@ -157,6 +161,38 @@ RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept {
         }
     }
     return {1.0f, 1.0f};
+}
+
+void rt_sky_tilt(const float drawn_up[3], const float table_up[3], float (&rows)[9]) noexcept {
+    for (int k = 0; k < 9; ++k) {
+        rows[k] = k % 4 == 0 ? 1.0f : 0.0f;
+    }
+    const float a_length = std::sqrt(drawn_up[0] * drawn_up[0] + drawn_up[1] * drawn_up[1] + drawn_up[2] * drawn_up[2]);
+    const float b_length = std::sqrt(table_up[0] * table_up[0] + table_up[1] * table_up[1] + table_up[2] * table_up[2]);
+    if (!(a_length > 1e-4f && b_length > 1e-4f)) {
+        return;
+    }
+    float a[3], b[3];
+    for (int c = 0; c < 3; ++c) {
+        a[c] = drawn_up[c] / a_length;
+        b[c] = table_up[c] / b_length;
+    }
+    const float along = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    if (!(along < 0.999848f && along > 0.7071f)) {  // cos 1 degree, cos 45
+        return;
+    }
+    const float v[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    const float share = 1.0f / (1.0f + along);
+    const float cross[9] = {0.0f, -v[2], v[1], v[2], 0.0f, -v[0], -v[1], v[0], 0.0f};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            float square = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                square += cross[r * 3 + k] * cross[k * 3 + c];
+            }
+            rows[r * 3 + c] += cross[r * 3 + c] + square * share;
+        }
+    }
 }
 
 RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept {
