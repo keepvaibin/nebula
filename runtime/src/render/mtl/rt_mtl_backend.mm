@@ -399,6 +399,7 @@ struct Backend::State {
     bool all_made = false;         // the clear layer's too (clear_ready)
     id<MTLCommandBuffer> commands = nil;
     id<MTLAccelerationStructureCommandEncoder> builds = nil;
+    bool builds_refit = false;  // what the last primitive structure work was (Backend::build)
     id<MTLComputeCommandEncoder> passes = nil;
     bool passes_resident = false;  // this compute encoder has made the structures and the texture table resident
     unsigned frame_slot = 0u;
@@ -1157,6 +1158,13 @@ void Backend::build(const TriangleInput& input, BuildKind kind, const Structure&
     id<MTLBuffer> memory = no_scratch ? nil : s.scratch_of(scratch);
     if (structure == nil || (memory == nil && !no_scratch)) {
         return;
+    }
+    // A refit and a build never share an encoder, whose work runs at once: on an Apple M6 a structure came out broken for
+    // that picture when both ran together, and every ray pass of it took a hundred times longer (Beach Bowl stood still
+    // 9 to 15 s).
+    if (s.builds_refit != refit) {
+        s.close_builds();
+        s.builds_refit = refit;
     }
     id<MTLAccelerationStructureCommandEncoder> encoder = s.encoder();
     if (encoder == nil) {
