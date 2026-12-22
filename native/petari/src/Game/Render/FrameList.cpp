@@ -2390,6 +2390,35 @@ namespace Frame {
         trimLights(cMorePointLights + count - 1);
     }
 
+    u32 tintLights(const f32* pColor, NebulaFrameLight* pSaved, u32* pStamps) {
+        Recorder& R = rec();
+        u32 count = R.mLights.mCount;
+        count = count < cTintedLights ? count : cTintedLights;
+        for (u32 i = 0; i < count; i++) {
+            NebulaFrameLight& rLight = R.mLights.mData[i];
+            pSaved[i] = rLight;
+            pStamps[i] = R.mLightStamps.mData[i];
+            for (u32 c = 0; c < 3; c++) {
+                rLight.color[c] *= pColor[c];
+            }
+            // A stamp of its own: the list finds a set it holds already by its lights' stamps.
+            if (pStamps[i] != 0) {
+                R.mLightStamps.mData[i] = sLightRecordStamp.fetch_add(1u, std::memory_order_relaxed) + 1u;
+            }
+        }
+        R.mLightsDirty = true;
+        return count;
+    }
+
+    void untintLights(const NebulaFrameLight* pSaved, const u32* pStamps, u32 count) {
+        Recorder& R = rec();
+        for (u32 i = 0; i < count && i < R.mLights.mCount; i++) {
+            R.mLights.mData[i] = pSaved[i];
+            R.mLightStamps.mData[i] = pStamps[i];
+        }
+        R.mLightsDirty = true;
+    }
+
     void useAmbient(u32 channel, const f32* pColor) {
         Recorder& R = rec();
         f32* pAmbient = R.mAmbient[channel & 1];

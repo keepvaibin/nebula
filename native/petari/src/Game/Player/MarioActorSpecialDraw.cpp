@@ -8,6 +8,7 @@
 #include "Game/Render/TypedDraw.hpp"
 #include "Game/Player/DarkMask.hpp"
 #include "Game/Player/PlayerModel.hpp"
+#include "Game/System/LumaDrawInst.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Player/MarioConst.hpp"
 #include "Game/Player/MarioParts.hpp"
@@ -288,6 +289,7 @@ void MarioActor::updateLightList(const Color8& rAmbient, const Color8& rMaterial
     mLightTint.kind = MarioModelTint::Kind_Light;
     mLightTint.color0 = rAmbient.mRGBA;
     mLightTint.color1 = rMaterial.mRGBA;
+    luma::draw::inst::playerColour(this, mLightTint.color0);  // a mod's colour of him (draw.inst): the ambient
     mLightTint.hasFog = !MR::isNearZero(strength);
     if (mLightTint.hasFog) {
         mLightTint.fogNear = MR::getRenderNearZ();

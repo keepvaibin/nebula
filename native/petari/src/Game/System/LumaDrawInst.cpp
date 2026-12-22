@@ -1,6 +1,9 @@
 #include "Game/System/LumaDrawInst.hpp"
 
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/Player/MarioActor.hpp"
+#include "Game/Player/MarioParts.hpp"
+#include "Game/Player/PlayerModel.hpp"
 #include "Game/Render/Material.hpp"
 #include "Game/Render/Model.hpp"
 #include "Game/Render/ModelData.hpp"
@@ -30,6 +33,9 @@
 //  - Scale: the model's draw pose (Model::viewCalc's capture of its joints, which the draw and the shadows
 //    read) scaled about the actor's base in the base's own axes; the joints themselves (the game's logic, its hit
 //    sensors) stay the game's. A frame's pose is captured again from the joints next frame, so nothing compounds.
+// The player is one actor drawn by several models (a body a form, Boo's skin): his overrides are on the one drawn
+// now. When he takes another, each leaves the old model as at its end and goes on with the new one (retarget): its
+// colours and scale, its named parameters' materials and its hidden parts found again by name.
 // The end (release, the mod's end, the actor's death) puts back what the game wrote where the copy still holds this
 // override's value, and shows its hidden meshes; at the scene's end nothing is touched (its memory is going).
 //
@@ -52,6 +58,7 @@ namespace luma {
                 const u32 kFactFrames = 120;    // frames an override is told as a fact (harness)
                 const u32 cMissingCode = 101;   // Service.Argument names what is missing (no rows of its own)
                 const s32 kAllMaterials = -1;
+                const s32 kNoMaterial = -2;
 
                 // A register in 255ths, rounded to its step (each channel -1024 to 1023 for -4 to 4).
                 struct Steps {
@@ -68,9 +75,16 @@ namespace luma {
                 };
 
                 struct Param {
-                    s32 material;  // kAllMaterials: every one
-                    u32 which;     // 0..7 an 8-bit colour, 8..11 a register
+                    s32 material;      // kAllMaterials: every one; kNoMaterial: the drawn model has none of its name
+                    const char* name;  // the material's, as the model data holds it (null: every one)
+                    u32 which;         // 0..7 an 8-bit colour, 8..11 a register
                     f32 value[4];
+                };
+
+                // A part the mod asked to hide or show, to ask again of the player's next model (null name: every part).
+                struct PartAsk {
+                    const char* name;  // the joint's, as the model data holds it
+                    bool show;
                 };
 
                 struct Inst {
@@ -91,6 +105,9 @@ namespace luma {
                                                // scaled twice (a model the game did not view this frame)
                     u32 facts;     // frames told as a fact (harness), to kFactFrames
                     u32 factHash;  // the last fact's words: after kFactFrames a fact again only when they change
+                    bool player;   // the actor is the player: `model` follows the one he is drawn with
+                    PartAsk* asks;  // the player's parts asked for, newest last (malloc), or null
+                    u32 askCount;
                 };
 
                 const LumaServiceKernel* sKernel = nullptr;
@@ -102,6 +119,38 @@ namespace luma {
                 const char* const cParamNames[kColours8 + kColours16] = {
                     "material0", "material1", "ambient0",  "ambient1",  "constant0", "constant1",
                     "constant2", "constant3", "register0", "register1", "register2", "register3"};
+
+                // ---- The model and its names ----
+
+                bool isPlayer(const LiveActor* pActor) {
+                    return lumacore::isA(lumacore::classOf(pActor), lumacore::kClassId< MarioActor >);
+                }
+
+                // The model an override acts on: the actor's, or the one the player is drawn with now.
+                Model* drawnModel(LiveActor* pActor) {
+                    if (!isPlayer(pActor)) {
+                        return MR::getModel(pActor);
+                    }
+                    MarioActor* const pPlayer = static_cast< MarioActor* >(pActor);
+                    if (pPlayer->mTeresaModel != nullptr && !MR::isDead(pPlayer->mTeresaModel)) {
+                        return MR::getModel(pPlayer->mTeresaModel);  // Boo: the body is not drawn, the skin is
+                    }
+                    return pPlayer->getModel();
+                }
+
+                s32 materialOf(const ModelData* pData, const char* pName) {
+                    for (u32 i = 0; i < pData->getMaterialCount(); i++) {
+                        const char* const pFound = pData->getMaterialName(i);
+                        if (pFound != nullptr && ::strcmp(pFound, pName) == 0) {
+                            return static_cast< s32 >(i);
+                        }
+                    }
+                    return kNoMaterial;
+                }
+
+                bool sameName(const char* pA, const char* pB) {
+                    return pA == nullptr ? pB == nullptr : pB != nullptr && ::strcmp(pA, pB) == 0;
+                }
 
                 // ---- Calls ----
 
@@ -395,6 +444,52 @@ namespace luma {
                     ::memset(rInst.hidden, 0, (rInst.meshCount / 32u + 1u) * sizeof(u32));
                 }
 
+                // The joint named `pName` (null: every mesh) shown or hidden on the override's model. False: it has no such joint.
+                bool setPart(Inst& rInst, const char* pName, bool show) {
+                    Joint* pJoint = nullptr;
+                    if (pName != nullptr) {
+                        // By its own lookup: MR::getJoint gives the root for a name the model lacks (the game's tables).
+                        const s32 index = rInst.model->mModelData->findJoint(pName);
+                        pJoint = index >= 0 ? rInst.model->mModelData->getJointAt(static_cast< u32 >(index)) : nullptr;
+                        if (pJoint == nullptr) {
+                            return false;
+                        }
+                    }
+                    if (pJoint != nullptr) {
+                        hideJoint(rInst, pJoint, show);
+                    } else if (show) {
+                        showAll(rInst);
+                    } else {
+                        for (u32 mesh = 0; mesh < rInst.meshCount; mesh++) {
+                            rInst.model->getMeshEntry(mesh)->onFlag(MeshEntry::Flag_ModHidden);
+                            rInst.hidden[mesh / 32u] |= 1u << (mesh % 32u);
+                        }
+                    }
+                    return true;
+                }
+
+                // The player's ask kept: the newest of a name in place of its earlier one, "every part" in place of all.
+                bool keepAsk(Inst& rInst, const char* pName, bool show) {
+                    u32 count = 0;
+                    for (u32 i = 0; pName != nullptr && i < rInst.askCount; i++) {
+                        if (!sameName(rInst.asks[i].name, pName)) {
+                            rInst.asks[count++] = rInst.asks[i];
+                        }
+                    }
+                    rInst.askCount = count;
+                    if (pName == nullptr && show) {
+                        return true;  // nothing hidden: nothing to ask again
+                    }
+                    PartAsk* const pAsks = static_cast< PartAsk* >(::realloc(rInst.asks, (count + 1u) * sizeof(PartAsk)));
+                    if (pAsks == nullptr) {
+                        return false;
+                    }
+                    rInst.asks = pAsks;
+                    rInst.asks[count] = {pName, show};
+                    rInst.askCount = count + 1u;
+                    return true;
+                }
+
                 // ---- Scale ----
 
                 bool scaled(const f32* pScale) {
@@ -404,13 +499,8 @@ namespace luma {
                 // The draw pose about its base, by the lead for its model's overrides (pScale every override's
                 // scale multiplied): each joint J' = A J with A = R S R^T (R the base's turn), its place
                 // t' = b + A (t - b). The pose's "no scale" bits cleared: its normals are worked out again.
-                void scalePose(Inst& rInst, const f32* pScale) {
-                    ModelPose* const pPose = rInst.model->getDrawPose();
-                    if (pPose != &rInst.model->mPose || pPose->mJointCount == 0 ||
-                        (rInst.scaledStamp != 0 && pPose->mStamp == rInst.scaledStamp)) {
-                        return;  // a pose another model writes (a copy, a shared one), or this one scaled already
-                    }
-                    const f32(*const b)[4] = pPose->mBase;
+                // The joints of pPose scaled about b, in b's own axes.
+                void scaleJoints(ModelPose* pPose, const f32 (*b)[4], const f32* pScale) {
                     f32 a[3][3];
                     for (u32 r = 0; r < 3; r++) {
                         for (u32 c = 0; c < 3; c++) {
@@ -432,7 +522,50 @@ namespace luma {
                     }
                     ::memset(pPose->mFlags, 0, (pPose->mJointCount / 32u + 1u) * sizeof(u32));
                     pPose->mStamp++;
+                }
+
+                void scalePose(Inst& rInst, const f32* pScale) {
+                    ModelPose* const pPose = rInst.model->getDrawPose();
+                    if (pPose != &rInst.model->mPose || pPose->mJointCount == 0 ||
+                        (rInst.scaledStamp != 0 && pPose->mStamp == rInst.scaledStamp)) {
+                        return;  // a pose another model writes (a copy, a shared one), or this one scaled already
+                    }
+                    scaleJoints(pPose, pPose->mBase, pScale);
                     rInst.scaledStamp = pPose->mStamp;
+                }
+
+                // ---- The player's other models ----
+
+                bool jointUnder(const ModelData* pData, const Joint* pJoint, const char* pName) {
+                    const char* const pFound = pData->getJointName(pJoint->getJntNo());
+                    if (pFound != nullptr && ::strcmp(pFound, pName) == 0) {
+                        return true;
+                    }
+                    for (const Joint* pChild = pJoint->getChild(); pChild != nullptr; pChild = pChild->getYounger()) {
+                        if (jointUnder(pData, pChild, pName)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                // Whether the override's asks leave the joint pPart hidden: the newest ask that takes it in says.
+                bool asksHide(const Inst& rInst, const char* pPart) {
+                    const ModelData* const pData = rInst.model->getModelData();
+                    bool hidden = false;
+                    for (u32 i = 0; i < rInst.askCount; i++) {
+                        const PartAsk& rAsk = rInst.asks[i];
+                        const s32 index = rAsk.name != nullptr ? pData->findJoint(rAsk.name) : -1;
+                        if (rAsk.name == nullptr ||
+                            (index >= 0 && jointUnder(pData, pData->getJointAt(static_cast< u32 >(index)), pPart))) {
+                            hidden = !rAsk.show;
+                        }
+                    }
+                    return hidden;
+                }
+
+                bool isOfPlayer(const Inst& rInst, const LiveActor* pPlayer) {
+                    return rInst.handle != 0 && rInst.player && rInst.actor == pPlayer;
                 }
 
                 // ---- Facts (harness) ----
@@ -448,6 +581,7 @@ namespace luma {
                     }
                     // The model as every override of it leaves it (M-070): its meshes a mod hides ("flagged"), and
                     // material 0's first colour as the game wrote it ("g0") and as written ("w0"), r g b in one number.
+                    // "drawn": the override is on the model the actor is drawn with (the player's form).
                     u32 flagged = 0;
                     for (u32 mesh = 0; mesh < rInst.meshCount; mesh++) {
                         flagged += rInst.model->getMeshEntry(mesh)->checkFlag(MeshEntry::Flag_ModHidden) ? 1u : 0u;
@@ -464,10 +598,11 @@ namespace luma {
                     char json[384];
                     nebula_snprintf(json, sizeof(json),
                                     "{\"mod\":%s,\"colour\":%u,\"params\":%u,\"materials\":%u,\"hidden\":%u,\"sx\":%.3f,"
-                                    "\"sy\":%.3f,\"sz\":%.3f,\"flagged\":%u,\"g0\":%u,\"w0\":%u}",
+                                    "\"sy\":%.3f,\"sz\":%.3f,\"flagged\":%u,\"g0\":%u,\"w0\":%u,\"drawn\":%u}",
                                     mod, static_cast< unsigned >(rInst.colour), rInst.paramCount, rInst.materialCount, hidden,
                                     static_cast< double >(rInst.scale[0]), static_cast< double >(rInst.scale[1]),
-                                    static_cast< double >(rInst.scale[2]), flagged, game0, wrote0);
+                                    static_cast< double >(rInst.scale[2]), flagged, game0, wrote0,
+                                    static_cast< unsigned >(rInst.model == drawnModel(rInst.actor)));
                     u32 hash = 2166136261u;
                     for (const char* p = json; *p != 0; p++) {
                         hash = (hash ^ static_cast< u8 >(*p)) * 16777619u;
@@ -482,8 +617,8 @@ namespace luma {
                     luma::modlog::fact(key, json);
                 }
 
-                // The override's end: `touch` false at the scene's end (its memory is going: nothing is put back).
-                void end(Inst& rInst, const char* pWhy, bool touch) {
+                // The override off its model. `touch` false at the scene's end (its memory is going: nothing is put back).
+                void takeOff(Inst& rInst, bool touch) {
                     if (Inst* const pOther = otherOf(rInst); pOther != nullptr) {
                         // The model keeps overrides: they write without this one's colour and scale from the next
                         // frame, from the record of the game's values this kept.
@@ -496,6 +631,35 @@ namespace luma {
                         }
                         showAll(rInst);
                     }
+                }
+
+                // The player is drawn with another model: the override leaves the old one and goes on with `pModel`.
+                void retarget(Inst& rInst, Model* pModel) {
+                    takeOff(rInst, true);
+                    ::free(rInst.materials);
+                    rInst.materials = nullptr;
+                    rInst.materialCount = 0;
+                    rInst.coloured = false;
+                    rInst.scaledStamp = 0;
+                    ::free(rInst.hidden);
+                    rInst.hidden = nullptr;
+                    rInst.model = pModel;
+                    rInst.meshCount = pModel->getModelData()->getMeshCount();
+                    for (u32 i = 0; i < rInst.paramCount; i++) {
+                        Param& rParam = rInst.params[i];
+                        rParam.material = rParam.name == nullptr ? kAllMaterials : materialOf(pModel->getModelData(), rParam.name);
+                    }
+                    if (rInst.askCount != 0) {
+                        rInst.hidden = static_cast< u32* >(::calloc(rInst.meshCount / 32u + 1u, sizeof(u32)));
+                        for (u32 i = 0; rInst.hidden != nullptr && i < rInst.askCount; i++) {
+                            (void)setPart(rInst, rInst.asks[i].name, rInst.asks[i].show);
+                        }
+                    }
+                }
+
+                // The override's end.
+                void end(Inst& rInst, const char* pWhy, bool touch) {
+                    takeOff(rInst, touch);
                     if (luma::modlog::facts()) {
                         char key[48];
                         nebula_snprintf(key, sizeof(key), "draw.inst.end.%llu", static_cast< unsigned long long >(rInst.handle));
@@ -505,6 +669,7 @@ namespace luma {
                     }
                     ::free(rInst.materials);
                     ::free(rInst.hidden);
+                    ::free(rInst.asks);
                     rInst = Inst();
                     sLive--;
                 }
@@ -559,7 +724,8 @@ namespace luma {
                     rInst.handle = ++sNextHandle;
                     rInst.mod = pMod;
                     rInst.actor = pActor;
-                    rInst.model = MR::getModel(pActor);
+                    rInst.player = isPlayer(pActor);
+                    rInst.model = drawnModel(pActor);
                     rInst.colour = 0xFFFFFFFFu;
                     rInst.scale[0] = rInst.scale[1] = rInst.scale[2] = 1.0f;
                     rInst.meshCount = rInst.model->getModelData()->getMeshCount();
@@ -634,16 +800,19 @@ namespace luma {
                         }
                     }
                     s32 material = kAllMaterials;
+                    const char* pFound = nullptr;  // the name as the model data holds it, for the player's next models
                     if (pMaterial != nullptr) {
-                        ModelData* const pData = pInst->model->getModelData();
-                        for (u32 i = 0; i < pData->getMaterialCount(); i++) {
-                            const char* const pFound = pData->getMaterialName(i);
-                            if (pFound != nullptr && ::strcmp(pFound, pMaterial) == 0) {
-                                material = static_cast< s32 >(i);
-                                break;
-                            }
+                        const ModelData* pData = pInst->model->getModelData();
+                        material = materialOf(pData, pMaterial);
+                        if (material != kNoMaterial) {
+                            pFound = pData->getMaterialName(static_cast< u32 >(material));
+                        } else if (pInst->player) {
+                            // A material of the player's own body, set while another form is drawn.
+                            pData = MR::getModel(pInst->actor)->getModelData();
+                            const s32 own = materialOf(pData, pMaterial);
+                            pFound = own != kNoMaterial ? pData->getMaterialName(static_cast< u32 >(own)) : nullptr;
                         }
-                        if (material == kAllMaterials) {
+                        if (pFound == nullptr) {
                             report(pMod, pWhere, 101u, "material", nullptr);
                             return LUMA_E_NOT_FOUND;
                         }
@@ -651,7 +820,7 @@ namespace luma {
                     // The same material and name again: in its place; else a new one.
                     u32 at = pInst->paramCount;
                     for (u32 i = 0; i < pInst->paramCount; i++) {
-                        if (pInst->params[i].material == material && pInst->params[i].which == which) {
+                        if (sameName(pInst->params[i].name, pFound) && pInst->params[i].which == which) {
                             at = i;
                         }
                     }
@@ -663,6 +832,7 @@ namespace luma {
                     }
                     Param& rParam = pInst->params[at];
                     rParam.material = material;
+                    rParam.name = pFound;
                     rParam.which = which;
                     for (u32 j = 0; j < 4; j++) {
                         rParam.value[j] = pValue[j];
@@ -697,33 +867,29 @@ namespace luma {
                         report(pMod, pWhere, 101u, "part", nullptr);
                         return LUMA_E_ARGUMENT;
                     }
-                    Joint* pJoint = nullptr;
+                    const char* pFound = nullptr;  // the joint's name as the model data holds it
                     if (pPart != nullptr) {
-                        // By its own lookup: MR::getJoint gives the root for a name the model lacks (the game's tables).
-                        const s32 index = pInst->model->mModelData->findJoint(pPart);
-                        pJoint = index >= 0 ? pInst->model->mModelData->getJointAt(static_cast< u32 >(index)) : nullptr;
-                        if (pJoint == nullptr) {
+                        const ModelData* pData = pInst->model->mModelData;
+                        s32 index = pData->findJoint(pPart);
+                        if (index < 0 && pInst->player) {
+                            // A part of the player's own body, named while another form is drawn.
+                            pData = MR::getModel(pInst->actor)->mModelData;
+                            index = pData->findJoint(pPart);
+                        }
+                        if (index < 0) {
                             report(pMod, pWhere, 101u, "part", nullptr);
                             return LUMA_E_NOT_FOUND;
                         }
+                        pFound = pData->getJointName(static_cast< u32 >(index));
                     }
                     if (pInst->hidden == nullptr) {
                         pInst->hidden = static_cast< u32* >(::calloc(pInst->meshCount / 32u + 1u, sizeof(u32)));
-                        if (pInst->hidden == nullptr) {
-                            report(pMod, pWhere, 104u, "memory", nullptr);
-                            return LUMA_E_LIMIT;
-                        }
                     }
-                    if (pJoint != nullptr) {
-                        hideJoint(*pInst, pJoint, on != 0);
-                    } else if (on != 0) {
-                        showAll(*pInst);
-                    } else {
-                        for (u32 mesh = 0; mesh < pInst->meshCount; mesh++) {
-                            pInst->model->getMeshEntry(mesh)->onFlag(MeshEntry::Flag_ModHidden);
-                            pInst->hidden[mesh / 32u] |= 1u << (mesh % 32u);
-                        }
+                    if (pInst->hidden == nullptr || (pInst->player && !keepAsk(*pInst, pFound, on != 0))) {
+                        report(pMod, pWhere, 104u, "memory", nullptr);
+                        return LUMA_E_LIMIT;
                     }
+                    (void)setPart(*pInst, pFound, on != 0);  // a form without the joint keeps the ask for the next
                     return LUMA_OK;
                 }
 
@@ -811,6 +977,16 @@ namespace luma {
                 if (sLive == 0) {
                     return;
                 }
+                // The player's overrides follow the model he is drawn with, before any of them writes.
+                for (u32 i = 0; i < sHigh; i++) {
+                    Inst& rInst = sInsts[i];
+                    if (rInst.handle == 0 || !rInst.player || MR::isDead(rInst.actor)) {
+                        continue;
+                    }
+                    if (Model* const pNow = drawnModel(rInst.actor); pNow != nullptr && pNow != rInst.model) {
+                        retarget(rInst, pNow);
+                    }
+                }
                 const bool facts = luma::modlog::facts();
                 for (u32 i = 0; i < sHigh; i++) {
                     Inst& rInst = sInsts[i];
@@ -856,6 +1032,77 @@ namespace luma {
                     if (facts) {
                         instFact(rInst);  // each frame to kFactFrames, then at each change (a scale set later: 2452)
                     }
+                }
+            }
+
+            void playerColour(const LiveActor* pPlayer, NebulaColor8& rColour) {
+                for (u32 i = 0; i < sHigh && sLive != 0; i++) {
+                    if (const Inst& rInst = sInsts[i]; isOfPlayer(rInst, pPlayer)) {
+                        rColour.r = byte(rColour.r * static_cast< f32 >(rInst.colour >> 24) / 255.0f);
+                        rColour.g = byte(rColour.g * static_cast< f32 >(rInst.colour >> 16 & 255u) / 255.0f);
+                        rColour.b = byte(rColour.b * static_cast< f32 >(rInst.colour >> 8 & 255u) / 255.0f);
+                        rColour.a = byte(rColour.a * static_cast< f32 >(rInst.colour & 255u) / 255.0f);
+                    }
+                }
+            }
+
+            PlayerLight::PlayerLight(const LiveActor* pPlayer) : mCount(0), mAmbientTinted(false) {
+                NebulaColor8 colour = {255, 255, 255, 255};
+                playerColour(pPlayer, colour);
+                if (colour.r != 255 || colour.g != 255 || colour.b != 255) {
+                    const f32 tint[3] = {colour.r / 255.0f, colour.g / 255.0f, colour.b / 255.0f};
+                    mCount = Frame::tintLights(tint, mSaved, mStamps);
+                }
+            }
+
+            PlayerLight::PlayerLight(const Model* pModel) : mCount(0), mAmbientTinted(false) {
+                for (u32 i = 0; i < sHigh && sLive != 0; i++) {
+                    const Inst& rInst = sInsts[i];
+                    if (rInst.handle != 0 && rInst.player && rInst.model == pModel) {
+                        NebulaColor8 colour = {255, 255, 255, 255};
+                        playerColour(rInst.actor, colour);
+                        if (colour.r != 255 || colour.g != 255 || colour.b != 255) {
+                            const f32 tint[3] = {colour.r / 255.0f, colour.g / 255.0f, colour.b / 255.0f};
+                            mCount = Frame::tintLights(tint, mSaved, mStamps);
+                            ::memcpy(mAmbient, Frame::ambientColor(0), sizeof(mAmbient));
+                            const f32 ambient[4] = {mAmbient[0] * tint[0], mAmbient[1] * tint[1], mAmbient[2] * tint[2], mAmbient[3]};
+                            Frame::useAmbient(0, ambient);
+                            mAmbientTinted = true;
+                        }
+                        return;
+                    }
+                }
+            }
+
+            PlayerLight::~PlayerLight() {
+                if (mAmbientTinted) {
+                    Frame::useAmbient(0, mAmbient);
+                }
+                if (mCount != 0) {
+                    Frame::untintLights(mSaved, mStamps, mCount);
+                }
+            }
+
+            bool playerPartHidden(const LiveActor* pPlayer, const char* pJoint) {
+                for (u32 i = 0; i < sHigh && sLive != 0; i++) {
+                    if (isOfPlayer(sInsts[i], pPlayer) && asksHide(sInsts[i], pJoint)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            void playerScale(const LiveActor* pPlayer, ModelPose* pPose, const f32 (*pBase)[4]) {
+                f32 scale[3] = {1.0f, 1.0f, 1.0f};
+                for (u32 i = 0; i < sHigh && sLive != 0; i++) {
+                    if (isOfPlayer(sInsts[i], pPlayer)) {
+                        for (u32 j = 0; j < 3; j++) {
+                            scale[j] *= sInsts[i].scale[j];
+                        }
+                    }
+                }
+                if (scaled(scale) && pPose != nullptr && pPose->mJointCount != 0) {
+                    scaleJoints(pPose, pBase, scale);
                 }
             }
 
