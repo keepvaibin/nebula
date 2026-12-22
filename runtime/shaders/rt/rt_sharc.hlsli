@@ -28,7 +28,8 @@
 // static cells around it.
 //
 // Define NEBULA_RT_SHARC before the first include of rt_bindings.hlsli; NEBULA_RT_SHARC_WRITE in the update and resolve
-// passes, which write the cache (u10, u11), and only read it otherwise (t30, t31).
+// passes, which write a table of the cache (u10, u11). Every pass reads at t30, t31 alone, the table no pass is writing:
+// for the update another one than it writes (rt_sharc.hlsl).
 #ifndef NEBULA_RT_SHARC_HLSLI
 #define NEBULA_RT_SHARC_HLSLI
 
@@ -207,23 +208,9 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, inout uint seed) {
         g_sharc_data_rw.InterlockedAnd(at + 12u, kSharcSampleBits);  // a sample came: its age is 0
     }
 }
+#endif
 
-// A cell's mean light by its key, where the cache holds it with a sample.
-bool rt_sharc_find_key(uint2 key, out float3 light) {
-    light = float3(0.0f, 0.0f, 0.0f);
-    for (uint p = 0u; p < kSharcProbes; ++p) {
-        const uint at = rt_sharc_slot(key, p);
-        const uint2 held = g_sharc_hash_rw.Load2(at * 8u);
-        if (held.x == key.x && held.y == key.y) {
-            const uint4 cell = g_sharc_data_rw.Load4(at * 16u);
-            light = rt_sharc_mean(cell);
-            return (cell.w & kSharcSampleBits) != 0u;
-        }
-    }
-    return false;
-}
-#else
-// A cell's mean light by its key, where the cache holds it with a sample (read only).
+// A cell's mean light by its key, where the cache holds it with a sample: from the table at rest, never the one being written.
 bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
     for (uint p = 0u; p < kSharcProbes; ++p) {
@@ -237,7 +224,6 @@ bool rt_sharc_find_key(uint2 key, out float3 light) {
     }
     return false;
 }
-#endif
 
 // The cache's light at a point: the cell its jittered point falls in on its own level, else the next coarser level's,
 // then the one above (kSharcFallbackLevels); false only when none holds a sample (the caller's own light then, never a

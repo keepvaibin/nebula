@@ -88,7 +88,9 @@ float3 mirror_sun_spec(ShadeMaterial m, ShadeLobes lobes, float3 n, float3 v, fl
 
 // The ways a surface mirrors, as one signal: a ray leaves by its own face's lobe or its coat's, each as often as the light it
 // carries, and what it finds is weighed so that the sum over both, times pbr_mirrors, is what the two faces show.
-// `u` uniform. `rough` the lobe's that was chosen; `weight` what the ray's light is times.
+// `u` uniform: a pass that is filtered gives the samples' own, rt_sample(px, g_more.y, kSampleCoat).x, so that beside each other
+// and frame by frame the two faces take turns; a number of the pixel's own stream left clumps of one face alone. `rough` the
+// lobe's that was chosen; `weight` what the ray's light is times.
 void mirror_choose(PbrSurface s, PbrLook o, float u, RT_OUT(float) rough, RT_OUT(float3) weight) {
     rough = s.roughness;
     weight = float3(1.0f, 1.0f, 1.0f);
@@ -99,6 +101,19 @@ void mirror_choose(PbrSurface s, PbrLook o, float u, RT_OUT(float) rough, RT_OUT
         rough = top ? s.coat_roughness : s.roughness;
         weight = top ? float3(1.0f, 1.0f, 1.0f) * (o.coat / coat) / all : o.mirror / (1.0f - coat) / all;
     }
+}
+// A ray's way in the lobe mirror_choose chose, by one draw (`u`: the samples' own pair whole in it, never drawn again); its light is
+// times `weight` as well. Over the draws a mean of the light by the lobe, as rt_ggx_way's is. A way under the geometric face is the
+// caller's to lay along it (rt_reflect.hlsl kReflectLift). `rough` under 0.03: the mirror's own.
+float3 mirror_way(float3 n, float3 v, float rough, float2 u, RT_OUT(float) weight) {
+    weight = 1.0f;
+    if (rough < 0.03f) {
+        return reflect(-v, n);
+    }
+    const float3 l = rt_ggx_way_weighed(n, v, rough * rough, u, weight);
+    const float2 whole = pbr_dfg(max(dot(n, v), 0.0f), rough);
+    weight /= max(whole.x + whole.y, 1e-4f);
+    return l;
 }
 
 #endif

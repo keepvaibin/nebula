@@ -8,15 +8,22 @@
 //                 it from the next one (its indirect light), and the last reads the cache itself, so the cache holds
 //                 many bounces over time. Pass constants: g_pass.w the shading frame's first byte in t4.
 //   sharc_resolve each cell's mean held to g_sharc.w samples (a new sample weighs 1 / min(samples, 32)), and a cell no
-//                 sample reached for kSharcStaleSeconds of a moving view let go (g_sharc.y bit 2). One thread a slot.
-// Bindings: the cache in write use (u10 the keys, u11 the cells); sharc_update reads the scene as the bounce passes do.
+//                 sample reached for kSharcStaleFrames of a moving view let go (g_sharc.y bit 2). One thread a slot.
+// Two tables, and no pass reads the one it writes (rt_walk.cpp binds them; t30, t31 read, u10, u11 written):
+//   sharc_update  reads the table the frame before's update left, whole and at rest; its samples go into the table that
+//                 frame's resolve wrote from it, which holds the same cells in the same slots.
+//   sharc_resolve reads the table update just wrote and writes every slot of the other: what every later pass reads.
+// Read from the table being added to, a cell's sums and its count were of different moments: up to twice its light.
+// sharc_update reads the scene as the bounce passes do.
 #define NEBULA_RT_SHARC 1
 #define NEBULA_RT_SHARC_WRITE 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 
 static const uint kSharcBounces = 3u;
-static const float kSharcStaleSeconds = 1.0f;  // a cell no ray met for this long is let go (at 60 pictures a second, 60)
+// A cell no ray met for this many frames is let go. Frames, never seconds: a cell is met by chance once in so many frames,
+// whatever each took, and a limit that shrank with the frame rate let half the cache go at once wherever the rate fell.
+static const uint kSharcStaleFrames = 60u;
 
 [numthreads(64, 1, 1)]
 void sharc_clear(uint3 id : SV_DispatchThreadID) {
@@ -32,28 +39,27 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     if (id.x >= kSharcCells) {
         return;
     }
-    const uint2 key = g_sharc_hash_rw.Load2(id.x * 8u);
-    if (key.x == 0u) {
-        return;
-    }
-    uint4 cell = g_sharc_data_rw.Load4(id.x * 16u);
+    // Every slot is written: the table written to holds the frame before last's cells.
+    const uint2 key = RT_SHARC_KEY_AT(id.x);
+    const uint4 cell = RT_SHARC_CELL_AT(id.x);
     uint samples = cell.w & kSharcSampleBits;
     // g_sharc.y bit 2: the cells age this frame (the view moved, or the histories start again); while the eye holds
     // still (a paused game, a calibration picture held, a still camera) a cell no ray met keeps its light.
     const uint age = min((cell.w >> 16u) + ((g_sharc.y & 4u) != 0u ? 1u : 0u), 0xFFFFu);
-    const uint stale = max(uint(kSharcStaleSeconds * 60.0f * rt_history_scale() + 0.5f), 1u);
-    if (age > stale || samples == 0u) {
-        g_sharc_hash_rw.Store2(id.x * 8u, uint2(0u, 0u));
-        g_sharc_data_rw.Store4(id.x * 16u, uint4(0u, 0u, 0u, 0u));
-        return;
+    uint2 kept_key = uint2(0u, 0u);
+    uint4 kept = uint4(0u, 0u, 0u, 0u);
+    if (key.x != 0u && samples != 0u && age <= kSharcStaleFrames) {
+        const uint most = max(g_sharc.w, 1u);
+        uint3 light = cell.xyz;
+        if (samples > most) {
+            light = uint3(float3(light) * (float(most) / float(samples)) + 0.5f);
+            samples = most;
+        }
+        kept_key = key;
+        kept = uint4(light, samples | (age << 16u));
     }
-    const uint most = max(g_sharc.w, 1u);
-    if (samples > most) {
-        const float keep = float(most) / float(samples);
-        cell.xyz = uint3(float3(cell.xyz) * keep + 0.5f);
-        samples = most;
-    }
-    g_sharc_data_rw.Store4(id.x * 16u, uint4(cell.xyz, samples | (age << 16u)));
+    g_sharc_hash_rw.Store2(id.x * 8u, kept_key);
+    g_sharc_data_rw.Store4(id.x * 16u, kept);
 }
 
 // What a surface of the path gives back along it of its direct light and its own, and `albedo`, what it gives back of the

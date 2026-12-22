@@ -69,18 +69,29 @@ float3 rt_within(float3 toward, float spread, float2 u) {
 // "Sound and Robust Visible-Normal Sampling" (the visible hemisphere as the half vectors of the view and a point of a
 // spherical cap): the same distribution with no basis about the view, about `n`, for the view `v` (toward the eye),
 // alpha = roughness squared; the direction it reflects v to. A view under the shading horizon is taken at its horizon.
-float3 rt_ggx_reflect(float3 n, float3 v, float alpha, float2 u) {
+// `bound`: how much of the cap under the horizon is kept, 1 the whole (rt_ggx_bound: what can still reflect over it).
+float3 rt_ggx_reflect_in(float3 n, float3 v, float alpha, float bound, float2 u) {
     float3 t, b;
     rt_basis(n, t, b);
     const float3 vl = float3(dot(v, t), dot(v, b), max(dot(v, n), 1e-4f));
-    // Into the hemisphere's configuration (alpha 1), a point of the cap z in (-v.z, 1] there, their sum, and back.
+    // Into the hemisphere's configuration (alpha 1), a point of the cap z in (-bound v.z, 1] there, their sum, and back.
     const float3 vs = normalize(float3(alpha * vl.x, alpha * vl.y, vl.z));
-    const float phi = 2.0f * kRtPi * u.x;
-    const float z = (1.0f - u.y) * (1.0f + vs.z) - vs.z;
+    const float phi = 2.0f * kRtPi * u.x, low = bound * vs.z;
+    const float z = (1.0f - u.y) * (1.0f + low) - low;
     const float sin_theta = sqrt(saturate(1.0f - z * z));
     const float3 h = float3(sin_theta * cos(phi), sin_theta * sin(phi), z) + vs;
     const float3 m = normalize(float3(alpha * h.x, alpha * h.y, max(h.z, 1e-6f)));
     return reflect(-v, t * m.x + b * m.y + n * m.z);
+}
+float3 rt_ggx_reflect(float3 n, float3 v, float alpha, float2 u) {
+    return rt_ggx_reflect_in(n, v, alpha, 1.0f, u);
+}
+
+// The cap's bound (Eto and Tokuyoshi 2023, "Bounded VNDF Sampling for Smith-GGX Reflections", their k): below it every normal
+// reflects the view under the horizon, where the surface sends nothing.
+float rt_ggx_bound(float nv, float alpha) {
+    const float a2 = alpha * alpha, s = 1.0f + sqrt(saturate(1.0f - nv * nv)), s2 = s * s;
+    return (1.0f - a2) * s2 / (s2 + a2 * nv * nv);
 }
 
 // The share of a drawn direction's light that gets out past the facets beside it: G2 / G1(v) of Smith's height-correlated
@@ -96,13 +107,27 @@ float rt_ggx_kept(float3 n, float3 v, float3 l, float alpha) {
     return (1.0f + from_eye) / (from_eye + from_light);
 }
 
-// A way of the lobe, as often as the lobe sends light along it; the closure's shares hold how much that is in all. A draw is
-// kept by its share above, else drawn again, `most` times over, and then the mirror's own way. `ng` the geometric normal: a way
-// under that face meets the face itself. `u` is the first draw's. With every draw over the horizon kept, a metal of
+// A way of the lobe by one draw, `u` whole in it, and what the light along it is times (`weight`): the lobe's own D G2 over the
+// bounded draw's chance, 0 under the surface, at most 1. Its mean is the lobe's whole, E (pbr_dfg's a + b): over that it is a
+// mean of the light by the lobe, which the closure's shares are times (rt_mirror.hlsli mirror_way).
+float3 rt_ggx_way_weighed(float3 n, float3 v, float alpha, float2 u, RT_OUT(float) weight) {
+    const float nv = clamp(dot(n, v), 1e-4f, 1.0f), a2 = alpha * alpha, bound = rt_ggx_bound(nv, alpha);
+    const float3 l = rt_ggx_reflect_in(n, v, alpha, bound, u);
+    const float nl = dot(n, l);
+    const float from_eye = sqrt(a2 + (1.0f - a2) * nv * nv), from_light = sqrt(a2 + (1.0f - a2) * nl * nl);
+    weight = nl > 0.0f ? (bound * nv + from_eye) * nl / (nl * from_eye + nv * from_light) : 0.0f;
+    return l;
+}
+
+// A way of the lobe, as often as the lobe sends light along it, for a caller that weighs nothing; the closure's shares hold how
+// much that is in all. The bounded draw above, kept by its share (rt_ggx_kept), else drawn again, `most` times over, and then the
+// mirror's own way. `ng` the geometric normal: a way under that face meets the face itself. `u` is the first draw's. The share
+// has to be taken, here or as rt_ggx_way_weighed's weight: with every draw over the horizon kept, a metal of
 // roughness 0.7 seen at 60 degrees took 2.7 times the horizon's light; with those under it folded back up, 4.0 times.
 float3 rt_ggx_way(float3 n, float3 v, float3 ng, float alpha, uint most, float2 u, RT_INOUT(uint) seed) {
+    const float bound = rt_ggx_bound(clamp(dot(n, v), 1e-4f, 1.0f), alpha);
     for (uint draw = 0u; draw < most; ++draw) {
-        const float3 l = rt_ggx_reflect(n, v, alpha, u);
+        const float3 l = rt_ggx_reflect_in(n, v, alpha, bound, u);
         if (dot(l, ng) > 0.0f && rt_random(seed) < rt_ggx_kept(n, v, l, alpha)) {
             return l;
         }

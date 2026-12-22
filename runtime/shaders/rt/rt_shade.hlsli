@@ -907,8 +907,11 @@ float rt_hit_facing(RtHit h) {
 }
 
 // ---- The world light grid: for hits off the screen, the lights whose reach touches the hit's cell.
-// Two of the cell's lights by resampled importance sampling; one shadow ray when `shadowed`. Lights outside the grid
-// (over 60 m away) are not seen by bounce rays.
+// kGridDrawn of the cell's lights by resampled importance sampling, by what each lays at the point (its light, its distance, the
+// face's turn: rt_emitter_light), one kept; one shadow ray to it when `shadowed`. Each of them from its own stretch of the cell's
+// list, so a cell of no more lights than that has every one looked at once: with two drawn anywhere in it, a lamp mirrored off
+// the screen was found on some frames and not on others. Lights outside the grid (over 60 m away) are not seen by bounce rays.
+static const uint kGridDrawn = 8u;
 // A lamp's light through the water on its way (`to`: from the surface to the lamp), where the eye is under water (the
 // lamps and what they light stand in the sea): Beer-Lambert by the water's own absorption (rt_water_absorb), red
 // taken first, so a lava vent's warm light reaches the stone and the swimmer some metres off and fades to amber.
@@ -932,8 +935,11 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
     float3 kept = float3(0.0f, 0.0f, 0.0f);
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint kept_slot = 0u;
-    for (uint k = 0u; k < 2u; ++k) {
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint(rt_random(seed) * float(run.y)), run.y - 1u)) * 4u);
+    const uint drawn = min(run.y, kGridDrawn);
+    const float stretch = float(run.y) / float(drawn);  // of the list, each draw's
+    [loop] for (uint k = 0u; k < drawn; ++k) {
+        const float along = run.y > drawn ? rt_random(seed) : 0.5f;
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint((float(k) + along) * stretch), run.y - 1u)) * 4u);
         float4 place;
         uint slot;
         float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
@@ -942,9 +948,8 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
         if (!(target > 0.0f)) {
             continue;
         }
-        const float weight = target * float(run.y);
-        sum += weight;
-        if (rt_random(seed) * sum < weight) {
+        sum += target;
+        if (rt_random(seed) * sum < target) {
             kept = light;
             kept_target = target;
             kept_place = place;
@@ -954,7 +959,7 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
     if (!(kept_target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float3 estimate = kept * (sum / (2.0f * kept_target));
+    float3 estimate = kept * (sum * stretch / kept_target);
     if (shadowed) {
         const float3 from = rt_off(at, n);
         float reach;
@@ -981,9 +986,9 @@ uint rt_sun_solid() {
 static const uint kRtShadeLightOne = 512u;    // of the grid's lights one drawn by what each lays there, by one ray, standing for all (the clear layer)
 static const uint kRtShadeLightWhole = 32u; // the grid's every light, each by one ray to its middle (the clear layer: no filter after it)
 // The grid's light as a look the clear layer shows takes it (kRtShadeLightWhole): every light of the cell up to
-// kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's two drawn by chance and one shadow ray
-// to a random point of one. The clear layer has no filter after it (no history, no blur), and through a fall or a sea the
-// one pick in two drew a sparkle of lit and unlit pixels wherever a lamp's reach lay behind (Honeyhive's fall). A cell
+// kGridWhole, each shadowed by one ray to its middle, in place of rt_grid_light's one kept by chance and one shadow ray
+// to a random point of it. The clear layer has no filter after it (no history, no blur), and through a fall or a sea the
+// one pick drew a sparkle of lit and unlit pixels wherever a lamp's reach lay behind (Honeyhive's fall). A cell
 // with more lights takes every one of them unshadowed; the first kGridWhole that light the point are traced, and the
 // rest take the share of light those rays found (a ratio estimate: no noise, as the layer needs). The first kGridWhole
 // scaled to the whole count made a cell's first lights (it lists them by emitter, not by strength) stand for all of
@@ -1218,8 +1223,8 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
-// Last frame's indirect ratio where the hit is on the screen and the screen shows that very surface (more than one
-// bounce over time, 10.2 item 5): `guide` this frame's surface guide, `sky` last frame's I out.
+// The light a picture of THIS frame (`sky`, `guide` its surface guide) holds where the hit is on the screen and the screen shows
+// that very surface: this frame's I (rt_transmit.hlsl, rt_reflect.hlsl). A picture of the frame before is rt_screen_cache_before's.
 bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, float3 at, out float3 o) {
     o = float3(1.0f, 1.0f, 1.0f);
     int3 p;
@@ -1237,6 +1242,41 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, ou
         return false;
     }
     o = sky.Load(p).rgb;
+    return true;
+}
+
+// The same from the frame before's pictures (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
+// frame's eye space (g_before), to that frame's pixel (g_ray_before), and held to that frame's guide by its distance, its thing and
+// the way it faced. Read at this frame's pixel, the light of whatever the camera had there before was taken: every camera move
+// smeared the bounce and the mirrors. A thing that moves by itself is looked for where the camera's move alone puts it: found
+// within the limits, or not at all (the radiance cache then). `guide_before`, `lit_before`: the frame before's surface guide and
+// its light, whole: where that picture holds the lamps' light with the sky's and the bounce's (D + I), the hit is shaded by
+// rt_hit_radiance_lit and no lamp is added to it. False with no frame before (g_kept.z 0).
+bool rt_screen_pixel_before(Texture2D<float4> guide_before, float3 at, uint slot, float3 n, out int3 p) {
+    p = int3(0, 0, 0);
+    const float4 here = float4(at, 1.0f);
+    const float3 then = float3(dot(g_before[0], here), dot(g_before[1], here), dot(g_before[2], here));
+    const float away = -then.z;
+    if (g_kept.z == 0u || !(away > 1.0f)) {
+        return false;
+    }
+    const float2 pixel = float2((then.x / away - g_ray_before.y) / g_ray_before.x, (then.y / away - g_ray_before.w) / g_ray_before.z);
+    if (!in_viewport(pixel)) {
+        return false;
+    }
+    p = int3(int2(pixel), 0);
+    const float4 seen = guide_before.Load(p);
+    const float3 facing = float3(dot(g_before[0].xyz, n), dot(g_before[1].xyz, n), dot(g_before[2].xyz, n));
+    return seen.a != 0.0f && abs(seen.r - away) <= 0.02f * away + 2.0f && uint(seen.g) + uint(seen.b) * 1024u == slot &&
+           dot(rt_unpack_normal(seen.a), facing) >= kScreenSameFacing;
+}
+bool rt_screen_cache_before(Texture2D<float4> guide_before, Texture2D<float4> lit_before, RtHit h, out float3 lit) {
+    lit = float3(0.0f, 0.0f, 0.0f);
+    int3 p;
+    if (!rt_screen_pixel_before(guide_before, h.at, h.slot, h.ns, p)) {
+        return false;
+    }
+    lit = max(lit_before.Load(p).rgb, 0.0f);
     return true;
 }
 
@@ -1339,6 +1379,13 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
 }
 float3 rt_hit_radiance(RtHit h, uint options, float3 o, inout uint seed) {
     return rt_hit_radiance_with(h, options, o, false, float3(0.0f, 0.0f, 0.0f), seed);
+}
+
+// A hit whose light but the sun's is known whole: `lit` its lamps', its sky's and its bounce's in one (rt_screen_cache_before of a
+// picture that holds D + I). No lamp of the grid is added, and its mirror shows `lit` as well: the open sky's share told from it
+// (rt_open_share) would take a lamp for the sky.
+float3 rt_hit_radiance_lit(RtHit h, uint options, float3 lit, inout uint seed) {
+    return rt_hit_radiance_with(h, options | kRtShadeMirrorGiven, lit, true, float3(0.0f, 0.0f, 0.0f), seed);
 }
 
 // As rt_hit_radiance, the sun's light arriving along `toward` (unit) with visibility `v` given: a bed under water, which
