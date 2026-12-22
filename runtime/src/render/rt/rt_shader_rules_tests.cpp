@@ -1387,10 +1387,14 @@ bool every_history_forgets_by_one_rule() {
     std::ifstream walk_in(g_root + "/runtime/src/render/core/rt_walk.h", std::ios::binary);
     std::stringstream walk;
     walk << walk_in.rdbuf();
-    // A spike's limit: the clear layer's and the air's by a ray's own light, the denoiser's before any history sees the ray. (A coin toss has none.)
-    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_common.hlsli"), "rt_lone_most(") &&
-                     holds(shader("rt_denoise_preblur.hlsl"), "sum_mean("),
+    // A spike's limit: the clear layer's and the air's by a ray's own light, the denoiser's by its history (rt_followed). None before it, and
+    // none by the sky's light: those took a night stage's bounce and a lamp's small bright core out of the picture.
+    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_history.hlsli"), "if (has > usual) {"),
                  "each signal's one limit of a spike");
+    for (const char* file : {"rt_denoise_preblur.hlsl", "rt_denoise_common.hlsli", "rt_apply.hlsl", "rt_reflect_out.hlsl", "rt_frame.hlsli"}) {
+        const std::string text = shader(file);
+        ok &= expect(!text.empty() && !holds(text, "rt_lone_most(") && !holds(text, "rt_indirect_held("), (std::string(file) + ": no light is cut on its way").c_str());
+    }
     return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
 }
 
@@ -1816,8 +1820,8 @@ bool the_hot_passes_ask_for_less() {
     // grey haze. Planted: all of it taken for the bounce.
     const auto apart = [](const std::string& text) { return holds(text, "o = min(o, known);\n                lamps = known - o;") && holds(text, "metal_hit && shown, lamps, seed);"); };
     ok &= expect(apart(mirror) && !apart(changed(mirror, "o = min(o, known);\n                lamps = known - o;", "o = known;")), "rt_reflect.hlsl: a hit's lamps and its bounce told apart");
-    // Another denoiser gets no lone spark and no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane.
-    // Planted: a signal read as it is; the normal not asked; the spike not held.
+    // Another denoiser gets no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane.
+    // Planted: a signal read as it is; the normal not asked.
     const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl"), mirrored = shader("rt_reflect_out.hlsl");
     const auto fed = [](const std::string& body_, const std::string& spec) {
         return holds(body_, "denoise_raw(g_indirect, about, pixel.xy, false, raw)") && holds(body_, "denoise_raw(g_lamps, about, pixel.xy, false, raw)") &&
@@ -1825,13 +1829,11 @@ bool the_hot_passes_ask_for_less() {
                holds(spec, "denoise_raw(g_lights_spec, seen_about, pixel, false, raw)") && !holds(body_, "g_lamps.Load(") && !holds(spec, "g_lights_spec.Load(");
     };
     const auto surface = [](const std::string& text) {
-        return holds(text, "if (!denoise_same_item(guide, theirs)) {") && holds(text, "r.w[k] = facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f;") &&
-               holds(text, "light.rgb *= min(1.0f, rt_lone_most(rt_ycocg_luma(all.light) / all.weight) / max(luma, 1e-6f));");
+        return holds(text, "if (!denoise_same_item(guide, theirs)) {") && holds(text, "r.w[k] = facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f;");
     };
     ok &= expect(fed(apply, mirrored) && !fed(apply, changed(mirrored, "denoise_raw(g_lights_spec, seen_about, pixel, false, raw)", "true")) && surface(common) &&
-                     !surface(changed(common, "facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f", "saturate(1.0f - off)")) &&
-                     !surface(changed(common, "light.rgb *= min(1.0f, rt_lone_most(", "light.rgb *= min(1.0f, (")),
-                 "the raw signals another denoiser reads: held, and of the pixel's own surface");
+                     !surface(changed(common, "facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f", "saturate(1.0f - off)")),
+                 "the raw signals another denoiser reads: of the pixel's own surface");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
     ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "own_met = sheet;") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&

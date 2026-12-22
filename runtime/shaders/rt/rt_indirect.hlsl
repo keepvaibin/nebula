@@ -293,8 +293,8 @@ void indirect_at(int2 pixel, int2 size) {
     }
 
     // The estimate f W of each, f = L cos / pi and W = share / (lum(L) cos): (L / lum(L)) share / pi, the cosine cancelled rather than
-    // divided out (a grazing sample's W alone can pass a float's range). Whole, a half float's range only: the denoiser
-    // holds the mean of the pixels about it (rt_indirect_held).
+    // divided out (a grazing sample's W alone can pass a float's range). Whole, a half float's range only: no
+    // limit by the sky's light stands after it, which took a night stage's sunlit ground out of its bounce.
     float3 shown;
     const GiReservoir r = gi_end(sums, fresh, x, n, gi_most(), shown, seed);
     const bool lit = rt_lum(shown) > 0.0f;

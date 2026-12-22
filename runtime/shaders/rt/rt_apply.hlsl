@@ -412,7 +412,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const RawAbout about = denoise_raw_about(g_guide, pixel.xy, guide, int2(across, high));
         float4 raw;
         if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, about, pixel.xy, false, raw)) {
-            light = rt_indirect_held(raw.rgb);
+            light = max(raw.rgb, 0.0f);
         }
         if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, about, pixel.xy, false, raw)) {
             light += max(raw.rgb, 0.0f);

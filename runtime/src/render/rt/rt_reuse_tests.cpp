@@ -454,8 +454,8 @@ struct Memory {
     }
 };
 // One frame of a wall of one-ray pixels, each ray `bright` with a chance and `dim` else, through the denoiser's first pass: the mean of the
-// pixel and six about it within three pixels, each held to what the others bring (rt_lone_most).
-static std::vector<float3> rays(uint& seed, float chance, float3 bright, float3 dim) {
+// pixel and six about it within three pixels, each whole. `held`, the fault: each held to 32 times what the others bring, and a little.
+static std::vector<float3> rays(uint& seed, float chance, float3 bright, float3 dim, bool held = false) {
     std::vector<float3> raw(kWide * kWide), out(kWide * kWide);
     for (float3& v : raw) {
         v = rt_random(seed) < chance ? bright : dim;
@@ -471,7 +471,8 @@ static std::vector<float3> rays(uint& seed, float chance, float3 bright, float3 
             }
             for (const float3& t : taps) {
                 const float own = rt_ycocg_luma(t);
-                sum = sum + t * (min(1.0f, rt_lone_most((all - own) / 6.0f) / max(own, 1e-6f)) / 7.0f);
+                const float u = 32.0f * (all - own) / 6.0f;
+                sum = sum + t * ((held ? min(1.0f, (u + clamp(u, 0.002f, 1.0f)) / max(own, 1e-6f)) : 1.0f) / 7.0f);
             }
             out[static_cast<size_t>(y * kWide + x)] = sum;
         }
@@ -572,31 +573,24 @@ static void over_time() {
                 static_cast<double>(lag), static_cast<double>(ring_hides), drifts ? "ok" : "FAIL");
 }
 
-// The first pass's limit on a lone ray (rt_lone_most): a light one ray in forty finds keeps its whole light, a ray in ten thousand that meets a
-// lamp's core brings little, and a flash every ray sees is let in whole. The fault: three times the others' mean.
+// The first pass keeps all the light its rays bring: a light one ray in forty finds, and the lamp's core one in five hundred meets, which is
+// most of the light there. The fault: a ray held to what the six others bring, as the pass once did.
 static void spikes() {
     const auto kept = [](float chance, float bright, float dim) {
         uint seed = 5u;
-        double got = 0.0, sent = 0.0;
-        for (int f = 0; f < 400000; ++f) {
-            float own[7], all = 0.0f;
-            for (float& v : own) {
-                v = rt_random(seed) < chance ? bright : dim;
-                all += v;
-            }
-            for (const float v : own) {
-                const float rest = (all - v) / 6.0f, most = g_blind ? 3.0f * rest : rt_lone_most(rest);
-                got += v > dim ? static_cast<double>(min(v, most)) : 0.0;
-                sent += v > dim ? static_cast<double>(v) : 0.0;
+        double got = 0.0;
+        constexpr int kFrames = 160;
+        for (int f = 0; f < kFrames; ++f) {
+            for (const float3& v : rays(seed, chance, grey(bright), grey(dim), g_blind)) {
+                got += static_cast<double>(v.x);
             }
         }
-        return got / std::max(sent, 1e-9);
+        return got / (static_cast<double>(kWide) * kWide * kFrames * static_cast<double>(chance * bright + (1.0f - chance) * dim));
     };
-    const double seldom = std::min(kept(0.025f, 8.0f, 0.3f), kept(0.01f, 4.0f, 0.2f)), core = kept(0.0001f, 2000.0f, 0.2f), flash = kept(1.0f, 500.0f, 0.0f);
-    const bool good = g_blind ? seldom < 0.5 : seldom >= 0.97 && core < 0.02 && flash == 1.0;
+    const double seldom = kept(0.025f, 8.0f, 0.3f), core = kept(0.002f, 400.0f, 0.2f);
+    const bool good = g_blind ? core < 0.5 : std::fabs(seldom - 1.0) < 0.05 && std::fabs(core - 1.0) < 0.1;
     g_ok = g_ok && good;
-    std::printf("a lone ray's limit: a seldom light keeps %.1f %%, a lamp's core %.2f %%, a flash %.0f %%: %s\n", seldom * 100.0, core * 100.0, flash * 100.0,
-                good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("the first pass: a seldom light keeps %.1f %%, a lamp's core %.1f %%: %s\n", seldom * 100.0, core * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // The blur over space (rt_diffuse_radius, rt_specular_radius, the facings, rt_fused_hit): a contact's light is spread four pixels and a far bounce's

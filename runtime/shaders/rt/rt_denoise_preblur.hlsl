@@ -3,7 +3,7 @@
 // The unified denoiser's first pass: this frame's rays made two clean signals before any history sees them.
 //   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its roughness
 //   allows, none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
-//   whole here. A ray that brings far more than all the others about it is held to them (rt_lone_most).
+//   whole here. Every ray counts whole: a lone one far over the others is held once, by what the history knows (rt_followed).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
 //   what a lobe that wide sees.
@@ -119,8 +119,7 @@ void gather_pixel(uint2 id, int2 size) {
     }
     const bool have_d = d.weight > 0.0f, have_i = i.weight > 0.0f, have_r = r.weight > 0.0f, have_s = s.weight > 0.0f;
     const float4 all_d = sum_mean(d), all_r = sum_mean(r), all_s = sum_mean(s);
-    float4 all_i = sum_mean(i);
-    all_i.rgb = rt_indirect_held(all_i.rgb);
+    const float4 all_i = sum_mean(i);
     {
         const bool any_ = have_i && (have_d || !lamps);
         const float3 one = max(all_d.rgb, 0.0f) + all_i.rgb;
@@ -128,7 +127,7 @@ void gather_pixel(uint2 id, int2 size) {
         g_diffuse[id] = rt_finite(any_ ? float4(one, hit > 0.0f ? hit : max(all_i.a, 1.0f)) : float4(0.0f, 0.0f, 0.0f, -1.0f));
     }
     // The specular, and its image's way: this frame's rays' toward what the image's was.
-    const float3 seen = traced ? all_r.rgb : rt_indirect_held(all_r.rgb);
+    const float3 seen = max(all_r.rgb, 0.0f);
     const float3 shine = have_s ? max(all_s.rgb, 0.0f) : float3(0.0f, 0.0f, 0.0f);
     float hit = clamp(rt_fused_hit(rt_ycocg_luma(max(seen, 0.0f)), max(all_r.a, 1.0f), rt_ycocg_luma(shine), max(all_s.a, 1.0f)), 1.0f, kFar);
     const float4 motion = g_motion.Load(here);

@@ -66,8 +66,7 @@ inline constexpr const char* kMetalFallbackName = "spatiotemporal filters + MTLF
 // light in one (D + I), and the specular, the reflections and the lamps' highlights in one (R + S). Every image they write is a half float
 // (FP16). Light is averaged as light and compared as the eye tells it apart: log2(1 + luma) with both chromas (rt_history.hlsli rt_perceive).
 //   1 PreBlur     rt_denoise_preblur.hlsl      this frame's rays over a small turned disc of the pixel's surface, the checkerboard's
-//                                              other pixels filled, a lone ray far over the others held; the two signals made; where the
-//                                              specular's image stood in the frame before;
+//                                              other pixels filled, every ray whole; the two signals made; where the specular's image stood in the frame before;
 //   2 Temporal    rt_denoise_temporal.hlsl     two averages of fixed lengths, whatever the frame rate: a slow one of up to 30 frames,
 //                                              shown, held to a fast one of 5 within its own noise in luma and chroma; the specular
 //                                              followed by its image's move, the diffuse by its surface's; the variance over space and time;

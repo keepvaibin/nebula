@@ -106,18 +106,6 @@ float3 rt_sun_about(float3 n) {
     return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
 }
 
-// I, the sky and bounce light at a surface, as a surface takes it: as traced (a corner, a ship's underside, a cave as
-// dark as the light that reaches it), held to two and a half times the open lighting sky's luminance at most (a
-// bright bounce), its hue kept, so a hot sample the filters spread stays inside it.
-static const float kIndirectMost = 2.5f;
-float3 rt_indirect_held(float3 i) {
-    const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
-    const float3 sky = max(g_sky_light.rgb, 0.0f);
-    i = max(i, 0.0f);
-    const float open_sky = dot(sky, kLum), seen = dot(i, kLum);
-    return seen > kIndirectMost * open_sky && seen > 1e-6f ? i * (kIndirectMost * open_sky / seen) : i;
-}
-
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting
 // sky the point's I holds, at most 1 (a room's key is hidden by what hides its sky: under a table, in a corner).
 float3 rt_untraced_v(float3 i) {
