@@ -294,6 +294,11 @@ float3 water_light(float3 sigma_a, float3 sigma_s, float g, float cos_theta, flo
     return sun + diffuse * deep * (1.0f - exp(-sigma_t * max(length, 0.0f)));
 }
 
+// A row colour that gives a clear thing no cast of its own, white or black: its art's colour stands for it.
+bool clear_blank_row(uint colour) {
+    return (colour & 0xF0F0F0u) == 0xF0F0F0u || (colour & 0xFFFFFFu) == 0u;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The multi-interface walk (§5.4-§5.6): at each interface a path meets (a water surface from either side, a glass or a
 // bubble's face) R1 decides its branches by their expected contribution. A branch at or above kPathCut of the sum is

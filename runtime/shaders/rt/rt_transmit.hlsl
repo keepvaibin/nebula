@@ -86,6 +86,10 @@ static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
 // past the bed (the water mesh's edge over a shore, a crack between the ground's meshes) and is aimed at the drawn bed.
 static const float kBedWays = 4.0f, kBedSlack = 30.0f;
+// The drawn bed is ground, never a swimmer or a fish: where the depth holds one behind the surface, a bent look that goes
+// on past it to the floor is the true view, and one aimed at it laid a second Mario over the bent one. Item word 1
+// (rt_glue.cpp kRtItemDynamic).
+static const uint kItemMoves = 1u << 26u;
 static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the thickness (was 0.5)
 static const float kSeenReach = 4000000.0f;
 // The path-traced reference's turns inside a body (RTQA-050): total internal reflection followed on, never ended by the
@@ -101,8 +105,9 @@ static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
 // A ring of water along a rail (Sea Slide's OceanRing, the surfing courses) is the stage's own water, as clear as any: its
 // colour comes of the way through it alone (the owner, 12-08 and 12-21: clear with a slight cyan, never bluer). Its sheet is
 // drawn with no underside: seen from above with nothing solid under it, it is a slab kTubeDepth deep over the open, and the
-// look goes on out of its far side to what lies below.
-static const float kTubeDepth = 700.0f;
+// look goes on out of its far side to what lies below. Deep enough that thin water over the sky takes some red from it
+// and reads a slight cyan by its own absorption: at 700 it took so little that the slides read grey-white.
+static const float kTubeDepth = 1400.0f;
 // A wave's face turned to the sun takes in more of it than the still water does, one turned away less, and the water under each
 // sends back as much more or less: the swell's own light and shade. By this share of the change of the sun's cosine.
 static const float kWaveSunlit = 1.2f;
@@ -151,7 +156,7 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
     const uint colour = g_items.Load(at + 48u);
     // A row's cast is its colour; a white one says only how clear and a black one nothing, and the art keeps the colour
     // then (the Observatory's pink walkway, whose row is a pane's; the blue ice blocks).
-    const bool cast_given = configured && (colour & 0xF0F0F0u) != 0xF0F0F0u && (colour & 0xFFFFFFu) != 0u;
+    const bool cast_given = configured && !clear_blank_row(colour);
     const bool painted = own || (!cast_given && layer.a > 0.5f * kRtLayerOwn);
     const float3 cast = painted ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
     if (cast_given || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
@@ -201,6 +206,7 @@ float transmit_cos_inside(float ior, float c) {
 struct TransmitLook {
     float3 from, dir;  // the ray (the reference traces its paths along it)
     bool met;          // `solid`: a thing within reach
+    bool moving;       // what it met is a character or a moving part
     float far_;
 #if !RT_TRANSMIT_REFERENCE
     RtLook l;
@@ -227,6 +233,7 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     if (!k.met && !solid) {
         k.far_ = kSeenReach;
     }
+    k.moving = k.met && (g_items.Load(g_at.x + met_item * kItemBytes + 4u) & kItemMoves) != 0u;
 #else
     // Through a code-drawn sea (g_past_copy), on past a solid the game draws after the frame it shows through it
     // (kRtOpticsPastCopy: an ocean ring's pipe), at most kPastCopyLooks times.
@@ -255,6 +262,7 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     k.l.added = added + tint * k.l.added;
     k.l.tint *= tint;
     k.met = k.l.met;
+    k.moving = k.l.hit && (g_items.Load(g_at.x + k.l.h.item * kItemBytes + 4u) & kItemMoves) != 0u;
     k.far_ = k.l.far_;
 #endif
     return k;
@@ -1265,7 +1273,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 g_look_under = false;
                 if (stage == 0u) {
                     k = got;
-                } else if (got.met) {
+                } else if (got.met && !got.moving) {
                     k = got;
                     if (stage == 3u) {
                         dir = look;

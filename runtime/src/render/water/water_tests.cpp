@@ -5009,6 +5009,17 @@ void test_ring_water() {
               transmit.find("way=kTubeDepth/max(-dot(dir,up),0.25f);from=s.at+dir*way;constfloat3bent=refract(dir,up,c_ior);dir=dot(bent,bent)>0.0f?bent:normalize(dir-up*dot(dir,up));over_open=true;phase=kStepLast;continue;}") <
                   ended,
           "ring water: with nothing solid under it the sky is seen through it, no sea's deep colour");
+    // Red kept against green by that slab, seen straight down, on the tropical lagoons' water at Sea Slide's clear way (rt_stages.tsv
+    // 4000, times kWaterClarity 7) and at the surfing courses' (2200): under 0.8 it shows beside the white of the sky; over 0.5 it stays
+    // a slight cyan.
+    const auto red_kept = [&](float slab, float clear) { return std::exp(-(kWaterOptics[1].absorb.x - 1.0f) * slab / (clear * 7.0f)); };
+    std::printf("ring water: the slab keeps %.3f of red against green on Sea Slide, %.3f on the surfing courses (planted 700: %.3f)\n",
+                red_kept(depth_, 4000.0f), red_kept(depth_, 2200.0f), red_kept(700.0f, 4000.0f));
+    check(red_kept(depth_, 4000.0f) < 0.8f && red_kept(depth_, 2200.0f) > 0.5f, "ring water: thin over the sky it still reads a slight cyan");
+    // A swimmer the depth holds behind the surface is no bed: the aim at it would lay him straight over the bent view of him.
+    check(transmit.find("}elseif(got.met&&!got.moving){") != std::string::npos &&
+              transmit.find("k.moving=k.l.hit&&(g_items.Load(g_at.x+k.l.h.item*kItemBytes+4u)&kItemMoves)!=0u;") != std::string::npos,
+          "water: the look is aimed at the drawn bed only where that is no swimmer");
     check(clear_flat.find("kRailMirror") == std::string::npos && clear_flat.find("clear_on_rail") == std::string::npos, "ring water: mirrors the sky as every water does");
     // What a wave's turn adds to the mirror is laid in part, so the backs of the waves show the bed; the still water's mirror is whole.
     const float wave_mirror = shader_constant(clear_text, "kWaveMirror")[0];
