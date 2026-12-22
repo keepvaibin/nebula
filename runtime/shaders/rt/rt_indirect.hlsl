@@ -230,7 +230,9 @@ void indirect_at(int2 pixel, int2 size) {
                     o = known;
                 }
                 // (Where it is known whole its mirror shows that light too: rt_hit_radiance_lit's rule.)
+                const float closed = !shown || rt_sharc_find(h.at, h.ns, seed, known) ? s_sharc_closed : 0.0f;
                 fresh.light = rt_hit_radiance_with(h, options | (shown ? kRtShadeMirrorGiven : 0u), o, shown, float3(0.0f, 0.0f, 0.0f), seed);
+                fresh.light += rt_room_light(dir, far_, closed);
             }
         }
         // High: what the water on the way lets through.

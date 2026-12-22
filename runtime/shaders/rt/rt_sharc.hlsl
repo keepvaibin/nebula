@@ -45,18 +45,22 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     uint samples = cell.w & kSharcSampleBits;
     // g_sharc.y bit 2: the cells age this frame (the view moved, or the histories start again); while the eye holds
     // still (a paused game, a calibration picture held, a still camera) a cell no ray met keeps its light.
-    const uint age = min((cell.w >> 16u) + ((g_sharc.y & 4u) != 0u ? 1u : 0u), 0xFFFFu);
+    const uint age = min((cell.w >> kSharcAgeAt) + ((g_sharc.y & 4u) != 0u ? 1u : 0u), 63u);
     uint2 kept_key = uint2(0u, 0u);
     uint4 kept = uint4(0u, 0u, 0u, 0u);
     if (key.x != 0u && samples != 0u && age <= kSharcStaleFrames) {
         const uint most = max(g_sharc.w, 1u);
         uint3 light = cell.xyz;
+        uint closed = cell.w >> kSharcClosedAt & kSharcClosedBits;
         if (samples > most) {
             light = uint3(float3(light) * (float(most) / float(samples)) + 0.5f);
+            // Rounded by chance: a rounding to the nearest held a count of so few steps where it stood.
+            uint seed = rt_seed(uint2(id.x, id.x >> 16u), g_more.y, 67u);
+            closed = uint(float(closed) * (float(most) / float(samples)) + rt_random(seed));
             samples = most;
         }
         kept_key = key;
-        kept = uint4(light, samples | (age << 16u));
+        kept = uint4(light, samples | closed << kSharcClosedAt | age << kSharcAgeAt);
     }
     g_sharc_hash_rw.Store2(id.x * 8u, kept_key);
     g_sharc_data_rw.Store4(id.x * 16u, kept);
@@ -140,6 +144,8 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     float3 own[kSharcBounces];     // what each gives back of its own light (its direct light, its glow)
     float3 albedo[kSharcBounces];  // what each gives back of the light that comes to it
     bool keeps[kSharcBounces];     // a static surface: the cache keeps its light
+    float3 room[kSharcBounces];    // what a closed room's own light brings each along its way on (rt_room_light)
+    bool left = false;             // the last way on met the sky
     uint surfaces = 0u;
     float3 last = float3(0.0f, 0.0f, 0.0f);  // what comes to the last surface (the sky's, or the cache's)
     [loop] for (uint k = 0u; k < kSharcBounces; ++k) {
@@ -154,12 +160,14 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
         }
         if (met == 0u) {
             last = rt_sky_mean();
+            left = true;
             break;
         }
         RtHit h;
         rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, h);
         if (met == 1u || (h.item_flags & kItemSky) != 0u) {
             last = rt_sky_lighting(rt_dome_light(h));
+            left = true;
             break;
         }
         float3 a;
@@ -169,6 +177,12 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
         normal[k] = h.ns;
         keeps[k] = (h.item_flags & kItemDynamic) == 0u && !h.glows;
         surfaces = k + 1u;
+        room[k] = float3(0.0f, 0.0f, 0.0f);
+        [branch] if (k != 0u && rt_room_lit()) {
+            float3 ignored;
+            const float closed = rt_sharc_find(h.at, h.ns, seed, ignored) ? s_sharc_closed : 0.0f;
+            room[k - 1u] = rt_room_light(dir, far_, closed);
+        }
         if (k + 1u == kSharcBounces) {
             float3 cached;
             last = rt_sharc_find(h.at, h.ns, seed, cached) ? cached : rt_sky_about(h.ns);
@@ -181,8 +195,9 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
     // the surface's indirect light as the shading takes it).
     float3 coming = last;
     [loop] for (int j = int(surfaces) - 1; j >= 0; --j) {
+        coming += room[j];
         if (keeps[j]) {
-            rt_sharc_add(at[j], normal[j], coming, seed);
+            rt_sharc_add(at[j], normal[j], coming, j + 1 < int(surfaces) ? 1.0f : left ? 0.0f : -1.0f, seed);
         }
         coming = own[j] + albedo[j] * coming;
     }

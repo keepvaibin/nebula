@@ -99,6 +99,22 @@ uint ref_way(PbrLook o, float u, RT_OUT(float3) weight) {
     return way;
 }
 
+// A closed room's own light on a way that met `h` (rt_room.hlsli rt_room_light): there where each of six ways on from
+// there meets a thing and no sky, each asked by a ray, so on average the share the cache's count gives.
+float3 ref_room(RtHit h, float3 dir, float far_, RT_INOUT(uint) seed) {
+    if (!rt_room_lit()) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 from = rt_off(h.at, h.ng);
+    for (uint k = 0u; k < kRtRoomAsks; ++k) {
+        const RtLook on = rt_look(from, rt_cosine(h.ns, rt_random2(seed)), kRefReach, 1.0f, 0u, true);
+        if (!on.hit) {
+            return float3(0.0f, 0.0f, 0.0f);
+        }
+    }
+    return rt_room_light(dir, far_, 1.0f);
+}
+
 // The radiance arriving at `from` along `dir`, by path tracing. `lighting`: the path lights something (it has left a body:
 // the sky and bounce light I), so a miss shows the lighting sky; a path that only looks (an eye's, a mirror's, a mirror in a
 // mirror's) the dome as drawn. `shows`: what a glowing body of the lamps' list still shows of itself if this way meets it: 1 to
@@ -120,6 +136,9 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         const RtLook l = rt_look(from, dir, kRefReach, cone, 0u, true);
         if (lighting) {
             weight *= rt_water_way(from, dir, l.far_);
+            if (l.hit) {
+                result += weight * ref_room(l.h, dir, l.far_, seed);
+            }
         }
         float3 sent = float3(0.0f, 0.0f, 0.0f);  // what this surface (or the sky) adds
         bool ends = false;

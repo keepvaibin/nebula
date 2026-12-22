@@ -2396,6 +2396,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_bright, in.sky_bright, sizeof(fc.sky_bright));
     std::memcpy(fc.sky_body, in.sky_body, sizeof(fc.sky_body));
     std::memcpy(fc.sky_body_way, in.sky_body_way, sizeof(fc.sky_body_way));
+    std::memcpy(fc.room, in.room, sizeof(fc.room));
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
