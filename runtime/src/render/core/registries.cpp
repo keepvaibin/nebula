@@ -6,8 +6,8 @@
 #include "galaxy/render/rt/rt_omm_upload.h"
 #include "galaxy/render/rt/rt_pose_streams.h"
 #include "render/core/frame_core.h"
-#if defined(NEBULA_RT_HOST)
 #include "render/core/rt_mends.h"
+#if defined(NEBULA_RT_HOST)
 #include "render/core/rt_records.h"
 #endif
 #include "nebula_cooked_texture.h"
