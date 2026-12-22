@@ -17,8 +17,8 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 1000 a metre, the beams 800, the barriers 600, Good Egg's capsule lamps 80 to 150; lava pools a saturated
-# orange-red at 500 cd per square metre (class:lava's: a black body's at 1290 K, fresh molten basalt; 30 was one's at
+# rail 200 a metre (a neon sign's arc), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
 starpiece	own	50
@@ -113,8 +113,8 @@ astrobasecenterb/purplemetalmat_v	own	0
 astrobasecenterb/whitemetalmat_v	own	0
 fireball	1.0 0.50 0.15	500
 firebubble	1.0 0.50 0.15	400
-firebarball	1.0 0.50 0.15	300
-firebarcore	1.0 0.50 0.15	150
+firebarball	1.0 0.50 0.15	120
+firebarcore	1.0 0.50 0.15	60
 firebullet	1.0 0.50 0.15	400
 koopafire	1.0 0.50 0.15	3000
 dinopackunfireball	1.0 0.50 0.15	800
@@ -123,12 +123,12 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	1000
-electricrailmoving	own	1000
-electricrailpoint	own	800
+electricrail	own	200
+electricrailmoving	own	200
+electricrailpoint	own	160
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
-phantomcandlestand	0.55 0.75 1.0	150
+phantomcandlestand	0.55 0.75 1.0	50
 teresamansioncandlestand	1.0 0.60 0.25	150
 gravitylighta	own	500
 spotmarklight	own	300
@@ -168,26 +168,26 @@ icemerameraking	0.75 0.92 1.0	400
 # every Mario would glow); his light is his form's (GameLightSignal.cpp, NEBULA_RT_LIGHT_PLAYER), as the Red Star's
 # flying form's. Rainbow Mario is invinciblemario above.
 # m17: split over the form's materials as the rainbow form's (rt_census.rs FORM_LIGHTS), 350 cd the form.
-icemario	0.75 0.92 1.0	0
-icemario/body1_v	0.75 0.92 1.0	140
-icemario/cap_v	0.75 0.92 1.0	60
-icemario/face_v	0.75 0.92 1.0	56
-icemario/hair_v	0.75 0.92 1.0	34
-icemario/hand_v	0.75 0.92 1.0	30
-icemario/hand_v(2)	0.75 0.92 1.0	30
-icemario/eyelid_v	0.75 0.92 1.0	0
-icemario/eyeballl_v	0.75 0.92 1.0	0
-icemario/eyeballr_v	0.75 0.92 1.0	0
-iceluigi	0.75 0.92 1.0	0
-iceluigi/body1_v	0.75 0.92 1.0	140
-iceluigi/cap_v	0.75 0.92 1.0	60
-iceluigi/face_v	0.75 0.92 1.0	56
-iceluigi/hair_v	0.75 0.92 1.0	34
-iceluigi/hand_v	0.75 0.92 1.0	30
-iceluigi/hand_v(2)	0.75 0.92 1.0	30
-iceluigi/eyelid_v	0.75 0.92 1.0	0
-iceluigi/eyeballl_v	0.75 0.92 1.0	0
-iceluigi/eyeballr_v	0.75 0.92 1.0	0
+icemario	0.59 0.82 0.92	0
+icemario/body1_v	0.59 0.82 0.92	140
+icemario/cap_v	0.59 0.82 0.92	60
+icemario/face_v	0.59 0.82 0.92	56
+icemario/hair_v	0.59 0.82 0.92	34
+icemario/hand_v	0.59 0.82 0.92	30
+icemario/hand_v(2)	0.59 0.82 0.92	30
+icemario/eyelid_v	0.59 0.82 0.92	0
+icemario/eyeballl_v	0.59 0.82 0.92	0
+icemario/eyeballr_v	0.59 0.82 0.92	0
+iceluigi	0.59 0.82 0.92	0
+iceluigi/body1_v	0.59 0.82 0.92	140
+iceluigi/cap_v	0.59 0.82 0.92	60
+iceluigi/face_v	0.59 0.82 0.92	56
+iceluigi/hair_v	0.59 0.82 0.92	34
+iceluigi/hand_v	0.59 0.82 0.92	30
+iceluigi/hand_v(2)	0.59 0.82 0.92	30
+iceluigi/eyelid_v	0.59 0.82 0.92	0
+iceluigi/eyeballl_v	0.59 0.82 0.92	0
+iceluigi/eyeballr_v	0.59 0.82 0.92	0
 # Boo Mario and Boo Luigi (m17): a faint ghost's light of 60 cd, cool white, the body's and the cap's.
 teresamario	0.85 0.90 1.0	0
 teresamario/body_m_v	0.85 0.90 1.0	50
@@ -199,16 +199,16 @@ teresaluigi/cap_v	0.85 0.90 1.0	10
 teresaluigi/eye_v	0.85 0.90 1.0	0
 # The ice form's material set (12-09, Agent 9): in m4 the ice form made no lamp ("6 glowing parts as lamps", none his),
 # so the game draws Mario's model with these materials, not the icemario model; the same cold light keyed to them.
-icemariomat	0.75 0.92 1.0	0
-icemariomat/body1_v	0.75 0.92 1.0	140
-icemariomat/cap_v	0.75 0.92 1.0	60
-icemariomat/face_v	0.75 0.92 1.0	56
-icemariomat/hair_v	0.75 0.92 1.0	34
-icemariomat/hand_v	0.75 0.92 1.0	30
-icemariomat/hand_v(2)	0.75 0.92 1.0	30
-icemariomat/eyelid_v	0.75 0.92 1.0	0
-icemariomat/eyeballl_v	0.75 0.92 1.0	0
-icemariomat/eyeballr_v	0.75 0.92 1.0	0
+icemariomat	0.83 0.83 1.0	0
+icemariomat/body1_v	0.83 0.83 1.0	140
+icemariomat/cap_v	0.83 0.83 1.0	60
+icemariomat/face_v	0.83 0.83 1.0	56
+icemariomat/hair_v	0.83 0.83 1.0	34
+icemariomat/hand_v	0.83 0.83 1.0	30
+icemariomat/hand_v(2)	0.83 0.83 1.0	30
+icemariomat/eyelid_v	0.83 0.83 1.0	0
+icemariomat/eyeballl_v	0.83 0.83 1.0	0
+icemariomat/eyeballr_v	0.83 0.83 1.0	0
 # The disc has no IceLuigiMat or InvincibleLuigiHand archive (m17, the pak's names read): Luigi's forms are the iceluigi
 # and invincibleluigi models above.
 # Bouldergeist's ghostly body and arms (translucent), a dim light of their own colour.
@@ -224,11 +224,11 @@ gcapturetarget	0.55 0.70 1.0	250
 # in the world, so they keep it by row, at the strength the class gave them (negative: a luminance); the Bowser Jr.
 # rail's drop light lower, as marked.
 sun	own	-400
-lavabreakcolumn/facemat_v	own	-500
-lavahomevolcanoinnerflow/lavaedgemat_v	own	-500
-lavameteoplanetlow/graund_m_v	own	-500
-lavashelltower/facemat_v	own	-500
-lavashelltower/facemat_v(2)	own	-500
+lavabreakcolumn/facemat_v	own	-300
+lavahomevolcanoinnerflow/lavaedgemat_v	own	-300
+lavameteoplanetlow/graund_m_v	own	-300
+lavashelltower/facemat_v	own	-300
+lavashelltower/facemat_v(2)	own	-300
 lavabegomanplanet/electricraildroplight_v_x	own	-150
 smallmazeplanet/torchlightmat	own	-1000
 smallmazeplanet/torchlightmat(2)	own	-1000
@@ -244,7 +244,7 @@ smallmazeplanet/torchlightmat(11)	own	-1000
 smallmazeplanet/torchlightmat(12)	own	-1000
 smallmazeplanet/torchlightmat(13)	own	-1000
 smallmazeplanet/torchlightmat(14)	own	-1000
-class:lava	own	500
+class:lava	own	300
 class:fire	own	400
 class:electric	own	600
 class:lamp	own	1000
@@ -257,49 +257,49 @@ meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
 # Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
-asteroidblockplanet/lava_v	1.0 0.40 0.10	-500
-bossplanetr50/yougan	1.0 0.40 0.10	-500
-dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-500
-dinopackunflame/lavamat_v	1.0 0.40 0.10	-500
-exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-500
-floaterotakingplanet/lava00_v	1.0 0.40 0.10	-500
+asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
+bossplanetr50/yougan	1.0 0.40 0.10	-300
+dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-300
+dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
+exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-300
+floaterotakingplanet/lava00_v	1.0 0.40 0.10	-300
 heavensdoorinsideplanetpartsa/sunmat	own	-12
-hellballrotatepartsa/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsb/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsc/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsd/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartse/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsf/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsg/lava_v	1.0 0.40 0.10	-500
-iceringfireplanet/lava_01_v	1.0 0.40 0.10	-500
+hellballrotatepartsa/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsb/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsc/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsd/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartse/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsf/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsg/lava_v	1.0 0.40 0.10	-300
+iceringfireplanet/lava_01_v	1.0 0.40 0.10	-300
 koopabattlemapplanet/lavamat_v	own	-27.2
-koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-500
-koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-500
+koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-300
+koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-300
 koopabattlesunplanet/sunmat	own	-27.2
-koopavs3cylinderinsideplanetlow/magma_lod_v	1.0 0.40 0.10	-500
+koopavs3cylinderinsideplanetlow/magma_lod_v	1.0 0.40 0.10	-300
 koopavs3dryiceplanet/sunmat_v	own	-12
 koopavs3holesuninsideplanet/sunmat_v	own	-12
 koopavs3holesunplanet/sunmat_v	own	-12
-koopavs3rotatestepd/lava00_v	1.0 0.40 0.10	-500
-lavaballrisingplanetlava/lava_v	1.0 0.40 0.10	-500
-lavadomedplanet/lavamat_v	1.0 0.40 0.10	-500
-lavadomedplanetlow/lavamat_v	1.0 0.40 0.10	-500
-lavadomedplanetmiddle/lavamat_v	1.0 0.40 0.10	-500
-lavahomeplanet/lavamat_v	1.0 0.40 0.10	-500
-lavahomeplanetlow/lavamat_v	1.0 0.40 0.10	-500
-lavahomevolcanoflow/lavamat	1.0 0.40 0.10	-500
-lavahomevolcanoinnerflow/lavamat_v	1.0 0.40 0.10	-500
-lavajshapeplanet/lava2_v	1.0 0.40 0.10	-500
-lavajshapeplanetlow/lava2_v	1.0 0.40 0.10	-500
-lavameteoplanet/lava_m_v	1.0 0.40 0.10	-500
-lavameteoplanetlow/lava_m_v	1.0 0.40 0.10	-500
-lavameteoplanetmiddle/lava_m_v	1.0 0.40 0.10	-500
-lavarotateplanet/lavamat_v	1.0 0.40 0.10	-500
-lavarotateplanetlow/lavamat_v	1.0 0.40 0.10	-500
-lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-500
-lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-500
-reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-500
-reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-500
+koopavs3rotatestepd/lava00_v	1.0 0.40 0.10	-300
+lavaballrisingplanetlava/lava_v	1.0 0.40 0.10	-300
+lavadomedplanet/lavamat_v	1.0 0.40 0.10	-300
+lavadomedplanetlow/lavamat_v	1.0 0.40 0.10	-300
+lavadomedplanetmiddle/lavamat_v	1.0 0.40 0.10	-300
+lavahomeplanet/lavamat_v	1.0 0.40 0.10	-300
+lavahomeplanetlow/lavamat_v	1.0 0.40 0.10	-300
+lavahomevolcanoflow/lavamat	1.0 0.40 0.10	-300
+lavahomevolcanoinnerflow/lavamat_v	1.0 0.40 0.10	-300
+lavajshapeplanet/lava2_v	1.0 0.40 0.10	-300
+lavajshapeplanetlow/lava2_v	1.0 0.40 0.10	-300
+lavameteoplanet/lava_m_v	1.0 0.40 0.10	-300
+lavameteoplanetlow/lava_m_v	1.0 0.40 0.10	-300
+lavameteoplanetmiddle/lava_m_v	1.0 0.40 0.10	-300
+lavarotateplanet/lavamat_v	1.0 0.40 0.10	-300
+lavarotateplanetlow/lavamat_v	1.0 0.40 0.10	-300
+lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-300
+lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
+reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
+reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
 koopafire/fire_v_x	1.0 0.50 0.15	903
 koopaplatedamage/lavamat_v	own	-9.8
 electricball/lightmat	0.60 0.80 1.0	399
@@ -442,7 +442,6 @@ bosskameckbarrier/kekkai_v_x	own	600
 dorayakifortressplanet/birikage_v_x	own	600
 piefortress/birikage_v_x	own	600
 searchbeamer/lambert5_v	own	400
-ringbeamerrushplanet/z_beamering_v	own	500
 reversegravitytowerinside/downglight	1.0 0.85 0.65	450
 # The capsule's top star (lambert39, its emission orange 1.87 0.38 0.03) lights in its own orange: as a warm white
 # lamp it read white over its orange (RTAAA-033). Both lamps 450 (12-11): each is one mesh of many fixtures, lit as a

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 #include "render/core/rt_emitters.h"
+#include "render/core/rt_record.h"
 
 #include <algorithm>
 #include <bit>
@@ -16,22 +17,6 @@
 namespace galaxy::render::core {
 
 namespace {
-
-// sRGB to linear, the luminance kept (a lamp's colour names its hue; its strength is its candela).
-void linear_colour(const float in[3], float out[3]) {
-    float before = 0.0f, after = 0.0f;
-    static constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
-    for (unsigned c = 0; c < 3u; ++c) {
-        const float x = std::clamp(in[c], 0.0f, 1.0f);
-        out[c] = x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
-        before += kLuma[c] * x;
-        after += kLuma[c] * out[c];
-    }
-    const float scale = after > 1e-6f ? before / after : 1.0f;
-    for (unsigned c = 0; c < 3u; ++c) {
-        out[c] *= scale;
-    }
-}
 
 // Every bit of `v` into every bit of the result (splitmix64's finish): names that differ in a bit or two stay apart when folded.
 std::uint64_t mixed(std::uint64_t v) noexcept {
@@ -60,13 +45,6 @@ std::uint32_t octahedral_way(const float way[3]) noexcept {
 }
 
 }  // namespace
-
-float rt_stage_exposure(float ambient, float key, float low, float high) noexcept {
-    const float lit = std::isfinite(ambient + key) ? std::clamp((ambient + key) / 1.2f, 0.0f, 1.0f) : 0.5f;
-    low = std::isfinite(low) ? std::max(low, 1.0f) : 40.0f;
-    high = std::isfinite(high) ? std::max(high, low) : std::max(150.0f, low);
-    return low + (high - low) * lit;
-}
 
 namespace {
 constexpr float kLumaRgb[3] = {0.2126f, 0.7152f, 0.0722f};
@@ -260,7 +238,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         }
         RtEmitter& e = emitters_.emplace_back();
         float linear[3];
-        linear_colour(lamp.colour, linear);
+        rt_linear_hue(lamp.colour, linear);
         for (unsigned r = 0; r < 3u; ++r) {
             e.centre[r] = eye[r * 4u] * lamp.position[0] + eye[r * 4u + 1u] * lamp.position[1] + eye[r * 4u + 2u] * lamp.position[2] + eye[r * 4u + 3u];
             e.colour[r] = linear[r] * lamp.candela;
@@ -283,16 +261,17 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         return true;
     }
     // Its intensity: the caller's, or from the game's own falloff: its light is half at `reach`, and the game means a
-    // surface there well lit (a quarter of a bright day's exposure: 37.5 lux at that distance).
+    // surface there well lit (37.5 lux at that distance, at the colour's full value: a dim colour is a weak lamp).
     const float half_metres = lamp.reach / kRtUnitsPerMetre;
-    const float candela = std::min(lamp.candela > 0.0f ? lamp.candela : 37.5f * half_metres * half_metres,
+    const float value = rt_srgb_linear(std::max({lamp.colour[0], lamp.colour[1], lamp.colour[2]}));
+    const float candela = std::min(lamp.candela > 0.0f ? lamp.candela : 37.5f * half_metres * half_metres * value,
                                    lamp.macro ? kRtMacroMostCandela : kRtLampMostCandela);
     if (!(candela > 0.0f)) {
         return false;
     }
     RtEmitter& e = emitters_.emplace_back();
     float linear[3];
-    linear_colour(lamp.colour, linear);
+    rt_linear_hue(lamp.colour, linear);
     for (unsigned r = 0; r < 3u; ++r) {
         e.centre[r] = eye[r * 4u] * lamp.position[0] + eye[r * 4u + 1u] * lamp.position[1] + eye[r * 4u + 2u] * lamp.position[2] + eye[r * 4u + 3u];
         e.colour[r] = linear[r] * candela;
@@ -328,18 +307,19 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
     return true;
 }
 
-void RtEmitterList::finish(float exposure_lux) noexcept {
-    const float exposure = std::isfinite(exposure_lux) ? std::max(exposure_lux, 1.0f) : 150.0f;
+void RtEmitterList::finish(float white_nits) noexcept {
+    // pi W: the illuminance at which a white face shows white.
+    const float white_lux = 3.14159265f * (std::isfinite(white_nits) ? std::max(white_nits, 1.0f) : 100.0f);
     for (std::size_t n = 0; n < emitters_.size(); ++n) {
         RtEmitter& e = emitters_[n];
         if ((e.kind & 0xFFFFu) == kRtEmitterBeam) {
             // A cone: emitter_light gives colour x (r / R)^2 at a radius R along it, R = r + spread x d, so far along
-            // (R near spread x d) its light is I / d^2 over the exposure when the colour is I spread^2 / r^2 (metres)
+            // (R near spread x d) its light is I / d^2 over pi W when the colour is I spread^2 / r^2 (metres)
             // over it. A beam as wide as its disc: a share and a reach already.
             const float spread = static_cast<float>(e.kind >> 16u) / kRtBeamSpreadUnit;
             if (spread > 0.0f) {
                 const float metres = e.radius / kRtUnitsPerMetre;
-                const float at_source = spread * spread / (exposure * metres * metres);
+                const float at_source = spread * spread / (white_lux * metres * metres);
                 for (float& c : e.colour) {
                     c *= at_source;
                 }
@@ -348,15 +328,15 @@ void RtEmitterList::finish(float exposure_lux) noexcept {
         }
         const bool macro = n < macro_.size() && macro_[n];
         const float metres = e.radius / kRtUnitsPerMetre;
-        const float candela = std::max({e.colour[0], e.colour[1], e.colour[2], 0.0f});
+        const float candela = std::max(kLumaRgb[0] * e.colour[0] + kLumaRgb[1] * e.colour[1] + kLumaRgb[2] * e.colour[2], 0.0f);
         // emitter_light adds colour x r^2 / (d^2 + r^2): the colour is what it gives at d = 0, I / r^2 (in metres), over
-        // the exposure, so far off it is I / d^2 over the exposure.
-        const float at_source = 1.0f / (exposure * metres * metres);
+        // pi W, so far off it is I / d^2 over pi W.
+        const float at_source = 1.0f / (white_lux * metres * metres);
         for (float& c : e.colour) {
             c *= at_source;
         }
         // Where it adds under a fiftieth of a lit surface: I / d^2 = 0.02 E.
-        e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela / (0.02f * exposure)), e.radius * 2.0f,
+        e.reach = std::clamp(kRtUnitsPerMetre * std::sqrt(candela / (0.02f * white_lux)), e.radius * 2.0f,
                              macro ? kRtMacroMostReach : kRtLampMostReach);
     }
 }
@@ -1229,6 +1209,55 @@ std::uint32_t RtEmitterList::grid_cells_over(std::uint32_t most) const noexcept 
         over += grid_words_[cell * 2u + 1u] > most ? 1u : 0u;
     }
     return over;
+}
+
+float rt_round_radius(const float lo[3], const float hi[3], const float (*rows)[4]) noexcept {
+    float sum = 0.0f;
+    for (unsigned a = 0; a < 3u; ++a) {
+        const float along = std::sqrt(rows[0][a] * rows[0][a] + rows[1][a] * rows[1][a] + rows[2][a] * rows[2][a]);
+        sum += 0.5f * (hi[a] - lo[a]) * along;
+    }
+    return std::isfinite(sum) && sum > 0.0f ? sum / 3.0f : 0.0f;
+}
+
+float rt_round_candela(float luminance, float radius_units) noexcept {
+    const float metres = radius_units / kRtUnitsPerMetre;
+    return luminance * 3.14159265f * metres * metres;
+}
+
+void rt_share_candela(std::span<RtLamp* const> lamps, std::span<const float> row) noexcept {
+    const std::size_t count = std::min(lamps.size(), row.size());
+    for (std::size_t first = 0; first < count; ++first) {
+        const std::uint32_t slot = lamps[first]->slot;
+        const float candela = row[first];
+        const auto same = [&](std::size_t n) { return lamps[n]->slot == slot && row[n] == candela; };
+        bool done = false;  // its group was shared with an earlier one of it
+        for (std::size_t n = 0; n < first; ++n) {
+            done |= same(n);
+        }
+        if (done || !(candela > 0.0f)) {
+            continue;
+        }
+        float total = 0.0f;
+        for (std::size_t n = first; n < count; ++n) {
+            total += same(n) ? std::max(lamps[n]->radius * lamps[n]->radius, 1.0f) : 0.0f;
+        }
+        for (std::size_t n = first; n < count; ++n) {
+            if (same(n)) {
+                lamps[n]->candela = candela * std::max(lamps[n]->radius * lamps[n]->radius, 1.0f) / total;
+            }
+        }
+    }
+}
+
+std::size_t rt_drop_owned(std::vector<RtLamp>& lamps, std::span<const std::array<float, 4>> glowing) noexcept {
+    return std::erase_if(lamps, [&](const RtLamp& lamp) {
+        return lamp.owned && std::any_of(glowing.begin(), glowing.end(), [&](const std::array<float, 4>& body) {
+                   const float x = lamp.position[0] - body[0], y = lamp.position[1] - body[1], z = lamp.position[2] - body[2];
+                   const float within = body[3] + lamp.radius;
+                   return body[3] > 0.0f && x * x + y * y + z * z <= within * within;
+               });
+    });
 }
 
 std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]) {

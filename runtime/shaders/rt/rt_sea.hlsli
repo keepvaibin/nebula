@@ -37,7 +37,7 @@ struct SeaBody {
     uint bed_size;        // width | height << 16; 0: no bed
     uint bed_first;       // its first texel in g_sea_beds
     float radius;         // a bowl's rim, where its sea lies still (water_common.hlsli bowl_rate)
-    uint2 pad;
+    float2 turns;         // a ring's waves (water_common.hlsli ring_height)
 };
 // What a lookup carries of SeaField: not its two tables and its ripples, which stay in the buffer and are read by the row. A whole
 // SeaField passed about was a copy of them in every thread's memory at each lookup inlined, 40 in the sun's pass and 44 in
@@ -162,9 +162,10 @@ SeaHead sea_head(uint words) {
 // The slope variance wave set `cascade` no longer shows at mip `mip`.
 float sea_lost(SeaHead f, uint mip, uint cascade) { return asfloat(g_items.Load(f.words + kSeaLost + mip * 16u + cascade * 4u)); }
 
-// The wave sets' slopes about plane place `p`, seen by a footprint `width` units across and `stretch` times as long along
+// The wave sets' slopes about `place`, seen by a footprint `width` units across and `stretch` times as long along
 // `look` (a unit vector, or 0), each set at its own height; `variance` the slope the footprint no longer shows (the roughness).
-float2 sea_slopes_seen(SeaHead f, float2 p, float3 heights, float2 look, float width, float stretch, out float variance) {
+float2 sea_slopes_seen(SeaHead f, SeaPlace place, float3 heights, float2 look, float width, float stretch, out float variance) {
+    const float2 way = look.x * place.by_x + look.y * place.by_z;
     float2 sum = float2(0.0f, 0.0f);
     variance = 0.0f;
     [loop] for (uint c = 0u; c < kCascades; ++c) {
@@ -177,13 +178,13 @@ float2 sea_slopes_seen(SeaHead f, float2 p, float3 heights, float2 look, float w
         const float lod = sea_lod(max(width, along / taps), tile);
         float2 s = float2(0.0f, 0.0f);
         [loop] for (float t = 0.0f; t < taps; t += 1.0f) {
-            s += sea_slope(g_sea_slopes, g_wrap, tile, c, p + look * (((t + 0.5f) / taps - 0.5f) * along), lod);
+            s += sea_slope(g_sea_slopes, g_wrap, tile, c, place.at + way * (((t + 0.5f) / taps - 0.5f) * along), lod);
         }
         sum += heights[c] * s / taps;
         const uint near_ = uint(lod);
         variance += kSeaSteep * heights[c] * heights[c] * lerp(sea_lost(f, near_, c), sea_lost(f, min(near_ + 1u, 8u), c), lod - float(near_));
     }
-    return sum;
+    return sea_by_place(place, sum);
 }
 
 // How far the waves are held down at a place of the surface (`d`: their shift there, the ripple's height added): the mesh's
@@ -208,10 +209,13 @@ bool sea_on_rail(uint triangle_) {
 struct SeaRail {
     float3 tangent, side, fade;
     float along, across, bank;
+    float half_;          // from the rail to its bank there
 };
+// Read as the curve through the rows (water_common.hlsli rail_curve): 64 rows are all a channel has, up to 2,500 units apart on the
+// surf courses, and by the straight lines between them the light took mid water for a bank, up to 500 units to the side of it.
 bool sea_rail(uint triangle_, float3 at_world, out SeaRail r) {
     r.tangent = r.side = r.fade = float3(0.0f, 0.0f, 0.0f);
-    r.across = 0.0f;
+    r.across = r.half_ = 0.0f;
     r.bank = 1.0f;
     const float3 at = rt_eye_place(at_world);
     uint row;
@@ -219,14 +223,35 @@ bool sea_rail(uint triangle_, float3 at_world, out SeaRail r) {
     if (!rt_ring_stretch(triangle_, at, row, share, r.along)) {
         return false;
     }
-    const float3 from = asfloat(g_items.Load3(row)), to = asfloat(g_items.Load3(row + 32u));
-    const float3 up = lerp(asfloat(g_items.Load3(row + 16u)), asfloat(g_items.Load3(row + 48u)), share);
-    const float3 way = normalize(to - from), side = normalize(cross(up, way));  // as the channel's mesh is swept (build_channel)
-    r.across = dot(at - lerp(from, to, share), side);
+    const float4 from = asfloat(g_items.Load4(row)), to = asfloat(g_items.Load4(row + 32u));
+    const uint table = g_at.x + asuint(g_sky_faces.z);
+    const uint2 body = g_items.Load2(table + 16u + (triangle_ & ~kRingHit) * 16u);
+    const uint first = table + body.x, last = first + (body.y - 1u) * 32u;
+    uint before = row - 32u, after = row + 64u;
+    [branch] if (row == first || row + 32u == last) {
+        const float3 apart = asfloat(g_items.Load3(first)) - asfloat(g_items.Load3(last));
+        const bool closed = dot(apart, apart) < 1.0f;   // the last row is the first again
+        before = row != first ? before : closed ? last - 32u : row;
+        after = row + 32u != last ? after : closed ? first + 32u : last;
+    }
+    const float3 way_from = rail_way(from.xyz - asfloat(g_items.Load3(before)), to.xyz - from.xyz);
+    const float3 way_to = rail_way(to.xyz - from.xyz, asfloat(g_items.Load3(after)) - to.xyz);
+    float3 way;
+    float3 on = rail_curve(from.xyz, to.xyz, way_from, way_to, share, way);
+    // Past a row by a little too: outside a bend a place stands by neither of the two lines, and both name the row between them.
+    share = clamp(share + dot(at - on, way) / max(dot(way, way), 1e-6f), -0.25f, 1.25f);
+    on = rail_curve(from.xyz, to.xyz, way_from, way_to, share, way);
+    way = normalize(way);
+    const float3 up0 = asfloat(g_items.Load3(row + 16u)), up1 = asfloat(g_items.Load3(row + 48u));
+    const float3 side = normalize(cross(lerp(up0, up1, share), way));  // as the channel's mesh is swept (build_channel)
+    r.along = lerp(from.w, to.w, share);
+    r.across = dot(at - on, side);
     r.tangent = rt_world_dir(way);
     r.side = rt_world_dir(side);
+    // Each row's own length says how far off its bank is; the two mixed are shorter than either where the rail turns between them.
+    r.half_ = lerp(ring_bank_of(up0), ring_bank_of(up1), share);
     float slope;
-    r.bank = ring_bank(r.across, ring_bank_of(up), slope);
+    r.bank = ring_bank(r.across, r.half_, slope);
     r.fade = r.side * slope;
     return true;
 }
@@ -261,11 +286,14 @@ float3 sea_swell(SeaWater w, uint triangle_, float3 at) {
     if (b.kind == kSeaRing && b.rate != 0.0f) {
         SeaRail r;
         if (sea_rail(triangle_, at, r)) {
-            const float a = b.rate * b.swell.z * cos(b.swell.x + 0.003f * ring_across(r.across) + 0.0003f * r.along);
-            const float c = b.rate * b.swell.w * cos(b.swell.y + 0.0025f * r.along);
-            const float h = ring_height(b.swell.x, b.swell.y, b.swell.z, b.swell.w, ring_across(r.across), r.along, b.rate);
+            const uint words = sea_words();
+            const float away = g_items.Load(words + kSeaAnchors) != 0u ? length(at - asfloat(g_items.Load3(words + kSeaAnchor))) : kRingFar;
+            const float share = ring_share(r.half_, dot(cross(r.tangent, r.side), b.up), away);
+            const float a = b.rate * b.swell.z * cos(b.swell.x + 0.003f * ring_across(r.across) + b.turns.x * r.along);
+            const float c = b.rate * b.swell.w * cos(b.swell.y + b.turns.y * r.along);
+            const float h = ring_height(b.swell.x, b.swell.y, b.swell.z, b.swell.w, ring_across(r.across), r.along, b.rate, b.turns);
             // ring_across falls as `across` rises.
-            return r.bank * (r.side * (-0.003f * a) + r.tangent * (0.0003f * a + 0.0025f * c)) + r.fade * h;
+            return share * (r.bank * (r.side * (-0.003f * a) + r.tangent * (b.turns.x * a + b.turns.y * c)) + r.fade * h);
         }
     }
     return float3(0.0f, 0.0f, 0.0f);
@@ -284,12 +312,13 @@ float3 sea_rise_round(SeaHead f, SeaWater w, float3 at, float3 n, float3 look, f
             const float3 heights = sea_heights(on, w.waves, w.depth, f.k_mean);
             const float2 way = plane == 0u ? look.xz : plane == 1u ? look.zy : look.xy;
             const float long_ = length(way);
+            const SeaPlace place = sea_place(on);
             float lost;
-            const float2 s = sea_slopes_seen(f, on, heights, long_ > 1e-3f ? way / long_ : float2(0.0f, 0.0f), width, stretch, lost);
+            const float2 s = sea_slopes_seen(f, place, heights, long_ > 1e-3f ? way / long_ : float2(0.0f, 0.0f), width, stretch, lost);
             rise += weight * sea_plane_back(s, plane);
             variance += weight * lost;
             if (w.body != 0u) {
-                const float4 shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, on, width);
+                const float4 shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, place, width);
                 height += weight * shift.y;
                 drawn += weight * (shift.w - 1.0f);
             }
@@ -309,17 +338,20 @@ float3 sea_rise_round(SeaHead f, SeaWater w, float3 at, float3 n, float3 look, f
 // stands where the waves shifted it to, so a shift back), that water's shift, and how far the waves are held down there.
 struct SeaLevel {
     float2 p;
+    SeaPlace place;
     float4 shift;
     float held;
 };
 SeaLevel sea_level_at(SeaHead f, SeaBody b, float3 at, float2 here, float depth, float3 heights, float ripple, float width) {
     SeaLevel l;
-    l.shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, here, width);
+    const SeaPlace seen = sea_place(here);
+    l.shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, seen, width);
     const float bound = b.kind == kSeaBowl ? bowl_slope_bound(b.swell.x, b.swell.y, at.x, at.z, 0.0f) : 0.0f;
     l.held = sea_held(f, b.up, at, l.shift, ripple, depth, bound);
     l.p = here - l.held * l.shift.xz;
+    l.place = sea_beside(seen, l.p - here);
     [branch] if (width < 16.0f) {
-        l.shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, l.p, width);
+        l.shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, l.place, width);
         l.held = sea_held(f, b.up, at, l.shift, ripple, depth, bound);
     }
     return l;
@@ -331,7 +363,7 @@ float2 sea_level_rise(SeaHead f, SeaBody b, SeaLevel l, float3 heights, float4 r
     const float whole = l.held * (l.shift.y + ripple.w);
     const float held = l.held * (b.kind == kSeaBowl ? bowl_rate(l.p, b.radius, kWavesRimFade, fade) : 1.0f);
     const float long_ = length(way);
-    const float2 rise = sea_slopes_seen(f, l.p, heights, long_ > 1e-3f ? way / long_ : float2(0.0f, 0.0f), width, stretch, variance);
+    const float2 rise = sea_slopes_seen(f, l.place, heights, long_ > 1e-3f ? way / long_ : float2(0.0f, 0.0f), width, stretch, variance);
     variance *= held * held;
     const float jacobian = 1.0f + held * (l.shift.w - 1.0f);
     meta = sea_meta(held * (l.shift.y + ripple.w), jacobian, depth, b.waves, ripple.z);
@@ -376,6 +408,33 @@ float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float
         return rise;
     }
     return sea_rise_round(f, w, at, n, look, width, stretch, 0.0f, variance, meta);
+}
+// sea_rise where the water is known not to lie on its body's own plane (a ring, a ball, water no ring takes): no copy of the level read.
+float3 sea_rise_off_plane(uint words, SeaWater w, float3 at, float3 n, float width) {
+    const SeaHead f = sea_head(words);
+    width = max(width * kSeaFootprint, 1e-3f);
+    const float3 none = float3(0.0f, 0.0f, 0.0f);
+    float4 ripple = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float3 side = none, front = none;
+    uint kind = kSeaBowl;
+    [branch] if (w.body != 0u) {
+        const SeaBody b = g_items.Load<SeaBody>(w.body);
+        const float3 d = at - b.origin;
+        if (b.rippled > 0.0f) {
+            ripple = ripples_shade_at(g_sea_ripples, g_items.Load<RippleView>(words + kSeaRipple),
+                                      g_items.Load<RippleView>(words + kSeaRipple + 32u), float2(dot(d, b.side), dot(d, b.front)));
+        }
+        side = b.side;
+        front = b.front;
+        kind = b.kind;
+        w.waves = b.waves;
+        w.depth = kDeepDepth;
+    }
+    float variance;
+    SeaMeta meta;
+    float3 rise = sea_rise_round(f, w, at, n, none, width, 1.0f, ripple.w, variance, meta) + side * ripple.x + front * ripple.y;
+    sea_banked(w, kind, at, rise, variance, meta);
+    return rise;
 }
 float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float stretch, out float variance) {
     SeaMeta unread;
@@ -448,7 +507,8 @@ float3 sea_curvature_level(SeaHead f, SeaBody b, float3 at, float reach) {
     const float width = max(reach, 1e-3f);  // half the reach a side, kSeaFootprint wide: as sea_rise sees it
     const float depth = sea_bed(b, here);
     const float3 heights = sea_heights(here, b.waves, depth, f.k_mean);
-    float4 shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, here, width);
+    const SeaPlace seen = sea_place(here);
+    float4 shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, seen, width);
     const RippleView fine = g_items.Load<RippleView>(f.words + kSeaRipple), wake = g_items.Load<RippleView>(f.words + kSeaRipple + 32u);
     float ripple = 0.0f;
     if (b.rippled > 0.0f) {
@@ -457,8 +517,9 @@ float3 sea_curvature_level(SeaHead f, SeaBody b, float3 at, float reach) {
     const float bound = b.kind == kSeaBowl ? bowl_slope_bound(b.swell.x, b.swell.y, at.x, at.z, 0.0f) : 0.0f;
     float held = sea_held(f, b.up, at, shift, ripple, depth, bound);
     const float2 p = here - held * shift.xz;
+    const SeaPlace place = sea_beside(seen, p - here);
     [branch] if (width < 16.0f) {
-        shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, p, width);
+        shift = sea_shift(g_sea_shift, g_wrap, f.tile, heights, place, width);
         held = sea_held(f, b.up, at, shift, ripple, depth, bound);
     }
     const float drawn = clamp(1.0f + held * (shift.w - 1.0f), 0.4f, 2.5f);
@@ -470,7 +531,7 @@ float3 sea_curvature_level(SeaHead f, SeaBody b, float3 at, float reach) {
         const float2 way = (k & 1u) == 0u ? float2(1.0f, 0.0f) : float2(0.0f, 1.0f);
         const float turn = k < 2u ? 1.0f : -1.0f;
         float unseen;
-        ends[k] = sea_slopes_seen(f, p + way * (turn * from), heights, float2(0.0f, 0.0f), width, 1.0f, unseen);
+        ends[k] = sea_slopes_seen(f, sea_beside(place, way * (turn * from)), heights, float2(0.0f, 0.0f), width, 1.0f, unseen);
         if (b.rippled > 0.0f) {
             ends[k] += ripples_shade_at(g_sea_ripples, fine, wake, here + way * (turn * off)).xy;
         }
@@ -481,7 +542,8 @@ float3 sea_curvature_level(SeaHead f, SeaBody b, float3 at, float reach) {
 
 // The waves' curvature on the surface, of the same sea, for the caustics under it: the rise's own change along two ways
 // across it (t1, t2: (t1.H.t1, t1.H.t2, t2.H.t2)); its determinant and trace, all the caustics read, are the same
-// whichever two. Waves that focus nothing are left out: those under the sun's disc at the bed (`disc`, units), and those whose
+// whichever two. Waves that focus nothing are left out: those under the sun's disc at the bed (`disc`, units; or as wide as the pixel
+// that sees the bed), and those whose
 // light has long crossed and spread even by the bed, shorter than the sea's slopes throw it aside over `depth`.
 float3 sea_curvature(SeaWater w, float3 at, float3 n, float disc, float depth) {
     const uint words = sea_words();
@@ -490,7 +552,8 @@ float3 sea_curvature(SeaWater w, float3 at, float3 n, float disc, float depth) {
     }
     const float4 whole = asfloat(g_items.Load4(words + 32u + 8u * 16u));  // SeaField lost[8]: each set's whole variance
     const float waves = w.body != 0u ? asfloat(g_items.Load(w.body + 28u)) : w.waves;
-    const float thrown = 0.25f * depth * waves * sqrt(kSeaSteep * (whole.x + whole.y + whole.z));
+    const float3 share = sea_share(waves, depth);  // each set by its own: a pool's ripples stand higher than its share of the sea
+    const float thrown = 0.25f * depth * sqrt(kSeaSteep * dot(share * share, whole.xyz));
     const float reach = max(max(disc, thrown), 1.0f);
     const float3 un = normalize(n);
     [branch] if (w.body != 0u) {
@@ -501,13 +564,18 @@ float3 sea_curvature(SeaWater w, float3 at, float3 n, float disc, float depth) {
     }
     const float3 t1 = normalize(abs(un.y) < 0.9f ? cross(un, float3(0.0f, 1.0f, 0.0f)) : cross(un, float3(1.0f, 0.0f, 0.0f)));
     const float3 t2 = cross(un, t1);
-    float unseen;
-    const float3 none = float3(0.0f, 0.0f, 0.0f);
-    const float3 a = sea_rise(w, at + t1 * (0.5f * reach), un, none, 0.5f * reach, 1.0f, unseen) -
-                     sea_rise(w, at - t1 * (0.5f * reach), un, none, 0.5f * reach, 1.0f, unseen);
-    const float3 b = sea_rise(w, at + t2 * (0.5f * reach), un, none, 0.5f * reach, 1.0f, unseen) -
-                     sea_rise(w, at - t2 * (0.5f * reach), un, none, 0.5f * reach, 1.0f, unseen);
-    return float3(dot(a, t1), 0.5f * (dot(a, t2) + dot(b, t1)), dot(b, t2)) / reach;
+    // The four ends in turn, one copy of the read: every pass that shades a hit holds this function (four copies were 20 to 60 KB each).
+    float3 a = float3(0.0f, 0.0f, 0.0f), b = a;
+    [loop] for (uint k = 0u; k < 4u; ++k) {
+        const float turn = k < 2u ? 0.5f : -0.5f;
+        const bool first = (k & 1u) == 0u;
+        const float3 rise = sea_rise_off_plane(words, w, at + (first ? t1 : t2) * (turn * reach), un, 0.5f * reach);
+        a += first ? 2.0f * turn * rise : float3(0.0f, 0.0f, 0.0f);
+        b += first ? float3(0.0f, 0.0f, 0.0f) : 2.0f * turn * rise;
+    }
+    // Water no ring takes is drawn with what its shore leaves of its waves (rt_surface.hlsl water_normal), and lights its bed by those.
+    const float kept = w.body != 0u ? 1.0f : sea_kept(waves, depth);
+    return float3(dot(a, t1), 0.5f * (dot(a, t2) + dot(b, t1)), dot(b, t2)) * (kept / reach);
 }
 
 static const float kSlopeMost = 1.7320508f;  // tan 60 degrees: the steepest a wave tilts the normal

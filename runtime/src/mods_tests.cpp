@@ -1580,6 +1580,47 @@ bool crash_record_files() {
     ok &= expect(!fs::exists(root / "mods" / ".crashed_at_start"), "a start done clears its mods");
     ok &= expect(galaxy::mods::take_safe_start(true) == galaxy::mods::SafeStart::kNo, "taken once a process");
 
+    // A file another program holds for a moment is waited for, not read as empty.
+    const auto let_go_soon = [](std::optional<galaxy::test::Held>& held) {
+        return std::thread([&held] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            held.reset();
+        });
+    };
+    const fs::path listed = root / "mods" / ".crashed_at_start";
+    write(listed, "m.two\n");
+    {
+        std::optional<galaxy::test::Held> held(std::in_place, listed);
+        ok &= expect(held->ok(), "the list of mods that crashed is held");
+        std::thread release = let_go_soon(held);
+        const std::string done[] = {"m.two"};
+        galaxy::mods::note_start_done(done);
+        release.join();
+    }
+    ok &= expect(!fs::exists(listed), "a held list of crashed mods is waited for");
+    write(root / "mods" / ".crash", "nebula crash 1\nphase start\ncode 0\nmod m.one\n");
+    {
+        std::optional<galaxy::test::Held> held(std::in_place, root / "mods" / ".crash");
+        ok &= expect(held->ok(), "the crash record is held");
+        std::thread release = let_go_soon(held);
+        const std::optional<Record> late = mc::take(root / "mods" / ".crash");
+        release.join();
+        ok &= expect(late && late->mod == "m.one", "a held crash record is waited for");
+    }
+    // Still held: what could not be read is not written over.
+    const fs::path layers = root / "mods" / ".cooked" / "code-layers";
+    write(layers, "m.one\that\n");
+    galaxy::mods::CodeLayers next;
+    {
+        galaxy::test::Held held(layers);
+        ok &= expect(held.ok(), "the record of code layers is held");
+        next = galaxy::mods::code_layers_record();
+    }
+    next["m.two"] = {"shoes"};
+    ok &= expect(!galaxy::mods::write_code_layers_record(next) && galaxy::mods::code_layers_record().count("m.one") == 1u,
+                 "a record of code layers not read is not written over");
+    ok &= expect(galaxy::mods::write_code_layers_record(next), "once read, it is written again");
+
     mc::disarm();
     fs::remove_all(root, ec);
     return ok;
@@ -2435,6 +2476,15 @@ bool mod_profiles_test() {
     mods = galaxy::mods::scan_mods();
     ok &= expect(ids_on(mods) == "alpha Beta " && galaxy::mods::matching_mod_profile(mods) == std::optional<unsigned>(1u),
                  "profile 1's mods on in its order");
+    // The list in force is profile 1: with that file held it could be taken for the player's own and written over it.
+    {
+        galaxy::mods::ModSettings next = settings_now();
+        const std::string own = next.own_list;
+        galaxy::test::Held held(root / "mods" / ".profiles" / "1.ini");
+        ok &= expect(held.ok(), "profile 1 is held");
+        ok &= expect(!galaxy::mods::take_profile(next, galaxy::mods::kVanilla) && next.own_list == own,
+                     "a held profile keeps the player's own list");
+    }
     const std::string applied = read_file(root / "mods.ini");
     ok &= expect(keeps_answers(applied),
                  "applying a profile keeps every answer");

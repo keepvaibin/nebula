@@ -8,6 +8,7 @@
 #include "galaxy/render/water/water_waves.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -572,6 +573,9 @@ SeaBodyC WaterGpuPass::sea_body(std::uint32_t body) const noexcept {
             s.swell[1] = st.bowl_share;
         } else {
             std::copy(st.ring_wave.begin(), st.ring_wave.end(), s.swell);
+            // Its waves' turns (rt_water_scene.cpp channel_state) come where a bowl's swell has its own (SeaBody turns).
+            s.pad[0] = std::bit_cast<std::uint32_t>(st.bowl_clock);
+            s.pad[1] = std::bit_cast<std::uint32_t>(st.bowl_share);
         }
     }
     s.bed_origin[0] = b.depth.origin[0];

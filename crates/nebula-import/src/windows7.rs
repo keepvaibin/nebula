@@ -244,16 +244,20 @@ mod tests {
         for round in 0..220 {
             let flag = Arc::new(AtomicU32::new(0));
             let ready = Arc::new(AtomicU32::new(0));
+            let woke_at = Arc::new(std::sync::OnceLock::<std::time::Instant>::new());
             let waiter = {
                 let flag = flag.clone();
                 let ready = ready.clone();
+                let woke_at = woke_at.clone();
                 std::thread::spawn(move || {
                     let zero = 0u32;
                     ready.store(1, Ordering::Release);
                     while flag.load(Ordering::Acquire) == 0 {
-                        // Only a lost wake runs the five seconds out.
+                        // A lost wake runs the five seconds out after the waker is long done. On a full processor the
+                        // waker itself may come that late: then nothing was lost, and the wait goes on.
                         let woken = unsafe { wait_on_address(flag.as_ptr().cast(), (&zero as *const u32).cast(), 4, 5_000) };
-                        assert_eq!(woken, 1, "the wake was lost");
+                        let done_for = woke_at.get().map_or(std::time::Duration::ZERO, |at| at.elapsed());
+                        assert!(woken == 1 || done_for < std::time::Duration::from_secs(4), "the wake was lost");
                     }
                 })
             };
@@ -265,6 +269,7 @@ mod tests {
             }
             flag.store(1, Ordering::Release);
             unsafe { wake_by_address_single(flag.as_ptr().cast()) };
+            woke_at.set(std::time::Instant::now()).unwrap();
             waiter.join().unwrap();
         }
     }

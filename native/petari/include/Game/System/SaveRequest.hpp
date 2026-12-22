@@ -14,6 +14,7 @@ public:
         Result_NoFile,     // a read found no file
         Result_Corrupted,  // the file is larger than the game's save (not this game's save data)
         Result_Failed,     // the host could not read or write it
+        Result_Held,       // a read: the file is there and cannot be read now
     };
 
     SaveRequest();

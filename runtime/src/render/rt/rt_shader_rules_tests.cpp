@@ -263,9 +263,9 @@ bool the_fog_is_radial() {
     const std::string apply = shader("rt_apply.hlsl");
     const std::string clear = shader("rt_clear.hlsl");
     ok &= expect(holds(apply, "rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at)") &&
-                     holds(apply, "rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy))") &&
-                     holds(clear, "rt_fogged(at, toned, s.at)"),
+                     holds(apply, "rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy))"),
                  "every fog call hands the eye-space point");
+    ok &= expect(!clear.empty() && !holds(clear, "rt_fogged("), "a clear surface takes the traced air alone, never the game's fog on top");
     for (const std::string* text : {&apply, &clear}) {
         for (const char* call : {"rt_fog_of(", "rt_fogged("}) {
             for (std::size_t at = text->find(call); at != std::string::npos; at = text->find(call, at + 1)) {

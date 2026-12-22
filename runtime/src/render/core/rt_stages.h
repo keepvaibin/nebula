@@ -12,7 +12,6 @@
 //   sun size       the tangent of the sun disc's half angle (0 to 0.2)
 //   ambient gain   multiplies the sky's light, in the display's encoding (0 to 4)
 //   sky gain       multiplies the sky dome as light (0 to 4)
-//   exposure low, exposure high   the stage's exposure's limits, lux (the lamps' strength against the scene)
 //   air            the extinction of the air that scatters light toward the eye, per unit (0 to 0.01; none: space)
 //   air colour     three numbers 0 to 1: the share of red, green and blue its particles scatter, the rest they take
 //                  in (a desert's dust takes blue: its haze golden); empty white, 1 1 1
@@ -44,8 +43,6 @@ struct RtStage {
     // (Bonefin's navy nebula: by its blue the brown asteroids read blue-black and the bones in the water ball sky blue,
     // RTAAA-014, RTAAA-017).
     float sky_hue = 1.0f;
-    float exposure_low = 40.0f;
-    float exposure_high = 150.0f;
     float air = 0.0f;
     float air_colour[3] = {1.0f, 1.0f, 1.0f};
     float water_clear = 1770.0f;
@@ -63,21 +60,9 @@ struct RtStage {
 };
 inline constexpr RtStage kRtStageDefaults{};
 
-// The owner's looks over the cooked rows, laid over them as each is read (the rows are cooked into the pak by the importer;
-// these change no pak). Star Festival's night (PeachCastleGardenGalaxy) was lit as a day: its ambient gain 1.6, on the display's
-// encoding (rt_records.cpp), is 1.6^2.4 = 3.1 times the light, its sky gain 3 and its moon (the stage's sun) at 1.15; the street
-// washed out and the lamps and Star Bits cast no pool of their own on the stones. Now ambient 1.0, the sky's light 0.55 (the shade
-// still read, not black) and a soft moon at 0.42; the sky dome, the lamps and the Star Bits as they are. The stage's name lower case.
-struct RtStageLook {
-    const char* stage;
-    float ambient_gain, sky_gain, sun_gain;
-};
-inline constexpr RtStageLook kRtStageLooks[] = {{"peachcastlegardengalaxy", 1.0f, 0.55f, 0.42f}};
-
 class RtStageTable {
 public:
-    // Replaces the rows with the text's; returns how many were read. A cell out of its range is held to it. A row of
-    // kRtStageLooks takes its look's ambient, sky and sun gains.
+    // Replaces the rows with the text's; returns how many were read. A cell out of its range is held to it.
     std::size_t read(std::string_view text);
     // The stage's row, or null for a stage without one.
     [[nodiscard]] const RtStage* find(std::uint32_t hash) const noexcept;
@@ -92,10 +77,12 @@ private:
 // ParticleNames.bcsv name), class, luminance (cd/m^2 of a particle's face at full colour; 0: no light), behaviour (how
 // its light moves: the game's own particles move it, so the renderer reads none), and shape where it has the column
 // ("bubble": each particle a gas bubble, which the tracer draws as a sphere of the clear layer, rt_glue.cpp
-// rt_scene_items; any other value or none: the game's sprite).
+// rt_scene_items; any other value or none: the game's sprite). `owner`: the models whose own surface gives the effect's
+// light already (particles_substances.tsv): on one of them it adds no lamp (rt_emitters.h rt_drop_owned).
 struct RtEffect {
     float luminance = 0.0f;
     bool bubble = false;
+    bool owned = false;
 };
 
 class RtEffectTable {

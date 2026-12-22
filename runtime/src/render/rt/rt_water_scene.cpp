@@ -78,6 +78,234 @@ void name_drawn_ring(std::vector<FluidBodyDesc>& bodies, const std::vector<Fluid
     }
 }
 
+// The way up over a channel at each of its points. The game takes it from the stage's gravity there, which on a course that loops
+// (Loopdeeswoop's) points away from the loop's axis: its water faces in all the way round. By the world's up the sheet turned over
+// twice on the loop and cut its own channel. A loop is known by its rail: it rises past the upright, runs back the way it came and
+// comes round to the way it went in; there the water keeps the side it went in by. Everywhere else the way up is the body's.
+struct RailLoop {
+    std::uint32_t in, out;   // samples, face_loops' kEvery a part
+    Vec3 side_in, side_out;
+};
+void face_loops(ChannelDesc& channel, Vec3 up) {
+    constexpr std::uint32_t kEvery = 32u;     // samples a part
+    constexpr float kLevel = 0.5f;            // a way over 60 degrees up has no side to speak of
+    constexpr float kLongest = 30000.0f;      // units of rail in one loop
+    const std::uint32_t parts = rail_parts(channel), count = parts * kEvery;
+    const auto at = [&](std::uint32_t k) { return sample_rail(channel, static_cast<float>(k) / static_cast<float>(kEvery)); };
+    std::vector<RailLoop> loops;
+    RailLoop here{};
+    bool level_before = false;
+    for (std::uint32_t k = 0; k <= count; ++k) {
+        const Vec3 side = cross(up, at(k).tangent);
+        if (length(side) > kLevel) {
+            here.in = k;
+            here.side_in = normalize(side);
+            level_before = true;
+            continue;
+        }
+        if (!level_before) {
+            continue;
+        }
+        level_before = false;   // each steep stretch is looked at once
+        // The rail is steep from here: over the top, and out the way it went in?
+        bool over = false;
+        float run = 0.0f;
+        Vec3 last = at(k).position;
+        for (std::uint32_t j = k + 1u; j <= count && run < kLongest; ++j) {
+            const RailSample s = at(j);
+            run += length(s.position - last);
+            last = s.position;
+            const Vec3 now = cross(up, s.tangent);
+            if (!(length(now) > kLevel)) {
+                continue;
+            }
+            const float same = dot(normalize(now), here.side_in);
+            if (same < -0.5f) {
+                over = true;
+            } else if (same > 0.7f) {
+                if (over) {
+                    here.out = j;
+                    here.side_out = normalize(now);
+                    loops.push_back(here);
+                    k = j - 1u;
+                }
+                break;
+            }
+        }
+    }
+    if (loops.empty()) {
+        return;
+    }
+    // A loop's parts are cut in four, the same curves (de Casteljau), and each cut turned: a part may go half way round.
+    constexpr std::uint32_t kCuts = 4u;
+    std::vector<ChannelPoint> points;
+    const std::size_t given = channel.points.size();
+    Vec3 cut_in{};
+    bool cut_before = false;
+    for (std::uint32_t p = 0; p < given; ++p) {
+        ChannelPoint from = channel.points[p];
+        if (cut_before) {
+            from.control_in = cut_in;
+        }
+        cut_before = false;
+        const std::uint32_t first = p * kEvery;
+        const auto loop = std::find_if(loops.begin(), loops.end(), [first](const RailLoop& l) { return l.in < first + kEvery && l.out > first; });
+        const auto face = [&](ChannelPoint& point, std::uint32_t sample) {
+            if (loop != loops.end() && sample > loop->in && sample < loop->out) {
+                const Vec3 way = at(sample).tangent;
+                const Vec3 held = loop->side_in + (loop->side_out - loop->side_in) * (static_cast<float>(sample - loop->in) / static_cast<float>(loop->out - loop->in));
+                point.up = normalize(cross(way, held - way * dot(way, held)));
+            }
+        };
+        if (p >= parts || loop == loops.end()) {
+            points.push_back(from);
+            continue;
+        }
+        face(from, first);
+        const ChannelPoint& to = channel.points[(p + 1u) % given];
+        Vec3 rest[4] = {from.point, channel.points[p].control_out, to.control_in, to.point};
+        for (std::uint32_t c = 0; c < kCuts; ++c) {
+            // The next piece off what is left of the part: `share` of it.
+            const float share = 1.0f / static_cast<float>(kCuts - c);
+            const auto between = [share](Vec3 a, Vec3 b) { return a + (b - a) * share; };
+            const Vec3 ab = between(rest[0], rest[1]), bc = between(rest[1], rest[2]), cd = between(rest[2], rest[3]);
+            const Vec3 abc = between(ab, bc), bcd = between(bc, cd), end = between(abc, bcd);
+            from.control_out = ab;
+            points.push_back(from);
+            const float part = static_cast<float>(c + 1u) / static_cast<float>(kCuts);
+            from.point = end;
+            from.control_in = abc;
+            from.width = channel.points[p].width + (to.width - channel.points[p].width) * part;
+            from.up = up;
+            face(from, first + (c + 1u) * kEvery / kCuts);
+            rest[0] = end, rest[1] = bcd, rest[2] = cd;
+        }
+        cut_in = from.control_in;
+        cut_before = true;
+    }
+    if (cut_before) {
+        points.front().control_in = cut_in;   // the last part closes on the first point
+    }
+    channel.points = std::move(points);
+}
+
+// Where a channel's rows for the light stand on its rail (sample_rail's t): its points, and between them where it bends the most.
+std::vector<float> row_places(const ChannelDesc& channel) {
+    constexpr std::uint32_t kEvery = 32u;
+    const std::uint32_t parts = rail_parts(channel);
+    std::vector<float> out;
+    if (parts > kRtWaterRowsMost - 1u) {
+        for (std::uint32_t k = 0; k < kRtWaterRowsMost; ++k) {
+            out.push_back(static_cast<float>(parts) * static_cast<float>(k) / static_cast<float>(kRtWaterRowsMost - 1u));
+        }
+        return out;
+    }
+    std::vector<Vec3> on(parts * kEvery + 1u);
+    for (std::uint32_t k = 0; k < on.size(); ++k) {
+        on[k] = sample_rail(channel, static_cast<float>(k) / static_cast<float>(kEvery)).position;
+    }
+    struct Stretch {
+        std::uint32_t from, to;
+        float bend;   // how far the rail strays from the straight line between its ends
+    };
+    const auto stretch = [&on](std::uint32_t from, std::uint32_t to) {
+        const Vec3 line = on[to] - on[from];
+        float most = 0.0f;
+        for (std::uint32_t k = from + 1u; k < to; ++k) {
+            const Vec3 d = on[k] - on[from];
+            most = std::max(most, length(d - line * std::clamp(dot(d, line) / std::max(dot(line, line), 1e-6f), 0.0f, 1.0f)));
+        }
+        return Stretch{from, to, most};
+    };
+    std::vector<Stretch> all;
+    for (std::uint32_t p = 0; p < parts; ++p) {
+        all.push_back(stretch(p * kEvery, (p + 1u) * kEvery));
+    }
+    while (all.size() < std::min(parts * 8u, kRtWaterRowsMost - 1u)) {
+        const auto worst = std::max_element(all.begin(), all.end(), [](const Stretch& a, const Stretch& b) { return a.bend < b.bend; });
+        const Stretch w = *worst;
+        const std::uint32_t half = (w.from + w.to) / 2u;
+        if (w.bend < 1.0f || half == w.from) {
+            break;
+        }
+        *worst = stretch(w.from, half);
+        all.insert(worst + 1, stretch(half, w.to));
+    }
+    for (const Stretch& s : all) {
+        out.push_back(static_cast<float>(s.from) / static_cast<float>(kEvery));
+    }
+    out.push_back(static_cast<float>(parts));
+    return out;
+}
+
+// A channel's rows as places along their straight lines, which is how the light counts along it (core/rt_walk.cpp).
+struct RowLine {
+    std::vector<Vec3> places;
+    std::vector<float> along;
+};
+RowLine row_line(const std::vector<RtWaterRow>& rows) {
+    RowLine out;
+    float at = 0.0f;
+    for (const RtWaterRow& row : rows) {
+        at += out.places.empty() ? 0.0f : length(row.place - out.places.back());
+        out.places.push_back(row.place);
+        out.along.push_back(at);
+    }
+    return out;
+}
+
+// The sheet's own count along its rail put to the light's: the curve is longer than the lines between the rows, by 3,900 units on
+// Loopdeeswoop, a wave and a half, and there the light lay on other waves than stood there.
+void count_as_light(SurfaceMesh& sheet, const std::vector<RtWaterRow>& rows, bool closed) {
+    const RowLine line = row_line(rows);
+    constexpr std::size_t kAcross = kChannelAcross + 1u;
+    std::uint32_t stretch = 0u;
+    for (std::size_t r = 0; r + kAcross <= sheet.positions.size(); r += kAcross) {
+        const RailSpot spot = rail_spot(line.places, line.along, closed, (sheet.positions[r] + sheet.positions[r + kChannelAcross]) * 0.5f, stretch, false);
+        stretch = spot.stretch;
+        for (std::size_t j = 0; j < kAcross; ++j) {
+            sheet.coords[r + j].y = spot.along;
+        }
+    }
+}
+
+// A ring's waves by the light's count along it: what they turn a unit (ring_turns), and their places moved so that under Mario they are
+// the game's own (OceanRing::calcWaveHeight), who swims on those. Where a closed channel's ends meet the game's break off, and there
+// they are left where they join.
+void channel_state(WaterBodyState& state, const ChannelDesc& channel, const std::vector<RtWaterRow>& rows, Vec3 mario) {
+    state.bowl_clock = kRingTurns[0];
+    state.bowl_share = kRingTurns[1];
+    const std::uint32_t parts = rail_parts(channel);
+    if (parts == 0u || rows.size() < 2u) {
+        return;
+    }
+    constexpr std::uint32_t kEvery = 16u;
+    float arc = 0.0f, here = 0.0f, nearest = std::numeric_limits<float>::max();
+    Vec3 last = sample_rail(channel, 0.0f).position;
+    for (std::uint32_t k = 1; k <= parts * kEvery; ++k) {
+        const Vec3 next = sample_rail(channel, static_cast<float>(k) / static_cast<float>(kEvery)).position;
+        const Vec3 way = next - last;
+        const float step = length(way), s = std::clamp(dot(mario - last, way) / std::max(dot(way, way), 1e-6f), 0.0f, 1.0f);
+        const float off = length(mario - last - way * s);
+        if (off < nearest) {
+            nearest = off;
+            here = arc + step * s;
+        }
+        arc += step;
+        last = next;
+    }
+    const RowLine line = row_line(rows);
+    const RailSpot spot = rail_spot(line.places, line.along, channel.closed, mario);
+    const std::array<float, 2> turns = ring_turns(channel.closed ? line.along.back() : 0.0f, arc);
+    constexpr float kJoin = 3000.0f;
+    const float held = channel.closed ? std::clamp((arc - here) / kJoin, 0.0f, 1.0f) : 1.0f;
+    for (std::size_t w = 0; w < 2u; ++w) {
+        state.ring_wave[w] += held * (kRingTurns[w] * here - turns[w] * spot.along);
+    }
+    state.bowl_clock = turns[0];
+    state.bowl_share = turns[1];
+}
+
 }  // namespace
 
 std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDesc& channel) {
@@ -88,12 +316,10 @@ std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDe
     if (parts == 0u) {
         return {{body_surface(body), normalize(body.up)}};
     }
-    // Eight stretches a part where they fit, the rail's two ends always among the rows (a closed rail's last is its first).
-    const std::uint32_t steps = std::min(parts * 8u, kRtWaterRowsMost - 1u);
+    // As many as fit where the rail bends, its two ends always among them (a closed rail's last is its first).
     std::vector<RtWaterRow> rows;
-    rows.reserve(steps + 1u);
-    for (std::uint32_t k = 0; k <= steps; ++k) {
-        const RailSample at = sample_rail(channel, static_cast<float>(parts) * static_cast<float>(k) / static_cast<float>(steps));
+    for (const float t : row_places(channel)) {
+        const RailSample at = sample_rail(channel, t);
         // The sweep's normal there (build_channel), and how far off its bank is.
         const Vec3 side = normalize(cross(at.up, at.tangent));
         rows.push_back({at.position, ring_normal(normalize(cross(at.tangent, side)), 0.5f * at.width)});
@@ -134,6 +360,9 @@ ChannelDesc rt_channel_of(const WaterStageData& stage, std::uint32_t body) {
         out.points.push_back(c);
     }
     out.closed = (b.flags & kNfldBodyRailClosed) != 0u;   // Loopdeeloop's second ring is a course with two ends
+    if (desc.kind == FluidBodyKind::Ring) {
+        face_loops(out, desc.up);
+    }
     return out;
 }
 
@@ -296,6 +525,7 @@ void RtWaterScene::update_geometry(Body& b, const RtWaterView& view, float pixel
         // The sweep's spacing follows the eye's distance: rebuilt once the eye has moved by its least step.
         if (!b.channel_built || length(view.eye - b.channel_eye) > kChannelStepMin) {
             b.surface = build_channel(b.channel, view.eye, pixels_per_radian);
+            count_as_light(b.surface, b.rows, b.channel.closed);
             b.surface_revision = ++revision_;
             b.channel_eye = view.eye;
             b.channel_built = true;
@@ -424,6 +654,9 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
     state.bodies.assign(bodies_.size(), WaterBodyState{});
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
         state.bodies[i] = rt_water_body_state(bodies_[i].compute.desc.kind, view.waves, state.time);
+        if (bodies_[i].compute.desc.kind == FluidBodyKind::Ring) {
+            channel_state(state.bodies[i], bodies_[i].channel, bodies_[i].rows, view.focus);
+        }
     }
     // The ripples lie on the plane of the body nearest Mario, and what moves through its surface since the last step stirs them.
     state.ripple_body = rt_ripple_body(descs_, view.focus);
