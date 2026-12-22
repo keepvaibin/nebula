@@ -2143,8 +2143,16 @@ void test_shader_guard() {
               walk.find("kTubeTint") == std::string::npos &&
               squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("kRailMirror") == std::string::npos,
           "water: a channel is its own ring's, clear as the stage's water, with no colour written for it");
-    check(squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow(")).find("sun*(mu*water_entry(mu))") != std::string::npos,
-          "water: its own light weighs the sun by its height");
+    // The light a water body scatters back weighs the sun by its height over the stage's water, and comes in from above
+    // all along the way, not through the face looked through: by that face's own normal a ring's side wall and far rim,
+    // seen along the water, had the sky's light alone and drew a nearly black band.
+    {
+        const std::string glow = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow("));
+        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*rt_sun_into_water();") !=
+                      std::string::npos &&
+                  glow.find("water_entry(mu)") == std::string::npos,
+              "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
+    }
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
