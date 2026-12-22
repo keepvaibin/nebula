@@ -2246,9 +2246,19 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 aux = pipeline != nullptr ? solid_aux : aux;
             }
             if (pipeline == nullptr) {
-                pipeline = rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
-                           : fill        ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
-                                         : pipelines_.get(item.pipeline, entry, target_variant, aux);
+                // A fur shell held over the traced picture multiplies it (rt_fur_pipeline): its own blend would lay the
+                // game's light over the light the tracer gave the skin.
+                const RtFurForm fur = rt_overlay_walk_ && !rt_zero_walk_ && !fill
+                                          ? rt_fur_pipeline(item.pipeline, entry, target_variant, aux)
+                                          : RtFurForm{};
+                if (fur.shell && fur.pipeline == nullptr) {
+                    ++i;  // its form is not made yet: the lit skin shows alone
+                    continue;
+                }
+                pipeline = fur.shell      ? fur.pipeline
+                           : rt_zero_walk_ ? rt_zero_pipeline(item.pipeline, entry, target_variant, aux)
+                           : fill          ? rt_fill_pipeline(item.pipeline, entry, target_variant, aux)
+                                           : pipelines_.get(item.pipeline, entry, target_variant, aux);
             }
             if (pipeline == nullptr && aux_vis(aux) && !rt_zero_walk_ && !fill) {
                 // Its visibility form not made yet (ray tracing just turned on in play): its motion form, the word left as
@@ -3054,6 +3064,8 @@ void RenderCore::rt_draw_held_overlays() {
     const std::vector<std::uint32_t>& held = *taken;
     std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
     rt_overlay_walk_ = true;
+    view_flags_ |= 16u;  // fur.hlsl: a shell held over the traced picture
+    ++walk_view_stamp_;
     bool zeroed = false;
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& pass = list.passes[p];
@@ -3089,6 +3101,8 @@ void RenderCore::rt_draw_held_overlays() {
         walk_draw_items(pass, draws);
     }
     rt_overlay_walk_ = false;
+    view_flags_ &= ~16u;
+    ++walk_view_stamp_;
     if (!rt_zero_lacking_) {
         rt_stencil_parked_ = false;  // the held fill cleared its bit
     }
