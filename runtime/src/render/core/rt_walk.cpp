@@ -2409,7 +2409,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         std::copy(std::begin(absorb), std::end(absorb), fc.water_absorb);
         std::copy(std::begin(body), std::end(body), fc.water_body);
         // The kind's fall, authored (rt_transmit.hlsl fall_water_light): never read off its deep colour.
-        const float fall[4] = {o.fall_absorb / water::kFallStrandWay, o.fall_scatter / water::kFallStrandWay, 0.0f, 0.0f};
+        const float fall[4] = {o.fall_absorb / water::kFallStrandWay, o.fall_scatter / water::kFallStrandWay, in.texture_level, 0.0f};
         std::copy(std::begin(fall), std::end(fall), fc.fall);
     }
     std::memcpy(fc.lens, in.lens, sizeof(fc.lens));          // rt_apply.hlsl rt_lens

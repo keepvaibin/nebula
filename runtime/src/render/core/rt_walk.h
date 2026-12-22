@@ -1115,6 +1115,9 @@ struct RtFrameInput {
     // The size the scene's targets are made at, the picture in their corner where dynamic resolution draws less (0: the
     // picture's own). The walk's images are made at it, so a step of the resolution makes none and drops no history.
     unsigned image_width = 0u, image_height = 0u;
+    // Added to a map's level (g_fall.z): the raster's frame bias, negative under an upscaler that shows more pixels
+    // than are traced.
+    float texture_level = 0.0f;
     rt::TextureView depth{};           // the renderer's scene depth (t5)
     rt::TextureView sky{};             // the sky picture (t7, RenderCore::rt_sky_capture); texture null: none this frame
     // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
