@@ -15,7 +15,8 @@
 #   warp       a screen-warp layer standing in for refraction (H3): deleted (W2)
 #   bed        a bed layer warped to fake the light's wobble through water (H4): deleted, the bed is lit through the body
 #   mirror     a planar mirror standing in for a body's reflection (H5): deleted (W2), the body's interface reflects
-#   solid      an opaque, depth-writing wall in a water model: kept as geometry, never water (GxCupMat, Tube2_v, TubuOut_v)
+#   solid      an opaque, depth-writing wall in a water model: kept as geometry, no water body of its own (GxCupMat,
+#              Tube2_v, TubuOut_v). What it is made of is materials.tsv's: water, as the game shows it (the sky through it).
 #   actor      a fluid carried or thrown by an actor (a tank, a jet, a bullet, a geyser): shaded as its class, no body
 #   notfluid   a census row of a fluid family that is no fluid surface (a fireball, a sun, a sky's painted water)
 #   unplaced   a fluid model no stage places (§11.3): the cooker refuses a stage that does
@@ -28,7 +29,7 @@ model	material	class	role	body	medium	waves	note
 # Beach Bowl (HeavenlyBeachGalaxy): one bowl body (OceanBowl), a main fall, the cup's overflow curtain (audit 03 §2.2).
 heavenlybeachplanetwater	CxSeaMat	Water	superseded	Bowl	sea	0.45	the bowl's sea sheet: the OceanBowl body is the one interface
 heavenlybeachplanetwater	FxSeaMatBuckFace	Water	twin	Bowl	sea	0.45	CxSeaMat's back face
-heavenlybeachplanetwater	GxCupMat	none	solid	-	none	-	an opaque, depth-writing cup, not shallows (§2.2): a solid wall
+heavenlybeachplanetwater	GxCupMat	none	solid	-	none	-	an opaque, depth-writing cup, not shallows (§2.2): no body of its own
 heavenlybeachplanetwater	BxCupMatBackFace	none	solid	-	none	-	the cup's back face: the same solid wall
 heavenlybeachplanetwater	DxFallMat_v_x	Water	surface	River:main	river	1	the two level reaches above the falls, y 2350 and 1064 to 1180: nothing of it falls
 heavenlybeachplanetwater	ExFallMatSplash_v	Water	fall	Fall:main	river	-	the two falling sheets, y 3744 to 1180 and 1189 to 0

@@ -218,23 +218,30 @@ fn pbr_means(ir: &ModelIr, m: &MaterialIr, p: &PbrMaterial) -> hit_record::PbrMe
     means
 }
 
-/// Whether a material is reviewed as a metal: the family of the substance its row of materials.tsv names (by its
-/// signature, as the surface record is made: pbr_pack.rs made_of). None: no row is its (a mod's model).
-fn reviewed_metal(ir: &ModelIr, stem: &str, material: usize) -> Option<bool> {
-    use super::materials_table::{shipped, Family, Shipped};
+/// What materials.tsv says of each material of `ir`, by its signature as the surface record is made (pbr_pack.rs
+/// made_of). None: no row is its (a mod's model, a glTF material).
+pub fn table_surfaces(ir: &ModelIr, stem: &str) -> Vec<Option<hit_record::OfTable>> {
+    use super::materials_table::{shipped, Shipped};
     static SHIPPED: std::sync::OnceLock<Option<Shipped>> = std::sync::OnceLock::new();
-    let tables = SHIPPED.get_or_init(|| shipped().ok()).as_ref()?;
-    let m = ir.materials.get(material)?;
-    let split = super::art_split::split(m).ok()?;
-    let signature = super::debake_map::Laid::new(ir).ok()?.signature(m, &split).0;
+    let none = || ir.materials.iter().map(|_| None).collect();
+    if !ir.pbr.is_empty() {
+        return none();
+    }
+    let (Some(tables), Ok(laid)) = (SHIPPED.get_or_init(|| shipped().ok()).as_ref(), super::debake_map::Laid::new(ir)) else { return none() };
     let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    let row = tables.materials.row(signature, &model, &m.name)?;
-    Some(tables.substances.get(&row.substance)?.family == Family::Metal)
+    ir.materials
+        .iter()
+        .map(|m| {
+            let split = super::art_split::split(m).ok()?;
+            let row = tables.materials.row(laid.signature(m, &split).0, &model, &m.name)?;
+            Some(hit_record::OfTable::new(row, tables.substances.get(&row.substance)?))
+        })
+        .collect()
 }
 
 /// A reading as the cook finishes it (hit_record::finish, then the art's numbers): the painted reflection's map gives
 /// its colour and, for metal and gloss, the roughness.
-pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32, vertex: [f32; 3], r: &mut Reading) {
+pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_record::OfTable>, thickness: f32, vertex: [f32; 3], r: &mut Reading) {
     use hit_record::{mean_colour, roughness_of_map};
     let Some(m) = ir.materials.get(material) else { return };
     // Its colour as its stages give it, before a metal's rules take another (hit_record::review_unmetal).
@@ -273,9 +280,15 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     hit_record::being_coat_rule(being, r);
     let ray = &m.ray;
     let was_metal = r.class == Class::Metal;
-    hit_record::finish_with(stem, &m.name, thickness, ray, r);
-    // A far twin looks as its near model does.
-    hit_record::follow_twin(stem, &m.name, r, &|| reviewed_metal(ir, stem, material));
+    hit_record::finish_with_table(table, stem, &m.name, thickness, ray, r);
+    // A far twin looks as its near model does: one with a row of materials.tsv keeps its own class and numbers, and
+    // takes the rest (its tint, its waves).
+    let own = table.map(|_| r.clone());
+    hit_record::follow_twin(stem, &m.name, r);
+    if let Some(own) = own {
+        (r.class, r.roughness, r.metal, r.ior, r.transmission) = (own.class, own.roughness, own.metal, own.ior, own.transmission);
+        (r.metal_kind, r.decided, r.rule) = (own.metal_kind, own.decided, own.rule);
+    }
     // A glTF material is read from its own numbers (pbr_reading): no painted sheen, face rule or metal kind by name;
     // a metal kind its `ray` names is applied as for the game's metals.
     if !ir.pbr.is_empty() {
@@ -291,12 +304,12 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     let reviewed = r.rule == hit_record::REVIEW_RULE;
     // The body under a painted sheen mirrors for real (the sheen is not drawn while tracing).
     if let Some(hit_record::SheenRole::Body { kind, .. }) = hit_record::sheen_roles_kept(ir, stem).get(material).copied() {
-        if !face && !reviewed {
+        if !face && !reviewed && table.is_none() {
             hit_record::promote_sheen_body(kind, r);
         }
     }
     // A review row (an ice being's) is kept on its face too.
-    if face && r.rule != "the review (rt_materials.tsv)" {
+    if face && table.is_none() && r.rule != "the review (RtMaterials.tsv)" {
         hit_record::face_plain(r);
     }
     // Painted metal, never bare (rt_census.rs painted_not_bare): a metal whose paint, what the game shows of it, is
@@ -305,7 +318,8 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // row names stands; its colour stays its stages' (its program kept, keep_program).
     let paint = hit_record::paint_colour(m, &|n| means.get(usize::from(n)).copied().flatten(), vertex);
     let model = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
-    if super::rt_census::under_painted_metal_law(r.class, r.metal)
+    if table.is_none()
+        && super::rt_census::under_painted_metal_law(r.class, r.metal)
         && (super::rt_census::painted_not_bare(paint) || super::rt_marks::material(&m.name).has(super::rt_marks::PAINT))
         && !super::rt_census::painted_metal_exempt(&model, &m.name, r.metal_kind)
     {
@@ -326,7 +340,10 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
         hit_record::metal_kind_over_paint(named_kind, [map[0], map[1], map[2]], r);
     }
     // An unlit tone shows itself (hit_record::unlit_tone_rule), whatever a review row named it but a bare metal.
-    hit_record::unlit_tone_rule(m, r);
+    if table.is_none() || matches!(r.class, Class::Gloss | Class::Dielectric) {
+        hit_record::unlit_tone_rule(m, r);
+        r.roughness = table.map_or(r.roughness, |t| t.surface.roughness);
+    }
     hit_record::review_unmetal(reviewed && was_metal, art, r);
     hit_record::coat_in_its_sheen(reviewed, r);
     hit_record::coat_of_kind(reviewed, r);
@@ -347,7 +364,7 @@ pub(crate) fn metal_base_of_map(base: [f32; 3], hue: [f32; 3]) -> [f32; 3] {
 }
 
 /// Each of a material's maps' level 0 mean (RGBA, 0 to 1), by its map number; None where the map cannot be read.
-fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
+pub(super) fn map_means(ir: &ModelIr, m: &MaterialIr) -> Vec<Option<[f32; 4]>> {
     m.textures
         .iter()
         .map(|&t| {
@@ -666,7 +683,7 @@ pub fn flags2(m: &MaterialIr, r: &Reading, unpainted: bool) -> u8 {
         | (if r.hot_hue && r.class != Class::Emissive { HIT2_HOT_HUE } else { 0 })
 }
 
-/// A review's painted row of kind art (rt_materials.tsv): it shows its art as the game draws it, never lit by the tracer.
+/// A review's painted row of kind art (RtMaterials.tsv): it shows its art as the game draws it, never lit by the tracer.
 pub fn painted_as_art(r: &Reading) -> bool {
     r.class == Class::Painted && r.metal_kind == 255 && r.rule == hit_record::REVIEW_RULE
 }
@@ -898,7 +915,7 @@ pub fn as_traced<'a>(ir: &ModelIr, stem: &str, material: usize, m: &'a MaterialI
 /// A material's whole reading (`m`: as_traced's), and the colour its stages give as read (a rule or a review that gives
 /// another keeps its own: no program). Both writers of a material's numbers take it, the tracer's record (rtmt) and the
 /// surface record (pbr_pack.rs): what is decided of a surface is read once, one way.
-pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, m: &MaterialIr, thickness: f32, vertex: [f32; 3]) -> (Reading, [f32; 3]) {
+pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_record::OfTable>, m: &MaterialIr, thickness: f32, vertex: [f32; 3]) -> (Reading, [f32; 3]) {
     // A glTF material says its numbers itself; the game's are read from their stages.
     let mut r = match ir.pbr.get(material) {
         Some(p) => hit_record::pbr_reading(p, &pbr_means(ir, m, p)),
@@ -909,7 +926,7 @@ pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, m: &MaterialIr, thi
     if m.surface.is_some() {
         hit_record::apply_ray_rows(&mut r, &m.ray);
     }
-    finish_reading(ir, stem, material, thickness, vertex, &mut r);
+    finish_reading(ir, stem, material, table, thickness, vertex, &mut r);
     (r, read_base)
 }
 
@@ -927,6 +944,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
     }
     let vertex_means = vertex_means(ir, meshes);
+    let tables = table_surfaces(ir, stem);
     let sheens = if ir.pbr.is_empty() { hit_record::sheen_roles_kept(ir, stem) } else { Vec::new() };
     let mut records = Vec::with_capacity(ir.materials.len() * RTMT_BYTES);
     let mut stages: Vec<u8> = Vec::new();
@@ -936,7 +954,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         let m: &MaterialIr = &m;
         let count = if ir.pbr.get(i).is_some() { 0 } else { (m.pixel_stage_count as usize).min(m.stages.len()) };
         let vertex = vertex_means[i];
-        let (mut r, read_base) = reading_of(ir, stem, i, m, measures[i].thickness(), vertex);
+        let (mut r, read_base) = reading_of(ir, stem, i, tables[i].as_ref(), m, measures[i].thickness(), vertex);
         // A gem is as thick as its own solid, or an open sheet's wall (rt_census::gem_thickness).
         if super::rt_census::is_gem(r.class == Class::Glass, r.ior) {
             r.thickness = super::rt_census::gem_thickness(measures[i].thickness(), measures[i].closed);

@@ -10,7 +10,7 @@
 use super::rt_marks;
 use super::pack_tables;
 use super::material_marks::{evaluate, hue_saturation, luminance, normal_maps};
-use super::materials_table::copy_of;
+use super::materials_table::{self, copy_of, Family, Substance, Transport};
 use super::model_ir::{read_file, MaterialIr, ModelIr, PbrMaterial, Source, StageIr, NONE, PBR_BLEND, PBR_DOUBLE_SIDED, PBR_MASK, PBR_UNLIT};
 use super::Stats;
 use std::collections::BTreeMap;
@@ -159,7 +159,7 @@ pub struct Reading {
     pub env_tint: [f32; 3],
     /// The map read through the normal, 255 none.
     pub env_map: u8,
-    /// The review's numbers (rt_materials.tsv); below 0: the class's own.
+    /// The review's numbers (RtMaterials.tsv); below 0: the class's own.
     pub body: f32,
     pub shine: f32,
     pub tint_keep: f32,
@@ -279,13 +279,14 @@ pub fn twins_read(bytes: &[u8]) -> Option<ModelIr> {
 pub fn twins_put(name: &str, ir: &ModelIr) {
     let stem = name.rsplit('/').next().unwrap_or(name);
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
+    let tables = super::rt_measure::table_surfaces(ir, &stem);
     let materials: Vec<(String, Reading)> = ir
         .materials
         .iter()
         .enumerate()
         .map(|(i, m)| {
             let mut r = read(m);
-            super::rt_measure::finish_reading(ir, &stem, i, 0.0, [0.5; 3], &mut r);
+            super::rt_measure::finish_reading(ir, &stem, i, tables[i].as_ref(), 0.0, [0.5; 3], &mut r);
             (m.name.to_ascii_lowercase(), r)
         })
         .collect();
@@ -340,18 +341,15 @@ pub fn twin_of(stem: &str, material: &str, by_name: bool) -> Option<(String, Str
 /// magma (koopavs3cylinderinsideplanetlow magma_lod_v) a hot body, where the near model's most common class would
 /// have made each an opaque dielectric.
 pub const OWN_ROW_RULES: [&str; 4] =
-    ["the review (rt_materials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun (rt_marks.tsv)"];
+    ["the review (RtMaterials.tsv)", "water (rt_water.tsv)", "falling water or foam (rt_water.tsv)", "lava or a sun (rt_marks.tsv)"];
 
 /// A far twin's material takes its near model's class and numbers (twin_of), unless its own row chose its class
 /// (OWN_ROW_RULES). Its colour, maps and emission stay its own. A material the near model has no material of its name
 /// for takes the near model's most common class only where that is not a clear one (glass, water, translucent) over an
 /// opaque reading of its own: Good Egg's far capsule model holds its tower's blocks too, and by the near model's most
-/// common class, the capsule's ice, every block of the tower was traced as ice glass (RTQA-005). Nor where that class is
-/// metal and the far material is reviewed as no metal (`own_metal` Some(false): its row of materials.tsv names a substance
-/// that is none): the grass, rock and earth of holeplanetlow (its near model's parts are iron) and the eyes of the gold
-/// Chomp's breaking model were bare metal to both the tracer's record and the surface's (RC11 4.2). One no row names
-/// (`own_metal` None: a mod's) follows its near model as before. `own_metal` is asked only where it settles something.
-pub fn follow_twin(stem: &str, material: &str, r: &mut Reading, own_metal: &dyn Fn() -> Option<bool>) {
+/// common class, the capsule's ice, every block of the tower was traced as ice glass (RTQA-005).
+/// A material with a row of materials.tsv keeps the class and numbers its row gives (rt_measure.rs finish_reading).
+pub fn follow_twin(stem: &str, material: &str, r: &mut Reading) {
     if OWN_ROW_RULES.contains(&r.rule) {
         return;
     }
@@ -359,9 +357,6 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading, own_metal: &dyn 
     let clear = |c: Class| matches!(c, Class::Glass | Class::Water | Class::WaterFoam | Class::Translucent);
     let named = near_name == material.to_ascii_lowercase();
     if !named && clear(near.class) && !clear(r.class) {
-        return;
-    }
-    if !named && near.class == Class::Metal && own_metal() == Some(false) {
         return;
     }
     r.class = near.class;
@@ -654,7 +649,7 @@ pub fn sheen_roles_kept(ir: &ModelIr, stem: &str) -> Vec<SheenRole> {
 }
 
 /// The rule a review row's class leaves on a reading (ReviewTable::apply).
-pub const REVIEW_RULE: &str = "the review (rt_materials.tsv)";
+pub const REVIEW_RULE: &str = "the review (RtMaterials.tsv)";
 
 /// A review's gloss of kind art over a painted reflection (rt_census.rs TIER_C, a hero collectible: a coin, a Launch
 /// Star): its colour the painted reflection's hue, the gold or purple the game paints it, at its own brightness but
@@ -928,6 +923,14 @@ fn raster_colour_with(m: &MaterialIr, code: u8, light: f32, vertex: f32) -> [f32
 pub fn paint_colour(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>, vertex: [f32; 3]) -> [f32; 3] {
     let map = |n: u8| mean(n).unwrap_or([0.5, 0.5, 0.5, 1.0]);
     let out = evaluate(m, &map, &|code| raster_colour_rgb(m, code, 1.0, [vertex[0], vertex[1], vertex[2], 1.0]));
+    [out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0))
+}
+
+/// paint_colour with no light but the channels' ambient: the colour a program makes where it does not wash out white.
+#[cfg(test)]
+pub fn shade_colour(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>, vertex: [f32; 3]) -> [f32; 3] {
+    let map = |n: u8| mean(n).unwrap_or([0.5, 0.5, 0.5, 1.0]);
+    let out = evaluate(m, &map, &|code| raster_colour_rgb(m, code, 0.0, [vertex[0], vertex[1], vertex[2], 1.0]));
     [out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0))
 }
 
@@ -1689,6 +1692,99 @@ pub(crate) fn name_matches(pattern: &str, name: &str) -> bool {
     }
 }
 
+/// What the tracer takes a surface for: its finished record's numbers and the family of its substance. One answer for the
+/// two things the cook writes of a surface (the record and the tracer's class), so they cannot part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Traced {
+    pub class: Class,
+    pub roughness: f32,
+    pub metal: f32,
+    pub ior: f32,
+}
+
+pub fn traced_of(s: &materials_table::Surface, family: Family) -> Traced {
+    let clear = s.transport != Transport::Opaque;
+    let class = if family == Family::Metal || s.metalness >= 0.5 {
+        Class::Metal
+    } else {
+        match family {
+            Family::Water if clear => Class::Water,
+            Family::Water => Class::WaterFoam,
+            Family::Glass | Family::Gem | Family::Ice | Family::Film if clear => Class::Glass,
+            Family::Ghost | Family::Membrane | Family::Liquid if clear => Class::Translucent,
+            _ if s.coat > 0.0 || s.roughness < 0.5 => Class::Gloss,
+            _ => Class::Dielectric,
+        }
+    };
+    Traced { class, roughness: s.roughness, metal: s.metalness, ior: s.ior }
+}
+
+/// What materials.tsv says of one material (rt_measure::table_surfaces): the surface its record is made of and what it
+/// is made of.
+#[derive(Clone, Copy, Debug)]
+pub struct OfTable {
+    pub surface: materials_table::Surface,
+    pub family: Family,
+}
+
+impl OfTable {
+    pub fn new(row: &materials_table::Row, substance: &Substance) -> OfTable {
+        OfTable { surface: materials_table::surface(row, substance, materials_table::ArtColour::MAP), family: substance.family }
+    }
+}
+
+/// The class a material with a row of materials.tsv is traced as: what its substance is (traced_of), whatever the cook
+/// had guessed from its stages or an older review row had said (`read`). What a substance cannot say stays as read: a
+/// light, a picture that shows itself (a review row's `painted`, or an unlit one on no metal or glass), what only adds
+/// light (blend 2), what is drawn through (a blend over the frame), and water whitened by its fall.
+pub fn table_class(read: Class, reviewed: bool, blend: u8, family: Family, wanted: Class) -> Class {
+    let opaque = matches!(wanted, Class::Gloss | Class::Dielectric);
+    match read {
+        Class::Emissive => read,
+        _ if family == Family::None || blend == 2 => read,
+        // A membrane (a wing, a film) is lit. Drawn blended it is the thin kind of glass, which the clear layer
+        // lights: as translucent the game's own unlit draw stayed, and shone in the dark. Cut out or opaque it is a
+        // surface like any other.
+        _ if family == Family::Membrane => if blend == 1 { Class::Glass } else { Class::Gloss },
+        Class::Painted if opaque || reviewed && wanted != Class::Metal => read,
+        Class::Translucent | Class::Glass if blend != 0 && (opaque || wanted == Class::Metal) => Class::Translucent,
+        Class::WaterFoam if wanted == Class::Water => read,
+        _ => wanted,
+    }
+}
+
+/// The table's last word over the cook's guesses and the shipped review rows: the class its substance is, and the
+/// record's own numbers, so the tracer and the surface record say one thing of the surface.
+fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
+    let reviewed = r.rule == REVIEW_RULE;
+    let class = table_class(r.class, reviewed, r.signals.blend, t.family, traced_of(&t.surface, t.family).class);
+    if class != r.class {
+        r.class = class;
+        r.transmission = if matches!(class, Class::Glass | Class::Water) { 1.0 } else { 0.0 };
+        r.rule = TABLE_RULE;
+        // The clear classes' own: untinted, and a shell where its name gives no body of its own (finish_with_layers).
+        if matches!(class, Class::Glass | Class::Water) && t.family != Family::Membrane {
+            r.tint_keep = 0.0;
+        }
+        if class == Class::Glass && clear_kind(stem, &name.to_ascii_lowercase()).1.is_none() && t.surface.ior < 1.7 {
+            r.thickness = 0.0;
+        }
+    }
+    r.roughness = t.surface.roughness;
+    r.metal = t.surface.metalness;
+    r.ior = t.surface.ior;
+    if r.class == Class::Metal {
+        // The kind whose reflectance is nearest the record's (METAL_KINDS), or its art's colour.
+        let off = |f0: [f32; 3]| (0..3).map(|c| (f0[c] - t.surface.f0[c]).abs()).sum::<f32>();
+        let nearest = METAL_KINDS.iter().enumerate().min_by(|a, b| off(a.1 .1).total_cmp(&off(b.1 .1)));
+        r.metal_kind = if t.surface.f0_from_art { 255 } else { nearest.map_or(255, |(k, _)| k as u8 + 1) };
+    }
+    // What the shipped row decided of the numbers is the table's now; its colour stays decided.
+    r.decided = Decided { colour: r.decided.colour, ..Default::default() };
+}
+
+pub const TABLE_RULE: &str = "what it is made of (materials.tsv)";
+
 /// What the tables say of the material `name` of the model `stem` (its file stem): water first, then the review's
 /// overrides, last. `measured`: the thickness its meshes give.
 pub fn finish(stem: &str, name: &str, measured: f32, r: &mut Reading) {
@@ -1700,6 +1796,12 @@ pub fn finish(stem: &str, name: &str, measured: f32, r: &mut Reading) {
 /// The tables are the shipped ones with a pack's over them while a pack cooks (pack_tables.rs): a pack's water row for
 /// the material stands over the shipped one, and its review rows apply after the shipped rows, field by field.
 pub fn finish_with(stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
+    finish_with_table(None, stem, name, measured, ray, r);
+}
+
+/// finish_with for a material with a row of materials.tsv (`table`): the row has the last word over the guesses, and a
+/// pack's rows come after it.
+pub fn finish_with_table(table: Option<&OfTable>, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
     let packs = pack_tables::current();
     let mut water = vec![WaterTable::shipped()];
     let mut review = vec![ReviewTable::shipped()];
@@ -1707,7 +1809,7 @@ pub fn finish_with(stem: &str, name: &str, measured: f32, ray: &super::model_ir:
         water.extend(packs.water.iter());
         review.extend(packs.materials.iter());
     }
-    finish_with_layers(&water, &review, stem, name, measured, ray, r);
+    finish_with_layers(&water, &review, table, stem, name, measured, ray, r);
 }
 
 /// Whether a review row (the shipped table's, then a cooking pack's) gives the material `name` of the model `stem` the
@@ -1735,12 +1837,13 @@ pub fn sprite_as_reflection(m: &MaterialIr) -> MaterialIr {
 #[cfg(test)]
 fn finish_with_tables(water: &WaterTable, review_table: &str, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
     let review = if review_table.is_empty() { ReviewTable::default() } else { ReviewTable::parse(review_table, "a test's table").unwrap() };
-    finish_with_layers(&[water], &[&review], stem, name, measured, ray, r);
+    finish_with_layers(&[water], &[&review], None, stem, name, measured, ray, r);
 }
 
 /// finish_with over layers of water and review tables, the lowest first: the highest layer's water row for the
 /// material is the one that stands, each layer's review rows apply in turn.
-fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
+#[allow(clippy::too_many_arguments)]
+fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], table: Option<&OfTable>, stem: &str, name: &str, measured: f32, ray: &super::model_ir::RayRows, r: &mut Reading) {
     let stem = stem.split('.').next().unwrap_or(stem).to_ascii_lowercase();
     r.thickness = measured;
     let water_row = water.iter().rev().find_map(|table| table.row_for(&stem, name));
@@ -1807,8 +1910,12 @@ fn finish_with_layers(water: &[&WaterTable], review: &[&ReviewTable], stem: &str
         r.rule = "an eye: a wet gloss";
     }
     ray_numbers(r, ray);
-    for table in review {
-        table.apply(&stem, name, r);
+    // The shipped review rows (the first layer), the real table over them (`table`), a pack's rows over both.
+    for (layer, rows) in review.iter().enumerate() {
+        rows.apply(&stem, name, r);
+        if let Some(table) = table.filter(|_| layer == 0) {
+            table_settles(table, &stem, name, r);
+        }
     }
 }
 
@@ -2546,6 +2653,59 @@ lake	Body	painted				0.24 0.51 0.68
         }
     }
 
+    /// The real table has the last word over the shipped review rows for the class and the numbers, and a pack's rows
+    /// stand over both.
+    #[test]
+    fn the_real_table_stands_over_the_shipped_row_and_a_packs_row_over_both() {
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let paint = tables.substances.get("painted-metal").unwrap();
+        let of = OfTable { surface: paint.surface, family: paint.family };
+        let head = "model\tmaterial\tclass\troughness\tmetal\n";
+        let shipped = ReviewTable::parse(&format!("{head}pipe\tMat_v\tmetal\t0.14\t1\n"), "shipped").unwrap();
+        let read_over = |layers: &[&ReviewTable]| {
+            let mut r = read(&painted());
+            finish_with_layers(&[WaterTable::shipped()], layers, Some(&of), "pipe", "Mat_v", 0.0, &Default::default(), &mut r);
+            r
+        };
+        let r = read_over(&[&shipped]);
+        assert_eq!((r.metal, r.roughness, r.ior), (of.surface.metalness, of.surface.roughness, of.surface.ior));
+        assert_eq!(r.class, traced_of(&of.surface, of.family).class);
+        assert_ne!(r.class, Class::Metal, "a shipped row made paint a bare metal");
+        let pack = ReviewTable::parse(&format!("{head}pipe\tMat_v\tmetal\t0.22\t1\n"), "a pack").unwrap();
+        let r = read_over(&[&shipped, &pack]);
+        assert_eq!((r.class, r.metal, r.roughness), (Class::Metal, 1.0, 0.22), "a mod's row no longer lies on top");
+    }
+
+    #[test]
+    fn a_substance_does_not_undo_a_light_or_a_see_through_draw() {
+        assert_eq!(table_class(Class::Emissive, true, 0, Family::Metal, Class::Metal), Class::Emissive);
+        assert_eq!(table_class(Class::Translucent, false, 1, Family::Paint, Class::Gloss), Class::Translucent);
+        assert_eq!(table_class(Class::Gloss, true, 0, Family::Metal, Class::Metal), Class::Metal);
+        assert_eq!(table_class(Class::Metal, true, 0, Family::Paint, Class::Gloss), Class::Gloss);
+        // A wing drawn blended is lit as thin glass; a butterfly's cut-out wing is a lit surface.
+        assert_eq!(table_class(Class::Translucent, true, 1, Family::Membrane, Class::Translucent), Class::Glass);
+        assert_eq!(table_class(Class::Painted, false, 0, Family::Membrane, Class::Translucent), Class::Gloss);
+    }
+
+    /// The sea cups under Beach Bowl's and Buoy Base's seas and the walls of Sea Slide's ring of water are water to
+    /// both tables that say what they are.
+    #[test]
+    fn the_sea_cups_and_channel_walls_are_water() {
+        let tables = super::super::census_invariants::shipped().unwrap();
+        for (signature, model, material) in [
+            (0x6669a71a17e7cff8u64, "floaterlandplanetwater", "GxCupMat"),
+            (0x6669a71a17e7cff8, "floaterlandplanetwater", "BxCupMatBackFace"),
+            (0xd4b568f3ae87454b, "heavenlybeachplanetwater", "GxCupMat"),
+            (0xfee2ce17c9de4894, "heavenlybeachplanetwater", "BxCupMatBackFace"),
+            (0x47ad1842ca784e06, "oceanringplanet", "Tube2_v"),
+            (0x47ad1842ca784e06, "oceanringplanet", "TubuOut_v"),
+        ] {
+            let row = tables.materials.row(signature, model, material).unwrap();
+            assert_eq!(row.substance, "water", "{model} {material}: materials.tsv");
+            assert!(WaterTable::shipped().row_for(model, material).is_some(), "{model} {material}: no row of rt_water.tsv");
+        }
+    }
+
     fn painted() -> MaterialIr {
         let mut m = MaterialIr { pixel_stage_count: 1, channel_count: 1, depth_write: 1, cull: 2, alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         let mut s = stage([15, 15, 15, 10], [7, 7, 7, 5]);
@@ -3008,23 +3168,23 @@ lake	Body	painted				0.24 0.51 0.68
         twins.bloom.insert("testtwin".into(), ["grass_v".to_string()].into_iter().collect());
         *TWINS.write().unwrap() = Some(twins);
         let mut far = read(&painted());
-        follow_twin("testtwinlow", "Road_v", &mut far, &|| None);
+        follow_twin("testtwinlow", "Road_v", &mut far);
         assert!(far.class == Class::Gloss && far.roughness == 0.1 && far.rule == "its near twin's");
         assert_eq!((far.twin_backface, far.wave_scale), (true, 0.3), "a far twin's water is its near model's: no pop");
         let mut other = read(&painted());
         other.class = Class::Metal;
-        follow_twin("testtwinmiddle", "Lod_v", &mut other, &|| None);
+        follow_twin("testtwinmiddle", "Lod_v", &mut other);
         assert_eq!(other.class, plain.class, "the near model's most common class");
         let mut none = read(&painted());
         none.class = Class::Metal;
-        follow_twin("othermodellow", "Road_v", &mut none, &|| None);
+        follow_twin("othermodellow", "Road_v", &mut none);
         assert_eq!(none.class, Class::Metal);
         // A far twin's own water row or lava name keeps its class over the near model's most common one.
         for (rule, class) in [("water (rt_water.tsv)", Class::Water), ("falling water or foam (rt_water.tsv)", Class::WaterFoam),
                               ("lava or a sun (rt_marks.tsv)", Class::Emissive)] {
             let mut own = read(&painted());
             (own.class, own.rule) = (class, rule);
-            follow_twin("testtwinlow", "Water_low_v", &mut own, &|| None);
+            follow_twin("testtwinlow", "Water_low_v", &mut own);
             assert!(own.class == class && own.rule == rule, "{rule}: {:?}", own.class);
         }
         assert_eq!(glow_with_rule("testtwin", "Grass_v", &plain).1, GLOW_BLOOM);
@@ -3039,31 +3199,15 @@ lake	Body	painted				0.24 0.51 0.68
         let mut block = read(&painted());
         block.class = Class::Dielectric;
         let own_rule = block.rule;
-        follow_twin("testcapsulelow", "lambert2_v", &mut block, &|| None);
+        follow_twin("testcapsulelow", "lambert2_v", &mut block);
         assert!(block.class == Class::Dielectric && block.rule == own_rule, "an opaque block stays opaque: {:?}", block.class);
         let mut named = read(&painted());
-        follow_twin("testcapsulelow", "IceMat_v", &mut named, &|| None);
+        follow_twin("testcapsulelow", "IceMat_v", &mut named);
         assert!(named.class == Class::Glass && named.ior == 1.31, "the same name takes the near ice");
         let mut clear_own = read(&painted());
         clear_own.class = Class::Translucent;
-        follow_twin("testcapsulelow", "Shell_v", &mut clear_own, &|| None);
+        follow_twin("testcapsulelow", "Shell_v", &mut clear_own);
         assert_eq!(clear_own.class, Class::Glass, "a clear far material takes the near model's clear class");
-        // A near model mostly metal (holeplanet's iron): a far material of another name that is reviewed as no metal keeps
-        // its own reading, whatever it was read as; one reviewed as metal, one no row names, and one of the same name
-        // take the near metal.
-        let mut iron = read(&painted());
-        (iron.class, iron.metal, iron.roughness) = (Class::Metal, 1.0, 0.45);
-        TWINS.write().unwrap().as_mut().unwrap().near.insert("testiron".into(),
-            vec![("iron01_v".into(), iron.clone()), ("iron02_v".into(), iron.clone()), ("paint_v".into(), gloss.clone())]);
-        for (name, own_metal, metal) in [("lambert153_v", Some(false), false), ("Body_v", Some(true), true), ("ModPart", None, true), ("Iron01_v", Some(false), true)] {
-            let mut far = read(&painted());
-            (far.class, far.metal) = (Class::Dielectric, 0.0);
-            follow_twin("testironlow", name, &mut far, &|| own_metal);
-            assert_eq!((far.class == Class::Metal, far.metal == 1.0), (metal, metal), "{name}, reviewed as metal {own_metal:?}");
-        }
-        let asked = std::cell::Cell::new(0);
-        follow_twin("testtwinlow", "Other_v", &mut read(&painted()), &|| { asked.set(asked.get() + 1); Some(false) });
-        assert_eq!(asked.get(), 0, "asked only where the near class is metal");
         twins_clear();
     }
 
