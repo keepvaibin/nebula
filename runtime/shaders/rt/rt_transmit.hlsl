@@ -147,14 +147,18 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
     }
     const float3 cast = own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
     const float ior = rt_clear_ior(at);
-    if (configured || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
+    const uint colour = g_items.Load(at + 48u);
+    // A row's cast is its colour; a white one says only how clear, and the art keeps the colour (the Observatory's pink
+    // walkway, whose row is a pane's).
+    const bool cast_given = configured && (colour & 0xF0F0F0u) != 0xF0F0F0u;
+    if (cast_given || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
         return max(cast, 1e-4f);  // a row's cast, an air body, ice (rt_clear.hlsl frosts it)
     }
-    // Dyed glass (the Observatory's walkways, the jewels round its doors, a green star): where its art is a saturated
-    // colour, what it passes is that hue with its brightest channel whole, as a dye takes the other two. Pale art keeps
-    // the light cast (a window, a dome): by that cast alone every colour of glass went white.
-    const uint colour = g_items.Load(at + 48u);
-    const float3 art = own ? layer.rgb : float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f;
+    // Dyed glass (the Observatory's walkways, a green star): where its art is a saturated colour, what it passes is that
+    // hue with its brightest channel whole, as a dye takes the other two. Pale art keeps the light cast (a window, a
+    // dome): by that cast alone every colour of glass went white.
+    const float3 art = layer.a > 0.5f * kRtLayerOwn ? layer.rgb
+                                                    : float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f;
     const float bright = max(art.r, max(art.g, art.b));
     const float dyed = bright > 0.1f ? smoothstep(kGlassPale, kGlassDyed, 1.0f - min(art.r, min(art.g, art.b)) / bright) : 0.0f;
     const float3 lin = rt_lin(art);
