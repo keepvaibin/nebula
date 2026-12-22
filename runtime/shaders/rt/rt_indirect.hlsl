@@ -107,35 +107,26 @@ void write_nothing(uint2 pixel, float way) {
     g_raw[pixel] = float4(1.0f, 1.0f, 1.0f, way);
 }
 
-// The frame before's reservoir of a pixel's point, its weight moved to where the pixel stands now (`x`); none (m 0) where another surface stood there.
-GiReservoir kept_before(int2 pixel, int2 size, float4 guide, float4 motion, float3 x) {
-    GiReservoir r;
-    r.at = r.n = r.light = float3(0.0f, 0.0f, 0.0f);
-    r.m = r.w = 0.0f;
-    const int2 at = int2(floor(float2(pixel) + 0.5f + motion.xy));
-    [branch] if (all(at >= 0) && all(at < size)) {
-        const float4 was = g_guide_before.Load(int3(at, 0));
-        [branch] if (was.a != 0.0f && was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.02f * motion.z + 1.0f) {
-            const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
-            r = gi_load(at, now_from_before);
-            const float moved = gi_jacobian(r.at, r.n, x, gi_drawn_from(at, was.r, now_from_before));
-            r.w *= max(moved, 0.0f);
-            r.m = moved > 0.0f ? r.m : 0.0f;
-        }
-    }
-    return r;
-}
-
 // A pixel the checkerboard leaves out: the frame before's reservoir of its point is kept for the next, as it was.
 void left_out(int2 pixel, int2 size) {
     uint4 bits = uint4(0u, 0u, 0u, 0u);
     float4 weights = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float4 guide = g_guide.Load(int3(pixel, 0)), motion = g_motion.Load(int3(pixel, 0));
     if (g_pass.y != kModeSky && (g_pass.z & 1u) != 0u && guide.a != 0.0f && motion.z > 0.0f) {
-        const GiReservoir r = kept_before(pixel, size, guide, motion, gi_stands(pixel, guide.r));
-        if (r.m > 0.0f) {
-            bits = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
-            weights = float4(r.light, r.w);
+        const int2 at = int2(floor(float2(pixel) + 0.5f + motion.xy));
+        if (all(at >= 0) && all(at < size)) {
+            const float4 was = g_guide_before.Load(int3(at, 0));
+            const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
+            if (was.a != 0.0f && was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.02f * motion.z + 1.0f) {
+                GiReservoir r = gi_load(at, now_from_before);
+                // Its weight goes with it to where this pixel stands: the next frame takes it for this one's.
+                const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), gi_drawn_from(at, was.r, now_from_before));
+                r.w *= moved;
+                if (r.m > 0.0f && moved > 0.0f) {
+                    bits = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
+                    weights = float4(r.light, r.w);
+                }
+            }
         }
     }
     g_reservoirs[uint2(pixel)] = bits;
@@ -159,18 +150,7 @@ void indirect_at(int2 pixel, int2 size) {
     uint seed = rt_seed(id, g_more.y, 29u);
     const uint mode = g_pass.y;
     // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.
-    float3 dir = rt_cosine(n, rt_sample(id, g_more.y, kSampleIndirect));
-    // In one of its four rays the pixel looks at its kept sample again (gi_look_again).
-    GiReservoir kept;
-    kept.at = kept.n = kept.light = float3(0.0f, 0.0f, 0.0f);
-    kept.m = kept.w = 0.0f;
-    [branch] if (mode != kModeSky && (g_pass.z & 1u) != 0u && motion.z > 0.0f && !gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)) {
-        kept = kept_before(pixel, size, guide, motion, x);
-    }
-    const bool again = kept.m >= kLookAgainFrom && kept.w > 0.0f && dot(n, kept.at - x) > 0.0f;
-    if (again) {
-        dir = rt_safe_normalize(kept.at - (x + n * max(0.003f * s.away, 0.5f)), n);
-    }
+    const float3 dir = rt_cosine(n, rt_sample(id, g_more.y, kSampleIndirect));
     const float3 origin = rt_ray_origin(s, dir);
 
     if (mode == kModeSky) {
@@ -259,14 +239,6 @@ void indirect_at(int2 pixel, int2 size) {
         if (mode == kModeHigh) {
             fresh.light *= rt_water_way(from, dir, met == 2u ? far_ : kIndirectReach);
         }
-    }
-
-    [branch] if (again) {
-        const float3 today = gi_look_again(kept, fresh, x, n);
-        g_reservoirs[id] = uint4(asuint(rt_finite(kept.at)), gi_pack(rt_safe_normalize(kept.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(kept.m)));
-        g_weights[id] = rt_finite(float4(kept.light, min(rt_finite(kept.w), kMostWeight)));
-        g_raw[id] = rt_finite(float4(rt_radiance(today, kMostWeight), min(length(kept.at - x), kNoOccluder)));
-        return;
     }
 
     // The frame before's: its reservoir of the same surface, then neighbours' around it, one below Ultra and two there (none in the developer's

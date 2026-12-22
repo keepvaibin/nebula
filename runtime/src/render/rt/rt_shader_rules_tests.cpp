@@ -1893,15 +1893,9 @@ bool the_hot_passes_ask_for_less() {
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
-               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= max(moved, 0.0f);");
+               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= moved;");
     };
     ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, guide.r);\n", "s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
-    // In one of a pixel's four rays its kept sample is looked at again (rt_reuse_tests.cpp a_light_goes_out has the numbers). Planted: never.
-    const auto looks = [](const std::string& text) {
-        return holds(text, "!gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)) {\n        kept = kept_before(pixel, size, guide, motion, x);") &&
-               holds(text, "const bool again = kept.m >= kLookAgainFrom && ") && holds(text, "const float3 today = gi_look_again(kept, fresh, x, n);");
-    };
-    ok &= expect(looks(indirect) && !looks(changed(indirect, "const bool again = kept.m", "const bool again = false && kept.m")), "rt_indirect.hlsl: a kept sample's light is asked for again");
     // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
     const auto all_shown = [](const std::string& text) {
         return holds(text, "lerp(kept.light * kept.weight, all_light * arrives, all_shown)") && holds(text, "lerp(whole * kept.weight, all_shine * (arrives * good), all_shown)") &&

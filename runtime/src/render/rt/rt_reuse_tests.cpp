@@ -267,80 +267,6 @@ static void room(int frames) {
     judge("bounce light either side of a wall", x, got, truth, {-1.0f, -0.6f, -0.3f, -0.1f, 0.0f, 0.1f, 0.3f, 0.6f, 1.0f}, 0.02);
 }
 
-// A light over a floor goes out (rt_indirect.hlsl gi_look_again): how many of a pixel's rays later the floor has lost nine tenths of it, and that a light which
-// stays is as bright as plain rays make it. The fault: the kept samples keep the light they were found with.
-static void a_light_goes_out() {
-    constexpr int kRow = 512, kOut = 120, kFrames = 200;
-    bool lit = true;
-    const auto meets = [&](float x, float3 dir) {
-        GiReservoir r;
-        const float t = kRoomHigh / std::max(dir.z, 1e-6f);
-        r.at = {x + dir.x * t, dir.y * t, kRoomHigh};
-        r.n = {0.0f, 0.0f, -1.0f};
-        const float l = lit && std::abs(r.at.x) < 0.4f && std::abs(r.at.y) < 0.4f ? 20.0f : 0.1f;
-        r.light = {l, l, l};
-        r.m = 1.0f;
-        r.w = 0.0f;
-        return r;
-    };
-    GiReservoir nothing;
-    nothing.m = nothing.w = 0.0f;
-    std::vector<GiReservoir> before(kRow, nothing), now(kRow, nothing);
-    std::vector<double> mean(kFrames, 0.0);
-    double plain = 0.0, held = 0.0;
-    g_pixel = {0.0f, 0.0f, 0.0f};
-    const float wall = g_wall;
-    g_wall = 0.0f;
-    const auto place = [](int i) { return 0.2f * (static_cast<float>(i) + 0.5f) / kRow + 0.05f; };
-    for (int f = 0; f < kFrames; ++f) {
-        lit = f < kOut;
-        double all = 0.0;
-        int count = 0;
-        for (int i = 0; i < kRow; ++i) {
-            uint seed = rt_hash(static_cast<uint>(f) * 4096u + static_cast<uint>(i) + 7u);
-            const float3 at = {place(i), 0.0f, 0.0f};
-            const GiReservoir fresh = meets(at.x, rt_cosine(kUp, rt_random2(seed)));
-            if (lit) {
-                plain += static_cast<double>(fresh.light.x) / (kRow * kOut);
-            }
-            GiReservoir& r = now[static_cast<size_t>(i)];
-            GiReservoir kept = before[static_cast<size_t>(i)];
-            float3 shown;
-            if (!g_blind && f > 0 && !gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f), false) && kept.m >= kLookAgainFrom && kept.w > 0.0f) {
-                all += static_cast<double>(gi_look_again(kept, meets(at.x, normalize(kept.at - at)), at, kUp).x);
-                ++count;
-                r = kept;
-                continue;
-            }
-            GiOther others[3];
-            uint joined = 0u;
-            for (uint k = 0; k < 2u && f > 0; ++k) {
-                const int j = k == 0u ? i : i + static_cast<int>(std::floor((rt_random(seed) * 2.0f - 1.0f) * 16.0f + 0.5f));
-                if (j < 0 || j >= kRow) {
-                    continue;
-                }
-                others[joined] = {before[static_cast<size_t>(j)], {place(j), 0.0f, 0.0f}, kUp, k == 0u, true};
-                ++joined;
-            }
-            r = gi_shared(fresh, others, joined, at, kUp, 20.0f, shown, seed);
-            all += static_cast<double>(shown.x);
-            ++count;
-        }
-        mean[static_cast<size_t>(f)] = all / std::max(count, 1);
-        held += f >= 40 && f < kOut ? mean[static_cast<size_t>(f)] / (kOut - 40) : 0.0;
-        before.swap(now);
-    }
-    g_wall = wall;
-    int rays = 0;
-    while (kOut + rays < kFrames && mean[static_cast<size_t>(kOut + rays)] > 0.1 + 0.1 * (plain - 0.1)) {
-        ++rays;
-    }
-    const double bright = held / plain;
-    const bool good = g_blind ? rays > 12 : rays <= 8 && std::abs(bright - 1.0) < 0.03;
-    g_ok = g_ok && good;
-    std::printf("a light that goes out: nine tenths of it gone from the bounce after %d rays; while it stays %.3f of plain rays': %s\n", rays, bright, good ? (g_blind ? "refused" : "ok") : "FAIL");
-}
-
 // The pixel's own reservoir of the frame before was drawn by another pixel of its block, up to a pixel and a half away: over a wall's top
 // that one sees a light and the pixel does not. What is hidden from the pixel brings it nothing, its own history or a neighbour's; with the
 // wall gone, or lower, it brings its light; and over a moving eye each pixel takes what it sees itself. Planted (g_blind): what drew it is
@@ -1862,7 +1788,6 @@ int main() {
         rim();
         a_highlight_lights_every_way();
         a_wide_lobe_sees_no_speck();
-        a_light_goes_out();
         straddled();
         lamps(1, 20000);
         lamps(8, 20000);
