@@ -530,15 +530,6 @@ float rt_glow_thinness(const std::byte* vertices, std::uint32_t count, std::uint
 }
 
 using core::RtGlowLink;
-// Each link's share of its part's length (rt_emitters.h rt_chain_lengths).
-std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
-    std::vector<float> at(chain.size() * 3u), radius(chain.size());
-    for (std::size_t c = 0; c < chain.size(); ++c) {
-        std::copy_n(chain[c].at, 3u, at.data() + c * 3u);
-        radius[c] = chain[c].radius;
-    }
-    return core::rt_chain_lengths(at.data(), radius.data(), chain.size());
-}
 // A glow candidate's item where no traced body stands for it (a code-drawn glow the raster draws: an electric rail,
 // a warp pod's tube): a lamp if it is among the strongest, never an area light.
 constexpr std::uint32_t kRtGlowNoItem = 0xFFFFFFFFu;
@@ -4843,15 +4834,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 site_chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
                             }
                         });
-                        const std::vector<float> link_lengths = rt_glow_chain_lengths(site_chain);
+                        const std::vector<float> link_lengths = core::rt_glow_chain_lengths(site_chain);
                         for (std::size_t c = 0; c < site_chain.size(); ++c) {
                             core::RtLamp lamp;
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
-                            std::copy_n(site_chain[c].at, 3u, lamp.position);
-                            lamp.radius = site_chain[c].radius;
+                            core::rt_place_link(lamp, site_chain[c]);
                             std::copy_n(glow_colour, 3u, lamp.colour);
                             lamp.candela = per_metre * (link_lengths[c] / core::kRtUnitsPerMetre);
-                            lamp.kind = 1u;
                             lamp.slot = item.block;
                             rt_->frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
                         }
@@ -5371,17 +5360,15 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                  hot_rock ? ", hot rock" : "");
                 }
                 // Each link's share of the part's length (rt_chain_lengths): a per-metre strength over the part once.
-                const std::vector<float> link_lengths = rt_glow_chain_lengths(chain);
+                const std::vector<float> link_lengths = core::rt_glow_chain_lengths(chain);
                 for (std::size_t c = 0; c < chain.size(); ++c) {
                     core::RtLamp lamp;
                     lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(c));
-                    std::copy_n(chain[c].at, 3u, lamp.position);
-                    lamp.radius = chain[c].radius;
+                    core::rt_place_link(lamp, chain[c]);
                     std::copy_n(colour, 3u, lamp.colour);
-                    const float metres = chain[c].radius / core::kRtUnitsPerMetre;
+                    const float metres = std::max(chain[c].half, chain[c].radius) / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength * (link_lengths[c] / core::kRtUnitsPerMetre)
                                                    : -strength * 3.14159265f * metres * metres * kRtGlowShare;
-                    lamp.kind = 1u;
                     lamp.slot = item.block;
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
