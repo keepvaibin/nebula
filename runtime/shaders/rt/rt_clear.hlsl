@@ -118,9 +118,12 @@ static const float kMirrorLift = 0.02f;
 // With the pixel's spread alone a wave's mirror read the sky's and the shore's maps at their finest level where the
 // waves turn it by many pixels' worth: the far sea's reflections sparkled and crawled as the waves moved.
 static const float kMirrorConeTurns = 8.0f;
-// Ice: the least share of its frost body (light scattered by the ice's own crystals and bubbles) over the view
-// through, where its record gives less. Clear, with none, Freezeflame's ice read a sheet of window glass.
-static const float kIceFrost = 0.06f;
+// Ice: the share of its frost body (light scattered by the ice's own crystals and bubbles) over the view through, where
+// its record gives less. Its art says where it is rough: dark ice stays clear over what lies under it (kIceFrost), white
+// ice is frosted through (kIcePaintedFrost), between kIceArtFrom and kIceArtWhite of the art's linear luminance. At one
+// share of 0.06 Freezeflame's ice slide and Toy Time's floor read as a sheet of window glass: nothing to stand on.
+static const float kIceFrost = 0.2f, kIcePaintedFrost = 0.7f;
+static const float kIceArtFrom = 0.15f, kIceArtWhite = 0.6f;
 // A glaze or a frost lit softly: light comes through it from every side, so a face turned from the sun keeps
 // kGlazeWrap of the sun's light and the sun held off keeps kGlazeShade of it. Lit as an opaque face, a Starshroom's
 // window on its shaded side was a black void under its mirror (RTAAA-005).
@@ -477,8 +480,10 @@ void clear_pixel(uint3 id, bool lone) {
         // face: laid there it read as matte clay over every crystal with a body in its row (Space Junk's, Gusty
         // Garden's, the breakable ones), the mirror and the stone inside under it.
         if (mode == kOpticIce) {
-            const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, kIceFrost)));
-            under = lerp(rt_clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
+            const float3 art = rt_clear_body_art(at, g_layer_base.Load(here));
+            const float frost = lerp(kIceFrost, kIcePaintedFrost, smoothstep(kIceArtFrom, kIceArtWhite, luminance(art)));
+            const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, frost)));
+            under = lerp(art * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
