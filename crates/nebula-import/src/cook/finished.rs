@@ -1,0 +1,439 @@
+//! The finished colour picture of a surface: its art with every layer of it and its painted light taken out, made once
+//! by the importer and laid in the coordinate the tracer reads a record's maps by (rt_shade.hlsli rt_moved: the mesh's
+//! first coordinate through the colour map's matrix, rt_measure.rs base_coordinate). A record holds one map times a
+//! gain and a base; where the art mixes layers, or the cleaned texels are the ones to show, this picture is that map.
+
+use super::super::art_split::{self, Fetch, Node, Split};
+use super::super::debake::{luma, srgb_to_linear};
+use super::super::debake_map::{Art, At, Laid, Picture};
+use super::super::limits::NONE;
+use super::super::model_ir::MaterialIr;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The longest side of a made picture.
+pub const MOST: u32 = 1024;
+
+/// A record's map entry whose picture is in the game file's own surface section and not among the model's: the second
+/// hash of the entry, with the material's map numbers that went in as its low byte.
+pub const MADE_MARK: u64 = 0x4D41_4445_5049_4300;
+
+/// Why a material has no finished picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    /// Its art draws no picture of the mesh.
+    NoPicture,
+    /// A layer's coordinate is bent by another map each frame.
+    Warped,
+    /// A picture laid by something that is not a mesh coordinate (the normal, the place).
+    NotTheMesh,
+    /// A layer on another set of mesh coordinates than the first, which is the one the tracer reads.
+    OtherSet,
+    /// A projective matrix, or one that cannot be undone.
+    Matrix,
+    /// A coordinate shared by maps of other sizes, which the console scales (programs.rs sample_coord).
+    Shared,
+    /// The art mixes its layers by a number a vertex: no one picture holds it.
+    VertexBlend,
+    /// Its layers move against each other.
+    Moving,
+    /// A layer does not repeat where the mesh runs past the picture.
+    Repeat,
+    /// A row of the tables gives the surface its colour (pbr_pack.rs finish).
+    RowColour,
+}
+
+/// A coordinate's matrix as `q -> [a q.x + b q.y + c, d q.x + e q.y + f]`.
+type Affine = [[f64; 3]; 2];
+
+const SAME: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+
+fn apply(t: &Affine, q: [f64; 2]) -> [f64; 2] {
+    [t[0][0] * q[0] + t[0][1] * q[1] + t[0][2], t[1][0] * q[0] + t[1][1] * q[1] + t[1][2]]
+}
+
+fn after(outer: &Affine, inner: &Affine) -> Affine {
+    std::array::from_fn(|r| {
+        let o = outer[r];
+        [o[0] * inner[0][0] + o[1] * inner[1][0], o[0] * inner[0][1] + o[1] * inner[1][1], o[0] * inner[0][2] + o[1] * inner[1][2] + o[2]]
+    })
+}
+
+fn inverse(t: &Affine) -> Option<Affine> {
+    let d = t[0][0] * t[1][1] - t[0][1] * t[1][0];
+    if d.abs() < 1e-9 || !d.is_finite() {
+        return None;
+    }
+    let (a, b, c, e) = (t[1][1] / d, -t[0][1] / d, -t[1][0] / d, t[0][0] / d);
+    Some([[a, b, -(a * t[0][2] + b * t[1][2])], [c, e, -(c * t[0][2] + e * t[1][2])]])
+}
+
+/// Coordinate `coord`'s matrix (debake_map.rs Art::coordinate's), None for one that is not a plain turn, scale and move.
+fn matrix_of(m: &MaterialIr, coord: u8) -> Option<Affine> {
+    let c = m.coords.get(usize::from(coord))?;
+    if c.matrix == NONE {
+        return Some(SAME);
+    }
+    let Some(x) = m.matrices.iter().find(|x| u32::from(x.slot) == c.matrix) else { return Some(SAME) };
+    if x.info & 0x3F != 0 {
+        return None;
+    }
+    let (s, k) = f64::from(x.rotation).sin_cos();
+    let (cx, cy) = (f64::from(x.center[0]), f64::from(x.center[1]));
+    let (sx, sy) = (f64::from(x.scale[0]), f64::from(x.scale[1]));
+    let linear = [[k * sx, -s * sy], [s * sx, k * sy]];
+    let offset = |r: usize, own: f64, moved: f32| own + f64::from(moved) - linear[r][0] * cx - linear[r][1] * cy;
+    Some([[linear[0][0], linear[0][1], offset(0, cx, x.translation[0])], [linear[1][0], linear[1][1], offset(1, cy, x.translation[1])]])
+}
+
+/// What a material's animations move: matrix numbers its texture matrices' clips write, map numbers its pattern clips
+/// swap the texture of.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Moves {
+    pub matrices: u16,
+    pub maps: u16,
+}
+
+/// A layer of a picture: a map read, and where on its texture a place of the picture lies.
+struct Layer {
+    map: u8,
+    coord: u8,
+    to: Affine,
+}
+
+/// How a material's picture is laid.
+pub struct Plan {
+    layers: Vec<Layer>,
+    /// The picture's coordinate from the mesh's first.
+    base: Affine,
+    /// The picture's wrap a way: 1 repeat, 0 clamp.
+    pub wrap: [u8; 2],
+    pub size: [u32; 2],
+    /// The material's map numbers that go in.
+    pub sources: u8,
+}
+
+/// The maps a material's colour reads, and its alpha where its cover reads that.
+fn fetches(split: &Split) -> BTreeSet<Fetch> {
+    let mut maps = BTreeSet::new();
+    let channels = if split.cover.reads_alpha() { 4 } else { 3 };
+    split.art[..channels].iter().for_each(|&id| split.full.maps(id, &mut maps));
+    maps
+}
+
+fn varies(laid: &Laid, m: &MaterialIr, map: u8) -> bool {
+    laid.picture(m, map).is_some_and(|(p, _)| p.varies() || p.texels.iter().any(|t| t[3].abs_diff(p.texels[0][3]) > 2))
+}
+
+/// `base_coord`: rt_measure.rs base_coordinate, from 1; 0 the mesh's own.
+pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: Moves) -> Result<Plan, Why> {
+    let m = &laid.ir.materials[material];
+    let drawn: Vec<Fetch> = fetches(split).into_iter().filter(|f| varies(laid, m, f.map)).collect();
+    if drawn.is_empty() {
+        return Err(Why::NoPicture);
+    }
+    if drawn.iter().any(|f| f.warped) {
+        return Err(Why::Warped);
+    }
+    let mut blends = false;
+    for &id in &split.art[..3] {
+        split.full.walk(id, &mut |n| blends |= matches!(n, Node::Vertex(_, 3)));
+    }
+    if blends {
+        return Err(Why::VertexBlend);
+    }
+    let base = match base_coord {
+        0 => SAME,
+        c => matrix_of(m, c - 1).ok_or(Why::Matrix)?,
+    };
+    let from_base = inverse(&base).ok_or(Why::Matrix)?;
+    let mut layers = Vec::new();
+    let mut sources = 0u8;
+    let mut read: BTreeSet<(u8, u8)> = drawn.iter().map(|f| (f.map, f.coord)).collect();
+    for &(map, coord) in &read {
+        let c = m.coords.get(usize::from(coord)).ok_or(Why::NotTheMesh)?;
+        match c.source {
+            4 => {}
+            5..=11 => return Err(Why::OtherSet),
+            _ => return Err(Why::NotTheMesh),
+        }
+        let own = matrix_of(m, coord).ok_or(Why::Matrix)?;
+        layers.push(Layer { map, coord, to: after(&own, &from_base) });
+        sources |= 1u8.checked_shl(u32::from(map)).unwrap_or(0);
+    }
+    // A coordinate the console scales by one map's size and reads in another's: the made picture is laid without that.
+    let mut sizes = BTreeMap::<u8, BTreeSet<(usize, usize)>>::new();
+    let stages = (m.pixel_stage_count as usize).min(m.stages.len());
+    for stage in &m.stages[..stages] {
+        if let Some((p, _)) = (stage.map != 0xFF).then(|| laid.picture(m, stage.map)).flatten() {
+            sizes.entry(stage.coord).or_default().insert((p.width, p.height));
+        }
+    }
+    read.extend(base_coord.checked_sub(1).map(|c| (0, c)));
+    if read.iter().any(|(_, coord)| sizes.get(coord).is_some_and(|s| s.len() > 1)) {
+        return Err(Why::Shared);
+    }
+    // Layers that move together may move: the whole picture goes with the colour map's matrix.
+    let moved = |coord: u8| {
+        m.coords.get(usize::from(coord)).filter(|c| c.matrix != NONE).is_some_and(|c| c.matrix < 16 && moves.matrices >> c.matrix & 1 != 0)
+    };
+    let swapped = layers.iter().any(|l| l.map < 16 && moves.maps >> l.map & 1 != 0);
+    let with_base = |coord: u8| base_coord != 0 && m.coords.get(usize::from(coord)).map(|c| (c.source, c.matrix)) == m.coords.get(usize::from(base_coord - 1)).map(|c| (c.source, c.matrix));
+    if swapped || layers.iter().any(|l| moved(l.coord) && !with_base(l.coord)) || (base_coord != 0 && moved(base_coord - 1) && !layers.iter().all(|l| with_base(l.coord))) {
+        return Err(Why::Moving);
+    }
+    // Where the mesh runs, in the picture's coordinate.
+    let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for s in laid.shapes_of(material) {
+        let mesh = &laid.meshes[s];
+        if !mesh.has_coord(0) {
+            return Err(Why::NotTheMesh);
+        }
+        for &v in &laid.posed[s].indices {
+            let q = apply(&base, mesh.coord(v as usize, 0).map(f64::from));
+            for a in 0..2 {
+                (low[a], high[a]) = (low[a].min(q[a]), high[a].max(q[a]));
+            }
+        }
+    }
+    let mut wrap = [0u8; 2];
+    let mut size = [4u32; 2];
+    for a in 0..2 {
+        let repeats = layers.iter().all(|l| {
+            let Some((_, own)) = laid.picture(m, l.map) else { return false };
+            (0..2).all(|k| {
+                let step = l.to[k][a];
+                let whole = |by: f64| (step / by - (step / by).round()).abs() < 1e-4;
+                match own[k] {
+                    1 => whole(1.0),
+                    2 => whole(2.0),
+                    _ => step.abs() < 1e-9,
+                }
+            })
+        });
+        wrap[a] = if repeats {
+            1
+        } else if low[a] >= -1.0 / 64.0 && high[a] <= 1.0 + 1.0 / 64.0 {
+            0
+        } else {
+            return Err(Why::Repeat);
+        };
+        for l in &layers {
+            let Some((p, _)) = laid.picture(m, l.map) else { continue };
+            let texels = (l.to[0][a] * p.width as f64).hypot(l.to[1][a] * p.height as f64);
+            size[a] = size[a].max((texels.ceil().clamp(1.0, f64::from(MOST)) as u32).next_power_of_two().min(MOST));
+        }
+    }
+    Ok(Plan { layers, base, wrap, size, sources })
+}
+
+/// A texture read between its four nearest texels, wrapped as it is (0 clamp, 1 repeat, 2 mirror).
+fn between(p: &Picture, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
+    let place = |i: i64, n: usize, mode: u8| -> usize {
+        let n = n as i64;
+        (match mode {
+            1 => i.rem_euclid(n),
+            2 => {
+                let k = i.rem_euclid(2 * n);
+                if k < n { k } else { 2 * n - 1 - k }
+            }
+            _ => i.clamp(0, n - 1),
+        }) as usize
+    };
+    let x = (uv[0] * p.width as f64 - 0.5).clamp(-1e9, 1e9);
+    let y = (uv[1] * p.height as f64 - 0.5).clamp(-1e9, 1e9);
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let mut out = [0.0; 4];
+    for (dy, wy) in [(0, 1.0 - fy), (1, fy)] {
+        for (dx, wx) in [(0, 1.0 - fx), (1, fx)] {
+            let weight = wx * wy;
+            if weight <= 1e-9 {
+                continue;
+            }
+            let at = place(y0 as i64 + dy, p.height, wrap[1]) * p.width + place(x0 as i64 + dx, p.width, wrap[0]);
+            let t = p.texels.get(at).copied().unwrap_or([255; 4]);
+            (0..4).for_each(|c| out[c] += f64::from(t[c]) / 255.0 * weight);
+        }
+    }
+    out
+}
+
+impl Plan {
+    /// Where on the picture a point of a shape lies.
+    pub fn place(&self, laid: &Laid, shape: usize, at: &At) -> [f64; 2] {
+        let mesh = &laid.meshes[shape];
+        let mut uv = [0.0; 2];
+        for (&v, share) in at.corner.iter().zip(at.share) {
+            let own = mesh.coord(v, 0);
+            uv = [uv[0] + f64::from(own[0]) * share, uv[1] + f64::from(own[1]) * share];
+        }
+        apply(&self.base, uv)
+    }
+
+    /// The picture: the art's colour over `over` (CleanMaterial's), with its hue kept where the surface is lit; the
+    /// vertex colours white, so that a record still takes the mesh's own, their alpha its mean. `swap`: a texture whose
+    /// painted light was taken out (Art::shown_with). `cut`: the map the record's alpha came from before the picture,
+    /// which its cover and its cooked cut-outs were decided by; None: the art's own alpha.
+    pub fn draw(&self, art: &Art, material: usize, over: f64, lit: bool, swap: Option<(u32, &Picture)>, cut: Option<u8>) -> Vec<[u8; 4]> {
+        let (points, _) = art.points(material, 64);
+        let mut vertex = [[1.0f64; 4]; 2];
+        for (n, v) in vertex.iter_mut().enumerate() {
+            let sum: f64 = points.iter().map(|(s, at)| at.corner.iter().zip(at.share).map(|(&c, w)| art.colours(&art.laid.meshes[*s], c)[n][3] * w).sum::<f64>()).sum();
+            v[3] = if points.is_empty() { 1.0 } else { sum / points.len() as f64 };
+        }
+        let [w, h] = self.size.map(|v| v as usize);
+        let mut out = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let q = [(x as f64 + 0.5) / w as f64, (y as f64 + 0.5) / h as f64];
+                let maps = |f: Fetch| -> [f64; 4] {
+                    let Some((own, wrap)) = art.laid.picture(art.m, f.map) else { return [1.0; 4] };
+                    let own = swap.filter(|s| art.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(own, |s| s.1);
+                    match self.layers.iter().find(|l| (l.map, l.coord) == (f.map, f.coord)) {
+                        Some(l) => between(own, apply(&l.to, q), wrap),
+                        // A map that is one colour (or read for the light alone): the same wherever it is read.
+                        None => own.mean,
+                    }
+                };
+                let (held, open) = art.sample(&maps, vertex);
+                let rgb = [held[0], held[1], held[2]];
+                let rgb = if lit { art_split::hue_kept(rgb, open) } else { rgb };
+                let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let alpha = self.layers.iter().find(|l| Some(l.map) == cut).map_or(held[3], |l| maps(Fetch { map: l.map, coord: l.coord, warped: false, channel: 3 })[3]);
+                out.push([byte(rgb[0] / over), byte(rgb[1] / over), byte(rgb[2] / over), byte(alpha)]);
+            }
+        }
+        out
+    }
+}
+
+/// How far the cleaned texels are from the drawn ones over a material's surface: the mean difference in linear light over
+/// the drawn mean.
+pub fn cleaned_apart(art: &Art, material: usize, swap: (u32, &Picture)) -> f64 {
+    let (points, _) = art.points(material, 1024);
+    let (mut apart, mut whole) = (0.0, 0.0);
+    for (shape, at) in &points {
+        let light = |v: [f64; 4]| [v[0], v[1], v[2]].map(|c| srgb_to_linear(c.clamp(0.0, 1.0)));
+        let (was, is) = (light(art.shown(*shape, at, false).0), light(art.shown_with(*shape, at, false, Some(swap)).0));
+        apart += luma(std::array::from_fn(|k| (was[k] - is[k]).abs()));
+        whole += luma(was);
+    }
+    apart / whole.max(1e-9)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::art_split;
+    use super::super::super::model_ir::{plain_texture, ArraysIr, CoordIr, CoordMatrixIr, Corner, GroupIr, ModelIr, ShapeIr, StageIr, ATTR_NORMAL};
+    use super::super::super::texture::{cook, Format, Image};
+    use super::super::{colour_of, colour_over, held_stops, FinishedMap, Made};
+    use super::*;
+
+    const SIDE: usize = 8;
+
+    /// An RGBA8 texture of grey texels, `value` of each.
+    fn grey(value: &dyn Fn(usize, usize) -> u8) -> Vec<u8> {
+        // Rgba8 on the disc: 4 x 4 blocks of 64 bytes, a texel's alpha and red first (32 bytes), then green and blue.
+        let mut data = Vec::new();
+        for by in 0..SIDE / 4 {
+            for bx in 0..SIDE / 4 {
+                for part in 0..2 {
+                    for (tx, ty) in (0..16).map(|n| (n % 4, n / 4)) {
+                        let v = value(bx * 4 + tx, by * 4 + ty);
+                        data.extend_from_slice(&if part == 0 { [255, v] } else { [v, v] });
+                    }
+                }
+            }
+        }
+        cook(&Image { format: Format::Rgba8, width: SIDE as u32, height: SIDE as u32, levels: 1, data: &data, palette: None }).unwrap()
+    }
+
+    /// A square over `across` tiles of its first coordinate whose art is two pictures: map 0 (brighter to the right) by
+    /// the mesh's coordinate, times map 1 (brighter downward) by the same coordinate through `scale`.
+    fn square(across: f32, scale: f32) -> ModelIr {
+        let mut m = MaterialIr { name: "Wall_v".into(), textures: vec![0, 1], pixel_stage_count: 2, swaps: [[0, 1, 2, 3]; 4], alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
+        let stage = |map, coord, color_in| StageIr { map, coord, channel: 0xFF, color_in, alpha_in: [7, 7, 7, 7], color_clamp: 1, alpha_clamp: 1, ..Default::default() };
+        m.stages = vec![stage(0, 0, [15, 15, 15, 8]), stage(1, 1, [15, 8, 0, 15])];
+        m.coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 4, matrix: 0 }];
+        m.matrices = vec![CoordMatrixIr { slot: 0, projection: 0, info: 0, center: [0.0; 3], scale: [scale; 2], rotation: 0.0, translation: [0.0; 2], effect: [[0.0; 4]; 4] }];
+        let mut arrays = ArraysIr { coords: vec![Vec::new()], ..Default::default() };
+        let mut group = GroupIr { attributes: ATTR_NORMAL, coordinates: vec![true], use_table: vec![0], ..Default::default() };
+        for (n, (x, y)) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
+            arrays.positions.push([x * 100.0, 0.0, y * 100.0]);
+            arrays.normals.push([0.0, 1.0, 0.0]);
+            // Inside the tile: at its edge a picture that repeats mixes its two sides.
+            arrays.coords[0].push([(0.125 + 0.75 * x) * across, (0.125 + 0.75 * y) * across]);
+            arrays.colors[0].push(u32::MAX);
+            group.corners.push(Corner { position: n as u32, normal: n as u32, tangent: 0, binormal: 0, color: [n as u32, 0], coord: vec![n as u32], matrix: 0, texture_matrix: Vec::new() });
+        }
+        group.indices = vec![0, 2, 1, 1, 2, 3];
+        let mut ir = ModelIr { arrays, draw_matrices: vec![(0, 0)], ..Default::default() };
+        ir.materials.push(m);
+        for name in ["across", "down"] {
+            let mut texture = plain_texture(name.into(), SIDE as u32, SIDE as u32, 0);
+            (texture.wrap_s, texture.wrap_t) = (1, 1);
+            ir.textures.push(texture);
+        }
+        ir.textures[1].record = 1;
+        ir.records.push(grey(&|x, _| 64 + 24 * x as u8));
+        ir.records.push(grey(&|_, y| 64 + 24 * y as u8));
+        ir.shapes.push(ShapeIr { groups: vec![group], material: 0, ..Default::default() });
+        ir
+    }
+
+    /// The record of a finished picture holds the art that one of its two maps leaves out.
+    #[test]
+    fn two_layers_are_one_picture_and_the_record_holds_it() {
+        let ir = square(1.0, 2.0);
+        let laid = Laid::new(&ir).unwrap();
+        let split = art_split::split(&ir.materials[0]).unwrap();
+        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let plan = plan(&laid, 0, &split, 0, Moves::default()).unwrap();
+        assert_eq!((plan.size, plan.wrap, plan.sources), ([16, 16], [1, 1], 3), "the second map twice over the repeat both share");
+        let texels = plan.draw(&art, 0, 1.0, true, None, None);
+        let at = |x: usize, y: usize| i32::from(texels[y * 16 + x][0]);
+        assert!(at(12, 3) > at(3, 3) + 40, "the first map brightens to the right: {} {}", at(3, 3), at(12, 3));
+        assert!(at(5, 6) > at(5, 1) + 30 && (at(5, 6) - at(5, 14)).abs() <= 2, "the second brightens downward, twice over: {} {} {}", at(5, 1), at(5, 6), at(5, 14));
+        let picture = Picture::new(16, 16, texels);
+        let plain = colour_of(&art, 0, 0.0, 1.0, true, true, true);
+        let source = FinishedMap { plan: &plan, picture: &picture, swap: None };
+        let made = colour_over(&art, 0, 0.0, 1.0, true, true, true, Some(&source));
+        assert!(plain.fit.off > 0.2 && made.fit.off < 0.25 * plain.fit.off && made.fit.map, "one map of the two is off {:.3}, the picture {:.3}", plain.fit.off, made.fit.off);
+    }
+
+    #[test]
+    fn what_no_one_picture_holds_is_left() {
+        let why = |ir: &ModelIr, moves: Moves| {
+            let laid = Laid::new(ir).unwrap();
+            let split = art_split::split(&ir.materials[0]).unwrap();
+            plan(&laid, 0, &split, 0, moves).err()
+        };
+        assert_eq!(why(&square(3.0, 1.5), Moves::default()), Some(Why::Repeat), "one and a half tiles a tile, past the picture");
+        assert_eq!(why(&square(1.0, 1.5), Moves::default()), None, "the same within one tile: the picture stops at its edges");
+        assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 1, maps: 0 }), Some(Why::Moving), "one layer scrolls over the other");
+        assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 0, maps: 2 }), Some(Why::Moving), "a layer's texture is swapped");
+        let mut second = square(1.0, 2.0);
+        second.materials[0].coords[1].source = 5;
+        assert_eq!(why(&second, Moves::default()), Some(Why::OtherSet));
+    }
+
+    /// Paint in a map that the finished picture already lacks is not taken out again at the corners.
+    #[test]
+    fn a_maps_paint_gains_stand_only_where_the_map_is_read() {
+        let ir = square(1.0, 2.0);
+        let made = |texture: u32, vertex: bool| {
+            let mut surface = super::super::super::materials_table::Surface::default();
+            surface.texture[0] = texture;
+            surface.art.vertex_on_map = vertex;
+            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], fit: super::super::Fit { off: 0.0, map: true, vertex } }]
+        };
+        let kept = |made: &[Made], done: &[u32]| {
+            let mut stops = vec![vec![1.0; 4]];
+            held_stops(&ir, made, &done.iter().copied().collect(), &mut stops);
+            !stops[0].is_empty()
+        };
+        assert!(kept(&made(0, false), &[]), "paint in a map, taken out at the corners whatever the record's vertex colour");
+        assert!(!kept(&made(0, false), &[0]), "paint already out of the finished picture");
+        assert!(!kept(&made(super::super::super::materials_table::NO_TEXTURE, false), &[]), "a flat colour holds no map's paint");
+    }
+}

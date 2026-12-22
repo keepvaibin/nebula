@@ -2021,13 +2021,17 @@ pub fn prepare_written_files(
 ) -> Result<()> {
     enum Found {
         Writes(clip::ClipIr),
+        Moves(String, clip::ClipIr),
         Model(String, Box<super::model_ir::ModelIr>),
     }
     let find = |file: &super::PakFile, bytes: Vec<u8>| -> Result<Vec<Found>> {
         let mut found = Vec::new();
         walk_file(&format!("/{}", file.path), bytes, &mut |name, bytes| {
-            if name.to_ascii_lowercase().ends_with(".brk") {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".brk") {
                 found.push(Found::Writes(clip::read(&bytes).with_context(|| name.to_string())?));
+            } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
+                found.push(Found::Moves(name.to_string(), clip::read(&bytes).with_context(|| name.to_string())?));
             } else if super::native_data::is_model_file(&bytes) {
                 found.extend(super::hit_record::twins_read(&bytes).map(|ir| Found::Model(name.to_string(), Box::new(ir))));
             }
@@ -2042,6 +2046,7 @@ pub fn prepare_written_files(
         for one in found {
             match one {
                 Found::Writes(clip) => written.add(&clip),
+                Found::Moves(name, clip) => written.add_moves(&name, &clip),
                 Found::Model(name, ir) => super::hit_record::twins_put(&name, &ir),
             }
         }
@@ -2283,15 +2288,37 @@ fn track_range(c: &ClipIr, t: &Track) -> Range {
     Range(r.0 - 1.0, r.1 + 1.0)
 }
 
+/// A file's archive, as clips and the models they move share it: the path up to its `.arc`, else its folder.
+fn archive_of(file: &str) -> String {
+    let file = file.trim_start_matches('/').to_ascii_lowercase();
+    let end = file.find(".arc").map(|at| at + 4).or_else(|| file.rfind('/')).unwrap_or(0);
+    file[..end].to_string()
+}
+
 /// What register animations can write, by material name: every animation of the game, because an actor can play another
 /// archive's. Colour and alpha of registers 0 to 2.
 #[derive(Default, Clone)]
-pub struct Written(HashMap<Vec<u8>, [[Option<Range>; 2]; 3]>, bool);
+pub struct Written(HashMap<Vec<u8>, [[Option<Range>; 2]; 3]>, bool, HashMap<(String, Vec<u8>), super::pbr_pack::finished::Moves>);
 
 impl Written {
     /// For materials cooked apart from the game's whole set (a mod's): any animation may write any register.
     pub fn unknown() -> Written {
-        Written(HashMap::new(), true)
+        Written(HashMap::new(), true, HashMap::new())
+    }
+    /// What the texture matrix and pattern clips of an archive move, by material: `file` any file of the archive.
+    pub fn add_moves(&mut self, file: &str, c: &ClipIr) {
+        for t in &c.targets {
+            let of = self.2.entry((archive_of(file), t.name.clone())).or_default();
+            let bit = 1u16.checked_shl(u32::from(t.slot)).unwrap_or(0);
+            match c.kind {
+                clip::KIND_TEXTURE_MATRICES => of.matrices |= bit,
+                clip::KIND_PATTERN => of.maps |= bit,
+                _ => {}
+            }
+        }
+    }
+    pub fn moves(&self, file: &str, material: &str) -> super::pbr_pack::finished::Moves {
+        self.2.get(&(archive_of(file), material.as_bytes().to_vec())).copied().unwrap_or_default()
     }
     pub fn add(&mut self, c: &ClipIr) {
         if c.kind != KIND_REGISTERS {
