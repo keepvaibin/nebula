@@ -49,10 +49,10 @@ public:
     // This frame's scene, after its upscale.
     bool prepare(const Prepare& in) noexcept;
 
-    // At the present: on or off this frame (on only after a prepare), the frame without its 2D layer (render target; null: none)
-    // and the rectangle of the swap chain the game's picture covers.
-    void configure(IDXGISwapChain4* swap_chain, bool enabled, ID3D12Resource* hudless, unsigned left, unsigned top, unsigned width,
-                   unsigned height) noexcept;
+    // At the present: on or off this frame (on only after a prepare), the frame without its 2D layer (render target, or with
+    // `common` in the common state; null: none) and the rectangle of the swap chain the game's picture covers.
+    void configure(IDXGISwapChain4* swap_chain, bool enabled, ID3D12Resource* hudless, bool common, unsigned left, unsigned top,
+                   unsigned width, unsigned height) noexcept;
 
 private:
     struct Impl;

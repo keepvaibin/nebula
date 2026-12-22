@@ -309,7 +309,8 @@ target_compile_definitions(galaxy_hdr_frame_generation_tests PRIVATE
     GALAXY_RENDERER_VK_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk.cpp"
     GALAXY_RENDERER_VK_FRAME_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk_frame.cpp"
     GALAXY_RENDERER_MTL_MM="${galaxy_root}/runtime/src/render/mtl/renderer_mtl.mm"
-    GALAXY_FSR_GENERATION_CORE_INL="${galaxy_root}/runtime/src/render/fsr_frame_generation_core.inl")
+    GALAXY_FSR_GENERATION_CORE_INL="${galaxy_root}/runtime/src/render/fsr_frame_generation_core.inl"
+    GALAXY_FSR_GENERATION_VK_CPP="${galaxy_root}/runtime/src/render/vk/fsr_frame_generation_vk.cpp")
 # The GPU's time by pass, one copy for the four renderers (P-022).
 galaxy_test(galaxy_gpu_pass_times_tests SOURCES ${render_src}/gpu_pass_times_tests.cpp ${render_src}/gpu_pass_times.cpp)
 # The temporal upscaler's hold on generated frames ends (header-only).

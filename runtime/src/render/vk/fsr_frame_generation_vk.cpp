@@ -106,6 +106,9 @@ bool FsrFrameGenerationVk::create_swap_chain(const VkSwapchainCreateInfoKHR& inf
     calls.get_images = functions.getSwapchainImagesKHR;
     calls.acquire = functions.acquireNextImageKHR;
     calls.present = functions.queuePresentKHR;
+    // The swap chain is AMD's object, which the driver's own call must not be handed: AMD's passes the metadata on to the
+    // real one and keeps the luminance range its interpolation reads.
+    calls.set_hdr_metadata = functions.setHdrMetadataEXT;
     return true;
 }
 

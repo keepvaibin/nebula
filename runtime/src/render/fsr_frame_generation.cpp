@@ -105,14 +105,15 @@ bool FsrFrameGeneration::prepare(const Prepare& in) noexcept {
                                in.jitter_x, in.jitter_y, in.render_width, in.render_height, in.frame_ms, in.camera_near, in.camera_far, in.fov_y);
 }
 
-void FsrFrameGeneration::configure(IDXGISwapChain4* swap_chain, bool enabled, ID3D12Resource* hudless, unsigned left, unsigned top,
-                                   unsigned width, unsigned height) noexcept {
+void FsrFrameGeneration::configure(IDXGISwapChain4* swap_chain, bool enabled, ID3D12Resource* hudless, bool common, unsigned left,
+                                   unsigned top, unsigned width, unsigned height) noexcept {
     if (swap_chain == nullptr) {
         return;
     }
     FfxResource picture{};
     if (hudless != nullptr) {
-        picture = ffxGetResourceDX12(hudless, ffxGetResourceDescriptionDX12(hudless), L"Nebula HUD-less", FFX_RESOURCE_STATE_RENDER_TARGET);
+        picture = ffxGetResourceDX12(hudless, ffxGetResourceDescriptionDX12(hudless), L"Nebula HUD-less",
+                                     common ? FFX_RESOURCE_STATE_COMMON : FFX_RESOURCE_STATE_RENDER_TARGET);
     }
     impl_->core.configure(ffxGetSwapchainDX12(swap_chain), enabled, picture, left, top, width, height);
 }
@@ -130,7 +131,7 @@ bool FsrFrameGeneration::matches(unsigned, unsigned, unsigned, unsigned, DXGI_FO
 bool FsrFrameGeneration::create(ID3D12Device*, unsigned, unsigned, unsigned, unsigned, DXGI_FORMAT, bool) noexcept { return false; }
 void FsrFrameGeneration::destroy(IDXGISwapChain4*) noexcept {}
 bool FsrFrameGeneration::prepare(const Prepare&) noexcept { return false; }
-void FsrFrameGeneration::configure(IDXGISwapChain4*, bool, ID3D12Resource*, unsigned, unsigned, unsigned, unsigned) noexcept {}
+void FsrFrameGeneration::configure(IDXGISwapChain4*, bool, ID3D12Resource*, bool, unsigned, unsigned, unsigned, unsigned) noexcept {}
 
 #endif
 

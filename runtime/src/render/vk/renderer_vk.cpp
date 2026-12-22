@@ -1267,11 +1267,12 @@ bool RendererVk::create_swapchain() {
         info.oldSwapchain = VK_NULL_HANDLE;
     }
     bool amd = false;
-    vk::SwapchainCalls calls{vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR};
+    vk::SwapchainCalls calls{vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR,
+                             vkSetHdrMetadataEXT};
     if (fsr) {
         amd = vk::FsrFrameGenerationVk::create_swap_chain(info, handle, calls);
         if (!amd) {
-            calls = {vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR};
+            calls = {vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR, vkSetHdrMetadataEXT};
             handle = VK_NULL_HANDLE;
         }
     }
@@ -1620,7 +1621,7 @@ void RendererVk::read_display_hdr() {
 
 void RendererVk::apply_hdr_metadata(const PostOutput& levels) {
     const vk::Context& context = vk::Context::get();
-    if (!context.hdr_metadata() || swapchain_.handle == VK_NULL_HANDLE) {
+    if (!context.hdr_metadata() || swapchain_.handle == VK_NULL_HANDLE || swapchain_calls_.set_hdr_metadata == nullptr) {
         return;
     }
     const HdrMetadata m = hdr10_metadata(get_display_hdr(), levels);
@@ -1633,7 +1634,7 @@ void RendererVk::apply_hdr_metadata(const PostOutput& levels) {
     meta.minLuminance = m.min_luminance;
     meta.maxContentLightLevel = m.max_content_light;
     meta.maxFrameAverageLightLevel = m.max_frame_average_light;
-    vkSetHdrMetadataEXT(context.device(), 1u, &swapchain_.handle, &meta);
+    swapchain_calls_.set_hdr_metadata(context.device(), 1u, &swapchain_.handle, &meta);  // AMD's own for its swap chain
 }
 
 void RendererVk::destroy_swapchain() noexcept {

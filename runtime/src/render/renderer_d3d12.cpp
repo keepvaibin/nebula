@@ -4330,7 +4330,7 @@ void RendererD3D12::present_to_swap_chain() {
     }
     if (fsr_swap_chain_) {
         fsr_generation_.configure(swap_chain_.Get(), generating && frame_generation_allowed(), fg_hudless_ready_ ? fg_hudless_target_.Get() : nullptr,
-                                  fsr_rect_[0], fsr_rect_[1], fsr_rect_[2], fsr_rect_[3]);
+                                  fg_hudless_common_, fsr_rect_[0], fsr_rect_[1], fsr_rect_[2], fsr_rect_[3]);
         fg_hudless_ready_ = false;
     }
     streamline::marker(streamline::Marker::kPresentStart);
@@ -5942,8 +5942,11 @@ void RendererD3D12::take_fg_hudless_scene() {
     if (!frame_generation_running()) {
         return;
     }
-    if (!fg_hudless_scene_target_.color || fg_hudless_scene_target_.map != live_->map) {
-        if (!create_scene_set(fg_hudless_scene_target_, fg_hudless_rtv_heap_, fg_hudless_dsv_heap_, live_->map)) {
+    // In the scene's own format (10-bit, or float with HDR output): CopyResource takes no other.
+    const bool wide = live_->color->GetDesc().Format == kSceneHdrColorFormat;
+    if (!fg_hudless_scene_target_.color || fg_hudless_scene_target_.map != live_->map || fg_hudless_scene_target_.hdr != wide) {
+        if (!create_scene_set(fg_hudless_scene_target_, fg_hudless_rtv_heap_, fg_hudless_dsv_heap_, live_->map, true, false, 1u,
+                              wide)) {
             return;
         }
     }
@@ -5965,7 +5968,7 @@ void RendererD3D12::copy_fg_hudless_display(const DisplayTexture& dest) {
     }
     const D3D12_RESOURCE_DESC desc = dest.texture->GetDesc();
     if (!fg_hudless_display_.texture || fg_hudless_display_.texture->GetDesc().Width != desc.Width ||
-        fg_hudless_display_.texture->GetDesc().Height != desc.Height) {
+        fg_hudless_display_.texture->GetDesc().Height != desc.Height || fg_hudless_display_.texture->GetDesc().Format != desc.Format) {
         if (fg_hudless_display_.texture) {
             retire_resource(std::move(fg_hudless_display_.texture));  // P-028: no GPU drain
         }
@@ -6046,11 +6049,20 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
             streamline::tag_hudless(command_list_.Get(), nullptr, 0u, 0u);
             return;
         }
+        fg_hudless_common_ = false;
         fg_hudless_target_->SetName(L"DLSS-G HUD-less");
         device_->CreateRenderTargetView(fg_hudless_target_.Get(), nullptr,
                                         fg_hudless_target_rtv_heap_->GetCPUDescriptorHandleForHeapStart());
     }
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = fg_hudless_target_rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    // The SDKs (FSR 3, Streamline) record legacy barriers on it: on the enhanced path it is handed to them in the common
+    // layout, as the depth and motion are (record_temporal_upscale), and taken back here.
+    BarriersD3D12 taken{command_list_.Get()};
+    if (fg_hudless_common_) {
+        taken.texture(fg_hudless_target_.Get(), gpu::Use::Common, gpu::Use::ColorWrite);
+        taken.issue();
+        fg_hudless_common_ = false;
+    }
     constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     command_list_->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
     command_list_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
@@ -6080,7 +6092,14 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
         command_list_->DrawInstanced(3, 1, 0, 0);
     }
     invalidate_draw_bindings();
-    streamline::tag_hudless(command_list_.Get(), fg_hudless_target_.Get(), host_window::backbuffer_width, host_window::backbuffer_height);
+    if (BarrierPath::enhanced()) {
+        BarriersD3D12 handed{command_list_.Get()};
+        handed.texture(fg_hudless_target_.Get(), gpu::Use::ColorWrite, gpu::Use::Common);
+        handed.issue();
+        fg_hudless_common_ = true;
+    }
+    streamline::tag_hudless(command_list_.Get(), fg_hudless_target_.Get(), host_window::backbuffer_width, host_window::backbuffer_height,
+                            fg_hudless_common_);
     fg_hudless_ready_ = true;
     // Back to the backbuffer for the overlays.
     const UINT buf_idx = swap_chain_->GetCurrentBackBufferIndex();
