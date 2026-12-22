@@ -31,6 +31,7 @@
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/pbr/display_transform.h"
 #include "galaxy/render/rt/rt_denoiser.h"
+#include "galaxy/render/rt/rt_offset.h"
 
 #include <bit>
 #include <map>
@@ -1063,6 +1064,24 @@ bool only_ground_water_hides_whole_is_left_unlit() {
     return ok && expect(planted, "with no margin, ground left unlit would show at the shore");
 }
 
+// A shadow ray's start over a round thing's flat facet (rt_offset.hlsli lift_toward): the shader's part of the lift is the host's
+// (rt_offset.h), which rt_geometry_tests holds to a leg that stands on its own plank, and the sun's, the lamps' and a hit's ray all take it.
+// With the whole lift for every ray, Mario threw no shadow on what he stood on.
+bool a_shadow_rays_start_is_the_hosts() {
+    const std::string offset = shader("rt_offset.hlsli"), common = shader("rt_common.hlsli"), lamps = shader("rt_lights.hlsl"), shade = shader("rt_shade.hlsli");
+    const std::string own = body(offset, "float lift_toward(float lift, float facing, float away)");
+    bool ok = expect(holds(offset, "kLiftNone = 0.25f, kLiftLeast = 2.0f, kLiftFar = 1.0f / 1024.0f;") && galaxy::render::rt::kLiftNone == 0.25f &&
+                         galaxy::render::rt::kLiftLeast == 2.0f && galaxy::render::rt::kLiftFar == 1.0f / 1024.0f,
+                     "rt_offset.hlsli, rt_offset.h: one set of numbers for the lift");
+    ok &= expect(holds(own, "const float least = min(lift, kLiftLeast + away * kLiftFar);") &&
+                     holds(own, "return lerp(lift, least, smoothstep(0.0f, kLiftNone, facing));") && own.find("return") == own.rfind("return"),
+                 "rt_offset.hlsli lift_toward: the host's rule, and no other way out");
+    ok &= expect(holds(common, "lift_toward(s.lift, dot(s.normal, way), s.away)") && holds(lamps, "lift_toward(g_lamp_facet.w, facing, length(facet))") &&
+                     holds(shade, "lift_toward(s.lift, dot(dir, s.normal), s.away)") && holds(shade, "lift_toward(h.lift, dot(h.ng, sun), length(h.at))"),
+                 "the sun's ray, a lamp's, a bounce's and a hit's take the part their way needs");
+    return ok;
+}
+
 // The sun past the edge of the shade on a body light wanders in (rt_sun.hlsl, rt_reference.hlsl; rt_offset.hlsli rt_wander_lift): the ray
 // goes by the body's round, outside it, and meets what stands between the body and the sun. A leg of ten flat sides, its normals the
 // round shape's, at every place past the edge where its light shows (pbr_wrap_of): in the open all lit, and under an open shell (its
@@ -2054,6 +2073,7 @@ int main(int argc, char** argv) {
     ok &= the_suns_rays_are_counted_as_taken();
     ok &= a_groups_rays_are_each_traced_once();
     ok &= whole_rows_are_read_wide();
+    ok &= a_shadow_rays_start_is_the_hosts();
     ok &= a_turned_faces_ray_goes_by_its_body();
     ok &= a_lobes_way_is_drawn_once_for_all();
     ok &= two_sun_rays_are_one_whichever_is_first();
