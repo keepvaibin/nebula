@@ -154,8 +154,10 @@ float4 material_color(NativeVaryings i) {
     if (a <= material.shell.y / 255.0) {
         discard;
     }
+    // One way out: the Direct3D 11 compiler takes a second return after a discard for a value never set.
+    float4 shown = float4(native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color), a);
     [branch] if ((view_flags & 16u) != 0u) {
-        return fur_over_traced(i, t0, t1, a);
+        shown = fur_over_traced(i, t0, t1, a);
     }
-    return float4(native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color), a);
+    return shown;
 }
