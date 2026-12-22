@@ -295,13 +295,17 @@ public:
     // The picture due at `now` (all of what is left at once with `flush`); the slot clock moves past it. Begin: the
     // waiting sequence's turn (SchedulePicture::Kind).
     [[nodiscard]] SchedulePicture next(std::int64_t now, bool flush);
-    // A generated picture was drawn in `spent` ticks; `presented`: it reached the swap chain.
+    // A generated picture was drawn in `spent` ticks of the render thread's own work (display_wait.h OwnWork: without its waits for the
+    // display); `presented`: it reached the swap chain.
     void generated_drawn(std::uint64_t spent, bool presented) noexcept;
     // A game frame presented alone, with no sequence (no in-between pictures: a present rate of 60 and under), drawn in
-    // `spent` ticks at the present rate `rate`: the arbiter counts it with the renderer's late presents and judges as at
-    // every rate, so dynamic resolution's budget and the game mode's ceiling act at 60 too (G10.5m: at 60 Hz, the weak
-    // devices' rate, neither ever acted, G10.9 proof 1).
-    void frame_alone(std::int64_t now, std::uint64_t spent, double rate);
+    // `spent` ticks of the render thread's own work at the present rate `rate`: the arbiter counts it with the renderer's
+    // late presents and judges as at every rate, so dynamic resolution's budget and the game mode's ceiling act at 60 too
+    // (G10.5m: at 60 Hz, the weak devices' rate, neither ever acted, G10.9 proof 1). Its slot is the rate's period: at 30 a
+    // picture has 33 ms. `game_waited`: the ticks the thread waited for the game's next list, in all since the start.
+    // Where the renderer cannot say a present was late (Direct3D asks no time), the time from picture to picture says it,
+    // without that wait: pictures 18 ms apart at 60 miss one slot in twelve. A game that is itself slow is no late picture.
+    void frame_alone(std::int64_t now, std::uint64_t spent, std::uint64_t game_waited, double rate);
     // The presentation times lower their depth by one picture: the next slot is skipped (PresentSlots::take_skip).
     void skip_slot() noexcept;
 
@@ -387,6 +391,8 @@ private:
     // The arbiter (FRAME-MODEL 2.16 target 5): the generated pictures a step and dynamic resolution's budget.
     unsigned arbiter(double& rate, bool stopping, std::int64_t now);
     void judge_window(unsigned most, std::int64_t now);
+    // A picture's slot: the slot clock's length, a picture alone's own period, a game step where neither is kept.
+    [[nodiscard]] std::int64_t judged_slot() const noexcept;
     // The most generated pictures the display's rate takes: under variable refresh those whose 60 x (k + 1) stays
     // under the cap (floor(cap / 60) - 1, at least one; the slots stay at the cap), else all the settings ask for.
     [[nodiscard]] unsigned arbiter_most(unsigned configured) const;
@@ -497,6 +503,12 @@ private:
         std::uint64_t drawn = 0;
         std::uint64_t spent = 0;
         std::uint64_t tight = 0;  // pictures drawn whose render-thread time was past kTightShare of the slot
+        // Pictures alone (frame_alone): the rate's period, the last one's moment and the game's wait by then, and the time this window's took
+        // past their periods (below 0: under), each at most one period, as a present that asked its time is late once however late.
+        std::int64_t alone_period = 0;
+        std::int64_t alone_last = 0;
+        std::uint64_t alone_waited = 0;
+        std::int64_t alone_over = 0;
         Acted first = Acted::None;
         std::int64_t settle_until = 0;
         unsigned over = 0;  // windows in a row the GPU time at the floor did not fit

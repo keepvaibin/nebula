@@ -7,6 +7,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/benchmark.h"
 #include "galaxy/precise_wait.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 
 #if defined(_WIN32)
@@ -421,6 +422,7 @@ double PresentPacer::pace(unsigned vsync_interval, float max_fps, bool hold) {
                   (static_cast<double>(frequency_) * kSmoothPresentMaxWaitUs) /
                   1'000'000.0);
     const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::PacingSleep);
+    const DisplayWait waits;
     if (hold && now < target) {
         galaxy::PreciseWait::for_this_thread().until(target);
         now = galaxy::qpc_now();
@@ -457,7 +459,7 @@ bool RefreshAnswer::update(double mode_hz, bool can_vary, bool ask, RefreshKind 
     if (ask || std::abs(mode_hz - asked_mode_hz_) >= 0.5) {
         // A new question, and point 2's margin measured again on the display it is now on.
         asked_mode_hz_ = mode_hz;
-        question_.ask(held_period(mode_hz, galaxy::qpc_frequency()));
+        question_.ask(held_period(mode_hz, galaxy::qpc_frequency()), held_period(kRangeLowestHz, galaxy::qpc_frequency()));
         galaxy::PreciseWait::for_this_thread().lateness().reset();
         proved_ = RefreshKind::kUnknown;
     }

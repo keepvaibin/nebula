@@ -10,6 +10,7 @@
 #include "galaxy/content_viewport.h"
 #include "galaxy/display_aspect.h"
 #include "galaxy/render/gpu_wait.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/device_memory.h"
 #include "galaxy/first_start_note.h"
@@ -1400,6 +1401,7 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
         bool from_link = false;
         {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+            const DisplayWait waits;
             from_link = host_window::metal_link_drawable(linked, shown_at, 50'000'000);
         }
         const double waited = static_cast<double>(galaxy::qpc_now() - asked) * 1000.0 / static_cast<double>(galaxy::qpc_frequency());
@@ -1426,6 +1428,7 @@ bool RendererMtl::present(const DisplayTexture* source, bool capture_backbuffer,
             drawable = (__bridge_transfer id<CAMetalDrawable>)linked;
         } else {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+            const DisplayWait waits;
             drawable = [(__bridge CAMetalLayer*)layer_.layer nextDrawable];
         }
         galaxy::timeline::record(galaxy::timeline::Event::AcquireEnd, 0u, drawable == nil ? 1u : 0u);

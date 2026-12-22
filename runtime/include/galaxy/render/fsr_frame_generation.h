@@ -45,14 +45,20 @@ public:
         float camera_far = 0.0f;
         float fov_y = 0.0f;
         bool common = false;  // depth and motion in the common state (TemporalUpscaleInputs::common)
+        bool reset = false;   // the picture does not go on from the one before (TemporalUpscaleInputs::reset)
     };
     // This frame's scene, after its upscale.
     bool prepare(const Prepare& in) noexcept;
 
-    // At the present: on or off this frame (on only after a prepare), the frame without its 2D layer (render target; null: none)
-    // and the rectangle of the swap chain the game's picture covers.
-    void configure(IDXGISwapChain4* swap_chain, bool enabled, ID3D12Resource* hudless, unsigned left, unsigned top, unsigned width,
-                   unsigned height) noexcept;
+    // At the present: on or off this frame (on only after a prepare), the frame without its 2D layer (render target, or with
+    // `common` in the common state; null: none) and the rectangle of the swap chain the game's picture covers.
+    void configure(IDXGISwapChain4* swap_chain, bool enabled, ID3D12Resource* hudless, bool common, unsigned left, unsigned top,
+                   unsigned width, unsigned height) noexcept;
+
+    // A test's picture of the next frame generated: it is copied into `buffer` (rows of `pitch` bytes) on the queue the game
+    // presents on, so the copy is done at that queue's next signal. copied(): whether it was, since the last ask.
+    void copy_next(ID3D12Resource* buffer, unsigned pitch) noexcept;
+    [[nodiscard]] bool copied() noexcept;
 
 private:
     struct Impl;

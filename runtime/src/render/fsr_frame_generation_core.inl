@@ -18,6 +18,9 @@ public:
     FfxInterface generation{};
     std::vector<unsigned char> shared_scratch;
     std::vector<unsigned char> generation_scratch;
+    // Called with a generated frame's command list and the frame, once it is made (a test picture's copy of it); null: none.
+    void (*made)(void* context, FfxCommandList commands, const FfxResource& frame) = nullptr;
+    void* made_context = nullptr;
 
     [[nodiscard]] bool created() const noexcept { return created_; }
     // Made for these sizes and for the swap chain's format and encoding as they are: HDR10 (PQ) or SDR, 10 or 8 bits. Frame
@@ -114,12 +117,15 @@ public:
     }
 
     // The scene's dilated depth and motion, for the frame generated at the next present. Motion is in render pixels.
+    // `reset`: the picture does not go on from the one before (a cut), as the upscaler is told: nothing is made between the
+    // two (ffx_frameinterpolation.h FfxFrameInterpolationDispatchDescription::reset).
     bool prepare(FfxCommandList commands, const FfxResource& depth, const FfxResource& motion, float jitter_x, float jitter_y, unsigned render_width,
-                 unsigned render_height, float frame_ms, float camera_near, float camera_far, float fov_y) noexcept {
+                 unsigned render_height, float frame_ms, float camera_near, float camera_far, float fov_y, bool reset) noexcept {
         if (!created_) {
             return false;
         }
         ++frame_id_;
+        reset_[frame_id_ & 1u] = reset;
         FfxFrameInterpolationPrepareDescription& d = prepare_[frame_id_ & 1u];
         d = {};
         d.commandList = commands;
@@ -184,10 +190,12 @@ private:
         const FfxFrameInterpolationPrepareDescription& prepared = prepare_[in.frameID & 1u];
         const FfxResource flow_vector = shared.fpGetResource(&shared, resources_[kFlowVector]);
         const FfxResource scene_change = shared.fpGetResource(&shared, resources_[kFlowSceneChange]);
+        // The swap chain's own (generation was just turned on) or the scene's.
+        const bool reset = in.reset || reset_[in.frameID & 1u];
         FfxOpticalflowDispatchDescription flow{};
         flow.commandList = in.commandList;
         flow.color = hudless_.resource != nullptr ? hudless_ : in.presentColor;
-        flow.reset = in.reset;
+        flow.reset = reset;
         flow.backbufferTransferFunction = in.backBufferTransferFunction;
         flow.minMaxLuminance.x = in.minMaxLuminance[0];
         flow.minMaxLuminance.y = in.minMaxLuminance[1];
@@ -207,7 +215,7 @@ private:
         d.opticalFlowBlockSize = 8;
         d.opticalFlowScale = {1.0f / static_cast<float>(d.displaySize.width), 1.0f / static_cast<float>(d.displaySize.height)};
         d.frameTimeDelta = prepared.frameTimeDelta;
-        d.reset = in.reset;
+        d.reset = reset;
         d.cameraNear = prepared.cameraNear;
         d.cameraFar = prepared.cameraFar;
         d.viewSpaceToMetersFactor = prepared.viewSpaceToMetersFactor;
@@ -224,6 +232,9 @@ private:
         d.minMaxLuminance[0] = in.minMaxLuminance[0];
         d.minMaxLuminance[1] = in.minMaxLuminance[1];
         result |= ffxFrameInterpolationDispatch(&interpolation_, &d);
+        if (result == FFX_OK && made != nullptr) {
+            made(made_context, in.commandList, in.outputs[0]);
+        }
         return result;
     }
 
@@ -243,6 +254,7 @@ private:
     FfxOpticalflowContext optical_flow_{};
     FfxFrameInterpolationContext interpolation_{};
     FfxFrameInterpolationPrepareDescription prepare_[2]{};
+    bool reset_[2]{};
     FfxUInt32 shared_context_ = 0u;
     FfxResourceInternal resources_[kResources]{};
     bool has_resource_[kResources]{};
