@@ -1564,6 +1564,41 @@ static void a_highlight_lights_every_way() {
     std::printf("the sun on a chrome pipe, to the rays that light a wall: %.3f of its highlight's light, the brightest way %.1f times the mean: %s\n", all, peak, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// The sun on a chrome plate as a brushed metal's rays meet it (rt_reflect.hlsl, rt_shade.hlsli s_rt_lobe_wide): over all the ways the plate can lie the
+// same light, and where the highlight stands in the middle of the lobe no ray far over the mean. The fault: the highlight as a mirror's ray sees it.
+static void a_wide_lobe_sees_no_speck() {
+    const PbrSurface metal = shade_surface_of(shade_material({1.0f, 1.0f, 1.0f}, 0.14f, 1.0f, 1.5f, {0.0f, 0.0f, 0.0f}, kShadeBehindOpaque));
+    const float rough = 0.4f, spread = 0.005f;
+    const PbrSurface sharp = pbr_lit_by(metal, spread), drawn_out = pbr_lit_by(metal, spread + 2.0f * rough * rough);
+    const float3 up = {0.0f, 0.0f, 1.0f}, eye = {std::sin(0.5f), 0.0f, std::cos(0.5f)}, axis = {-eye.x, 0.0f, eye.z};
+    const auto light = [&](const PbrSurface& lit, const float3& way, float ax, float ay) {  // the plate faces the lobe's axis, the sun off it by ax, ay
+        const float3 side = {axis.z, 0.0f, -axis.x}, over = {0.0f, 1.0f, 0.0f};
+        const float3 v = {dot(way, side), dot(way, over), dot(way, axis)}, l = normalize(float3(std::tan(ax), std::tan(ay), 1.0f));
+        const PbrLook look = pbr_look(metal, v.z, 0.0f, 1.0e6f);
+        return v.z <= 0.0f ? 0.0 : static_cast<double>(pbr_light_mirror(lit, pbr_look_lit(lit, look), v, l).x);
+    };
+    uint seed = 11u;
+    double sums[2] = {0.0, 0.0}, mean = 0.0, most = 0.0;
+    const int rays = 4000;
+    for (int i = 0; i < rays; ++i) {
+        const float3 way = rt_ggx_way(up, eye, up, rough * rough, 4u, rt_random2(seed), seed);
+        const double middle = light(g_blind ? sharp : drawn_out, way, 0.0f, 0.0f);
+        mean += middle / rays;
+        most = std::max(most, middle);
+        for (int x = -12; x <= 12; ++x) {
+            for (int y = -12; y <= 12; ++y) {
+                const float ax = 0.1f * static_cast<float>(x), ay = 0.1f * static_cast<float>(y);
+                sums[0] += light(sharp, way, ax, ay);
+                sums[1] += light(drawn_out, way, ax, ay);
+            }
+        }
+    }
+    const double all = sums[1] / sums[0], peak = most / mean;
+    const bool good = g_blind ? peak > 15.0 : peak < 8.0 && std::abs(all - 1.0) < 0.15;
+    g_ok = g_ok && good;
+    std::printf("the sun on a chrome plate, to a brushed metal's rays: %.3f of the light, the brightest ray %.1f times the mean: %s\n", all, peak, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // A metal tube a few pixels thick under a small lamp, sliding over the pixels: its highlight is steady, its light within a tenth of the
 // tube's own. `slant`: the tube's way on the screen. The fault: the lobe widened every way round, as the raster's is.
 static void rim() {
@@ -1752,6 +1787,7 @@ int main() {
         thin_shadow();
         rim();
         a_highlight_lights_every_way();
+        a_wide_lobe_sees_no_speck();
         straddled();
         lamps(1, 20000);
         lamps(8, 20000);

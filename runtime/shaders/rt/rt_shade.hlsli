@@ -1373,13 +1373,16 @@ bool rt_has_rear(PbrLook look) {
 // (rt_sharc.hlsl sharc_vertex). By its highlight a chrome pipe or a brass ring gave one ray in thousands a light a hundred times the wall's; the
 // reservoirs kept that ray and handed it on as if its light went every way alike (Ouyang et al. 2021 take what a ray meets for matt): a white or yellow
 // speck stood on the dark wall beside for as long as it was kept, under both denoisers. As much light in all, none of it in one place.
+// A ray of a wide lobe (brushed metal, lacquer: rt_reflect.hlsl) sees the highlight drawn out over what that lobe spans, `s_rt_lobe_wide` radians (path
+// space regularization: Kaplanyan and Dachsbacher 2013): one ray in hundreds met it whole, and a soft yellow dot stood on the metal.
+static float s_rt_lobe_wide = 0.0f;
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
     const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
-    const PbrSurface lit = pbr_lit_by(s, rt_sun_spread());
+    const PbrSurface lit = pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide);
     const PbrLook wide = pbr_look_lit(lit, look);
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
     float3 lights = pbr_light_body(lit, look, l) * square;
