@@ -5,7 +5,7 @@
 # signature    sixteen hex digits
 # only         empty: every surface of the signature; else the one model, or the one model/material, the row is for
 # substance    a row of substances.tsv
-# set          what it changes of the substance: rough= coat= albedo=r,g,b through=r,g,b emission= f0=art wet=mask proxy=...
+# set          what it changes of the substance: rough= coat= under=r,g,b (a colour under a grey picture) albedo=r,g,b through=r,g,b emission= f0=art wet=mask proxy=...
 # state        proposed, or verified: the surface was looked at on its contact sheet
 # reason       why, where it is not plain from the art; "C-nn:" in front excuses the row from that rule alone
 # seen on      a model/material that has it, and how many more
@@ -275,6 +275,7 @@ signature	only	substance	set	state	reason	seen on
 127f3d3398912527		brick		verified		koopavs3rotatestepa/floor2_v +3
 12d6511b1ddc2dba		hair		verified		peach/PeachHairMat_v
 12fd39116036f1ca		skin-smooth		verified		penguinmaster/PenguinMstBody_Mat_v
+12fd39116036f1ca	penguinmaster/PenguinMstBody_Mat_v	skin-smooth	under=0,0.004,0.075	verified	the penguin coach: a grey picture whose blue was the game's coloured light; a slate of his own	penguinmaster/PenguinMstBody_Mat_v
 13057b7b66fbff00		painted-metal		verified		jumpguarderhead/lambert85_v
 13211f4a3a097561		rock		verified		heavensdoormysteriousplanet/rock00_v +1
 134cbac4d9075a72		rubber		verified		minimechakoopaplanet/belt_v
@@ -1312,6 +1313,8 @@ signature	only	substance	set	state	reason	seen on
 5e05bcd377fbec82		brick		verified		koopastatue/StatueStone_v +2
 5e061a03ddd8600d		eye		verified		trickrabbit/TrickRabbitEye_m_v +1
 5e2bcd89fdac1b94		steel		verified		biribiribegomanspikepistona/MetalMat_v +15
+5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
+5e2bcd89fdac1b94	lavabegomanufoplanet/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
 5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
@@ -1416,7 +1419,7 @@ signature	only	substance	set	state	reason	seen on
 646e75887569197a		bone		verified		koopathorn/ThronMat_v +1
 648afc3a004cca1a		skin-smooth		verified		polta/MouthMat_v
 6493d2e49aee71af		leaf	through=0,0,0	verified		lavamazecubeplanetlow/LeefMat_v
-649661826b50abf5		gold		verified		coinblock/Question_Mat_v
+649661826b50abf5		painted-metal		verified	the ? block: yellow paint over metal, its art whole	coinblock/Question_Mat_v
 6499d585d05c0cdf		earth		verified		trialbubblesplanet/tsuchi01_v
 649e74846780f8eb		ice		verified		icemeramerakingbreak/BodyMat_v +13
 64aa2d16631f1f60		wood		verified		lavamazecubeplanet/WhiteWoodMat_v
@@ -2165,7 +2168,7 @@ signature	only	substance	set	state	reason	seen on
 98391973e7e14ccb		painted-metal		proposed	its art is dark teal: paint	ufobluestarcupsule/InnerMat_v
 98517640f31af2fd		painted-metal		verified		spinleverswitch/Bolt03_v +3
 98519134e846f240		painted-metal		verified		screwswitchreverse/Screw1_v
-98795aedbf845e11		steel		verified		lavabegomanufoplanetlow/MetalMat
+98795aedbf845e11		steel-brushed	f0=art	verified	the saucer: dark brushed steel	lavabegomanufoplanetlow/MetalMat
 988606e895ab7e01		plastic		verified		floaterlandpartsframe/___e___A__1_ +4
 988dccb1e564a5b9		ghost		verified		teresaracer/body_m_v
 989256b41ab11c0b		painted-metal		verified		bosscrabcannonswitch/Switch +1
