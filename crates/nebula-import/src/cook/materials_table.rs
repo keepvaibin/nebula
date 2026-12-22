@@ -212,6 +212,21 @@ impl ArtColour {
         ArtColour { gain: colour.map(|v| encoded(f64::from(v)) as f32), ..ArtColour::MAP }
     }
 
+    /// The art times `tint` (linear): in the art's own encoded values that is the factor's sRGB power, gain and base alike.
+    pub fn tinted(&self, tint: [f32; 3]) -> ArtColour {
+        let by = tint.map(|t| t.max(0.0).powf(1.0 / 2.4));
+        let times = |v: [f32; 3]| [0, 1, 2].map(|k| v[k] * by[k]);
+        ArtColour { gain: times(self.gain), base: times(self.base), ..*self }
+    }
+
+    /// The art over `under` (linear): what it adds to a dark grey of the picture (UNDER_ON). A record adds its base to
+    /// the map in the art's own encoded values, so the same step barely moves a bright colour (a yellow patch keeps its
+    /// hue) and turns a dark grey.
+    pub fn over(&self, under: [f32; 3]) -> ArtColour {
+        let base = [0, 1, 2].map(|k| self.base[k] + (encoded(UNDER_ON + f64::from(under[k])) - encoded(UNDER_ON)) as f32);
+        ArtColour { base, vertex_on_base: false, ..*self }
+    }
+
     /// The colour where its map and its mesh are white: the albedo a furnace takes.
     pub fn open(&self) -> [f32; 3] {
         self.at([1.0; 3], [1.0; 3]).map(|v| v as f32)
@@ -237,6 +252,9 @@ impl ArtColour {
         [0, 1, 2].map(|k| f64::from(self.gain[k]) * texel[k] * on(self.vertex_on_map, k) + f64::from(self.base[k]) * on(self.vertex_on_base, k))
     }
 }
+
+/// The dark grey (linear) a row's `under=` is measured on.
+pub const UNDER_ON: f64 = 0.06;
 
 /// sRGB's own curve, 0 to 1.
 pub fn encoded(v: f64) -> f64 {
@@ -649,6 +667,11 @@ pub struct Overrides {
     pub emission: Option<f32>,
     /// A colour of its own, for an asset that has none (its only map was a painted reflection), linear.
     pub albedo: Option<[f32; 3]>,
+    /// A colour under the art's own (linear), for a grey picture whose colour the game gave by its coloured lights alone
+    /// (ArtColour::over).
+    pub under: Option<[f32; 3]>,
+    /// What the art's own colour is multiplied by (linear), before `under` (ArtColour::tinted).
+    pub tint: Option<[f32; 3]>,
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
     pub f0_from_art: bool,
@@ -692,6 +715,8 @@ impl Overrides {
                 "depth" => out.depth = number(0.0, 4095.0)?,
                 "emission" => out.emission = number(0.0, 65408.0)?,
                 "albedo" => out.albedo = colour()?,
+                "under" => out.under = colour()?,
+                "tint" => out.tint = colour()?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "wet" if value == "mask" => out.wet = true,
@@ -732,6 +757,14 @@ fn excuses(reason: &str) -> Vec<u8> {
     let rules: Option<Vec<u8>> =
         words.split(' ').map(|w| w.strip_prefix("C-").filter(|n| n.len() == 2).and_then(|n| n.parse().ok()).filter(|n| (1..=15).contains(n))).collect();
     if why.trim().is_empty() { Vec::new() } else { rules.unwrap_or_default() }
+}
+
+/// The material a numbered copy is a copy of: `Metal_v(2)` of `Metal_v`; None for a name with no number. A row for a name
+/// holds for its copies too, unless they have a row of their own.
+pub fn copy_of(name: &str) -> Option<&str> {
+    // C-13: the number a model file puts on a repeated material name, nothing about what the surface is.
+    let (base, number) = name.strip_suffix(')')?.rsplit_once('(')?;
+    (!base.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
 
 pub struct Materials {
@@ -795,10 +828,14 @@ impl Materials {
         Materials { rows, by_key }
     }
 
-    /// The row of a surface: its material's own, its model's, or its signature's.
+    /// The row of a surface: its material's own, its model's, or its signature's. A numbered copy with no row of its own
+    /// takes the row of the material it copies (`copy_of`).
     pub fn row(&self, signature: u64, model: &str, material: &str) -> Option<&Row> {
         let get = |only: String| self.by_key.get(&(signature, only)).map(|&k| &self.rows[k]);
-        get(format!("{model}/{material}")).or_else(|| get(model.to_string())).or_else(|| get(String::new()))
+        get(format!("{model}/{material}"))
+            .or_else(|| get(format!("{model}/{}", copy_of(material)?)))
+            .or_else(|| get(model.to_string()))
+            .or_else(|| get(String::new()))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Row> {
@@ -1020,6 +1057,20 @@ mod tests {
     }
 
     #[test]
+    fn a_numbered_copy_takes_its_materials_row_unless_it_has_its_own() {
+        let s = two();
+        let m = Materials::parse(
+            "signature\tonly\tsubstance\tset\tstate\treason\tseen on\n00000000000000aa\t\trock\t\tverified\n00000000000000aa\tship/Hull\tgem\t\tproposed\tits hull is one\n00000000000000aa\tship/Hull(3)\trock\trough=0.1\tproposed\tthe third is not\n",
+            &s,
+        )
+        .unwrap();
+        assert_eq!(m.row(0xaa, "ship", "Hull(2)").unwrap().substance, "gem");
+        assert_eq!(m.row(0xaa, "ship", "Hull(3)").unwrap().set.roughness, Some(0.1));
+        assert_eq!(m.row(0xaa, "ship", "Deck(2)").unwrap().substance, "rock");
+        assert_eq!((copy_of("Hull(2)"), copy_of("Hull"), copy_of("Hull(x)"), copy_of("(2)")), (Some("Hull"), None, None, None));
+    }
+
+    #[test]
     fn a_particles_light_is_its_own_or_its_owners() {
         let p = |row: &str| Particles::parse(&format!("effect\tsubstance\tlight\temission\towner\tnote\n{row}\n"));
         assert_eq!(p("Torch\tfire\town\t500\tlamp post").unwrap().get("Torch").unwrap().owners, ["lamp", "post"]);
@@ -1114,5 +1165,35 @@ mod tests {
             text.push_str(&format!("{name}\t{words}\n"));
         }
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../runtime/src/render/pbr/surface_record_golden.txt"), text).unwrap();
+    }
+
+    /// A row's `under=` colours a grey picture and leaves its bright colours their hue (the penguin coach: a slate body,
+    /// a yellow face patch).
+    #[test]
+    fn a_colour_under_the_art_turns_grey_and_keeps_yellow() {
+        let art = ArtColour { gain: [0.969; 3], ..ArtColour::MAP }.over([0.0, 0.004, 0.075]);
+        let hue = |c: [f64; 3]| {
+            let (most, least) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            let d = most - least;
+            let h = if most == c[0] { (c[1] - c[2]) / d } else if most == c[1] { 2.0 + (c[2] - c[0]) / d } else { 4.0 + (c[0] - c[1]) / d };
+            (60.0 * h.rem_euclid(6.0), d / most)
+        };
+        let shown = |texel: [f64; 3]| art.at(texel.map(|v| v / 255.0), [1.0; 3]).map(encoded);
+        let (h, s) = hue(shown([72.0; 3]));
+        assert!((220.0..=240.0).contains(&h) && (0.25..=0.4).contains(&s), "the grey body: hue {h:.0}, saturation {s:.2}");
+        let yellow = [200.0, 168.0, 8.0];
+        let (was, now) = (hue(yellow.map(|v| v / 255.0)).0, hue(shown(yellow)).0);
+        assert!((was - now).abs() <= 15.0, "the face patch: hue {was:.0} to {now:.0}");
+    }
+
+    /// The cake's swirl: a bright red picture tinted and laid over `under=` is dark chocolate, ground and marbling.
+    #[test]
+    fn a_tint_and_a_colour_under_make_red_cream_chocolate() {
+        let row = Overrides::parse("tint=0.35,0.35,0.35 under=0.001,0.043,0.036").unwrap();
+        let art = ArtColour::MAP.tinted(row.tint.unwrap()).over(row.under.unwrap());
+        for (texel, want) in [([123.0, 14.0, 0.0], [80.0, 30.0, 18.0]), ([155.0, 40.0, 0.0], [103.0, 39.0, 18.0])] {
+            let shown = art.at(texel.map(|v: f64| v / 255.0), [1.0; 3]).map(|v| encoded(v) * 255.0);
+            assert!((0..3).all(|k| (shown[k] - want[k]).abs() <= 10.0), "{texel:?}: {shown:?}, not {want:?}");
+        }
     }
 }

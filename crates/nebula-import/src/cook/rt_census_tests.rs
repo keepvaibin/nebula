@@ -287,7 +287,12 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     // The water balls and the ice blocks are held exactly by those recipes too (m17).
     let water_globes: BTreeSet<_> = in_family(&families, &WATER_GLOBES).union(&in_family(&families, &WATER_BALLS)).copied().collect();
     let ice: BTreeSet<_> = ice.union(&in_family(&families, &ICE_BLOCKS)).copied().collect();
+    // The crystal cages keep their own colour, held exactly by TINTED_CAGE.
+    let tinted = in_family(&families, &TINTED_CAGES);
     for (model, material) in families.keys() {
+        if tinted.contains(&(model.as_str(), material.as_str())) {
+            continue;
+        }
         let Some(row) = review.merged(model, material) else { continue };
         let clear = row.class == Some(Class::Glass) || row.ior.is_some_and(|i| i >= 1.7 || (1.30..=1.32).contains(&i));
         let water_globe = water_globes.contains(&(model.as_str(), material.as_str()));
@@ -367,10 +372,9 @@ fn every_stage_has_a_row_with_every_number_in_bounds() {
         let (stage, skies) = (cells[0], cells.get(1).copied().unwrap_or(""));
         let row = parsed.find(stage).unwrap_or_else(|| panic!("{stage}: no row, the renderer's defaults"));
         assert!(!parsed.cell(row, "sun").is_empty(), "{stage}: sun");
-        for column in ["sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "water clear"] {
+        for column in ["sun gain", "sun size", "ambient gain", "sky gain", "air", "water clear"] {
             number(row, column);
         }
-        assert!(number(row, "exposure high") >= number(row, "exposure low"), "{stage}: exposure");
         let skies: Vec<&str> = skies.split_whitespace().collect();
         if !skies.is_empty() && skies.iter().all(|s| SPACE_SKIES.contains(s)) {
             assert_eq!(number(row, "air"), 0.0, "{stage}: air under a space sky ({skies:?})");
@@ -430,8 +434,14 @@ fn every_crystal_is_one_gemstone() {
     let clear = in_family(&families, &CLEAR_CRYSTALS);
     let jade: BTreeSet<(&str, &str)> = bodies.difference(&clear).copied().collect();
     let (mut faults, count) = held_to(review, &jade, &CRYSTAL, "jade");
-    let (more, clear_count) = held_to(review, &clear, &CLEAR_CRYSTAL, "clear crystal");
+    let tinted = in_family(&families, &TINTED_CAGES);
+    assert!(tinted.len() >= 9 && tinted.is_subset(&clear), "the tinted cages clear crystals: {}", tinted.len());
+    let pale: BTreeSet<(&str, &str)> = clear.difference(&tinted).copied().collect();
+    let (more, pale_count) = held_to(review, &pale, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
+    let (more, tinted_count) = held_to(review, &tinted, &TINTED_CAGE, "tinted cage");
+    faults.extend(more);
+    let clear_count = pale_count + tinted_count;
     // Jade 38 since gold6: the Astro core's four crystal shell materials show themselves, painted (CORE_SHELL_COATS).
     assert!(count + clear_count >= 110 && count >= 38 && clear_count >= 60, "the crystals: jade {count}, clear {clear_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");
@@ -861,7 +871,7 @@ fn metals_are_bare_painted_or_collectible() {
     for (model, material) in TIER_B_COATED {
         let row = review.merged(model, material);
         let ok = row.as_ref().is_some_and(|r| {
-            r.class == Some(Class::Painted)
+            r.class == Some(Class::Gloss)
                 && r.metal_kind == Some(255)
                 && r.shine == Some(1.0)
                 && r.metal.is_none_or(|m| m == 0.0)
@@ -1934,7 +1944,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
                 faults.push(format!("{pair}: a gem outside the gem family"));
             }
             // Column 28 the body, 7 the tint kept: a crystal that holds something clear cut, every other jade.
-            let want = if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
+            let want = if in_family(&families, &TINTED_CAGES).contains(&key) { TINTED_CAGE } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
             if (number(28) - want.body.unwrap()).abs() > 0.006 || (number(7) - want.tint_keep.unwrap()).abs() > 0.006 {
                 faults.push(format!("{pair}: a gem cooked body {} tint {}, not its kind's {:?} {:?}", c[28], c[7], want.body, want.tint_keep));
             }

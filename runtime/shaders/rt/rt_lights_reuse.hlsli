@@ -20,16 +20,17 @@ static const uint kLampOthers = 3u;
 // The candidates a reservoir carries at most, at any frame rate: with more, a light drawn by a bad chance stayed for as long.
 static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a memory that needs no neighbour's (High)
 
-// The boiling filter: a reservoir drawn by a small chance brings many times the light of those about it, and handed on from frame to frame it
-// lights a patch that grows and moves. One that brings over kLampBoil times the mean of its group's others is handed on at that much.
-// `mine` what the pixel's brings, `sum` and `count` of all in the group that bring any. The share its weight keeps.
-static const float kLampBoil = 2.0f;
-float lamp_boil(float mine, float sum, float count) {
-    if (!(mine > 0.0f) || count < 2.0f) {
-        return 1.0f;
-    }
-    const float most = kLampBoil * (sum - mine) / (count - 1.0f);
-    return mine > most ? most / mine : 1.0f;
+// This frame's candidates where more lamps reach a pixel than it tries: what each lays there added up, and the tries at even steps along that sum,
+// `first` of a step in. How many of them lie before `until`: one that brings an eighth of the light is among eight tries in every frame, one that
+// brings half takes four and is worked out once. (Taken in one walk, each try by the lamp's share of the sum so far, tries fell into step where
+// many lamps lay alike, and a lamp that brought nearly all of it was missed in one frame of thousands.)
+uint lamp_tried(float until, float step_, float first, uint tries) {
+    return min(uint(max(ceil(until / step_ - first), 0.0f)), tries);
+}
+// Where in the first step they start: the blue noise's number (`drawn`, the middle of one of 256 steps) and a place within that step (`number`, a
+// hash). By the 256 alone a lamp whose share of the sum fell between two of them was tried in no frame, and what it lays was missing for good.
+float lamp_first(float drawn, uint number) {
+    return drawn + ((float(number >> 8u) + 0.5f) / 16777216.0f - 0.5f) / 256.0f;
 }
 
 // Whether a pixel shows all of its lamps or the one it kept. The kept one stands for them all: right on average, but its colour and the place of

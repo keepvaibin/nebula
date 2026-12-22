@@ -410,6 +410,9 @@ pub struct ModelIr {
     pub surfaces: u64,
     /// `light_stops`, once known: set by the cook of a model the surfaces' tables know.
     pub stops: std::sync::OnceLock<Vec<Vec<f64>>>,
+    /// Each shape's corner tints, a linear colour a vertex, empty where its record holds its art by itself: set with
+    /// `stops` (pbr_pack.rs Gathered::model, corner_tint.rs).
+    pub tints: std::sync::OnceLock<Vec<Vec<[f64; 3]>>>,
     /// How far light comes round each material's bends inside it (pbr_pack.rs `wraps_of`): NEBULA_MATL_WRAP_SHIFT's three
     /// bytes. Empty for a model the surfaces' tables do not know.
     pub wraps: Vec<u32>,

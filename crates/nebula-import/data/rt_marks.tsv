@@ -644,7 +644,6 @@ material	woodlight_v	light:lamp
 material	yashileaf_v	leaves
 material	yellowmetal_v	metal paint
 material	yougan	lava light:lava
-material	z_beamering_v	glows light:electric
 material	z_spotlight_v	light:lamp
 material	zenmaibasemetal_v	metal
 material	zz_fallmat_v_x	fall

@@ -13,6 +13,7 @@
 #include "galaxy/mod_consent.h"
 #include "galaxy/mod_import.h"
 #include "galaxy/luma.h"
+#include "galaxy/test_files.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/mod_xml.h"
 #include "galaxy/mod_crash.h"
@@ -2660,12 +2661,166 @@ bool no_program_is_started(const char* self) {
     return ok;
 }
 
+namespace {
+// "Could not be read now" is not "empty": each of the mod files held as another program holds it (a virus scan, a backup), a
+// folder missed by a listing, and the player's choices, answers and list after. Rows 884, 911, 962 and 963.
+
+// The blocklist, read once a process: run before any scan.
+bool a_held_blocklist_is_read_again() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_held_blocklist");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    write(root / "mods" / "Barred" / "StageData" / "a.arc", "b");
+    write(root / "mods-blocked.txt", "Barred\n");
+    galaxy::mods::set_mods_folder(root / "mods", root / "mods.ini", "RMGE01");
+    {
+        galaxy::test::Held held(root / "mods-blocked.txt");
+        ok &= expect(held.ok(), "the blocklist is held");
+        (void)galaxy::mods::blocked_mods();
+    }
+    ok &= expect(galaxy::mods::mod_blocked("Barred"), "a blocklist held at its first read is read again, not taken as empty");
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+bool held_files_keep_the_choices() {
+    bool ok = true;
+    const fs::path root = galaxy::test_temp_path("nebula_mods_held");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path alpha_file = root / "mods" / "alpha" / "luma.json";
+    write(alpha_file,
+          R"({"format":"1.0","id":"alpha","name":"Alpha","version":"1.0.0","game":{"id":"RMG"},"pre_standard":{"save":{"mode":"own","player_can_change":true}},)"
+          R"("options":[{"key":"hat","name":"Hat","kind":"choice","values":["red","blue"],"default":"red"},{"key":"say","name":"Say","kind":"text"},)"
+          R"({"key":"count","name":"Count","kind":"number","min":1,"max":9,"default":1}],"layers":[{"name":"layer"}],"code":{"platforms":[")" +
+              std::string(galaxy::luma::plugin_target()) + R"("]}})");
+    write(root / "mods" / "alpha" / fs::path(galaxy::luma::code_entry(galaxy::luma::plugin_target())), "code");
+    write(root / "mods" / "alpha" / "layer" / "files" / "a.txt", "a");
+    write(root / "mods" / "Beta" / "StageData" / "BetaGalaxy" / "BetaGalaxyScenario.arc", "b");
+    write(root / "mods" / "Gamma" / "StageData" / "GammaGalaxy" / "GammaGalaxyScenario.arc", "c");
+    const fs::path ini = root / "mods.ini";
+    write(ini, "[alpha]\nenabled=1\norder=1\n[Beta]\nenabled=1\norder=2\n[Gamma]\nenabled=0\norder=3\n");
+    galaxy::mods::set_mods_folder(root / "mods", ini, "RMGE01");
+    const auto find = [](std::vector<galaxy::mods::ModInfo>& list, std::string_view id) -> galaxy::mods::ModInfo* {
+        for (galaxy::mods::ModInfo& mod : list) {
+            if (mod.id == id) return &mod;
+        }
+        return nullptr;
+    };
+    const auto has = [&ini](std::string_view line) { return whole_file(ini).find(std::string(line) + '\n') != std::string::npos; };
+
+    // The player's choices, typed text, save choice and answer about Alpha's code, made and written.
+    {
+        galaxy::mods::ModSettings next = settings_now();
+        galaxy::mods::ModInfo* const alpha = find(next.list, "alpha");
+        if (!expect(alpha != nullptr && alpha->options.size() == 4u && !alpha->code_token.empty(), "Alpha, its three options and its saves"))
+            return false;
+        alpha->options[0].selected = 2u;
+        alpha->options[1].text = "hello";
+        alpha->options[2].text = "5";
+        alpha->options[3].selected = 2u;
+        galaxy::mods::record_code_answer(*alpha, true);
+        ok &= expect(write_settings(next), "the choices written");
+    }
+    const char* const choices[] = {"choice.hat=blue", "text.say=hello", "choice.count=5", "choice.nebula-saves=normal"};
+    for (const char* line : choices) ok &= expect(has(line), line);
+
+    // 884: Alpha's description held at a start, and another mod turned off.
+    {
+        galaxy::test::Held held(alpha_file);
+        ok &= expect(held.ok(), "luma.json is held");
+        galaxy::mods::ModSettings next = settings_now();
+        galaxy::mods::ModInfo* const beta = find(next.list, "Beta");
+        if (!expect(beta != nullptr && find(next.list, "alpha") != nullptr, "both listed")) return false;
+        beta->enabled = false;
+        ok &= expect(write_settings(next), "another mod's change written");
+    }
+    for (const char* line : choices) ok &= expect(has(line), "884: Alpha's choice kept while its description could not be read");
+    ok &= expect(whole_file(ini).find("code_ok=") != std::string::npos, "884: and the answer about its code");
+    {
+        std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+        const galaxy::mods::ModInfo* const alpha = find(mods, "alpha");
+        ok &= expect(alpha != nullptr && alpha->options.size() == 4u && alpha->options[0].selected == 2u && alpha->options[1].text == "hello" &&
+                         alpha->options[2].text == "5" && alpha->options[3].selected == 2u && alpha->code_allowed,
+                     "884: read again, every choice is as the player left it");
+    }
+
+    // 911: mods.ini itself held at the start. The list is not the player's: no mod comes on from it, and it is never written over
+    // the file, not even after the file is free again.
+    {
+        const std::string before = whole_file(ini);
+        galaxy::mods::ModSettings next;
+        {
+            galaxy::test::Held held(ini);
+            ok &= expect(held.ok(), "mods.ini is held");
+            next = settings_now();
+            ok &= expect(!next.list.empty() && std::none_of(next.list.begin(), next.list.end(), [](const auto& m) { return m.enabled; }),
+                         "911: with the list unread, no mod is on");
+        }
+        galaxy::mods::ModInfo* const gamma = find(next.list, "Gamma");
+        if (gamma != nullptr) gamma->enabled = true;
+        ok &= expect(!write_settings(next), "911: a list made without the player's choices is not written");
+        ok &= expect(!galaxy::mods::save_mod_settings(next.list), "911: nor saved");
+        ok &= expect(!galaxy::mods::take_profile(next, galaxy::mods::kVanilla) || !write_settings(next), "911: nor as a profile");
+        ok &= expect(whole_file(ini) == before, "911: the file is as it was");
+        std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+        const galaxy::mods::ModInfo* const alpha = find(mods, "alpha");
+        ok &= expect(alpha != nullptr && alpha->enabled && alpha->options[0].selected == 2u, "911: read again, everything is back");
+    }
+
+    // 962: a listing that misses a mod's folder (a virus scan, a slow drive), and a change saved.
+    {
+        galaxy::mods::ModSettings next = settings_now();
+        galaxy::mods::ModInfo* const gamma = find(next.list, "Gamma");
+        if (gamma != nullptr) gamma->enabled = false;
+        ok &= expect(write_settings(next), "Gamma off");
+        fs::rename(root / "mods" / "alpha", root / "away", ec);
+        ok &= expect(!ec, "Alpha's folder missing for one listing");
+        next = settings_now();
+        galaxy::mods::ModInfo* const beta = find(next.list, "Beta");
+        if (beta != nullptr) beta->enabled = true;
+        ok &= expect(find(next.list, "alpha") == nullptr && write_settings(next), "a change saved without it");
+        for (const char* line : choices) ok &= expect(has(line), "962: the missed mod's choices are still in the file");
+        ok &= expect(whole_file(ini).find("code_ok=") != std::string::npos, "962: and its answer");
+        next.list = galaxy::mods::scan_mods();
+        ok &= expect(galaxy::mods::save_mod_settings(next.list), "saved the other way too");
+        for (const char* line : choices) ok &= expect(has(line), "962: save_mod_settings keeps them as well");
+        fs::rename(root / "away", root / "mods" / "alpha", ec);
+        std::vector<galaxy::mods::ModInfo> mods = galaxy::mods::scan_mods();
+        const galaxy::mods::ModInfo* const alpha = find(mods, "alpha");
+        const galaxy::mods::ModInfo* const gamma_now = find(mods, "Gamma");
+        ok &= expect(alpha != nullptr && alpha->enabled && alpha->options[1].text == "hello", "962: found again, as it was");
+        ok &= expect(gamma_now != nullptr && !gamma_now->enabled, "962: and the others as the player left them");
+    }
+
+    // 963: a profile chosen while its file is held.
+    {
+        const fs::path profile = root / "mods" / ".profiles" / "1.ini";
+        write(profile, "[Gamma]\nenabled=1\norder=1\n");
+        galaxy::mods::ModSettings next = settings_now();
+        const std::string before = galaxy::mods::mod_settings_text(next.list);
+        {
+            galaxy::test::Held held(profile);
+            ok &= expect(held.ok(), "the profile is held");
+            ok &= expect(!galaxy::mods::take_profile(next, 1u), "963: a profile that cannot be read is not taken");
+        }
+        ok &= expect(galaxy::mods::mod_settings_text(next.list) == before, "963: and nothing changes");
+        ok &= expect(galaxy::mods::take_profile(next, 1u) && find(next.list, "Gamma")->enabled, "963: free again, it is taken");
+    }
+    fs::remove_all(root, ec);
+    return ok;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     if (stand_in(argv[0])) return 0;
     if (argc != 2) {
         std::cout << "mods tests FAILED: give the hostile files' folder (tests/hostile)\n";
         return 1;
     }
+    const bool blocklist = a_held_blocklist_is_read_again();  // first: the blocklist is read once, so it names a mod no other test has
     const bool no_thread = texture_index_with_no_thread();
     test_texture_categories();
     // Every test runs, whichever fail.
@@ -2673,8 +2828,8 @@ int main(int argc, char** argv) {
                             luma_rules(), luma_import(), folders_moved_by_hand(), import_is_what_was_checked(), text_options(), crash_record_text(),
                             crash_record_files(), module_choice(), module_names(), hostile_archives(argv[1]), reload_rules_hold(), settle_mods_in_one_walk(), unconverted_mods_known(), live_mods_need_no_restart(), load_sentences(),
                             stack_fingerprints(), dev_mode_mandatory(), pack_import(), mod_profiles_test(),
-                            profile_with_a_shipped_library()};
-    bool ok = no_thread;
+                            profile_with_a_shipped_library(), held_files_keep_the_choices()};
+    bool ok = blocklist && no_thread;
     for (const bool passed : results) ok = ok && passed;
     std::cout << (ok ? "mods tests passed" : "mods tests FAILED") << '\n';
     return ok ? 0 : 1;

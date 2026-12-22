@@ -41,7 +41,7 @@ constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none),
 // Their low bits (the high bits a lamp's spot: rt_measure.rs spot_bits) and the spot's step in degrees (RTMT_SPOT_STEP).
 constexpr std::uint8_t kRtmtEnvCoordBits = 15u, kRtmtEnvSpaceBits = 7u;
 constexpr float kRtmtSpotStep = 3.0f;
-constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
+constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1; 0 no first coordinate of the mesh)
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
@@ -62,7 +62,7 @@ constexpr std::uint32_t kRtLookEnvAdded = 1u << 30u;
 // What made a material a light (hit_record.rs GLOW_*, glow_source bits 5-7): a hot body by its name (lava, a sun).
 constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
-// steps (rt_shade.hlsli rt_hit_read squares it back). 1 is a white surface lit at the stage's exposure; 16 leaves room for
+// steps (rt_shade.hlsli rt_hit_read squares it back). 1 is the stage's white; 16 leaves room for
 // a hot body's luminance (lava's 500 cd/m2 is 10.5 at a bright stage's 150 lux), which 4 clipped.
 constexpr float kRtEmissionMost = 16.0f;
 // Item word 23 (rt_frame.hlsli kOptics*): bits 0-7 the transmission x 255; bits 8-15 the body, 0 the class's own, else
@@ -120,8 +120,8 @@ struct RtLook {
     // fifteenths of the outer), about the lamp's axis: its mesh's thinnest side, model +z (rt_glue.cpp).
     float spot_outer = 0.0f;
     float spot_inner = 0.0f;
-    // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
-    // scrolling fall's); 0 the mesh's own first.
+    // The coordinate its colour map is read through where it is the mesh's first (byte 118, from 1), moved by the rows
+    // the draw has for it (a scrolling fall's, an animation's); 0 where it is another.
     std::uint8_t base_coord = 0u;
     // Its colour map's warp (byte 119, rt_measure.rs warp: a fall's streaks moved by its warp map): the coordinate its
     // warp map is read through, from 1 (0 none), and the warp's matrix, 1 to 3. The warp's block follows its program's
@@ -172,12 +172,39 @@ inline std::uint32_t rt_emission_bytes(const float emission[3]) noexcept {
     return out;
 }
 
-// A hot body's emission (word 14's low three bytes) from its glow (colour, largest channel 1; then minus its luminance,
-// cd/m2) at the stage's exposure (lux): its luminance over a white surface's at the exposure (E / pi), as a lamp's light is
-// its intensity over the exposure (rt_emitters.cpp finish).
-inline std::uint32_t rt_hot_emission_bytes(const float glow[4], float exposure) noexcept {
-    const float level = std::min(-glow[3] * 3.14159265f / std::max(exposure, 1.0f), kRtEmissionMost);
-    const float emission[3] = {glow[0] * level, glow[1] * level, glow[2] * level};
+// A colour of the tables or the art (display encoded, 0 to 1), linear.
+inline float rt_srgb_linear(float x) noexcept {
+    x = std::clamp(x, 0.0f, 1.0f);
+    return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+}
+
+// A light's hue from its colour: linear, at a luminance of 1. The colour names the hue and the light's own number its
+// strength, so a deep orange sends as much light as white does. Black: none. Every lamp's and every hot surface's colour
+// is converted here, once.
+inline void rt_linear_hue(const float in[3], float out[3]) noexcept {
+    static constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+    float luminance = 0.0f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = rt_srgb_linear(in[c]);
+        luminance += kLuma[c] * out[c];
+    }
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = luminance > 1e-6f ? out[c] / luminance : 0.0f;
+    }
+}
+
+// A hot body's emission (word 14's low three bytes, linear) from its glow (colour; then minus its luminance, cd/m2) at
+// the stage's white (cd/m2, rt_records.h RtStageLight::white): its luminance over white, as every source's is. Past what a
+// channel holds, all three come down together: its hue stays.
+inline std::uint32_t rt_hot_emission_bytes(const float glow[4], float white_nits) noexcept {
+    const float level = std::max(-glow[3], 0.0f) / std::max(white_nits, 1.0f);
+    float emission[3];
+    rt_linear_hue(glow, emission);
+    const float peak = std::max({emission[0], emission[1], emission[2]}) * level;
+    const float held = peak > kRtEmissionMost ? level * (kRtEmissionMost / peak) : level;
+    for (float& c : emission) {
+        c *= held;
+    }
     return rt_emission_bytes(emission);
 }
 
@@ -293,8 +320,10 @@ inline bool rt_row_colour(const std::uint32_t* values, std::uint8_t code, float 
 
 // The glow a draw gives now: the cooked glow, its colour scaled channel by channel by how the game has changed its row
 // since cooking (`live`, that row's colour at the draw, or null: none given), the largest channel's change moved into
-// the strength. A channel cooked black takes the live value against a byte's step. Returns the strength (0: the game
-// turned it off, or no glow).
+// the strength. A channel the file's row has none of (under 8 of 255) is no share of anything: what the game puts there
+// is added, at the strength the row's own channels shine with (Rainbow Mario's red register turned green or blue: by a
+// share of a byte's step every such hue was the most there is, green and blue alike, and he lit the floor cyan). A row
+// cooked black takes the live value against that step. Returns the strength (0: the game turned it off, or no glow).
 inline float rt_live_glow(const RtLook& look, const float* live, float colour[3]) noexcept {
     for (unsigned c = 0; c < 3u; ++c) {
         colour[c] = look.glow[c];
@@ -302,10 +331,21 @@ inline float rt_live_glow(const RtLook& look, const float* live, float colour[3]
     if (live == nullptr || !look.glow_cooked_known || look.glow[3] == 0.0f) {
         return look.glow[3];
     }
+    constexpr float kDark = 8.0f / 255.0f;
+    float shine = 0.0f;  // the light a unit of the row gives, by its brightest channel; 0: a row cooked black
+    for (unsigned c = 0; c < 3u; ++c) {
+        if (look.glow_cooked[c] >= kDark) {
+            shine = std::max(shine, look.glow[c] / look.glow_cooked[c]);
+        }
+    }
     float scaled[3], largest = 0.0f;
     for (unsigned c = 0; c < 3u; ++c) {
-        const float ratio = std::clamp(std::isfinite(live[c]) ? live[c] : 0.0f, 0.0f, 8.0f) / std::max(look.glow_cooked[c], 1.0f / 255.0f);
-        scaled[c] = look.glow[c] * std::min(ratio, 8.0f);
+        const float now = std::clamp(std::isfinite(live[c]) ? live[c] : 0.0f, 0.0f, 8.0f);
+        if (shine > 0.0f && look.glow_cooked[c] < kDark) {
+            scaled[c] = std::max(look.glow[c] + shine * (now - look.glow_cooked[c]), 0.0f);
+        } else {
+            scaled[c] = look.glow[c] * std::min(now / std::max(look.glow_cooked[c], 1.0f / 255.0f), 8.0f);
+        }
         largest = std::max(largest, scaled[c]);
     }
     if (!(largest > 1.0e-4f)) {

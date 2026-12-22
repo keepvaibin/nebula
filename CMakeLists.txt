@@ -126,7 +126,8 @@ endif()
 
 # The host libraries' Release code: no RTTI; a function with a buffer checks its stack before it returns, and an indirect call goes to
 # a function only (D-43). These libraries read strangers' files: mods, their archives and pictures, saves, the net's answers. The
-# renderers' own code (galaxy_render and its back ends) is built without both.
+# renderers' own code (galaxy_render and its back ends) is built without both; what they open of a stranger's (mods' pictures)
+# is a library of its own with both (galaxy_picture_codecs).
 function(galaxy_host_options target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /GS /guard:cf /GR- /Oi $<$<CXX_COMPILER_ID:MSVC>:/favor:INTEL64>)
@@ -142,8 +143,8 @@ function(nebula_host_guard_link target)
     endif()
 endfunction()
 
-# Libraries only a movie (Media Foundation, D3D11 for its decoder), a download (WinHTTP) and the XeSS library's signature
-# check (WinTrust) call: loaded at that first call instead of before main. A library a back end does not import is
+# Libraries only a movie (Media Foundation, D3D11 for its decoder) and a download (WinHTTP) call: loaded at that first
+# call instead of before main. A library a back end does not import is
 # skipped by the linker (LNK4199). Direct3D 12 and the Windows Runtime (Bluetooth LE controllers, switch2_ble_win.cpp) are
 # delay-loaded so that the programs start on Windows 7, which has neither: renderer_d3d12.cpp says no card runs Direct3D 12
 # there before its first call (the start goes on with the next renderer), and switch2_ble_win.cpp calls the Windows
@@ -154,7 +155,7 @@ function(nebula_host_delay_loads target)
         # CreateDXGIFactory2).
         target_sources(${target} PRIVATE native/host/windows7_imports_win32.cpp)
         target_link_options(${target} PRIVATE /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll /DELAYLOAD:d3d11.dll
-            /DELAYLOAD:winhttp.dll /DELAYLOAD:wintrust.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
+            /DELAYLOAD:winhttp.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
             /DELAYLOAD:api-ms-win-core-winrt-error-l1-1-1.dll /IGNORE:4199)
         target_link_libraries(${target} PRIVATE delayimp)
     endif()
@@ -454,6 +455,13 @@ add_custom_command(OUTPUT "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
     COMMAND galaxy_utility_shaders "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
     DEPENDS galaxy_utility_shaders VERBATIM)
 
+# Mods' pictures (PNG, JPEG, DDS, WebP) are strangers' files. What opens them names no GPU type (texture_pack.h), so one
+# build of it serves every renderer, with the host's guards.
+add_library(galaxy_picture_codecs STATIC runtime/src/render/texture_pack_codecs.cpp)
+target_link_libraries(galaxy_picture_codecs PUBLIC galaxy_runtime_abi PRIVATE nebula_webpdec)
+galaxy_host_options(galaxy_picture_codecs)
+galaxy_host_options(nebula_webpdec)
+
 add_library(galaxy_render STATIC
     runtime/src/render/utility_shaders.cpp
     "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
@@ -492,7 +500,6 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/window_owner.cpp
     runtime/src/render/texture_store.cpp
     runtime/src/render/texture_pack.cpp
-    runtime/src/render/texture_pack_codecs.cpp
     runtime/src/render/movie_playback.cpp
     runtime/src/render/movie_upscale.cpp
     runtime/src/render/frame_snapshot.cpp
@@ -567,8 +574,7 @@ endif()
 target_link_libraries(galaxy_render PRIVATE mfplat mfreadwrite mfuuid d3d11)
 # The game window's cloak until its first picture (window_owner.cpp).
 target_link_libraries(galaxy_render PRIVATE dwmapi)
-# Mods' WebP pictures (texture_pack_codecs.cpp).
-target_link_libraries(galaxy_render PRIVATE nebula_webpdec)
+target_link_libraries(galaxy_render PRIVATE galaxy_picture_codecs)
 target_link_libraries(galaxy_render
     PUBLIC
         galaxy_save_transfer
@@ -630,7 +636,7 @@ if(NEBULA_HOST_IPO AND NOT NEBULA_COVERAGE)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT nebula_host_ipo_supported OUTPUT nebula_host_ipo_error LANGUAGES CXX)
     if(nebula_host_ipo_supported)
-        foreach(target galaxy_native_host galaxy_render galaxy_native_input galaxy_host_pointer_events
+        foreach(target galaxy_native_host galaxy_render galaxy_picture_codecs galaxy_native_input galaxy_host_pointer_events
                 galaxy_runtime_settings galaxy_atomic_file galaxy_audio_mixer galaxy_mii_formats)
             set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
         endforeach()
@@ -892,7 +898,9 @@ galaxy_test(galaxy_vendor_latency_tests SOURCES ${rt}/render/vendor_latency_test
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
 # The DLSS and XeSS downloader over a zip served from memory.
-galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render)
+galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render
+    ARGS "$<TARGET_FILE:galaxy_paths_probe>" "$<TARGET_FILE:galaxy_paths_probe_dep>")
+add_dependencies(galaxy_vendor_download_tests galaxy_paths_probe)
 galaxy_test(galaxy_os_hdr_tests SOURCES ${rt}/render/os_hdr_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_window_owner_tests SOURCES ${render_src}/window_owner_tests.cpp ${render_src}/window_owner.cpp)
 target_link_libraries(galaxy_window_owner_tests PRIVATE dwmapi)
@@ -923,6 +931,9 @@ endforeach()
 foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
+# Where the frame generation report goes with its frame is read from the render core's source.
+target_compile_definitions(galaxy_render_config_tests PRIVATE
+    GALAXY_RENDER_CORE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/render_core.cpp")
 # The CPU compose the walk made until R5.8: the reference the compose pass is held to (render/core/compose_reference.h).
 target_sources(galaxy_render_core_host_tests PRIVATE ${render_src}/core/compose_reference.cpp)
 target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_reference.cpp)
@@ -944,7 +955,7 @@ endif()
 target_link_libraries(galaxy_frame_pass_tests PRIVATE d3dcompiler)
 
 if(MSVC)
-    foreach(target galaxy_render galaxy_runtime_settings galaxy_atomic_file
+    foreach(target galaxy_render galaxy_picture_codecs galaxy_runtime_settings galaxy_atomic_file
             galaxy_host_pointer_events galaxy_native_input galaxy_native_host galaxy_audio_mixer)
         target_compile_options(${target} PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
     endforeach()
@@ -1015,7 +1026,6 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/window_owner.cpp
         runtime/src/render/texture_store.cpp
         runtime/src/render/texture_pack.cpp
-        runtime/src/render/texture_pack_codecs.cpp
         runtime/src/render/movie_playback.cpp
         runtime/src/render/movie_upscale.cpp
         runtime/src/render/frame_snapshot.cpp
@@ -1094,7 +1104,7 @@ runtime/src/render/host_window_win32.cpp
         target_link_libraries(galaxy_render_vk PRIVATE nebula_fidelityfx_vk)
     endif()
     target_link_libraries(galaxy_render_vk PRIVATE nebula_shader_compiler)
-    target_link_libraries(galaxy_render_vk PRIVATE nebula_webpdec)
+    target_link_libraries(galaxy_render_vk PRIVATE galaxy_picture_codecs)
     target_link_libraries(galaxy_render_vk
         PUBLIC
             nebula_vulkan_deps
@@ -1175,7 +1185,6 @@ if(NEBULA_D3D11)
         runtime/src/render/window_owner.cpp
         runtime/src/render/texture_store.cpp
         runtime/src/render/texture_pack.cpp
-        runtime/src/render/texture_pack_codecs.cpp
         runtime/src/render/movie_playback.cpp
         runtime/src/render/movie_upscale.cpp
         runtime/src/render/frame_snapshot.cpp
@@ -1228,7 +1237,7 @@ if(NEBULA_D3D11)
     target_compile_features(galaxy_render_d3d11 PUBLIC cxx_std_20)
     target_compile_definitions(galaxy_render_d3d11 PUBLIC NEBULA_GPU_D3D11=1)
     target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_vulkan_headers)
-    target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_webpdec)
+    target_link_libraries(galaxy_render_d3d11 PRIVATE galaxy_picture_codecs)
     target_link_libraries(galaxy_render_d3d11
         PUBLIC
             galaxy_asset_store
@@ -1342,6 +1351,48 @@ if(Python3_EXECUTABLE)
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants.py" --quiet
                     --tree "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
+endif()
+
+# The programs that judge ray traced pictures, and their own tests (tools/verify/v2_judges, tools/rt_verify, tools/verify/
+# w7_visual_audit.py): a judge that passes a wrong picture is found here, not by the fault it let through. They need numpy,
+# Pillow and pytest; where those are missing they are not registered, and the gate, whose list names them, calls that a
+# fault of the tool (tools/gate/unit-tests.tsv), never a pass.
+if(Python3_EXECUTABLE)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -I -c "import numpy, PIL, pytest" RESULT_VARIABLE galaxy_judges_missing
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT galaxy_judges_missing)
+        # The judges' own tests take minutes in one process: tools/verify/v2_judges/groups.py shares them out into groups that
+        # run side by side, and its test_groups.py proves the groups together hold every test.
+        set(galaxy_judge_dir "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${galaxy_judge_dir}/groups.py")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -B -I -c
+                "import sys; sys.path.insert(0, sys.argv[1]); import groups; print(';'.join(groups.groups()), end='')" "${galaxy_judge_dir}"
+            OUTPUT_VARIABLE galaxy_judge_groups COMMAND_ERROR_IS_FATAL ANY)
+        foreach(group IN LISTS galaxy_judge_groups)
+            add_test(NAME "galaxy_rt_judge_${group}_tests"
+                COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/groups.py" ${group})
+        endforeach()
+        add_test(NAME galaxy_rt_judge_groups_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I -m pytest -q -p no:cacheprovider
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_groups.py")
+        add_test(NAME galaxy_rt_verify_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/rt_verify_test.py")
+        add_test(NAME galaxy_rt_shimmer_judge_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/shimmer_judge_test.py")
+        add_test(NAME galaxy_rt_visual_loop_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/visual_loop_test.py")
+        add_test(NAME galaxy_rt_visual_audit_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/tests/w7_visual_audit_test.py")
+    endif()
+endif()
+
+# Every test this build registers is named by tools/gate/unit-tests.tsv, the list the gate counts a run of unit/windows
+# against (tools/gate/unit_list.py). A test added without its line there would make that check a fault of the tool at the
+# next landing, and nowhere sooner.
+if(WIN32 AND Python3_EXECUTABLE)
+    add_test(NAME galaxy_unit_list_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/gate/unit_list.py" --check unit/windows
+                --build "${CMAKE_BINARY_DIR}" --ctest "${CMAKE_CTEST_COMMAND}")
 endif()
 
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every

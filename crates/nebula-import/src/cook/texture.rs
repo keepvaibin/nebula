@@ -555,6 +555,23 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
     record_of(image.width, image.height, image.format as u8, flags, layout, [image_id, 0], &blocks, &texels)
 }
 
+/// The record of a picture the importer makes itself for a computer's tracer (finished.rs): every level, in BC7. Its
+/// sides are whole blocks. Its image id is its texels' hash, so that two of the same are one; it has no name, so no
+/// pack replaces it and no dump writes it (texture_store.cpp takes a made record for none of the game's).
+pub fn made_record(width: u32, height: u32, level0: Vec<[u8; 4]>) -> Result<Vec<u8>> {
+    if width % 4 != 0 || height % 4 != 0 || level0.len() != (width as usize) * (height as usize) {
+        bail!("a made picture of {width}x{height} and {} texels", level0.len());
+    }
+    let id = xxh64(&[&width.to_le_bytes()[..], &height.to_le_bytes(), level0.as_flattened()].concat());
+    let mut texels = vec![level0];
+    add_generated_levels(&mut texels, width, height, LevelMix::Colour);
+    let mut blocks = Vec::new();
+    for (l, level) in texels.iter().enumerate() {
+        block_forms::bc7_blocks(level, (width >> l).max(1) as usize, (height >> l).max(1) as usize, &mut blocks);
+    }
+    record_of(width, height, MADE, GENERATED_LEVELS, LAYOUT_BC7, [id, 0], &blocks, &texels)
+}
+
 /// The disc's CMPR blocks and the cook's own BC1 blocks (of levels it made, after them) in a block form: the record's
 /// layout and its blocks.
 fn formed_blocks(form: BlockForm, cmpr: &[u8], made: &[u8]) -> (u8, Vec<u8>) {

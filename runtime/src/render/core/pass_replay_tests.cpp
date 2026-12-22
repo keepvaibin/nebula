@@ -32,6 +32,8 @@ struct Resolve {
     gpu::Address ring_vertices() { return 0x40000u; }
     gpu::Address ring_before(std::uint32_t item, gpu::Address own) { return own + 0x100000u + item; }
     gpu::Address ring_indices() { return 0x50000u; }
+    gpu::Address shape_positions(std::uint32_t item) { return 0x70000u + item; }
+    gpu::Address shape_before(std::uint32_t item) { return 0x80000u + item; }
     gpu::Address zero(std::uint32_t bytes) { return 0x60000u + bytes; }
     const ReplayTable& table(std::uint32_t slot) { return tables[slot]; }
 };

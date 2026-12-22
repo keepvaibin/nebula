@@ -477,7 +477,7 @@ void clear_pixel(uint3 id, bool lone) {
     // A cut stone's edges sparkle (kCrystalSparkle): its mirror raised toward whole as the facet turns from the eye.
     const float mirror_f = crystal ? silvered_f + (1.0f - silvered_f) * kCrystalSparkle * pow(1.0f - c, 4.0f)
                            : water || foam ? water_f : silvered_f;
-    const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + rt_grid_glints(s.at, n, -look, m, lobes)) *
+    const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + (mirror_traced ? float3(0.0f, 0.0f, 0.0f) : rt_grid_glints(s.at, n, -look, m, lobes))) *
                          (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
@@ -558,7 +558,8 @@ void clear_pixel(uint3 id, bool lone) {
     const float sheet_a = 1.0f - frame_share;
     const bool as_light = (g_pass.z & 8u) != 0u;
     const float3 shown = as_light ? max(colour, 0.0f) : rt_tone(colour);
-    // A colour not finite counted before rt_finite shows it black (rt_transmit.hlsl's count, RTAAA-042).
+    // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
+    // shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);
     g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : cover));
 }

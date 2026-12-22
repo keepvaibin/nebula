@@ -7,6 +7,7 @@ tools/fleet/attempt.py). The programs are small files; the runs are real ones of
 `python -X utf8 -I tools/fleet/tests/release_verdict_test.py`
 """
 import contextlib
+import hashlib
 import io
 import json
 import pathlib
@@ -55,6 +56,8 @@ class Cases(unittest.TestCase):
     def pack(self, name, change=None):
         path = self.t / name
         with tarfile.open(path, "w:gz") as t:
+            below = tarfile.TarInfo("Nebula-2/files/x86-64-v2/libsmg_game_plain.so")     # the same name in the v2 folder
+            t.addfile(below, io.BytesIO(b""))
             for f in sorted(self.bin.iterdir()):
                 data = (change or {}).get(f.name, f.read_bytes())
                 info = tarfile.TarInfo("Nebula-2/files/" + f.name)
@@ -161,6 +164,41 @@ class Cases(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.check()[0], 0, self.check()[1])
 
+    # The Windows Setup holds two programs called Nebula.exe, the game (app/) and its starter (start/), and each Linux module
+    # twice (the x86-64-v2 one in a folder of its own). Each program the cases name is the one at its place in the package.
+    def setup_package(self, name, entries):
+        path = self.t / name
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for entry, data in entries.items():
+                z.writestr(entry, data)
+        held = rv.setup_payload          # a Setup's payload is read from the .exe's resource; here the file is the zip itself
+        rv.setup_payload = lambda p: pathlib.Path(p).read_bytes()
+        self.addCleanup(setattr, rv, "setup_payload", held)
+        return path
+
+    WINDOWS = {"app/Nebula.exe": b"the game", "app/NebulaVk.exe": b"vk", "app/NebulaD11.exe": b"d11", "app/smg_game.dll": b"rows",
+               "app/smg_game_plain.dll": b"plain", "app/x86-64-v2/smg_game.dll": b"rows v2", "app/x86-64-v2/smg_game_plain.dll": b"plain v2",
+               "start/Nebula.exe": b"the starter"}
+
+    def test_a_setup_with_the_game_and_its_starter(self):
+        setup = self.setup_package("Nebula-Setup.exe", self.WINDOWS)
+        cases = rv.manifest_of(setup, self.commit, rv.rules_for(setup))["cases"]
+        start = next(c for c in cases if c["id"] == "windows/start-d3d12")
+        self.assertEqual(start["builds"]["Nebula.exe"], hashlib.sha256(b"the game").hexdigest())
+        self.assertEqual(start["builds"]["smg_game.dll"], hashlib.sha256(b"rows").hexdigest())
+
+    def test_a_beta_has_no_module_with_the_mod_rows(self):
+        setup = self.setup_package("Nebula-Beta-Setup.exe", {k: v for k, v in self.WINDOWS.items() if not k.endswith("smg_game.dll")})
+        cases = rv.manifest_of(setup, self.commit, rv.rules_for(setup))["cases"]
+        start = next(c for c in cases if c["id"] == "windows/start-d3d12")
+        self.assertEqual(start["builds"], {"Nebula.exe": hashlib.sha256(b"the game").hexdigest(),
+                                           "smg_game_plain.dll": hashlib.sha256(b"plain").hexdigest()})
+
+    def test_a_package_that_lacks_a_program(self):
+        setup = self.setup_package("Nebula-Setup.exe", {k: v for k, v in self.WINDOWS.items() if k != "app/NebulaVk.exe"})
+        with self.assertRaisesRegex(rv.verdict.Bad, "NebulaVk.exe"):
+            rv.manifest_of(setup, self.commit, rv.rules_for(setup))
+
     def test_a_package_nobody_listed(self):
         other = self.t / "Nebula-Amiga.zip"
         zipfile.ZipFile(other, "w").close()
@@ -174,6 +212,7 @@ class Cases(unittest.TestCase):
         for name, r in rules.items():
             plays = {p for c in r["cases"] for p in c.get("plays", [])}
             self.assertTrue(plays and plays <= set(r["programs"]), name)
+            self.assertTrue(all(isinstance(p, str) and p for p in r["programs"].values()), name)
             manifest = {"schema": rv.verdict.MANIFEST, "candidate": {"commit": "ab" * 20, "dirty": False}, 
                         "cases": [dict(c, required=True, **({"builds": {p: "cd" * 32 for p in c["plays"]}} if "plays" in c else {})) for c in r["cases"]]}
             self.assertEqual(rv.verdict.manifest_faults(manifest, rv.required(r)), [], name)

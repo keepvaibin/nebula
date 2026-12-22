@@ -1,0 +1,25 @@
+{
+ "harness": 1,
+ "tests": [
+  "factory",
+  "heavenly-beach",
+  "peach-castle-garden",
+  "dark-room",
+  "surfing-lv2",
+  "ocean-ring",
+  "hell-prominence",
+  "star-dust",
+  "ice-volcano",
+  "cocoon-ex",
+  "egg-star",
+  "heavens-door",
+  "sand-clock",
+  "battle-ship",
+  "fish-tunnel",
+  "koopa-battle-vs1",
+  "honey-bee-kingdom",
+  "phantom",
+  "snow-capsule",
+  "reverse-kingdom"
+ ]
+}

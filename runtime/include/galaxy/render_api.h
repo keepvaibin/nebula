@@ -229,6 +229,8 @@ void native_settings_display_mode_changed(unsigned mode);
 void lose_gpu_device() noexcept;
 // True while the renderer makes a new graphics device after a loss (a test run's stall watchdog leaves that time out).
 [[nodiscard]] bool device_rebuilding() noexcept;
+// The pipelines made while a preparation waited for them (the stall watchdog takes each as progress).
+[[nodiscard]] std::uint64_t pipelines_prepared() noexcept;
 // Delivers an overlay key to the window thread (controller navigation).
 void native_settings_post_key(std::uintptr_t virtual_key) noexcept;
 // Delivers a keyboard key to the window thread, as the keyboard gives it (a harness's `key` step): a keyboard binding
@@ -314,6 +316,7 @@ enum class NativeSettingsStatus : unsigned {
     HdrCalibration,      // the HDR calibration (ui/hdr_calibration.h): status_number its step, the slider's place and its
                          // last place, status_text the level (next or save: Apply, back: Revert, cancel: Close; the
                          // slider: Change, SetValue)
+    KeepInput,           // keep this input mode? status_number the seconds left (yes: Apply, no: Close)
 };
 // A picture the menu shows (a mod's icon or one of its pictures): RGBA8 rows, tightly packed, straight alpha.
 struct NativeSettingsPicture {

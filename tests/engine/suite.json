@@ -2,10 +2,12 @@
   "harness": 1,
   "tests": [
     "boot",
+    "dev-mode-hand-over",
     "title-without-music",
     "credits-without-music",
     "platforms-turn-both-ways",
     "joints-kept-when-clipped",
+    "player-mirror-draw",
     "remote-sounds-on-tv",
     "remote-sounds-on-speaker",
     "device-lost",

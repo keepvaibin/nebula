@@ -204,6 +204,8 @@ float3 rt_through(float3 from, float3 dir, float reach, uint, float4) {
 }
 float3 rt_hit_sun(const RtHit& h, bool disc, float2 u);
 
+static float4 g_up{0.0f, 0.0f, 1.0f, 0.0f}, g_room{0.0f, 0.0f, 0.0f, 0.0f};
+#include "../../../shaders/rt/rt_room.hlsli"
 #include "../../../shaders/rt/rt_reference_paths.hlsli"
 #if defined(_MSC_VER)
 #pragma warning(pop)
@@ -476,23 +478,30 @@ void cases(float fault) {
         holds("a leaf with a lamp behind it", leaf.through * lamp * (20.0f * 20.0f / (400.0f * 400.0f)), look({0.0f, 0.0f, -50.0f}, kUp), 1 << 12);
     }
 
-    // Flesh that keeps the light's brightness and none of its hue, white: grey light back under a blue sky; and a closed
-    // room of it, glowing green, sums to its own glow and the rest of the series in grey.
+    // Skin under a blue sky and beside a red lamp takes their hue as everything does.
     {
         Body skin = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, {0.8f, 0.5f, 0.4f});
         skin.scatter = {1.0f, 0.3f, 0.0f};
         set({.bodies = {skin}, .sky = sky * fault});
-        holds("flesh under a blue sky", skin.base * dot(sky, float3(0.2126f, 0.7152f, 0.0722f)), look({0.0f, 0.0f, 50.0f}, kDown), 1 << 17);
-        Body room;
-        room.kind = kKindInside;
-        room.size = 500.0f;
-        room.base = {0.5f, 0.5f, 0.5f};
-        room.emit = float3(0.1f, 0.4f, 0.1f) * fault;
-        room.scatter = {0.001f, 0.0f, 0.0f};
-        set({.bodies = {room}});
-        const float3 own(0.1f, 0.4f, 0.1f);
-        const float even = dot(own, float3(0.2126f, 0.7152f, 0.0722f));
-        holds("a closed room of flesh: its glow, then grey", own + float3(even, even, even), look({0.0f, 0.0f, 0.0f}, kUp), 1 << 18);
+        holds("skin under a blue sky", skin.base * sky, look({0.0f, 0.0f, 50.0f}, kDown), 1 << 17);
+    }
+
+    // A closed room without a lamp: what its air carries (rt_room.hlsli), on a floor in the middle of a black ball: every way on is
+    // the ball's radius long, the mean height of a cosine ray two thirds. The same floor under an open black sky takes none.
+    {
+        const float3 air(0.08f, 0.1f, 0.12f);
+        g_room = float4(air.x * fault, air.y * fault, air.z * fault, 0.0f);
+        Body floor = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, {0.5f, 0.5f, 0.5f}), ball;
+        ball.kind = kKindInside;
+        ball.size = 1000.0f;
+        ball.base = kBlack;
+        set({.bodies = {floor, ball}});
+        holds("a closed room by its own air", floor.base * air * ((1.0f - std::exp(-1000.0f / kRtRoomWay)) * (1.0f + kRtRoomAbove * 2.0f / 3.0f)), look({0.0f, 0.0f, 50.0f}, kDown), 1 << 17);
+        if (fault == 1.0f) {
+            set({.bodies = {floor}});
+            holds("the same floor in the open: none of it", {0.0f, 0.0f, 0.0f}, look({0.0f, 0.0f, 50.0f}, kDown), 1 << 12);
+        }
+        g_room = float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 
     // A pane at 60 degrees: its exact reflectance of the sky, the rest of the glow behind it through its colour.

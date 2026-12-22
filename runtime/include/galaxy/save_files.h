@@ -16,6 +16,7 @@ enum Result : std::int32_t {
     kNoFile = -1,    // read or delete of a file that is not there
     kTooLarge = -2,  // read: the file is longer than the buffer (its length is still reported)
     kFailed = -3,    // a name that is not a plain file name, or the file system refused
+    kHeld = -4,      // read: the file is there and cannot be read now (another program holds it, the drive gives an error)
 };
 
 // A plain file name: not empty, no separators, not "." or "..".
@@ -46,6 +47,8 @@ struct SaveFolders {
 };
 [[nodiscard]] SaveFolders save_folders(std::string_view code);
 
+// A file that is only out of reach is kHeld, never kNoFile, and write leaves it as it is (kFailed): what it holds is
+// not known and no backup of it can be taken (galaxy/atomic_file.h).
 [[nodiscard]] Result read(const std::filesystem::path& folder, std::string_view name, void* buffer,
                           std::uint32_t capacity, std::uint32_t* length) noexcept;
 // Replaces the whole file: a reader sees the old contents or the new, never a part (galaxy/atomic_file.h). With

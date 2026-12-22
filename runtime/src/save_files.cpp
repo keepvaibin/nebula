@@ -79,23 +79,25 @@ Result read(const std::filesystem::path& folder, std::string_view name, void* bu
         }
         clean_folder_once(folder);
         const std::filesystem::path path = folder / std::filesystem::path(name);
-        std::error_code error;
-        if (!std::filesystem::is_regular_file(path, error)) {
-            return kNoFile;
+        const io::ReadResult there = io::look_at_file(path);
+        std::string bytes;
+        const io::ReadResult got = there == io::ReadResult::Found ? io::read_file(path, bytes) : there;
+        if (got != io::ReadResult::Found) {
+            return got == io::ReadResult::Held ? kHeld : kNoFile;
         }
-        const std::uintmax_t size = std::filesystem::file_size(path, error);
-        if (error || size > UINT32_MAX) {
+        if (bytes.size() > UINT32_MAX) {
             return kFailed;
         }
         if (length != nullptr) {
-            *length = static_cast<std::uint32_t>(size);
+            *length = static_cast<std::uint32_t>(bytes.size());
         }
-        if (size > capacity) {
+        if (bytes.size() > capacity) {
             return kTooLarge;
         }
-        std::ifstream in(path, std::ios::binary);
-        in.read(static_cast<char*>(buffer), static_cast<std::streamsize>(size));
-        return in && static_cast<std::uintmax_t>(in.gcount()) == size ? kDone : kFailed;
+        if (!bytes.empty()) {
+            std::memcpy(buffer, bytes.data(), bytes.size());
+        }
+        return kDone;
     } catch (...) {
         return kFailed;
     }
@@ -139,7 +141,7 @@ void keep_other_format(const std::filesystem::path& path, std::string_view conte
 // A whole copy, written as a save is (atomic_file.h): a reader of `to` sees the old copy or the new, never a part.
 bool copy_atomically(const std::filesystem::path& from, const std::filesystem::path& to) noexcept {
     std::string bytes;
-    return io::read_file(from, bytes) == io::ReadResult::Read && io::write_file_atomically(to, bytes);
+    return io::read_file(from, bytes) == io::ReadResult::Found && io::write_file_atomically(to, bytes);
 }
 
 std::uint32_t crc32(const unsigned char* bytes, std::size_t size) {
@@ -158,7 +160,7 @@ bool is_damaged_save(const std::filesystem::path& path, std::string_view content
     constexpr std::string_view kTag = "NBSV";
     constexpr std::size_t kHeader = 16;
     std::string had;
-    if (contents.size() < kHeader || !contents.starts_with(kTag) || io::read_file(path, had) != io::ReadResult::Read) return false;
+    if (contents.size() < kHeader || !contents.starts_with(kTag) || io::read_file(path, had) != io::ReadResult::Found) return false;
     if (had.size() < kHeader || !had.starts_with(kTag)) return true;
     const auto* const bytes = reinterpret_cast<const unsigned char*>(had.data());
     if (little_u32(bytes + 4) > little_u32(reinterpret_cast<const unsigned char*>(contents.data()) + 4)) return false;
@@ -234,6 +236,12 @@ Result write(const std::filesystem::path& folder, std::string_view name, const v
         clean_folder_once(folder);
         const std::string_view contents(static_cast<const char*>(data), size);
         const std::filesystem::path path = folder / std::filesystem::path(name);
+        // A file that cannot be read now is not written over: what it holds is not known and no backup of it can be taken.
+        std::string had;
+        const io::ReadResult there = io::look_at_file(path);
+        if (there == io::ReadResult::Held || (there == io::ReadResult::Found && io::read_file(path, had) == io::ReadResult::Held)) {
+            return kFailed;
+        }
         std::error_code error;
         if (backups == Backups::kKeep && std::filesystem::is_regular_file(path, error)) {
             keep_other_format(path, contents);

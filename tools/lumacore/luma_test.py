@@ -504,7 +504,7 @@ def read_test(folder, types=None):
                        "renderers", "limit_seconds", "bare", "save", "stage", "player", "steps", "expect",
                        "faults", "hide_game_files", "safe_start", "device", "ends", "starts", "fresh", "keeps_cache", "window",
                        "time", "visible", "settings", "diagnostics", "disc", "memory", "census", "callers", "saves", "clock", "rate", "paths",
-                       "systems", "near", "sanitizers_find"})
+                       "systems", "near", "sanitizers_find", "dev"})
     for key in ("harness", "name", "about", "steps", "expect"):
         if key not in t:
             raise HarnessError("the test has no %s" % key)
@@ -790,7 +790,22 @@ def read_test(folder, types=None):
             "has_stage": "stage" in t, "hidden": hidden, "safe_start": safe_start, "device": device, "ends": ends,
             "time": clock, "clock": clock_from, "visible": visible, "settings": run_settings, "diagnostics": diagnostics,
             "starts": starts, "fresh": fresh, "keeps_cache": keeps_cache, "not_here": not_here, "disc": disc, "memory": memory, "census": census, "callers": callers, "rate": rate, "systems": systems,
-            "paths": paths, "near": near}
+            "paths": paths, "near": near,
+            # "dev": the start is one of Official Dev Mode's, with a session as LumaLink writes it (dev_session_arguments).
+            "dev": boolean(t, "dev", "") if "dev" in t else False}
+
+
+def dev_session_arguments(run_folder, env):
+    """Official Dev Mode's start: a session file in a LumaLink data folder of the run's own (docs/using-nebula/command-line-arguments.md), written
+    for a game this process starts, and the arguments that name it."""
+    folder = run_folder / "lumalink"
+    folder.mkdir(parents=True, exist_ok=True)
+    env["LUMALINK_DATA"] = str(folder)
+    session = folder / "session.json"
+    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    session.write_text(json.dumps({"format": 1, "nonce": os.urandom(16).hex(), "parent_pid": os.getpid(), "dev_mods": [], "watch": [],
+                                   "save": "isolated", "mandatory": [], "created": created}, separators=(",", ":")), encoding="utf-8")
+    return ["--dev-mode", "1", "--dev-session", str(session)]
 
 
 def read_setup(t, bare, seed, language, classes):
@@ -2224,9 +2239,9 @@ def described(bin_folder, name):
 
 def copy_companions(bin_folder, target):
     """What a player's copy has beside the program and a run must too, where the build has it: the shader compiler and the
-    Direct3D runtime the game was built for (without it Windows' own draws, with what that one lacks). No fonts: the disc's
-    draw every text."""
-    for folder in ("dxc", "D3D12"):
+    Direct3D runtime the game was built for (without it Windows' own draws, with what that one lacks); and a trial's own shaders
+    (dev/, read by a run with a diagnostic on: without it such a run measured the program's own). No fonts: the disc's draw every text."""
+    for folder in ("dxc", "D3D12", "dev"):
         if (pathlib.Path(bin_folder) / folder).is_dir():
             shutil.copytree(pathlib.Path(bin_folder) / folder, pathlib.Path(target) / folder, copy_function=shutil.copy2)
 
@@ -2353,7 +2368,10 @@ def run_one(test, renderer, args, run_folder, previous):
     frozen = {}
     # The plain module when the bin folder has it: without it the game loads the rows module and says so.
     plain = (HOST["plain"],) if (bin_folder / HOST["plain"]).is_file() else ()
-    for name in (exe.name, HOST["game"]) + plain + HOST.get("beside", ()):
+    # A test whose settings choose another renderer: that program too, which the start hands on to (host_main.cpp hand_off_to).
+    chosen = [a.partition("=")[2] for a in test.get("settings", []) if a.startswith("GALAXY_RENDERER=")]
+    others = tuple(HOST["exes"][r] for r in chosen if r in HOST["exes"] and HOST["exes"][r] != exe.name)
+    for name in (exe.name, HOST["game"]) + others + plain + HOST.get("beside", ()):
         shutil.copy2(bin_folder / name, run_folder / "bin" / (called if name == exe.name else name))  # copy2: the program keeps its mode on Linux
         frozen[name] = sha256(run_folder / "bin" / (called if name == exe.name else name))
     copy_sanitizer_runtime(bin_folder, run_folder / "bin", frozen)
@@ -2439,6 +2457,8 @@ def run_one(test, renderer, args, run_folder, previous):
     command = [str(run_folder / "bin" / called), "--pak", pak, "--saves", str(run_folder / "saves"),
                "--seconds", str(int(math.ceil(test["limit"])) + int(HANG_SECONDS) + 30 + standing), "--settings", str(settings),
                "--crash-dumps", str(run_folder), "--extension", str(run_folder / "bin" / HOST["extension"])] + imports
+    if test.get("dev"):
+        command += dev_session_arguments(run_folder, env)
     # No game of a test run takes the player's keyboard focus, hidden or visible (docs/using-nebula/command-line-arguments.md).
     command += ["--no-focus", "1"]
     diagnostics = run_diagnostics(test, args)
@@ -3453,7 +3473,10 @@ def request_checks(test, renderer, run_folder, ran, log_lines, by_key, add):
     """That the run was the one asked for (D-38): its renderer, a graphics card, the tracer's preset, and pictures that are whole, of the
     asked size, taken when asked and drawn at the game's pace. A fact the log does not state is a fail: nothing was shown to hold."""
     named = [m.group(1) for m in map(RAN_RENDERER.match, log_lines) if m]
-    add("the game ran on %s" % renderer, bool(named) and named[-1] == renderer, named[-1] if named else "the log names no renderer")
+    # The one asked for; where the test's own settings choose a renderer, the start hands on to it.
+    chosen = [a.partition("=")[2] for a in test.get("settings", []) if a.startswith("GALAXY_RENDERER=")]
+    wanted = chosen[-1] if chosen else renderer
+    add("the game ran on %s" % wanted, bool(named) and named[-1] == wanted, named[-1] if named else "the log names no renderer")
     software = [line for line in log_lines if RAN_SOFTWARE.match(line)]
     if ran.get("software"):
         add("a software device drew it, as asked", bool(software), software[:1])

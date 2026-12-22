@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 keepvaibin
 # SPDX-License-Identifier: GPL-3.0-only
-# Removes Nebula from this folder. Saves, settings, mods and the prepared game stay unless --all is given.
+# Removes Nebula from this folder. Saves, settings, mods and the prepared game stay unless --all is given. Only what Nebula put
+# there is taken (the lists written when it was installed); anything else in the folder stays.
 # Started with no terminal and a screen (the menu entry's "Uninstall Nebula"), it asks in a window (zenity or kdialog)
 # whether to keep them; closing the window removes nothing.
 #
@@ -48,7 +49,21 @@ if [ ! -f "$root/portable.txt" ] && [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/N
     [ "$root" = "$(cd "${XDG_DATA_HOME:-$HOME/.local/share}/Nebula" && pwd)" ]; then
     account=1
 fi
-rm -rf "$root/versions" "$root/current.json" "$root/nebula-launch"
+# The version folders, each by its list; one installed before there were lists by the list of a version that has one.
+helper=
+for folder in "$root"/versions/*; do
+    if [ -f "$folder/nebula-game.sh" ] && grep -q '^game_remove_version()' "$folder/nebula-game.sh"; then helper=$folder; fi
+done
+if [ -n "$helper" ]; then
+    . "$helper/nebula-game.sh"
+    cat "$helper/nebula-files.txt" > "$root/.nebula-list" 2>/dev/null || game_list "$helper" > "$root/.nebula-list"
+    for folder in "$root"/versions/*; do
+        [ ! -d "$folder" ] || game_remove_version "$folder" "$root/.nebula-list"
+    done
+    rm -f "${root:?}/.nebula-list"
+    rmdir "${root:?}/versions" 2>/dev/null || true
+fi
+rm -f "${root:?}/current.json" "${root:?}/current.json.new" "${root:?}/nebula-launch"
 if [ ! -f "$root/portable.txt" ]; then
     share=${XDG_DATA_HOME:-$HOME/.local/share}
     rm -f "$share/applications/dev.nebula.galaxy.desktop" "$share/mime/packages/dev.nebula.galaxy.xml" \
@@ -58,12 +73,30 @@ if [ ! -f "$root/portable.txt" ]; then
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$share/applications" >/dev/null 2>&1 || true
 fi
 if [ "$all" = 1 ]; then
-    rm -rf "$root/content" "$root/saves" "$root/settings" "$root/mods" "$root/data" "$root/portable.txt" \
-        "$root/content.new" "$root/content.old" "$root/.preparing" "$root/update-backup" "$root/game-source.txt" "$root/import.log" "$root/nebula-message.txt"
-    [ "$account" = 0 ] || rm -rf "$root"
-    say "Nebula and its saves, settings, mods and game files were removed."
+    for folder in content content.new content.old; do
+        rm -f "${root:?}/${folder:?}/game.pak" "${root:?}/${folder:?}/content.json" "${root:?}/${folder:?}/.game.pak.importing" \
+            "${root:?}/${folder:?}/.game.pak.importing.lock"
+        rmdir "${root:?}/${folder:?}" 2>/dev/null || true
+    done
+    # The copies of the saves Nebula made are named for a version.
+    rm -rf "${root:?}"/update-backup/[0-9]*
+    rmdir "${root:?}/update-backup" 2>/dev/null || true
+    rm -f "${root:?}/.preparing" "${root:?}/game-source.txt" "${root:?}/import.log" "${root:?}/nebula-message.txt"
+    left=
+    if [ -f "$root/portable.txt" ]; then
+        # data/ only when the list of the folder, written when Nebula took it, names it.
+        if grep -qx data "$root/nebula-files.txt" 2>/dev/null; then
+            rm -rf "${root:?}/data"
+        elif [ -d "$root/data" ]; then
+            left=" $root/data was kept: the folder was in use before Nebula was installed there, so it may hold files of yours. Remove it yourself if it is Nebula's alone."
+        fi
+        [ -d "$root/data" ] || rm -f "${root:?}/portable.txt" "${root:?}/nebula-files.txt"
+    fi
+    # The folder of an install for the account is Nebula's own data folder.
+    [ "$account" = 0 ] || rm -rf "${root:?}"
+    say "Nebula and its saves, settings, mods and game files were removed.$left"
 else
     say "Nebula was removed. Your saves, settings, mods and game files are still in $root."
 fi
-rm -f "$root/uninstall.sh"
-rmdir "$root" 2>/dev/null || true
+rm -f "${root:?}/uninstall.sh"
+rmdir "${root:?}" 2>/dev/null || true

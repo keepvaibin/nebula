@@ -45,8 +45,8 @@ class LauncherActivity : ComponentActivity() {
             return
         }
         // A Home screen shortcut (DirectLaunch): straight into the game when it is set up; else setup, as the icon would.
-        if (savedInstanceState == null && intent?.action == DirectLaunch.ACTION && model.install != null) {
-            model.launchGame(this)
+        // An import under way keeps the game closed: the launcher shows, and says why.
+        if (savedInstanceState == null && intent?.action == DirectLaunch.ACTION && model.install != null && model.launchGame(this)) {
             finish()
             return
         }

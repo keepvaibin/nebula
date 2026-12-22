@@ -90,13 +90,7 @@ int lose_child(const PROCESS_INFORMATION& process, HANDLE job, DWORD error) {
     return FALSE;
 }
 
-}  // namespace
-
-extern "C" int nebula_run_sibling(const wchar_t* path, unsigned long* exit_code) {
-    return nebula_run_sibling_with(path, exit_code, nullptr);
-}
-
-extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_code, const NebulaSiblingCalls* calls) {
+int run_in_place(const wchar_t* path, const wchar_t* more, unsigned long* exit_code, const NebulaSiblingCalls* calls) {
     const NebulaSiblingCalls kernel = {kernel_assign, kernel_resume, kernel_wait, kernel_exit_code};
     const NebulaSiblingCalls& call = calls != nullptr ? *calls : kernel;
     const HANDLE heap = GetProcessHeap();
@@ -104,12 +98,15 @@ extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_
     const wchar_t* line = GetCommandLineW();
     DWORD line_chars = 0;
     while (line[line_chars] != L'\0') ++line_chars;
-    auto* command = static_cast<wchar_t*>(HeapAlloc(heap, 0, (line_chars + 1u) * sizeof(wchar_t)));
+    DWORD more_chars = 0;
+    while (more[more_chars] != L'\0') ++more_chars;
+    auto* command = static_cast<wchar_t*>(HeapAlloc(heap, 0, (line_chars + more_chars + 1u) * sizeof(wchar_t)));
     if (command == nullptr) {
         SetLastError(ERROR_OUTOFMEMORY);
         return FALSE;
     }
-    for (DWORD i = 0; i <= line_chars; ++i) command[i] = line[i];
+    for (DWORD i = 0; i < line_chars; ++i) command[i] = line[i];
+    for (DWORD i = 0; i <= more_chars; ++i) command[line_chars + i] = more[i];
 
     STARTUPINFOEXW startup;
     GetStartupInfoW(&startup.StartupInfo);
@@ -164,6 +161,20 @@ extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_
     CloseHandle(job);
     *exit_code = code;
     return TRUE;
+}
+
+}  // namespace
+
+extern "C" int nebula_run_sibling(const wchar_t* path, unsigned long* exit_code) {
+    return run_in_place(path, L"", exit_code, nullptr);
+}
+
+extern "C" int nebula_run_sibling_adding(const wchar_t* path, const wchar_t* more, unsigned long* exit_code) {
+    return run_in_place(path, more, exit_code, nullptr);
+}
+
+extern "C" int nebula_run_sibling_with(const wchar_t* path, unsigned long* exit_code, const NebulaSiblingCalls* calls) {
+    return run_in_place(path, L"", exit_code, calls);
 }
 
 // No buffer security check here (compiled /GS-): the C runtime sets the cookie after this frame exists.

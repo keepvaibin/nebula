@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // d3d11::Context (d3d11/d3d11_context.h): the device, the frame fence, textures, upload memory and its address space; and
 // the gpu:: functions gpu_types.h declares for every back end.
+#include "galaxy/render/dxgi_blocks.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/d3d11/d3d11_context.h"
 
@@ -631,14 +632,14 @@ std::shared_ptr<Texture> Context::create_texture(std::uint32_t width, std::uint3
     texture->samples = desc.SampleDesc.Count;
     // The allocation's size as the levels' bytes (Direct3D 11 does not report it).
     std::uint64_t bytes = 0u;
-    const bool blocks = format == DXGI_FORMAT_BC1_UNORM;
+    const std::uint32_t block = dxgi_block_bytes(format);
     const std::uint32_t texel = format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT ? 8u
                                 : format == DXGI_FORMAT_R8_UNORM                                                       ? 1u
                                 : format == DXGI_FORMAT_R8G8_UNORM                                                     ? 2u
                                                                                                                        : 4u;
     for (std::uint32_t level = 0; level < desc.MipLevels; ++level) {
         const std::uint64_t w = std::max(1u, width >> level), h = std::max(1u, height >> level);
-        bytes += blocks ? (w + 3u) / 4u * ((h + 3u) / 4u) * 8u : w * h * texel;
+        bytes += block != 0u ? (w + 3u) / 4u * ((h + 3u) / 4u) * block : w * h * texel;
     }
     texture->allocation_bytes = bytes * desc.SampleDesc.Count;
     return texture;

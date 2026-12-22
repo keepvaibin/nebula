@@ -110,6 +110,12 @@ void save_import_step(SaveImportTargets& targets, unsigned file, int delta) {
     targets[file - 1u] = static_cast<std::uint8_t>(at);
 }
 namespace {
+// A SAVES row's help, naming whose save it acts on when that is not the player's main one.
+std::string saves_help(const GeneralPageState& state, std::string help) {
+    if (state.saves_of_mod) help += ". THIS IS THE SAVE OF THE MOD IN PLAY. YOUR MAIN SAVE IS NOT TOUCHED";
+    return help;
+}
+
 // The SAVES rows' import row, or the per-file import's rows, by the import's step.
 void add_saves_import_rows(std::vector<SettingsRow>& rows, const GeneralPageState& state, const GeneralPageHost& host) {
     switch (state.saves_step) {
@@ -122,8 +128,9 @@ void add_saves_import_rows(std::vector<SettingsRow>& rows, const GeneralPageStat
                                   [&host](RenderConfig&, unsigned index) {
                                       host.act(index == 0u ? GeneralPageAction::ConfirmImport : GeneralPageAction::CancelImport);
                                   },
-                                  state.saves_replace ? "REPLACES YOUR SAVE AND RESTARTS THE GAME. THE CURRENT SAVE IS BACKED UP"
-                                                      : "ADDS THE SAVE AND RESTARTS THE GAME"));
+                                  saves_help(state, state.saves_replace
+                                                        ? "REPLACES YOUR SAVE AND RESTARTS THE GAME. THE CURRENT SAVE IS BACKED UP"
+                                                        : "ADDS THE SAVE AND RESTARTS THE GAME")));
         break;
     case SavesStep::Reading:
         rows.push_back(button_row("IMPORT SAVES", {"CANCEL"}, [&host](RenderConfig&, unsigned) { host.act(GeneralPageAction::CancelImport); },
@@ -134,7 +141,7 @@ void add_saves_import_rows(std::vector<SettingsRow>& rows, const GeneralPageStat
         rows.push_back(button_row("IMPORT SAVES", {"IMPORT"}, [&host](RenderConfig&, unsigned) { host.act(GeneralPageAction::ImportSaves); },
                                   state.saves_step == SavesStep::Choosing ? std::string("CHOOSING A FILE")
                                   : state.saves_import_status.empty()
-                                      ? std::string("A WII, DOLPHIN OR SWITCH SAVE, OR A NEBULA BACKUP")
+                                      ? saves_help(state, "A WII, DOLPHIN OR SWITCH SAVE, OR A NEBULA BACKUP")
                                       : state.saves_import_status));
         break;
     }
@@ -290,7 +297,7 @@ std::vector<SettingsRow> general_page(const RuntimeSettings& runtime, RuntimeSet
             rows.push_back({"EXPORT SAVES", "EXPORTING", nullptr, {}});
         } else {
             rows.push_back(button_row("EXPORT SAVES", {"EXPORT"}, [&host](RenderConfig&, unsigned) { host.act(GeneralPageAction::ExportSaves); },
-                                      state.saves_export_status.empty() ? std::string("ALL YOUR SAVES IN ONE ZIP FILE")
+                                      state.saves_export_status.empty() ? saves_help(state, "ALL YOUR SAVES IN ONE ZIP FILE")
                                                                         : state.saves_export_status));
         }
         if (state.folders_open) {

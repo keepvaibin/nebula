@@ -582,6 +582,7 @@ enum {
     NEBULA_SAVE_NO_FILE = -1,   /* read or delete of a file that is not there */
     NEBULA_SAVE_TOO_LARGE = -2, /* read: the file is longer than the buffer */
     NEBULA_SAVE_FAILED = -3,    /* the file system refused */
+    NEBULA_SAVE_HELD = -4,      /* read: the file is there and cannot be read now; not damaged and not missing */
 };
 typedef struct NebulaSaveRequest {
     uint32_t op;
@@ -801,6 +802,7 @@ enum {
                                                 hidden. At the peak and black steps the last write draws a test box over
                                                 the picture (NEBULA_HDR_BOX_*) on black, the window under it; at the
                                                 paper white step the game shows as it is over the window. */
+    NEBULA_SETTINGS_STATUS_KEEP_INPUT,      /* keep this input mode? the countdown in `status_number` (yes: APPLY, undo: CLOSE) */
 };
 /* A line of the leave question's list: which of its words are shown as they are, not translated. */
 #define NEBULA_SETTINGS_LEAVE_LINES 8

@@ -231,11 +231,11 @@ CaretakerBlackSmoke00	fire	own	500
 CaretakerSpark00	beam	own	800
 CaretakerSpark01	beam	own	800
 CaretakerSpinHit00	glow	own	400
-ChicoLight00	glow	own	75
-ChicoLight01	glow	tube	300
-ChicoLight02	glow	own	300
-ChicoLight03	glow	tube	300
-ChicoLight04	glow	own	300
+ChicoLight00	glow	own	75	foo
+ChicoLight01	glow	tube	300	foo
+ChicoLight02	glow	own	300	foo
+ChicoLight03	glow	tube	300	foo
+ChicoLight04	glow	own	300	foo
 ChillCircle00	steam
 ChooChooTrainSmoke00	steam
 CircleShellBrownBreak00	debris
@@ -2125,11 +2125,11 @@ ShellfishOpenBubble01	bubbles
 ShellfishOpenSign00	drops
 ShockWaveGenerator00	beam	own	800
 ShockWaveGenerator01	beam	own	800
-ShootingStarAppear00	glow	own	150
-ShootingStarAppear01	sparkle	own	75
-ShootingStarAppear02	glow	own	75
+ShootingStarAppear00	glow	own	150	shootingstar
+ShootingStarAppear01	sparkle	own	75	shootingstar
+ShootingStarAppear02	glow	own	75	shootingstar
 ShootingStarArea00	streak
-ShootingStarBlur00	glow	tube	150
+ShootingStarBlur00	glow	tube	150	shootingstar
 ShootingStarBlur01	streak
 ShutterDoorCSmoke00	dust
 ShutterDoorCSmoke01	dust
@@ -2265,30 +2265,30 @@ StarFanIcon01	drops
 StarGet00	glow	own	150
 StarGet01	glow	own	75
 StarPieceBreak00	ice-chips
-StarPieceBreak01	sparkle	own	150
+StarPieceBreak01	sparkle	own	150	shootingstar starpiece
 StarPieceBreak02	sparkle		50		a pick-up's glint: seen, and lights nothing
 StarPieceBreakS00	ice-chips
-StarPieceBreakS01	sparkle	own	150
+StarPieceBreakS01	sparkle	own	150	starpiece
 StarPieceBreakS02	sparkle		50		a pick-up's glint: seen, and lights nothing
 StarPieceCounterLight00	mark
 StarPieceCounterLight01	glow		50		a pick-up's glint: seen, and lights nothing
-StarPieceFlyingBlur00	glow	tube	150	demopeachcastlegate
-StarPieceFlyingBlur01	glow	tube	150	demopeachcastlegate
+StarPieceFlyingBlur00	glow	tube	150	demopeachcastlegate starpiece
+StarPieceFlyingBlur01	glow	tube	150	demopeachcastlegate starpiece
 StarPieceGet00	glow		50		a pick-up's glint: seen, and lights nothing
 StarPieceGet01	sparkle		50		a pick-up's glint: seen, and lights nothing
-StarPieceGet02	sparkle	own	150
-StarPieceGetAble00	sparkle	own	50
-StarPieceGetBlur00	glow	tube	150
+StarPieceGet02	sparkle	own	150	starpiece
+StarPieceGetAble00	sparkle	own	50	starpiece
+StarPieceGetBlur00	glow	tube	150	starpiece
 StarPieceGetS00	glow		50		a pick-up's glint: seen, and lights nothing
 StarPieceGetS01	sparkle		50		a pick-up's glint: seen, and lights nothing
-StarPieceGetS02	sparkle	own	150
-StarPieceLight00	sparkle	own	150	demopeachcastlegate
+StarPieceGetS02	sparkle	own	150	starpiece
+StarPieceLight00	sparkle	own	150	demopeachcastlegate starpiece
 StarPieceLight01	sparkle		50		a pick-up's glint: seen, and lights nothing
-StarPieceLightS00	sparkle	own	150
+StarPieceLightS00	sparkle	own	150	starpiece
 StarPieceLightS01	sparkle		50		a pick-up's glint: seen, and lights nothing
-StarPieceTouchLight00	sparkle	own	100	demopeachcastlegate
-StarPieceTouchLight01	sparkle	own	100
-StarPieceTouchLight02	glow	own	100
+StarPieceTouchLight00	sparkle	own	100	demopeachcastlegate starpiece
+StarPieceTouchLight01	sparkle	own	100	starpiece
+StarPieceTouchLight02	glow	own	100	starpiece
 Steam00	smoke
 Steam01	steam
 StinkBugParentAngrySmoke00	dust
@@ -2990,11 +2990,11 @@ TicoFatChem01	sparkle	own	40	ticocomet ticofat ticoshop
 TicoFatEat00	glow	own	150	ticocomet ticofat ticoshop
 TicoFatGoodsLight00	debris
 TicoFatGoodsLight01	sparkle	own	150	ticofat
-TicoFatGoodsStarPieceLight00	glow	tube	150	grandstar
-TicoFatGoodsStarPieceLight01	glow	own	150	grandstar
-TicoFatGoodsStarPieceLight02	glow	tube	150	grandstar
-TicoFatGoodsStarPieceLight03	glow	own	150	grandstar
-TicoFatGoodsStarPieceLight04	sparkle	own	150	grandstar
+TicoFatGoodsStarPieceLight00	glow	tube	150	grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight01	glow	own	150	grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight02	glow	tube	150	grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight03	glow	own	150	grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight04	sparkle	own	150	grandstar ticofatgoodsstarpiece
 TicoFatGoodsStarPieceLight05	sparkle		50		a pick-up's glint: seen, and lights nothing
 TicoFatMetamorphosisGlow00	glow	own	150	ticofat
 TicoFatMetamorphosisLight00	glow	own	75	ticocomet ticofat

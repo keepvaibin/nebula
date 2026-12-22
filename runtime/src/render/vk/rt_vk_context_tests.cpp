@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 
@@ -673,7 +674,7 @@ bool a_dependency_orders_only_its_own_queue() {
     return ok;
 }
 
-int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
+int main(int argc, char** argv) {
     if (!vsync_off_presents_at_once() || !surface_turn_waits_until_it_holds() || !the_pass_set_follows_the_registers() || !a_pass_set_puts_each_bind_in_its_slot() ||
         !the_async_queue_waits_for_its_last_submission() || !a_dependency_orders_only_its_own_queue()) {
         return 1;
@@ -689,16 +690,28 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
               << " micromaps=" << caps.micromaps << " triangle-ids=" << caps.triangle_ids << " shaders=" << caps.shaders
               << " enabled=" << caps.enabled << '\n';
     bool ok = the_record_follows_the_device(context);
-    ok &= the_ring_buffers_have_the_address(context);
-    ok &= start_makes_nothing_while_the_setting_is_off(context);
-    ok &= start_with_the_setting_on(context);
-    ok &= a_device_that_still_compiles_is_left_behind(context);
-    ok &= a_lost_device_goes_after_the_new_one_is_made(context);
+    // A device takes seconds to make on a busy PC where Streamline starts with it, so on Windows each of these checks is a run of
+    // its own beside the first (rt_sources.cmake). After "refused" and "elsewhere" Streamline is off in the program.
+    const std::string_view part = argc > 1 ? argv[1] : "";
+    if (part == "lost") {
+        ok &= a_lost_device_goes_after_the_new_one_is_made(context);
 #if defined(_WIN32)
-    ok &= streamline_starts_again(context);
-    // One of the two: Streamline is off in this program after it ("elsewhere": the second test of cmake's).
-    ok &= a_device_plays_without_streamline(context, argc > 1 && std::strcmp(argv[1], "elsewhere") == 0);
+    } else if (part == "again") {
+        ok &= streamline_starts_again(context);
+    } else if (part == "refused" || part == "elsewhere") {
+        ok &= a_device_plays_without_streamline(context, part == "elsewhere");
 #endif
+    } else if (!part.empty()) {
+        ok = expect(false, "a part this test has");
+    } else {
+        ok &= the_ring_buffers_have_the_address(context);
+        ok &= start_makes_nothing_while_the_setting_is_off(context);
+        ok &= start_with_the_setting_on(context);
+        ok &= a_device_that_still_compiles_is_left_behind(context);
+#if !defined(_WIN32)
+        ok &= a_lost_device_goes_after_the_new_one_is_made(context);
+#endif
+    }
     context.shutdown();
     ok &= expect(!galaxy::render::rt_caps().enabled, "shutting the device down clears the record");
     if (ok) {

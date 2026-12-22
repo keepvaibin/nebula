@@ -19,7 +19,8 @@
 // level takes the next coarser level's, then the one above (kSharcFallbackLevels), never the sky's mean: a sparse place
 // reads a blurred neighbour, not a block of sky.
 //
-// A cell (uint4): x y z the summed light (fixed point, kSharcScale a unit), w bits 0-15 its samples, 16-31 the frames
+// A cell (uint4): x y z the summed light (fixed point, kSharcScale a unit), w bits 0-11 its samples, 12-25 how many of them
+// know a closed place (kSharcClosedStep each: the way on from the surface met a thing and no sky), 26-31 the frames
 // since a sample last came (rt_sharc.hlsl resolve). The mean a cell gives is its sums over its samples; resolve holds
 // the samples at g_sharc.w (32), so a new sample weighs 1 / min(samples, 32) of the mean (an exponential running mean).
 //
@@ -46,8 +47,9 @@ static const float kSharcScale = 1024.0f;     // fixed point: a unit of light
 static const float kSharcLightMost = 256.0f;  // one sample's most light (a firefly does not fill a cell)
 static const float kSharcLevelReach = 800.0f; // units: the near cells' reach from the camera
 static const uint kSharcLevels = 15u;
-static const uint kSharcSampleBits = 0xFFFFu;
-static const uint kSharcSamplesMost = 16384u;  // a cell's samples a frame (rt_sharc_add)
+static const uint kSharcSampleBits = 0xFFFu;
+static const uint kSharcClosedAt = 12u, kSharcClosedBits = 0x3FFFu, kSharcClosedStep = 4u, kSharcAgeAt = 26u;
+static const uint kSharcSamplesMost = 1024u;  // a cell's samples a frame (rt_sharc_add)
 static const float kSharcJitter = 0.5f;        // of a cell: the most a point moves along its surface before its key
 static const uint kSharcNormalBins = 16u;      // octahedral bins of the world normal, 4 x 4
 static const uint kSharcFallbackLevels = 2u;   // coarser levels a lookup tries after its own
@@ -150,6 +152,11 @@ float3 rt_sharc_mean(uint4 cell) {
     return samples == 0u ? float3(0.0f, 0.0f, 0.0f) : float3(cell.xyz) / (kSharcScale * float(samples));
 }
 
+// How closed the place of a cell is, 0 to 1.
+float rt_sharc_closed(uint word) {
+    return float(word >> kSharcClosedAt & kSharcClosedBits) / float(max(word & kSharcSampleBits, 1u) * kSharcClosedStep);
+}
+
 #if defined(NEBULA_RT_SHARC_WRITE)
 // The cell of `key`, taken where it is not yet anywhere (the first empty slot of its probes); false where every probe
 // holds another key (the light is not kept: the table is full there).
@@ -184,8 +191,9 @@ bool rt_sharc_take(uint2 key, out uint slot) {
     return false;
 }
 
-// A sample of the indirect light at a static surface, into the cell its jittered point falls in.
-void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, inout uint seed) {
+// A sample of the indirect light at a static surface, into the cell its jittered point falls in. `closed`: 1 the way on from it
+// met a thing, 0 the sky, under 0 not known (it counts as the cell's others do).
+void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, inout uint seed) {
     uint slot;
     if (!rt_sharc_take(rt_sharc_key(eye_at, eye_n, rt_random2(seed), 0u), slot)) {
         return;
@@ -193,32 +201,38 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, inout uint seed) {
     const uint3 fixed_ = uint3(rt_radiance(light, kSharcLightMost) * kSharcScale + 0.5f);  // a NaN's uint is any value
     const uint at = slot * 16u;
     // A cell holds at most kSharcSamplesMost a frame: one sample's most (kSharcLightMost x kSharcScale, 2^18) that many
-    // times fills a channel's 32 bits, and past them the sum wrapped to a near-black cell and the count ran into the
-    // age's bits (C8). Read before the adds, so a sample is counted only with its light; the threads racing past the
-    // read add at most a wave's worth more, far under the 2^16 the count holds.
-    if ((g_sharc_data_rw.Load(at + 12u) & kSharcSampleBits) >= kSharcSamplesMost) {
+    // times stays inside a channel's 32 bits, and past them the sum wrapped to a near-black cell and the count ran into the
+    // bits above it (C8). Read before the adds, so a sample is counted only with its light; the threads racing past the
+    // read add at most a wave's worth more, far under the 4095 the count holds.
+    const uint held = g_sharc_data_rw.Load(at + 12u);
+    if ((held & kSharcSampleBits) >= kSharcSamplesMost) {
         return;
     }
+    const uint step_ = uint((closed < 0.0f ? rt_sharc_closed(held) : closed) * float(kSharcClosedStep) + rt_random(seed));
     g_sharc_data_rw.InterlockedAdd(at, fixed_.x);
     g_sharc_data_rw.InterlockedAdd(at + 4u, fixed_.y);
     g_sharc_data_rw.InterlockedAdd(at + 8u, fixed_.z);
     uint was;
-    g_sharc_data_rw.InterlockedAdd(at + 12u, 1u, was);
-    if ((was >> 16u) != 0u) {
-        g_sharc_data_rw.InterlockedAnd(at + 12u, kSharcSampleBits);  // a sample came: its age is 0
+    g_sharc_data_rw.InterlockedAdd(at + 12u, 1u + (min(step_, kSharcClosedStep) << kSharcClosedAt), was);
+    if ((was >> kSharcAgeAt) != 0u) {
+        g_sharc_data_rw.InterlockedAnd(at + 12u, (1u << kSharcAgeAt) - 1u);  // a sample came: its age is 0
     }
 }
 #endif
 
 // A cell's mean light by its key, where the cache holds it with a sample: from the table at rest, never the one being written.
+// How closed its place is, in s_sharc_closed: 0 where no cell is held.
+static float s_sharc_closed = 0.0f;
 bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
+    s_sharc_closed = 0.0f;
     for (uint p = 0u; p < kSharcProbes; ++p) {
         const uint at = rt_sharc_slot(key, p);
         const uint2 held = RT_SHARC_KEY_AT(at);
         if (held.x == key.x && held.y == key.y) {
             const uint4 cell = RT_SHARC_CELL_AT(at);
             light = rt_sharc_mean(cell);
+            s_sharc_closed = rt_sharc_closed(cell.w);
             return (cell.w & kSharcSampleBits) != 0u;
         }
     }

@@ -16,7 +16,9 @@
 # median (one effect, one light, its glow the brighter for it). The coin pick-up's sparkle (CoinGet01, the orange
 # pool under Captain Toad on Deep Dark's beach, Agent 3 12-10) 0, its flash CoinGet00 the coin's light; the Star Bit
 # a collectible's glint (StarPieceGetAble00 50).
-effect	class	luminance	behaviour	shape
+# owner: the models whose own surface gives the effect's light already (particles_substances.tsv, the same names): on
+# one of them the effect adds no lamp of its own (the tracer's rt_drop_owned).
+effect	class	luminance	behaviour	shape	owner
 2PGlowActiveLoop00	glow or lamp	300	steady
 AirBubbleGeneratorShoot00	water	0	steady
 AirBubbleGeneratorShoot01	water	0	steady	bubble
@@ -36,10 +38,10 @@ AssemblyBlockIceE01	smoke, steam or dust	0	steady
 AssemblyBlockTimer00	signal or energy	150	pulse
 AssemblyBlockTimerBlur00	motion streak	0	streak
 AssemblyBlockTimerBlur01	motion streak	0	streak
-AstroCoreShockWave00	electricity	800	flicker
-AstroCoreShockWave01	electricity	800	flicker
-AstroCountDownPlateLight00	glow or lamp	300	steady
-AstroCountDownPlateLight01	glow or lamp	150	steady
+AstroCoreShockWave00	electricity	800	flicker		astrocore
+AstroCoreShockWave01	electricity	800	flicker		astrocore
+AstroCountDownPlateLight00	glow or lamp	300	steady		astrocountdownplate
+AstroCountDownPlateLight01	glow or lamp	150	steady		astrocountdownplate
 AstroDomeEntranceAppear00	debris, shard or leaf	0	steady
 AstroDomeEntranceAppear01	smoke, steam or dust	0	steady
 AstroDomeEntranceAppear02	smoke, steam or dust	0	steady
@@ -50,8 +52,8 @@ AstroRotateStepBMove00	motion streak	0	streak
 AstroRotateStepBMove01	glow or lamp	300	steady
 AstroRotateStepBMove02	motion streak	0	streak
 AstroRotateStepBMove03	glow or lamp	300	steady
-BallBeamerCharge00	beam or laser	600	steady
-BallBeamerCharge01	beam or laser	600	steady
+BallBeamerCharge00	beam or laser	600	steady		ballbeamer
+BallBeamerCharge01	beam or laser	600	steady		ballbeamer
 BalloonfishSwimBubble00	water	0	steady
 BalloonfishSwimBubble01	water	0	steady
 BalloonfishSwimBubble02	water	0	steady	bubble
@@ -94,8 +96,8 @@ BegomanReadySpin00	motion streak	0	steady
 BegomanReadySpin01	smoke, steam or dust	0	steady
 BegomanReadySpin02	motion streak	0	steady
 BegomanReadySpin03	motion streak	0	streak
-BegomanSpark00	electricity	800	flicker
-BegomanSpark01	electricity	800	flicker
+BegomanSpark00	electricity	800	flicker		bossbegoman
+BegomanSpark01	electricity	800	flicker		bossbegoman
 BegomanSparkLoop00	electricity	800	flicker
 BegomanSparkLoop01	electricity	800	flicker
 BegomanSparkLoopLight00	electricity	800	flicker
@@ -124,11 +126,11 @@ BigFanWind00	motion streak	0	streak
 BigFanWind01	motion streak	0	steady
 BirdLouseL00	glow or lamp	300	steady
 BirdLouseS00	glow or lamp	300	steady
-BirikyuClash00	electricity	800	flicker
-BirikyuElectric00	electricity	800	flicker
-BirikyuElectric01	electricity	800	flicker
-BirikyuElectric02	electricity	800	flicker
-BlackHoleSuction00	warp or appearance	250	flash
+BirikyuClash00	electricity	800	flicker		birikyu
+BirikyuElectric00	electricity	800	flicker		birikyu electricball
+BirikyuElectric01	electricity	800	flicker		birikyu electricball
+BirikyuElectric02	electricity	800	flicker		birikyu electricball
+BlackHoleSuction00	warp or appearance	250	flash		blackholerange
 BlackSmoke00	smoke, steam or dust	0	steady
 BlueChipGet00	pick-up glow	100	flash
 BlueChipGet01	pick-up glow	100	flash
@@ -153,13 +155,13 @@ BombTeresaMisFire01	smoke, steam or dust	0	steady
 BombTeresaMove00	dark or shadow	0	steady
 BombTeresaMove01	dark or shadow	0	steady
 BombTeresaSpinBlur00	motion streak	0	steady
-BossBegomanDamage00	impact flash	120	flash
-BossBegomanDamage01	impact flash	120	flash
-BossBegomanDamage02	impact flash	120	flash
-BossBegomanDamage03	impact flash	120	flash
+BossBegomanDamage00	impact flash	120	flash		bossbegoman
+BossBegomanDamage01	impact flash	120	flash		bossbegoman
+BossBegomanDamage02	impact flash	120	flash		bossbegoman
+BossBegomanDamage03	impact flash	120	flash		bossbegoman
 BossBegomanOpeningDemo00	motion streak	0	steady
-BossBegomanOpeningDemo01	warp or appearance	250	flash
-BossBegomanOpeningDemo02	warp or appearance	250	flash
+BossBegomanOpeningDemo01	warp or appearance	250	flash		bossbegoman
+BossBegomanOpeningDemo02	warp or appearance	250	flash		bossbegoman
 BossBegomanSpikeOn00	glow or lamp	150	steady
 BossBegomanSpikeOn01	signal or energy	150	pulse
 BossBegomanSpikeOn02	glow or lamp	150	steady
@@ -168,16 +170,16 @@ BossBegomanSuccessSpinBlur01	motion streak	0	streak
 BossBegomanSuccessSpinBlur02	motion streak	0	streak
 BossKameckAppear00	smoke, steam or dust	0	steady
 BossKameckAppear01	smoke, steam or dust	0	steady
-BossKameckAppear02	luma or magic	75	pulse
-BossKameckAppear03	warp or appearance	250	flash
-BossKameckAppear04	luma or magic	75	pulse
-BossKameckAppear05	warp or appearance	250	flash
+BossKameckAppear02	luma or magic	75	pulse		bosskameck
+BossKameckAppear03	warp or appearance	250	flash		bosskameck
+BossKameckAppear04	luma or magic	75	pulse		bosskameck
+BossKameckAppear05	warp or appearance	250	flash		bosskameck
 BossKameckAppearSign00	luma or magic	75	pulse
-BossKameckAppearSign01	luma or magic	75	pulse
-BossKameckAppearSign02	warp or appearance	250	flash
-BossKameckAppearSignInd00	warp or appearance	250	flash
-BossKameckBeamReady00	beam or laser	300	steady
-BossKameckBeamReady01	beam or laser	600	steady
+BossKameckAppearSign01	luma or magic	75	pulse		bosskameck
+BossKameckAppearSign02	warp or appearance	250	flash		bosskameck
+BossKameckAppearSignInd00	warp or appearance	250	flash		bosskameck
+BossKameckBeamReady00	beam or laser	300	steady		bosskameck
+BossKameckBeamReady01	beam or laser	600	steady		bosskameck
 BossKameckMoveBlur00	motion streak	0	steady
 BossKameckMoveBlur01	motion streak	0	steady
 BossKameckMoveBlur02	motion streak	0	steady
@@ -186,13 +188,13 @@ BossKameckMoveBlur04	motion streak	0	steady
 BossKameckStickBreak00	debris, shard or leaf	0	steady
 BossKameckStickBreak01	debris, shard or leaf	0	steady
 BossKameckStickBreak02	debris, shard or leaf	0	steady
-BossKameckStickBreak03	impact flash	120	flash
+BossKameckStickBreak03	impact flash	120	flash		bosskameck
 BossKameckStickBreak04	debris, shard or leaf	0	steady
 BossKameckStickBreak05	debris, shard or leaf	0	steady
-BossKameckStickBreak06	impact flash	120	flash
-BossKameckStickLight00	luma or magic	75	pulse
-BossKameckStickLight01	glow or lamp	300	steady
-BossKameckStickLightLoop00	glow or lamp	300	steady
+BossKameckStickBreak06	impact flash	120	flash		bosskameck
+BossKameckStickLight00	luma or magic	75	pulse		bosskameck
+BossKameckStickLight01	glow or lamp	300	steady		bosskameck
+BossKameckStickLightLoop00	glow or lamp	300	steady		bosskameck
 BossStinkBugExplosion00	smoke, steam or dust	0	steady
 BossStinkBugExplosion01	explosion or fuse	750	flash
 BossStinkBugExplosion02	explosion or fuse	1500	flash
@@ -216,7 +218,7 @@ BreakableBungBreak00	debris, shard or leaf	0	steady
 BreakableBungBreak01	debris, shard or leaf	0	steady
 BurySand00	smoke, steam or dust	0	steady
 BurySand01	smoke, steam or dust	0	steady
-ButlerLight00	glow or lamp	300	steady
+ButlerLight00	glow or lamp	300	steady		butler
 CapsuleCageBreak00	debris, shard or leaf	0	steady
 CapsuleCageBreak01	debris, shard or leaf	0	steady
 CapsuleCageBreak02	debris, shard or leaf	0	steady
@@ -225,9 +227,9 @@ CapsuleCageBreak04	impact flash	120	flash
 CapsuleCageBreak05	impact flash	120	flash
 CapsuleCageBreakL00	debris, shard or leaf	0	steady
 CapsuleCageBreakL01	debris, shard or leaf	0	steady
-CapsuleCageBreakL02	impact flash	120	flash
-CapsuleCageBreakL03	impact flash	120	flash
-CapsuleCageBreakL04	impact flash	120	flash
+CapsuleCageBreakL02	impact flash	120	flash		heavensdoorinsideplanetpartsa
+CapsuleCageBreakL03	impact flash	120	flash		heavensdoorinsideplanetpartsa
+CapsuleCageBreakL04	impact flash	120	flash		heavensdoorinsideplanetpartsa
 CapsuleCageBreakL05	debris, shard or leaf	0	steady
 CapsuleCageBreakL06	debris, shard or leaf	0	steady
 CaretakerAngrySmoke00	smoke, steam or dust	0	steady
@@ -236,11 +238,11 @@ CaretakerBlackSmoke00	fire or lava	500	flicker
 CaretakerSpark00	electricity	800	flicker
 CaretakerSpark01	electricity	800	flicker
 CaretakerSpinHit00	spin of the player	400	flash
-ChicoLight00	luma or magic	75	pulse
-ChicoLight01	glow or lamp	300	steady
-ChicoLight02	glow or lamp	300	steady
-ChicoLight03	glow or lamp	300	steady
-ChicoLight04	glow or lamp	300	steady
+ChicoLight00	luma or magic	75	pulse		foo
+ChicoLight01	glow or lamp	300	steady		foo
+ChicoLight02	glow or lamp	300	steady		foo
+ChicoLight03	glow or lamp	300	steady		foo
+ChicoLight04	glow or lamp	300	steady		foo
 ChillCircle00	smoke, steam or dust	0	steady
 ChooChooTrainSmoke00	water	0	steady
 CircleShellBrownBreak00	debris, shard or leaf	0	steady
@@ -300,8 +302,8 @@ CollectTicoLight07	luma or magic	150	pulse
 CommonBlur00	motion streak	0	steady
 CommonBlurL00	motion streak	0	steady
 CommonBlurM00	motion streak	0	steady
-CommonGlow00	glow or lamp	300	steady
-CommonGlowL00	glow or lamp	300	steady
+CommonGlow00	glow or lamp	300	steady		demopeachcastlegate
+CommonGlowL00	glow or lamp	300	steady		jellyfishelectric
 CommonPhotonDust00	star sparkle	150	own
 CommonPhotonDustCircle00	star sparkle	150	own
 CommonPhotonDustLast00	star sparkle	150	own
@@ -338,13 +340,13 @@ DamageBombHeadFire01	explosion or fuse	1500	flash
 DamageBombHeadFire02	explosion or fuse	1500	flash
 DamageBombHeadFire03	explosion or fuse	1500	flash
 DashRingShoot00	smoke, steam or dust	0	steady
-DashRingShoot01	pick-up glow	100	flash
+DashRingShoot01	pick-up glow	100	flash		dashring
 DashRingShoot02	smoke, steam or dust	0	steady
-DashRingShoot03	pick-up glow	100	flash
-DashRingShoot04	pick-up glow	100	flash
-DashRingShoot05	pick-up glow	100	flash
-DashRingWaitLight00	pick-up glow	100	flash
-DashRingWaitLight01	pick-up glow	100	flash
+DashRingShoot03	pick-up glow	100	flash		dashring
+DashRingShoot04	pick-up glow	100	flash		dashring
+DashRingShoot05	pick-up glow	100	flash		dashring
+DashRingWaitLight00	pick-up glow	100	flash		dashring
+DashRingWaitLight01	pick-up glow	100	flash		dashring
 DeadLeavesSpin00	debris, shard or leaf	0	steady
 DeathSmoke00	smoke, steam or dust	0	steady
 DeathSmoke01	smoke, steam or dust	0	steady
@@ -425,11 +427,11 @@ DinoPackun2DownDemoBody01	impact flash	120	flash
 DinoPackun2DownDemoHead00	smoke, steam or dust	0	steady
 DinoPackun2DownDemoHead01	impact flash	120	flash
 DinoPackun2DownDemoSpark00	electricity	800	flicker
-DinoPackun2FireBall00	fire or lava	250	flicker
-DinoPackun2FireBall01	fire or lava	500	flicker
-DinoPackun2FireBall02	fire or lava	500	flicker
+DinoPackun2FireBall00	fire or lava	250	flicker		dinopackunfireball
+DinoPackun2FireBall01	fire or lava	500	flicker		dinopackunfireball
+DinoPackun2FireBall02	fire or lava	500	flicker		dinopackunfireball
 DinoPackun2FireBallBreak00	smoke, steam or dust	0	steady
-DinoPackun2FireBallBreak01	fire or lava	500	flicker
+DinoPackun2FireBallBreak01	fire or lava	500	flicker		dinopackunfireball
 DinoPackun2SparkLoop00	electricity	800	flicker
 DinoPackun2SparkLoopS00	electricity	800	flicker
 DinoPackunAngryDemoSlaver00	motion streak	0	steady
@@ -553,15 +555,15 @@ ElectricBazookaShoot01	electricity	800	flicker
 ElectricBazookaShoot02	electricity	800	flicker
 ElectricBazookaShoot03	electricity	800	flicker
 ElectricBazookaShootLast00	electricity	800	flicker
-ElectricBullet00	electricity	800	flicker
-ElectricBullet01	electricity	800	flicker
-ElectricBullet02	electricity	400	flicker
-ElectricBullet03	electricity	800	flicker
-ElectricBullet04	electricity	800	flicker
+ElectricBullet00	electricity	800	flicker		electricbullet
+ElectricBullet01	electricity	800	flicker		electricbullet
+ElectricBullet02	electricity	400	flicker		electricbullet
+ElectricBullet03	electricity	800	flicker		electricbullet
+ElectricBullet04	electricity	800	flicker		electricbullet
 ElectricBulletBreak00	debris, shard or leaf	0	steady
-ElectricBulletBreak01	electricity	800	flicker
-ElectricBulletBreak02	electricity	800	flicker
-ElectricBulletBreak03	electricity	800	flicker
+ElectricBulletBreak01	electricity	800	flicker		electricbullet
+ElectricBulletBreak02	electricity	800	flicker		electricbullet
+ElectricBulletBreak03	electricity	800	flicker		electricbullet
 EnemyGenerator00	glow or lamp	300	steady
 EnemyGenerator01	glow or lamp	300	steady
 EnemyGenerator02	glow or lamp	300	steady
@@ -573,11 +575,11 @@ EnemyLauncher03	smoke, steam or dust	0	steady
 EnemyLauncher04	warp or appearance	125	flash
 EnemyLauncher05	launch or pull star	300	pulse
 Explosion00	smoke, steam or dust	0	steady
-Explosion01	explosion or fuse	1500	flash
-Explosion02	explosion or fuse	1500	flash
-Explosion03	explosion or fuse	1500	flash
-Explosion04	explosion or fuse	1500	flash
-Explosion05	explosion or fuse	1500	flash
+Explosion01	explosion or fuse	1500	flash		magnumkiller
+Explosion02	explosion or fuse	1500	flash		magnumkiller
+Explosion03	explosion or fuse	1500	flash		magnumkiller
+Explosion04	explosion or fuse	1500	flash		magnumkiller
+Explosion05	explosion or fuse	1500	flash		magnumkiller
 ExplosionHemisphere00	smoke, steam or dust	0	steady
 ExplosionHemisphere01	explosion or fuse	1500	flash
 ExplosionHemisphere02	explosion or fuse	1500	flash
@@ -599,7 +601,7 @@ ExplosionS02	explosion or fuse	1500	flash
 ExplosionS03	explosion or fuse	1500	flash
 ExplosionS04	explosion or fuse	1500	flash
 ExplosionS05	explosion or fuse	1500	flash
-EyeBeamerRipple00	beam or laser	600	steady
+EyeBeamerRipple00	beam or laser	600	steady		eyebeamer
 EyeBeamerRipple01	water	0	steady
 FallGreenLeaf00	debris, shard or leaf	0	steady
 FallingRock00	smoke, steam or dust	0	steady
@@ -610,21 +612,21 @@ FileIconComplete01	mark, emote or screen	0	steady
 FireBall00	fire or lava	500	flicker
 FireBall01	fire or lava	500	flicker
 FireBallBreak00	debris, shard or leaf	0	steady
-FireBallBreak01	fire or lava	500	flicker
-FireBallBreak02	fire or lava	500	flicker
-FireBarBall00	fire or lava	500	flicker
+FireBallBreak01	fire or lava	500	flicker		fireball mariofireball
+FireBallBreak02	fire or lava	500	flicker		fireball mariofireball
+FireBarBall00	fire or lava	500	flicker		firebarball
 FireBubble00	water	0	steady
-FireBubble01	fire or lava	500	flicker
-FireBubble02	fire or lava	500	flicker
+FireBubble01	fire or lava	500	flicker		firebubble
+FireBubble02	fire or lava	500	flicker		firebubble
 FireBubbleBreak00	water	0	steady
-FireBubbleBreak01	fire or lava	500	flicker
-FireBubbleBreak02	fire or lava	500	flicker
+FireBubbleBreak01	fire or lava	500	flicker		firebubble
+FireBubbleBreak02	fire or lava	500	flicker		firebubble
 FireBubbleS00	water	0	steady
 FireBubbleS01	fire or lava	500	flicker
 FireBubbleS02	fire or lava	500	flicker
-FireBullet00	fire or lava	250	flicker
-FireBullet01	fire or lava	500	flicker
-FireBullet02	fire or lava	500	flicker
+FireBullet00	fire or lava	250	flicker		firebullet
+FireBullet01	fire or lava	500	flicker		firebullet
+FireBullet02	fire or lava	500	flicker		firebullet
 FireMarioSpinLight00	motion streak	0	steady
 FireMarioSpinLight01	dark or shadow	0	steady
 FireMarioSpinLight02	fire or lava	500	flicker
@@ -689,12 +691,12 @@ GCaptureRibbonBreak00	debris, shard or leaf	0	steady
 GCaptureRibbonBreak01	launch or pull star	300	pulse
 GCaptureRibbonSplash00	launch or pull star	300	pulse
 GCaptureTargetAppear00	smoke, steam or dust	0	steady
-GCaptureTargetAppear01	launch or pull star	300	pulse
+GCaptureTargetAppear01	launch or pull star	300	pulse		gcapturetarget
 GCaptureTargetBlueStarCupsuleLight00	star sparkle	150	own
 GCaptureTargetBlueStarCupsuleLight01	star sparkle	150	own
 GCaptureTargetBlueStarCupsuleLight02	star sparkle	150	own
 GCaptureTargetLight00	launch or pull star	300	pulse
-GCaptureTargetTouchAble00	launch or pull star	300	pulse
+GCaptureTargetTouchAble00	launch or pull star	300	pulse		bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
 GessoAttackSepia00	smoke, steam or dust	0	steady
 GessoAttackSepia01	smoke, steam or dust	0	steady
 GessoAttackSepia02	smoke, steam or dust	0	steady
@@ -704,24 +706,24 @@ GessoSepia01	smoke, steam or dust	0	steady
 GessoSepia02	smoke, steam or dust	0	steady
 GessoStarPieceHit00	star sparkle	150	own
 GessoStarPieceHit01	water	0	steady
-GrandStarFlyLight00	star sparkle	150	own
-GrandStarFlyLight01	star sparkle	150	own
-GrandStarFlyLight02	star sparkle	150	own
+GrandStarFlyLight00	star sparkle	150	own		grandstar
+GrandStarFlyLight01	star sparkle	150	own		grandstar
+GrandStarFlyLight02	star sparkle	150	own		grandstar
 GrandStarFlyLight03	debris, shard or leaf	0	steady
-GrandStarFlyLight04	star sparkle	150	own
-GrandStarGetDemo00	star sparkle	75	own
-GrandStarGetDemo01	star sparkle	150	own
-GrandStarGetDemo02	star sparkle	150	own
-GrandStarGetDemo03	star sparkle	150	own
-GrandStarGetDemo04	star sparkle	75	own
-GrandStarGetDemo05	star sparkle	150	own
-GrandStarGetDemo06	star sparkle	150	own
-GrandStarGetDemo07	star sparkle	150	own
-GrandStarGetDemo08	star sparkle	150	own
+GrandStarFlyLight04	star sparkle	150	own		grandstar
+GrandStarGetDemo00	star sparkle	75	own		grandstar
+GrandStarGetDemo01	star sparkle	150	own		grandstar
+GrandStarGetDemo02	star sparkle	150	own		grandstar
+GrandStarGetDemo03	star sparkle	150	own		grandstar
+GrandStarGetDemo04	star sparkle	75	own		grandstar
+GrandStarGetDemo05	star sparkle	150	own		grandstar
+GrandStarGetDemo06	star sparkle	150	own		grandstar
+GrandStarGetDemo07	star sparkle	150	own		grandstar
+GrandStarGetDemo08	star sparkle	150	own		grandstar
 GrandStarGetDemo09	debris, shard or leaf	0	steady
-GrandStarGetDemo10	star sparkle	75	own
-GrandStarGetDemo11	star sparkle	150	own
-GrandStarGetDemo12	star sparkle	150	own
+GrandStarGetDemo10	star sparkle	75	own		grandstar
+GrandStarGetDemo11	star sparkle	150	own		grandstar
+GrandStarGetDemo12	star sparkle	150	own		grandstar
 GrandStarGetDemoResultFlyBlur00	star sparkle	150	own
 GrandStarGetDemoResultFlyBlur01	star sparkle	150	own
 GrandStarGetDemoResultFlyBlur02	star sparkle	150	own
@@ -737,10 +739,10 @@ HeavenlyBeachTimerStepASmoke03	smoke, steam or dust	0	steady
 HeavenlyBeachTimerStepASmoke04	smoke, steam or dust	0	steady
 HeavenlyBeachTimerStepBSmoke00	smoke, steam or dust	0	steady
 HeavenlyBeachTimerStepBSmoke01	smoke, steam or dust	0	steady
-HeavensDoorAppearStepAAppear00	warp or appearance	250	flash
+HeavensDoorAppearStepAAppear00	warp or appearance	250	flash		heavensdoorappearstepa
 HeavensDoorAppearStepAAppear01	debris, shard or leaf	0	steady
-HeavensDoorAppearStepAAppear02	warp or appearance	250	flash
-HideCoin00	pick-up glow	100	flash
+HeavensDoorAppearStepAAppear02	warp or appearance	250	flash		heavensdoorappearstepa
+HideCoin00	pick-up glow	100	flash		treasurespot
 HipDropFlower00	water	0	steady
 HipDropFlower01	water	0	steady
 HipDropRockBreak00	water	0	steady
@@ -816,9 +818,9 @@ IceFloorBreak03	ice or crystal sparkle	40	own
 IceFloorBreak04	smoke, steam or dust	0	steady
 IceLavaIslandLavaMovableStepALava00	water	0	steady
 IceLavaIslandLavaMovableStepALava01	smoke, steam or dust	0	steady
-IceLavaIslandLavaMovableStepALava02	fire or lava	500	flicker
+IceLavaIslandLavaMovableStepALava02	fire or lava	500	flicker		icelavaislandlavamovablestepa
 IceLavaIslandLavaMovableStepALava03	water	0	steady
-IceLavaIslandLavaMovableStepALava04	fire or lava	500	flicker
+IceLavaIslandLavaMovableStepALava04	fire or lava	500	flicker		icelavaislandlavamovablestepa
 IceLayerBreak00	smoke, steam or dust	0	steady
 IceLayerBreak01	smoke, steam or dust	0	steady
 IceLayerBreak02	ice or crystal sparkle	40	own
@@ -930,16 +932,16 @@ InvalidHitMark01	mark, emote or screen	0	steady
 InvincibleMario00	glow or lamp	150	steady
 InvincibleMario01	glow or lamp	300	steady
 InvincibleMario02	glow or lamp	150	steady
-JellyfishElectricAttack00	electricity	800	flicker
-JellyfishElectricAttack01	electricity	800	flicker
-JellyfishElectricAttack02	electricity	800	flicker
-JellyfishElectricAttack03	electricity	800	flicker
+JellyfishElectricAttack00	electricity	800	flicker		jellyfishelectric
+JellyfishElectricAttack01	electricity	800	flicker		jellyfishelectric
+JellyfishElectricAttack02	electricity	800	flicker		jellyfishelectric
+JellyfishElectricAttack03	electricity	800	flicker		jellyfishelectric
 JellyfishElectricAttackBubble00	water	0	steady	bubble
 JellyfishElectricBubble00	water	0	steady	bubble
-JellyfishElectricDisCharge00	electricity	800	flicker
-JellyfishElectricDisCharge01	electricity	800	flicker
-JumpBeamerCharge00	beam or laser	600	steady
-JumpBeamerCharge01	beam or laser	600	steady
+JellyfishElectricDisCharge00	electricity	800	flicker		jellyfishelectric
+JellyfishElectricDisCharge01	electricity	800	flicker		jellyfishelectric
+JumpBeamerCharge00	beam or laser	600	steady		jumpbeamerbody
+JumpBeamerCharge01	beam or laser	600	steady		jumpbeamerbody
 JumpSpiderEyeLight00	glow or lamp	300	steady
 JumpSpiderEyeLight01	glow or lamp	300	steady
 JumpSpiderJumpSmoke00	smoke, steam or dust	0	steady
@@ -961,10 +963,10 @@ KameckBeamBreak01	smoke, steam or dust	0	steady
 KameckBeamBreak02	beam or laser	600	steady
 KameckBeamBreak03	beam or laser	600	steady
 KameckBeamBreak04	beam or laser	600	steady
-KameckBeamFire00	fire or lava	250	flicker
-KameckBeamFire01	fire or lava	500	flicker
+KameckBeamFire00	fire or lava	250	flicker		fireball mariofireball
+KameckBeamFire01	fire or lava	500	flicker		fireball mariofireball
 KameckBeamFire02	fire or lava	250	flicker
-KameckBeamFire03	fire or lava	500	flicker
+KameckBeamFire03	fire or lava	500	flicker		fireball mariofireball
 KameckBeamFire04	fire or lava	500	flicker
 KameckBeamFireBreak00	smoke, steam or dust	0	steady
 KameckBeamFireBreak01	fire or lava	500	flicker
@@ -993,16 +995,16 @@ KameckBeamTurtleReady04	beam or laser	600	steady
 KameckBeamVanish00	smoke, steam or dust	0	steady
 KameckBeamVanish01	beam or laser	600	steady
 KameckBeamVanish02	beam or laser	600	steady
-KameckBeamVanishFire00	fire or lava	250	flicker
-KameckBeamVanishFire01	fire or lava	500	flicker
+KameckBeamVanishFire00	fire or lava	250	flicker		bosskameckfireball
+KameckBeamVanishFire01	fire or lava	500	flicker		bosskameckfireball
 KameckBeamVanishTeresa00	beam or laser	600	steady
 KameckBeamVanishTurtle00	beam or laser	600	steady
 KameckBlur00	motion streak	0	steady
 KameckBlur01	motion streak	0	steady
 KameckBlur02	motion streak	0	streak
 KameckBlur03	motion streak	0	steady
-KameckFireBall00	fire or lava	250	flicker
-KameckFireBall01	fire or lava	500	flicker
+KameckFireBall00	fire or lava	250	flicker		bosskameckfireball
+KameckFireBall01	fire or lava	500	flicker		bosskameckfireball
 KaninaSand00	smoke, steam or dust	0	steady
 KaninaSand01	smoke, steam or dust	0	steady
 KaninaSweat00	motion streak	0	steady
@@ -1074,7 +1076,7 @@ KoopaDamageFire02	fire or lava	500	flicker
 KoopaDamageFireEnd00	smoke, steam or dust	0	steady
 KoopaDamageFireEnd01	fire or lava	500	flicker
 KoopaFireBreak00	smoke, steam or dust	0	steady
-KoopaFireBreak01	fire or lava	500	flicker
+KoopaFireBreak01	fire or lava	500	flicker		koopafire
 KoopaHipDrop00	water	0	steady
 KoopaHipDrop01	glow or lamp	300	steady
 KoopaHipDrop02	star sparkle	150	own
@@ -1200,7 +1202,7 @@ KouraBreak03	impact flash	120	flash
 KouraBreak04	impact flash	120	flash
 KouraBreakGold00	debris, shard or leaf	0	steady
 KouraBreakRed00	debris, shard or leaf	0	steady
-KouraSearchLight00	beam or laser	50	steady
+KouraSearchLight00	beam or laser	50	steady		searchlightcone
 KouraShineGlow00	star sparkle	75	own
 KouraShineGlow01	star sparkle	150	own
 KouraShineGlow02	star sparkle	75	own
@@ -1237,8 +1239,8 @@ LavaColumn04	water	0	steady
 LavaColumnL00	debris, shard or leaf	0	steady
 LavaColumnL01	water	0	steady
 LavaColumnL02	smoke, steam or dust	0	steady
-LavaColumnL03	fire or lava	250	flicker
-LavaColumnL04	fire or lava	500	flicker
+LavaColumnL03	fire or lava	250	flicker		meteorstrike
+LavaColumnL04	fire or lava	500	flicker		meteorstrike
 LavaColumnLL00	debris, shard or leaf	0	steady
 LavaColumnLL01	water	0	steady
 LavaColumnLL02	smoke, steam or dust	0	steady
@@ -1246,21 +1248,21 @@ LavaColumnLL03	fire or lava	250	flicker
 LavaColumnLL04	water	0	steady
 LavaColumnLL05	fire or lava	500	flicker
 LavaColumnLoopM00	water	0	steady
-LavaColumnLoopM01	fire or lava	500	flicker
-LavaColumnLoopM02	fire or lava	250	flicker
+LavaColumnLoopM01	fire or lava	500	flicker		lavaprominence
+LavaColumnLoopM02	fire or lava	250	flicker		lavaprominence
 LavaColumnS00	water	0	steady
-LavaColumnS01	fire or lava	500	flicker
-LavaColumnS02	fire or lava	250	flicker
+LavaColumnS01	fire or lava	500	flicker		firebubble meramera
+LavaColumnS02	fire or lava	250	flicker		firebubble meramera
 LavaColumnShortL00	water	0	steady
 LavaColumnShortL01	fire or lava	500	flicker
 LavaColumnShortL02	fire or lava	250	flicker
 LavaColumnShortR00	water	0	steady
 LavaColumnShortR01	fire or lava	500	flicker
 LavaColumnShortR02	fire or lava	250	flicker
-LavaFallDownColumnASink00	fire or lava	250	flicker
-LavaFallDownColumnASink01	fire or lava	500	flicker
-LavaFallDownColumnASink02	fire or lava	250	flicker
-LavaFallDownColumnASink03	fire or lava	500	flicker
+LavaFallDownColumnASink00	fire or lava	250	flicker		lavafalldowncolumna
+LavaFallDownColumnASink01	fire or lava	500	flicker		lavafalldowncolumna
+LavaFallDownColumnASink02	fire or lava	250	flicker		lavafalldowncolumna
+LavaFallDownColumnASink03	fire or lava	500	flicker		lavafalldowncolumna
 LavaFallDownColumnBreak00	smoke, steam or dust	0	steady
 LavaFallDownColumnBreak01	smoke, steam or dust	0	steady
 LavaFallDownColumnRock00	smoke, steam or dust	0	steady
@@ -1292,15 +1294,15 @@ LavaFallDownColumnRockB13	debris, shard or leaf	0	steady
 LavaFallDownColumnRockB14	smoke, steam or dust	0	steady
 LavaFallDownColumnRockB15	debris, shard or leaf	0	steady
 LavaFloaterSink00	debris, shard or leaf	0	steady
-LavaFloaterSink01	fire or lava	500	flicker
+LavaFloaterSink01	fire or lava	500	flicker		lavafloatingstepa lavafloatingstepb lavafloatingstepc lavafloatingstepd
 LavaFloaterSink02	water	0	steady
-LavaFloaterSink03	fire or lava	500	flicker
+LavaFloaterSink03	fire or lava	500	flicker		koopaplatedamage lavafloatingstepa lavafloatingstepb lavafloatingstepc lavafloatingstepd
 LavaGeyser00	water	0	steady
 LavaGeyser01	water	0	steady
-LavaGeyser02	fire or lava	500	flicker
-LavaGeyser03	fire or lava	500	flicker
+LavaGeyser02	fire or lava	500	flicker		lavageyser
+LavaGeyser03	fire or lava	500	flicker		lavageyser
 LavaGeyserDisappear00	water	0	steady
-LavaGeyserDisappear01	fire or lava	500	flicker
+LavaGeyserDisappear01	fire or lava	500	flicker		lavageyser
 LavaHomeFloaterBSink00	fire or lava	500	flicker
 LavaHomeFloaterBSink01	debris, shard or leaf	0	steady
 LavaHomeFloaterBSink02	water	0	steady
@@ -1322,20 +1324,20 @@ LavaObstacleRockShellFallSmoke00	smoke, steam or dust	0	steady
 LavaObstacleRockShellFallSmoke01	smoke, steam or dust	0	steady
 LavaObstacleRockShellFallSmoke02	smoke, steam or dust	0	steady
 LavaObstacleRockShellFallStartSmoke00	smoke, steam or dust	0	steady
-LavaProminenceEnvironmentDrop01	fire or lava	500	flicker
+LavaProminenceEnvironmentDrop01	fire or lava	500	flicker		lavaprominenceenvironment
 LavaProminenceHeadDrop00	water	0	steady
-LavaProminenceHeadDrop01	fire or lava	250	flicker
+LavaProminenceHeadDrop01	fire or lava	250	flicker		lavaprominence
 LavaProminenceHeadDrop02	water	0	steady
-LavaProminenceHeadDrop03	fire or lava	500	flicker
+LavaProminenceHeadDrop03	fire or lava	500	flicker		lavaprominence
 LavaProminenceTriple1HeadDrop00	water	0	steady
-LavaProminenceTriple1HeadDrop01	fire or lava	500	flicker
+LavaProminenceTriple1HeadDrop01	fire or lava	500	flicker		lavaprominencetriple
 LavaProminenceTriple2HeadDrop00	water	0	steady
-LavaProminenceTriple2HeadDrop01	fire or lava	500	flicker
+LavaProminenceTriple2HeadDrop01	fire or lava	500	flicker		lavaprominencetriple
 LavaProminenceTriple3HeadDrop00	water	0	steady
-LavaProminenceTriple3HeadDrop01	fire or lava	500	flicker
+LavaProminenceTriple3HeadDrop01	fire or lava	500	flicker		lavaprominencetriple
 LavaSign00	water	0	steady
 LavaSign01	debris, shard or leaf	0	steady
-LavaSign02	fire or lava	500	flicker
+LavaSign02	fire or lava	500	flicker		lavageyser lavaprominence
 LavaSteam00	smoke, steam or dust	0	steady
 LavaSteam01	smoke, steam or dust	0	steady
 LavaSteamInd00	smoke, steam or dust	0	steady
@@ -1346,21 +1348,21 @@ LavaStrangeRockTableBreak00	debris, shard or leaf	0	steady
 LeafHemisphere00	debris, shard or leaf	0	steady
 LifeBubbleBreak00	water	0	steady
 LightCircle00	debris, shard or leaf	0	steady
-LightDomeLight00	glow or lamp	150	steady
-LightDomeLight01	glow or lamp	300	steady
-LightDomeLight02	glow or lamp	300	steady
+LightDomeLight00	glow or lamp	150	steady		lightdome
+LightDomeLight01	glow or lamp	300	steady		lightdome
+LightDomeLight02	glow or lamp	300	steady		lightdome
 LightDomeLightS00	glow or lamp	300	steady
 LuigiNPCArrestedSmoke00	smoke, steam or dust	0	steady
 LuigiNPCArrestedSmoke01	smoke, steam or dust	0	steady
-LuigiResultWaitStart00	cutscene effect	120	own
-LuigiResultWaitStart01	glow or lamp	150	steady
-LuigiResultWaitStart02	cutscene effect	120	own
-LuigiResultWaitStart03	glow or lamp	150	steady
-MagicGravityActive00	luma or magic	150	pulse
-MagicGravityActiveLoop00	luma or magic	150	pulse
+LuigiResultWaitStart00	cutscene effect	120	own		spintico
+LuigiResultWaitStart01	glow or lamp	150	steady		spintico
+LuigiResultWaitStart02	cutscene effect	120	own		spintico
+LuigiResultWaitStart03	glow or lamp	150	steady		spintico
+MagicGravityActive00	luma or magic	150	pulse		bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
+MagicGravityActiveLoop00	luma or magic	150	pulse		birikyu searchbeamer
 MagicGravityActiveOne00	luma or magic	150	pulse
-MagicGravityTarget00	luma or magic	150	pulse
-MagicGravityTouch00	luma or magic	150	pulse
+MagicGravityTarget00	luma or magic	150	pulse		bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
+MagicGravityTouch00	luma or magic	150	pulse		bluestarcupsuleplanet gcapturetarget ufobluestarcupsule
 MapNewGalaxy00	glow or lamp	300	steady
 MapNewGalaxy01	glow or lamp	300	steady
 MarblePlanet3fSmoke00	smoke, steam or dust	0	steady
@@ -1407,7 +1409,7 @@ MarioFluffSpin01	smoke, steam or dust	0	steady
 MarioFluffWind00	motion streak	0	steady
 MarioFluffWind01	motion streak	0	steady
 MarioFluffWind02	motion streak	0	steady
-MarioFlyLight00	glow or lamp	300	steady
+MarioFlyLight00	glow or lamp	300	steady		grandstar powerstar
 MarioFreezeIceBreak00	debris, shard or leaf	0	steady
 MarioFreezeIceBreak01	ice or crystal sparkle	40	own
 MarioFreezeIceBreak02	smoke, steam or dust	0	steady
@@ -1452,7 +1454,7 @@ MarioSpaceDust00	smoke, steam or dust	0	steady
 MarioSpaceDust01	smoke, steam or dust	0	steady
 MarioSpinBlur00	motion streak	0	steady
 MarioSpinBlur01	spin of the player	400	flash
-MarioSpinDriver00	launch or pull star	300	pulse
+MarioSpinDriver00	launch or pull star	300	pulse		grandstar powerstar
 MarioSpinDriver01	debris, shard or leaf	0	steady
 MarioSpinDriverBodyLine00	launch or pull star	300	pulse
 MarioSpinDriverHandLine00	launch or pull star	300	pulse
@@ -1542,12 +1544,12 @@ MechanicKoopaMiniFireStart00	fire or lava	500	flicker
 MechanicKoopaMiniFireStart01	fire or lava	500	flicker
 MechanicKoopaMiniFireStartInd00	debris, shard or leaf	0	steady
 MerameraBodySpin00	debris, shard or leaf	0	steady
-MerameraBurst00	fire or lava	500	flicker
+MerameraBurst00	fire or lava	500	flicker		firebullet meramera
 MerameraBurst01	debris, shard or leaf	0	steady
-MerameraBurst02	fire or lava	500	flicker
-MerameraBurst03	fire or lava	500	flicker
+MerameraBurst02	fire or lava	500	flicker		meramera
+MerameraBurst03	fire or lava	500	flicker		meramera
 MerameraEscapeRock00	debris, shard or leaf	0	steady
-MerameraEscapeRock01	fire or lava	500	flicker
+MerameraEscapeRock01	fire or lava	500	flicker		meramera
 MerameraEscapeSmoke00	smoke, steam or dust	0	steady
 MerameraExtinguish00	smoke, steam or dust	0	steady
 MerameraExtinguish01	smoke, steam or dust	0	steady
@@ -1563,10 +1565,10 @@ MerameraExtinguishSmokeLight00	dark or shadow	0	steady
 MerameraExtinguishSmokeLight01	smoke, steam or dust	0	steady
 MerameraHeadBreak00	debris, shard or leaf	0	steady
 MerameraHeadBreak01	debris, shard or leaf	0	steady
-MerameraWait00	fire or lava	500	flicker
-MerameraWait01	fire or lava	500	flicker
-MerameraWait02	fire or lava	500	flicker
-MerameraWait03	fire or lava	500	flicker
+MerameraWait00	fire or lava	500	flicker		meramera
+MerameraWait01	fire or lava	500	flicker		meramera
+MerameraWait02	fire or lava	500	flicker		meramera
+MerameraWait03	fire or lava	500	flicker		meramera
 MetamorphosisMarioEnd00	glow or lamp	300	steady
 MetamorphosisMarioStart00	luma or magic	75	pulse
 MetamorphosisMarioStart01	luma or magic	75	pulse
@@ -1592,10 +1594,10 @@ MeteoriteBreak04	glow or lamp	300	steady
 MeteoriteBreak05	glow or lamp	300	steady
 MiniatureGalaxyNewOpen00	dark or shadow	0	steady
 MiniatureGalaxyNewOpen01	smoke, steam or dust	0	steady
-MiniatureGalaxyNewOpen02	warp or appearance	250	flash
-MiniatureGalaxyNewOpen03	warp or appearance	250	flash
-MiniatureGalaxyNewOpen04	warp or appearance	250	flash
-MiniatureGalaxyNewOpen05	warp or appearance	125	flash
+MiniatureGalaxyNewOpen02	warp or appearance	250	flash		ticofat
+MiniatureGalaxyNewOpen03	warp or appearance	250	flash		ticofat
+MiniatureGalaxyNewOpen04	warp or appearance	250	flash		ticofat
+MiniatureGalaxyNewOpen05	warp or appearance	125	flash		ticofat
 MiniatureGalaxyNewOpenStart00	warp or appearance	250	flash
 MiniatureGalaxyNewOpenStart01	warp or appearance	125	flash
 MiniatureGalaxyNewOpenStart02	warp or appearance	250	flash
@@ -1747,7 +1749,7 @@ OtaKingFootAppearLavaColumn01	fire or lava	500	flicker
 OtaKingFootAppearLavaColumn02	smoke, steam or dust	0	steady
 OtaKingHitBackBlurL00	impact flash	120	flash
 OtaKingHitBackBlurR00	impact flash	120	flash
-OtaKingStageMagma00	fire or lava	500	flicker
+OtaKingStageMagma00	fire or lava	500	flicker		otakingmagma
 OtaKingStageSteam00	smoke, steam or dust	0	steady
 PackunFlowerAttackBlur00	motion streak	0	steady
 PackunFlowerAttackSandColumn00	smoke, steam or dust	0	steady
@@ -1907,39 +1909,39 @@ PoltaSmoke00	smoke, steam or dust	0	steady
 PoltaSmoke01	smoke, steam or dust	0	steady
 PoltaStaggerSmoke00	dark or shadow	0	steady
 PoltaStaggerSmoke01	dark or shadow	0	steady
-PowerStarGetDemo00	star sparkle	75	own
-PowerStarGetDemo01	star sparkle	150	own
-PowerStarGetDemo02	star sparkle	150	own
-PowerStarGetDemo03	star sparkle	150	own
-PowerStarGetDemo04	star sparkle	75	own
-PowerStarGetDemo05	star sparkle	150	own
-PowerStarGetDemo06	star sparkle	150	own
-PowerStarGetDemo07	star sparkle	150	own
-PowerStarGetDemo08	star sparkle	150	own
+PowerStarGetDemo00	star sparkle	75	own		powerstar
+PowerStarGetDemo01	star sparkle	150	own		powerstar
+PowerStarGetDemo02	star sparkle	150	own		powerstar
+PowerStarGetDemo03	star sparkle	150	own		powerstar
+PowerStarGetDemo04	star sparkle	75	own		powerstar
+PowerStarGetDemo05	star sparkle	150	own		powerstar
+PowerStarGetDemo06	star sparkle	150	own		powerstar
+PowerStarGetDemo07	star sparkle	150	own		powerstar
+PowerStarGetDemo08	star sparkle	150	own		powerstar
 PowerStarGetDemo09	debris, shard or leaf	0	steady
-PowerStarGetDemo10	star sparkle	75	own
-PowerStarGetDemo11	star sparkle	150	own
-PowerStarGetDemo12	star sparkle	150	own
-PowerStarGetDemo13	star sparkle	150	own
-PowerStarGetDemo14	star sparkle	150	own
+PowerStarGetDemo10	star sparkle	75	own		powerstar
+PowerStarGetDemo11	star sparkle	150	own		powerstar
+PowerStarGetDemo12	star sparkle	150	own		powerstar
+PowerStarGetDemo13	star sparkle	150	own		powerstar
+PowerStarGetDemo14	star sparkle	150	own		powerstar
 PowerStarGetDemoMario00	pick-up glow	100	flash
 PowerStarGetDemoResultFlyBlur00	star sparkle	150	own
 PowerStarGetDemoResultFlyBlur01	star sparkle	150	own
-PowerStarGetDemoResultFlyBlur02	star sparkle	150	own
+PowerStarGetDemoResultFlyBlur02	star sparkle	150	own		grandstar powerstar
 PowerStarGetDemoResultFlyEndBlur00	star sparkle	150	own
 PowerStarGetDemoResultFlyEndBlur01	star sparkle	150	own
-PowerStarLight00	star sparkle	75	own
-PowerStarLight01	star sparkle	150	own
-PowerStarLight02	star sparkle	150	own
-PowerStarLight03	star sparkle	150	own
-PowerStarLight1time00	star sparkle	75	own
-PowerStarLight1time01	star sparkle	150	own
-PowerStarLight1time02	star sparkle	150	own
-PowerStarLight1time03	star sparkle	150	own
-PowerStarLightNPC00	star sparkle	75	own
-PowerStarLightNPC01	star sparkle	150	own
-PowerStarLightNPC02	star sparkle	150	own
-PowerStarLightNPC03	star sparkle	150	own
+PowerStarLight00	star sparkle	75	own		grandstar powerstar
+PowerStarLight01	star sparkle	150	own		grandstar powerstar
+PowerStarLight02	star sparkle	150	own		grandstar powerstar
+PowerStarLight03	star sparkle	150	own		grandstar powerstar
+PowerStarLight1time00	star sparkle	75	own		bosskameck powerstar
+PowerStarLight1time01	star sparkle	150	own		bosskameck powerstar
+PowerStarLight1time02	star sparkle	150	own		bosskameck powerstar
+PowerStarLight1time03	star sparkle	150	own		bosskameck powerstar
+PowerStarLightNPC00	star sparkle	75	own		powerstar
+PowerStarLightNPC01	star sparkle	150	own		powerstar
+PowerStarLightNPC02	star sparkle	150	own		powerstar
+PowerStarLightNPC03	star sparkle	150	own		powerstar
 PowerUpBeeGlow00	glow or lamp	300	steady
 PowerUpBeeGlow01	luma or magic	75	pulse
 PowerUpFireAppear00	fire or lava	250	flicker
@@ -1963,7 +1965,7 @@ PowerUpIceGlow01	ice or crystal sparkle	20	own
 PowerUpInvincibleGlow00	glow or lamp	300	steady
 PowerUpInvincibleGlow01	glow or lamp	300	steady
 PowerUpInvincibleGlow02	luma or magic	75	pulse
-PowerUpLifeGlow00	glow or lamp	300	steady
+PowerUpLifeGlow00	glow or lamp	300	steady		poweruplife
 PowerUpTeresaAppear00	smoke, steam or dust	0	steady
 PowerUpTeresaAppear01	warp or appearance	250	flash
 PowerUpTeresaAppear02	smoke, steam or dust	0	steady
@@ -1971,13 +1973,13 @@ PowerUpTeresaAppear03	warp or appearance	250	flash
 PowerUpTeresaAppear04	warp or appearance	250	flash
 PowerUpTeresaGlow00	glow or lamp	300	steady
 PowerUpTeresaGlow01	luma or magic	75	pulse
-PrizeRingGet00	pick-up glow	50	flash
-PrizeRingGet01	pick-up glow	100	flash
-PrizeRingGet02	pick-up glow	100	flash
-PrizeRingGet03	pick-up glow	50	flash
-PrizeRingGet04	pick-up glow	50	flash
-PrizeRingWaitLight00	pick-up glow	100	steady
-PrizeRingWaitLight01	pick-up glow	50	flash
+PrizeRingGet00	pick-up glow	50	flash		prizering
+PrizeRingGet01	pick-up glow	100	flash		prizering
+PrizeRingGet02	pick-up glow	100	flash		prizering
+PrizeRingGet03	pick-up glow	50	flash		prizering
+PrizeRingGet04	pick-up glow	50	flash		prizering
+PrizeRingWaitLight00	pick-up glow	100	steady		dashring prizering
+PrizeRingWaitLight01	pick-up glow	50	flash		dashring prizering
 PukupukuLandSplash00	water	0	steady
 PukupukuLandSplash01	water	0	steady
 PukupukuSpinDamageBubble00	water	0	steady
@@ -2018,8 +2020,8 @@ ResultStarCounter01	mark, emote or screen	0	steady
 ResultStarCounter02	mark, emote or screen	0	steady
 ResultStarCounter03	mark, emote or screen	0	steady
 ReverseGravityRoomPressGroundSmoke00	smoke, steam or dust	0	steady
-RingBeamerCharge00	beam or laser	600	steady
-RingBeamerCharge01	beam or laser	600	steady
+RingBeamerCharge00	beam or laser	600	steady		ringbeamer
+RingBeamerCharge01	beam or laser	600	steady		ringbeamer
 Ripple00	water	0	steady
 Ripple01	water	0	steady
 RippleLoop00	water	0	steady
@@ -2082,7 +2084,7 @@ SandUpDownKillerGunnerBaseBurySmoke02	smoke, steam or dust	0	steady
 SandUpDownKillerGunnerBaseFallingRock00	smoke, steam or dust	0	steady
 SandUpDownKillerGunnerBaseFallingRock01	smoke, steam or dust	0	steady
 ScaleDownRelayPlanetWind00	motion streak	0	steady
-ScenarioSelectEffect00	electricity	800	flicker
+ScenarioSelectEffect00	electricity	800	flicker		ticofat
 ScenarioStarSelect00	electricity	800	flicker
 ScenarioStarSelect01	electricity	800	flicker
 ScenarioStarSelect02	electricity	800	flicker
@@ -2097,17 +2099,17 @@ SeaBottomBigDoorBOpenBubble01	water	0	steady
 SeaBottomBigDoorBOpenBubble02	water	0	steady	bubble
 SeaBottomTriplePropellerCurrent00	water	0	steady
 SeaBottomTriplePropellerCurrent01	water	0	steady
-SearchBeamerAttack00	beam or laser	600	steady
-SearchBeamerAttackSign00	beam or laser	600	steady
+SearchBeamerAttack00	beam or laser	600	steady		searchbeamer
+SearchBeamerAttackSign00	beam or laser	600	steady		searchbeamer
 SearchBeamerBeamEnd00	debris, shard or leaf	0	steady
 SearchBeamerBeamEnd01	smoke, steam or dust	0	steady
-SearchBeamerBeamEnd02	beam or laser	600	steady
+SearchBeamerBeamEnd02	beam or laser	600	steady		searchbeamer
 SearchBeamerBeamEnd03	smoke, steam or dust	0	steady
-SearchBeamerBeamEnd04	beam or laser	600	steady
-SearchBeamerBeamEnd05	beam or laser	600	steady
-SearchBeamerBeamEndAir00	beam or laser	300	steady
-SearchBeamerBeamEndAir01	beam or laser	600	steady
-SearchBeamerBeamEndAir02	beam or laser	600	steady
+SearchBeamerBeamEnd04	beam or laser	600	steady		searchbeamer
+SearchBeamerBeamEnd05	beam or laser	600	steady		searchbeamer
+SearchBeamerBeamEndAir00	beam or laser	300	steady		searchbeamer
+SearchBeamerBeamEndAir01	beam or laser	600	steady		searchbeamer
+SearchBeamerBeamEndAir02	beam or laser	600	steady		searchbeamer
 SeaSmoke00	smoke, steam or dust	0	steady
 SeeBottomBigDoorCOpenSmoke00	smoke, steam or dust	0	steady
 SelectMark00	debris, shard or leaf	0	steady
@@ -2120,11 +2122,11 @@ ShellfishOpenBubble01	water	0	steady	bubble
 ShellfishOpenSign00	water	0	steady
 ShockWaveGenerator00	electricity	800	flicker
 ShockWaveGenerator01	electricity	800	flicker
-ShootingStarAppear00	star sparkle	150	own
-ShootingStarAppear01	star sparkle	75	own
-ShootingStarAppear02	star sparkle	75	own
+ShootingStarAppear00	star sparkle	150	own		shootingstar
+ShootingStarAppear01	star sparkle	75	own		shootingstar
+ShootingStarAppear02	star sparkle	75	own		shootingstar
 ShootingStarArea00	motion streak	0	steady
-ShootingStarBlur00	star sparkle	150	own
+ShootingStarBlur00	star sparkle	150	own		shootingstar
 ShootingStarBlur01	motion streak	0	steady
 ShutterDoorCSmoke00	smoke, steam or dust	0	steady
 ShutterDoorCSmoke01	smoke, steam or dust	0	steady
@@ -2232,19 +2234,19 @@ SpiderBlockBreak00	debris, shard or leaf	0	steady
 SpiderBlockBreak01	smoke, steam or dust	0	steady
 SpiderBlockBreak02	smoke, steam or dust	0	steady
 Spin00	water	0	steady
-SpinDriverLight00	launch or pull star	150	pulse
-SpinDriverLight01	launch or pull star	300	pulse
-SpinDriverStart00	launch or pull star	300	pulse
+SpinDriverLight00	launch or pull star	150	pulse		spindriver superspindriver
+SpinDriverLight01	launch or pull star	300	pulse		spindriver superspindriver
+SpinDriverStart00	launch or pull star	300	pulse		spindriver superspindriver
 SpinHitMark00	mark, emote or screen	0	steady
 SpinHitMark01	mark, emote or screen	0	steady
 SpinHitMark02	mark, emote or screen	0	steady
 SpinHitMark03	mark, emote or screen	0	steady
 SpinningBoxBlur00	motion streak	0	steady
-SpinTico00	luma or magic	150	pulse
-SpinTicoGlow00	luma or magic	150	pulse
-SpinTicoLight00	luma or magic	150	pulse
+SpinTico00	luma or magic	150	pulse		spintico
+SpinTicoGlow00	luma or magic	150	pulse		spintico
+SpinTicoLight00	luma or magic	150	pulse		spintico
 SpinTicoLight01	debris, shard or leaf	0	steady
-SpinTicoLight02	luma or magic	150	pulse
+SpinTicoLight02	luma or magic	150	pulse		spintico
 SpringWaterL00	water	0	steady
 SpringWaterL01	water	0	steady
 SpringWaterL02	water	0	steady
@@ -2260,30 +2262,30 @@ StarFanIcon01	water	0	steady
 StarGet00	star sparkle	150	flash
 StarGet01	star sparkle	75	own
 StarPieceBreak00	debris, shard or leaf	0	steady
-StarPieceBreak01	star sparkle	150	own
+StarPieceBreak01	star sparkle	150	own		shootingstar starpiece
 StarPieceBreak02	pick-up glow	0	flash
 StarPieceBreakS00	debris, shard or leaf	0	steady
-StarPieceBreakS01	star sparkle	150	own
+StarPieceBreakS01	star sparkle	150	own		starpiece
 StarPieceBreakS02	pick-up glow	0	flash
 StarPieceCounterLight00	mark, emote or screen	0	steady
 StarPieceCounterLight01	pick-up glow	0	flash
-StarPieceFlyingBlur00	star sparkle	150	own
-StarPieceFlyingBlur01	star sparkle	150	own
+StarPieceFlyingBlur00	star sparkle	150	own		demopeachcastlegate starpiece
+StarPieceFlyingBlur01	star sparkle	150	own		demopeachcastlegate starpiece
 StarPieceGet00	pick-up glow	0	flash
 StarPieceGet01	pick-up glow	0	flash
-StarPieceGet02	star sparkle	150	own
-StarPieceGetAble00	pick-up glow	50	flash
-StarPieceGetBlur00	star sparkle	150	own
+StarPieceGet02	star sparkle	150	own		starpiece
+StarPieceGetAble00	pick-up glow	50	flash		starpiece
+StarPieceGetBlur00	star sparkle	150	own		starpiece
 StarPieceGetS00	pick-up glow	0	flash
 StarPieceGetS01	pick-up glow	0	flash
-StarPieceGetS02	star sparkle	150	own
-StarPieceLight00	star sparkle	150	own
+StarPieceGetS02	star sparkle	150	own		starpiece
+StarPieceLight00	star sparkle	150	own		demopeachcastlegate starpiece
 StarPieceLight01	pick-up glow	0	flash
-StarPieceLightS00	star sparkle	150	own
+StarPieceLightS00	star sparkle	150	own		starpiece
 StarPieceLightS01	pick-up glow	0	flash
-StarPieceTouchLight00	pick-up glow	100	flash
-StarPieceTouchLight01	pick-up glow	100	flash
-StarPieceTouchLight02	pick-up glow	100	flash
+StarPieceTouchLight00	pick-up glow	100	flash		demopeachcastlegate starpiece
+StarPieceTouchLight01	pick-up glow	100	flash		starpiece
+StarPieceTouchLight02	pick-up glow	100	flash		starpiece
 Steam00	smoke, steam or dust	0	steady
 Steam01	smoke, steam or dust	0	steady
 StinkBugParentAngrySmoke00	smoke, steam or dust	0	steady
@@ -2836,11 +2838,11 @@ StoryDemoUFOMove00	dark or shadow	0	steady
 StoryDemoUFOMove01	dark or shadow	0	steady
 StoryDemoUFOMove02	smoke, steam or dust	0	steady
 StrayTicoBlur00	motion streak	0	steady
-StrayTicoBlur01	beam or laser	600	steady
-StrayTicoBlur02	beam or laser	600	steady
-StrayTicoBlur03	beam or laser	600	steady
+StrayTicoBlur01	beam or laser	600	steady		straytico
+StrayTicoBlur02	beam or laser	600	steady		straytico
+StrayTicoBlur03	beam or laser	600	steady		straytico
 StrayTicoBubbleBreak00	water	0	steady	bubble
-StrayTicoBubbleBreak01	beam or laser	600	steady
+StrayTicoBubbleBreak01	beam or laser	600	steady		straytico
 StrayTicoBubbleBreak02	water	0	steady	bubble
 StringSpiderEyeLight00	pick-up glow	100	flash
 StringSpiderEyeLight01	pick-up glow	100	flash
@@ -2853,14 +2855,14 @@ SunakazekunSmoke01	smoke, steam or dust	0	steady
 SunakazekunSmoke02	smoke, steam or dust	0	steady
 SuperSpinDriverAppear00	smoke, steam or dust	0	steady
 SuperSpinDriverAppear01	smoke, steam or dust	0	steady
-SuperSpinDriverAppear02	launch or pull star	300	pulse
-SuperSpinDriverPathGlow00	launch or pull star	300	pulse
+SuperSpinDriverAppear02	launch or pull star	300	pulse		spindriver superspindriver
+SuperSpinDriverPathGlow00	launch or pull star	300	pulse		superspindriver warppod
 SuperSpinDriverShootLightInd00	debris, shard or leaf	0	steady
-SuperSpinDriverShootLightInside00	launch or pull star	300	pulse
-SuperSpinDriverShootLightInside01	launch or pull star	300	pulse
-SuperSpinDriverShootLightInside02	launch or pull star	300	pulse
-SuperSpinDriverShootLightOutside00	launch or pull star	150	pulse
-SuperSpinDriverShootLightOutside01	launch or pull star	300	pulse
+SuperSpinDriverShootLightInside00	launch or pull star	300	pulse		superspindriver
+SuperSpinDriverShootLightInside01	launch or pull star	300	pulse		superspindriver
+SuperSpinDriverShootLightInside02	launch or pull star	300	pulse		superspindriver
+SuperSpinDriverShootLightOutside00	launch or pull star	150	pulse		superspindriver
+SuperSpinDriverShootLightOutside01	launch or pull star	300	pulse		superspindriver
 SuperSpinDriverShootSmoke00	smoke, steam or dust	0	steady
 SuperSpinDriverShootSmoke01	smoke, steam or dust	0	steady
 SuperSpinDriverShootSmoke02	smoke, steam or dust	0	steady
@@ -2930,13 +2932,13 @@ TakoHeiHeadLight00	glow or lamp	300	steady
 TakoHeiHeadLight01	glow or lamp	300	steady
 TakoHeiInkBreak00	debris, shard or leaf	0	steady
 TakoHeiInkBreak01	smoke, steam or dust	0	steady
-TamakoroBigJumpBlur00	glow or lamp	300	steady
-TamakoroBigJumpLand00	glow or lamp	300	steady
+TamakoroBigJumpBlur00	glow or lamp	300	steady		tamakoro
+TamakoroBigJumpLand00	glow or lamp	300	steady		tamakoro
 TamakoroBreak00	debris, shard or leaf	0	steady
-TamakoroBreak01	impact flash	120	flash
+TamakoroBreak01	impact flash	120	flash		tamakoro
 TamakoroBreak02	debris, shard or leaf	0	steady
 TamakoroBreak03	debris, shard or leaf	0	steady
-TamakoroBreak04	impact flash	120	flash
+TamakoroBreak04	impact flash	120	flash		tamakoro
 TamakoroBreak05	debris, shard or leaf	0	steady
 TeresaAppear00	warp or appearance	250	flash
 TeresaAppear01	warp or appearance	250	flash
@@ -2976,65 +2978,65 @@ TestStarWandHitMark00	mark, emote or screen	0	steady
 TestStarWandHitMark01	mark, emote or screen	0	steady
 TestStarWandHitMark02	mark, emote or screen	0	steady
 TestVanish00	debris, shard or leaf	0	steady
-TicoBabyWakeLight00	luma or magic	150	pulse
+TicoBabyWakeLight00	luma or magic	150	pulse		ticobaby
 TicoBabyWakeLight01	water	0	steady
-TicoBabyWakeLight02	luma or magic	150	pulse
+TicoBabyWakeLight02	luma or magic	150	pulse		ticobaby
 TicoFatBreathe00	smoke, steam or dust	0	steady
-TicoFatBreathe01	glow or lamp	300	steady
-TicoFatChem00	ice or crystal sparkle	40	own
-TicoFatChem01	ice or crystal sparkle	40	own
-TicoFatEat00	luma or magic	150	pulse
+TicoFatBreathe01	glow or lamp	300	steady		ticocomet ticofat
+TicoFatChem00	ice or crystal sparkle	40	own		ticocomet ticofat ticoshop
+TicoFatChem01	ice or crystal sparkle	40	own		ticocomet ticofat ticoshop
+TicoFatEat00	luma or magic	150	pulse		ticocomet ticofat ticoshop
 TicoFatGoodsLight00	debris, shard or leaf	0	steady
-TicoFatGoodsLight01	luma or magic	150	pulse
-TicoFatGoodsStarPieceLight00	star sparkle	150	own
-TicoFatGoodsStarPieceLight01	star sparkle	150	own
-TicoFatGoodsStarPieceLight02	star sparkle	150	own
-TicoFatGoodsStarPieceLight03	star sparkle	150	own
-TicoFatGoodsStarPieceLight04	star sparkle	150	own
+TicoFatGoodsLight01	luma or magic	150	pulse		ticofat
+TicoFatGoodsStarPieceLight00	star sparkle	150	own		grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight01	star sparkle	150	own		grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight02	star sparkle	150	own		grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight03	star sparkle	150	own		grandstar ticofatgoodsstarpiece
+TicoFatGoodsStarPieceLight04	star sparkle	150	own		grandstar ticofatgoodsstarpiece
 TicoFatGoodsStarPieceLight05	pick-up glow	0	flash
-TicoFatMetamorphosisGlow00	luma or magic	150	pulse
-TicoFatMetamorphosisLight00	luma or magic	75	pulse
-TicoFatMetamorphosisLight01	luma or magic	150	pulse
+TicoFatMetamorphosisGlow00	luma or magic	150	pulse		ticofat
+TicoFatMetamorphosisLight00	luma or magic	75	pulse		ticocomet ticofat
+TicoFatMetamorphosisLight01	luma or magic	150	pulse		ticocomet ticofat
 TicoFatScreenFog00	smoke, steam or dust	0	steady
 TicoFatSweatL00	water	0	steady
-TicoFatSweatL01	luma or magic	150	pulse
+TicoFatSweatL01	luma or magic	150	pulse		ticofat
 TicoFatSweatS00	water	0	steady
-TicoFatSweatS01	luma or magic	150	pulse
-TicoFlyLight00	luma or magic	150	pulse
-TicoFlyLight01	luma or magic	150	pulse
-TicoFlyLight02	luma or magic	150	pulse
+TicoFatSweatS01	luma or magic	150	pulse		ticofat
+TicoFlyLight00	luma or magic	150	pulse		ticofat
+TicoFlyLight01	luma or magic	150	pulse		ticofat
+TicoFlyLight02	luma or magic	150	pulse		ticofat
 TicoFlyLight03	debris, shard or leaf	0	steady
-TicoFlyLight04	luma or magic	150	pulse
-TicoGetPowerDemo00	luma or magic	150	pulse
+TicoFlyLight04	luma or magic	150	pulse		ticofat
+TicoGetPowerDemo00	luma or magic	150	pulse		ticobaby
 TicoGetPowerDemo01	luma or magic	150	pulse
-TicoGetPowerDemo02	luma or magic	150	pulse
-TicoLight00	luma or magic	150	pulse
+TicoGetPowerDemo02	luma or magic	150	pulse		ticobaby
+TicoLight00	luma or magic	150	pulse		tico ticobaby ticocomet ticofat ticoshop
 TicoLight01	debris, shard or leaf	0	steady
-TicoLight02	luma or magic	150	pulse
-TicoLight1Time00	luma or magic	150	pulse
+TicoLight02	luma or magic	150	pulse		butler straytico tico ticobaby ticocomet ticofat ticoshop
+TicoLight1Time00	luma or magic	150	pulse		ticobaby
 TicoLight1Time01	debris, shard or leaf	0	steady
-TicoLight1Time02	luma or magic	150	pulse
-TicoLightS00	luma or magic	150	pulse
+TicoLight1Time02	luma or magic	150	pulse		ticobaby
+TicoLightS00	luma or magic	150	pulse		tico
 TicoLightS01	debris, shard or leaf	0	steady
-TicoLightS02	luma or magic	150	pulse
-TicoMetamorphosis00	luma or magic	150	pulse
+TicoLightS02	luma or magic	150	pulse		tico
+TicoMetamorphosis00	luma or magic	150	pulse		tico ticobaby
 TicoMetamorphosis01	debris, shard or leaf	0	steady
-TicoMetamorphosis02	luma or magic	150	pulse
+TicoMetamorphosis02	luma or magic	150	pulse		tico ticobaby
 TicoMetamorphosis03	smoke, steam or dust	0	steady
 TicoMetamorphosis04	smoke, steam or dust	0	steady
-TicoMetamorphosis05	luma or magic	150	pulse
+TicoMetamorphosis05	luma or magic	150	pulse		tico ticobaby
 TicoMetamorphosis06	debris, shard or leaf	0	steady
-TicoMetamorphosisRabbit00	luma or magic	150	pulse
+TicoMetamorphosisRabbit00	luma or magic	150	pulse		tico ticobaby
 TicoMetamorphosisRabbit01	debris, shard or leaf	0	steady
 TicoMetamorphosisRabbit02	smoke, steam or dust	0	steady
 TicoMetamorphosisRabbit03	smoke, steam or dust	0	steady
-TicoMetamorphosisRabbit04	luma or magic	150	pulse
+TicoMetamorphosisRabbit04	luma or magic	150	pulse		tico ticobaby
 TicoMetamorphosisSmoke00	smoke, steam or dust	0	steady
 TicoMetamorphosisSmoke01	smoke, steam or dust	0	steady
-TicoSpin00	luma or magic	75	pulse
-TicoSpin01	luma or magic	75	pulse
-TicoSpin02	luma or magic	75	pulse
-TicoSpin03	luma or magic	150	pulse
+TicoSpin00	luma or magic	75	pulse		butler spintico tico
+TicoSpin01	luma or magic	75	pulse		butler spintico tico
+TicoSpin02	luma or magic	75	pulse		butler spintico tico
+TicoSpin03	luma or magic	150	pulse		butler spintico tico
 TicoTouchGlow00	luma or magic	150	pulse
 TitleLogoLightA00	glow or lamp	300	steady
 TitleLogoLightB00	glow or lamp	300	steady
@@ -3111,15 +3113,15 @@ TreasureBoxGoldGlow00	pick-up glow	50	flash
 TreasureBoxGoldGlow01	glow or lamp	300	steady
 TreasureBoxGoldGlow02	pick-up glow	50	flash
 TreasureBoxGoldGlow03	glow or lamp	300	steady
-TreasureBoxLight00	pick-up glow	50	flash
-TreasureBoxLight01	glow or lamp	300	steady
-TreasureBoxOpen00	pick-up glow	50	flash
-TreasureBoxOpen01	warp or appearance	250	flash
-TreasureBoxOpen02	warp or appearance	250	flash
+TreasureBoxLight00	pick-up glow	50	flash		treasureboxcracked
+TreasureBoxLight01	glow or lamp	300	steady		treasureboxcracked
+TreasureBoxOpen00	pick-up glow	50	flash		treasureboxcracked
+TreasureBoxOpen01	warp or appearance	250	flash		treasureboxcracked
+TreasureBoxOpen02	warp or appearance	250	flash		treasureboxcracked
 TrickRabbitBlurLoop00	motion streak	0	steady
 TrickRabbitSmoke00	smoke, steam or dust	0	steady
 TrickRabbitSmoke01	smoke, steam or dust	0	steady
-TriPodBossBodyBreakLight00	glow or lamp	300	steady
+TriPodBossBodyBreakLight00	glow or lamp	300	steady		tripodboss
 TriPodBossCoreBreak00	debris, shard or leaf	0	steady
 TriPodBossCoreBreak01	smoke, steam or dust	0	steady
 TriPodBossLegSmoke00	smoke, steam or dust	0	steady
@@ -3151,22 +3153,22 @@ UnizoLandFireDeath01	fire or lava	500	flicker
 ValveSwitchOn00	motion streak	0	steady
 VolcanoActive00	smoke, steam or dust	0	steady
 VolcanoActive01	debris, shard or leaf	0	steady
-VolcanoActive02	fire or lava	500	flicker
-VolcanoActive03	fire or lava	500	flicker
-VolcanoActive04	fire or lava	500	flicker
-VolcanoActive05	fire or lava	500	flicker
+VolcanoActive02	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoActive03	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoActive04	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoActive05	fire or lava	500	flicker		lavahomevolcanoflow
 VolcanoFallingRock00	smoke, steam or dust	0	steady
 VolcanoFallingRock01	debris, shard or leaf	0	steady
-VolcanoInnerMagma00	fire or lava	500	flicker
+VolcanoInnerMagma00	fire or lava	500	flicker		lavahomevolcanoinnerflow
 VolcanoLoop00	smoke, steam or dust	0	steady
 VolcanoLoop01	debris, shard or leaf	0	steady
-VolcanoLoop02	fire or lava	500	flicker
-VolcanoLoop03	fire or lava	500	flicker
-VolcanoLoop04	fire or lava	500	flicker
-VolcanoLoop05	fire or lava	500	flicker
-VolcanoSign00	fire or lava	250	flicker
-VolcanoSign01	fire or lava	500	flicker
-WallHit00	impact flash	120	flash
+VolcanoLoop02	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoLoop03	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoLoop04	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoLoop05	fire or lava	500	flicker		lavahomevolcanoflow
+VolcanoSign00	fire or lava	250	flicker		lavahomevolcanoflow
+VolcanoSign01	fire or lava	500	flicker		lavahomevolcanoflow
+WallHit00	impact flash	120	flash		tamakoro
 WanwanRollingBreak00	smoke, steam or dust	0	steady
 WanwanRollingBreak01	debris, shard or leaf	0	steady
 WanwanRollingBreak02	smoke, steam or dust	0	steady
@@ -3313,8 +3315,8 @@ WaterSplash02	water	0	steady
 WaterSplashS00	water	0	steady
 WaterSplashS01	water	0	steady
 WaterSplashS02	water	0	steady
-WhiteRoomParticle00	warp or appearance	250	flash
-WhiteRoomParticle01	warp or appearance	250	flash
+WhiteRoomParticle00	warp or appearance	250	flash		whiteroom
+WhiteRoomParticle01	warp or appearance	250	flash		whiteroom
 WhiteSmoke00	smoke, steam or dust	0	steady
 WoodBoxBreak00	smoke, steam or dust	0	steady
 WoodBoxBreak01	debris, shard or leaf	0	steady
@@ -3332,8 +3334,8 @@ YellowChipWaitLight00	pick-up glow	100	flash
 # Cannon flashes: the muzzle flash's two glows, 1500, a flash.
 BossStinkBugShoot01	cannon flash	1500	flash
 BossStinkBugShoot02	cannon flash	1500	flash
-HomingKillerShoot01	cannon flash	1500	flash
-HomingKillerShoot02	cannon flash	1500	flash
+HomingKillerShoot01	cannon flash	1500	flash		magnumkiller
+HomingKillerShoot02	cannon flash	1500	flash		magnumkiller
 KillerGunnerSingleSmoke02	cannon flash	1500	flash
 KillerGunnerSingleSmoke03	cannon flash	1500	flash
 KoopaJrShipCannonShoot01	cannon flash	1500	flash

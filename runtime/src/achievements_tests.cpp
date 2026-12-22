@@ -121,6 +121,38 @@ void planted_faults(const std::filesystem::path& path) {
     }
     expect(read_file(backup_of(path)).find("hidden=") != std::string::npos, "RC1: the damaged file never became the backup");
 
+    // The file left empty, or cut off between two lines (or inside a date): every line it has reads, and it holds less
+    // than its backup. It takes the backup's unlocks back, is kept aside and a clean file is written.
+    {
+        ach::set_path_for_tests({});
+        const std::string full = "gateway=2026-01-01T00:00:00Z\nhidden=2026-02-02T00:00:00Z\ncomets=2026-03-03T00:00:00Z\n";
+        std::filesystem::path aside = path;
+        aside += ".damaged";
+        const std::string cuts[] = {"", "gateway=2026-01-01T00:00:00Z\n", "gateway=2026-01-01T00:00:00Z\nhidden=2026-02-0"};
+        for (const std::string& cut : cuts) {
+            write_text(path, full.c_str());
+            std::filesystem::remove(backup_of(path));
+            std::filesystem::remove(aside);
+            ach::set_path_for_tests(path);
+            (void)ach::unlocked("gateway");  // a clean read: the backup is made
+            ach::set_path_for_tests({});
+            write_text(path, cut.c_str());
+            ach::set_path_for_tests(path);
+            expect(ach::unlocked("gateway") && ach::unlocked("hidden") && ach::unlocked("comets"),
+                   "a file empty or cut between two lines takes its backup's unlocks back");
+            ach::flush();
+            const std::string text = read_file(path);
+            expect(text.find("hidden=2026-02-02T00:00:00Z\n") != std::string::npos &&
+                       text.find("comets=2026-03-03T00:00:00Z\n") != std::string::npos,
+                   "and a clean file is written with them, each on its own day");
+            expect(std::filesystem::exists(aside) && read_file(aside) == cut, "the cut file is kept aside");
+            expect(read_file(backup_of(path)).find("comets=") != std::string::npos, "and never becomes the backup");
+        }
+        std::filesystem::remove(aside);
+        std::filesystem::remove(backup_of(path));  // the next cases write smaller files of their own
+        ach::set_path_for_tests({});
+    }
+
     // RC3: an id this build does not know (a renamed achievement) is not an unlock; it is kept apart under [kept] and
     // written back, and an id it knows in [kept] is an unlock again.
     write_text(path, "gateway=2026-01-01T00:00:00Z\nold_name=2025-05-05T00:00:00Z\n[kept]\ncomets=2026-04-04T00:00:00Z\n");
@@ -221,8 +253,10 @@ int main() {
     expect(ach::unlocked("no_miss_120") && ach::unlocked("coins999"), "read back after the batch");
 
     // An entry whose day cannot be read is unlocked all the same.
-    // The store is closed first (here and below): what it still has to write would go over the file made by hand.
+    // The store is closed first (here and below): what it still has to write would go over the file made by hand. Its
+    // backup goes too: a file with fewer unlocks than the backup holds takes them back.
     ach::set_path_for_tests({});
+    std::filesystem::remove(backup_of(path));
     {
         std::ofstream out(path, std::ios::trunc);
         out << "comets=yesterday\n";
@@ -245,6 +279,7 @@ int main() {
 
     // Save export and import (P-119): another install's unlocks merged in, the earlier time kept.
     ach::set_path_for_tests({});
+    std::filesystem::remove(backup_of(path));
     {
         std::ofstream out(path, std::ios::trunc);
         out << "comets=2026-03-01T00:00:00Z\n";

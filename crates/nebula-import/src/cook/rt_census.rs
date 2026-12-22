@@ -81,6 +81,11 @@ pub const JADE_BODY_RANGE: (f32, f32) = (0.25, 0.32);
 /// cast. Dense jade scatter (m15's 0.40 on every crystal) read these opaque teal.
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), body: Some(CLEAR_BODY), ..CRYSTAL };
 pub const CLEAR_BODY: f32 = 0.10;
+/// The crystal cages' bodies (TINTED_CAGES): clear cut crystal that shows its own colour. At CLEAR_CRYSTAL's 0.06 a
+/// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
+/// through it. Its body stays in CLEAR_BODY_RANGE.
+pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
+pub const TINTED_CAGES: [(&str, &str); 1] = [("crystalcage*", "IndTex*")];
 pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
 pub const CLEAR_CRYSTALS: [(&str, &str); 9] = [
     ("crystalcage*", "IndTex*"),
@@ -458,8 +463,8 @@ pub const HERO_LIGHTS: [(&str, f32); 17] = [
     ("ticocomet", 650.0),
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
-    ("electricrail", 1000.0),
-    ("electricrailmoving", 1000.0),
+    ("electricrail", 200.0),
+    ("electricrailmoving", 200.0),
     ("beamgoroundbeam/sparkmat", 800.0),
     ("jumpbeamerbeam/beam", 800.0),
     ("ringbeamer/ray_v", 800.0),
@@ -677,8 +682,8 @@ pub const TIER_A: [(&str, &str, Option<u8>); 10] = [
 /// gloss), the fleet's hulls.
 pub const TIER_B: Recipe = Recipe { class: "gloss", roughness: Some(0.32), ior: None, tint_keep: None, body: None };
 pub const TIER_B_ROUGHNESS: (f32, f32) = (0.22, 0.42);
-/// Tier B's unlit tones (Space Junk's MetalA_v panels: the game shows them the same on every side): painted, shown as
-/// their art (kind art: never lit, their backs never black in space), under a clear coat (shine 1, roughness in
+/// Tier B's unlit tones (Space Junk's MetalA_v panels: the game shows them the same on every side): painted metal in
+/// their art's colour (kind art), lit like any paint (gloss), under a clear coat (shine 1, roughness in
 /// TIER_B_ROUGHNESS: the reflections pass traces it, the engine's r40).
 pub const TIER_B_COATED: [(&str, &str); 2] = [("starduststartplanet", "MetalA_v"), ("assemblyblockplanet", "MetalA_v")];
 /// The bare metals the m8 to m10 rows held as a satin or worn coat to match RT-off, restored (AAA 12-10): class metal,
@@ -798,7 +803,7 @@ pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool
         || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
-pub const PAINTED_OVER_METAL: [(&str, &str, &str); 13] = [
+pub const PAINTED_OVER_METAL: [(&str, &str, &str); 15] = [
     ("astrostarplate*", "silver_v(3)", "the Observatory's pipes: neon tubes, silver by name only (LIVE_NEON)"),
     ("astrodomeentrance*", "whitemetal_v", "the Observatory domes' shells: glossy white enamel over metal, a clearcoat (the owner 12-18: as bare mirror metal they were blotchy chrome, dark space and the seams in them)"),
     ("beamgoroundplanet", "whitemetal_v*", "yellow paint over brushed metal (its map yellowMetalBase): a clearcoat"),
@@ -808,7 +813,9 @@ pub const PAINTED_OVER_METAL: [(&str, &str, &str); 13] = [
     ("minioceanfloaterlandgalaxy", "*metal*", "the Observatory's Buoy Base miniature's orange and red paint: a clearcoat"),
     ("ufobattlestage?", "colormetal", "a colour metal: coloured paint over metal, a clearcoat"),
     ("koopavs1partsrotatemovestep?", "iron_v", "blue and yellow paint over iron: a clearcoat (Agent 3, 12-10 14:16)"),
-    ("astrobasecenter*", "WhiteMetalMat_v", "the Observatory dome's underside, painted maroon, drawn unlit by the game"),
+    ("astrobasecenter*", "WhiteMetalMat_v", "the Observatory dome's underside, painted maroon"),
+    ("astrobasecenter*", "PinkMetalMat_v", "the Observatory dome's underside, painted magenta bands"),
+    ("astrobasecenter*", "PurpleMetalMat_v", "the Observatory dome's underside, painted bands"),
     ("starduststartplanet", "MetalA_v", "Space Junk's painted panels, an unlit tone under a coat (TIER_B_COATED)"),
     ("assemblyblockplanet", "MetalA_v", "Space Junk's painted panels, an unlit tone under a coat (TIER_B_COATED)"),
     ("koopaplatecoin", "MetalMat_v*", "a gold collectible: gloss of metal 0.95 (GOLD_COLLECTIBLES)"),
@@ -995,14 +1002,9 @@ pub const HOT_ROCK: [(&str, &str); 1] = [("submarinevolcanobigcolumn", "BigCalam
 /// asteroidclow read lit in their file's colour channel, but at the launch stop the game draws every asteroid_v unlit
 /// (engine log d150, 359 items: "set 3, unlit"), and with only the other three shown as drawn the frame did not move
 /// (Agent 3 12-10 05:09): the rocks in view are these.
-pub const UNLIT_INSIDES: [(&str, &str); 7] = [
+pub const UNLIT_INSIDES: [(&str, &str); 1] = [
+    // The drifting backdrop rocks (asteroid*/Asteroid_v) are out: lit like every other surface.
     ("whiteroom", "LiughtStreamMat_v"),
-    ("asteroidb", "Asteroid_v"),
-    ("asteroidblow", "Asteroid_v"),
-    ("asteroidmovea", "Asteroid_v"),
-    ("asteroida", "Asteroid_v"),
-    ("asteroidc", "Asteroid_v"),
-    ("asteroidclow", "Asteroid_v"),
 ];
 
 /// Lit physically, never a flat unlit row (AAA 12-10): Good Egg's capsule inside (by its lamps, CAPSULE_LAMPS) and every

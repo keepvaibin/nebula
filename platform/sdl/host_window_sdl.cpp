@@ -636,6 +636,28 @@ int virtual_key(SDL_Scancode code) noexcept {
     }
 }
 
+// What the keymap prints on each letter and punctuation key, by virtual key (key_character): read where SDL's events are
+// pumped, its keymap being that thread's.
+std::array<std::atomic<char16_t>, 256> g_key_characters{};
+
+void read_key_characters() noexcept {
+    std::array<char16_t, 256> found{};
+    for (int code = 0; code < static_cast<int>(SDL_SCANCODE_COUNT); ++code) {
+        const auto scancode = static_cast<SDL_Scancode>(code);
+        const int key = virtual_key(scancode);
+        if (!((key >= 'A' && key <= 'Z') || (key >= 0xBA && key < 0x100))) {
+            continue;  // the digits and named keys keep their names
+        }
+        const SDL_Keycode printed = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
+        if (printed > 0x20 && printed <= 0xFFFF) {
+            found[static_cast<std::size_t>(key)] = static_cast<char16_t>(printed);
+        }
+    }
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        g_key_characters[i].store(found[i], std::memory_order_relaxed);
+    }
+}
+
 // `vk` the key as its layout prints it (galaxy::input::logical_key_of, P-355), `position` the letter at its place on a US
 // keyboard (0: not a letter's place), which the default layout binds movement, Z, C, the shake and the pointer keys to
 // (input_bindings.h KeyPosition: W A S D are where the hand rests, whatever the keyboard prints on them).
@@ -1715,6 +1737,7 @@ bool start() noexcept {
         return false;
     }
     g_wake_event.store(SDL_RegisterEvents(1), std::memory_order_release);
+    read_key_characters();
     // Events nothing here reads, each a copy of another a controller's report already sent (the joystick's own axis event wakes the
     // pump, which then reads the pad whole): at 1000 reports a second they were most of the queue. The joystick's events stay on:
     // SDL's gamepads are fed by them.
@@ -2052,6 +2075,9 @@ void pump_events(int timeout_ms) noexcept {
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             g_input.mouse_inside = false;
             galaxy::render::host_window::mod_mouse_over.store(false, std::memory_order_relaxed);
+            break;
+        case SDL_EVENT_KEYMAP_CHANGED:
+            read_key_characters();
             break;
         // Focus gained or lost (point 5 (b)).
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -3526,6 +3552,12 @@ void note_keyboard_input() noexcept {
 
 // SDL's virtual keys are physical places (a letter key is the letter at its place on a US keyboard), so a letter
 // place is its own key.
+char16_t key_character(input::InputSource source) noexcept {
+    // A Key binding of a letter names the layout's letter already (logical_key_of); everything else names a place.
+    if (source.kind == input::SourceKind::Key && source.code >= 'A' && source.code <= 'Z') return source.code;
+    return galaxy::sdl::g_key_characters[source.code].load(std::memory_order_relaxed);
+}
+
 bool key_opens_home(std::uintptr_t virtual_key) noexcept {
     if (virtual_key == 0u || virtual_key > 0xFFu) return false;
     const input::BindingTable keys = input::key_position_labels(
