@@ -88,7 +88,23 @@ void its_light_packed() {
 
 }  // namespace
 
+// Row 710: the scene walk's rule for a draw of the frame's own vertices left out every instanced draw, the bubble
+// effects' with it, before the code that makes their particles spheres. Planted: the bubbles not let through.
+void an_effects_bubbles_reach_the_tracer() {
+    constexpr std::uint32_t kShapeRows = sizeof(NebulaParticleShape) / 16u;
+    const bool bubbles = rt_item_bubbles(NEBULA_ITEM_INSTANCES, kShapeRows, true);
+    expect(bubbles && !rt_item_unplaced(NEBULA_ITEM_INSTANCES, false, bubbles), "a bubble effect's particles are not left out");
+    expect(!rt_item_bubbles(NEBULA_ITEM_INSTANCES, kShapeRows, false) && rt_item_unplaced(NEBULA_ITEM_INSTANCES, false, false),
+           "another effect's particles stay the game's sprites");
+    expect(!rt_item_bubbles(NEBULA_ITEM_RING, kShapeRows, true) && !rt_item_bubbles(NEBULA_ITEM_INSTANCES, kShapeRows + 1u, true),
+           "instances of particle shapes alone are an effect's bubbles");
+    expect(rt_item_unplaced(NEBULA_ITEM_RING, false, false) && !rt_item_unplaced(NEBULA_ITEM_BAND, true, false) &&
+               !rt_item_unplaced(0u, false, false),
+           "the frame's own vertices stay out but a known band; a registered mesh goes in");
+}
+
 int main() {
+    an_effects_bubbles_reach_the_tracer();
     a_particle_between_its_game_frames();
     its_light_packed();
     if (failures == 0) {
