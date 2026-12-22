@@ -302,6 +302,15 @@ bool the_air_lies_before_a_glow() {
     return ok;
 }
 
+// What lights a wall is what a metal mirrors: a ray that meets no surface takes the lighting sky (the drawn sky and the
+// soft glow where that sky is too dim to light by), mirror rays too, so no metal mirrors black space.
+bool the_mirrors_meet_the_lit_sky() {
+    const std::string shade = shader("rt_shade.hlsli");
+    return expect(holds(shade, "float3 rt_sky_light(float3 dir) {") && holds(shade, "return rt_sky_lit(rt_sky_picture(dir), dir);") &&
+                      holds(shade, "return rt_sky_lit(rt_dome_drawn(h), "),
+                  "a mirror ray's sky is the lighting sky");
+}
+
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
 // HIT2_PAINTED_LIT) shows itself in the real-time surface pass (rt_surface.hlsl rt_shows_itself), as the reference's
 // (rt_reference.hlsl) does, and so does every draw of the sky's dome (item flag kItemSky, rt_glue.cpp's dome: the
@@ -1883,6 +1892,7 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_fog_is_radial();
     ok &= the_air_lies_before_a_glow();
+    ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
