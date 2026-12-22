@@ -905,6 +905,30 @@ void the_air_is_thin(const std::string& golden) {
     expect(rows >= 45 && thick.empty(), "no stage's air is thicker than the thickest of the real world's: " + thick);
 }
 
+// A stage is lit by its own sky and sun, never by a number raised by hand to make up for a missing floor: only the Star
+// Festival's night, the owner's own order, gives its sun or sky another strength.
+void no_hand_floor(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    expect(static_cast<bool>(table), "the stages' table opens");
+    std::string line, lifted;
+    while (std::getline(table, line)) {
+        std::vector<std::string> cells;
+        std::istringstream in(line);
+        for (std::string cell; std::getline(in, cell, '\t');) {
+            cells.push_back(cell);
+        }
+        if (cells.size() < 8u || cells[0][0] == '#' || cells[0] == "stage" || cells[0] == "PeachCastleGardenGalaxy") {
+            continue;
+        }
+        for (const int column : {2, 4, 5}) {
+            if (!cells[column].empty() && std::strtof(cells[column].c_str(), nullptr) != 1.0f) {
+                lifted += cells[0] + " ";
+            }
+        }
+    }
+    expect(lifted.empty(), "no stage's light is raised or dimmed by hand: " + lifted);
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -922,6 +946,7 @@ int main(int count, char** arguments) {
     the_second_body();
     the_sky_tilt(arguments[1]);
     the_air_is_thin(arguments[1]);
+    no_hand_floor(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();
