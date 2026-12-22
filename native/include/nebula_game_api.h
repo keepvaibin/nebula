@@ -582,6 +582,7 @@ enum {
     NEBULA_SAVE_NO_FILE = -1,   /* read or delete of a file that is not there */
     NEBULA_SAVE_TOO_LARGE = -2, /* read: the file is longer than the buffer */
     NEBULA_SAVE_FAILED = -3,    /* the file system refused */
+    NEBULA_SAVE_HELD = -4,      /* read: the file is there and cannot be read now; not damaged and not missing */
 };
 typedef struct NebulaSaveRequest {
     uint32_t op;
