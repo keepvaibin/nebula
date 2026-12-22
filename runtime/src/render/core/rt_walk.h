@@ -525,7 +525,7 @@ struct RtResInfo {
            : res == RtRes::ClearAverageBefore    ? RtRes::ClearAverage
                                              : res;
 }
-inline constexpr unsigned kRtBlueNoiseSize = 128u;
+inline constexpr unsigned kRtBlueNoiseSize = 1024u;  // 64 slices of 128 x 128, eight by eight (rt_noise_fill.hlsl)
 
 // One instance of the frame's scene as the caller (RenderCore) knows it, all of it the frame's bookkeeping, none of it a
 // pose: `rows_at` its draw matrix's first byte in the frame's rows (RtFrameInput::mesh[8]), `key` the mesh's key in the
@@ -1410,8 +1410,8 @@ public:
     [[nodiscard]] std::uint32_t posed_buffer() const noexcept { return posed_buffer_; }
     [[nodiscard]] const rt::PoseSchedule& pose_schedule() const noexcept { return pose_schedule_; }
     [[nodiscard]] const rt::ParticleQuads& particle_quads() const noexcept { return particles_; }
-    [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_; }
-    [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_; }
+    [[nodiscard]] std::uint32_t sharc_hash() const noexcept { return sharc_hash_[sharc_rest_]; }
+    [[nodiscard]] std::uint32_t sharc_data() const noexcept { return sharc_data_[sharc_rest_]; }
     [[nodiscard]] std::uint32_t instance_buffer() const noexcept { return instance_buffer_; }
     // The pass times' window so far (--diagnostics rt-pass-times; all zero without).
     [[nodiscard]] const RtPassTimes& pass_times() const noexcept { return pass_times_; }
@@ -1779,7 +1779,11 @@ private:
     std::vector<std::uint32_t> water_table_;
     rt::TextureView falls_now_{};             // this frame's t8 of the clear layer: the water's falls, else in.falls
     float water_medium_now_[2][4]{};          // and its g_pass_value[1], [2]
-    std::uint32_t sharc_hash_ = rt::kNoBuffer, sharc_data_ = rt::kNoBuffer;
+    // The radiance cache's two tables, so that no pass reads the one being written (rt_sharc.hlsl): the update reads the table
+    // at rest and adds to the other; the resolve reads that and writes the one at rest, which every later pass reads. They
+    // change places after each resolve.
+    std::uint32_t sharc_hash_[2] = {rt::kNoBuffer, rt::kNoBuffer}, sharc_data_[2] = {rt::kNoBuffer, rt::kNoBuffer};
+    std::uint32_t sharc_rest_ = 0u;
     std::uint32_t instance_buffer_ = rt::kNoBuffer;
     std::uint32_t instance_capacity_ = 0u;
     std::uint32_t skin_buffer_ = rt::kNoBuffer;  // the skinned draws' posed vertices (12 bytes each), rewritten each frame

@@ -457,6 +457,13 @@ bool Backend::dispatch(RtShader shader, const PassBinds& binds, std::uint32_t, s
     }
     const std::uint32_t reads[2] = {binds.sharc_hash_read, binds.sharc_data_read};
     const std::uint32_t writes[2] = {binds.sharc_hash_write, binds.sharc_data_write};
+    if (static_cast<unsigned>(shader) < static_cast<unsigned>(RtShader::Count)) {
+        std::uint32_t(&cache)[4] = g_log.shader_cache[static_cast<unsigned>(shader)];
+        cache[0] = reads[0];
+        cache[1] = reads[1];
+        cache[2] = writes[0];
+        cache[3] = writes[1];
+    }
     const auto there = [&](std::uint32_t buffer) { return buffer < state_->read_use.size(); };
     for (const std::uint32_t read : reads) {
         if (read == kNoBuffer) {

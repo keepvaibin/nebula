@@ -1986,9 +1986,11 @@ void Backend::buffer_for(std::uint32_t buffer, bool builds) {
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     barrier.srcAccessMask = builds ? VK_ACCESS_SHADER_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT;
     barrier.dstAccessMask = builds ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_SHADER_WRITE_BIT;
+    // Read by the structures' builds, or by passes (the radiance cache's tables).
+    constexpr VkPipelineStageFlags kReaders = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     vkCmdPipelineBarrier(state_->commands,
-                         builds ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                         builds ? VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u,
+                         builds ? VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT : kReaders,
+                         builds ? kReaders : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u,
                          &barrier, 0u, nullptr, 0u, nullptr);
     state_->buffers[buffer].for_builds = builds;
 }

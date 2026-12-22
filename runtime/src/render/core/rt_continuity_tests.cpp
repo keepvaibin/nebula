@@ -240,6 +240,49 @@ bool the_mask_is_made_for_every_raw_frame() {
     return ok;
 }
 
+// The radiance cache's two tables: the update reads one and writes the other, the resolve the other way about, every later
+// pass reads what the resolve wrote; the next frame's update reads what this one's wrote. A resolve that did not run leaves
+// them where they are. A new stage clears both.
+bool no_pass_reads_the_cache_it_writes() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh());
+    const rt::fake::Log& log = rt::fake::log();
+    const auto cache = [&](RtShader shader) { return log.shader_cache[static_cast<unsigned>(shader)]; };
+    const auto passes = [&](RtShader shader) { return log.shader_passes[static_cast<unsigned>(shader)]; };
+    std::uint32_t added_to = rt::kNoBuffer;
+    for (std::uint32_t n = 0u; n < 4u; ++n) {
+        ++world.frame_index;
+        ok &= expect(walk.frame(world.input()).recorded != 0u && passes(RtShader::SharcUpdate) == n + 1u && passes(RtShader::SharcResolve) == n + 1u,
+                     "the cache's update and resolve run");
+        const std::uint32_t* update = cache(RtShader::SharcUpdate);
+        const std::uint32_t* resolve = cache(RtShader::SharcResolve);
+        const std::uint32_t* bounce = cache(RtShader::Indirect);
+        for (std::uint32_t half = 0u; half < 2u; ++half) {  // the keys, the cells
+            ok &= expect(update[half] != rt::kNoBuffer && update[2u + half] != rt::kNoBuffer && update[half] != update[2u + half],
+                         "the update reads the one table and adds to the other");
+            ok &= expect(resolve[half] == update[2u + half] && resolve[2u + half] == update[half], "the resolve reads what the update added to and writes the other");
+            ok &= expect(bounce[half] == resolve[2u + half] && bounce[2u + half] == rt::kNoBuffer, "later passes read what the resolve wrote");
+        }
+        ok &= expect(n == 0u || update[0] == added_to, "each update reads the table the last one added to");
+        added_to = update[2];
+    }
+    ok &= expect(passes(RtShader::SharcClear) == 2u, "both tables are cleared, once");
+    rt::fake::log().refuse_shader = static_cast<unsigned>(RtShader::SharcResolve);
+    ++world.frame_index;
+    ok &= expect(walk.frame(world.input()).recorded != 0u, "a frame whose resolve was refused");
+    const std::uint32_t reads = cache(RtShader::SharcUpdate)[0];
+    rt::fake::log().refuse_shader = ~0u;
+    ++world.frame_index;
+    ok &= expect(walk.frame(world.input()).recorded != 0u && cache(RtShader::SharcUpdate)[0] == reads, "no resolve: the tables stay where they are");
+    ok &= expect(log.faults == 0u, "no pass reads a table in write use, or writes one in read use");
+    return ok;
+}
+
 bool a_new_effect_shines_in_its_first_picture() {
     bool ok = true;
     RtLamp lamp;
@@ -308,6 +351,7 @@ int main() {
     ok &= a_resolution_step_keeps_images_and_history();
     ok &= raw_signals_plan_no_filter();
     ok &= the_mask_is_made_for_every_raw_frame();
+    ok &= no_pass_reads_the_cache_it_writes();
     ok &= a_new_effect_shines_in_its_first_picture();
     ok &= a_marked_first_draw_is_no_span_without_async_work();
     ok &= the_mirrors_copy_takes_no_turn();
