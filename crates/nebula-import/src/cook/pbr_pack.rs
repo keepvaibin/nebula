@@ -955,14 +955,18 @@ struct Made {
 /// What white paper gives under the game's light, cd/m2 (substances.tsv): a review row's emission of 1.
 const WHITE_CD: f32 = 100.0;
 
-/// The core of an assembly block (`coreA_v`, `coreE_v`) is a light behind its glass shell: the game draws it unlit,
-/// its art over a glow map, and a record of paint with no emission stood dark in open space. It emits its record's own
-/// colour at this many times what white paper gives.
-const BLOCK_CORE_GLOW: f32 = 1.3;
+/// The surfaces that are a light of their own behind a shell (data/rt_face.tsv: an assembly block's cores).
+const FACE_TABLE: &str = include_str!("../../data/rt_face.tsv");
 
-fn block_core_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
-    if model.starts_with("assemblyblockparts") && (material == "coreA_v" || material == "coreE_v") {
-        s.emission = s.art.gain.map(|v| v * WHITE_CD * BLOCK_CORE_GLOW);
+/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives.
+fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
+    let one = format!("{model}/{}", material.to_ascii_lowercase());
+    let share = FACE_TABLE.lines().filter(|line| !line.starts_with('#')).find_map(|line| {
+        let (key, share) = line.split_once('\t')?;
+        (key == one).then(|| share.trim().parse::<f32>().ok()).flatten()
+    });
+    if let Some(share) = share {
+        s.emission = s.art.gain.map(|v| v * WHITE_CD * share);
     }
 }
 
@@ -1393,7 +1397,7 @@ impl Gathered {
                 };
                 held_stops(ir, &made, &done, &tints, &mut stops);
                 for m in &mut made {
-                    block_core_glow(&model, &ir.materials[m.material as usize].name, &mut m.surface);
+                    face_glow(&model, &ir.materials[m.material as usize].name, &mut m.surface);
                 }
                 if tints.iter().any(|t| !t.is_empty()) {
                     let _ = ir.tints.set(tints);
@@ -1636,7 +1640,7 @@ mod tests {
     fn an_assembly_blocks_core_glows_its_own_colour() {
         let core = |model: &str, material: &str| {
             let mut s = materials_table::Surface { art: ArtColour { gain: [0.0, 0.8, 0.5], ..ArtColour::MAP }, ..Default::default() };
-            block_core_glow(model, material, &mut s);
+            face_glow(model, material, &mut s);
             s.emission
         };
         for model in ["assemblyblockpartsa", "assemblyblockpartse", "assemblyblockpartstimera"] {
