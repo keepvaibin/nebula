@@ -252,7 +252,7 @@ static void room(int frames) {
                 others[count].at = {x[static_cast<size_t>(j)], 0.0f, 0.0f};
                 others[count].n = kUp;
                 others[count].own = k == 0u;
-                others[count].sure = k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f));
+                others[count].sure = k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f), false);
                 ++count;
             }
             float3 shown;
@@ -907,7 +907,8 @@ static void a_kept_sample_moves_on() {
 }
 
 // A pixel that has just gone to another light says it may be off by a good part of the way (rt_noise_moved), and one that stands says nothing more.
-// And the bounce's own sample is asked for by every pixel once in any four frames, by a quarter of them in each (gi_sure).
+// And the bounce's own sample is asked for by every pixel once in any four of its rays, by a quarter of them in each (gi_sure), where every pixel has a
+// ray and on the checkerboard. The fault: the squares' turn by the frame alone, by which half of the checkerboard's pixels never asked.
 static void moved_and_sure() {
     const bool moved = rt_noise_moved(0.01f, 0.4f, 1.0f) == 0.2f && rt_noise_moved(0.01f, 0.4f, 0.0f) == 0.01f && rt_noise_moved(0.3f, 0.4f, 1.0f) == 0.3f;
     // Two pixels, one gone 0.4 up and one not yet, each sure to 0.01: the blur mixes them only by what the first says.
@@ -919,16 +920,30 @@ static void moved_and_sure() {
             const uint x = (k & 7u) * 8u + first % 8u, y = (k >> 3u) * 8u + first * 3u % 8u;
             uint asks = 0u;
             for (uint f = first; f < first + 4u; ++f) {
-                asks += gi_sure(x, y, f) ? 0u : 1u;
+                asks += gi_sure(x, y, f, false) ? 0u : 1u;
             }
-            now += gi_sure(x, y, first) ? 0u : 1u;
-            sure = sure && asks == 1u && gi_sure(x, y, first) == gi_sure(x & ~7u, y & ~7u, first);
+            now += gi_sure(x, y, first, false) ? 0u : 1u;
+            sure = sure && asks == 1u && gi_sure(x, y, first, false) == gi_sure(x & ~7u, y & ~7u, first, false);
         }
         sure = sure && now == 16u;
     }
-    const bool good = g_blind ? mix < 0.01f : moved && sure && mix > 0.5f;
+    uint never = 0u;
+    for (uint pixel = 0u; pixel < 1024u; ++pixel) {
+        const uint x = pixel & 31u, y = pixel >> 5u;
+        uint asks = 0u, rays = 0u;
+        for (uint f = 0u; f < 16u; ++f) {
+            if (((x ^ y ^ f) & 1u) == 0u) {
+                ++rays;
+                asks += gi_sure(x, y, f, !g_blind) ? 0u : 1u;
+            }
+        }
+        never += asks == 0u ? 1u : 0u;
+        sure = sure && (g_blind || (rays == 8u && asks == 2u));
+    }
+    const bool good = g_blind ? mix < 0.01f && never == 512u : moved && sure && mix > 0.5f && never == 0u;
     g_ok = g_ok && good;
-    std::printf("a pixel just gone to another light: its neighbour counts %.3f: %s\n", static_cast<double>(mix), good ? (g_blind ? "refused" : "ok") : "FAIL");
+    std::printf("a pixel just gone to another light: its neighbour counts %.3f; of 1024 pixels on the checkerboard %u never ask for their kept sample: %s\n", static_cast<double>(mix), never,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // All the lamps shown, or the one kept (lamp_all_shown): in the open, where two lamps of two colours reach every pixel, the average of 30 frames holds

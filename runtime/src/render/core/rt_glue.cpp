@@ -2911,6 +2911,23 @@ gpu::Pipeline* RenderCore::rt_fill_pipeline(std::uint32_t id, const core::Pipeli
     return forms[0];
 }
 
+RenderCore::RtFurForm RenderCore::rt_fur_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux) {
+    if ((entry.desc.vertex & NEBULA_PROGRAM_SITE) == 0u || rt_site_shader(entry.desc.vertex) != NEBULA_SHADER_FUR) {
+        return {};
+    }
+    auto [it, added] = rt_fur_ids_.try_emplace(id, NEBULA_NONE32);
+    if (added) {
+        NebulaPipelineDesc desc = entry.desc;
+        desc.state = core::rt_fur_over_state(desc.state & ~core::kStateRendererBits);
+        it->second = registries_.pipeline_register(desc, entry.inputs.data());
+    }
+    if (it->second >= registries_.pipeline_count()) {
+        return {true, nullptr};  // registered this list: the next takes it
+    }
+    return {true, pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux)};
+}
+
 bool RenderCore::rt_holds_overlay(std::uint32_t draw) const noexcept {
     return rt_ != nullptr && !rt_->frame_held_overlays.empty() &&
            std::binary_search(rt_->frame_held_overlays.begin(), rt_->frame_held_overlays.end(), draw);
@@ -6081,6 +6098,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sky, 3u, in.sky_light);
+    in.sun_light[3] = light.taken;  // rt_frame.hlsli g_sun_light.w
     in.sky_light[3] = light.white;  // rt_frame.hlsli g_sky_light.w
     // The lighting sky past the drawn one (rt_sky.hlsli): its glow brighter above and toward the sky's brightest part, as
     // the dome shows it, else the stage's key. A room's light falls from above (its portals, celestial.tsv): a soft wide

@@ -1130,19 +1130,15 @@ impl Split {
     /// surface's own colour loses it: [red, green, blue], 0 or less, beside what `art` holds of it already. The game shows
     /// such a thing at SEEN_LIGHT, where the same number is a larger share of the colour: a penguin's grey picture less
     /// (50, 42, 0) is navy there, and pale at the full light `art` is read at. A register added on top is a floor of light
-    /// and no paint, and stays as it is.
+    /// and no paint, and stays as it is. All that is shown without light counts, at the point itself: a register under 0
+    /// beside a picture or a mask that lifts it takes nothing (a Hungry Luma came out black by its register alone).
     pub fn taken(&self, inputs: &dyn Inputs) -> [f64; 3] {
         if !self.lit {
             return [0.0; 3];
         }
         [0, 1, 2].map(|c: usize| {
-            let Some(&f) = self.glow[c].get(&Product::new()) else { return 0.0 };
-            let mut maps = BTreeSet::new();
-            self.arena.maps(f, &mut maps);
-            if !maps.is_empty() {
-                return 0.0;
-            }
-            self.arena.run(f, inputs).min(0.0) * (1.0 / SEEN_LIGHT - 1.0)
+            let unlit = self.run(&self.glow[c], inputs);
+            unlit.min(0.0) * (1.0 / SEEN_LIGHT - 1.0)
         })
     }
 
@@ -1844,6 +1840,15 @@ mod tests {
             assert!((seen[c] - (0.55 * SEEN_LIGHT + register / 255.0) / SEEN_LIGHT).abs() < 1e-9, "channel {c}: {}", seen[c]);
         }
         assert_eq!(taken[2], 0.0, "a register added on top is no paint");
+        // The same register under a picture's alpha that is added without light: the whole of it is above 0, and nothing is taken.
+        let mut lifted = m.clone();
+        lifted.stages = vec![stage(0, 0, [15, 8, 10, 2], [7, 7, 7, 4]), stage(0, 0, [15, 9, 12, 0], [7, 7, 7, 0])];
+        lifted.pixel_stage_count = 2;
+        let bright = split(&lifted).unwrap();
+        assert!(bright.lit);
+        assert_eq!(bright.taken(&Numbers { m: &lifted, maps: &|_| [0.55; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 }), [0.0; 3], "0.55 - 50/255 is above 0");
+        let dark = bright.taken(&Numbers { m: &lifted, maps: &|_| [0.1; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 });
+        assert!((dark[0] - (0.1 - 50.0 / 255.0) * (1.0 / SEEN_LIGHT - 1.0)).abs() < 1e-9, "where the picture lifts less than the register takes: {}", dark[0]);
         // A thing no light falls on is shown as it is.
         let mut shown = m.clone();
         shown.channels[0].enable = 0;

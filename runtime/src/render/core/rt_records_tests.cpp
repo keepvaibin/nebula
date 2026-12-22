@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -138,11 +139,11 @@ void the_stage_light() {
     expect(day.white >= 80.0f && day.white <= 160.0f, "the day's white lies between its record's limits");
     expect(near(day.sun[0] / day.sun[2], 314.0f / 275.0f), "the sun has its record's colour");
     const float painted_sky[3] = {0.397f, 0.532f, 0.796f};
-    expect(near(luma(day.sky), luma(painted_sky)) && luma(day.glow) == 0.0f && day.drawn == 1.0f && day.sky[2] >= day.sky[0],
-           "a day's sky lights as bright as it is drawn, with no glow (not measured: the record's mean of it)");
+    expect(near(luma(day.sky), luma(painted_sky) * (1.0f - day.taken)) && luma(day.glow) == 0.0f && day.drawn == 1.0f && day.sky[2] >= day.sky[0],
+           "a day's sky is mirrored as bright as it is drawn, with no glow (not measured: the record's mean of it)");
     const float seen[3] = {0.25f, 0.3f, 0.45f};
     const RtStageLight measured = rt_stage_light(&beach, plain, seen);
-    expect(near(luma(measured.sky), luma(seen)) && std::equal(day.sun, day.sun + 3, measured.sun),
+    expect(near(luma(measured.sky), luma(seen) * (1.0f - measured.taken)) && std::equal(day.sun, day.sun + 3, measured.sun),
            "the dome as measured is the sky's light; the sun is the record's alone");
     // A night: the drawn sky too dim, a glow of its hue up to the least the row gives (celestial.tsv lighting), in cd/m2.
     const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 12.0f);
@@ -172,6 +173,76 @@ void the_stage_light() {
     RtStage lifted;
     lifted.ambient_gain = 2.0f;
     expect(near(luma(rt_stage_light(nullptr, lifted, nullptr).sky), 0.5755f), "an ambient gain is on the display's encoding");
+}
+
+// By day the sun carries the light: on level ground about five to one, a white floor warm or neutral in the sun and never
+// green or warm in the shade, under any colour of painted sky. Space, a moon and lava keep their sky.
+void the_day_sun() {
+    const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    const RtStage plain;
+    RtStageRecord noon;
+    noon.key.body = 0u;
+    noon.key.kind = pbr::CelestialKind::AuthoredSkySun;
+    noon.key.illuminance = {330.0f, 305.0f, 260.0f};
+    noon.white_low = 80.0f;
+    noon.white_high = 160.0f;
+    const float skies[5][3] = {{0.09f, 0.61f, 0.93f}, {0.01f, 0.2f, 0.75f}, {0.8f, 0.3f, 0.4f}, {0.9f, 0.5f, 0.1f}, {0.1f, 0.5f, 0.1f}};
+    for (const auto& dome : skies) {
+        const RtStageLight light = rt_stage_light(&noon, plain, dome);
+        float floor[3];
+        for (int c = 0; c < 3; ++c) {
+            floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
+        }
+        const float ratio = kRtFullSun * luma(light.sun) / luma(light.sky);
+        expect(ratio > 4.0f && ratio < 5.5f, "by day the sun gives about five times the sky's light on level ground");
+        expect(light.sky[2] >= light.sky[1] && light.sky[2] >= light.sky[0], "a day's shade is bluish or neutral, never green");
+        expect(floor[0] >= floor[1] * 0.99f && floor[0] >= floor[2] && floor[0] <= floor[2] * (kRtWhiteTint + 0.005f),
+               "a white floor in the day's sun is warm or neutral");
+        expect(light.taken > 0.0f && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
+    }
+    const float black[3] = {0.0002f, 0.0013f, 0.0021f}, bright[3] = {0.09f, 0.61f, 0.93f};
+    RtStageRecord snow = noon;
+    snow.key.illuminance = {285.0f, 295.0f, 310.0f};
+    const RtStageLight cold = rt_stage_light(&snow, plain, bright);
+    expect(std::fabs(cold.sun[2] - cold.sun[0]) < 0.002f, "a day's bluish sun comes to neutral");
+    RtStageRecord space = noon;
+    space.key.kind = pbr::CelestialKind::Sun;
+    expect(rt_stage_light(&space, plain, black).taken == 0.0f && std::fabs(luma(rt_stage_light(&space, plain, black).sky) - kRtOpenShare) < 0.002f,
+           "under the black of space the shade keeps its least");
+    for (const pbr::CelestialKind kind : {pbr::CelestialKind::Moon, pbr::CelestialKind::LavaSun, pbr::CelestialKind::PlanetShine}) {
+        RtStageRecord other = noon;
+        other.key.kind = kind;
+        expect(rt_stage_light(&other, plain, bright).taken == 0.0f, "a moon's, a lava sun's and a planet's stage keep their sky");
+    }
+}
+
+// The open stages' light, from the sun's and the sky picture's colours a run logged (a file: name, sun|moon|other, the
+// sun's r g b, the dome's r g b): sun to sky on level ground, a white floor's colour in the sun and in the shade.
+void print_day_table(const std::string& path) {
+    std::ifstream in(path);
+    std::printf("stage\tkey\tsun:sky\tfloor in the sun r g b\tshade r g b\tsky kept from bodies\n");
+    for (std::string name, key; in >> name >> key;) {
+        float sun[3], dome[3];
+        for (float& c : sun) {
+            in >> c;
+        }
+        for (float& c : dome) {
+            in >> c;
+        }
+        RtStageRecord record;
+        record.key.body = 0u;
+        record.key.kind = key == "sun" ? pbr::CelestialKind::AuthoredSkySun : key == "moon" ? pbr::CelestialKind::Moon : pbr::CelestialKind::LavaSun;
+        record.key.illuminance = {sun[0] * 314.159265f, sun[1] * 314.159265f, sun[2] * 314.159265f};
+        record.white_low = record.white_high = 100.0f;
+        const RtStageLight light = rt_stage_light(&record, RtStage{}, dome);
+        const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+        float floor[3];
+        for (int c = 0; c < 3; ++c) {
+            floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
+        }
+        std::printf("%s\t%s\t%.1f\t%.3f %.3f %.3f\t%.3f %.3f %.3f\t%.2f\n", name.c_str(), key.c_str(), kRtFullSun * luma(light.sun) / luma(light.sky),
+                    floor[0], floor[1], floor[2], light.sky[0], light.sky[1], light.sky[2], light.taken);
+    }
 }
 
 // The lighting sky's glow (rt_sky_glow.hlsli, the shaders' own text): its mean over every direction is 1, so the sky's
@@ -955,6 +1026,10 @@ int main(int count, char** arguments) {
     }
     the_pak(section_of(arguments[1]));
     the_stage_light();
+    the_day_sun();
+    if (count > 2) {
+        print_day_table(arguments[2]);
+    }
     the_sky_glow();
     the_room_key();
     white_stays_white();

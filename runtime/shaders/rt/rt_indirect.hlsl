@@ -14,7 +14,7 @@
 //     (Ouyang et al. 2021, "ReSTIR GI: Path Resampling for Real-Time Path Tracing"): the frame before's reservoir of
 //     the same surface (M up to 20) and one neighbour's within 24 pixels, each sharing with this frame's ray by
 //     what the two could have drawn and can see (rt_indirect_reuse.hlsli: a ray from here to theirs, one from there to
-//     ours); its own kept sample asked for again every fourth frame, by squares of 8 x 8;
+//     ours); its own kept sample asked for again by every fourth of its rays, by squares of 8 x 8;
 //   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time);
 //     Ultra two neighbours, its own sample asked for in every frame, M up to 30.
 // A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
@@ -287,7 +287,7 @@ void indirect_at(int2 pixel, int2 size) {
             }
             o.r = gi_load(at, now_from_before);
             o.own = own;
-            o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y);  // at Ultra a ray asks every frame
+            o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);  // at Ultra a ray asks every frame
             if (o.r.m > 0.0f) {
                 gi_add(sums, fresh, o, x, n, seed);
             }
