@@ -4459,7 +4459,7 @@ def tablet_after(g, stops):
 # The checks of a run that start the game (on this computer or the tablet), and those that never do: a run whose checks are all of
 # the second kind (documents, tools, builds) asks nothing of the machine. A test pins that every check of every level is in one.
 GAME_CHECKS = ("start/", "engine/", "tour", "mods", "two-mods", "soak", "coverage", "android/", "tablet/", "measure/", "speed/", "validate/",
-               "stress/", "pace/")
+               "stress/", "pace/", "rt-places/")
 NO_GAME_CHECKS = ("repo/", "build/", "data/", "unit/", "rust", "fuzz/", "lumalink", "import/", "harness/", "description/",
                   "pictures/", "replays/", "github", "part/", "lane/", "gate/")
 # The locks a held gate, long run or measure keeps: a game process that one of them may own is never ended as a leftover.
@@ -4942,12 +4942,28 @@ def self_lane(g):
     return lane
 
 
+RT_PLACES_CHECK = "rt-places/d3d12"
+
+
 def engine_lane(g, r):
     """The engine's own tests (tests/engine) on one renderer: start, device loss, window shapes and sizes, stage
     loads, save files."""
     def lane():
         g.check("engine/%s" % r, harness(g, TREE / "tests" / "engine" / "suite.json", r, "engine"), DATA)
         g.picture_jobs.append(("pictures/engine/%s" % r, "engine", r, ("engine/%s" % r,)))
+    return lane
+
+
+def rt_places_judge(source, work, results):
+    """HarnessSource.judge of rt-places/d3d12: each run that passed is judged by its pictures and log (rt_places.py)."""
+    import rt_places        # numpy and Pillow: asked only by a run that plays this check
+    return rt_places.judge(lambda t: kinds.result_path(work, source.suite_dir, t, source.renderer).parent, results)
+
+
+def rt_places_lane(g):
+    """The ray traced pictures of tests/rt-places on Direct3D 12: a picture that is wrong by its own numbers fails."""
+    def lane():
+        g.check(RT_PLACES_CHECK, harness(g, TREE / "tests" / "rt-places" / "suite.json", "d3d12", "rt-places", judge=rt_places_judge), DATA)
     return lane
 
 
@@ -6141,6 +6157,8 @@ def run_checks(args, known=None, planned=None, selected=None, dry=False):
             def renderer_lane(r=r):
                 try:
                     engine_lane(g, r)()
+                    if r == "d3d12":
+                        rt_places_lane(g)()
                     tour_lane(g, tours["tour"], "tour", r)()
                 finally:
                     g.tour_over[r].set()     # paths/<r> holds its pictures to this tour's (paths_check)

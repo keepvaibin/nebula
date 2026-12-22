@@ -875,6 +875,13 @@ temporary file`; the cure then is `sccache --stop-server` with `SCCACHE_SERVER_P
 with `--no-daemon` (`platform/android/build_apk.ps1`), so no Gradle daemon is left to be cut off. Not on Windows nothing of this is
 done.
 
+**The ray traced places (`rt-places/d3d12`).** With the engine tests on Direct3D 12 a landing plays the 20 places of
+`tests/rt-places` with ray tracing on and judges their pictures and logs (`tools/gate/rt_places.py`): tracing not running, a
+lost device, lone black, pink or cyan dots, large areas of full white or black, two pictures standing still that differ,
+what is left behind after the view moves, drawn pixels missing from the surface buffer, and a white face in the
+sun far off paper white (the log's sun and sky light). No approved copy is compared, and
+a missing picture fails. The same programs judge any run folder: `python -I tools/gate/rt_places.py FOLDER...`.
+
 ## 16. Time limits in the test runner (package T6, runner part)
 
 No verdict depends on how long something took. A test that is slow on a busy machine is never `fail` because of it; it is `fail`
