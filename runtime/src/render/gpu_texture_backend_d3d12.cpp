@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // TextureStore's D3D12 side (gpu_texture_backend.h): the view heap, upload staging, placed textures and upload copies.
 
+#include "galaxy/render/dxgi_blocks.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_texture_backend.h"
 #include "galaxy/render/gpu_memory_error.h"
@@ -280,10 +281,8 @@ namespace {
 void write_levels_direct(ID3D12Resource* texture, const TextureBackend::UploadChunk& staging, std::uint64_t offset,
                          std::uint32_t height, unsigned levels, const std::uint64_t* offsets, const std::uint32_t* pitches) {
     const DXGI_FORMAT format = texture->GetDesc().Format;
-    const bool blocks = format == DXGI_FORMAT_BC1_UNORM;
     for (unsigned l = 0; l < levels; ++l) {
-        const std::uint32_t lh = std::max<std::uint32_t>(1u, height >> l);
-        const std::uint32_t rows = blocks ? (lh + 3u) / 4u : lh;
+        const std::uint32_t rows = dxgi_copy_rows(format, std::max<std::uint32_t>(1u, height >> l));
         d3d_check(texture->WriteToSubresource(l, nullptr, staging.cpu_base + offset + offsets[l], pitches[l],
                                               pitches[l] * rows),
                   "write texture level");
@@ -408,9 +407,8 @@ void TextureBackend::record_upload(ID3D12Resource* texture, bool reused, const U
         copy_src.PlacedFootprint.Offset             = offset + offsets[l];
         copy_src.PlacedFootprint.Footprint.Format   = texture->GetDesc().Format;
         // A block format's footprint covers whole blocks, also at levels smaller than one.
-        const bool blocks = texture->GetDesc().Format == DXGI_FORMAT_BC1_UNORM;
-        copy_src.PlacedFootprint.Footprint.Width    = blocks ? (lw + 3u) & ~3u : lw;
-        copy_src.PlacedFootprint.Footprint.Height   = blocks ? (lh + 3u) & ~3u : lh;
+        copy_src.PlacedFootprint.Footprint.Width    = dxgi_copy_texels(copy_src.PlacedFootprint.Footprint.Format, lw);
+        copy_src.PlacedFootprint.Footprint.Height   = dxgi_copy_texels(copy_src.PlacedFootprint.Footprint.Format, lh);
         copy_src.PlacedFootprint.Footprint.Depth    = 1;
         copy_src.PlacedFootprint.Footprint.RowPitch = pitches[l];
 
@@ -427,7 +425,6 @@ namespace {
 void copy_level(ID3D12GraphicsCommandList* list, ID3D12Resource* texture, ID3D12Resource* staging, unsigned level,
                 std::uint32_t width, std::uint32_t height, std::uint64_t offset, std::uint32_t pitch) {
     const DXGI_FORMAT format = texture->GetDesc().Format;
-    const bool blocks = format == DXGI_FORMAT_BC1_UNORM;
     D3D12_TEXTURE_COPY_LOCATION copy_dst{};
     copy_dst.pResource = texture;
     copy_dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -438,8 +435,8 @@ void copy_level(ID3D12GraphicsCommandList* list, ID3D12Resource* texture, ID3D12
     copy_src.PlacedFootprint.Offset = offset;
     copy_src.PlacedFootprint.Footprint.Format = format;
     // A block format's footprint covers whole blocks, also at levels smaller than one.
-    copy_src.PlacedFootprint.Footprint.Width = blocks ? (width + 3u) & ~3u : width;
-    copy_src.PlacedFootprint.Footprint.Height = blocks ? (height + 3u) & ~3u : height;
+    copy_src.PlacedFootprint.Footprint.Width = dxgi_copy_texels(format, width);
+    copy_src.PlacedFootprint.Footprint.Height = dxgi_copy_texels(format, height);
     copy_src.PlacedFootprint.Footprint.Depth = 1;
     copy_src.PlacedFootprint.Footprint.RowPitch = pitch;
     list->CopyTextureRegion(&copy_dst, 0, 0, 0, &copy_src, nullptr);
