@@ -4433,6 +4433,18 @@ bool a_band_stands_where_the_raster_draws_it() {
     return ok;
 }
 
+// Loopdeeswoop's flags: one mesh holds the cloth, its corners grey by the wind's painted light, and the pole, one texel of
+// the cloth's map times green corners. The tracer took no corner colour of a code-drawn prop, and the poles were blue.
+bool a_code_drawn_props_painted_corners_stay_painted() {
+    bool ok = true;
+    ok &= expect(rt_prop_colour(0x0000C800u) == 0x00006400u, "a pole's green, halved against the tracer's mid grey");
+    ok &= expect(rt_prop_colour(0xFFFFFFFFu) == 0xFF808080u && rt_prop_colour(0xFF5A5A5Au) == 0xFF808080u,
+                 "a cloth's grey is the game's painted light: white to the traced one");
+    ok &= expect(rt_prop_colour(0xFFD7C8C8u) == 0xFF6C6464u, "a cocoon's colour stays");
+    ok &= expect(kRtLookVertexColour == 0x800u, "the look flag the material reads (rt_material.hlsli)");
+    return ok;
+}
+
 // A normal-mapped object's maps (rt_normal_map_maps): its colour map (texture 2, through coordinate matrix 2) and its
 // object-space relief (texture 0, the mesh's own coordinate) both reach the tracer.
 // Fur (FurCtrl::drawFur): the shells' parts name their shape past the model's own meshes' numbers; the skin's own draw
@@ -4629,6 +4641,7 @@ int main(int argc, char** argv) {
     ok &= the_game_passes_the_trace_stands_for_are_left_out();
     ok &= the_code_drawn_props_are_lit_and_traced();
     ok &= a_band_stands_where_the_raster_draws_it();
+    ok &= a_code_drawn_props_painted_corners_stay_painted();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
     ok &= a_mesh_without_normals_is_round_where_its_faces_are();
