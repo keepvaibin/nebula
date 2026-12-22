@@ -59,14 +59,26 @@ static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWate
 // shows it: a bright soft box about the sun (kGlassKey of the sun's light), a fill brighter from above (kGlassFill) and
 // one crisp strip just over the horizon (kGlassStrip), all laid by the face's Fresnel share, so they grow toward the rim.
 // A brighter sky stands; nothing of the game's paint.
+// Only an empty sky takes it: a drawn sky with any light of its own is what the face mirrors (the drawn sky's mean, of the
+// scene's white: Space Junk's black space 0.001, the Observatory's dark blue 0.033), or the studio lay white over it. On a
+// floor the fill and the strip would show as one white plate over the whole pane: it takes the key's soft box alone.
 static const float kGlassKey = 8.0f, kGlassKeySharp = 24.0f, kGlassFill = 0.7f, kGlassStrip = 2.0f;
+static const float kGlassSkyEmpty = 0.004f, kGlassSkyDrawn = 0.012f;
+float glass_empty_sky(float3 dir) {
+    float drawn = rt_dome_mean_lum();
+    if (g_shade.look.z <= 0.0f && rt_sky_drawn()) {  // no mean measured (or under 0.001): the sky along the mirror
+        drawn = max(drawn, rt_lum(rt_sky_picture_by(g_wrap, dir)));
+    }
+    return 1.0f - smoothstep(kGlassSkyEmpty, kGlassSkyDrawn, drawn);
+}
 float3 glass_surround(float3 dir, float3 n) {
     const float3 sun_way = rt_sun_about(n);
     const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
     const float high = dot(dir, up);
-    const float light = kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) + kGlassFill * smoothstep(-0.4f, 0.9f, high) +
-                        kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f);
-    return max(g_sun_light.rgb, 0.0f) * light;
+    const float floor_ = smoothstep(0.995f, 0.999f, dot(n, up));
+    const float light = kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) +
+                        (1.0f - floor_) * (kGlassFill * smoothstep(-0.4f, 0.9f, high) + kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f));
+    return max(g_sun_light.rgb, 0.0f) * light * glass_empty_sky(dir);
 }
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
