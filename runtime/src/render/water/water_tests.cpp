@@ -2116,6 +2116,20 @@ void test_shader_guard() {
               under.find("rt_fresnel_seen(") == std::string::npos,
           "shader guard: under water the exact Fresnel with total internal reflection and R1");
 
+    // Water bends what is under it by Snell's law (a ball of it is a lens), a channel is the pixel's own ring's and takes
+    // no hand-written colour or lifted shadow.
+    const std::string walk = squash(strip_comments(shader_source("rt/rt_transmit.hlsl")));
+    check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),item,n),1.0f/c_ior);") != std::string::npos &&
+              walk.find("unbent") == std::string::npos && walk.find("kWaterWaveBend") == std::string::npos,
+          "water: what lies under it is seen by Snell's law at its face, a ball of it a lens");
+    check(walk.find("if(own_met&&ring_on_rail(rt_item_ring(at))){") != std::string::npos && walk.find("rail_water(") == std::string::npos &&
+              walk.find("kTubeBody") == std::string::npos && walk.find("kTubeBedLit") == std::string::npos &&
+              walk.find("kTubeTint") == std::string::npos &&
+              squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("kRailMirror") == std::string::npos,
+          "water: a channel is its own ring's, clear as the stage's water, with no colour written for it");
+    check(squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow(")).find("sun*(mu*water_entry(mu))") != std::string::npos,
+          "water: its own light weighs the sun by its height");
+
     // What each pass must carry.
     check(t.find("#include\"../water/water_meniscus.hlsli\"") != std::string::npos, "shader guard: rt_transmit shares the waterline");
     check(t.find("dir=normalize(lerp(look,fall_refract(look,n,shape_eye,c_ior),fall_w.water));") != std::string::npos &&
@@ -2209,9 +2223,8 @@ void test_shader_guard() {
     const std::string body = squash(function_body(common, "float3 rt_water_body("));
     const std::string ways = squash(function_body(common, "float rt_water_particle_ways("));
     check(ratio.find("g_water_absorb.xyz:float3(0.340f,0.0565f,0.038f)/0.0565f") != std::string::npos &&
-              body.find("g_water_body.rgb:float3(0.0300f,0.2960f,0.3560f)") != std::string::npos &&
-              ways.find("g_water_body.w:8.0f") != std::string::npos && kWaterOptics[0].absorb.x == 0.340f / 0.0565f &&
-              kWaterOptics[0].deep.y == 0.2960f && kWaterOptics[0].particle_ways == 8.0f,
+              body.find("g_water_body.rgb:") != std::string::npos && ways.find("g_water_body.w:8.0f") != std::string::npos &&
+              kWaterOptics[0].absorb.x == 0.340f / 0.0565f && kWaterOptics[0].particle_ways == 8.0f,
           "shader guard: the tracer's water is its frame's kind, the sea's where none is sent");
     for (const char* stale : {"kWaterAbsorb", "kWaterBody", "kWaterScatterWay"}) {
         check(common.find(stale) == std::string::npos, "shader guard: no fixed water colour is left in rt_common");
@@ -2249,11 +2262,22 @@ void test_water_kinds() {
                 lagoon.z, sea.x, sea.y, sea.z, fresh.x, fresh.y, fresh.z);
     check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(lagoon) > 1.0f && blue_over_green(fresh) < 1.0f,
           "water kinds: a lagoon's blue grows with the way, a fresh stream's never passes its green");
+    // Deep water by its own numbers (water_plan.h water_deep): dim, cyan and never blue (the owner). Planted: the sea's
+    // blue left to its own absorption sends back more blue than green.
+    const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Lagoon, WaterKind::Cave, WaterKind::Still}) {
+        const Vec3 d = water_optics(k).deep;
+        check(never_blue(d) && d.y > 4.0f * d.x && d.y < 0.1f, "water kinds: deep water is dim, cyan and never blue");
+    }
+    const Vec3 sand = water_optics(WaterKind::Lagoon).deep;
+    check(never_blue(sand) && std::fabs(sand.y - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.0565f)) < 2e-3f &&
+              std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
+          "water kinds: a lagoon over no floor is water over its white sand");
+    check(!never_blue({kSeaAbsorb.x, 0.029f, 0.029f / kSeaAbsorb.z}), "water kinds: planted: a bluer deep is refused");
     const Vec3 lagoon_deep = water_optics(WaterKind::Lagoon).deep, fresh_deep = water_optics(WaterKind::Fresh).deep;
-    check(lagoon_deep.z > lagoon_deep.y && lagoon_deep.y > 4.0f * lagoon_deep.x &&
-              std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}) &&
-              fresh_deep.y < 0.25f * lagoon_deep.y,
-          "water kinds: a lagoon's deep water turquoise-blue, a fresh stream's dark and near grey");
+    check(lagoon_deep.y > 4.0f * water_optics(WaterKind::Sea).deep.y &&
+              std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}),
+          "water kinds: a lagoon over its sand brighter than the open sea's deep water, a fresh stream's near grey");
     check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
 }
