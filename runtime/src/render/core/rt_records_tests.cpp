@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -808,6 +809,31 @@ void the_sky_tilt(const std::string& golden) {
     }
 }
 
+// Haze is our air alone, as thin as the real world's (rt_stages.tsv `air`, per unit): 0 in space and rooms, 5e-7 a clear
+// day, 1.5e-6 over a sea, a desert or lava. Thirty to a hundred times that greyed whatever stood far off (Dusty Dune's
+// cacti and platforms one flat grey-brown).
+void the_air_is_thin(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    expect(static_cast<bool>(table), "the stages' table opens");
+    std::string line, thick;
+    int rows = 0;
+    while (std::getline(table, line)) {
+        std::vector<std::string> cells;
+        std::istringstream in(line);
+        for (std::string cell; std::getline(in, cell, '\t');) {
+            cells.push_back(cell);
+        }
+        if (cells.size() < 8u || cells[0][0] == '#' || cells[0] == "stage") {
+            continue;
+        }
+        ++rows;
+        if (std::strtof(cells[6].c_str(), nullptr) > 1.5e-6f * 1.001f) {
+            thick += cells[0] + " ";
+        }
+    }
+    expect(rows >= 45 && thick.empty(), "no stage's air is thicker than the thickest of the real world's: " + thick);
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -820,6 +846,7 @@ int main(int count, char** arguments) {
     white_stays_white();
     the_second_body();
     the_sky_tilt(arguments[1]);
+    the_air_is_thin(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();
