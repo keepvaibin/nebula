@@ -4964,22 +4964,11 @@ void test_ring_water() {
                        ")&&dot(n,up)>0.999f;") != std::string::npos &&
               count_of(sea, "sea_on_plane(") == 4u && count_of(sea, "0.999f") == 1u,
           "ring water: a ring is lit by the waves it is raised by, level or not");
-    // The tracer's ring of it (rt_transmit.hlsl, rt_clear.hlsl): clear, what lies behind seen through it with a slight cyan cast, never
-    // bluer, and no colour of its own, neither in it nor on what it mirrors (the owner, 12-08 and 12-21).
+    // The tracer's ring of it (rt_transmit.hlsl, rt_clear.hlsl): the stage's own water, with no tint, body or lift of its own
+    // (checked with the channel's optics above; the owner, 12-08 and 12-21: clear, never blue).
     const std::string transmit_text = strip_comments(shader_source("rt/rt_transmit.hlsl")), transmit = squash(transmit_text);
     const std::string clear_text = strip_comments(shader_source("rt/rt_clear.hlsl")), clear_flat = squash(clear_text);
     const auto colour = [&](const char* name) { return shader_constant(transmit_text, name); };
-    const auto slight = [](std::array<float, 3> t) { return t[0] >= 0.7f && t[0] < 0.95f && t[1] >= 0.94f && t[1] <= 1.0f && t[2] <= 1.0f && t[2] - t[1] <= 0.05f; };
-    const auto tint = colour("kTubeTint");
-    const float tint_way = colour("kTubeWay")[0];
-    check(slight(tint) && tint_way > 300.0f && tint_way < 1500.0f, "ring water: a slight cyan cast");
-    check(!slight({0.30f, 0.92f, 1.0f}) && !slight({0.45f, 0.82f, 1.0f}), "ring water: planted: the strong blue of 12-21 is refused");
-    check(transmit.find("constbooltube=way_kind==kWayWater&&!unbent&&!rt_eye_under()&&rail_water();") != std::string::npos &&
-              transmit.find("constfloatbottomless=deep?1.0f:over_open?kTubeBody:open_end?smoothstep(kThroughWays,kBottomlessWays,way/rt_water_clear()):0.0f;") != std::string::npos &&
-              transmit.find("through=seen*water_through(medium,way)*lerp(float3(1.0f,1.0f,1.0f),kTubeTint,tube_way)+water_glow(medium,dir,n,way,sunlit);") != std::string::npos &&
-              squash(function_body(transmit_text, "float3 water_glow(")).find("diffuse,rt_water_body(),way);") != std::string::npos && count_of(transmit, "kTubeTint") == 2u &&
-              squash(function_body(transmit_text, "bool rail_water(")).find("returnrows>1u;") != std::string::npos,
-          "ring water: seen through by the stage's own water, that cast apart");
     // From above, nothing solid under it: a body kTubeDepth deep over the open, in by the wave and out by its flat underside. Over still
     // water the view leaves as it came, moved aside; through a wave's face it turns, and by no more than a wave can turn it.
     const auto through_body = [](Vec3 look, Vec3 n, Vec3 up, float ior, bool jumps) {
@@ -5008,9 +4997,9 @@ void test_ring_water() {
                 most_turn, step_, planted_step);
     check(still_turn < 1e-3f && least_turn > 0.02f && most_turn < 0.6f, "ring water: the view through its body is bent by its waves alone");
     check(step_ < 0.08f && planted_step > 0.2f, "ring water: and never by a jump (planted: one is refused)");
-    const float depth_ = colour("kTubeDepth")[0], body_ = colour("kTubeBody")[0];
-    const std::size_t opened = transmit.find("if(own_met&&open_sheet&&rail_water()){"), ended = transmit.find("if(own_met){deep=true;");
-    check(depth_ >= 300.0f && depth_ <= 1500.0f && body_ >= 0.0f && body_ <= 0.45f && opened != std::string::npos && ended != std::string::npos && opened < ended &&
+    const float depth_ = colour("kTubeDepth")[0];
+    const std::size_t opened = transmit.find("if(own_met&&ring_on_rail(rt_item_ring(at))){"), ended = transmit.find("if(own_met){deep=true;");
+    check(depth_ >= 300.0f && depth_ <= 1500.0f && opened != std::string::npos && ended != std::string::npos && opened < ended &&
               transmit.find("way=kTubeDepth/max(-dot(dir,up),0.25f);from=s.at+dir*way;constfloat3bent=refract(dir,up,c_ior);dir=dot(bent,bent)>0.0f?bent:normalize(dir-up*dot(dir,up));over_open=true;phase=kStepLast;continue;}") <
                   ended,
           "ring water: with nothing solid under it the sky is seen through it, no sea's deep colour");
@@ -5022,11 +5011,6 @@ void test_ring_water() {
                   std::string::npos &&
               clear_flat.find("c_still=abs(dot(still,look));") != std::string::npos,
           "sea light: a wave's back shows the bed under it, the still water mirrors whole");
-    // Lit through its top and both its sides, a wall in its own shade is no grey one.
-    const float kept_sun = colour("kTubeLit")[0];
-    check(kept_sun >= 0.4f && kept_sun <= 0.8f && transmit.find("sunlit=(tube?lerp(sun_v,float3(1.0f,1.0f,1.0f),kTubeLit):sun_v)*wave_sunlit(at,s.at,n);") != std::string::npos &&
-              colour("kTubeBedLit")[0] >= 0.2f && colour("kTubeBedLit")[0] <= 0.8f && transmit.find("v=tube?lerp(v,float3(1.0f,1.0f,1.0f),kTubeBedLit):v;") != std::string::npos,
-          "ring water: its shade keeps the sun that comes through its water");
     // A wave's face toward the sun gives back more of it than the still water, one away from it less, never past a share.
     const std::string sunlit = squash(function_body(transmit_text, "float wave_sunlit("));
     const float turn = colour("kWaveSunlit")[0];
