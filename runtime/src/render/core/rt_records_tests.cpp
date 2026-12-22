@@ -219,6 +219,24 @@ void the_room_key() {
     lit.key.toward = {0.0f, 1.0f, 0.0f};
     rt_room_key(lit, std::span(ways));
     expect(!lit.room && lit.key.toward.y == 1.0f, "a stage with a sun is no room");
+    // Each light once: what a white face turned to the portal takes is the portal's lux and the row's even share, no
+    // room's even light besides. Before the key, the room's even light stood for its portals.
+    const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    RtStageRecord dark;
+    dark.key.body = pbr::kNoSun;
+    dark.white_low = 20.0f;
+    dark.white_high = 70.0f;
+    const RtStageLight before = rt_stage_light(&dark, RtStage{}, none);
+    expect(std::fabs(luma(before.sun) + luma(before.sky) - kRtRoomShare) < 0.001f, "without a key: the room's even light alone");
+    rt_room_key(dark, std::span(ways));
+    const float portal_share = 14.0f / (3.14159265f * 20.0f);
+    const RtStageLight keyed = rt_stage_light(&dark, RtStage{}, none);
+    expect(std::fabs(luma(keyed.sun) - portal_share) < 0.001f && luma(keyed.sky) <= 0.005f,
+           "with it: the portal's lux over white, and the room's even light is gone");
+    dark.lighting = 1.6f;
+    const RtStageLight even = rt_stage_light(&dark, RtStage{}, none);
+    expect(std::fabs(luma(even.sun) + luma(even.sky) - (portal_share + 1.6f / 20.0f)) < 0.001f, "the even share is the row's lighting and nothing more");
 }
 
 void the_live_colour() {

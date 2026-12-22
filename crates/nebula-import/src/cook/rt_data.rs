@@ -270,6 +270,12 @@ pub fn parse(table: Table, text: &str, label: &str, partial: bool) -> Result<Par
         if cells.len() > parsed.head.len() + retired.len() {
             bail!("{label} line {number}: the row has {} cells, the header {} columns", cells.len(), parsed.head.len() + retired.len());
         }
+        // A retired column does nothing, but what it holds is still read as it was (the pack check reads it so).
+        for text in retired.iter().filter_map(|&i| cells.get(i)).map(|c| c.trim()).filter(|c| !c.is_empty()) {
+            if !text.parse::<f32>().is_ok_and(|v| (1.0..=10000.0).contains(&v)) {
+                bail!("{label} line {number}: an exposure of {text:?} is not a number from 1 to 10000");
+            }
+        }
         let cells: Vec<&str> = cells.iter().enumerate().filter(|(i, _)| !retired.contains(i)).map(|(_, c)| *c).collect();
         let mut row = Row { line: number, cells: cells.iter().map(|c| c.trim().to_string()).collect() };
         row.cells.resize(parsed.head.len(), String::new());
@@ -503,7 +509,7 @@ mod tests {
         // The words and numbers that are good: any case, the direction not unit length, a BOM and CRLF.
         let good = format!("\u{feff}{head}A\tKEY\n").replace('\n', "\r\n");
         assert!(parse(Table::Stages, &good, "x", false).is_ok());
-        for cells in ["B\t0 0.5 -1\t4\t0.2\t0\t4\t1\t10000\t0.01\t100000\t0.45\tKeep\tn", "B\tObject\t0\t0\t0\t0\t1\t1\t0\t1", "B\tAUTO", "B"] {
+        for cells in ["B\t0 0.5 -1\t4\t0.2\t0\t4\t0.01\t100000\t0.45\tKeep\tn", "B\tObject\t0\t0\t0\t0\t0\t1\t1", "B\tAUTO", "B"] {
             assert!(parse(Table::Stages, &format!("{head}{cells}\n"), "x", false).is_ok(), "{cells}");
         }
     }

@@ -25,7 +25,6 @@ inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
 namespace {
 
-
 // Every allocation the test process makes, counted (the bin must make none once its scratch is warm).
 std::atomic<std::uint64_t> g_allocations{0};
 

@@ -176,7 +176,7 @@ const OLD_STAGES: [Column; 17] = [
     gone("sky hue", SHARE),
     gone("water", Form::Words(&["sea", "lagoon", "fresh", "cave", "still"])),
 ];
-const OLD_EFFECTS: [Column; 5] = [
+const OLD_EFFECTS: [Column; 6] = [
     becomes("effect", Form::Text, "effect"),
     becomes(
         "class",
@@ -191,6 +191,7 @@ const OLD_EFFECTS: [Column; 5] = [
     gone("luminance", Form::Numbers(1, 0.0, 100_000.0)),
     gone("behaviour", Form::Words(&["steady", "flicker", "pulse", "flash", "streak", "own"])),
     gone("shape", Form::Words(&["bubble"])),
+    gone("owner", Form::Text),
 ];
 
 impl Kind {

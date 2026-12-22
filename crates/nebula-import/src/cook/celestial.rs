@@ -142,7 +142,13 @@ fn degrees_between(a: V3, b: V3) -> f64 {
 /// Reads the table: a `stage` or `interior` row opens a stage, the rows after it with its name are its bodies, portals
 /// and phases.
 pub fn parse(text: &str) -> Result<Vec<Stage>, TableError> {
-    let table = Table::read(FILE, text, &["stage", "row", "toward", "radius", "light", "of", "turn", "exposure", "sky", "lighting", "note"])?;
+    // "lighting" may be left out: a table without it lights every sky as drawn.
+    let head = text.lines().find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("");
+    let mut columns = vec!["stage", "row", "toward", "radius", "light", "of", "turn", "exposure", "sky", "note"];
+    if head.trim_end_matches('\r').split('\t').any(|c| c == "lighting") {
+        columns.push("lighting");
+    }
+    let table = Table::read(FILE, text, &columns)?;
     let mut out: Vec<Stage> = Vec::new();
     let mut seen = BTreeSet::new();
     for c in table.rows() {
