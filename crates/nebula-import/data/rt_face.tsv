@@ -1,0 +1,15 @@
+# Surfaces that are lights of their own behind a shell (pbr_pack.rs): the game draws them unlit, their art over a glow
+# map, and a record of paint with no emission stood dark. Each emits its record's own colour.
+# model/material (both in lower case)	times what white paper gives
+assemblyblockpartsa/corea_v	1.3
+assemblyblockpartsa/coree_v	1.3
+assemblyblockpartsb/corea_v	1.3
+assemblyblockpartsb/coree_v	1.3
+assemblyblockpartsc/corea_v	1.3
+assemblyblockpartsc/coree_v	1.3
+assemblyblockpartsd/corea_v	1.3
+assemblyblockpartsd/coree_v	1.3
+assemblyblockpartse/corea_v	1.3
+assemblyblockpartse/coree_v	1.3
+assemblyblockpartstimera/corea_v	1.3
+assemblyblockpartstimera/coree_v	1.3
