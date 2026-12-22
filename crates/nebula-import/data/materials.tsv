@@ -69,7 +69,7 @@ signature	only	substance	set	state	reason	seen on
 031e7f641dd60863	minioceanphantomcavegalaxy/YashiLeaf_v	leaf	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
 032c413a8cd2484a		paint-matte		verified		koopajrship/lambert4_v +1
 03361cb086de440b		painted-metal		verified		nutshipfleetplanet/midoriline_v
-033d71da6508d451		iron		verified		springwaterplanetlow/tlow_tetu_v
+033d71da6508d451		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	springwaterplanetlow/tlow_tetu_v
 0349a50ba118134a		felt		verified		astroroomlibrary/Chair01_v
 034fd9bfa526db32		eye		verified		poweruphopper/PowerUpHopperEye_Mat_v
 0362ee3e2f45f481		plastic		verified		challengeballaccelcylindera/lambert3_v +9
@@ -134,8 +134,8 @@ signature	only	substance	set	state	reason	seen on
 0828a16594fa8e92		painted-metal		verified		desertlandupswitch/model:lambert6_v
 08449b57284ab2d0		earth		verified		stareggroadeggplanetd/Ground_v
 084bbcbae9590f66		lacquer		verified		kameck/Wand1_v
-08572e551055a912		iron		verified		starmanfort/Met28M2_v +4
-0886df0cbf52eecb		iron		verified		breakabletrash/duct_v
+08572e551055a912		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	starmanfort/Met28M2_v +4
+0886df0cbf52eecb		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/duct_v
 08883f59967ae53b		eye		verified		nokonokoland/eye_v
 08888b35c1e338dc		glow-card	emission=45	verified		astroroomlibrary/Light_v_x +1
 08aff30925e347d8		wood		verified		diskgardenplanetlow/Low_i_v +2
@@ -151,10 +151,10 @@ signature	only	substance	set	state	reason	seen on
 0950382d451a3cda		earth		verified		icewaterupdownplanet/Soil1_v
 095e9a613770bc2f		rock		verified		minidarkroomgalaxy/Road_v
 0962ee5bae661ce3		earth		verified		dorayakifortressplanetlow/low_d_v
-096ada0ee9b0038b		steel		verified		holeplanet/iron02_v
+096ada0ee9b0038b		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	holeplanet/iron02_v
 09743bb1f6ee7974		ice		verified		icebox/IceBox00_Mat_v_x
 0977fc174d0ece1b		iron		verified		homingkiller/lambert29_v
-097bb0c162130c68		iron		verified		questionboxplanetb/CannonMat_v +1
+097bb0c162130c68		painted-metal		verified	its art is painted in colours no bare metal has	questionboxplanetb/CannonMat_v +1
 09bd27693dd5d7c7		steel		verified		pole/PoleTopMat_v
 09c68bbacc5cb192		panel	emission=6	verified		prizering/PrizeRingNumber_Mat_v +9
 09cbc8af3b6e746b		water		verified		minioceanfloaterlandgalaxy/water1_v
@@ -199,6 +199,7 @@ signature	only	substance	set	state	reason	seen on
 0d7056ff7c8923cb		paint-matte		verified		neostarmanfort/Green_v
 0d7ea59086bb1062		cream		verified		choconveyorplanetc/side00_v +2
 0d87eb634bc6efae		skin-smooth		verified		bombteresa/BodyMat_v
+0d87eb634bc6efae	bombteresa/BodyMat_v	ghost		proposed	a Boo's body	bombteresa/BodyMat_v
 0d93c4df0a3aee58		water		verified		miniskullsharkgalaxy/Water_v_x
 0d95a8d25479427a		wood		verified		minifactorygalaxy/Wood_v
 0d9ffd4d0907776a		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplanetb/side1_v
@@ -218,9 +219,9 @@ signature	only	substance	set	state	reason	seen on
 0e6cb197e5d1dc1d		steel		verified		collapseplane/NutMat_v +1
 0e768076695de8f4		iron		verified		magnumkiller/lambert29_v
 0e949d1a2b2d72a6		marble		verified	C-11: a floor or a wall of polished stone	astrodomedemoastrogalaxy/AstrodemC_v
-0ebc6397f3d90ce0		iron		verified		relayplanetf/RusticIron_v
+0ebc6397f3d90ce0		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetf/RusticIron_v
 0ecea7af7d9c92f3		energy	emission=250	verified		eyebeamerbeam/SparkMat
-0ee1e0ba9c7efefb		gold		verified		rosettapicturebook/BookMat1_v +1
+0ee1e0ba9c7efefb		paint-matte		verified	cloth, a book or a painted model, not metal	rosettapicturebook/BookMat1_v +1
 0ef35771ef7e6d1d		sky		verified		demoletter/SkyMat_v
 0f4c668ed2b299ca		brick		verified		diskflowerplanetlow/StoneWall2Mat_v(2)
 0f570ba499085874		gold		verified		astrorotatestepa/goldami_v +1
@@ -235,8 +236,9 @@ signature	only	substance	set	state	reason	seen on
 1023eccdccb8868b		gold		verified		astrobasecentera/gold_v
 102a3bed2dd3c53e		cream		verified		choconveyorplanetclow/orange00_v
 1045d7422b1ced20		brick		verified		minidarkroomgalaxy/StoneWall_02_v
-105c4147bf122e51		copper		verified		tripodbossbodya/FixPipeA_v +1
-105fe1d3343baafc		iron		verified		lavafloatingstepa/SteelMat_v +2
+105c4147bf122e51		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/FixPipeA_v +1
+105c4147bf122e51	tripodbossbodya/FixPipeA_v	painted-metal		proposed	Megaleg's maroon pipes: paint	tripodbossbodya/FixPipeA_v
+105fe1d3343baafc		painted-metal		verified	its art is painted in colours no bare metal has	lavafloatingstepa/SteelMat_v +2
 1073824603ced67c		cotton		verified		biglarvacobweb/lambert8
 1079460512bc0564		earth		verified		koopabattlemapstair/SideFaceMat_v +3
 109475d25effdd91		paper		verified		astroroomlibrary/Photo01_v
@@ -253,7 +255,7 @@ signature	only	substance	set	state	reason	seen on
 1173843164043e2d		wood		verified		oceanringplanetlowinwater/FenceA_v
 11757324d122af9e		wood		verified		icemountainfloatera/Wood01_v +3
 118f4700cb04f83c		brick		verified		astrodomekitchen/plstr03L__v
-11a7de4d2626261d		iron		verified		lavahomeseesaw/WebMat_v
+11a7de4d2626261d		painted-metal		verified	its art is painted in colours no bare metal has	lavahomeseesaw/WebMat_v
 11de3623ee00e18d		water		verified		waterbowlobject/___e___A__1_ +4
 11e13e63a6325029		painted-metal		verified		heavensdoormysteriousplanet/door00_v +1
 11e7945715050aad		painted-metal		verified		bosscrabkiller/Wing +11
@@ -290,7 +292,7 @@ signature	only	substance	set	state	reason	seen on
 1418d508e0ec7c5f		cream		verified		choconveyorchocoa/chocoSide01_v
 1434e6eb1a917028		wood		verified		smallmazeplanet/LBranchMat_v +1
 144397a342499b65		painted-metal		verified		ironcannonlauncher/KillerGunnerMat_v +1
-1458787271f35f23		iron		verified		tripodbossshell/ShellMetal1 +24
+1458787271f35f23		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossshell/ShellMetal1 +24
 14596eb8fbb290a4		wood		verified		heavensdoormysteriousplanet/kirikabu00_v +1
 1463c2c704d69c6f		wood		verified		phantomshipalow/tesuri_parts_mat_low_v +1
 1469a0895aba22a8		earth		verified		questionflowergardenplanet/jimen00_v
@@ -306,8 +308,8 @@ signature	only	substance	set	state	reason	seen on
 152ea57b753aa425		brick		verified		sandcapsuleoutsideplanet/CapsuleOutMat_v
 154b8b7a2af5a04c		sand		verified		koopavs3sandplanet/lambert4_suna_v +2
 1560c1bbd251cfa3		rock		verified		forestbarricaderocka/Rock00_v
-156af72d9e4e6ccd		steel		verified		darkhopperplanetb/MapColor00071_v +1
-15831e7040ddb2c2		iron		verified		seabottombigdoora/MetalMat_v +1
+156af72d9e4e6ccd		painted-metal		verified	its art is painted in colours no bare metal has	darkhopperplanetb/MapColor00071_v +1
+15831e7040ddb2c2		painted-metal		verified	its art is painted in colours no bare metal has	seabottombigdoora/MetalMat_v +1
 158de464ce7d4f22		petal		verified		peachcastlegardenplanet/whiteflower_v
 159fe4d64f45a055		brick		verified		darkhopperplanetb/Ground01_v +10
 15ae2a10822245fe		painted-metal		verified		holediskdeathsandplanet/M_tsunagi_B_v
@@ -315,7 +317,7 @@ signature	only	substance	set	state	reason	seen on
 15e655f498de6c0c		gem		verified		bosskameck/StickJewelIndTex_v
 16192b872c0f4a74		painted-metal		verified		minifloaterotakinggalaxy/SteelMat_v
 1625153be4daa1ea		plastic		verified		surfingracetutorialparts/Colorset_v_x
-162b6b32afc3e27b		iron		verified		phantomshipb/Tetsu_v
+162b6b32afc3e27b		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	phantomshipb/Tetsu_v
 1654494e52a46ab9		not-drawn		verified		iceball/OmoteMat_v +1
 169fc9a39d902864		wood		verified		oceanringplanet/wood09_v
 16a8a8645f0c1ce3		rock		verified		miniskullsharkgalaxy/CutStoneA_v
@@ -336,7 +338,7 @@ signature	only	substance	set	state	reason	seen on
 176eba5d96c69c2d		steel		verified		lavabegomancubeplanetlow/Antenna
 178d91bd3691e933		air		verified		twilightair/SkyMat_v
 17b93d729b66bc55		painted-metal		verified		jumpbeamerhead/blinn2_v
-17d907b1d57dee1a		steel		verified		darknessroomdoora/tetu_m_v +30
+17d907b1d57dee1a		painted-metal		verified	its art is painted in colours no bare metal has	darknessroomdoora/tetu_m_v +30
 180215c1003cac0a		earth		verified		beewallclimbplanetalow/soil03_v +2
 180a2486c4c37ec9		rock		verified		miniphantomgalaxy/GroudSide1_v
 180baf9a91ff6acd		skin		verified		demomario/Face(2)
@@ -390,13 +392,13 @@ signature	only	substance	set	state	reason	seen on
 1b0f51b515594c96		plastic		verified		desertlanddownswitch/button_v +1
 1b17b64ccdc272e0		dark-matter	albedo=0.02,0.02,0.02	verified	the hole is black	blackhole/BKMat
 1b19abdd3b5cb657		chitin		verified		koopathornbreak/Shell_v +9
-1b2a2736246e4e42		iron		verified		takobarrela/Iron_v +1
+1b2a2736246e4e42		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	takobarrela/Iron_v +1
 1b2a2736246e4e42	eyebeamer/MetalMat_v	steel		verified	one plain colour on many models; on this one it is steel
 1b5733ac573fb9b3		wood		verified		minieggstargalaxy/Low_c_v
 1b81ae4b57630553		cake		verified		choconveyorplanetc/tarte_v +2
 1b872eaee972b297		sand		verified		cocotwinalow/ground_low_v +1
 1b8f6eb14d55d6c2		fruit-flesh		verified		fruitpeelplanet/kaditu_v
-1ba7b046ca30d1e6		steel		verified		koopabattlemapplanet/MetalSideMat_v +1
+1ba7b046ca30d1e6		painted-metal		verified	its art is painted in colours no bare metal has	koopabattlemapplanet/MetalSideMat_v +1
 1ba9bf1914dbbf03		plastic		verified		floaterlandpartsframe/___e___A__6_
 1bb062240c21cad3		wood		verified		astroroomlibrary/WoodSand_v
 1bcb2a86598446c2		gold		verified		astrodomeentrancekitchen/gold_v
@@ -443,7 +445,7 @@ signature	only	substance	set	state	reason	seen on
 1ff1abac4e1343eb		sky		verified		astrodomeskyc/UnderUniverseMat_v
 200a18e04ea214fe		steel		verified		spaceshipstep/bolt_v +1
 2049f4812d4c9629		paper	through=0,0,0	verified		astroroomlibrary/Book_v
-2060c0ef15269b9e		glass-pane		verified		penguingoodsswimcap/lambert13_v
+2060c0ef15269b9e		lacquer		proposed	drawn opaque over what it covers: a clear coat, no glass	penguingoodsswimcap/lambert13_v
 20618da4e560f4a0		brick		verified		twinfalllakeplanetlow/lambert2_v
 2067551c108c78b9		gem		verified		crystalcagem/IndTex(2)
 207c659842f8aee6		not-drawn		verified		breakablefixation/gaeasu_v
@@ -472,7 +474,7 @@ signature	only	substance	set	state	reason	seen on
 22155753c502294c		cotton		verified		koopavs2partsreststepg/koopa_v
 22482bfe821724f5		rock		verified		iciclerock/lambert12_v +8
 226b16be53606875		fur		verified		basabasa/BasaBasaBodyMat_v +1
-22ab7306b6f29438		steel		verified		hatchwaterplanetlow/silvermetalLod_v
+22ab7306b6f29438		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	hatchwaterplanetlow/silvermetalLod_v
 22b54cd70511da1e		paint-matte		verified		astrodomebedroom/WallMat_v
 22ee4d873d04cf08		ghost		verified		teresachief/body_m_v
 23572ab5e69c58aa		not-drawn		verified		crystalcagel/HiLightMat +5
@@ -507,7 +509,7 @@ signature	only	substance	set	state	reason	seen on
 24d70a90fd8f3fd8	twinpeanutsplanetalow/kokedama_low_v	grass	through=0,0,0	verified	a closed ball of moss: no light comes through it; the tufts of its signature let it through
 24e876ee14b8caec		brick		verified		oceanfloatertowerrotatestepa/rotateA_v +2
 250e02b51daf638e		wood		verified		kameckship/mokume_v
-2511de41595a1170		tile		verified		smallmazeplanet/TileMat2_v
+2511de41595a1170		brick		verified	its art is rough stone or brick, not glazed tile	smallmazeplanet/TileMat2_v
 25173bb6bab81c13		painted-metal		verified		cannonfortresscollapseplanet/bluepipe_v +1
 25193d153c1b49c9		wood		verified		miniphantomgalaxy/PPartsMat_v
 251f4a1693a8fb06		wood		verified		oceanringplanet/WoodB_v
@@ -541,7 +543,7 @@ signature	only	substance	set	state	reason	seen on
 27d55aaded19eb70		cotton		verified		peachlow/PeachClothe2Mat_v
 27e74465c2887edd		leaf	through=0,0,0	verified		lavamazecubeplanet/LeefMat_v
 27f3acd7cc4e44a7		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/side1_v(2) +5
-28283478c59c00e6		tile		verified		holediskdeathsandplanet/Brock_v +1
+28283478c59c00e6		brick		verified	its art is masonry, not glazed tile	holediskdeathsandplanet/Brock_v +1
 283a70c8b9e4f8a9		cotton		verified		astrodomeentrancekitchen/cloth04_v
 28439640867ab838		rock		verified		minifloaterotakinggalaxy/lambert11_v +1
 28439640867ab838	minifloaterotakinggalaxy/lambert11_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -553,17 +555,17 @@ signature	only	substance	set	state	reason	seen on
 28a3a19b17d33ddb		chitin		verified	C-08: the stump's hidden end is black on the disc	submarinevolcanobigcolumnbreak/BigCalamOp_defaultMat1_v +15
 28b761601c06c3ab		skin-smooth		verified		otaking/Body1_v
 28c4141c7a7e0b1b		skin-smooth		verified		greencaterpillarbigface/GreenCaterpillarBigMouth_v +1
-28ccc64ab41460d3		painted-metal		verified		ringbeamerrushplanet/a_normalyellow_v
+28ccc64ab41460d3		paint-matte		verified	a deck people walk on: matt paint, no lacquer	ringbeamerrushplanet/a_normalyellow_v
 28f8cca9e3cc77ac		earth		verified		beewallclimbplaneta/Soil08_v +3
 28fdf45227e591eb		glass-pane		verified		poweruplife/Glass
-2904d8a0632afec4		chrome		verified		mirrorreflectiontwinfalllake/MirrorMat_v_x
+2904d8a0632afec4		water		verified	the lake Mario sees there is water (rt_water.tsv)	mirrorreflectiontwinfalllake/MirrorMat_v_x
 291f6a54f38d463a		rubber		verified		choconveyorplanetb/belt00_v
 292805ba7dbfc6ad		membrane		verified		honeybee/Wing_v +2
 292c4d24d48e7ceb		brick		verified		minieggstargalaxy/Low_d_v
 2941d48cd513f9af		rock	albedo=0.03,0.03,0.03	verified	the mouth of a cave is black; a cave mouth painted black	icemountainplanet/Black01_v_x
 2963072da6a36e31		rock		verified		icewaterupdownplanet/Surface_083_C_v
 2969001ee8a719b7		painted-metal		verified		jumpbeamerroomplanet/yellowroad_v +22
-29907b90f0a9fdee		gold		verified		peachmiddle/PeachCrownMat_v
+29907b90f0a9fdee		gold	f0=art	verified	its picture holds gems beside the metal: each keeps its own colour	peachmiddle/PeachCrownMat_v
 29abe3d3b4c4d56e		glow-card	emission=45	verified		quarterrollgravityroomarrow/boya_n_v
 29ac173cda0645e5		leaf		verified		cocotree/CocoTree_leaf_HideA_mat +2
 29b47bc1f1248937		painted-metal		verified		mogucchishooter/MogucchiShooterMet_Mat_v
@@ -576,14 +578,14 @@ signature	only	substance	set	state	reason	seen on
 2ab478678945d9bd		cream		verified		holebeltconveyerpartsc/B_Pink_v +1
 2ab9faabb7277096		leaf-waxy	through=0,0,0	verified		deathsandenvironmentsapotenb/CactusBMat_v
 2ad34903b7b0bff0		painted-metal		verified		battleshipelevator/yellowline_v +2
-2aeccf177787ae5f		steel		verified		teresamansionplanetc/naka_07_v
-2aefeee3ad29df73		iron		verified		relayplanetf/Teppan_v
+2aeccf177787ae5f		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	teresamansionplanetc/naka_07_v
+2aefeee3ad29df73		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetf/Teppan_v
 2af2785a815cabb8		iron		verified		astrodomekitchen/IronBlack01_v
 2b04b48d5ed1d5b6		hair		verified		luiginpclow/Hair_v
 2b0fc2ff97e52263		energy	emission=390	verified		minidarkroomgalaxy/Razor_v
 2b24534624e30102		lava-crust	emission=75	verified		exterminatemerameraplanet/FloorMat_v
 2b26ec631c72779c		sky		verified		childroomsky/mat00_v
-2b2e39837747bc8f		glass-pane		verified		ministardustgalaxy/Stepa_v
+2b2e39837747bc8f		lacquer		proposed	drawn opaque: a clear coat, no glass	ministardustgalaxy/Stepa_v
 2b6aef1c3a6e2483		skin-smooth		verified		penguin/mat_penguin_v +2
 2b9a2cbe6e18b4aa		painted-metal		verified		cannonfortressmovewall/movewallfloor_v
 2ba4a2d14022a774		energy	proxy=tube emission=96	verified		hellballguidepartsa/Light_v
@@ -604,7 +606,7 @@ signature	only	substance	set	state	reason	seen on
 2c3d00f9d90b7ec5		rock		verified		kooparock/Rock_v +28
 2c45971d66c12cee		brick		verified		minihellprominencegalaxy/brck_m_v
 2c4db6660d5e390d		brick		verified		teresamansionplanetb/Slope_v
-2c5488bef236101a		tile		verified		lavahomeplanet/StoneTiles_v +2
+2c5488bef236101a		brick		verified	its art is rough stone or brick, not glazed tile	lavahomeplanet/StoneTiles_v +2
 2c5b081b09c61b83		brick		verified		mirrormodeltwinfalllake/lambert2_v +1
 2c5d8f5c87553cf3		lacquer	albedo=0.03,0.03,0.035	verified	the launcher's dark mouth: its map is black	begomanlauncher/lambert2
 2c67193860901708		wood		verified		phantomshipa/tesuri_parts_mat_v +2
@@ -629,24 +631,26 @@ signature	only	substance	set	state	reason	seen on
 2ddd4deaa10f9828		fruit-skin		verified		cocotree/CocoTree_Coconut_Mat_v
 2de1ac1a6fe53a7a		slime		verified		minicubebubbleexlv1galaxy/numa_v
 2decaffad0da019c		brick		verified		koopavs1partsbattlestage/koopa02_v +1
-2e0898f4430827b3		brass		verified		teresamansioncandlestand/komonoS_v +1
+2e0898f4430827b3		wood-varnished		verified	its picture is mostly wood; its gold trim is painted on it	teresamansioncandlestand/komonoS_v +1
 2e59f8aef02b8801		sky		verified		aurorasky/UniMat_v
 2e6d6bf819670846		grass	through=0,0,0	verified		puffballplanetalow/Greenlow_v +2
 2e91cf77b7643f4b		painted-metal		verified		hopperbeltconveyerplanet/Kanagu_or_v
 2e989b640f87c296		iron		verified		minitrileglv1galaxy/FixIronA_v
 2e9a539d5cbddf25		sand		verified		quicksand2dplanet/lambert2_v
 2ecccf83f28b4596		rock		verified		lavahomeplanet/Rock05_v
-2f0aa4abc20a6b98		iron		verified		nutshipfleetplanet/wanwan_v
+2f0aa4abc20a6b98		painted-metal		verified	its art is painted in colours no bare metal has	nutshipfleetplanet/wanwan_v
 2f1643b35ec77bda		petal		verified		peachcastlegardenplanet/yellowflower_v
 2f1ee777c5168297		lava	emission=300	verified		koopaplatedamage/LavaMat_v
 2f28a32bf47e6043		painted-metal		verified		hugebattleshipplanet/partsB_v
 2f3052747d06eda0		painted-metal		verified		minihatenagalaxy/FireBarCore_Mat_v
 2f3052747d06eda0	minihatenagalaxy/Question_Mat_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
-2f33a42a91cb49a5		iron		verified		springwaterplanet/sabi00_v
+2f33a42a91cb49a5		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	springwaterplanet/sabi00_v
 2f37b90cdc2243eb		gold		verified		keyswitch/KeySwitchMat_v
 2f69c9d1b0c57f7c		sky		verified		cloudsky/SkyMat_v
 2f80b27f75e0bdf0		sand		verified		bumpappearplanet/mizu_soko_v_x
 2f856d4362f3471e		copper		verified		tripod2bosslow/FixPipeA_v +3
+2f856d4362f3471e	tripod2bosslow/FixPipeA_v	painted-metal		proposed	Megaleg's maroon pipes: paint	tripod2bosslow/FixPipeA_v
+2f856d4362f3471e	tripodbosslow/FixPipeA_v	painted-metal		proposed	Megaleg's maroon pipes: paint	tripodbosslow/FixPipeA_v
 2f9250c28bdb02df		fur		verified		honeyqueen/HoneyQueenBodyMat_v
 2fab5b032e58d2d0		painted-metal		verified		quarterrollgravityroomplanet/whitetekkotu_v
 2fb7f417ccd7ab32		glass-pane		verified		waterbazookacapsule/WBCapsule_Mat_v +2
@@ -683,7 +687,7 @@ signature	only	substance	set	state	reason	seen on
 322ee85409b0d048		brick		verified		lavaballrisingplanet/floor_v +1
 32342256febb6e76		paint-matte		verified		rockentranceplanet/___e___A__6_
 3261c056426703a6		gold		verified		astrobasecenterb/goldchain_v
-326298c8309dcc3d		iron		verified		mirrormodelpeachcastle/Parts_v
+326298c8309dcc3d		paint-matte		verified	cloth, a book or a painted model, not metal	mirrormodelpeachcastle/Parts_v
 329445a9997ec709		skin-smooth		verified		octopusqueen/lambert38
 32a8819853dba52e		skin		verified		fileselectdataluigi/EyeLid_v
 32b97b7ff2b343bb		cotton		verified		luiginpcmiddle/Body1_v
@@ -721,6 +725,7 @@ signature	only	substance	set	state	reason	seen on
 34ff87d151aad9b8		painted-metal		verified		floaterlandpartsb/meisaiwall_v
 351b3a7c176275b0		brick		verified		teresamansionplanetc/naka_017_v
 3553e08ec2631136		water		verified		twinfalllakeplanetlow/lambert3_v_x +1
+3553e08ec2631136	twinfalllakeplanetlow/mizu_shita_v_x	rock-wet		proposed	the bed under the water, drawn opaque	twinfalllakeplanetlow/mizu_shita_v_x
 356e7e493d7d7dcd		tile		verified		astrodomebedroom/EmblemMat_v
 3594051060c41b05		panel	emission=45	verified		deathpromenade2dplanet/lambert3_v
 359976c389cfb9f6		brick		verified		concreteblockbreak/lambert3_v +32
@@ -738,6 +743,7 @@ signature	only	substance	set	state	reason	seen on
 3640537340f337a9		grass	through=0,0,0	verified		oceanringplanetlowinwater/LawnA_v
 36487f24df54663a		leaf		verified		wormeatenplanet/LeafMat_v +2
 368ba72b38135699		sand		verified		forestbossplanet/ground03_v +3
+368ba72b38135699	reversekingdomplanet/taki_ike_v	foam		proposed	a waterfall's white water	reversekingdomplanet/taki_ike_v
 3698caae946c2246		wood		verified		forestappearstepa/mokume_v
 36a196826d5f15a6		leaf		verified		palmisland/SolidPalmMat_v
 36ae5fe604aae56c		brick		verified		mirrormodelpeachcastle/Block00_v
@@ -751,7 +757,7 @@ signature	only	substance	set	state	reason	seen on
 36cefcc28a685246		skin-smooth		verified		penguinmaster/mat_penguinMst_v
 36e76e8906c00996		membrane		verified		bossstinkbugwing/Wing_v +1
 36eaa89df0e90305		painted-metal		verified		relayplaneth/planetbase_v
-3710420820ab0e7c		iron		verified		breakabletrash/steel_v
+3710420820ab0e7c		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/steel_v
 37195d58549a70de		bone		verified		stareggroadeggplaneta/blinn1_v
 373599033bea851a		wood		verified		darknessroomplanet/komono_v +2
 3738624fe6f0e3f1		wood		verified		toyfactorydecoratepartsgeara/Wood_v
@@ -762,7 +768,7 @@ signature	only	substance	set	state	reason	seen on
 378cfad5a4b3bb8f		glass-pane		verified		astrodomeentranceobservatory/glass_v_x
 37b8aaf706db7a4d		marble		verified	C-11: a floor or a wall of polished stone	astrodomedemoastrogalaxy/AstrodemA_v
 37ce9e8e3ff7d68b		paint-matte		verified		neostarmanfort/Brown_v
-37f6e073c8baf5c3		steel	f0=art	verified		lavabegomanplanet/SteelMat +1
+37f6e073c8baf5c3		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanet/SteelMat +1
 3802683d1c24085f		paper	through=0,0,0	verified		teresamansionplanetb/Book_A_v +1
 380b2c315904620c		panel	emission=45	verified		bossbegoman/BossBegomanHead_m4_v +1
 3823a93abb50d667		steel		verified		cannonstormspaceshipplanet/bolt_v +1
@@ -775,7 +781,7 @@ signature	only	substance	set	state	reason	seen on
 38cc920cc17f3a35		painted-metal		verified		minikoopajrshiplv1galaxy/KoopaShipB_0509:k_komono01_v +1
 38dea5393b947d6b		brick		verified		koopavs3cylinderinsideplanetlow/stoneslat_lod_v
 38e2faf856651055		wood		verified		minihoneybeekingdomgalaxy/wood03_v +3
-38eae8843026d8d7		steel		verified		nutshipfleetplanet/inugoyaneji_v
+38eae8843026d8d7		painted-metal		verified	its art is painted in colours no bare metal has	nutshipfleetplanet/inugoyaneji_v
 38f6d778f249a564		painted-metal		verified		minikoopajrshiplv1galaxy/lambert3_v +2
 38fa6a99602651fb		cake		verified		choconveyorplanetclow/tarte_v
 391656d2be32848e		rock		verified		tripodplanetlow/lambert27_v
@@ -826,7 +832,7 @@ signature	only	substance	set	state	reason	seen on
 3c4cfc625ec58e0b		honey		verified		minihoneybeekingdomgalaxy/BeeWallClimbPlanetA_0406e_honey_v_x
 3c68c1b3357e42b3		chitin		verified		submarinevolcanoplanetlow/BigCalamOp_defaultMat1_v +1
 3c70646fbe3f287f		grass	through=0,0,0	verified		holeplanetlow/lambert153_v
-3c819058ecf35205		iron		verified		lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205		painted-metal		proposed	its art is purple over iron: paint	lavafloatingstepd/SteelMat_v +2
 3ca2e43f53291311		plastic		verified		stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
@@ -851,13 +857,13 @@ signature	only	substance	set	state	reason	seen on
 3e0a7de5cd575093		wood		verified		koopashipmanholecover/kaizoku_sen:wood_parts_mat_v
 3e684a8cc8f89915		wood		verified		astroroomlibrary/Wall_v
 3e78b79fc1dce983		bone		verified		skeletalfishguard/Mouth_v +1
-3e7943ccb084187d		steel		verified		tripodplanetlow/lambert18_v
+3e7943ccb084187d		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	tripodplanetlow/lambert18_v
 3e7943ccb084187d	tripodplanetlow/lambert18_v	steel		verified	C-03: the coarse model numbers its parts anew: this one is its bolts, not the fine one's soil
 3e7f0b959b6b943a		painted-metal		verified		cannonfortressplanet/SFrame01_v
 3e897689abbac9bb		painted-metal		verified		floaterlandpartsa/meisaiwall_v
 3e911039b32f5d7b		rock		verified		tombspiderplanet/Inside_v
 3e93df392c9b0b66		wood		verified		cocoonstepa/lambert2_v +1
-3e9428751c7818d3		iron		verified		relayplaneth/plate6_v
+3e9428751c7818d3		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplaneth/plate6_v
 3eb9cd34bd0c18fe		painted-metal		verified		minioceanfloaterlandgalaxy/redtekkotu_v
 3ed0449402225f13		wood		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	miniphantomgalaxy/soto_015_v +1
 3ed96b9ba145fff5		brick		verified		reversekingdomplanet/stoneslat00_v
@@ -895,7 +901,7 @@ signature	only	substance	set	state	reason	seen on
 418d438566a91b8e	astrobasecentera/PinkMetalMat_v	painted-metal	albedo=0.35,0.08,0.12	verified	its pink was in its painted reflection; one plain colour on many models; this one's numbers are its own
 418d438566a91b8e	astrodomeentrancemachine/mekadome1_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 41c98e80a34d9e14		gem		verified		astrodomeentrancebedroom/jewelry1_v +5
-41e4f2fee3d4e3b8		iron		verified		relayplanetflow/TeppanLow_v
+41e4f2fee3d4e3b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/TeppanLow_v
 41e6a1fb47b4d12a		iron		verified		kameckship/Metal_v
 41ec7af99ce8564d		lacquer		verified		assemblyblockpartsa/coreE_v +4
 4210fffe6c114f7e		felt		verified		fileselectdatamario/Cap_v
@@ -942,7 +948,7 @@ signature	only	substance	set	state	reason	seen on
 452260e035297417		lacquer		verified		onitsutsu/lambert2
 452d85e5e07f4308		fruit-skin		verified		circlestrawberry/lambert5_v +4
 452ec4d3841bc313		wood		verified		rosettachair/ChairMat_v
-453aa39a9fe7c048		iron		verified		starmanfort/Rust09S2_v(2)
+453aa39a9fe7c048		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	starmanfort/Rust09S2_v(2)
 454d276d2d3d2ed9		wood-varnished		verified		astrobaseb/furniture00_v +1
 454ecd009b4eb969		rock		verified		darkhopperplanetpartsa/Road_v +1
 4558e08ceb23740f		rock		verified		iciclerocka/RockMat_v +2
@@ -956,7 +962,7 @@ signature	only	substance	set	state	reason	seen on
 458ea36f288c41b3		grass	through=0,0,0	verified		ghostshipcaveplanetlow/Grass64_v
 459046ea1d34397c		panel	emission=5	verified		reversegravityroomplanet/red_lamp_v +16
 459f6a7e016a0a02		membrane		verified		bigbigflywing/lambert7
-45a0e0c218d5520a		iron		verified		phantomshipalow/tetsu_parts_mat_low_v
+45a0e0c218d5520a		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	phantomshipalow/tetsu_parts_mat_low_v
 45ad0d3a75fc5a48		wood		verified		forestbossplanet/wood13_v +4
 45b60b4ba728815f		eye		verified		stinkbugparent/EyeBallChild_v +1
 45fa9519dc5dcb17		honey		verified		beewallclimbplanetalow/honey_v +3
@@ -975,13 +981,13 @@ signature	only	substance	set	state	reason	seen on
 46ee26189234d45a		painted-metal		verified		floaterlandplanetlow/orange_lod_v
 470e3b7496cb562e		felt		verified		kameckshiplv1/lambert30_v
 47190cafd7a0543d		rubber		verified		trampolinesquare/lambert6_v
-471b63176a069931		iron		verified		tripodbossleg2a/Wire
+471b63176a069931		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossleg2a/Wire
 472174b9af2d453b		leaf	through=0,0,0	verified		honeyqueenplanetlow/plantgras_v
 47268e248758b2ea		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/hasira_v
 473f1ddd2ff3f354		marble		verified	C-11: a floor or a wall of polished stone	otakingbath/UraMat2_v
 475f16134c1d32f5		eye		verified		butler/Eye1_v
 477227da4e424f6a		wood		verified		icewaterupdownplanet/fabr071c01_v
-47ad1842ca784e06		plastic		verified		oceanringplanet/Tube2_v +1
+47ad1842ca784e06		water		proposed	the ring of water's two walls: the game shows the sky through them (rt_water.tsv)	oceanringplanet/Tube2_v +1
 47ca44786c297542		brick		verified		oceanringplanet/lambert93_v
 47dc4b421d5f2f2f		grass	through=0,0,0	verified		minicubebubbleexlv1galaxy/ground01_v
 47de66b10dc43e48		wood		verified		forestnarrowstepa/woodpanel04_v +2
@@ -1001,7 +1007,7 @@ signature	only	substance	set	state	reason	seen on
 48d8cdd18cf895dc	glassbottletall/in1_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 48d8cdd18cf895dc	peachcastlegardenplanetindirect/lambert119_v_x	not-drawn		verified	it bends the screen behind it and has no colour of its own; one plain colour on many models; on this one it is not drawn
 48f71bd9f09f20e4		brass		verified		astrodomeobservatory/Pointer_v
-48fe8d7a8bcb8c38		tile		verified		smallmazeplanetlow/TileMat1_v
+48fe8d7a8bcb8c38		brick		verified	its art is rough stone or brick, not glazed tile	smallmazeplanetlow/TileMat1_v
 49099d0dcea02b5d		dark-matter		verified		koopavs2partsdarkmattera/DMMatA_v +13
 494e24ebfd3f2f23		wood		verified		sandupdowntowerbreakablewalla/WhiteWoodMat_v +13
 4978a393bb4834e3		earth		verified		dandelionhillplanetlow/dandihill_lod_v
@@ -1034,10 +1040,10 @@ signature	only	substance	set	state	reason	seen on
 4b68e3c31e5a10ec		fur		verified		metbo/BodyMat_v
 4b7706d3b1abe5b0		lamp	emission=250	verified		teresamansionlighta/omote_v +1
 4b7a99ebcae236d0		energy	emission=64	verified		jellyfishelectric/JellyFishElectric4_v
-4b852853a4d89513		iron		verified		tripodbossbodya/Wire_v +36
+4b852853a4d89513		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/Wire_v +36
 4bad7f45bfebb454		iron		verified		forestnarrowstepa/nedle_v
 4bb12c896e455c82		membrane		verified		bossstinkbugwing/lambert3_v_x +1
-4bb5e2601da1965c		ice		verified		icelavaislandicemovablestepa/Hyouga_v +13
+4bb5e2601da1965c		ice-frosted		proposed	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
 4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
 4bb5e2601da1965c	icemountainplanet/marb01L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
@@ -1070,7 +1076,7 @@ signature	only	substance	set	state	reason	seen on
 4da1f2827d1c4337		rock		verified		relayplanetd/lambert4_v
 4dbeaa62846ede4a		not-drawn		verified		teresaroomplanet/DummyMat_v
 4dcc6689ec69220c		rock		verified		asteroidc/Asteroid_v +7
-4dcd5de0b3932617		steel		verified		relayplanetc/lambert18_v
+4dcd5de0b3932617		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetc/lambert18_v
 4df622cc4a3fb2d2		lava	emission=300	verified		lavaballrisingplanetlava/Lava_v
 4e01b9958f680fa2		gold		verified		otaking/lambert141_v
 4e0be68b6814bb24		glass-pane		verified		crossringtransparentplanet/lambert4_v
@@ -1080,14 +1086,14 @@ signature	only	substance	set	state	reason	seen on
 4e5a3f2eef28ad1e		eye		verified		sunshinemario/_mat_eye_L +1
 4e633dbfed62756a		gold		verified		astrobasecentera/goldchain_v
 4e978e5a34b39a73		cotton		verified		demomario/Body1
-4e9977188b147037		iron		verified		floaterotakingfloatera/SteelMat_v
+4e9977188b147037		painted-metal		verified	its art is painted in colours no bare metal has	floaterotakingfloatera/SteelMat_v
 4eac58e031cd3dda		rock		verified		sandrelayplanetb/SandRelayPlanetA0510:lambert6_v +1
 4eb6a134c629ef5c		marble		verified	C-11: a floor or a wall of polished stone	astrobasea/StoneDesignMat_v +1
 4ec1249b13962357		glass-pane		verified		teresamansionplanetb/glass_v +1
 4edda447d44e4ec8		cotton		verified		luiginpclow/Body1_v
 4eddf130df4f481c		mark		verified		starcursor/StarCursor
 4efc7cb0d70d1bf1		painted-metal		verified		bossbegomanhead/BossBegomanHead_m3_v
-4efeca73124d7c64		iron		verified		minitrileglv1galaxy/FixIronBlack_v
+4efeca73124d7c64		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	minitrileglv1galaxy/FixIronBlack_v
 4f184bc7191306b9		wood		verified		reversekingdomplanet/wood02_v
 4f32b1df154571f4		brick		verified		peachcastlegardenplanet/Yane_g_v +2
 4f353f4a9385a0d5		paint-matte		verified		minisurfinglv1galaxy/Kanban_v
@@ -1124,7 +1130,7 @@ signature	only	substance	set	state	reason	seen on
 5130a48b550a2097	ticoshop/Inside_v(4)	luma	emission=40	verified	one plain colour on many models; this one's numbers are its own
 5130a48b550a2097	ticoshop/Inside_v(5)	luma	emission=40	verified	one plain colour on many models; this one's numbers are its own
 5130a48b550a2097	ticoshop/Inside_v(6)	luma	emission=40	verified	one plain colour on many models; this one's numbers are its own
-5146249c991f1cee		iron		verified		springwaterplanetlow/low_sabi_v
+5146249c991f1cee		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	springwaterplanetlow/low_sabi_v
 5169e94cc4e69415		grass	through=0,0,0	verified		minioceanphantomcavegalaxy/Grass_v
 516d86d196e0a7f5		eye		verified		wanwanrollingmini/WanwanRollingEye
 519267f30b5d60aa		petal		verified		powerupfoo/PowerUpFoo_FlowerMat_v
@@ -1146,7 +1152,7 @@ signature	only	substance	set	state	reason	seen on
 524a5f47e391d461		wood		verified		holebeltconveyerplanet/chairo_v
 526c49e04e10594a		petal		verified		puffballplanetalow/parpleflower_low_v +1
 526efdf9e58faad4		silver		verified		astrostarplatebedroom/silver_v(2) +5
-528398ed4b4a576b		iron		verified		firebarcore/FireBarCore_Mat_v +1
+528398ed4b4a576b		painted-metal		verified	its art is painted in colours no bare metal has	firebarcore/FireBarCore_Mat_v +1
 52c52ef687f2e9ac		rock		verified		oceanringplanetlowinwater/SangoGrid_v
 52d89b772a3505ae		leaf		verified		lavamazecubeplanet/FlowerMat_v
 52e9e5a566959639		earth		verified		flowerplanet/Soil02_v +6
@@ -1155,11 +1161,11 @@ signature	only	substance	set	state	reason	seen on
 531705522966533a		rock		verified		underseatunnelplanet/MRock1_v +7
 532b7de6478bcb82		plastic		verified		stareggroadplanetlow/StarEgg_a_v
 53389a8dc8c795b2		grass	through=0,0,0	verified		pukupukugambolplanet/meisaigrass_v
-533910a0773b3cba		steel		verified		breakabletrash/neji1_v +10
+533910a0773b3cba		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/neji1_v +10
 533910a0773b3cba	breakabletrash/neji1_v	steel		verified	C-05: one side is painted darker than the four stops a gain may lift
 533910a0773b3cba	breakabletrash/neji1_v(2)	steel		verified	C-05: one side is painted darker than the four stops a gain may lift
 534109b4bfc1c0a3		brick		verified		mirrormodelpeachcastle/Block02_v
-535775179537192c		gold		verified		treasureboxgold/TreasureBoxGoldIn_Mat_v +1
+535775179537192c		painted-metal		proposed	the treasure box's red lining: paint	treasureboxgold/TreasureBoxGoldIn_Mat_v +1
 535bbf66d58d18dc		steel		verified		ufobluestarcupsule/UFOMetalMat_v
 536db68806866377		energy	emission=74	verified		bosskameckbarrier/Kekkai_v_x
 5370454c8a1c9072		steel		verified		togebegoman/lambert83_v
@@ -1197,7 +1203,7 @@ signature	only	substance	set	state	reason	seen on
 5620bcc31bbdc58b		grass	through=0,0,0	verified		poihanamazeplanetlow/Turf_v
 5646bc2445a135a2		wood		verified		honeyqueenplanetlow/woodwhite_v
 567aa5faac09ad5c		skin		verified		koopajrlow/Body_Mat_v +2
-567ac5eed1c1ff39		iron		verified		koopashipe/tetsu_parts_mat_v +1
+567ac5eed1c1ff39		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopashipe/tetsu_parts_mat_v +1
 567f34e11082abdd		skin-smooth		verified		otakingfoot/lambert130_v
 568e8965cb6293ac		lamp	emission=200	verified		tripodbossheadlight/RedLamp_v_x
 56a16108a47b2863		skin-smooth		verified		penguin/PenguinBody_Mat_v +2
@@ -1224,7 +1230,7 @@ signature	only	substance	set	state	reason	seen on
 58582c5c95d60a7b		eye		verified		onimasu/OnimasuEye_v
 58714400df9cbd70		rock		verified		brokenholeplanet/rock09_v +1
 58714400df9cbd70	brokenholeplanet/rock09_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
-58840dd2d3742ca7		steel		verified		starpeacespoutingplanet/lambert5_v
+58840dd2d3742ca7		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	starpeacespoutingplanet/lambert5_v
 58840dd2d3742ca7	starpeacespoutingplanet/lambert5_v	steel		verified	C-05: one side is painted darker than the four stops a gain may lift
 588a8e85035c7e42		petal		verified		puffballplanetalow/yellowflower_low_v +2
 58b3795dc5ffa6c5		sand		verified		miniheavenlybeachgalaxy/Suna03_v
@@ -1241,7 +1247,7 @@ signature	only	substance	set	state	reason	seen on
 59dbf7bb133680a8		sky		verified		cometnearorbitsky/EarthFar_v +1
 59df1554e131e214		gold		verified		astrodomebedroom/gold_v
 59e526d337d6494c		wood		verified		phantomfirewood/lambert30_v
-59e9468225f4296a		iron		verified		icemountainplanet/rust10S_v
+59e9468225f4296a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	icemountainplanet/rust10S_v
 5a04171b0cf0a142		cream		verified		choconveyorplanetalow/cream06_v
 5a0a8b8083528bbb		painted-metal		verified		hugebattleshipplanet/KillerGunnerMat_v
 5a131d930d0a75e4		gold		verified		questioncoin/lambert9_v
@@ -1264,7 +1270,7 @@ signature	only	substance	set	state	reason	seen on
 5b50fc9bd3e4909c		painted-metal		verified		reversegravitytowerinside/lambert4_v +1
 5b66a455de2af4e8		cotton		verified		koopavs3battleplanetb/blue_v
 5b6f5e842901e78e		chitin		verified		tombspider/lambert30_v +1
-5b7801fc8c2ecfb0		steel		verified		astroparking/metalami_v
+5b7801fc8c2ecfb0		painted-metal		verified	its art is painted in colours no bare metal has	astroparking/metalami_v
 5b85262507004a30		felt		verified		penguingoodshat/mat_penguin_v
 5b867a762258dfcd		wood		verified		twinfalllakeplanetlow/hashi_v
 5b8d0ebe00ae9957		rock		verified		teardropplanet/lambert3_v
@@ -1285,7 +1291,7 @@ signature	only	substance	set	state	reason	seen on
 5ca715937a12c8af		glow-card	emission=45	verified		warppod/LightMat_v
 5cabed808996e42a		panel	emission=45	verified		poweruplife/Meter
 5cade38bdfa54837		brick		verified		poltabattleplanetpartsa/lambert8_v
-5cb021c2d6e4f4e7		iron		verified		astrodomemachine/Hole_v
+5cb021c2d6e4f4e7		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	astrodomemachine/Hole_v
 5cbc2584ac483346		eye		verified		koopajr/Eye_Mat_v
 5cc2a99f7e8838a9		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/Grass02_v +4
 5cd01c11347d53c9		energy	emission=390	verified		skeletalfishbossscarflash/ScarFlash1_v_x +1
@@ -1318,7 +1324,11 @@ signature	only	substance	set	state	reason	seen on
 5ef6d06640d2224b	floaterlandplanetlow/owan_outside_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
 5ef6d06640d2224b	reversegravitytowerplanetlow/IceMat_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 5f00e507d992f760		gem		verified		ministardustgalaxy/Bluecrystal_v +4
-5f0423f8e2997440		steel		verified		beamgoroundplanet/metalamip_v +16
+5f0423f8e2997440		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	beamgoroundplanet/metalamip_v +16
+5f0423f8e2997440	beamgoroundplanet/metalamip_v	painted-metal		proposed	the wire grating is brown in its art: paint	beamgoroundplanet/metalamip_v
+5f0423f8e2997440	cannonfortresscollapseplanet/metalamip_v	painted-metal		proposed	the wire grating is brown in its art: paint	cannonfortresscollapseplanet/metalamip_v
+5f0423f8e2997440	cannonfortressmovewall/metalamip_v	painted-metal		proposed	the wire grating is brown in its art: paint	cannonfortressmovewall/metalamip_v
+5f0423f8e2997440	jumpbeamerroomplanet/metalami_v	painted-metal		proposed	the wire grating is brown in its art: paint	jumpbeamerroomplanet/metalami_v
 5f07cbc34980fb3e		rock		verified		floaterotakingplanet/start3_v
 5f07cbc34980fb3e	koopavs3rotatestepd/lava00_v	lava	emission=950	verified	the stages of a rock of another model; on this one it is the lava about the step (fluid.tsv)	koopavs3rotatestepd/lava00_v
 5f14fa85c72771c8		wood		verified		deathpromenade2dplanet/lambert14_v
@@ -1374,16 +1384,16 @@ signature	only	substance	set	state	reason	seen on
 623bbd0ff548db62		ember	emission=1500	verified		firebarball/FireBarMat_v(2)
 625d5538ec69ea57		steel-brushed		verified		tripodbossleg2a/PipeTex
 62671c0c45cfc235		grass	through=0,0,0	verified		minitamakoroexlv1galaxy/Grass_00_v +5
-627d869ed8ed4849		tile		verified		smallmazeplanet/TileMat1_v
+627d869ed8ed4849		brick		verified	its art is rough stone or brick, not glazed tile	smallmazeplanet/TileMat1_v
 62955b8d629e07c3		rock		verified		icemountainplanet/Rock_006_C_v
 6299c8838c9e4903		painted-metal		verified		shockwavegenerator/aymetal
-62b50360555f2d6f		gold		verified		rosettamiddle/RosettaCrownMat_v +1
+62b50360555f2d6f		silver		verified	Rosalina's crown is silver: its art is pale grey, not gold	rosettamiddle/RosettaCrownMat_v +1
 62c6dc4e1eafefdd		rock		verified		holeplanetlow/lambert159_v
 62ce336e4cb4c320		rock		verified		minicubebubbleexlv1galaxy/rock01_v
 62ebcf4da93c7f27		eye		verified		petari/EyeMat_v
 62ef476d180203ad		steel-brushed		verified		tripodbosseyelight/PipeTex_v +3
 630df506556f111f		marble		verified	C-11: a floor or a wall of polished stone	astrobaseb/StoneWallMat_v
-630e7ba9402b54ee		steel		verified		trialbubblemovewalla/kanagu_v +1
+630e7ba9402b54ee		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	trialbubblemovewalla/kanagu_v +1
 6345d82d8ff94db2		petal		verified		heavensdoorflowera/flowerW_v +5
 63489307418fc897		grass	through=0,0,0	verified		snowcapsuleplanet/shiba_v +2
 6368499f880aff85		brick		verified		koopavs3rotatestepa/lambert14_v +4
@@ -1412,7 +1422,7 @@ signature	only	substance	set	state	reason	seen on
 64e62d58efb22f7c		brick		verified		teresamansionplanetc/soto_00_mm_v
 64ec2ebd9680e1d0		glass-pane		verified		spinningbox/lambert15
 64fc4e0b18f4fa69		felt		verified		hoppermario/Cap_v +3
-656941f1e7da03dd		iron		verified		lavafloatingstepd/WebMat_v
+656941f1e7da03dd		painted-metal		verified	its art is painted in colours no bare metal has	lavafloatingstepd/WebMat_v
 6574c39fe7c8c43c		brick		verified		teresamansionholecover/gareki_v
 65ae6b194c4ffa5b		painted-metal		verified		waterbazooka/WaterBazooka1_v
 65d6977d5d67d826		steel		verified		ministardustgalaxy/Stepb_v +1
@@ -1443,7 +1453,7 @@ signature	only	substance	set	state	reason	seen on
 67840b9862748be1		fruit-skin		verified		minicosmosgardengalaxy/Apple2Mat_v
 679e322e8dc09d71		skin		verified		kinopiomiddle/lambert18_v
 67a23bc8401adc35		brick		verified		quarterrollgravityroomplanet/concli_v
-67a9733931ce13d5		steel		verified		tripodbossbodya/IronEdge2_v
+67a9733931ce13d5		painted-metal		verified	its art is painted in colours no bare metal has	tripodbossbodya/IronEdge2_v
 67b45e8db5a3dd0c		cotton		verified		peachmiddle/PeachClothe2Mat_v
 67c6ba2a08931327		brick		verified		oceanfloatertowerrotatestepc/___e___A__5_
 67ca087674f81138		fruit-skin		verified		powerupbee/PowerUpBeeEye_Mat_v
@@ -1456,10 +1466,10 @@ signature	only	substance	set	state	reason	seen on
 68604cec929954eb		eye		verified		ironball/eye +1
 686cf8e4a4417b86		snow		verified		mirrormodeltwinfalllake/yuki_v +1
 686dc622d93765b0		iron		verified		ghostshipcaveplanet/KirairaFixPointTopt_Mat_v
-68711cd3294b2f35		iron		verified		lavahomefloaterb/WebMat_v
+68711cd3294b2f35		painted-metal		verified	its art is painted in colours no bare metal has	lavahomefloaterb/WebMat_v
 687581c4a163c4d2		brick		verified		lavacshapeplanet/Floor_Dossun_v
 687d1680691a7289		plastic		verified		minifactorygalaxy/candleLow_v
-6886a36384a7639e		iron		verified		floaterotakingfloatera/WebMat_v +3
+6886a36384a7639e		painted-metal		verified	its art is painted in colours no bare metal has	floaterotakingfloatera/WebMat_v +3
 688813532b187fa6		panel	emission=45	verified		reversegravitytowerinside/blinn8_v
 689cd6b0d2583693		chitin		verified		shellfish/ShellFishBodyUra_m1_v +1
 68c367f607caa294		rubber		verified		cannonstormspaceshipplanet/cable_v
@@ -1513,7 +1523,7 @@ signature	only	substance	set	state	reason	seen on
 6c0b7140a721f389		cotton		verified		astrobasecenterb/cartain2_v +1
 6c135490734fae92		wood		verified		diskgardenplanet/WoodMat_v
 6c3c49c6377b3027		cotton		verified		sunshinemario/_mat_head +6
-6c455cb97d6ca5f9		water		verified		twinfalllakeplanetlow/taki_v
+6c455cb97d6ca5f9		foam		proposed	a waterfall's white water	twinfalllakeplanetlow/taki_v
 6c4c3e4b025376d9		rock		verified		honeyqueenplanetlow/rock01_v
 6c6db0bcd0efa4dd		fruit-flesh		verified		choconveyorplaneta/peach00_v +1
 6c7a8d89ad9aba85		rock		verified		lavahomeplanetlow/RockRed_v
@@ -1526,7 +1536,7 @@ signature	only	substance	set	state	reason	seen on
 6d2480903762244a		chitin		verified		kooparollball/Shell_v
 6d52e3aa01dbb2b3		lacquer		verified		kinopiogoodsweapon/lambert23
 6d7002e2e875bf22		rock		verified		lavasteam/lambert5_v
-6d70e11ed2ef8551		iron		verified		tripodbossfoot/FixMainBody +5
+6d70e11ed2ef8551		painted-metal		proposed	Megaleg's maroon plating: paint	tripodbossfoot/FixMainBody +5
 6d784e7e309e6624		leaf		verified		doughnutplanet/tuta_v +1
 6d7fdb3dec8110f2		glow-card	emission=6	verified		reversegravitytowerinside/lambert39
 6d86570acfb4037f		wood-varnished		verified		astroroomlibrary/Rer01_v
@@ -1534,7 +1544,7 @@ signature	only	substance	set	state	reason	seen on
 6d9128b3dbb0c5b8		rock		verified		dossun/Body_v +3
 6d923876d0c84457		earth		verified		honeyqueenplanetlow/soil03_v
 6d94f51f7ae6154b		sand		verified		sandrelayplanetb/SandRelayPlanetA0510:lambert5_v +1
-6dba26b13d81e696		energy	emission=50	verified		ringbeamerrushplanet/z_beamering_v
+6dba26b13d81e696		paint-matte		verified	the white circle painted on the deck: paint, not a beam	ringbeamerrushplanet/z_beamering_v
 6dbaeb29bb3764aa		rock		verified		flowerroadplanet/rock01_v
 6ddaefb0cdea46a3		sand		verified		quicksand2dplanet/lambert5_v_x
 6de18456d63d6b93		rock		verified		flamegun/blinn1_v
@@ -1567,6 +1577,7 @@ signature	only	substance	set	state	reason	seen on
 6f8378d97f4f8199		rock		verified		lavahomeplanetlow/Rock05_v
 6f845120cdb08368		not-drawn		verified		glareline/glare_b_03 +2
 6fdc7ebee542c3b7		skin-smooth		verified		jellyfish/JellyFish3_v
+6fdc7ebee542c3b7	jellyfish/JellyFish3_v	jelly		proposed	a jellyfish's body	jellyfish/JellyFish3_v
 6fddfd89de2f01c4		glow-card	emission=5	verified		lavabegomanplanet/ElectricRailDropLight_v_x
 6fef453d6dceefe4		plastic		verified		hugebattleshipplanet/partsY_v
 7007113a6a61cc1d		water		verified		heavenlybeachplanetwater/FxSeaMatBuckFace
@@ -1579,7 +1590,7 @@ signature	only	substance	set	state	reason	seen on
 7054e88fd07a5df0		bone		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	skeletalfishbossheada/Mouth_v +1
 7060f9fdafd41e3f		glass-pane		verified		electricbazooka/WaterBazooka0_v +1
 7069815de3733e82		painted-metal		verified		waterroadcaveplanetlow/WaterRoadCaveStepA:PhantomCaveStepA_00_v +1
-7085e4f2359d01b8		iron		verified		breakablecagel/tethu_v
+7085e4f2359d01b8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecagel/tethu_v
 70be31dd68f2ee34		sand		verified		homeplanetlow/lambert15_v
 70c26ce3f4b6dec1		felt		verified		mysterygravityroombridgea/carpet00_v
 70e225d81c411b48		sky		verified		cloudsky/Cloud03Mat_v
@@ -1604,7 +1615,7 @@ signature	only	substance	set	state	reason	seen on
 71b0ebdd12b4a9cb		hair		verified		rosettalow/RosettaHairMat_v
 71b3f7de8dd5e997		gold		verified		astrodomeentrancemachine/golddoorwalu_v +1
 71b4f6f6dbdf8ca5		skin-smooth		verified		pukupuku/PukupukuBody1_v
-71be46cf196719b7		painted-metal		verified		ringbeamerrushplanet/floor1_v
+71be46cf196719b7		paint-matte		verified	a deck people walk on: matt paint, no lacquer	ringbeamerrushplanet/floor1_v
 71c8d3c8434494d3		rock		verified		sandstreamjointplanetb/OrangeRock_v +1
 71d2f554aba9b39a		panel	emission=45	verified		spaceseparatora/Point_v +2
 71e9907b7b5b3f76		water		verified		heavenlybeachplanetwater/AxCupFallMatBackFace_v_x
@@ -1640,6 +1651,8 @@ signature	only	substance	set	state	reason	seen on
 74109c92f99b62f0		painted-metal		verified		koopajr/Armor_Mat_v +1
 741cc241e1f79531		rock		verified		minihellprominencegalaxy/RockRed_m_v
 7435989afc4f34de		steel		verified		eyebeamercubeplanet/Gutter_v +11
+7435989afc4f34de	eyebeamercubeplanet/Gutter_v(4)	painted-metal		proposed	its art is pale cyan: paint	eyebeamercubeplanet/Gutter_v(4)
+7435989afc4f34de	eyebeamercubeplanetlow/Gutter_v(4)	painted-metal		proposed	its art is pale cyan: paint	eyebeamercubeplanetlow/Gutter_v(4)
 744bdae8d2374519		brick		verified		astrodomeentrancekitchen/BrickMat_v
 7450cf706d8e7401		grass	through=0,0,0	verified		reversekingdomplanet/kusa1_v
 7471ecd9a126aa37		rock		verified		ghostshipcaveclosedrocka/Rock00_v
@@ -1647,7 +1660,7 @@ signature	only	substance	set	state	reason	seen on
 74845e89041d923b		paint-matte		verified		floaterlandplanetlow/mato_lod_v
 74872a4103f81789		energy	emission=390	verified		dorayakifortressplanet/BarrierMat_v +2
 749ffc926c5a8468		panel	emission=98	verified		dashring/DashRing02_Mat_v
-74b3c392b2052048		iron		verified		tripod2bosslow/Wire_v +1
+74b3c392b2052048		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripod2bosslow/Wire_v +1
 74b7b51d491f1568		brick		verified		koopastatuebreak/kz_StatueBody_v +7
 74d7e655c8593deb		rock		verified		phantomtowermovestepa/TeresaMansionGatePlanet0330d:lambert9_v +3
 751531f2b8388168		water		verified		astrodomewell/zz_SpringMat_v_x +4
@@ -1663,7 +1676,7 @@ signature	only	substance	set	state	reason	seen on
 75bc5ee2e23f1805		painted-metal		verified		airbubblegenerator/AirBubbleGenerator_Mat_v
 75d08d7105067342		rock		verified		snowcapsuleplanet/ishi_v +2
 75d1b15580d43b00		rock		verified		submarinevolcanoinside/CutStoneA_v +1
-75ea2ff9c1f62c8e		iron		verified		tripodbosscorebreak/ori02:lambert11_v +8
+75ea2ff9c1f62c8e		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbosscorebreak/ori02:lambert11_v +8
 75fade21e1cca4c7		skin		verified		peach/eyeLid_v
 7619ccbadc6112b6		marble		verified	C-11: a floor or a wall of polished stone	astrobasec/FloorMoyou_v +1
 762923be2024fd35		painted-metal		verified		nutshipfleetplanet/greenfloor_v
@@ -1671,7 +1684,7 @@ signature	only	substance	set	state	reason	seen on
 765279512c9a1bf6		jelly		verified		jellyfish/JellyFish2_v
 7659b7d73bd7bfc3		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/bottom_v(2) +3
 768ed8bf3954eed5		painted-metal		verified		planetrocket/lambert3_v +3
-76c0f03d68a9e17d		iron		verified		relayplanetc/lambert15_v +1
+76c0f03d68a9e17d		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetc/lambert15_v +1
 76ce6022a0bf0a2b		earth		verified		minicosmosgardengalaxy/Soil_v
 76e32f5eb95d9444		gem		verified		otaking/Daiya_v +1
 771302d27c95bd88		water		verified		submarinevolcanoplanetlow/Water
@@ -1714,7 +1727,7 @@ signature	only	substance	set	state	reason	seen on
 7a923b2487387db3		bone		verified		snakefish/tooth_v
 7a9d1c3de69968ce		sand		verified		heavenlybeachplanet/Suna03_v
 7ac9198102dd962a		ice		verified		iceman/BodyMat_v
-7ad298e98a73c430		iron		verified		questionboxplanetb/CannonMat_v(2) +1
+7ad298e98a73c430		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	questionboxplanetb/CannonMat_v(2) +1
 7ad298e98a73c430	questionboxplanetb/CannonMat_v(2)	iron		verified	C-05: one side is painted darker than the four stops a gain may lift
 7ad298e98a73c430	questionboxplanete/hou00_v(2)	iron		verified	C-05: one side is painted darker than the four stops a gain may lift
 7ad3d734aebab2a4		steel		verified		minioceanfloaterlandgalaxy/silvermetalLod_v
@@ -1750,15 +1763,15 @@ signature	only	substance	set	state	reason	seen on
 7d8229577996d78d		skin-smooth		verified		koopa/Body_v
 7d8c857e3d807465		tile		verified		gridplane/Grid10_v +7
 7db1cfca8b2dda11		painted-metal		verified		reversegravityroomplanet/greenlinefloor_v
-7dbac781297bdbeb		iron		verified		lavarotatestepsrotatepartsa/Step_sukima_v +3
-7dd75b2f8bd7878c		iron		verified		breakabletrash/net_v
+7dbac781297bdbeb		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	lavarotatestepsrotatepartsa/Step_sukima_v +3
+7dd75b2f8bd7878c		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/net_v
 7de88637030a9343		painted-metal		verified		koopajrkillershipa/komono02_v +3
 7e1b1ec1059c8bfa		earth		verified		astrobasea/uragawatuti_v +1
 7e202a6ea9a4997d		paint-matte		verified		onimasuzoneobstaclepartsb/___e___A__1_
 7e38fa5974b56036		rock		verified		tripodplanetlow/lambert26_v
 7e3d322bb408a86c		wood		verified		kameckship/Wood_01_v
 7e5318870f5e3d62		skin-smooth		verified		nokonokoland/body_v +1
-7e55ffdc1d3e08ad		steel		verified		quarterrollgravityroomplanet/metalami_v +3
+7e55ffdc1d3e08ad		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	quarterrollgravityroomplanet/metalami_v +3
 7e5ed7bc9ad1a24d		rock		verified		minibattleshipgalaxy/ground_v
 7e60eb640c51decd		leaf	through=0,0,0	verified		honeyqueenplanetlow/LawnA_v
 7e773f9344e6164e		painted-metal		verified		cannonstormgcaptureplanet/taiho1_v +2
@@ -1771,10 +1784,10 @@ signature	only	substance	set	state	reason	seen on
 7efa681bd6f3d967		eye		verified		peachlow/EyeballLMat_v +3
 7f2c64856721aa9b		not-drawn		verified		koopashockwaveshadow/Beam
 7f55587fc493b4a6		cotton		verified		peach/PeachClothe2Mat_v
-7f563cd3b1bb594e		iron		verified		floaterlandplanet/cain_v +5
+7f563cd3b1bb594e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	floaterlandplanet/cain_v +5
 7f6207f296294eae		painted-metal		verified		chargespot/Base +1
 7f6edffaa2face9d		sky		verified		aurorasky/GreenPlanetMat_v
-7f8799d28346ec77		steel		verified		tripod2bosslow/IronEdge2_v +1
+7f8799d28346ec77		painted-metal		verified	its art is painted in colours no bare metal has	tripod2bosslow/IronEdge2_v +1
 7fbe00da67d714e9		skin-smooth		verified		cocopig/blinn1
 8001fcff76c4f55c		painted-metal		verified		mechakoopapartsbody/BlueMetal_v
 800399c071793156		brick		verified		dorayakifortressplanetlow/low_b_v
@@ -1790,10 +1803,10 @@ signature	only	substance	set	state	reason	seen on
 80ab52edc8c2aaf8		rock		verified		poleunizoplanet/Unizo00_v +1
 80ac53adc4acb336		brick		verified		heavensdoormysteriousplanet/Yane_g_v +1
 80b20c5b1f565d43		brick		verified		mirrormodelpeachcastle/BlockKiwa_v
-80c8c0089de76338		iron		verified		relayplanetflow/RusticIronLow_v
+80c8c0089de76338		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	relayplanetflow/RusticIronLow_v
 80e50b329b5f40ea		sand		verified		cocotwina/lambert16_v +1
 80e7c688d7571614		bone		verified		stareggroadeggplanetalow/egg_low1_v
-80f26e4e6f7edbe4		steel		verified		relayplanete/metal_v
+80f26e4e6f7edbe4		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	relayplanete/metal_v
 8143e707c39bc3e4		painted-metal		verified		koopavs2parts2dmovestepbarb/side00_v +9
 8158d7a5c620bf35		wood		verified		fruitsboatb/_guri +1
 81afdafda2a85347		painted-metal		verified		snowman/SnowManBucketMat_v
@@ -1803,7 +1816,7 @@ signature	only	substance	set	state	reason	seen on
 81f609598109216c		sky		verified		vrsandwichsun/TornadoMat_v_x
 81fd3d8ac0c34b2a		paint-matte		verified		bigrelayplanetb/HighDummyMat_v +8
 8203aa5e41adb4d9		rock		verified		twinpeanutsplanetb/GroundMat01_v +1
-823de4a9968d7a1f		tile		verified		minidarkroomgalaxy/FloorTile_v
+823de4a9968d7a1f		brick		verified	its art is rough stone or brick, not glazed tile	minidarkroomgalaxy/FloorTile_v
 824c3f8f7a336d35		steel		verified		sandstreamhightowerplanet/nut00_v
 826881de111ea8d3		bone		verified		miniphantomgalaxy/SpaceStickMat_v
 827b9aca01bc87ea		cream		verified		minifactorygalaxy/cream01Low_v
@@ -1850,7 +1863,7 @@ signature	only	substance	set	state	reason	seen on
 84572d14240fe401		plastic		verified		mechakoopapartsbody/lambert39_v +2
 8459a22a36f6e064		energy	emission=240	verified		koopashockwave/BeamBackFace
 846255134654a1c7		paint-matte		verified		astrodomebedroom/DomeMat_v
-84739bb1be096a6c		steel		verified		koopashipmanholecover/lambert22_v
+84739bb1be096a6c		painted-metal		verified	its art is painted in colours no bare metal has	koopashipmanholecover/lambert22_v
 8497cfc23e67ff22		felt		verified		kameckshiplv1/lambert22_v
 84a4650faec78ca3		earth		verified		questionflowergardenplanetlow/Low_jimen00_v
 84b22feef4b19929		glass-pane		verified		marbleplanet/BackInsideMat +3
@@ -1876,7 +1889,7 @@ signature	only	substance	set	state	reason	seen on
 85de3e8637f4c507	koopabattlemapplanetvs2/GlassMat	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 85df70c62e0dc0ff		chitin		verified		koura/body_v
 85e48d8d9981a577		chitin		verified		stringspiderarmor/ArmorMat_v
-861041c72b62a1e4		steel		verified		assemblyblockpartstimera/nutMat_v
+861041c72b62a1e4		painted-metal		verified	its art is painted in colours no bare metal has	assemblyblockpartstimera/nutMat_v
 86251653515285b9		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/surface_v +3
 862b6dd0c20c789e		leaf		verified		minioceanringgalaxy/LeafC_v
 862cc8fba49428f6		painted-metal		verified		togebegoman/lambert80_v
@@ -1908,7 +1921,7 @@ signature	only	substance	set	state	reason	seen on
 87c7d1087e8aae7e		petal		verified		trialballplanet/parpleflower_v
 87d003132bfaa52c		painted-metal		verified		begomanspringhead/lambert85_v
 87d5893e57103cec		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	teresamansionplaneta/soto_013_mado_v +1
-87ea8425f3ad5c3f		tile		verified		holediskdeathsandplanet/lambert9_v
+87ea8425f3ad5c3f		brick		verified	its art is masonry, not glazed tile	holediskdeathsandplanet/lambert9_v
 87ec28c8123a07d7		brick		verified		koopavs3battleplanetb/block01_v
 87fb339d27722967		petal		verified		creeperflower/FlowerMat_v
 88066f85c4ed4dc6		ice		verified		icemeramera/MiniIga23:MiniIga7:lambert20_v
@@ -1921,7 +1934,7 @@ signature	only	substance	set	state	reason	seen on
 88825ed16405e8fa		rock		verified		astrodometower/RockMat_v
 8899cc3b9e8d1107		painted-metal		verified		floaterlandplanet/meisaiwall_v
 889e94c0f3572e0d		painted-metal		verified		hugebattleshipplanet/partsLine_v
-88a089256013fa13		iron		verified		biribiribegomanspikeplanet/Net_v +3
+88a089256013fa13		painted-metal		verified	its art is painted in colours no bare metal has	biribiribegomanspikeplanet/Net_v +3
 88b3d315e279ab2e		sky		verified		halfgalaxysky/BlueSkyMat_v
 88bcf95a73d6ad1e		cake		verified		sweetdecorateepartsorange/orange_v
 88e0c34676b747c6		steel		verified		seesawmovenutb/nut_v
@@ -1948,9 +1961,9 @@ signature	only	substance	set	state	reason	seen on
 89e27d77a37a131f		steel		verified		heavensdoorinsideplanet/capselvase_v +1
 89ee2d0816b5f34f		fur		verified		moonrabbitlow/MoonRabbit_m_v
 89ee9ba7b6e5715d		grass	through=0,0,0	verified		minihoneybeekingdomgalaxy/gras02_v +1
-89f1905c3f640bfa		iron		verified		kirairafixpointtop/KirairaFixPointTopt_Mat
+89f1905c3f640bfa		painted-metal		verified	its art is painted in colours no bare metal has	kirairafixpointtop/KirairaFixPointTopt_Mat
 8a10b77ae4ee2db1		plastic		verified		challengeballplanet/lambert18_v +1
-8a23ba5ad52e8ee4		iron		verified		wanwanrolling/WanwanRollingBody +8
+8a23ba5ad52e8ee4		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	wanwanrolling/WanwanRollingBody +8
 8a23ea67f57fe09f		gold		verified		treasureboxgold/TreasureBoxGold_Mat_v +4
 8a43ede9da18bf06		petal		verified		heavensdoormysteriousplanet/flowerP_v +5
 8a4666aa628f540d		brick		verified		sandupdowntowerbottom/lambert13_v
@@ -1977,8 +1990,8 @@ signature	only	substance	set	state	reason	seen on
 8bd1ed9a4b9e23f3		painted-metal		verified		twowheeltank/lambert57 +2
 8c0c1d67759f7017		painted-metal		verified		sandriverlighta/lightkasaoutside_v +1
 8c23f113734bc07d		panel	emission=5	verified		reversegravityroomplanet/blue_lamp_v +16
-8c440ce998f5f818		tile		verified		lavahomeplanetlow/StoneTiles_v
-8c4e5645f21a8304		iron		verified		phantomshipa/tetsu_parts_mat_v +2
+8c440ce998f5f818		brick		verified	its art is rough stone or brick, not glazed tile	lavahomeplanetlow/StoneTiles_v
+8c4e5645f21a8304		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	phantomshipa/tetsu_parts_mat_v +2
 8c58f920fa265ade		rock		verified		asteroida/Asteroid_v +2
 8c6724e4b9116acc		eye		verified		penguincoach/PenguinCoEye_Mat_v
 8c9015b4ef099cd8		grass	through=0,0,0	verified		teardropplanet/MapColor00023_v
@@ -2018,7 +2031,7 @@ signature	only	substance	set	state	reason	seen on
 8f2ec9b9974e8cfa		painted-metal		verified		assemblyblockpartsa/AssemblyBlockPlanet0607b:whitenut_v +20
 8f46814a9ea39bbd		brick		verified		desertmovingland/BrockDark_v +5
 8f5aec08e4790cb7		brick		verified		heavensdoorappearstepa/Kabe00_v
-8f6413407619f5c3		iron		verified		phantomshipblow/Tetsulow_v
+8f6413407619f5c3		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	phantomshipblow/Tetsulow_v
 8f6c852052e45032		wood		verified		teresaracepartsb/lambert6_v
 8f73ed10a57076d9		eye		verified		firebubble/lambert17
 8f7c58a9e2c4bd23		skin-smooth		verified		dinopackun2/Body_Mat_v
@@ -2063,7 +2076,10 @@ signature	only	substance	set	state	reason	seen on
 93139077d595e7c8		skin-smooth		verified		bossstinkbugcore/lambert18_v
 93352a122fca11cb		painted-metal		verified		minibattleshipgalaxy/Gun_v
 9344eeb8332f3814		wood		verified		forestappearstepa/wood02_v
-9347889ccb0387d9		steel	f0=art	verified		biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9		steel		verified	grey art, so bare steel with its own reflectance	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	biribiribegomanspikeplanet/maruwaku_v	painted-metal		verified	its art is teal: painted metal	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	ufobattlestaged/colormetal	painted-metal		verified	coloured metal panels: paint under a clear coat	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	ufobattlestagee/colormetal	painted-metal		verified	coloured metal panels: paint under a clear coat	biribiribegomanspikeplanet/maruwaku_v +8
 9349487c5993f299		earth		verified		minieggstargalaxy/LawnWallMat_v
 939476b834ee3eae		brick		verified		fruitpeelplanet/TochkaWallMat_v +2
 939e2f60f879bd33		sand		verified		sandgolem/SandBlockB
@@ -2090,7 +2106,7 @@ signature	only	substance	set	state	reason	seen on
 94a0bca26d246598		sky		verified		scenarioselectsky/UniverseMat_v
 94a3d0ec51093f88		felt		verified		koopavs2partsreversegroada/carpet00_v +1
 94c07480b88abb62		wood		verified		tripodplanet/lambert16_v
-94d07c90440555b3		steel		verified		minikoopagalaxy/Ring_v
+94d07c90440555b3		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	minikoopagalaxy/Ring_v
 94d7d463ef114dc3		not-drawn		verified		heavenlybeachplanet/Black01_v_x +1
 94df8d499d5411d9		water		verified		watercubeobject/___e___A__1_ +1
 94e34523a035c07b		earth		verified		dinopackunbattleplanet/StarYellow_v
@@ -2128,7 +2144,7 @@ signature	only	substance	set	state	reason	seen on
 973d8de9a3c3bc26		earth		verified		gravestonea/Tuchi_v
 97493823f421e40b		brick		verified		teresamansionplaneta/soto_07_v +1
 974ab20425984bb3		iron		verified		tripodbosscorebreak/ori02:lambert11_v(2)
-9767cbff44ba543e		steel		verified		battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	battleshipmovepartsa/moveA_metal_v +20
 97682c6792f97fd1		lacquer		verified		bossstinkbugbomb/BossStinkBugBombB
 976e4ec8fc37f998		brass		verified		tamakoro/RingMat_v
 97789628a25eea97		eye		verified		straytico/Eye
@@ -2142,7 +2158,7 @@ signature	only	substance	set	state	reason	seen on
 97e48b1974a21c2f		not-drawn		verified		lensflare/LensFleareMat
 97e9928756528e02		rock		verified		ghostshipcaveplanetlow/Rock64_v
 97fddb0b70dacd73		rock		verified		foresthomebridge/Rock05_v
-98391973e7e14ccb		steel		verified		ufobluestarcupsule/InnerMat_v
+98391973e7e14ccb		painted-metal		proposed	its art is dark teal: paint	ufobluestarcupsule/InnerMat_v
 98517640f31af2fd		painted-metal		verified		spinleverswitch/Bolt03_v +3
 98519134e846f240		painted-metal		verified		screwswitchreverse/Screw1_v
 98795aedbf845e11		steel		verified		lavabegomanufoplanetlow/MetalMat
@@ -2160,7 +2176,7 @@ signature	only	substance	set	state	reason	seen on
 98ebadf126035eef		eye		verified		beeluigi/EyeballL_v +9
 98fd194d3f153c77		rock		verified		ghostshipcaveplanet/rock11_v
 991d537dd38af1a7		sand		verified		homeplanet/lambert15_v +1
-9928c83ce6b6f50d		gold		verified		peach/PeachCrownMat_v
+9928c83ce6b6f50d		gold	f0=art	verified	its picture holds gems beside the metal: each keeps its own colour	peach/PeachCrownMat_v
 9932a373a14fe8f5		earth		verified		miniheavenlybeachgalaxy/Soil02_v
 995d19f020d23635		painted-metal		verified		screwswitch/Screw1_v +1
 9960a137cd0e229d		paper		verified		teresapicture/lambert26_v
@@ -2171,10 +2187,10 @@ signature	only	substance	set	state	reason	seen on
 99a779523ea4ae61	waterbazookacapsule/Crack_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 99b9dc6f7067ee53		sky		verified		greenplanetorbitsky/GreenPlanetMat_v
 99c0e24e6f431df0		glow-card	emission=170	verified		ghostshipcaveplanet/TeresaRoomGlaringLight01:ASpot_v +1
-99c9b4aee1ef6d7c		not-drawn		verified		ringbeamerrushplanet/normalline_v
+99c9b4aee1ef6d7c		paint-matte		verified	the deck's blue lines, a flat colour multiplied onto it: paint	ringbeamerrushplanet/normalline_v
 9a10de00b68b4e81		grass	through=0,0,0	verified		dandelionhillplanet/shibafu_v
-9a13ab80fce5499c		tile		verified		smallmazeplanetlow/TileMat2_v
-9a22edcf2bf38bc2		iron		verified		ringbeamer/lambert89_v
+9a13ab80fce5499c		brick		verified	its art is rough stone or brick, not glazed tile	smallmazeplanetlow/TileMat2_v
+9a22edcf2bf38bc2		painted-metal		verified	its art is painted in colours no bare metal has	ringbeamer/lambert89_v
 9a3e985667460b78		glow-card	emission=16	verified		tripodbosscore/EyeLight_v_x
 9a4f0722b43f1eef		wood		verified		ghostshipcavemovegrounda/GhostShipCMGA_01_v +1
 9a72a8928d1c8366		brick		verified		waterroadcaveplanet/koudofoor_v
@@ -2187,13 +2203,13 @@ signature	only	substance	set	state	reason	seen on
 9ac96e7f9aadd833		brick		verified		deathpromenademovepartsspuarea/lambert10_v
 9af256e91b62d65f		skin		verified		fileselectdatapeach/BodyMat_v
 9af7606678d50bb3		cloud		verified		normalmapboard/NormalBillCroud1
-9b1240e3ad9a2a2d		glass-pane		verified		marbleplanetelectron/FaceMat
+9b1240e3ad9a2a2d		lacquer		proposed	drawn opaque over what it covers: a clear coat, no glass	marbleplanetelectron/FaceMat
 9b12887adcd4d7c3		bone		verified		pigpoppo/Kiba
 9b3c187b81eef041		grass	through=0,0,0	verified		palmisland/LawnMat_v
 9b3e0b9499ff2f4c		rock		verified		poltaformationrock/PartsMat_v +11
 9b4881dfafc4b5cf		grass	through=0,0,0	verified		cocotwina/lambert29_v +1
 9b5330bfde228292		steel		verified		koopa/Ring_v
-9b53984aff4de772		iron		verified		icemountainplanet/FireBarCore_Mat_v
+9b53984aff4de772		painted-metal		verified	its art is painted in colours no bare metal has	icemountainplanet/FireBarCore_Mat_v
 9b5bc694cc144ed9		gem		verified		assemblyblockpartsa/crystal_v +5
 9b5eeebedbdfa8e7		earth		verified		gravestoneb/lambert20_v +3
 9b6510ba461f68a4		petal		verified		trialballplanet/yellowflower_v
@@ -2202,13 +2218,13 @@ signature	only	substance	set	state	reason	seen on
 9b932651b05612f2		iron		verified		tripodbosskillercannon/KillerCannon_v
 9ba4236ad8d79e12		skin-smooth		verified		greencaterpillarbigbodylow/GreenCaterpillarBigBody2_v
 9bbca39e78e05edd		leaf		verified		twinfalllakeplanet/flowerleaf_v
-9bc23e86210c557b		iron		verified		kirairafixpoint/KirairaFixPoint_Mat
+9bc23e86210c557b		painted-metal		verified	its art is painted in colours no bare metal has	kirairafixpoint/KirairaFixPoint_Mat
 9be8fa4f88c92318		painted-metal		verified		reversegravitytowerinside/CollOp_MapColor00001_v +1
 9c1a24b445f3a166		rock		verified		dinopackunbattleplanet/lambert3_v +2
 9c3aa4f8863bf883		not-drawn		verified		koopajrsmallshipaguidepoint/DummyMat_v
 9c3ddb0159f3a41b		not-drawn		verified		astrodomeentrancekitchen/StarLightMat_v
 9c48e0e2793ebc09		marble		verified	C-11: a floor or a wall of polished stone	astrostarplatebedroom/StoneDesignMat_v +5
-9c4a6b2765aa75d6		tile		verified		sandstreamhightowerplanet/lambert9_v
+9c4a6b2765aa75d6		brick		verified	its art is masonry, not glazed tile	sandstreamhightowerplanet/lambert9_v
 9c7a5f51a3bf7972		glass-pane		verified		stardustrollingstepa/lambert12_v
 9c80cd5162340940		paint-matte		verified		koopavs2parts2drailguidea/CornerMat_v
 9c8301f74d891b85		skin	albedo=0.8,0.34,0.22	verified	the game gives this part the body's own face material; its own is grey, so it has the body's colour here	marioface/Face_v +7
@@ -2236,18 +2252,18 @@ signature	only	substance	set	state	reason	seen on
 9df5f332a2ce3422		felt		verified		astrodomebedroom/Carpet01Mat_v
 9dfab4ac800c39d9		sky		verified		childroomsky/univ_v
 9e144b9b5730ed11		bone		verified		minieggstargalaxy/EggWhiteMat_v
-9e3b377adc0832e0		iron		verified		tripodbossbodya/FixIronBlack_v +3
+9e3b377adc0832e0		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/FixIronBlack_v +3
 9e4877227e96b0a1		brick		verified		mysterygravityroomplanet/redrenga_v
 9e72a88cf8c38a58		rubber		verified		choconveyorplanetblow/belt00_v
 9e8035401fd00a93		brick		verified		darknessroomplanet/lambert3_v +1
 9ea7b748239e3078		luma	emission=40	verified		ticoshop/Body_v +8
 9eb2e78579a17c40		brick		verified		diskflowerplanet/StoneWall2Mat_v +3
 9ebb7afb616e16fb		eye		verified		homingkiller/lambert30_v
-9ebee28905581231		iron		verified		spacemine/Body_Mat
+9ebee28905581231		painted-metal		proposed	its art is green and pale: a painted mine	spacemine/Body_Mat
 9ec6f00f829f366f		plastic		verified		crossringopaqueplanetlow/Low_v
 9f014063ce9660a9		skin-smooth		verified		greencaterpillarbigbodylow/GreenCaterpillarBigBody1_v +1
 9f1fa02d2cf2a0f4		rock		verified		hipdroprock/HipDropRock_v +1
-9f3292e1557af83e		iron		verified		breakablecage/tethu_v +11
+9f3292e1557af83e		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/tethu_v +11
 9f445c7944177e4e		wood		verified		diskflowerplanet/WoodPanelMat1_v +1
 9f5411abc1665970		brick		verified		mshaperelayplanetlow/StoneWall_v +1
 9f62077ac55f8009		fruit-flesh		verified		broadbeancrowdplanetlow/mamenaka_low_v
@@ -2259,7 +2275,7 @@ signature	only	substance	set	state	reason	seen on
 9feaf4c3c220b889		water		verified		onimasuplanetwater/OnimasuWaterMat_v
 a019d6f1028ae820		felt		verified		hopperluigi/Cap_v +3
 a01fca53cbd52782		cotton		verified		luiginpc/Hand_v +3
-a02ae6e35eae68e7		iron		verified		hatchwaterplanetlow/akasabiLod_v
+a02ae6e35eae68e7		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	hatchwaterplanetlow/akasabiLod_v
 a0387af47097423d		rock		verified		lavaspacesticka/SpaseStickBody_v +1
 a03ab4220b50faf2		painted-metal		verified		hugebattleshipplanet/partsD_v +1
 a06e2a469bb4a5cc		earth		verified		koopabattlemapplanetvs3lv1/SoilMat_v
@@ -2296,7 +2312,7 @@ a262ac0f70367b22	astroparking/PlatinumMat_v	silver		verified	one plain colour on
 a264bb7003e7ef1c		paper		verified		choconveyorplanetalow/cup_v
 a27c202fd1b6a0d8		painted-metal		verified		minimechakoopapartscage/honeycomb_v +2
 a27eb5147272a40a		lacquer		verified		rgtowerpressgrounda/obj_box_v
-a28a2fca647302e2		iron		verified		breakabletrash/tethu_v +4
+a28a2fca647302e2		rock		verified	its art and its name are rock	breakabletrash/tethu_v +4
 a28fe7e1eab8f360		painted-metal		verified		minicannonfleetgalaxy/pipe_v
 a2af29acdf5dcc38		leaf	through=0,0,0	verified		astrodomebedroom/GreenMat_v
 a2c1a2744bedfe9a		iron		verified		treasureboxcracked/TreasureBoxCrackedMt_Mat_v(2) +1
@@ -2332,7 +2348,9 @@ a555004f373e80d7		wood		verified		trialbubblerevolvingpartsa/wood_00_v
 a57875e0ddd211d6		painted-metal		verified		oceanfloatertypeu/redami_v +1
 a5823c7b76797429		tile		verified		minibreakdownplanetgalaxy/PlaneMat_v
 a594e393dc03e2b0		brick		verified		koopavs3cylinderinsideplanetlow/block01_lod_v
-a5e78db178b4d5f5		ice	through=0.6,0.85,0.95	verified	clear ice	icemariomat/EyeLid_v +8
+a5e78db178b4d5f5		ice-frosted	through=0.6,0.85,0.95	proposed	drawn opaque: frosted ice, no clear solid	icemariomat/EyeLid_v +8
+a5e78db178b4d5f5	icemariomat/EyeballL_v	eye		proposed	an eye	icemariomat/EyeballL_v
+a5e78db178b4d5f5	icemariomat/EyeballR_v	eye		proposed	an eye	icemariomat/EyeballR_v
 a5ecc6479c1635a7		energy	emission=390	verified		whiteroom/LiughtStreamMat_v +1
 a60b842aca42caf3		brick		verified		astrodomewell/Stone_05_v
 a61a8e499cac21cf		wood		verified		astroroomlibrary/HashiraMat_v
@@ -2379,7 +2397,7 @@ a8e1106f9d46686f		rock		verified		submarinevolcanoplanetlow/CutStoneB_v +1
 a8fd19279eff5a5f		tile		verified		astroroomlibrary/GreenHachiMat_v
 a9310c7a1df9b0d0		fruit-skin		verified		broadbeancrowdplanet/BeanFace2_v
 a9310c7a1df9b0d0	broadbeancrowdplanet/BeanFace2_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
-a94044c91d469cc7		steel		verified		tripod2bosslow/IronEdge3_v +1
+a94044c91d469cc7		painted-metal		verified	its art is painted in colours no bare metal has	tripod2bosslow/IronEdge3_v +1
 a951fbb6774d583b		eye		verified		tetukuri/eye
 a95cd822f0f72f59		not-drawn		verified		lavajambosunplanetbloom/BloomMat_v
 a95db617b34f031d		brick		verified		lavashelltower/brck_m_v
@@ -2392,7 +2410,7 @@ a9b2c7145c3ec9f7		painted-metal		verified		bigfan/FanMat1_v(2)
 a9ba4ba38f882e47		wood		verified		minicosmosgardengalaxy/WhiteWoodMat_v
 a9c1490212e217a6		wood		verified		oceanringplanet/nennrin_v
 a9f07ea1790e02e2		wood		verified		onimasuzoneobstaclepartsa/lambert7_v
-aa167f4918d623ef		steel	f0=art	verified		lavabegomanplanetlow/FloorMat
+aa167f4918d623ef		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanetlow/FloorMat
 aa2855cbf9317e55		painted-metal		verified		koopajrkillershipa/k_komono00_v +2
 aa4b83cbb7f8c9ab		wood		verified		spacedustwooda/WoodMat_v
 aa5701ea43bf51d2		gold		verified		coinblock/FireBarCore_Mat_v
@@ -2415,7 +2433,7 @@ abd1544a6aa64f5f		bone		verified		boneluigi/BoneMarioBody_v +1
 abd8c7e01a3a5f7e		rock		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	dinopackunbattlelv2planetlow/lambert3_v +1
 abd8c7e01a3a5f7e	dinopackunbattlelv2planetlow/lambert3_v	rock		verified	C-08 C-05: painted into near darkness on the disc; its colour is what the shade is taken out of
 abec4dd8ee9f1692		rock		verified		peanutplanetlow/GroundMat01_v +1
-abf715167412308b		steel	f0=art	verified		lavabegomanplanetlow/SteelMat
+abf715167412308b		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanetlow/SteelMat
 abf7c2d6311a3b9f		painted-metal		verified		planetrocket/lambert3_v(3)
 ac380280285b0da6		paint-matte		verified		neostarmanfort/YellowWall2_v
 ac492238f1592d98		iron		verified		tetukuri/Face +1
@@ -2423,7 +2441,7 @@ ac57400c2dce1489		cotton		verified		astrobaseb/bedcover00_v
 ac64d54f1128e638		brick		verified		lavajshapeplanet/Block00_v
 ac69afd53d827e1a		rock		verified		smallmazeplanet/WallMat_v
 ac6ad58d2a735363		painted-metal		verified		floaterlandplanet/uradai_v
-ac6fd69435bc38ea		gold		verified		teresaroomplanetlow/TeresaRoomP_Low_v +2
+ac6fd69435bc38ea		paint-matte		verified	cloth, a book or a painted model, not metal	teresaroomplanetlow/TeresaRoomP_Low_v +2
 ac868ebdb27b928d		hair		verified		beeluigi/Hair_v +4
 ac8b8e00e245f509		fur		verified		kikki/body
 ac9738ee218ed43d		gold		verified		peachlow/PeachCrownMat_v
@@ -2459,9 +2477,9 @@ ae92c6aa24881a5c		cotton		verified		astrodomebedroom/Bedcover01_v
 ae9f53e99e31367f		cream		verified		choconveyorchocoa/choco03_v
 ae9f6c3f5af5db74		cloud		verified		luigitornado/lambert11_v +1
 aebf9465658905c4		rock		verified		poltarock/WhiteMat_v
-aec01002607b1364		iron		verified		cannonstormspaceshipplanet/Frame_02_v
+aec01002607b1364		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	cannonstormspaceshipplanet/Frame_02_v
 aec7473e118b54b3		lacquer		verified		ufobluestarcupsule/BackMat
-aee7f37165e67c5c		gold		verified		otakinglv2/lambert141_v
+aee7f37165e67c5c		gold	f0=art	verified	its picture holds gems beside the metal: each keeps its own colour	otakinglv2/lambert141_v
 aee967cfb562c2e9		tile		verified		reversegravitytowerinside/CollOp_MapColor00000_1_v +1
 aeeb09ccce26688c		ice-frosted		verified		smallmazeplanet/TopMat_v
 aeeb54a54f42165a		sky		verified		openingceremonysky/Halo_v
@@ -2481,13 +2499,13 @@ b04ff9f1ab808b28		wood		verified	C-08: the door's stand-in is black until it ope
 b0531525ea68be29		wood		verified		relayplanetelow/wood_low_v
 b05494f93154edd5		not-drawn		verified		astrodomekitchen/Shadow01_v_x
 b05f04cf62d27c99		not-drawn		verified		fullmoonplanetbloom/BloomMat
-b06e8866a673a6b2		tile		verified		holediskdeathsandplanet/SandTile2Mat_v
+b06e8866a673a6b2		brick		verified	its art is masonry, not glazed tile	holediskdeathsandplanet/SandTile2Mat_v
 b07525f949cb79b2		painted-metal		verified		twowheeltank/lambert56
 b07e962b013878cf		painted-metal		verified		vsbegomanspikeplanet/tenmen_v
 b084a98617553353		brick		verified		teresamansionplaneta/soto_06_mm_v +1
 b09c3ba5c5f47cf1		cake		verified		choconveyorplanetdlow/sponge01_v
 b0a7bb790ea79660		ghost		verified		ghostluigi/EyeLid_v +8
-b0af381531ea4572		iron		verified		tripod2bosslow/MetalBody_v +1
+b0af381531ea4572		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripod2bosslow/MetalBody_v +1
 b0c46841dc05c49c		lacquer		verified		flagdiscplaneta/Orange_v +2
 b0ccf03ed852a1dc		rock		verified		submarinevolcanoinside/GroundMapParts_SandA_v +1
 b10536b7ba76db9f		fruit-skin		verified		broadbeanplanetdlow/BeanFace_v
@@ -2506,7 +2524,7 @@ b195acbe7e156660		water		verified		ghostshipcaveplanet/WaterBack_v +1
 b197daf052ca1ca0		chitin		verified		kotebug/lambert23_v +4
 b19c9e1954c875fb		cotton		verified		koopavs1partsbattlestage/koopa_v
 b19d159fdee6342c		painted-metal		verified		seabottomtriplepropeller/whitemetal_v +3
-b1b5ee0c8955a1d8		iron		verified		hatchwaterplanet/akasabi_v +1
+b1b5ee0c8955a1d8		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	hatchwaterplanet/akasabi_v +1
 b1c0250f5cf619b8		satin		verified		peach/PeachClotheMat_v
 b1c476e581e57fcd		marble		verified	C-11: a floor or a wall of polished stone	lavamazecubeplanet/GardenFenceMat_v
 b1c53edf1ee1581f		brick		verified		minitamakoroexlv1galaxy/Kabe_00_v +5
@@ -2526,14 +2544,14 @@ b355aa2a0d54d237		glass-pane		verified		electricbazookaplanet/Glass_00_v +2
 b38f729ed3dc2520		painted-metal		verified		minicannonfleetgalaxy/lambert21_v
 b3923ac60d465519		rock		verified		minicubebubbleexlv1galaxy/rock_v
 b3c119467153641e		sand		verified		forestnarrowstepa/sandA_v
-b3d55c5f558a398c		iron		verified		peachcastletowngate/temp_Parts_v
+b3d55c5f558a398c		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	peachcastletowngate/temp_Parts_v
 b3df8776e4254c4a		eye		verified		fileselectdatapeach/EyeMat_v
 b40c2e7a5f7c6ce1		panel	emission=45	verified		koopabattlemapplanetvs3lv1/EyeMat_v +1
 b42e6cc8f4aee683		brick		verified		diskgardenplanetlow/Low_g_v +1
 b4429050ec283f45		grass	through=0,0,0	verified		glassytwinsplanetb/Green_v +6
 b4429050ec283f45	minitamakoroexlv1galaxy/Grass_01_v(2)	grass	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
 b44d9b1de8a3f117		skin-smooth		verified		snakeheadsmall/Body_v
-b46cd2e947de0cbf		steel		verified		ufobluestarcupsule/darkmetal_v
+b46cd2e947de0cbf		painted-metal		proposed	its art is dark teal: paint	ufobluestarcupsule/darkmetal_v
 b477ad9484299de5		lava-crust	emission=75	verified		lavastepa/RockMat_v +5
 b4af2c9611284216		rock		verified		miniskullsharkgalaxy/TowerEditParts_BigCalamOp_defaultMat1_v +5
 b4b4d98106fe4c34		painted-metal		verified		waterleakpipe/HandleMat_v
@@ -2601,7 +2619,7 @@ b9aaaa4b8b533309		foam		verified		heavenlybeachplanetwater/ExFallMatSplash_v
 b9abf81f3eae7bb2		rock		verified		gravestoneb/lambert22_v +3
 b9b8db49e4db4779		glass-pane	through=0,0,0	verified	a window painted on a building: opaque and reflective, as its row in rt_materials.tsv says; cooked as a thin sheet one saw through it	starmanfort/Window_v
 b9bb371c0bde069c		brick		verified		miniphantomgalaxy/soto_00_mm_v
-b9bb8bf2ecf97d81		iron		verified		darknessroomdoora/lambert5_v +7
+b9bb8bf2ecf97d81		painted-metal		verified	its art is painted in colours no bare metal has	darknessroomdoora/lambert5_v +7
 b9d2fa0d584bd653		wood		verified		phantomshipb/Wood_v
 b9d45ab6f278645d		bone		verified		snakeheadsmall/tooth_v
 b9e0d3e25dd3ade1		skin-smooth		verified		bombbird/CockscombMat_v
@@ -2623,16 +2641,16 @@ baef7463ff7130b0		rock		verified		cocotwinalow/rock_low_v +1
 bafebce1a18e4dfe		glass-pane		verified		kinopiogoodssnorkel/lambert24_v
 bb133707392fda3c		cotton		verified		hoppermario/Body1_v +1
 bb258867b705980f		wood		verified		homeplanet/lambert29_v +5
-bb388cce02c443b4		iron		verified		magnumkiller/lambert32_v
+bb388cce02c443b4		painted-metal		verified	its art is painted in colours no bare metal has	magnumkiller/lambert32_v
 bb395a6e33059551		cotton		verified		koopavs3battleplanetb/koopa_v
 bb4da6ff09eb09c3		skin-smooth		verified		oceansmallturtle/TurtleMat_v
 bb6ce2d8687e5f04		rock		verified		icewaterupdownplanet/Surface_077_B_v
-bb7c067abadc80e5		iron		verified		koopashipe/kuppa_mat_v +1
+bb7c067abadc80e5		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopashipe/kuppa_mat_v +1
 bb862543b8624229		eye		verified		penguin/Penguin_EyeM_Mat_v
 bb8c19cc9f39f67a		chitin		verified		kanina/KaninaBody_Mat_v +1
 bba79c51306a9a31		lava	emission=300	verified		lavahomevolcanoflow/LavaMat
 bbb13332279dc423		rock		verified		deathsandenvironmentrock/RockBMat_v +1
-bbbb7da0ffdc8e91		steel		verified		breakabletrash/neji_v +2
+bbbb7da0ffdc8e91		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/neji_v +2
 bbc0b12b7e1ed49e		chitin		verified		unizobreak/Unizo_Body_Mat +5
 bbdedcbe76788185		wood		verified		forestnarrowstepa/woodplate05_v +2
 bbfda4afbbb719d6		sand		verified		trialbubblesplanet/ground00_v
@@ -2649,14 +2667,14 @@ bd18b1d47b5e1f2b	dinopackunbattleplanetlow/lambert4_v	grass	through=0,0,0	verifi
 bd2a8d9de27c7d2e		wood		verified		flowerplanet/Wood002_v +2
 bd2acc93e3d542f7		brick		verified		lavajshapeplanet/Block01_v
 bd3a23f3a033d890		paint-matte		verified		neostarmanfort/OrangeWall_v
-bd3b8160b81e3df2		steel		verified		kinopiogoodslight/lambert25_v
+bd3b8160b81e3df2		painted-metal		verified	its art is painted in colours no bare metal has	kinopiogoodslight/lambert25_v
 bd5391679f9bd1dd		marble		verified	C-11: a floor or a wall of polished stone	astrobasec/floorline_v
 bd579ce7fec6e306		chitin		verified		unizo/Unizo_Body_Mat +1
 bd941bda82f9cf8c		rubber		verified		mechakoopapartscaterpillar/Belt_v
 bd9d23b138289139		wood		verified		dandelionhillplanet/kirikabu_v
 bdaefe95c3ec75f4		rock		verified		lavaobstaclerockshell/Rock_m_v(2)
 bdc55aad30d2200b		wood		verified		peachcastlegardenplanet/WoodPanel_v +2
-bdcb121ff3c77d13		tile		verified		darkhopperplanetpartsa/FloorTile_v +1
+bdcb121ff3c77d13		brick		verified	its art is rough stone or brick, not glazed tile	darkhopperplanetpartsa/FloorTile_v +1
 bdcfc078fdbfcbe3		wood		verified		koopajrnormalshipalow/k_ki01_v
 be02c90401797dac		rock		verified		cocotwinb/OrangeRock_v
 be0eb5b569d09091		sand		verified		waterroadcaveplanet/stream_v
@@ -2664,7 +2682,7 @@ be0fc8112e13bb8f		steel		verified		quicksand2dmovepartsa/moveA_metal_v
 be1d2fd820647b1a		gold		verified		seabottombigdoorc/gold_v +5
 be1d311329ed482f		petal		verified		puffballplanetalow/whiteflower_low_v +2
 be3c7a9bc536cebf		brick		verified		homeplanet/lambert25_v +2
-be4af13359b86ebb		tile		verified		sandupdowntrirock/SandUpDownTowerTop0522b:lambert15_v +2
+be4af13359b86ebb		brick		verified	its art is masonry, not glazed tile	sandupdowntrirock/SandUpDownTowerTop0522b:lambert15_v +2
 be56249517dc19f0		skin-smooth		verified		kuribochief/Kuribo_Mat_v
 be5eb4593a6fa131		eye		verified		mogucchi/Eye_Mat_v
 be8f49284ab5ac69		grass	through=0,0,0	verified		teresaracegoalplanet/karekusa_v +1
@@ -2691,7 +2709,7 @@ bfbb3c1bea1f6a13		glow-card	emission=45	verified		mariolauncherattractor/Attract
 bfbd5d97870b4ad2		panel	emission=45	verified		koopavs2partsreversegroada/wallW_v
 bfc8d047528f0564		sky		verified		demopeachcastlegate/DemoSky
 bfc9e40605ea677d		painted-metal		verified		begomanspring/BegomanSpring_m1_v +2
-bfeffba689cd1f7e		tile		verified		icevolcanoappearstepa/appearstepA02_v +8
+bfeffba689cd1f7e		brick		verified	its art is rough stone or brick, not glazed tile	icevolcanoappearstepa/appearstepA02_v +8
 c0172c3461908f68		rock		verified		sandstreamjointplaneta/OrangeRock_v
 c04aaa53ee4defaa		gem		verified		assemblyblockplanet/CryA_v
 c05f178d79b977e8		wood		verified		koopashipe/dekki_parts_mat_v +1
@@ -2710,7 +2728,7 @@ c17215c67f9a2ec7		grass	through=0,0,0	verified		minioceanfloaterlandgalaxy/grass
 c17722c1a3941fa1		cream		verified		birthdaycakeplanet/cream01_v +4
 c17e4a942c91f385		energy	proxy=tube emission=2000	verified		electricrailmoving/SparkMat
 c17ff0084f76f9a9		glow-card	emission=45	verified		railpoint/RailPoint
-c187ae2f6e219869		water		verified		twinfalllakeplanet/taki_v
+c187ae2f6e219869		foam		proposed	a waterfall's white water	twinfalllakeplanet/taki_v
 c19306e317f82d73		lamp	emission=2000	verified		electricball/LightMat
 c19cc9872a3332c1		painted-metal		verified		holeplanet/iron01_v
 c1a57d61cfebefd3		brick		verified		heavensdoormysteriousplanet/Yane_b_v +1
@@ -2766,7 +2784,7 @@ c47dd0050d36ff50		gem		verified		otakinglv2/Daiya_v +1
 c49f35e803730a54		paint-matte		verified		teresamansionplanetb/Wall01_v
 c4a0f040172343d8		glow-card	emission=45	verified		foofighteraura/Core_v_x
 c4de1d491a736eb7		painted-metal		verified		minikoopajrshiplv1galaxy/KoopaShipB_0509:k_tetu01_v +11
-c4f9eda80340490d		steel		verified		trialbubbletimermovewalla/kanagu_v
+c4f9eda80340490d		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	trialbubbletimermovewalla/kanagu_v
 c518315eb87ba9bd		jelly		verified		jellyfishelectric/JellyFishElectric1_v
 c521bc1e61abf4e7		rock		verified		oceanjshapeplanet/Lava2_v +1
 c523b6c3d997f0ee		painted-metal		verified		oceanhexagonfloater/Hexagon_v
@@ -2818,7 +2836,7 @@ c8b316a0aa472ab8		painted-metal		verified		questionboxplanetd/Orange02_v +1
 c8e1bf4a15a66d83		rock		verified		brokenholeplanet/rock05_v
 c8f97432849e10b9		paint-matte		verified		neostarmanfort/Green3_v
 c9153fbb64711fc6		steel		verified		honeybeegoodslance/Lance +1
-c9318d500d11351e		iron		verified		springwaterplanet/sabi01_v
+c9318d500d11351e		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	springwaterplanet/sabi01_v
 c93f32a356638eea		painted-metal		verified		teardropplanet/lambert13_v +6
 c9590b4a18d21d1d		wood		verified		foresthomeplanet/wood02_v +1
 c96f44142f52a7da		wood		verified		forestnarrowstepa/wood06_v
@@ -2828,7 +2846,7 @@ c99500dacf707437		cake		verified		choconveyorplanetdlow/surface_Low_v
 c9adc3f5262f5478		gem		verified		starwand/WandHead_v
 c9b6b0c149144013		brick		verified		lavahomeplanet/Saku01_v
 c9b8f6163fbd90a0		glass-pane		verified		tamakoro/Empty +2
-c9c006db863a248b		glass-pane		verified		bosskameck/BossKameckSpe_v
+c9c006db863a248b		lacquer		proposed	a lens drawn opaque: a clear coat, no glass	bosskameck/BossKameckSpe_v
 c9c2b5e5a3ae9bb5		fruit-flesh		verified		cutkinoko/CutKinokoMat_v
 c9d42c448b366f7c		not-drawn		verified		homeplanet/lambert17_v +1
 c9e46749cb65bfa3		painted-metal		verified		minikoopajrshiplv1galaxy/MiniKoopaJrShipLv1Galaxy0809_B2_komono02_v +1
@@ -2845,7 +2863,7 @@ cad50bafd4024777		skin		verified		koopa/Lip_v
 cae00495a2850cad		glow-card	emission=17	verified		searchlightcone/SearchLightCone1_v_x
 cae64bf58cfa4d6f		glass-pane		verified		koopabattlemapplanet/GlassMat +1
 caf962523541316b		rock		verified		smallstone/SmallStoneMat_v
-cafd5c0ff0b1b294		iron		verified		kirairafixpointbottom/KirairaFixPoint_Mat
+cafd5c0ff0b1b294		painted-metal		verified	its art is painted in colours no bare metal has	kirairafixpointbottom/KirairaFixPoint_Mat
 cb1005e451fe348f		wood		verified		flowerplanet/Wood03_v +1
 cb3ef19a016319f2		gold		verified		wanwanrollinggoldbreak/WanwanRollingBody_v +22
 cb505d75be164254		gold		verified		kinokooneuppicture/lambert28_v +1
@@ -2867,7 +2885,7 @@ cc9a754d7cadccdb		wood		verified		forestnarrowstepa/woodB_v
 cc9e44bd499dcbc6		painted-metal		verified		begomanspringhead/BegomanSpring_m3_v
 cca59b655ff6b9fa		bone		verified		phantomfirewood/lambert4_v
 ccb60e07e2339bc0		panel	emission=45	verified		tripod2bosslow/Core_v_x +1
-ccd8a89a501d958d		tile		verified		holediskdeathsandplanet/SandTileMat_v
+ccd8a89a501d958d		brick		verified	its art is masonry, not glazed tile	holediskdeathsandplanet/SandTileMat_v
 ccda8f633c941fb2		painted-metal		verified		floaterlandplanetlow/akasabiwall_lod_v
 ccdbb1ae5e2422d1		painted-metal		verified	its map paints the crown's blue jewel and the brooch's pink gem: painted under a clear coat (as gold, metal of gold's own colour, both mirrored the sky as chrome)	honeyqueenlow/HoneyQueenCrownMat_v
 cce0a2a2f212596b		rock		verified		brokenholeplanet/rock08_v
@@ -2923,7 +2941,7 @@ d0bfa42303682eab		iron		verified		tetukuri/Foot
 d0c5c7a259625a4f		brick		verified		peachcastlegardenplanet/Yane_b_v
 d0c91ef8a4450662		sand		verified		ghostshipcaveplanet/Sand64_v
 d0cbd69feb9f132e		brick		verified		oceanringplanet/WhiteWall_v
-d0e02e0d425a5dde		iron		verified		tripod2bosslow/FixIronBlack_v +1
+d0e02e0d425a5dde		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripod2bosslow/FixIronBlack_v +1
 d0f19bec4b6dd18c		plastic		verified		jumpbeamerroomplanet/bluepla_v
 d14d1b5696089372		grass		verified		heavensdoorflowera/grass00_v +5
 d14f98ca70210b9c		wood		verified		foresthomepartstreetower/woodB_v +2
@@ -2939,7 +2957,7 @@ d2118a8d2f01391c		painted-metal		verified		hugebattleshipplanetentrance/floor_v
 d2524e73231a29f4		fruit-flesh		verified		choconveyorplaneta/kiwi00_v +1
 d25a07522c80ce4d		gold		verified		wanwanrollinggold/WanwanRollingBody
 d27eb67603f6c573		panel	emission=45	verified		koopavs1partsreversegroad/wall00_v
-d286cd64ac481e43		iron		verified		breakablecage/sabi_v +29
+d286cd64ac481e43		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/sabi_v +29
 d293027f136e0a96		painted-metal		verified		jumpbeamerroomplanet/yellowline_v +31
 d293027f136e0a96	assemblyblockplanet/MetalA_v	painted-metal	albedo=0.06,0.04,0.08	verified	its dark purple was in its painted reflection; one plain colour on many models; this one's numbers are its own
 d293027f136e0a96	cubebubbleexhomestep/redplastic_v	plastic		verified	one plain colour on many models; on this one it is plastic
@@ -3044,21 +3062,22 @@ d63b6890ef9b760a		painted-metal		verified		minikoopajrshiplv1galaxy/MiniKoopaJrS
 d63ff6de5651fbcf		grass	through=0,0,0	verified		twinpeanutsplanetalow/kokedama_b_low_v
 d643f7a410c3aae7		brick		verified		neckdragon/Renga_v
 d649d514be10a94a		silver	rough=0.02	verified		mirror/MirrorMat +1
-d64f3bf1552e3916		iron		verified		koopavs2partsreststepa/saku00_v +6
+d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopavs2partsreststepa/saku00_v +6
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
 d68be37ac4bb5c6a		steel		verified		flexiblesandplanet/TogeMat_v
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
-d6dc9a37dc251311		iron		verified		ironball/body01 +1
+d690c5798060c22d	jellyfish/JellyFish1_v	jelly		proposed	a jellyfish's body	jellyfish/JellyFish1_v
+d6dc9a37dc251311		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	ironball/body01 +1
 d706edc8c923413b		eye		verified		neckdragon/Tekari_v
 d712faa851e8f8fb		painted-metal		verified		cannonfortressbreakstepa/whiteneji_v +7
 d716e62b507126c6		air		verified		bossplanetr50/lambert41
 d717371b6e29d8f9		not-drawn		verified		koopabattlemapplanet/A_GrassBackMat +1
 d7267cdb94f552ef		wood-varnished		verified		astroroomlibrary/Rer02_v
-d726eadf6d8d8b70		steel		verified		begomanbrokenpiece/BrokenPiece_m_v +5
-d72d5d84d93dec47		steel		verified		nutshipfleetplanet/screw1_v
+d726eadf6d8d8b70		painted-metal		verified	its art is painted in colours no bare metal has	begomanbrokenpiece/BrokenPiece_m_v +5
+d72d5d84d93dec47		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	nutshipfleetplanet/screw1_v
 d73727c398071b55		wood		verified		minieggstargalaxy/Low_i_v
 d79d367460468bc3		chitin		verified		unizolandbreak/Unizo_Body_Mat
 d7a0c05bf60a9d76		paint-matte		verified		neostarmanfort/GrayWall_v
@@ -3072,7 +3091,7 @@ d8240df8f904dd94		fruit-flesh		verified		cutradish/Body_v
 d82c45fc3cfe719b		paper		verified		astroroomlibrary/Photo02_v
 d832a1c550594f26		leaf		verified		reversekingdomplanet/mizuue_momiji_v
 d85d214e1e3c1475		not-drawn		verified		planetdisk/lambert27 +4
-d862f437c6814acb		gold		verified		rosettalow/RosettaCrownMat_v +1
+d862f437c6814acb		silver		verified	Rosalina's crown is silver: its art is pale grey, not gold	rosettalow/RosettaCrownMat_v +1
 d89fd8b996261d8a		cream		verified		choconveyorplanetc/orange00_v
 d8c790bffab863f1		rock		verified		poltarock/BlackMat_v
 d8e30aaff6999c5b		sand		verified		minisandclockgalaxy/DeathSand_v
@@ -3090,7 +3109,7 @@ d9c9d5a18825f2ec		lava	emission=300	verified		otakingmagma/Wave_v
 d9cc26dd83642dfa		earth		verified		sandstreamhightowermovestepa/aw_lambert5_v +1
 d9d5147b1553a50d		marble		verified	C-11: a floor or a wall of polished stone	koopabattlemapstair/side1_v +3
 d9e17ae78efd2a5d		painted-metal		verified		starpeacespoutingplanet/lambert2_v
-d9e1d0ec663326b3		iron		verified		peachcastlegardenplanet/temp_Parts_v
+d9e1d0ec663326b3		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	peachcastlegardenplanet/temp_Parts_v
 d9eceebecc264f0b		brick		verified		koopavs2partsreststepc/wall1_v +1
 d9edfd02a1801802		earth		verified		minihoneybeeexgalaxy/wall2_v
 d9fa46b40bbdf2b6		ice		verified		icemanice/IceManIceMat_v
@@ -3100,7 +3119,7 @@ da14ada27375aa49		lava-crust	emission=75	verified		koopavs3rotatestepd/side00_v
 da1c8959ace7a5b2		painted-metal		verified		waterleakpipe/EarthenPipeMat_v
 da25eaad830962d7		rock		verified		gravestoned/lambert3 +1
 da49ada3b0203dc9		glass-pane		verified		spinningbox/IndTex
-da5cb711c2c9e7e3		steel		verified		cannonfortressplanet/bolt1_v
+da5cb711c2c9e7e3		painted-metal		proposed	its art is dark blue: paint	cannonfortressplanet/bolt1_v
 da74035cf111479d		lacquer		verified		birthdaycakeplanetlow/colorLow_v +3
 da793bd99a285721		lava	emission=300	verified		exterminatemerameraplanet/LavaMat_v +17
 da87af31619fcc31		glass-pane		verified		astrodomeentrancewell/glass_v_x
@@ -3144,7 +3163,7 @@ de3f61c19e839c8d		rock		verified		lavahomeplanet/RockRed_v
 deae5d5da626cbe5		painted-metal		verified		bossbegoman/BossBegomanHead_m_v
 dec82ed85c1b341e		wood		verified		ghostshipbrokenhead/WoodLight_v
 df01cc6658ff89b8		lava-crust	emission=75	verified		lavahomeplanet/MeltMountain_v
-df098b3c79ede68b		tile		verified		sandupdowntrirock/SandUpDownTowerTop0522b:lambert14_v +1
+df098b3c79ede68b		brick		verified	its art is masonry, not glazed tile	sandupdowntrirock/SandUpDownTowerTop0522b:lambert14_v +1
 df36d30f5baa2f7b		tile		verified		choconveyorplanetc/dishline_v +1
 df3ab5ced983bd6f		fur		verified		jumpspider/FurBodyMat_v
 df655530e27381e6		gold		verified		ticocometgoodsstar/RosettaStickMat_v
@@ -3152,8 +3171,8 @@ df7ef746c5c7ace7		leaf	through=0,0,0	verified		peachcastlegardenplanet/Tree_v
 df884bef4bf85394		paint-matte		verified		onimasuzonerotatepartsa/lambert2
 df8f17fbe929edb1		rock		verified		astrodometower/CliffMat_v
 df9691c609b8628e		membrane	albedo=0.81,0.75,0.64	verified	the coarse copy's map is black: its fine one's colour	honeyqueenmiddle/Wing_v
-df9a05aadd9777fc		tile		verified		astrodomekitchen/Tile01_v
-df9bb99eb999f1f0		iron		verified		poltabattleplanet/lambert7_v
+df9a05aadd9777fc		brick		verified	its art is rough stone or brick, not glazed tile	astrodomekitchen/Tile01_v
+df9bb99eb999f1f0		painted-metal		verified	its art is painted in colours no bare metal has	poltabattleplanet/lambert7_v
 df9fb7b1df4fdf7e		not-drawn		verified		tripodbossfootbloom/Bloom_Allow
 e01fbdf93ba9cfc0		rock		verified		darkhopperplanetd/GoalColor_v +1
 e03ada9f05a2a9e9		iron		verified		forestnarrowstepa/iron03_v
@@ -3168,7 +3187,7 @@ e0d1ba67975631e5		cake		verified		birthdaycakeplanet/sponge01_v +5
 e0d3a20d5d9ea27e		rock		verified		submarinevolcanoplanetlow/CutStoneA_v
 e0d3c88b4d008f3a		cream		verified		choconveyorplanetclow/cream06_v
 e0f06badb5825780		wood		verified		icemountainseesawnoslipa/Wood01_v
-e10622c24b6f4fe8		brass		verified		astrolibrary/Telescope_v
+e10622c24b6f4fe8		wood-varnished		verified	its picture is mostly wood; its gold trim is painted on it	astrolibrary/Telescope_v
 e127e2b67faacc47		sand		verified		sandcolumn/Dummy01(2)
 e1394f8b305c4856		painted-metal		verified		koopavs3cylinderinsideplanet/koopadai_v +1
 e13dbd7c23366380		skin-smooth		verified		fishb/body_v
@@ -3230,7 +3249,7 @@ e3252e9fceddd652		cotton		verified		beachchair/BeachChair_00_v
 e3258b83304f528e		petal		verified		springflower/HanaSotogawa_v
 e3326845a05ca9ba		sky		verified		koopavs1sky/UniMat_v
 e33ca5f9be6124ce		cake		verified		piefortress/EdgeMat_v(3)
-e33cddfe66ed145e		steel		verified		arrowswitch/Metal_v +48
+e33cddfe66ed145e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	arrowswitch/Metal_v +48
 e33ce50aeb2990af		eye		verified		unizoland/Unizo_Eye_Mat
 e33e71dbc8fefeb2		plastic		verified		crossringtransparentplanetlow/Low_v
 e36cda74ef6c325c		ember	emission=270	verified		astrodomecomet/CometMat_v(2)
@@ -3316,7 +3335,7 @@ e719eb3b407b8c3e		fruit-skin		verified		reversekingdomplanet/kinoko_v
 e73c681b983af13f		snow		verified		icemountainplanet/White_v_x
 e73f6c0cd8a08f21		rock		verified		hellballplanet/rock_v +13
 e74f8f8ee92589d8		painted-metal		verified		minitamakoroexlv1galaxy/Tone_v +2
-e7735a1915c94b65		iron		verified		tripodplanetlow/lambert15
+e7735a1915c94b65		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodplanetlow/lambert15
 e7735a1915c94b65	tripodplanetlow/lambert15	iron		verified	C-03: the coarse model numbers its parts anew: this one is its rust, not the fine one's dome
 e783a8e721af37c0		brick		verified		flowerroadplanet/renga_v
 e7921f91c0b86043		cotton		verified		teresamansionplanetb/Curtain_v +1
@@ -3327,7 +3346,7 @@ e7c3381c07c3b954		gold		verified		mechakoopapartsbodylow/GoldMetal_v
 e7dac04f1c73014f		panel	emission=400	verified		ballbeamer/Ray_v +1
 e8224c270eb2b5c0		earth		verified		minieggstargalaxy/DinoPBPb_v
 e84f424fb9d36ee2		lava	emission=950	verified		miniicevolcanogalaxy/lambert33_v +2
-e864fff938aeb8cb		iron		verified		tripodbossbodya/FixMainBody_v +2
+e864fff938aeb8cb		painted-metal		proposed	Megaleg's maroon plating: paint	tripodbossbodya/FixMainBody_v +2
 e8793efd122f17d0		not-drawn		verified		glareglow/pasted__heatwave
 e88b7da3ce781336		painted-metal		verified		koopabattlemapplanet/MetalBackMat_v
 e894445bab3ab551		not-drawn		verified		snakeheadsmallshadow/lambert15
@@ -3346,7 +3365,7 @@ e91a5a97c2096249		rock	albedo=0.24,0.21,0.16	verified	its art was drawn only whe
 e92833f1f00d1c2c		grass	through=0,0,0	verified		tridentplanet/grass2_v +1
 e92e93e64d853931		wood		verified		diskflowerplanet/WoodPanelMat1_v(2)
 e941a7c4c3595fb3		grass	through=0,0,0	verified		questionflowergardenplanetlow/Low_kusa00_v
-e9464d6192367241		tile		verified		holedeathsandmovestepa/BrockDark_v
+e9464d6192367241		brick		verified	its art is masonry, not glazed tile	holedeathsandmovestepa/BrockDark_v
 e958a01023f91386		sand		verified		jumbodeathsandplanet/JumboDeathSandMat_v
 e95a1ffe65a6a4c9		paint-matte		verified		neostarmanfort/YellowWall_v
 e95bbc5d98bf4b51		rock		verified		lavajshapeplanetlow/Ground_v
@@ -3358,10 +3377,10 @@ e9b378badb144bee	miniaturegalaxyunknown/RockMat_v	rock	albedo=0.1,0.08,0.09	veri
 e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	star	emission=90	verified	a Star Bit cluster's body, as a Star Bit; one plain colour on many models
 e9c6da14e261eccc		lacquer		verified		ballopener/lambert8_v +1
 ea0b1a26268b5d16		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/wall05_v
-ea1811407240d9f1		gold		verified		rosetta/RosettaCrownMat_v +2
+ea1811407240d9f1		silver		verified	Rosalina's crown is silver: its art is pale grey, not gold	rosetta/RosettaCrownMat_v +2
 ea1e7cd1ab8f3e3f		painted-metal		verified		breakabletrash/frame_v +1
 ea24d819d7eac4f6		rock		verified		gravestonealow/Rock02_v
-ea37779c8d1e1b64		tile		verified		deathsandlandpartsa/Brock_v +5
+ea37779c8d1e1b64		brick		verified	its art is masonry, not glazed tile	deathsandlandpartsa/Brock_v +5
 ea4d5fb4508c3d5b		eye		verified		luiginpclow/EyeballL_v +1
 ea6796c062b91c4d		panel	emission=45	verified		tshapeplanet/lambert8_v
 ea6aa21ae0122f6b		eye		verified		ticojii/Eye1_v
@@ -3465,8 +3484,8 @@ ee1745546b06bbaf		not-drawn		verified		holedeathsandmovestepa/Shadow_v_x
 ee5311c8f11664f9		glow-card	emission=45	verified		astrostarplatebedroom/StoneFlatMat_v_x +5
 ee72ca568aab95cf		cream		verified		holebeltconveyerpartsd/B_Cream03_v
 ee7dc43de4e8a9a7		rock		verified		ghostshipcaveplanet/meisai_v
-ee8b517faeeeeae4		steel		verified		kinopiogoodspickel/lambert23_v +1
-ee8dfbd75b36ff4a		iron		verified		tripodbossguardwall/Wire +1
+ee8b517faeeeeae4		painted-metal		verified	its art is painted in colours no bare metal has	kinopiogoodspickel/lambert23_v +1
+ee8dfbd75b36ff4a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossguardwall/Wire +1
 eea359f887c8518b		brick		verified		diskflowerplanetlow/RengaMat_v(3)
 eed2f4f480c02337		rock		verified		lavarotateplanetmiddle/FloorMat_v
 eedb556a0ef10a9e		sky		verified		cometnearorbitsky/Sun_Mat_v +1
@@ -3498,14 +3517,14 @@ f077e636edcae0c7		lava-crust	emission=75	verified		lavahomeplanetlow/MeltMountai
 f0a8a43dfe4b0c65		brick		verified		minihellprominencegalaxy/floor_m_v
 f0b2f3332bc01d6d		wood		verified		phantomshipa/main_body_wood_mat_v +2
 f0c4ff47441f5106		panel	emission=45	verified		koopavs1partsreversegroad/wall02_v +2
-f0f2f682edbe486a		steel		verified		pole/PoleMat_v +1
+f0f2f682edbe486a		painted-metal		verified	its art is painted in colours no bare metal has	pole/PoleMat_v +1
 f1029c816c76db00		glass-pane		verified		astrodomekitchen/Window01_v
 f1029c816c76db00	astrodomekitchen/Window01_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 f102a755c0244967		paint-matte		verified		neostarmanfort/Yellow_v
 f12c6075a49bbce5		brick		verified		diskgardenplanet/StoneWall2Mat_v
 f132526a097ae05b		painted-metal		verified		metbo/MetMat_v
 f1722ea979ecbc2f		steel		verified		astrodomemachine/BoltMat_v +1
-f1859ee96ecdc536		glass-pane		verified		lavabegomanplanetlow/WindowMat +1
+f1859ee96ecdc536		lacquer		proposed	a window with nothing modelled behind it, drawn opaque: a clear coat, no glass	lavabegomanplanetlow/WindowMat +1
 f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v
 f1e40469a27c25a1		chitin		verified		submarinevolcanoplanet/lambert14_v
 f1e8cdf4c1aad761		painted-metal		verified		cannonfortressplanet/black_v +1
@@ -3553,11 +3572,11 @@ f51c51bff4402387		lava	emission=300	verified		reversegravityroomplanet/Magma_sid
 f55198f93df71468		rock		verified		meteocontainer/lambert22_v +1
 f558b497a21637fc		grass	through=0,0,0	verified		astrobasea/GrassMat_v +1
 f56bbc9786873b7b		brick		verified		planetdisk/PlanetDisk_lambert5 +1
-f5be64ed375dd03d		iron		verified		tripodbosscore/MetalBody_v +3
+f5be64ed375dd03d		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbosscore/MetalBody_v +3
 f5cdfd618d495858		gold		verified		minioceanphantomcavegalaxy/TeresaRoomP_Low_v +2
 f5d32fc1be4200e6		lamp	emission=1000	verified		tripodbosseyelight/Core_v_x +1
 f5db88eee2233bb7		wood		verified		forestobstaclewooda/woodOBJ_v
-f5deda7800a10881		iron		verified		tripodbossbodya/FixIronA_v +2
+f5deda7800a10881		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/FixIronA_v +2
 f5eb94447082274b		painted-metal		verified		cannonfortressrotatebreakstepb/rotetestepdai_v +1
 f60f253dea3ea1df		skin-smooth		verified		dinopackun/Body_Mat_v
 f612b4005fdefbb1		hair		verified		beemario/Hair_v +3
@@ -3567,7 +3586,7 @@ f6273a36447daf19		brick		verified		waterroadcaveplanet/tekkouceil_v
 f65a086191f311a6		rock		verified		piefortresslow/RockMat_v
 f667e5e063d49219		ice		verified		icestepnoslip/IceStepNoSlip_Mat
 f69724f5427de7e6		wood		verified		foresthomegate/Wood002_v +4
-f6a17e031c72d6cc		steel-brushed		verified		tripodbossbodya/PipeTex_v
+f6a17e031c72d6cc		painted-metal		verified	its art is painted in colours no bare metal has	tripodbossbodya/PipeTex_v
 f6a210831447cfaf		leaf-waxy		verified		planttop/TopMat_v
 f6ae411f9b83eea4		earth		verified		gravestonealow/Tuchi_v
 f6b35092846d5b4c		painted-metal		verified		battleshipmovepartsb/metalfloor_v
@@ -3576,7 +3595,7 @@ f6b908a3ce7bb10d		star	emission=400	verified		powerupinvincible/Muteki_v
 f6bcb9fccf0e42ea		ice		verified		karikariice/OmoteMat_v(2)
 f6c9bbe391d5a075		rock		verified		deathsandlandpartsa/Strata_v +6
 f6de927c93a53aca		brass		verified		peachcastlegardenplanet/aa_Gaito_v +1
-f70109331523560c		glass-pane		verified		lavabegomanplanet/WindowMat +3
+f70109331523560c		lacquer		proposed	a window with nothing modelled behind it, drawn opaque: a clear coat, no glass	lavabegomanplanet/WindowMat +3
 f71e988212771962		painted-metal		verified		koopajrkillershipa/KoopaShipB_0508:lambert2_v +6
 f729495029c3e196		rock		verified		ghostshipcaveplanet/Wall01_v
 f73ea027dc7083de		glow-card	emission=45	verified		astrocore/GlowMat +3
@@ -3604,7 +3623,7 @@ f8d34841ab1e0128		fruit-skin		verified		wormeatenplanet/AppleMat_Green_v
 f8dad9e8207a5f39		paint-matte		verified		begomanroomplanet/___e___A__7_ +1
 f8e580063862e9a3		panel	emission=20	verified		tripodbosscore/Core_v
 f8fe229cc41b58ad		painted-metal		verified		hugebattleshipplanet/parts_v
-f901015742ad37bd		iron		verified		minitrileglv1galaxy/FixMainBody_v
+f901015742ad37bd		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	minitrileglv1galaxy/FixMainBody_v
 f90d44f048a68101		leaf		verified		plantseed/SeedMat_v +2
 f9226f88fb178b15		painted-metal		verified		dodoryu/DodoryuMet_Mat_v
 f924dc1d5f4af65e		membrane		verified		honeyqueenwing/lambert3_v_x +1
@@ -3640,18 +3659,22 @@ fb98ed3b89133ce8		lava	emission=300	verified		lavahomeplanetlow/LavaMat_v
 fbb13433d9139e66		painted-metal		verified		cannonfortressplanet/SFrame04_v
 fbbaef17d65e760a		bubble		verified		itembubble/LifeBubble_Mat
 fbcfc7841c322751		leaf		verified		doughnutplanet/leaf_v +1
-fbd1b1d0d0187deb		ice		verified		iceluigi/EyeLid_v +33
+fbd1b1d0d0187deb		ice-frosted		proposed	drawn opaque: frosted ice, no clear solid	iceluigi/EyeLid_v +33
+fbd1b1d0d0187deb	iceluigi/EyeballL_v	eye		proposed	an eye	iceluigi/EyeballL_v
+fbd1b1d0d0187deb	iceluigi/EyeballR_v	eye		proposed	an eye	iceluigi/EyeballR_v
+fbd1b1d0d0187deb	icemario/EyeballL_v	eye		proposed	an eye	icemario/EyeballL_v
+fbd1b1d0d0187deb	icemario/EyeballR_v	eye		proposed	an eye	icemario/EyeballR_v
 fbdabd2faeb016cf		grass		verified		teresamansiongateplanet/Grass1_v +1
 fbe938db7e68b094		painted-metal		verified		mechakoopapartsmovestepa/NutMat_v
 fbf606f35844d577		wood		verified		bumpappearplanet/lambert3_v
 fc281c6f8aea80a6		brick		verified		lavamazecubeplanet/StoneWallMat_v
-fc29278bfe24f543		iron		verified		breakablecagel/sabi_v
+fc29278bfe24f543		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecagel/sabi_v
 fc297819d7ea493e		lamp	emission=200	verified		astroroomlibrary/Light_v
 fc2ef926b1d10a48		cake		verified		holebeltconveyerplanet/Biscuit_v
 fc3f84473b021276		brick		verified		astrochildroom/HouseWallMat_v
 fc59313e36a9adf4		wood		verified		honeyqueenplanet/woodwhite_v
 fc7406deea00aa18		wood		verified		diskflowerplanet/WoodMat_v
-fc8cc1853b152ef3		iron		verified		astrodomekitchen/Black01_v +1
+fc8cc1853b152ef3		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	astrodomekitchen/Black01_v +1
 fcba5c5962729fe0		iron		verified		phantomshippropellerbig/tetsu_parts_mat +1
 fccecce3fef0ac60		petal		verified		dinopackun/FlowerFirst_Mat_v +1
 fcd3ffc378f44cd2		tile		verified		astrodomeentrancewell/DoorDummyMat_v
