@@ -259,12 +259,14 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
-/// Dark Matter's turning gratings are painted by their picture as it is, and the sand planet's thorns are a dull steel.
+/// Dark Matter's turning gratings and the spiked mines are painted by their pictures as they are, and the sand
+/// planet's thorns are a dull steel.
 #[test]
 fn the_gratings_keep_their_paint_and_the_thorns_are_dull() {
     let review = ReviewTable::shipped();
     let row = |model, material| review.merged(model, material).unwrap_or_else(|| panic!("{model} {material}: no row"));
     assert_eq!(row("darkhopperrotatestepa", "Color01_v").colour, Some([1.0; 3]), "pink, purple, grey and brown, not olive");
+    assert_eq!(row("spacemine", "Body_Mat").colour, Some([1.0; 3]), "green, grey and cream, not dark olive");
     assert!(row("flexiblesandplanet", "TogeMat_v").roughness.is_some_and(|r| r >= 0.4), "polished, they mirrored black space");
 }
 
