@@ -1032,12 +1032,21 @@ pub const RTGN_BYTES: usize = 8;
 /// no mesh holds any. A mesh's refined vertices take theirs from the ones they lie between.
 pub(super) fn rt_gains(ir: &ModelIr, stem: &str, meshes: &[MeshStreams]) -> Option<(Vec<(u32, u32)>, Vec<u32>)> {
     let (mut records, mut words) = (Vec::with_capacity(meshes.len()), Vec::new());
-    for ((shape, mesh), stops) in ir.shapes.iter().zip(meshes).zip(ir.light_stops()) {
+    let painted = ir.light_stops();
+    for (n, (shape, mesh)) in ir.shapes.iter().zip(meshes).enumerate() {
         let share = ir.materials.get(shape.material as usize).map_or(0.0, |m| super::pack_tables::debake_share(stem, &m.name));
         let first = words.len() as u32;
-        if share > 0.0 && !stops.is_empty() {
-            let all = super::debake::spread(stops, &mesh.positions, &[&mesh.indices, &mesh.refined_indices]);
-            words.extend(all.into_iter().map(|s| super::debake::encode([2f64.powf(s * share); 3])));
+        let stops = painted.get(n).filter(|s| share > 0.0 && !s.is_empty());
+        // A corner tint (corner_tint.rs) is the surface's own colour: it stands whatever share of its paint is taken out.
+        let tint = ir.tints.get().and_then(|t| t.get(n)).filter(|t| !t.is_empty());
+        if stops.is_some() || tint.is_some() {
+            let spread = |known: &[f64]| super::debake::spread(known, &mesh.positions, &[&mesh.indices, &mesh.refined_indices]);
+            let gain = stops.map(|s| spread(s));
+            let tint = tint.map(|t| [0, 1, 2].map(|k: usize| spread(&t.iter().map(|c| c[k]).collect::<Vec<_>>())));
+            words.extend((0..mesh.positions.len()).map(|v| {
+                let gain = gain.as_ref().map_or(1.0, |g| 2f64.powf(g[v] * share));
+                super::debake::encode([0, 1, 2].map(|k: usize| gain * tint.as_ref().map_or(1.0, |t| t[k][v])))
+            }));
         }
         records.push((first, words.len() as u32 - first));
     }

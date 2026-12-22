@@ -756,32 +756,49 @@ std::string lower_name_at(const void* file, const NebulaModelView& view, std::ui
     return out;
 }
 
-// A material's cooked record (rt_records.h): found by the model's number in the surfaces' section (its SURF) and the
-// material's, its maps by the images the material's map numbers show. None: a model or a pak without them.
-RtRecordUse surface_of([[maybe_unused]] const void* file, [[maybe_unused]] const NebulaModelView& view,
-                       [[maybe_unused]] std::uint32_t material) {
 #if defined(NEBULA_RT_HOST)
+// A model's number in the surfaces' section (its SURF) and the images a material's map numbers show, with their names'
+// hashes. False: a model without a number, or no such material.
+struct MaterialMaps {
+    std::uint64_t model = 0u;
+    std::array<std::uint64_t, 8> images{};
+    std::array<std::uint64_t, 8> names{};
+};
+bool material_maps(const void* file, const NebulaModelView& view, std::uint32_t material, MaterialMaps& out) {
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
     const NebulaModelSection* const surf = nebula_model_section(&header, NEBULA_MODEL_SECTION('S', 'U', 'R', 'F'));
     if (surf == nullptr || surf->size < sizeof(std::uint64_t) || std::uint64_t{surf->at} + surf->size > header.size ||
         material >= view.material_count) {
-        return {};
+        return false;
     }
-    std::uint64_t model = 0u;
-    std::memcpy(&model, at<std::byte>(file, surf->at), sizeof(model));
-    std::array<std::uint64_t, 8> images{};
+    std::memcpy(&out.model, at<std::byte>(file, surf->at), sizeof(out.model));
     const auto& matl = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, material);
-    for (std::uint32_t n = 0; n < images.size() && n < matl.slot_count && matl.first_slot + n < view.slot_count; ++n) {
+    for (std::uint32_t n = 0; n < out.images.size() && n < matl.slot_count && matl.first_slot + n < view.slot_count; ++n) {
         const std::uint32_t texture = entry<NebulaModelSlot>(file, view.slots_at, view.slot_stride, matl.first_slot + n).texture;
         if (texture >= view.texture_count) {
             continue;
         }
         const std::uint32_t record = entry<NebulaModelTexture>(file, view.textures_at, view.texture_stride, texture).record_at;
         if (std::uint64_t{record} + sizeof(NebulaTexture) <= header.size) {
-            images[n] = at<NebulaTexture>(file, record)->image_id;
+            out.images[n] = at<NebulaTexture>(file, record)->image_id;
+            out.names[n] = at<NebulaTexture>(file, record)->name_hash;
         }
     }
-    return rt_surfaces().use_of(model, material, images);
+    return true;
+}
+#endif
+
+// A material's cooked record (rt_records.h): found by the model's number in the surfaces' section (its SURF) and the
+// material's, its maps by the images the material's map numbers show. None: a model or a pak without them, and a
+// material whose record reads a finished picture (acquire_pictures gives its meshes that one).
+RtRecordUse surface_of([[maybe_unused]] const void* file, [[maybe_unused]] const NebulaModelView& view,
+                       [[maybe_unused]] std::uint32_t material) {
+#if defined(NEBULA_RT_HOST)
+    MaterialMaps maps;
+    if (!material_maps(file, view, material, maps)) {
+        return {};
+    }
+    return rt_surfaces().use_of(maps.model, material, maps.images);
 #else
     return {};
 #endif
@@ -945,7 +962,65 @@ void Registries::place_model(std::uint32_t id, const LiveModel& live, GpuModel m
     incoming_.models.emplace_back(id, std::move(model));
 }
 
+// Outside the gate: a picture is registered with the texture store, which takes it.
+std::vector<Registries::MadeSurface> Registries::acquire_pictures([[maybe_unused]] const void* file) {
+    std::vector<MadeSurface> out;
+#if defined(NEBULA_RT_HOST)
+    const auto& header = *static_cast<const NebulaModelHeader*>(file);
+    NebulaModelView view{};
+    if (nebula_model_view(file, header.size, &view).fault != NEBULA_MODEL_FINE) {
+        return out;  // model_register says why
+    }
+    for (std::uint32_t material = 0u; material < view.material_count; ++material) {
+        MaterialMaps maps;
+        if (!material_maps(file, view, material, maps)) {
+            break;
+        }
+        const RtPictures::Found found = pictures_.find(maps.model, material);
+        if (found.picture == 0u) {
+            continue;
+        }
+        MadeSurface one;
+        one.material = material;
+        const RtRecordUse plain = rt_surfaces().use_of(maps.model ^ kRtPlainModel, material, maps.images);
+        if (!pictures_.acquire(found.picture)) {
+            one.surface = plain;  // the drawn picture, as before there was a finished one
+            out.push_back(one);
+            continue;
+        }
+        one.made.picture = found.picture;
+        one.made.plain = plain;
+        for (std::uint32_t n = 0u; n < maps.names.size(); ++n) {
+            if ((found.sources >> n & 1u) != 0u) {
+                if (one.made.source_count < kRtMadeSources) {
+                    one.made.sources[one.made.source_count] = maps.names[n];
+                }
+                ++one.made.source_count;
+            }
+        }
+        std::array<std::uint64_t, kRtMadeMap + 1u> images{};
+        std::copy(maps.images.begin(), maps.images.end(), images.begin());
+        images[kRtMadeMap] = found.picture;
+        one.surface = rt_surfaces().use_of(maps.model, material, images);
+        out.push_back(one);
+    }
+#endif
+    return out;
+}
+
+void Registries::give_pictures(const std::vector<MadeSurface>& made, std::vector<GpuMesh>& meshes) {
+    for (GpuMesh& mesh : meshes) {
+        for (const MadeSurface& one : made) {
+            if (mesh.material == one.material) {
+                mesh.surface = one.surface;
+                mesh.made = one.made;
+            }
+        }
+    }
+}
+
 std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_mesh) {
+    const std::vector<MadeSurface> pictures = acquire_pictures(file);
     return gate_->use([&] {
         const auto& header = *static_cast<const NebulaModelHeader*>(file);
         NebulaModelView view{};
@@ -963,6 +1038,7 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         GpuModel model;
         std::vector<GpuMesh> meshes;
         read_model(file, view, model, meshes);
+        give_pictures(pictures, meshes);
 
         // Its bytes are written before its meshes are told: the next list's hand-over takes them (take_ops, another thread),
         // and ray tracing builds their structures as they come, before any list draws them.
@@ -986,6 +1062,9 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
             }
             const LiveModel live{file, take_mesh_ids(view.mesh_count), view};
             live_models_[id] = live;
+            if (!pictures.empty()) {
+                model_pictures_[id] = pictures;
+            }
             place_model(id, live, std::move(model), meshes, placed);
             if (first_mesh != nullptr) {
                 *first_mesh = live.first_mesh;
@@ -1000,6 +1079,12 @@ void Registries::model_free(std::uint32_t model) {
     const std::lock_guard guard(lock_);
     live_models_.erase(model);
     incoming_.freed_models.push_back(model);
+    if (const auto made = model_pictures_.find(model); made != model_pictures_.end()) {
+        for (const MadeSurface& one : made->second) {
+            pictures_.release(one.made.picture);
+        }
+        model_pictures_.erase(made);
+    }
 }
 
 void Registries::place_mesh(std::uint32_t id, const LiveMesh& live) {
@@ -1112,6 +1197,9 @@ void Registries::restart(gpu::Device* device) {
         GpuModel model;
         std::vector<GpuMesh> meshes;
         read_model(live.file, view, model, meshes);
+        if (const auto made = model_pictures_.find(id); made != model_pictures_.end()) {
+            give_pictures(made->second, meshes);  // the texture store made the pictures again under their ids
+        }
         const Placed placed = view.geometry_size != 0u ? place(model_bytes(live.file, view)) : Placed{};
         place_model(id, live, std::move(model), meshes, placed);
         if (view.geometry_size != 0u) {
