@@ -454,8 +454,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
     // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
-    // Skin takes the hue of the light that falls on it, as everything does. All of it by the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
-    // specular picture's, or where none was made the light from every side.
+    // Skin takes the hue of the light that falls on it, as everything does. All of it by the closure's one sum (pbr_gather), as a
+    // ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the specular picture's, or where none was made the
+    // light from every side.
     const float3 around = light * cue;
     const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
     // A thin sheet's far side takes its own side's light (the radiance cache's), through it toward the eye by its `behind` and
