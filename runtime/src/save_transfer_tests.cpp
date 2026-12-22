@@ -5,6 +5,7 @@
 // by zlib), folders; then the import's checks, its placing and backup, a failed commit put back, and an export read back.
 #include "galaxy/save_transfer.h"
 #include "galaxy/mii_formats.h"
+#include "galaxy/test_files.h"
 #include "galaxy/test_temp.h"
 
 #if defined(_WIN32)
@@ -1064,6 +1065,133 @@ void test_left_console_save(const fs::path& base) {
     CHECK(!fs::exists(base / "left-none"));
 }
 
+// A player who came from the console: Nebula's own save fails its check (or is a newer Nebula's) and the console's
+// GameData.bin it was converted from is still beside it. That is older progress: import and export say so.
+void test_own_save_bad(const fs::path& base) {
+    const fs::path root = base / "own" / "saves";
+    Bytes broken = make_native_save(5, 1);
+    broken[40] ^= std::byte{0xFF};
+    write_all(root / "RMGE" / "Nebula.sav", broken);
+    write_all(root / fs::path(kGameDataE), make_game_data(true, 2, 3));
+    Bytes zip;
+    CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kDamaged);
+    CHECK(st::plan_import(root, "RMGE").error == Error::kDamaged);
+    write_all(root / "RMGE" / "Nebula.sav", make_native_save(6, 1));
+    CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kNewerVersion);
+    CHECK(st::plan_import(root, "RMGE").error == Error::kNewerVersion);
+    // A good copy of Nebula's own save stands for it, as the game reads it.
+    const Bytes copy = make_native_save(5, 4);
+    write_all(root / "RMGE" / "Nebula.sav", broken);
+    write_all(root / "RMGE" / "Nebula.sav.1", copy);
+    CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kNone);
+    const st::ImportPlan plan = st::plan_import(root, "RMGE");
+    CHECK(plan.error == Error::kNone && file_in(plan, "RMGE/Nebula.sav") != nullptr &&
+          file_in(plan, "RMGE/Nebula.sav")->bytes == copy);
+}
+
+// A save the system gives no answer about (a network folder) is not a save that is not there.
+void test_hidden_saves(const fs::path& base) {
+    const fs::path root = base / "hidden" / "saves";
+    write_all(root / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    write_all(root / "RMGP" / "Nebula.sav", make_native_save(5, 2));
+    write_all(root / fs::path(kGameDataE), make_game_data(true, 2, 3));
+    const fs::path alone = base / "hidden" / "alone";
+    write_all(alone / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    const st::ImportPlan plan = st::plan_import(make_native_save(5, 9), "RMGE");
+    {
+        galaxy::test::Hidden hidden(root / "RMGE" / "Nebula.sav");
+        if (hidden.ok()) {
+            Bytes zip;
+            CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kIo);  // never an export without it
+            CHECK(st::left_console_save(root, "RMGE").empty());             // nor the console save converted over it
+        } else {
+            std::cout << "not run: nothing hides a file from this user\n";
+        }
+    }
+    {
+        galaxy::test::Hidden hidden(alone / "RMGE" / "Nebula.sav");
+        if (hidden.ok()) {
+            CHECK(st::replaces_saves(plan, alone));  // so the player is asked, and no import goes over it unasked
+        }
+    }
+}
+
+// An import cut off, and a file that cannot be put back: the half changed saves are not exported and no other import
+// goes over them; the undoing is tried again, and once it can the save is whole.
+// Back on an older Nebula (row 794): a newer save is never moved aside, neither by a Nebula.sav nor by a console save,
+// and a good newer save is called newer, whatever older copy lies beside it.
+void test_newer_save_stays(const fs::path& base) {
+    const fs::path root = base / "back" / "saves";
+    write_all(root / "RMGE" / "Nebula.sav", make_native_save(6, 3));
+    write_all(root / "RMGE" / "Nebula.sav.1", make_native_save(5, 2));
+    const auto before = listing(root);
+    for (const st::ImportPlan& plan : {st::plan_import(make_native_save(5, 9), "RMGE"),
+                                       st::plan_import(make_game_data(true, 2, 3), "RMGE")}) {
+        CHECK(plan.error == Error::kNone);
+        CHECK(st::commit_import(plan, root).error != Error::kNone);
+        CHECK(listing(root) == before && siblings(root).empty());
+        CHECK(st::newer_save_in_place(plan, root));
+        CHECK(st::commit_import(plan, root).error == Error::kNewerHere);
+    }
+    Bytes zip;
+    CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kNewerVersion);  // never the older copy in its place
+    CHECK(st::plan_import(root, "RMGE").error == Error::kNewerVersion);
+    const fs::path mine = base / "back" / "mine";
+    write_all(mine / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    const st::ImportPlan plan = st::plan_import(make_native_save(5, 9), "RMGE");
+    CHECK(!st::newer_save_in_place(plan, mine) && st::commit_import(plan, mine).error == Error::kNone);
+}
+
+// A mod out of a modpack runs as "<pack>+<mod>" (row 972): what it keeps goes with the save, there and back.
+void test_pack_member_files(const fs::path& base) {
+    const fs::path one = base / "pack" / "one", two = base / "pack" / "two", three = base / "pack" / "three";
+    write_all(one / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    write_all(one / "RMGE" / "luma" / "big.pack+extra.bin", bytes_of("the member's values"));
+    write_all(one / "RMGE" / "luma" / "replaced" / "big.pack+extra.bin", bytes_of("older"));
+    for (const auto& [from, to] : {std::pair{one, two}, std::pair{two, three}}) {
+        Bytes zip;
+        CHECK(st::make_export(from, "2.0.0", &zip, {}) == Error::kNone);
+        const st::ImportPlan plan = st::plan_import(zip, "RMGE");
+        CHECK(plan.error == Error::kNone && st::commit_import(plan, to).error == Error::kNone);
+        CHECK(listing(to) == listing(one));
+    }
+}
+
+void test_unfinished_import(const fs::path& base) {
+    const fs::path both = base / "half" / "both";
+    write_all(both / "RMGE" / "Nebula.sav", make_native_save(5, 11));
+    write_all(both / "RMGP" / "Nebula.sav", make_native_save(5, 12));
+    const fs::path root = base / "half" / "saves";
+    write_all(root / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    write_all(root / "RMGP" / "Nebula.sav", make_native_save(5, 2));
+    const auto before = listing(root);
+    const st::ImportPlan plan = st::plan_import(both, "RMGE");
+    CHECK(plan.error == Error::kNone && plan.files.size() == 2);
+    st::detail::set_commit_crash(3);  // both old saves aside, no new one in yet
+    CHECK(st::commit_import(plan, root).error == Error::kIo);
+    st::detail::set_commit_crash(0);
+    write_all(root / "RMGP" / "Nebula.sav" / "in-the-way", bytes_of("x"));  // the old save cannot go back
+    bool unfinished = false;
+    CHECK(st::recover_import(root, &unfinished).find("could not be undone whole") != std::string::npos && unfinished);
+    Bytes zip;
+    CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kIo);
+    CHECK(st::commit_import(st::plan_import(make_native_save(5, 9), "RMGE"), root).error == Error::kIo);
+    CHECK(fs::exists(root.parent_path() / "saves.import-journal"));
+    fs::remove_all(root / "RMGP" / "Nebula.sav");
+    CHECK(st::recover_import(root, &unfinished).starts_with("a save import that stopped half way was undone") && !unfinished);
+    CHECK(listing(root) == before && siblings(root).empty());
+    // A journal that cannot be removed leaves the import unfinished too.
+    st::detail::set_commit_crash(2);
+    (void)st::commit_import(plan, root);
+    st::detail::set_commit_crash(0);
+    st::detail::set_journal_stays(true);
+    (void)st::recover_import(root, &unfinished);
+    st::detail::set_journal_stays(false);
+    CHECK(unfinished);
+    (void)st::recover_import(root, &unfinished);
+    CHECK(!unfinished && listing(root) == before);
+}
+
 // N-47: a folder of saves is copied whole or not at all (copy_folder_whole), and the one it replaces stays beside it.
 void test_copy_folder_whole(const fs::path& base) {
     const fs::path from = base / "whole-from";
@@ -1114,6 +1242,11 @@ int main() {
     test_save_source(base);
     test_left_console_save(base);
     test_copy_folder_whole(base);
+    test_own_save_bad(base);
+    test_hidden_saves(base);
+    test_unfinished_import(base);
+    test_newer_save_stays(base);
+    test_pack_member_files(base);
     fs::remove_all(base, error);
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";

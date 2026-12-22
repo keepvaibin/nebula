@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -315,13 +316,20 @@ void set_runtime_settings(const RuntimeSettings& settings, ui::EngineCaller = NE
                                                          std::string_view mod_bindings);
 void note_runtime_settings_written(const RuntimeSettings& settings);
 [[nodiscard]] std::filesystem::path runtime_settings_file() noexcept;
-// Missing files keep the defaults. Invalid explicit paths and read failures throw before any setting is
-// published. Gains use the C numeric locale and complete finite tokens. A malformed value keeps its prior
-// or default gain.
+// Missing files keep the defaults. Invalid explicit paths throw before any setting is published. A file that cannot
+// be read now (another program holds it, the drive answers with an error) publishes nothing and is written by nobody
+// until it has been read (read_held_runtime_settings). Gains use the C numeric locale and complete finite tokens.
+// A malformed value keeps its prior or default gain.
 void load_runtime_settings_from_file();
+// A settings file that could not be read at its load: read here, and once it can be, its settings are taken and saves
+// work again (save_runtime_settings_to_file and the menu's Apply ask first). False: it still cannot be read.
+bool read_held_runtime_settings();
 // Returns false on an invalid explicit path or a failed write; a bad override never redirects the save to
 // the normal settings file.
 [[nodiscard]] bool save_runtime_settings_to_file();
+// While an input mode waits to be kept (the settings menu's question), every save writes `before`, the one that worked:
+// a game ended meanwhile starts with it. nullopt: nothing waits.
+void hold_unconfirmed_input_mode(std::optional<RuntimeInputMode> before);
 // The folder of the settings file (--settings, else Nebula's data folder); empty when unknown.
 [[nodiscard]] std::filesystem::path runtime_settings_folder() noexcept;
 

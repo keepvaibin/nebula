@@ -347,6 +347,8 @@ bool TextureStore::initialize(gpu::Device* device, DeviceGate& gate) {
     next_srv_index_ = 0u;
     free_srv_indices_.clear();
     queued_ = std::make_shared<Ops>();
+    follow_at_ = ~0u;
+    near_budget_ = false;
     return backend_.initialize(device, kViewPageSize);
 }
 
@@ -646,9 +648,9 @@ bool TextureStore::stage_image(Op& op, const void* bytes, std::uint32_t size, st
         op.staged = stage(kept, level_width, level_height, record->levels - drop, record->layout);
         return true;
     }
-    // Levels the cook generated are not staged: a draw reads the first level alone (a quarter of such an image's memory
-    // and upload; on a GPU that samples no form of its blocks, a quarter of its texels widened).
-    op.trimmed = op.generated && record->levels > 1u;
+    // Levels the cook generated are staged only for a look that reads them (follow_made_levels): without them such an
+    // image takes a quarter less memory and upload, and on a GPU that samples no form of its blocks a quarter less widening.
+    op.trimmed = op.generated && record->levels > 1u && !made_levels_.load(std::memory_order_relaxed);
     op.full_levels = record->levels;
     // A cooked record's bytes never change while it is registered (an image the game makes may be painted again in place
     // before update_image): its conversion may be the load workers'.
@@ -795,6 +797,49 @@ std::uint32_t TextureStore::mean_colour(std::uint32_t id) {
         mean |= std::max(1u, static_cast<std::uint32_t>(std::min(255.0, 255.0 * weight / static_cast<double>(out.size()) + 0.5)));
     }
     return means_[id] = mean;
+}
+
+bool TextureStore::made_levels_differ(const Entry& entry) const noexcept {
+    return entry.texture && entry.own.generated_mips && entry.dropped == 0u && entry.full_levels > 1u &&
+           entry.trimmed == made_wanted_;
+}
+
+void TextureStore::follow_again(std::uint32_t id, const Entry& entry) noexcept {
+    if (made_levels_differ(entry)) {
+        follow_at_ = std::min(follow_at_, id);
+    }
+}
+
+void TextureStore::follow_made_levels(const bool wanted) {
+    if (wanted != made_wanted_) {
+        made_wanted_ = wanted;
+        made_levels_.store(wanted, std::memory_order_relaxed);
+        follow_at_ = 0u;
+    }
+    // Levels are added only with room for them: the budget's own law, which leaves top levels out past it. Leaving them
+    // out frees memory and always goes on.
+    if (follow_at_ >= entries_.size() || (wanted && (near_budget_ || frame_ < refused_until_frame_))) {
+        return;
+    }
+    {
+        // What was asked last is not staged yet (several walks of one list): no more until it is.
+        const std::lock_guard guard(lock_);
+        if (!resize_requests_.empty()) {
+            return;
+        }
+    }
+    std::uint64_t bytes = 0u;
+    for (std::uint32_t asked = 0u; follow_at_ < entries_.size() && asked < kFollowPerFrame && bytes < kFollowBytesPerFrame;
+         ++follow_at_) {
+        Entry* const entry = entries_[follow_at_].get();
+        if (entry == nullptr || !made_levels_differ(*entry)) {
+            continue;
+        }
+        request_resize(follow_at_, *entry, 0u);
+        // What is staged: the whole chain is a third over the first level, the first level three quarters of the chain.
+        bytes += wanted ? entry->bytes + entry->bytes / 3u : entry->bytes - entry->bytes / 4u;
+        ++asked;
+    }
 }
 
 std::uint32_t TextureStore::new_target() {
@@ -1091,6 +1136,7 @@ void TextureStore::create_entry(Op& op) {
         }
     }
     look_up(op.id, *entry);
+    follow_again(op.id, *entry);
     entries_[op.id] = std::move(entry);
 }
 
@@ -1124,6 +1170,7 @@ void TextureStore::update_entry(Op& op) {
             entry.current = own;
         }
         ++revision_;
+        follow_again(op.id, entry);
     }
     // New texels have a new name: what stood in for the old ones goes.
     entry.name = op.name;
@@ -1177,6 +1224,7 @@ void TextureStore::resize_entry(Op& op) {
         entry.current = entry.own;
     }
     ++revision_;  // the tables naming it read the new texture
+    follow_again(op.id, entry);
 }
 
 void TextureStore::free_entry(std::uint32_t id) {
@@ -1381,12 +1429,14 @@ void TextureStore::enforce_budget(std::uint64_t usage, std::uint64_t budget) {
     // Out of video memory a moment ago: nothing comes back whole for a while (it would be refused again).
     const bool refused = frame_ < refused_until_frame_;
     if (budget == 0u || packs_.dumping()) {
+        near_budget_ = false;
         restore_room_ = refused ? 0u : kRestoreBytesPerFrame;
         return;
     }
     // What the textures replaced earlier still hold will be gone once their frames finish: it counts as freed already.
     const std::uint64_t pending = std::min(evicting_bytes_, usage);
     const std::uint64_t held = usage - pending;
+    near_budget_ = held > budget - budget / 10u;
     // Reduced textures come back while the memory in use is under 80% of the budget.
     const std::uint64_t calm = budget - budget / 5u;
     restore_room_ = held < calm && !refused ? std::min(kRestoreBytesPerFrame, calm - held) : 0u;
@@ -1462,6 +1512,10 @@ TextureStore::BudgetStats TextureStore::budget_stats() const {
         }
         ++stats.resident;
         stats.resident_bytes += entry->bytes;
+        if (entry->own.generated_mips && entry->full_levels > 1u) {
+            ++stats.made;
+            stats.made_held += entry->trimmed ? 0u : 1u;
+        }
         if (entry->dropped != 0u) {
             ++stats.reduced;
             stats.reduced_bytes += entry->full_bytes > entry->bytes ? entry->full_bytes - entry->bytes : 0u;

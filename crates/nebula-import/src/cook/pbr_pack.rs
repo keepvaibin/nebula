@@ -720,6 +720,189 @@ pub fn picture_path(hash: u64) -> String {
     format!("NebulaData/Surfaces/{hash:016x}.ntex")
 }
 
+/// The gains in stops found for a model's vertices (RTGN): what the finished surfaces are read through. What else the
+/// cook found of each material is kept for finished_colour, which reads this model's records next.
+pub(super) fn cooked_stops(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<Vec<Vec<f64>>> {
+    let (made, stops) = made_of(model, laid, tables, written)?;
+    let mut kept = super::debake_map::kept();
+    let found = made
+        .into_iter()
+        .filter_map(|one| {
+            let i = one.material as usize;
+            let (cleaned, level, over) = std::mem::take(kept.get_mut(i)?);
+            let family = tables.materials.row(one.signature, model, &laid.ir.materials[i].name).and_then(|row| tables.substances.get(&row.substance))?.family;
+            Some((one.material, Cooked { pictured: shows_pictures(family), level, over, cleaned, made: one }))
+        })
+        .collect();
+    COOKED.with(|c| *c.borrow_mut() = found);
+    Ok(stops)
+}
+
+/// What the last cooked_stops on this thread found of each material.
+struct Cooked {
+    made: Made,
+    level: f64,
+    over: f64,
+    cleaned: Option<(u32, Vec<[u8; 4]>)>,
+    /// Its substance shows pictures (shows_pictures).
+    pictured: bool,
+}
+
+thread_local! {
+    static COOKED: std::cell::RefCell<BTreeMap<u32, Cooked>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+// shade_core.hlsli kShadeBaseMost.
+const SHADE_BASE_MOST: f64 = 0.9;
+
+/// The mean colour a finished record shows over its material, linear, as the renderer reads it (the census judges it):
+/// its art over the model's map, finished picture or none and the vertex colours, under the corner words the game file
+/// holds (rt_shade.hlsli: `look * clean`). `maps` is the section's. A finished picture or corner tints are made again
+/// as the cook makes them, and taken only where they are the ones the record names. None: the record's map is none of
+/// the material's, or its picture is not the one this importer makes.
+pub(super) fn finished_colour(art: &Art, material: usize, s: &materials_table::Surface, maps: &[[u64; 2]], lit: bool, gains: &[Vec<f64>], share: f64) -> Option<[f64; 3]> {
+    COOKED.with(|c| {
+        let cooked = c.borrow();
+        read_finished(art, cooked.get(&(material as u32)), material, s, maps, lit, gains, share)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materials_table::Surface, maps: &[[u64; 2]], lit: bool, gains: &[Vec<f64>], share: f64) -> Option<[f64; 3]> {
+    let (laid, m) = (art.laid, art.m);
+    let slot = s.texture[0];
+    let named = if slot & NO_TEXTURE == NO_TEXTURE { None } else { Some(*maps.get((slot & NO_TEXTURE) as usize)?) };
+    // The art as the cook split it: a paint's picture keeps its painted reflection (art_split::split_under).
+    let under = cooked.filter(|c| art.split.under_read && c.made.surface.metalness == 0.0);
+    let under = under.and_then(|_| reflection_level(laid, m, art.split).and_then(|level| art_split::split_under(m, level).ok()));
+    let split = under.as_ref().unwrap_or(art.split);
+    let cooks = Art { laid, m, split };
+
+    let finished = named.filter(|n| n[1] & !0xFF == finished::MADE_MARK);
+    let picture_of_its_own = match (finished, cooked) {
+        (Some(n), Some(c)) => {
+            let plan = finished::plan(laid, material, split, rt_measure::base_coordinate(m), finished::Moves::default()).ok()?;
+            let cleaned = c.cleaned.as_ref().and_then(|(texture, texels)| {
+                let drawn = laid.pictures.get(*texture as usize)?.as_ref()?;
+                Some((*texture, Picture::new(drawn.width, drawn.height, texels.clone())))
+            });
+            let cut = c.made.surface.texture[0] & NO_TEXTURE;
+            let texels = plan.draw(&cooks, material, c.over, lit, cleaned.as_ref().map(|(t, p)| (*t, p)), (cut != NO_TEXTURE).then_some(cut as u8));
+            let record = super::texture::made_record(plan.size[0], plan.size[1], texels.clone()).ok()?;
+            if long(&record, 32) != n[0] {
+                return None;
+            }
+            Some((Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels), plan, cleaned.is_some()))
+        }
+        (Some(_), None) => return None,
+        (None, _) => None,
+    };
+    let mapped = match named {
+        Some(want) if picture_of_its_own.is_none() => {
+            let mut read = BTreeSet::new();
+            split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut read));
+            let found = read.into_iter().map(|f| (f.map, f.coord)).find(|&pair| slot_of(laid, m, pair) & !NO_TEXTURE == slot & !NO_TEXTURE && map_hashes(art, pair.0) == Some(want));
+            Some(found?)
+        }
+        _ => None,
+    };
+    // Corner tints: a record that is a gain alone, not the one the art's forms give, where the cook's tint pass makes it.
+    let tint = cooked.filter(|c| lit && picture_of_its_own.is_none() && c.made.fit.off > TINT_OFF && s.art != c.made.surface.art).and_then(|c| {
+        let choices = tint_choices(laid, m, split, &c.made, c.pictured);
+        let tint = corner_tint::fit(&cooks, material, c.level, c.over, &choices, FIT_WORTH)?;
+        let choice = choices[tint.choice];
+        let same = choice.map_or(named.is_none(), |pair| slot_of(laid, m, pair) & !NO_TEXTURE == slot & !NO_TEXTURE);
+        (tint.art == s.art && same).then_some(tint.shapes)
+    });
+    // The corner words the file holds (held_stops, model_write.rs rt_gains).
+    let held = tint.is_some()
+        || s.art.vertex_on_map
+        || s.art.vertex_on_base
+        || (!super::debake::debakes(m) && named.is_some() && !picture_of_its_own.as_ref().is_some_and(|p| p.2));
+    let words = |shape: usize, v: usize| -> V3 {
+        let gain = gains.get(shape).and_then(|g| g.get(v)).filter(|_| held && share > 0.0).map_or(1.0, |&stops| 2f64.powf(stops * share));
+        let own = tint.as_ref().and_then(|t| t.iter().find(|t| t.0 == shape)).and_then(|t| t.1.get(v));
+        super::debake::decode(super::debake::encode([0, 1, 2].map(|k: usize| gain * own.map_or(1.0, |o| o[k]))))
+    };
+
+    let (points, _) = art.points(material, FIT_POINTS);
+    let mut sum = [0.0; 3];
+    for (shape, at) in &points {
+        let (mut vertex, mut clean) = ([0.0; 3], [0.0; 3]);
+        for (&v, weight) in at.corner.iter().zip(at.share) {
+            let own = art.colours(&laid.meshes[*shape], v)[0];
+            let word = words(*shape, v);
+            (0..3).for_each(|k| {
+                vertex[k] += own[k] * weight;
+                clean[k] += word[k] * weight;
+            });
+        }
+        let mut texel = [1.0; 3];
+        if let Some((picture, plan, _)) = &picture_of_its_own {
+            let t = picture.at(plan.place(laid, *shape, at), plan.wrap);
+            texel = [t[0], t[1], t[2]];
+        } else if let Some((map, coord)) = mapped {
+            if let Some((p, wrap)) = laid.picture(m, map) {
+                let t = p.at(art.coordinate(*shape, coord, at), wrap);
+                texel = [t[0], t[1], t[2]];
+            }
+        }
+        let shown = if lit { s.art.at(texel, vertex) } else { s.art.light_at(texel, vertex) };
+        let mut c = [0, 1, 2].map(|k: usize| shown[k] * clean[k]);
+        // As the tracer holds it (rt_shade.hlsli, pbr_within): the whole colour comes down until no channel passes what an
+        // albedo may be (shade_core.hlsli kShadeBaseMost), or 1 where it is a metal's reflectance. Light is not held.
+        if lit {
+            let most = if s.metalness < 0.5 { SHADE_BASE_MOST } else { 1.0 };
+            let strongest = c.iter().fold(0.0f64, |a, &v| a.max(v));
+            if strongest > most {
+                c = c.map(|v| v * most / strongest);
+            }
+        }
+        (0..3).for_each(|k| sum[k] += c[k] / points.len() as f64);
+    }
+    Some(sum)
+}
+
+/// A record's word for a map a material's art fetches by one of its mesh's coordinates.
+fn slot_of(laid: &Laid, m: &model_ir::MaterialIr, (map, coord): (u8, u8)) -> u32 {
+    let source = m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
+    texture_slot(u32::from(map), source.saturating_sub(4).min(7), laid.picture(m, map).map_or([1, 1], |p| p.1))
+}
+
+/// The maps a record with corner tints may read (corner_tint.rs): a map its art fetches by a coordinate of the mesh, or
+/// none. What covers is read in the record's map, so a cut or blended surface keeps it; one that keeps a picture keeps a
+/// picture (colour_of).
+fn tint_choices(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, one: &Made, pictured: bool) -> Vec<Option<(u8, u8)>> {
+    let mut fetched = BTreeSet::new();
+    split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut fetched));
+    let maps: BTreeSet<(u8, u8)> = fetched
+        .into_iter()
+        .filter(|f| m.coords.get(usize::from(f.coord)).is_some_and(|c| (4..=11).contains(&c.source)))
+        .map(|f| (f.map, f.coord))
+        .collect();
+    let now = one.surface.texture[0];
+    let drawn: Vec<(u8, u8)> = maps.iter().copied().filter(|&(map, coord)| pictures(laid, m, map, coord)).collect();
+    if split.cover != Cover::Opaque {
+        if now & NO_TEXTURE == NO_TEXTURE {
+            vec![None]
+        } else {
+            maps.into_iter().filter(|&pair| slot_of(laid, m, pair) == now).map(Some).collect()
+        }
+    } else if pictured && one.fit.map && !drawn.is_empty() {
+        drawn.into_iter().map(Some).collect()
+    } else {
+        std::iter::once(None).chain(maps.into_iter().map(Some)).collect()
+    }
+}
+
+/// The two hashes of a material's map, as a record's maps name it.
+fn map_hashes(art: &Art, map: u8) -> Option<[u64; 2]> {
+    let ir = art.laid.ir;
+    let n = *art.m.textures.get(usize::from(map))? as usize;
+    let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
+    Some([long(record, 32), long(record, 40)])
+}
+
 /// A cooked surface, its maps still the model's own.
 #[derive(Clone)]
 struct Made {
@@ -967,32 +1150,7 @@ impl Gathered {
             if one.surface.art != colour_of(&art, i, *level, *over, based, true, pictured).art {
                 continue;
             }
-            let mut fetched = BTreeSet::new();
-            split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut fetched));
-            let maps: BTreeSet<(u8, u8)> = fetched
-                .into_iter()
-                .filter(|f| m.coords.get(usize::from(f.coord)).is_some_and(|c| (4..=11).contains(&c.source)))
-                .map(|f| (f.map, f.coord))
-                .collect();
-            let slot_of = |(map, coord): (u8, u8)| {
-                let source = m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
-                texture_slot(u32::from(map), source.saturating_sub(4).min(7), laid.picture(m, map).map_or([1, 1], |p| p.1))
-            };
-            let now = one.surface.texture[0];
-            let drawn: Vec<(u8, u8)> = maps.iter().copied().filter(|&(map, coord)| pictures(laid, m, map, coord)).collect();
-            // What covers is read in the record's map: a cut or blended surface keeps it. One that keeps a picture keeps
-            // a picture (colour_of).
-            let choices: Vec<Option<(u8, u8)>> = if split.cover != Cover::Opaque {
-                if now & NO_TEXTURE == NO_TEXTURE {
-                    vec![None]
-                } else {
-                    maps.iter().copied().filter(|&pair| slot_of(pair) == now).map(Some).collect()
-                }
-            } else if pictured && one.fit.map && !drawn.is_empty() {
-                drawn.into_iter().map(Some).collect()
-            } else {
-                std::iter::once(None).chain(maps.iter().copied().map(Some)).collect()
-            };
+            let choices = tint_choices(laid, m, split, one, pictured);
             if choices.is_empty() {
                 continue;
             }
@@ -1000,7 +1158,7 @@ impl Gathered {
             if tint.off > one.fit.off - TINT_GAIN {
                 continue;
             }
-            let slot = choices[tint.choice].map_or(NO_TEXTURE, slot_of);
+            let slot = choices[tint.choice].map_or(NO_TEXTURE, |pair| slot_of(laid, m, pair));
             let hashes = |slot: u32| -> Option<[u64; 2]> {
                 let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
                 let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;

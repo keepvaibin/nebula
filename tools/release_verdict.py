@@ -6,7 +6,9 @@
     release_verdict.py prepare --package FILE --commit SHA --out FOLDER      the package's cases, frozen, and their seal
     release_verdict.py check   --package FILE --commit SHA --evidence FOLDER
 
-tools/release_cases.json says what each package must have shown. `prepare` reads the package's own programs, writes the cases with their
+tools/release_cases.json says what each package must have shown, and names each program by its place in the package: Setup holds the game
+and its starter as two files called Nebula.exe, and the x86-64-v2 modules have the names of the others. A -Beta- package is built with no
+mod support, so it holds no game module with the mod rows: its cases play the plain module. `prepare` reads the package's own programs, writes the cases with their
 hashes and freezes them (tools/fleet/verdict.py): FOLDER/frozen.json and FOLDER/seal.txt. Each case is then run by tools/fleet/attempt.py into
 FOLDER/results/<a name>. `check` reads the package again and judges: green needs every case of the list, from the commit of the release, with
 the very programs the package holds, and this checkout's own list of what is required. installer/sign-release.ps1 asks `check` of every
@@ -33,7 +35,7 @@ WHOLE = "@package"      # a program's name that stands for the package file itse
 
 
 def rules_for(package, path=CASES):
-    """release_cases.json's entry for a package by the end of its name."""
+    """release_cases.json's entry for a package by the end of its name, a beta's without the module that carries the mod rows."""
     d = verdict.load(path)
     if d.get("schema") != "nebula-release-cases/1" or not d.get("packages"):
         raise verdict.Bad("%s is not the list of the release's cases" % path)
@@ -41,7 +43,15 @@ def rules_for(package, path=CASES):
     found = [v for k, v in d["packages"].items() if re.fullmatch(r"Nebula(-Beta)?-" + re.escape(k), name)]
     if len(found) != 1:
         raise verdict.Bad("%s: the release's cases know no package of this name" % name)
-    return found[0]
+    return without_mod_rows(found[0]) if name.startswith("Nebula-Beta-") else found[0]
+
+
+def without_mod_rows(rules):
+    """A package with no mod support (a beta): smg_game and libsmg_game are not in it, the plain module stands for them."""
+    rows = {n for n in rules["programs"] if re.search(r"smg_game\.(dll|so)$", n)}
+    plain = {n: n.replace("smg_game.", "smg_game_plain.") for n in rows}
+    cases = [dict(c, plays=list(dict.fromkeys(plain.get(n, n) for n in c["plays"]))) if "plays" in c else c for c in rules["cases"]]
+    return {**rules, "programs": {n: p for n, p in rules["programs"].items() if n not in rows}, "cases": cases}
 
 
 def setup_payload(path):
@@ -67,29 +77,27 @@ def setup_payload(path):
 
 
 def members(package):
-    """(name with / , a call that opens it) of every file of a package."""
+    """(place in the package with / , a call that opens it) of every file of a package. The Linux archive's places are below its
+    one folder, which is named after the version."""
     name = pathlib.Path(package).name
     if name.endswith((".zip", ".apk", ".exe")):
         z = zipfile.ZipFile(io.BytesIO(setup_payload(package)) if name.endswith(".exe") else package)
         return [(i.filename.replace("\\", "/"), lambda i=i: z.open(i)) for i in z.infolist() if not i.is_dir()]
     if name.endswith(".tar.gz"):
         t = tarfile.open(package, "r:gz")
-        return [(i.name, lambda i=i: t.extractfile(i)) for i in t.getmembers() if i.isfile()]
+        return [(i.name.partition("/")[2], lambda i=i: t.extractfile(i)) for i in t.getmembers() if i.isfile()]
     return []
 
 
-def programs_of(package, names):
-    """{name: SHA-256} of the package's own programs: each is in it once, at that path or in a folder of it."""
-    out = {WHOLE: verdict.sha(package)} if WHOLE in names else {}
-    wanted = [n for n in names if n != WHOLE]
+def programs_of(package, places):
+    """{name: SHA-256} of the package's own programs, `places` being {name: its place in the package}."""
+    out = {n: verdict.sha(package) for n, place in places.items() if place == WHOLE}
+    wanted = {n: place for n, place in places.items() if place != WHOLE}
     files = members(package) if wanted else []
-    for name in wanted:
-        found = [f for f in files if f[0] == name] or [f for f in files if f[0].endswith("/" + name)]
-        if len(found) > 1:      # Setup carries the programs for older processors in a folder of their own
-            shallow = min(f[0].count("/") for f in found)
-            found = [f for f in found if f[0].count("/") == shallow]
+    for name, place in wanted.items():
+        found = [f for f in files if f[0] == place]
         if len(found) != 1:
-            raise verdict.Bad("%s holds %d files named %s" % (pathlib.Path(package).name, len(found), name))
+            raise verdict.Bad("%s holds %d files at %s" % (pathlib.Path(package).name, len(found), place))
         with found[0][1]() as f:
             out[name] = hashlib.file_digest(f, "sha256").hexdigest()
     return out

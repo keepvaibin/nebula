@@ -727,6 +727,7 @@ private:
     // shape (NEBULA_ITEM_BEFORE_MESH), none when it stayed.
     u32 mBeforeId;
     u32 mMotionId;
+    u32 mChangedIn;  // Frame::number() of the step whose send changed the shape
     u32 mStride;
     u8* mVertices;
     u32 mVertexCount, mVertexRoom;

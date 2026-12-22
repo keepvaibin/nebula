@@ -1962,9 +1962,13 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
         return;
     }
     vk::Context& context = vk::Context::get();
-    if (!fg_hudless_display_ || fg_hudless_display_->width != dest.width || fg_hudless_display_->height != dest.height) {
+    // In the shown picture's format: with HDR output it is float, and a 10-bit copy would cut its light past white.
+    const bool wide = dest.texture->format == VK_FORMAT_R16G16B16A16_SFLOAT;
+    const VkFormat format = wide ? VK_FORMAT_R16G16B16A16_SFLOAT : vk::kSceneColorFormat;
+    if (!fg_hudless_display_ || fg_hudless_display_->width != dest.width || fg_hudless_display_->height != dest.height ||
+        fg_hudless_display_->format != format) {
         retire(std::move(fg_hudless_display_));  // frames in flight may still read it
-        fg_hudless_display_ = context.create_texture(dest.width, dest.height, 1u, vk::kSceneColorFormat,
+        fg_hudless_display_ = context.create_texture(dest.width, dest.height, 1u, format,
                                                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, true,
                                                      "frame generation display picture");
         if (!fg_hudless_display_) {
@@ -1974,7 +1978,7 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
     end_scene_pass();
     const VkCommandBuffer commands = commands_;
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    begin.renderPass = color_pass_;
+    begin.renderPass = wide ? color_pass_wide_ : color_pass_;
     begin.framebuffer = framebuffer_for(*fg_hudless_display_);
     begin.renderArea = {{0, 0}, {dest.width, dest.height}};
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -1982,8 +1986,10 @@ void RendererVk::copy_fg_hudless_display(const DisplayTexture& dest) {
     const VkRect2D scissor{{0, 0}, {dest.width, dest.height}};
     vkCmdSetViewport(commands, 0, 1, &viewport);
     vkCmdSetScissor(commands, 0, 1, &scissor);
-    const bool display_filter = sampling.step_x == 1.0f && sampling.step_y == 1.0f && display_filter_pipeline_ != VK_NULL_HANDLE;
-    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, display_filter ? display_filter_pipeline_ : conversion_pipeline_);
+    const VkPipeline filter = wide ? display_filter_pipeline_wide_ : display_filter_pipeline_;
+    const bool display_filter = sampling.step_x == 1.0f && sampling.step_y == 1.0f && filter != VK_NULL_HANDLE;
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      display_filter ? filter : wide ? conversion_pipeline_wide_ : conversion_pipeline_);
     const VkDescriptorSet source = allocate_frame_set(utility_set_layout_);
     write_conversion_input(source, fg_hudless_scene_color_->view);
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, utility_layout_, 0, 1, &source, 0, nullptr);

@@ -11,7 +11,9 @@ called, and the game's folder is a planted one. The cases:
     window; a cancelled chooser ends it with a word;
   - a terminal: the answer is printed;
   - the installed folder starts (nebula-launch from support/ lies in the install folder) and a package missing its support folder
-    says so.
+    says so;
+  - portable goes only into an empty folder, and the player's own files there stay through an update and uninstall.sh --all;
+  - an older download over a newer Nebula is refused without --allow-older; every update keeps a copy of the saves, three of them.
 Exit 0 when every case holds.
 """
 import os
@@ -48,6 +50,17 @@ def write_script(path, text):
 
 def read(path):
     return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def plant(root, *names):
+    """A file of the player's at each of `names` under `root`."""
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("mine", encoding="utf-8")
+
+
+def tree(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
 # The package's name for this computer's processor family (install.sh's uname -m mapping).
@@ -199,6 +212,68 @@ with tempfile.TemporaryDirectory(prefix="linux-install-") as folder:
           "portable: removed, the saves and the player's own file kept: %r" % gone.stdout)
     check(not xdg.exists() and [p.name for p in (xdg.parent / "home").iterdir()] == [], "portable: nothing was written outside its folder: %r" % (
         [str(p) for p in xdg.parent.rglob("*") if moved not in p.parents][:8],))
+
+    # Portable into a folder that is in use: refused, and everything there is as it was.
+    top, xdg = fresh("p")
+    used = xdg.parent / "used"
+    plant(used, "versions/mine.txt", "saves/slot.txt", "data/notes.txt", "content/list.txt")
+    before = tree(used)
+    done = run(top, "--disc", str(disc), "--portable", str(used), xdg=xdg)
+    check(done.returncode == 1 and "is not empty" in read(top / "nebula-message.txt") and tree(used) == before,
+          "portable into a folder in use is refused and nothing there changes: %r %r" % (done.returncode, sorted(tree(used))))
+
+    # What the player puts into a portable folder stays, through an update and through removing Nebula with all its data.
+    top, xdg = fresh("q")
+    own = xdg.parent / "own"
+    run(top, "--disc", str(disc), "--portable", str(own), xdg=xdg)
+    mine = ("versions/screenshots/star.png", "versions/2.0.0-beta.1/my.txt", "content/extra.txt", "update-backup/my copy/x",
+            "saves/slot.txt", "settings/x", "mods/own.txt", "my notes.txt")
+    plant(own, *mine)
+    plant(own, "data/saves/GameData.bin")
+    (top / "support" / "VERSION").write_text("2.0.1\n", encoding="utf-8")
+    updated = run(top, "--portable", str(own), xdg=xdg)
+    kept = [name for name in mine if read(own / name) == "mine"]
+    check(updated.returncode == 0 and kept == list(mine), "an update leaves the player's files: %r" % sorted(set(mine) - set(kept)))
+    gone = subprocess.run([bash(), str(own / "uninstall.sh"), "--all"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "HOME": (xdg.parent / "home").as_posix(), "XDG_DATA_HOME": xdg.as_posix(), "NEBULA_TERMINAL": "1"})
+    kept = [name for name in mine if read(own / name) == "mine"]
+    check(gone.returncode == 0 and kept == list(mine), "removing with all data leaves the player's files: %r %r %r" % (
+        gone.returncode, gone.stderr, sorted(set(mine) - set(kept))))
+    check(not (own / "data").exists() and not (own / "content" / "game.pak").exists() and not (own / "nebula-launch").exists() and
+          not (own / "versions" / "2.0.1" / "nebula").exists(),
+          "and takes what is Nebula's: %r" % sorted(tree(own)))
+
+    # An older download over a newer Nebula: never without saying so.
+    top, xdg = fresh("r")
+    (top / "support" / "VERSION").write_text("2.0.1\n", encoding="utf-8")
+    run(top, "--disc", str(disc), xdg=xdg)
+    root = xdg / "Nebula"
+    plant(root, "saves/GameData.bin")
+    (top / "support" / "VERSION").write_text("2.0.0-beta.1\n", encoding="utf-8")
+    before = tree(root)
+    done = run(top, xdg=xdg)
+    message = read(top / "nebula-message.txt")
+    check(done.returncode == 1 and "older Nebula 2.0.0-beta.1" in message and "--allow-older" in message and tree(root) == before,
+          "an older download is refused, says why and changes nothing: %r %r" % (done.returncode, message))
+    done = run(top, "--allow-older", xdg=xdg)
+    copies = sorted((root / "update-backup").glob("2.0.1_*"))
+    check(done.returncode == 0 and "2.0.0-beta.1" in read(root / "current.json") and len(copies) == 1 and
+          read(copies[0] / "saves" / "GameData.bin") == "mine",
+          "with --allow-older it goes in, and the saves were copied first: %r %r" % (done.returncode, [c.name for c in copies]))
+
+    # A copy of the saves before every update, the newest three kept.
+    top, xdg = fresh("s")
+    run(top, "--disc", str(disc), xdg=xdg)
+    root = xdg / "Nebula"
+    plant(root, "saves/GameData.bin")
+    seen = []
+    for text in ("one", "two", "three", "four"):
+        (root / "saves" / "GameData.bin").write_text(text, encoding="utf-8")
+        run(top, xdg=xdg)
+        copies = list((root / "update-backup").glob("2.0.0-beta.1_*"))
+        seen.append(sorted(read(c / "saves" / "GameData.bin") for c in copies))
+    check(seen == [["one"], ["one", "two"], ["one", "three", "two"], ["four", "three", "two"]],
+          "each update copies the saves as they are then, and three copies stay: %r" % seen)
 
     # No terminal, a screen and zenity: it asks through zenity, installs, answers in a window.
     top, xdg = fresh("e")

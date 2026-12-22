@@ -3,14 +3,18 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace galaxy::io {
 
 // Writes `contents` to a uniquely named sibling (`<name>.tmp.<process id>.<sequence>`), then replaces the destination
 // with it once the write, flush and close succeed. On failure the destination is untouched and the sibling is
 // deleted; a preexisting file that holds the sibling's name is never removed.
+//
+// A file whose writes are held (hold_writes) is left as it is, and the write fails.
 //
 // Windows: the sibling is made with the temporary attribute, which is cleared before the replace, so the destination
 // never keeps it. A replace refused because another program has the destination open (a sharing violation, or access
@@ -35,16 +39,42 @@ std::size_t remove_stale_temporaries(const std::filesystem::path& folder) noexce
 inline constexpr unsigned kReplaceRetries = 5u;
 inline constexpr unsigned kReplaceRetryDelayMs = 50u;
 
+// What reading a file ended in, and what a store may do then. Only Missing may be replaced by a first value: a file that is there holds
+// what the player would lose.
+//   Held: it cannot be read now (another program holds it: a sync client, a virus scanner, a backup tool; or the drive answers with an
+//   error). The store goes on with what it has in memory and does not write the file until it has read it once (hold_writes).
+//   Damaged: it was read whole and fails its own check (read_checked). The store takes the good copy beside it, and keeps the damaged
+//   one under another name (keep_damaged).
 enum class ReadResult {
-    Read,        // `contents` holds the whole file
-    Missing,     // no file at that path (or no folder, or an empty path): only then may a store start empty
-    Unreadable,  // a file is there but could not be opened or read, after the retries
+    Found,    // `contents` holds the whole file
+    Missing,  // no file at that path (or no folder, or an empty path)
+    Held,
+    Damaged,
 };
 
-// Reads the whole file. A file that is there but cannot be opened or read for a moment (another program holds it
-// without read sharing: a sync client, a virus scanner, a backup tool) is tried again kReadRetries times, 50, 100,
-// 150 and 200 ms apart. A store must never write over a file this called Unreadable: it holds what the store would lose.
-[[nodiscard]] ReadResult read_file(const std::filesystem::path& path, std::string& contents) noexcept;
+// Reads the whole file. A file that is there but cannot be opened or read for a moment is tried again kReadRetries times, 50, 100,
+// 150 and 200 ms apart; one still refused is Held, and `why` (when given) is the system's reason. Never Damaged.
+[[nodiscard]] ReadResult read_file(const std::filesystem::path& path, std::string& contents,
+                                   std::error_code* why = nullptr) noexcept;
+
+// read_file, then the file's own check: Damaged when `sound` refuses what was read (`contents` still holds it).
+[[nodiscard]] ReadResult read_checked(const std::filesystem::path& path, std::string& contents,
+                                      const std::function<bool(std::string_view)>& sound,
+                                      std::error_code* why = nullptr) noexcept;
+
+// Whether there is a file at `path`, without opening it: Found, Missing (a folder there too) or Held (the system gives no answer,
+// after the same retries). For what std::filesystem::is_regular_file answers with "no" to both of the last two. Links are followed.
+[[nodiscard]] ReadResult look_at_file(const std::filesystem::path& path, std::error_code* why = nullptr) noexcept;
+
+// A damaged file's bytes kept beside it as <name>.damaged, then <name>.damaged-2 to -9: an earlier one is never written over (with
+// all nine taken the last is), and bytes kept already are not kept again. Where they are; empty when they could not be kept.
+[[nodiscard]] std::filesystem::path keep_damaged(const std::filesystem::path& path, std::string_view contents) noexcept;
+
+// A file that was Held when its store loaded it: write_file_atomically and the settings' commit (galaxy/ui/settings_journal.h) refuse
+// to write it until the store has read it and calls allow_writes. For this process only.
+void hold_writes(const std::filesystem::path& path) noexcept;
+void allow_writes(const std::filesystem::path& path) noexcept;
+[[nodiscard]] bool writes_held(const std::filesystem::path& path) noexcept;
 
 inline constexpr unsigned kReadRetries = 4u;
 inline constexpr unsigned kReadRetryStepMs = 50u;

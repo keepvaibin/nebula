@@ -10,6 +10,7 @@
 use super::rt_marks;
 use super::pack_tables;
 use super::material_marks::{evaluate, hue_saturation, luminance, normal_maps};
+use super::materials_table::copy_of;
 use super::model_ir::{read_file, MaterialIr, ModelIr, PbrMaterial, Source, StageIr, NONE, PBR_BLEND, PBR_DOUBLE_SIDED, PBR_MASK, PBR_UNLIT};
 use super::Stats;
 use std::collections::BTreeMap;
@@ -1665,7 +1666,8 @@ impl WaterTable {
     /// The first row for the material `name` of the model `stem` (its file stem).
     pub fn row_for(&self, stem: &str, name: &str) -> Option<&WaterRow> {
         // C-13: the table's own rows, by the names they are for.
-        self.0.iter().find(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name))
+        let find = |name: &str| self.0.iter().find(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name));
+        find(name).or_else(|| find(copy_of(name)?))
     }
 
     /// The table this cooker ships.
@@ -1971,7 +1973,8 @@ impl ReviewTable {
     #[cfg(test)]
     pub(super) fn merged(&self, stem: &str, name: &str) -> Option<ReviewRow> {
         let mut out: Option<ReviewRow> = None;
-        for row in self.0.iter().filter(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name)) {
+        let found = self.named(stem, name);
+        for row in self.0.iter().filter(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, found)) {
             let m = out.get_or_insert_with(|| ReviewRow { model: row.model.clone(), material: name.to_string(), ..Default::default() });
             m.class = row.class.or(m.class);
             m.roughness = row.roughness.or(m.roughness);
@@ -2003,12 +2006,23 @@ impl ReviewTable {
 
     /// Whether a row for the material `name` of the model `stem` (lower case) has `kind` sprite.
     fn sprite_kept(&self, stem: &str, name: &str) -> bool {
+        let name = self.named(stem, name);
         self.0.iter().any(|row| row.keep_sprite && row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name))
+    }
+
+    /// The name its rows are found by: its own, or, a numbered copy with none, the one it copies.
+    fn named<'a>(&self, stem: &str, name: &'a str) -> &'a str {
+        let own = self.0.iter().any(|row| row.model.eq_ignore_ascii_case(stem) && name_matches(&row.material, name));
+        match copy_of(name) {
+            Some(base) if !own => base,
+            _ => name,
+        }
     }
 
     /// Each row for the material `name` of the model `stem` (lower case), in the table's order: its fields over what `r`
     /// holds.
     fn apply(&self, stem: &str, name: &str, r: &mut Reading) {
+        let name = self.named(stem, name);
         for row in &self.0 {
             if !row.model.eq_ignore_ascii_case(stem) || !name_matches(&row.material, name) {
                 continue;
@@ -3263,6 +3277,20 @@ lake	Body	painted				0.24 0.51 0.68
         }
         assert!(finished("pukupukugambolplanet", "water_insied").twin_backface && !finished("pukupukugambolplanet", "water_up_v_x").twin_backface);
         assert!(table.0.iter().any(|r| r.wave_scale < 1.0) && table.0.iter().filter(|r| r.twin_backface).count() == 11, "eight water and fall twins, the cup fall's and the Gambol planet's two");
+    }
+
+    /// A review row or a water row for a material holds for its numbered copies, unless the copy is named itself.
+    #[test]
+    fn a_row_for_a_material_holds_for_its_numbered_copies() {
+        let table = "model\tmaterial\troughness\nboss\tLeg_v\t0.1\nboss\tLeg_v(3)\t0.7\n";
+        let rough = |name: &str| {
+            let mut r = read(&MaterialIr { name: name.to_string(), ..painted() });
+            review(table, "boss", name, &mut r);
+            r.roughness
+        };
+        assert_eq!((rough("Leg_v"), rough("Leg_v(2)"), rough("Leg_v(3)")), (0.1, 0.1, 0.7));
+        let water = WaterTable::parse("model\tmaterial\ttwin_backface\twave_scale\nsea\tSea\t\t0.5\n").unwrap();
+        assert!(water.row_for("sea", "Sea(2)").is_some() && water.row_for("sea", "Seam").is_none());
     }
 
     #[test]

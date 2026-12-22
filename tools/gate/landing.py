@@ -489,9 +489,28 @@ class Prepared:
         self.order, self.tips, self.conflicts, self.empty = [], {}, {}, []
 
 
+def add_what_merges_hold(repo, tree, branch, base, before, sha):
+    """The replay takes a branch's commits one by one and leaves out its merge commits, and with them whatever only a merge
+    holds (a conflict's resolution, a change made while merging). The tree of the branch merged onto `before` is what main
+    should hold: where the replayed one differs, one commit makes it that. '' when the two agree, or why they cannot be
+    compared."""
+    r = repo.run(tree, "merge-tree", "--write-tree", "--no-messages", "--name-only", "--merge-base=" + base, before, sha)
+    if r.returncode != 0:
+        files = r.stdout.split("\n")[1:]
+        return "it has merge commits and does not merge on main: %s" % (", ".join(f for f in files if f) or r.stderr.strip()[-200:])
+    want = r.stdout.split()[0]
+    if want == repo.out(tree, "rev-parse", "HEAD^{tree}"):
+        return ""
+    made = repo.run(tree, "commit-tree", want, "-p", "HEAD", "-m", "%s: what its merge commits hold" % branch)
+    if made.returncode != 0 or not repo.ok(tree, "reset", "--hard", "-q", made.stdout.strip()):
+        return "what its merge commits hold could not be committed: %s" % made.stderr.strip()[-200:]
+    return ""
+
+
 def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=None, fetch=True, landed=None):
     """Starts the temporary branch at main and replays each branch's own commits on top, in order. A branch that does not
-    apply is undone and left out (the files are named); a branch with no commit of its own is already on main. A batch branch's
+    apply is undone and left out (the files are named); a branch with no commit of its own is already on main. A branch with
+    merge commits lands the tree it has merged (add_what_merges_hold). A batch branch's
     own commits are those after its `Own-base`; one that needs a branch which is not on the temporary branch and for which
     `landed(name)` is not true is left out as held."""
     tree = pathlib.Path(tree)
@@ -523,7 +542,8 @@ def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=N
         if not base:
             out.conflicts[b] = "the branch has no merge base with %s" % main_ref
             continue
-        if not commits:
+        merges = repo.out(tree, "rev-list", "--merges", "%s..%s" % (base, sha)).split()
+        if not commits and not merges:
             out.empty.append(b)
             continue
         before = repo.out(tree, "rev-parse", "HEAD")
@@ -541,8 +561,15 @@ def prepare(repo, tree, branches, main_ref=MAIN_REF, temp=TEMP_BRANCH, resolve=N
                 repo.run(tree, "cherry-pick", "--abort")
                 repo.run(tree, "reset", "--hard", "-q", before)
                 break
+        if merges and not bad:
+            bad = add_what_merges_hold(repo, tree, b, base, before, sha)
+            if bad:
+                repo.run(tree, "reset", "--hard", "-q", before)
         if bad:
             out.conflicts[b] = bad
+            continue
+        if not commits and repo.out(tree, "rev-parse", "HEAD") == before:
+            out.empty.append(b)
             continue
         out.order.append(b)
         out.tips[b] = repo.out(tree, "rev-parse", "HEAD")

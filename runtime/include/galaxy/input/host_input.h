@@ -111,6 +111,10 @@ void note_keyboard_input() noexcept;
 // The key (virtual-key code) is one the keyboard's bindings give the game's HOME (its letter places read on the
 // keyboard in use): the HOME Menu closes with the key that opened it.
 [[nodiscard]] bool key_opens_home(std::uintptr_t virtual_key) noexcept;
+// What the keyboard in use prints on the key a Key or KeyPosition binding names (input::printed_key_name writes it for a
+// menu): the layout's character for a letter or punctuation key, 0 for a key with a name of its own or where the host
+// cannot ask the layout (iOS).
+[[nodiscard]] char16_t key_character(input::InputSource source) noexcept;
 // The system lists a keyboard or a mouse.
 [[nodiscard]] bool keyboard_or_mouse_attached() noexcept;
 // The system lists a mouse (a keyboard alone is none).

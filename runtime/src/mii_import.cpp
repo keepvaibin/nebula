@@ -218,7 +218,7 @@ void load(Library& lib) {
         // again. Damaged is only a file that was read whole and is not a library.
         std::string bytes;
         const io::ReadResult result = io::read_file(lib.file, bytes);
-        if (result != io::ReadResult::Read || bytes.size() > kMiiFileLimit) {
+        if (result != io::ReadResult::Found || bytes.size() > kMiiFileLimit) {
             lib.loaded = false;
             lib.unknown = true;
             return;

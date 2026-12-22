@@ -112,6 +112,24 @@ std::optional<InstalledInfo> InstalledInfo::Read(const InstallLayout& layout) {
     }
 }
 
+std::optional<wstring> InstallEngine::InstalledVersion(const InstallLayout& layout) {
+    if (const std::optional<InstalledInfo> current = InstalledInfo::Read(layout)) return current->Version;
+    std::optional<wstring> newest;
+    if (!DirExists(layout.Versions())) return newest;
+    for (const wstring& dir : ListDirs(layout.Versions(), false)) {
+        const wstring name = FileName(dir);
+        if (name.find(L".replaced-") != wstring::npos || !FileExists(PathCombine(dir, L"install.json"))) continue;
+        if (!newest || CompareReleaseVersions(name, *newest) > 0) newest = name;
+    }
+    return newest;
+}
+
+std::optional<wstring> InstallEngine::NewerInstalled(const InstallLayout& layout) {
+    std::optional<wstring> installed = InstalledVersion(layout);
+    if (installed && CompareReleaseVersions(*installed, build::kVersion) <= 0) installed.reset();
+    return installed;
+}
+
 const std::vector<wstring>& RunningPrograms() {
     static const std::vector<wstring> names = {L"Nebula",       L"Nebula-x86-64-v2", L"NebulaVk",       L"NebulaVk-x86-64-v2",
                                                L"NebulaD11",    L"NebulaD11-x86-64-v2", L"NebulaNative", L"NebulaRuntime",
@@ -379,7 +397,7 @@ namespace snapshot {
 namespace {
 constexpr long long kSmallFile = 1LL << 20;
 constexpr long long kModsBudget = 64LL << 20;
-constexpr size_t kKeptCopies = 2;
+constexpr size_t kKeptCopies = 3;
 
 wstring Folder() { return PathCombine(paths::DataRoot(), L"update-backup"); }
 
@@ -413,38 +431,65 @@ int CopyModsFiles(const wstring& mods, const wstring& target, const std::functio
     return copied;
 }
 
-void Prune(const wstring& keep, const std::function<void(const wstring&)>& log) {
-    struct Copy {
-        wstring path;
-        FILETIME created;
-    };
-    std::vector<Copy> copies;
+// The copies, newest first: the folders named for a version (a number first). A half copy and a folder of another name are none.
+std::vector<wstring> Copies() {
+    std::vector<std::pair<FILETIME, wstring>> found;
+    if (!DirExists(Folder())) return {};
     for (const wstring& dir : ListDirs(Folder(), false)) {
-        if (EndsWith(dir, L".partial")) continue;
+        const wstring name = FileName(dir);
+        if (name.empty() || name[0] < L'0' || name[0] > L'9' || EndsWith(dir, L".partial")) continue;
         WIN32_FILE_ATTRIBUTE_DATA data{};
-        if (GetFileAttributesExW(dir.c_str(), GetFileExInfoStandard, &data)) copies.push_back({dir, data.ftCreationTime});
+        if (GetFileAttributesExW(dir.c_str(), GetFileExInfoStandard, &data)) found.push_back({data.ftCreationTime, dir});
     }
-    std::sort(copies.begin(), copies.end(), [](const Copy& a, const Copy& b) { return CompareFileTime(&a.created, &b.created) > 0; });
-    for (size_t i = kKeptCopies; i < copies.size(); i++) {
-        if (IEquals(FullPath(copies[i].path), FullPath(keep))) continue;
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return CompareFileTime(&a.first, &b.first) > 0; });
+    std::vector<wstring> copies;
+    for (const auto& [created, dir] : found) copies.push_back(dir);
+    return copies;
+}
+
+// Two folders hold the same files with the same bytes.
+bool SameFiles(const wstring& a, const wstring& b) {
+    const std::vector<wstring> first = ListFiles(a, true);
+    if (first.size() != ListFiles(b, true).size()) return false;
+    for (const wstring& file : first) {
+        const wstring other = b + file.substr(a.size());
+        if (!FileExists(other) || FileSize(file) != FileSize(other) || ReadAllBytes(file) != ReadAllBytes(other)) return false;
+    }
+    return true;
+}
+
+// The newest copies stay. A copy that holds what the one before it holds takes its place, so that copies of one state push no
+// others out. Says which are kept.
+void Prune(const wstring& newest, const std::function<void(const wstring&)>& log) {
+    const auto remove = [&log](const wstring& copy) {
         try {
-            DeleteTree(copies[i].path);
-            log(L"Removed the older copy " + copies[i].path);
+            DeleteTree(copy);
+            log(L"Removed the older copy " + copy);
         } catch (const std::exception& error) {
-            log(L"Could not remove " + copies[i].path + L": " + ErrorText(error));
+            log(L"Could not remove " + copy + L": " + ErrorText(error));
         }
+    };
+    std::vector<wstring> copies = Copies();
+    if (copies.size() > 1 && IEquals(FullPath(copies[0]), FullPath(newest)) && SameFiles(copies[1], copies[0])) {
+        remove(copies[1]);
+        copies = Copies();
     }
+    wstring kept;
+    for (size_t i = 0; i < copies.size(); i++) {
+        if (i >= kKeptCopies) remove(copies[i]);
+        else kept += (kept.empty() ? L"" : L", ") + FileName(copies[i]);
+    }
+    log(L"The copies kept in " + Folder() + L": " + kept);
 }
 }  // namespace
 
-void Take(const std::optional<wstring>& from, const std::function<void(const wstring&)>& log) {
+std::optional<wstring> Take(const std::optional<wstring>& from, const std::function<void(const wstring&)>& log) {
     wstring data = paths::DataRoot();
-    if (!from || from->empty() || !DirExists(data)) return;
-    wstring target = PathCombine(Folder(), SafeName(*from));
-    if (DirExists(target)) {
-        log(L"The saves and settings were copied aside before: " + target);
-        return;
-    }
+    if (!from || from->empty() || !DirExists(data)) return std::nullopt;
+    // One copy for each update, not one for each version: the version that ran and when.
+    const wstring stamped = PathCombine(Folder(), SafeName(*from) + L"_" + LocalStamp());
+    wstring target = stamped;
+    for (int n = 2; DirExists(target); n++) target = stamped + L"-" + Num(static_cast<long long>(n));
     wstring partial = target + L".partial";
     try {
         if (DirExists(partial)) DeleteTree(partial);
@@ -468,17 +513,19 @@ void Take(const std::optional<wstring>& from, const std::function<void(const wst
         copied += CopyModsFiles(PathCombine(data, L"mods"), PathCombine(partial, L"mods"), log);
         if (copied == 0) {
             DeleteTree(partial);
-            return;
+            return std::nullopt;
         }
         MoveDirectoryInPlace(partial, target);
         log(L"Copied the saves, settings and the mods' small files to " + target + L".");
         Prune(target, log);
+        return target;
     } catch (const std::exception& error) {
         log(L"Could not copy the saves and settings aside (the update goes on; they are not touched): " + ErrorText(error));
         try {
             if (DirExists(partial)) DeleteTree(partial);
         } catch (const std::exception&) {
         }
+        return std::nullopt;
     }
 }
 }  // namespace snapshot
@@ -590,6 +637,11 @@ struct InstallEngine::Impl {
         Log(L"Nebula Setup " + wstring(build::kVersion) + L" (" + build::kCommit + L"), " +
             (request.Mode == InstallMode::Install ? L"Install" : request.Mode == InstallMode::Update ? L"Update" : L"Repair"));
         Log(L"Install folder: " + layout.root);
+        // Before anything changes: an older Nebula over a newer one only when the player said yes to it.
+        if (const std::optional<wstring> newer = InstallEngine::NewerInstalled(layout); newer && !request.Older)
+            Fail(ErrorKind::InvalidOperation,
+                 Of(L"Nebula {0} is installed here. Nebula {1} is older and may not be able to read its saves and settings. Nothing was changed.",
+                    {*newer, build::kVersion}));
         CreateDirs(layout.root);
         // The record that the folder is Setup's comes before anything else in it: an install ended here can be taken up or removed.
         owned::WriteRecord(layout, owned::HasLegacyTools(layout) || HoldsRecompiledVersion(layout));
@@ -850,9 +902,10 @@ struct InstallEngine::Impl {
             if (!StoreOpens(newContent)) Fail(ErrorKind::InvalidData, Of(L"The game files could not be verified. Nothing was changed."));
         }
         CreateDirs(layout.Versions());
-        // The saves, the settings and the mods' small files stay where they are; a copy is taken once, before a new
-        // version can convert anything of them.
-        snapshot::Take(current ? std::optional<wstring>(current->Version) : std::nullopt, [this](const wstring& line) { Log(line); });
+        // The saves, the settings and the mods' small files stay where they are; a copy is taken before every update or repair,
+        // before the version put in can convert anything of them.
+        snapshot::Take(current ? std::optional<wstring>(current->Version) : InstallEngine::InstalledVersion(layout),
+                       [this](const wstring& line) { Log(line); });
         std::optional<wstring> previous;
         if (current) previous = current->Version != build::kVersion ? std::optional<wstring>(current->Version) : current->Previous;
         const wstring replaced = versionDir + kReplaced + NewGuidN().substr(0, 8);
@@ -1098,7 +1151,31 @@ void DeleteQuietly(const wstring& path) {
     } catch (const std::exception&) {
     }
 }
+
+// The shortcut at `path` leads to a file in `root`. One that cannot be read leads nowhere known.
+bool LeadsInto(const wstring& path, const wstring& root) {
+    if (!FileExists(path)) return false;
+    IShellLinkW* link = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return false;
+    wchar_t target[MAX_PATH] = {};
+    IPersistFile* file = nullptr;
+    if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))) {
+        if (SUCCEEDED(file->Load(path.c_str(), STGM_READ)) && FAILED(link->GetPath(target, MAX_PATH, nullptr, SLGP_RAWPATH))) target[0] = L'\0';
+        file->Release();
+    }
+    link->Release();
+    return target[0] != L'\0' && StartsWith(FullPath(target), TrimEnd(FullPath(root), L"\\") + L"\\", true);
+}
 }  // namespace
+
+void RemoveShortcuts(const wstring& startMenu, const wstring& desktopLink, const wstring& root) {
+    for (const wchar_t* name : kStartMenuLinks) {
+        const wstring path = PathCombine(startMenu, name);
+        if (LeadsInto(path, root)) DeleteQuietly(path);
+    }
+    if (DirExists(startMenu) && IsDirectoryEmpty(startMenu)) RemoveEmptyDirectory(startMenu);
+    if (LeadsInto(desktopLink, root)) DeleteQuietly(desktopLink);
+}
 
 std::vector<wstring> Register(const InstallLayout& layout, const wstring& version, bool desktop) {
     std::vector<wstring> failures;
@@ -1118,7 +1195,8 @@ std::vector<wstring> Register(const InstallLayout& layout, const wstring& versio
     link(PathCombine(StartMenuFolder(), L"Nebula.lnk"), starter, L"", layout.root, L"Play Nebula");
     link(PathCombine(StartMenuFolder(), L"Update Nebula.lnk"), layout.SetupCopy(), L"--update", layout.root, L"Check for and install Nebula updates");
     link(PathCombine(StartMenuFolder(), L"Nebula Setup.lnk"), layout.SetupCopy(), L"", layout.root, L"Repair, restore or uninstall Nebula");
-    if (desktop || FileExists(DesktopLink())) link(DesktopLink(), starter, L"", layout.root, L"Play Nebula");
+    // A shortcut of that name that leads elsewhere is the player's: written over only when a desktop shortcut is asked for.
+    if (desktop || LeadsInto(DesktopLink(), layout.root)) link(DesktopLink(), starter, L"", layout.root, L"Play Nebula");
     // Programs earlier versions had: their shortcuts go (LumaLink has a Setup of its own).
     DeleteQuietly(PathCombine(StartMenuFolder(), L"Nebula Settings.lnk"));
     DeleteQuietly(PathCombine(StartMenuFolder(), L"LumaLink.lnk"));
@@ -1151,7 +1229,7 @@ std::vector<wstring> Register(const InstallLayout& layout, const wstring& versio
         Key schemeIcon(wstring(L"Software\\Classes\\") + kLinkScheme + L"\\DefaultIcon");
         schemeIcon.Set(nullptr, icon);
         Key open(wstring(L"Software\\Classes\\") + kLinkScheme + L"\\shell\\open\\command");
-        open.Set(nullptr, L"\"" + starter + L"\" --import \"%1\"");
+        open.Set(nullptr, LinkOpenCommand(starter));
     }
 #endif
     {
@@ -1193,7 +1271,7 @@ wstring SwapContent(const InstallLayout& layout, const wstring& kept) {
 }
 }  // namespace
 
-wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures) {
+wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures, wstring* copy) {
     RequireClosed(layout.root);
     auto current = InstalledInfo::Read(layout);
     if (!current || !current->Previous) Fail(ErrorKind::InvalidOperation, Of(L"No previous version is available."));
@@ -1208,6 +1286,9 @@ wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures) {
     const bool swap = InstallEngine::ContentIdOf(layout.Content()) != reads;
     const std::optional<wstring> kept = swap ? InstallEngine::KeptContent(layout, reads) : std::nullopt;
     if (swap && !kept) refuse();
+    // The version going back may not read what this one saved: the saves and settings as they are now are copied first.
+    const std::optional<wstring> copied = snapshot::Take(current->Version, [](const wstring&) {});
+    if (copy != nullptr) *copy = copied.value_or(L"");
     const wstring aside = swap ? SwapContent(layout, *kept) : wstring();
     try {
         Json record = Json::Object();
@@ -1270,9 +1351,7 @@ void Uninstall(const InstallLayout& layout, bool removeUserData) {
         }
     }
     if (!portable && !paths::LocalAppDataRedirected()) {
-        for (const wchar_t* name : kStartMenuLinks) DeleteQuietly(PathCombine(StartMenuFolder(), name));
-        if (DirExists(StartMenuFolder()) && IsDirectoryEmpty(StartMenuFolder())) RemoveEmptyDirectory(StartMenuFolder());
-        DeleteQuietly(DesktopLink());
+        RemoveShortcuts(StartMenuFolder(), DesktopLink(), layout.root);
         DeleteTreeKey(kUninstallKey);
         DeleteTreeKey(L"Software\\Nebula");
         DeleteTreeKey(wstring(L"Software\\Classes\\") + kLumaFileType);

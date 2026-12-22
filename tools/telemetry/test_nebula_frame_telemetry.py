@@ -1,5 +1,9 @@
+import pathlib
+import sys
 import unittest
-from nebula_frame_telemetry import MAGIC, PACKET, Rates, decode_packet
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from nebula_frame_telemetry import MAGIC, PACKET, Rates, decode_packet  # noqa: E402
 
 
 def packet(seq=1, time=1000, copies=20, first=10, pid=123, creation=456):
@@ -37,4 +41,4 @@ class TelemetryTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    unittest.main(argv=sys.argv[:1])  # the gate names a work folder (--work), which unittest does not know

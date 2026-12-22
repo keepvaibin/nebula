@@ -83,7 +83,7 @@ std::optional<std::vector<fs::path>> asked() {
     std::error_code error;
     if (!fs::exists(ask, error)) return std::nullopt;
     std::string message;
-    if (io::read_file(ask, message) != io::ReadResult::Read) return std::nullopt;
+    if (io::read_file(ask, message) != io::ReadResult::Found) return std::nullopt;
     if (!fs::remove(ask, error)) return std::nullopt;  // its start gave up: it said so
     std::vector<fs::path> opened;
     for (std::size_t at = 0; at < message.size();) {

@@ -301,6 +301,7 @@ galaxy_test(galaxy_frame_schedule_tests SOURCES ${render_src}/frame_schedule_tes
             ${render_src}/present_slots.cpp ${rt}/frame_phase.cpp)
 # The fade's blue-noise tile in its shader is the header's (materials/fade_pattern.hlsl, read as text).
 target_compile_definitions(galaxy_frame_schedule_tests PRIVATE
+    GALAXY_RENDER_SOURCES="${galaxy_root}/runtime/src/render/"
     GALAXY_FADE_PATTERN_HLSL="${galaxy_root}/runtime/src/render/materials/fade_pattern.hlsl")
 # HDR10 with frame generation on the three renderers (W4), read from their sources.
 galaxy_test(galaxy_hdr_frame_generation_tests SOURCES ${render_src}/hdr_frame_generation_tests.cpp)
@@ -309,7 +310,20 @@ target_compile_definitions(galaxy_hdr_frame_generation_tests PRIVATE
     GALAXY_RENDERER_VK_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk.cpp"
     GALAXY_RENDERER_VK_FRAME_CPP="${galaxy_root}/runtime/src/render/vk/renderer_vk_frame.cpp"
     GALAXY_RENDERER_MTL_MM="${galaxy_root}/runtime/src/render/mtl/renderer_mtl.mm"
-    GALAXY_FSR_GENERATION_CORE_INL="${galaxy_root}/runtime/src/render/fsr_frame_generation_core.inl")
+    GALAXY_FSR_GENERATION_CORE_INL="${galaxy_root}/runtime/src/render/fsr_frame_generation_core.inl"
+    GALAXY_FSR_GENERATION_VK_CPP="${galaxy_root}/runtime/src/render/vk/fsr_frame_generation_vk.cpp")
+# AMD's frame generation across a cut, against AMD's headers and none of its libraries.
+set(ffx_headers "")
+if(TARGET nebula_fidelityfx)
+    get_target_property(ffx_headers nebula_fidelityfx INTERFACE_SYSTEM_INCLUDE_DIRECTORIES)
+endif()
+if(ffx_headers)
+    galaxy_test(galaxy_fsr_generation_tests SOURCES ${render_src}/fsr_generation_tests.cpp)
+    target_include_directories(galaxy_fsr_generation_tests SYSTEM PRIVATE ${ffx_headers})
+    target_compile_definitions(galaxy_fsr_generation_tests PRIVATE
+        GALAXY_RENDERER_D3D12_CPP="${galaxy_root}/runtime/src/render/renderer_d3d12.cpp"
+        GALAXY_FSR_GENERATION_VK_CPP="${galaxy_root}/runtime/src/render/vk/fsr_frame_generation_vk.cpp")
+endif()
 # The GPU's time by pass, one copy for the four renderers (P-022).
 galaxy_test(galaxy_gpu_pass_times_tests SOURCES ${render_src}/gpu_pass_times_tests.cpp ${render_src}/gpu_pass_times.cpp)
 # The temporal upscaler's hold on generated frames ends (header-only).
@@ -339,7 +353,7 @@ target_include_directories(galaxy_retire_ring_tests PRIVATE "${galaxy_root}/runt
 galaxy_test(galaxy_material_block_tests SOURCES ${render_src}/core/material_block_tests.cpp ${render_src}/frame_interpolation.cpp
     ${render_src}/affine.cpp)
 target_include_directories(galaxy_material_block_tests PRIVATE "${galaxy_root}/runtime/src" "${galaxy_root}/native/include")
-# The walker builds every sampler through keeps_first_level and keys its caches by the look (draw_walker.cpp, read as text).
+# The walker builds every sampler through take_made_levels and keys its caches by the look (draw_walker.cpp, read as text).
 target_compile_definitions(galaxy_material_block_tests PRIVATE
     GALAXY_DRAW_WALKER_CPP="${galaxy_root}/runtime/src/render/core/draw_walker.cpp")
 galaxy_test(galaxy_model_sections_tests SOURCES ${render_src}/core/model_sections_tests.cpp)
