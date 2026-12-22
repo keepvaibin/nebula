@@ -35,6 +35,20 @@ void MultiEmitter::setGlobalScale(const Vec3f& rScale, s32 idx) {
     forEachValid(idx, [&](ParticleEmitter* pEmitter) { pEmitter->setGlobalScale(rScale); });
 }
 
+// The scale of the emission under way: it lasts as long as its emitters do, and the next emission starts at 1 again.
+void MultiEmitter::setEmitScale(f32 scale, s32 idx) {
+    forEachValid(idx, [&](ParticleEmitter* pEmitter) { mCallBack->setEmitScale(pEmitter->mEmitter, scale); });
+}
+
+// For the particles made from here on.
+void MultiEmitter::setLifeTime(s16 steps, s32 idx) {
+    forEachValid(idx, [&](ParticleEmitter* pEmitter) { pEmitter->mEmitter->setLifeTime(steps); });
+}
+
+void MultiEmitter::setEaseIn(f32 share, s32 idx) {
+    forEachValid(idx, [&](ParticleEmitter* pEmitter) { pEmitter->mEmitter->setEaseIn(share); });
+}
+
 void MultiEmitter::setGlobalSRTMatrix(const Mtx pMtx, s32 idx) {
     forEachValid(idx, [&](ParticleEmitter* pEmitter) { pEmitter->setGlobalSRTMatrix(pMtx); });
 }

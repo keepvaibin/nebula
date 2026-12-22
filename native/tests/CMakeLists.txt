@@ -274,6 +274,12 @@ native_test(native_story_event_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/story_ev
 # P-204 (G8.4): two joint names whose hashes share their low 16 bits each find their own sound box.
 native_test(native_name_match_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/name_match_tests.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/name_match_stubs.cpp" "${game_src}/GameAudio/AudSeKeeper.cpp" "${game_src}/Util/HashUtil.cpp")
+# The scale an effect is asked for with holds while its emitter follows its host's (a Star Bit's twinkle did not), and the
+# twinkle's size, length and fade: the game's own effect and particle files over stand-ins for the rest.
+native_test(native_effect_scale_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/effect_scale_tests.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/effect_scale_stubs.cpp" "${game_src}/Util/EffectUtil.cpp" "${game_src}/Effect/MultiEmitterCallBack.cpp"
+    "${game_src}/Effect/MultiEmitterAccess.cpp" "${game_src}/Effect/ParticleEmitter.cpp" "${game_src}/Particle/EmitterCore.cpp"
+    "${game_src}/Particle/EmitterDynamics.cpp" "${game_src}/Particle/ExtraShape.cpp" "${game_src}/Particle/ParticleMath.cpp")
 # P-232's faults in the save, and its records (G8.1a, G8.1b): the event values, a record's or an old chunk's read and the
 # file's load, a file's room, two archive names with one hash, and two event flags with one save hash.
 native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"

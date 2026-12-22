@@ -951,11 +951,7 @@ void ParticleResource::calc_p(EmitterWork* work, ParticleCore* ptcl) {
     if (p.mPrm) {
         ParticleCalcPrm(work, ptcl);
     }
-    if (p.mAlpha == Alpha_Flick) {
-        ParticleCalcAlphaFlickAnm(work, ptcl);
-    } else if (p.mAlpha == Alpha_Anim) {
-        ParticleCalcAlphaAnm(work, ptcl);
-    }
+    ParticleCalcAlpha(work, ptcl);
     texIdx(p.mTexIdx, work, ptcl);
 }
 

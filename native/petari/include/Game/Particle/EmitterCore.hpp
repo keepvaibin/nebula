@@ -154,6 +154,9 @@ public:
     void setLifeTime(s16 lifetime) {
         mLifeTime = lifetime;
     }
+    void setEaseIn(f32 share) {
+        mEaseIn = share;
+    }
 
     void setGlobalScale(const Vec3f& scale) {
         mGlobalScl.set(scale);
@@ -253,6 +256,10 @@ public:
     Vec3f mGlobalScl;
     Vec3f mGlobalTrs;
     Vec2f mGlobalPScl;
+    // This emission's own scale (MR::emitEffectWithScale), on top of its host's and its effect's; 1 when none was asked.
+    f32 mEmitScale;
+    // The share of a particle's life in which it grows and brightens to its full size and alpha; 0: full at once.
+    f32 mEaseIn;
     NebulaColor8 mGlobalPrmClr;
     NebulaColor8 mGlobalEnvClr;
     SingleEmitter* mpUserWork;

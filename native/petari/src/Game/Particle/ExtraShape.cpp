@@ -2,6 +2,7 @@
 #include <nebula_geometry.hpp>
 #include "Game/Particle/EmitterCore.hpp"
 #include "Game/Particle/ParticleCore.hpp"
+#include "Game/Particle/ParticleEase.hpp"
 
 void ParticleCalcScaleX(EmitterWork* work, ParticleCore* ptcl) {
     ExtraShape* esp = work->mpRes->getEsp();
@@ -27,6 +28,30 @@ void ParticleCalcScaleY(EmitterWork* work, ParticleCore* ptcl) {
 
 void ParticleCalcScaleCopy(EmitterWork* /*work*/, ParticleCore* ptcl) {
     ptcl->mParticleScaleY = ptcl->mParticleScaleX;
+}
+
+// Over the first `share` of its life the particle grows and brightens from nothing to what its animations gave it this
+// step. What no animation writes each step is taken from its start, so the share is never applied twice.
+void ParticleCalcEaseIn(EmitterWork* work, ParticleCore* ptcl) {
+    const ParticleResource::Plan& rPlan = work->mpRes->mPlan;
+    const f32 in = ParticleEase::in(ptcl->mAge, ptcl->mLifeTime, work->mpEmtr->mEaseIn);
+    ptcl->mParticleScaleX = in * (rPlan.mScaleX ? ptcl->mParticleScaleX : ptcl->mScaleOut);
+    ptcl->mParticleScaleY = in * (rPlan.mScaleY != ParticleResource::ScaleY_None ? ptcl->mParticleScaleY : ptcl->mScaleOut);
+    ptcl->mPrmColorAlphaAnm =
+        nebula_f32_to_u8(in * (rPlan.mAlpha != ParticleResource::Alpha_None ? static_cast< f32 >(ptcl->mPrmColorAlphaAnm) : 255.0f));
+}
+
+// The particle's alpha animation, then the emitter's ease-in over it and the size made before it.
+void ParticleCalcAlpha(EmitterWork* work, ParticleCore* ptcl) {
+    const u8 alpha = work->mpRes->mPlan.mAlpha;
+    if (alpha == ParticleResource::Alpha_Flick) {
+        ParticleCalcAlphaFlickAnm(work, ptcl);
+    } else if (alpha == ParticleResource::Alpha_Anim) {
+        ParticleCalcAlphaAnm(work, ptcl);
+    }
+    if (work->mpEmtr->mEaseIn > 0.0f) {
+        ParticleCalcEaseIn(work, ptcl);
+    }
 }
 
 void ParticleCalcScaleAnmNormal(EmitterWork* work, ParticleCore* ptcl) {

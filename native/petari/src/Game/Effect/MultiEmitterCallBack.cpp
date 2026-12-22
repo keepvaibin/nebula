@@ -85,6 +85,25 @@ void MultiEmitterCallBack::setBaseScale(f32 scale) {
     mBaseScale = scale;
 }
 
+void MultiEmitterCallBack::setEmitScale(EmitterCore* pEmitter, f32 emitScale) {
+    pEmitter->mEmitScale = emitScale;
+
+    // What this emission's emitters are drawn at from now on. Those that follow the host's scale have it made again every
+    // step (setScale); the others keep this.
+    Vec3f scale(1.0f, 1.0f, 1.0f);
+    if (follows(true).mScale || follows(false).mScale) {
+        if (mHostScale != nullptr) {
+            scale.set(*mHostScale);
+        } else {
+            Rot3f rotation;
+            Vec3f translation;
+            ParticleMath::splitSRT(mHostMtx, rotation, &scale, &translation);
+        }
+    }
+    scale.scale(mBaseScale * emitScale);
+    pEmitter->setGlobalScale(scale);
+}
+
 void MultiEmitterCallBack::forceFollowOn() {
     turnFlagOn(FORCE_FOLLOW_ON);
 }
@@ -195,7 +214,8 @@ void MultiEmitterCallBack::followHostSRT(EmitterCore* pEmitter, const Follow& rF
     setScale(pEmitter, Vec3f(1.0f, 1.0f, 1.0f), rFollow.mScale, atCreate);
 }
 
-// A host scale vector wins over the matrix's.
+// The host's scale (a scale vector wins over the matrix's) times the effect's base scale times this emission's own
+// (emitEffectWithScale), which each step's follow used to write over.
 void MultiEmitterCallBack::setScale(EmitterCore* pEmitter, const Vec3f& rHostScale, bool followScale, bool atCreate) {
     Vec3f scale(rHostScale);
 
@@ -204,12 +224,10 @@ void MultiEmitterCallBack::setScale(EmitterCore* pEmitter, const Vec3f& rHostSca
             scale.set(*mHostScale);
         }
 
-        if (isFlagOn(BASE_SCALE)) {
-            scale.scale(mBaseScale);
-        }
+        scale.scale(mBaseScale * pEmitter->mEmitScale);
         pEmitter->setGlobalScale(scale);
     } else if (atCreate && isFlagOn(BASE_SCALE)) {
-        scale.setAll< f32 >(mBaseScale);
+        scale.setAll< f32 >(mBaseScale * pEmitter->mEmitScale);
         pEmitter->setGlobalScale(scale);
     }
 }
