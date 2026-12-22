@@ -1420,6 +1420,7 @@ impl Gathered {
     /// model the tables do not know.
     pub fn model(&mut self, file: &str, hash: u64, ir: &ModelIr, tables: &Tables, written: &Written) -> Option<(Vec<Vec<f64>>, Vec<u32>)> {
         let model = stem(file);
+        let ir = &*written.turned_on(&model, ir);
         let made = Laid::new(ir)
             .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
             .with_context(|| file.to_string());
@@ -1513,7 +1514,7 @@ pub fn gather(disc: &Path, tables: &Tables) -> Result<Gathered> {
         // C-13: the file's kind, by its ending.
         let lower = file.to_ascii_lowercase();
         if lower.ends_with(".brk") {
-            written.add(&super::clip::read(&bytes).with_context(|| file.to_string())?);
+            written.add(file, &super::clip::read(&bytes).with_context(|| file.to_string())?);
         } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
             written.add_moves(file, &super::clip::read(&bytes).with_context(|| file.to_string())?);
         }

@@ -1633,6 +1633,148 @@ std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t c
     return links;
 }
 
+std::vector<RtGlowLink> rt_ribbon_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const std::uint32_t* indices,
+                                        std::uint32_t index_count, const float (*rows)[4]) {
+    constexpr std::uint32_t kMostPairs = 4096u;
+    const std::uint32_t pairs = count / 2u;
+    if (indices == nullptr || index_count < 3u || count % 2u != 0u || pairs < 2u || pairs > kMostPairs) {
+        return {};
+    }
+    // Which pairs the triangles join: a strip's each to the next. Any other join is no ribbon's.
+    std::vector<bool> joined(pairs, false);
+    for (std::uint32_t t = 0; t + 2u < index_count; t += 3u) {
+        const std::uint32_t a = indices[t], b = indices[t + 1u], c = indices[t + 2u];
+        if (std::max({a, b, c}) >= count) {
+            return {};
+        }
+        const std::uint32_t first = std::min({a, b, c}) / 2u, last = std::max({a, b, c}) / 2u;
+        if (last > first + 1u) {
+            return {};
+        }
+        if (last > first) {
+            joined[first] = true;
+        }
+    }
+    using Point = std::array<double, 3>;
+    const auto apart = [](const Point& a, const Point& b) {
+        const double d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        return std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    };
+    const auto corner = [&](std::uint32_t v) {
+        float p[3];
+        std::memcpy(p, vertices + std::size_t{v} * stride, sizeof(p));
+        Point w;
+        for (unsigned r = 0; r < 3u; ++r) {
+            w[r] = double{rows[r][0]} * p[0] + double{rows[r][1]} * p[1] + double{rows[r][2]} * p[2] + rows[r][3];
+        }
+        return w;
+    };
+    struct Line {
+        std::vector<Point> at;      // its posts' middles
+        std::vector<double> width;  // the farthest corner from each
+    };
+    std::vector<Line> lines;
+    double across = 0.0, length = 0.0;
+    std::size_t spans = 0;
+    for (std::uint32_t n = 0; n < pairs; ++n) {
+        const Point a = corner(2u * n), b = corner(2u * n + 1u);
+        const Point mid = {0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])};
+        if (!std::isfinite(mid[0] + mid[1] + mid[2])) {
+            return {};
+        }
+        if (n == 0u || !joined[n - 1u]) {
+            lines.emplace_back();
+        } else {
+            length += apart(lines.back().at.back(), mid);
+            ++spans;
+        }
+        lines.back().at.push_back(mid);
+        lines.back().width.push_back(0.5 * apart(a, b));
+        across += apart(a, b);
+    }
+    std::erase_if(lines, [](const Line& l) { return l.at.size() < 2u; });
+    if (spans == 0u || lines.empty() || length / static_cast<double>(spans) < 0.75 * across / pairs) {
+        return {};
+    }
+    // Strips that run beside one another, post by post within two spans, are one line at their middle: a wire's crossed planes, and the wires.
+    const double beside = 2.0 * std::max(length / static_cast<double>(spans), across / pairs);
+    std::vector<Line> whole;
+    for (std::vector<bool> taken(lines.size(), false); std::find(taken.begin(), taken.end(), false) != taken.end();) {
+        std::vector<std::size_t> group = {static_cast<std::size_t>(std::find(taken.begin(), taken.end(), false) - taken.begin())};
+        taken[group[0]] = true;
+        for (std::size_t g = 0; g < group.size(); ++g) {
+            for (std::size_t o = 0; o < lines.size(); ++o) {
+                const Line &one = lines[group[g]], &other = lines[o];
+                bool near = !taken[o] && other.at.size() == one.at.size();
+                for (std::size_t n = 0; near && n < one.at.size(); ++n) {
+                    near = apart(one.at[n], other.at[n]) <= beside;
+                }
+                if (near) {
+                    taken[o] = true;
+                    group.push_back(o);
+                }
+            }
+        }
+        Line sum;
+        sum.at.assign(lines[group[0]].at.size(), Point{});
+        sum.width.assign(sum.at.size(), 0.0);
+        for (std::size_t n = 0; n < sum.at.size(); ++n) {
+            for (const std::size_t g : group) {
+                for (unsigned r = 0; r < 3u; ++r) {
+                    sum.at[n][r] += lines[g].at[n][r] / static_cast<double>(group.size());
+                }
+            }
+            for (const std::size_t g : group) {
+                sum.width[n] = std::max(sum.width[n], apart(sum.at[n], lines[g].at[n]) + lines[g].width[n]);
+            }
+        }
+        whole.push_back(std::move(sum));
+    }
+    std::size_t together = 1u;  // spans a link
+    const auto links_of = [&](std::size_t by) {
+        std::size_t links = 0;
+        for (const Line& l : whole) {
+            links += (l.at.size() - 1u + by - 1u) / by;
+        }
+        return links;
+    };
+    while (links_of(together) > kRtGlowChainMost) {
+        if (together > kMostPairs) {
+            return {};  // more lines than links
+        }
+        ++together;
+    }
+    std::vector<RtGlowLink> links;
+    for (const Line& l : whole) {
+        const std::size_t last = l.at.size() - 1u;
+        for (std::size_t from = 0; from < last; from += together) {
+            const std::size_t to = std::min(from + together, last);
+            double run = 0.0, mid[3]{}, thick = 0.0;
+            for (std::size_t n = from; n < to; ++n) {
+                const double span = apart(l.at[n], l.at[n + 1u]);
+                run += span;
+                for (unsigned r = 0; r < 3u; ++r) {
+                    mid[r] += span * 0.5 * (l.at[n][r] + l.at[n + 1u][r]);
+                }
+                thick = std::max({thick, l.width[n], l.width[n + 1u]});
+            }
+            const double chord = apart(l.at[from], l.at[to]);
+            if (!(run > 1.0) || !(chord > 1e-3 * run)) {
+                continue;  // posts in one place (a moving rail's past its end)
+            }
+            RtGlowLink link{};
+            for (unsigned r = 0; r < 3u; ++r) {
+                link.at[r] = static_cast<float>(mid[r] / run);
+                link.way[r] = static_cast<float>((l.at[to][r] - l.at[from][r]) / chord);
+            }
+            link.half = std::min(static_cast<float>(0.5 * run), kRtTubeMostHalf);
+            link.radius = std::clamp(static_cast<float>(thick), kRtGlowChainNarrowest, kRtGlowMostRadius);
+            links.push_back(link);
+        }
+    }
+    return links;
+}
+
 std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
     std::vector<float> at(chain.size() * 3u), size(chain.size());
     for (std::size_t c = 0; c < chain.size(); ++c) {

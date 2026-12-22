@@ -995,7 +995,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
     // reads of each material, a record a material and then the stage copies they point at (rt_measure.rs). Written
     // after every raster section, so the bytes before it are the model's own; none for a model with no materials.
     let at = (b.at() + 3) & !3;
-    if let Some(section) = tracer.then(|| super::rt_measure::rtmt(ir, stem, &meshes, at)).flatten() {
+    if let Some(section) = tracer.then(|| super::rt_measure::rtmt(&written.turned_on(stem, ir), stem, &meshes, at)).flatten() {
         b.align(4);
         b.0.extend_from_slice(&section);
         table.push(Section { name: *b"RTMT", flags: 0, at, size: b.at() - at, count: ir.materials.len() as u32, stride: super::rt_measure::RTMT_BYTES as u32 });
