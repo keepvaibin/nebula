@@ -140,16 +140,18 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
         // first, whatever the game paints over it (a cage's program paints the copy of the frame it is drawn over, which
         // the tracer does not lay: through that paint the crystals read cream); else the pixel's own colour; else white.
         const uint colour = g_items.Load(at + 48u);
-        const float3 art = configured ? rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f)
-                           : own      ? rt_lin(layer.rgb)
-                                      : float3(1.0f, 1.0f, 1.0f);
+        // A black cast is none (no stone passes nothing: the green warp star's row): the pixel's paint instead.
+        const bool black = (colour & 0xFFFFFFu) == 0u;
+        const float3 art = configured && !black ? rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f)
+                           : own || (black && layer.a > 0.5f * kRtLayerOwn) ? rt_lin(layer.rgb)
+                                                                            : float3(1.0f, 1.0f, 1.0f);
         return clamp(art / max(max(art.r, max(art.g, art.b)), 0.002f), 1e-4f, 1.0f);
     }
     const float ior = rt_clear_ior(at);
     const uint colour = g_items.Load(at + 48u);
-    // A row's cast is its colour; a white one says only how clear, and the art keeps the colour (the Observatory's pink
-    // walkway, whose row is a pane's; the blue ice blocks).
-    const bool cast_given = configured && (colour & 0xF0F0F0u) != 0xF0F0F0u;
+    // A row's cast is its colour; a white one says only how clear and a black one nothing, and the art keeps the colour
+    // then (the Observatory's pink walkway, whose row is a pane's; the blue ice blocks).
+    const bool cast_given = configured && (colour & 0xF0F0F0u) != 0xF0F0F0u && (colour & 0xFFFFFFu) != 0u;
     const bool painted = own || (!cast_given && layer.a > 0.5f * kRtLayerOwn);
     const float3 cast = painted ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
     if (cast_given || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
