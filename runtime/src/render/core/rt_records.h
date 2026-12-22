@@ -80,7 +80,8 @@ struct RtWhiteHeld {
     float sun = 0.0f, sky = 0.0f;  // 0: all of its colour is kept; 1: grey
 };
 [[nodiscard]] RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept;
-// By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it.
+// By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it, where that stays
+// over kRtOpenShare: the shade is never under the open stage's floor.
 inline constexpr float kRtSunToSky = 4.5f;
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage

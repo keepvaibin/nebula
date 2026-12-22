@@ -2138,13 +2138,24 @@ void test_shader_guard() {
     check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),item,n),1.0f/c_ior);") != std::string::npos &&
               walk.find("unbent") == std::string::npos && walk.find("kWaterWaveBend") == std::string::npos,
           "water: what lies under it is seen by Snell's law at its face, a ball of it a lens");
+    const std::string bend = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_bend_face("));
+    check(bend.find("constintwhole=max(kBendPixelsLeast,int(h_)/kBendLinesEach);") != std::string::npos,
+          "water: the face it bends by is as wide on the picture at every size, so fish under it are not torn");
     check(walk.find("if(own_met&&ring_on_rail(rt_item_ring(at))){") != std::string::npos && walk.find("rail_water(") == std::string::npos &&
               walk.find("kTubeBody") == std::string::npos && walk.find("kTubeBedLit") == std::string::npos &&
               walk.find("kTubeTint") == std::string::npos &&
               squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("kRailMirror") == std::string::npos,
           "water: a channel is its own ring's, clear as the stage's water, with no colour written for it");
-    check(squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow(")).find("sun*(mu*water_entry(mu))") != std::string::npos,
-          "water: its own light weighs the sun by its height");
+    // The light a water body scatters back weighs the sun by its height over the stage's water, and comes in from above
+    // all along the way, not through the face looked through: by that face's own normal a ring's side wall and far rim,
+    // seen along the water, had the sky's light alone and drew a nearly black band.
+    {
+        const std::string glow = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow("));
+        check(glow.find("constfloat3diffuse=max(g_sky_light.rgb,0.0f)+max(g_sun_light.rgb,0.0f)*lerp(float3(1.0f,1.0f,1.0f),sun_v,level)*rt_sun_into_water();") !=
+                      std::string::npos &&
+                  glow.find("water_entry(mu)") == std::string::npos,
+              "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
+    }
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
@@ -5124,6 +5135,22 @@ void test_clear_bodies() {
               clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
               clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
+    // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
+    // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.
+    const std::size_t bounds_at = clear.find("staticconstfloatkGlassSkyEmpty=");
+    float empty_most = 1.0f, drawn_least = 1.0f;
+    if (bounds_at != std::string::npos) {
+        const std::string bounds = clear.substr(bounds_at, clear.find(';', bounds_at) - bounds_at);
+        empty_most = std::stof(bounds.substr(bounds.find('=') + 1));
+        drawn_least = std::stof(bounds.substr(bounds.find("kGlassSkyDrawn=") + 15));
+    }
+    check(empty_most > 0.001f && drawn_least < 0.033f && empty_most < drawn_least &&
+              clear.find("return1.0f-smoothstep(kGlassSkyEmpty,kGlassSkyDrawn,drawn);") != std::string::npos &&
+              clear.find("returnmax(g_sun_light.rgb,0.0f)*light*glass_empty_sky(dir);") != std::string::npos,
+          "glass: a flat pane under a dark blue sky mirrors that sky, not a white studio plate");
+    check(clear.find("constfloatfloor_=smoothstep(0.995f,0.999f,dot(n,up));") != std::string::npos &&
+              clear.find("(1.0f-floor_)*(kGlassFill*") != std::string::npos,
+          "glass: on a floor in black space the studio's fill and strip do not lie over the pane as one white plate");
 }
 
 void test_water_owner() {

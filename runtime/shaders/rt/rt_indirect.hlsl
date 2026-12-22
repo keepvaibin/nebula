@@ -195,7 +195,7 @@ void indirect_at(int2 pixel, int2 size) {
         [loop] for (uint look = far_met ? 0u : 1u; look < 2u; ++look) {
             const bool far_look = look == 0u;
             if (!far_look && met == 0u) {
-                fresh.at = from + dir * kIndirectReach;
+                fresh.at = gi_sky_at(from, dir, kIndirectReach);
                 fresh.light = rt_sky_mean();  // nothing at all, no dome: the lighting sky's mean
                 break;
             }
@@ -211,7 +211,7 @@ void indirect_at(int2 pixel, int2 size) {
                 }
                 continue;
             }
-            fresh.at = h.at;
+            fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;
             if (met == 1u || (h.item_flags & kItemSky) != 0u) {
                 fresh.light = rt_sky_lighting(rt_dome_light(h));  // against the dome's mean: rt_count_dome_directions
             } else {

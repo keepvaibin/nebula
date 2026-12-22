@@ -1209,6 +1209,147 @@ void test_tube_is_the_integral() {
     expect(lamp_off < 0.01, "a tube of no length is the lamp");
 }
 
+// An electric rail as ElectricRail.cpp writes it: a post every 200 units, at each the four corners of two crossed strips 30 units out, and
+// `wires` of them 100 units one over the other. Bent to a ring, or straight along x. A moving one's posts past its end stand on it.
+std::vector<float> electric_rail(int posts, int wires, float radius, int past_its_end = 0) {
+    std::vector<float> rail;
+    for (const bool flat : {true, false}) {
+        for (int w = 0; w < wires; ++w) {
+            const float up = 60.0f + 100.0f * static_cast<float>(w);
+            for (int n = 0; n <= posts + past_its_end; ++n) {
+                const int post = std::min(n, posts);
+                const float a = 6.2831853f * static_cast<float>(post) / static_cast<float>(posts);
+                for (const float out : {30.0f, -30.0f}) {
+                    const float side = flat ? out : 0.0f, lift = up + (flat ? 0.0f : out);
+                    if (radius > 0.0f) {
+                        rail.insert(rail.end(), {(radius + side) * std::cos(a), lift, (radius + side) * std::sin(a)});
+                    } else {
+                        rail.insert(rail.end(), {200.0f * static_cast<float>(post) - 100.0f * static_cast<float>(posts), lift, side});
+                    }
+                }
+            }
+        }
+    }
+    return rail;
+}
+
+// The chain of strips of `strip` vertices each, drawn as the game's kept strips are (three indices a triangle).
+std::vector<galaxy::render::core::RtGlowLink> chain_of_strips(const std::vector<float>& vertices, std::uint32_t strip) {
+    std::vector<std::uint32_t> indices;
+    const auto count = static_cast<std::uint32_t>(vertices.size() / 3u);
+    for (std::uint32_t first = 0; first < count; first += strip) {
+        for (std::uint32_t n = 0; n + 2u < strip; ++n) {
+            indices.insert(indices.end(), {first + n, first + n + 1u + n % 2u, first + n + 2u - n % 2u});
+        }
+    }
+    return galaxy::render::core::rt_ribbon_chain(reinterpret_cast<const std::byte*>(vertices.data()), count, 12u, indices.data(),
+                                                 static_cast<std::uint32_t>(indices.size()), kRingEye);
+}
+
+// The same rail as it is: one link from each post to the next, at the wires' middle height.
+std::vector<galaxy::render::core::RtGlowLink> rail_spans(int posts, int wires, float radius) {
+    std::vector<galaxy::render::core::RtGlowLink> spans;
+    const float up = 60.0f + 50.0f * static_cast<float>(wires - 1);
+    const auto post = [&](int n) {
+        const float a = 6.2831853f * static_cast<float>(n) / static_cast<float>(posts);
+        return radius > 0.0f ? std::array<float, 3>{radius * std::cos(a), up, radius * std::sin(a)}
+                             : std::array<float, 3>{200.0f * static_cast<float>(n) - 100.0f * static_cast<float>(posts), up, 0.0f};
+    };
+    for (int n = 0; n < posts; ++n) {
+        const auto from = post(n), to = post(n + 1);
+        const float d[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        galaxy::render::core::RtGlowLink link{};
+        for (unsigned r = 0; r < 3u; ++r) {
+            link.at[r] = 0.5f * (from[r] + to[r]);
+            link.way[r] = d[r] / length;
+        }
+        link.half = 0.5f * length;
+        link.radius = 30.0f + 50.0f * static_cast<float>(wires - 1);
+        spans.push_back(link);
+    }
+    return spans;
+}
+
+// Dreadnought's rails on the saucer: rings of 22 and of 30 posts, two wires. A post's own corners lie across the rail, one wire over the other:
+// taken for the line, each post was a pool of light on the floor (12-22). The light of a rail's chain is that of its spans, whatever its wires
+// and however many posts share a link.
+void test_electric_rail_lights_evenly() {
+    double worst = 0.0, shared = 0.0, uneven = 0.0, along = 0.0, candela_off = 0.0;
+    std::size_t most = 0;
+    // The light of `list` off that of the rail's own spans, at most, over the places.
+    const auto off_the_spans = [&](const auto& list, const auto& spans, const std::vector<std::array<double, 3>>& places) {
+        double off = 0.0;
+        for (const std::array<double, 3>& p : places) {
+            off = std::max(off, std::fabs(floor_light(list, {p[0], p[1], p[2]}) / floor_light(spans, {p[0], p[1], p[2]}) - 1.0));
+        }
+        return off;
+    };
+    for (const int posts : {8, 14, 22, 30, 60, 100}) {
+        for (const int wires : {1, 2, 3}) {
+            const float radius = 200.0f * static_cast<float>(posts) / 6.2831853f;
+            double candela = 0.0;
+            const auto chain = chain_of_strips(electric_rail(posts, wires, radius), 2u * static_cast<std::uint32_t>(posts + 1));
+            const auto list = lit_chain(chain, 200.0f, &candela), spans = lit_chain(rail_spans(posts, wires, radius), 200.0f);
+            std::vector<std::array<double, 3>> places;
+            for (int n = 0; n < 720; ++n) {
+                const double a = 6.283185307 * n / 720.0;
+                for (const double out : {-100.0, 0.0, 100.0}) {
+                    places.push_back({(radius + out) * std::cos(a), 0.0, (radius + out) * std::sin(a)});
+                }
+            }
+            const double off = off_the_spans(list, spans, places), length = 2.0 * posts * radius * std::sin(3.14159265 / posts);
+            std::printf("an electric rail of %d posts in a ring, %d wires: %zu links, at most %.3f off its spans' light round it, (most - least) / mean %.3f, candela %.1f of %.1f\n",
+                        posts, wires, chain.size(), off, round_the_circle(list, radius), candela, 2.0 * length);
+            double& of = posts <= static_cast<int>(galaxy::render::core::kRtGlowChainMost) ? worst : shared;
+            of = std::max(of, off);
+            uneven = std::max(uneven, round_the_circle(list, radius) - round_the_circle(spans, radius));
+            candela_off = std::max(candela_off, std::fabs(candela / (2.0 * length) - 1.0));
+            most = std::max(most, chain.size());
+        }
+    }
+    for (const int posts : {1, 2, 4, 10, 20, 70}) {
+        for (const int wires : {1, 2, 3}) {
+            for (const int past : {0, 3}) {
+                double candela = 0.0;
+                const auto chain = chain_of_strips(electric_rail(posts, wires, 0.0f, past), 2u * static_cast<std::uint32_t>(posts + past + 1));
+                const auto list = lit_chain(chain, 200.0f, &candela), spans = lit_chain(rail_spans(posts, wires, 0.0f), 200.0f);
+                std::vector<std::array<double, 3>> places;
+                for (int x = -100 * posts; x <= 100 * posts; x += 5) {
+                    places.push_back({static_cast<double>(x), 0.0, 80.0});
+                }
+                const double off = off_the_spans(list, spans, places);
+                if (past == 0) {
+                    std::printf("a straight electric rail of %d spans, %d wires: %zu links, at most %.3f off its spans' light, candela %.1f of %.1f\n", posts,
+                                wires, chain.size(), off, candela, 400.0 * posts);
+                }
+                along = std::max(along, off);
+                candela_off = std::max(candela_off, std::fabs(candela / (400.0 * posts) - 1.0));
+                most = std::max(most, chain.size());
+            }
+        }
+    }
+    std::printf("electric rails: at most %.3f off round a ring (%.3f where posts share a link), %.3f more uneven than its spans, %.3f off along a straight "
+                "one, candela off by %.3f, %zu links at most\n",
+                worst, shared, uneven, along, candela_off, most);
+    expect(worst < 0.01 && shared < 0.20 && uneven < 0.05, "an electric rail bent to a ring lights the floor as a ring, not a pool at each post");
+    expect(along < 0.06, "a straight electric rail lights the floor along it, not in pools");
+    expect(candela_off < 0.02 && most <= galaxy::render::core::kRtGlowChainMost, "an electric rail gives its candela a metre over its length once");
+    // What is no ribbon is left to rt_glow_chain: strips further across than along, triangles that join vertices far apart, and none at all.
+    std::vector<float> broad;
+    for (int n = 0; n < 20; ++n) {
+        for (const float side : {100.0f, -100.0f}) {
+            broad.insert(broad.end(), {30.0f * static_cast<float>(n), 0.0f, side});
+        }
+    }
+    const std::uint32_t far_apart[] = {0u, 1u, 9u}, past_them[] = {38u, 39u, 40u};
+    const auto* const bytes = reinterpret_cast<const std::byte*>(broad.data());
+    expect(chain_of_strips(broad, 40u).empty() && galaxy::render::core::rt_ribbon_chain(bytes, 40u, 12u, far_apart, 3u, kRingEye).empty() &&
+               galaxy::render::core::rt_ribbon_chain(bytes, 40u, 12u, past_them, 3u, kRingEye).empty() &&
+               galaxy::render::core::rt_ribbon_chain(bytes, 40u, 12u, nullptr, 0u, kRingEye).empty(),
+           "a mesh that is no ribbon has no ribbon's chain");
+}
+
 // A straight rail lights the floor beside it evenly along it, and a ring that grows keeps its links, their places on it
 // and its light.
 void test_rail_and_growing_ring() {
@@ -1551,6 +1692,7 @@ int main() {
     test_ring_lights_evenly();
     test_ring_mesh_lights_evenly();
     test_tube_is_the_integral();
+    test_electric_rail_lights_evenly();
     test_rail_and_growing_ring();
     test_core_keeps_its_light();
     test_same_as_the_sort();

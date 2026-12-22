@@ -31,6 +31,7 @@
 #include "galaxy/render/game_bloom_shape.h"
 #include "galaxy/render/pbr/display_transform.h"
 #include "galaxy/render/rt/rt_denoiser.h"
+#include "galaxy/render/rt/rt_offset.h"
 
 #include <bit>
 #include <map>
@@ -318,6 +319,29 @@ bool a_traced_glow_is_light() {
     const auto code = [](float light) { return galaxy::pbr::pbr_encode_sdr(galaxy::pbr::pbr_display(galaxy::pbr::float3(light, light, light), 1.0f)).x * 255.0f; };
     const float lamp = code(0.5f * bloom::kGlare * 3.0f), sun = code(0.5f * bloom::kGlare * 15.0f), was = 0.5f * bloom::kLevel1Taps * 42.0f / 255.0f * 255.0f;
     return ok & expect(lamp < 8.0f && sun > 3.0f * lamp && was > 10.0f * lamp, "a lamp glows a little, the sun a lot");
+}
+
+// Our air lies between the eye and a thing that shows itself as it does every surface: the game's picture of lava, a lamp
+// or a lit sign by what the air lets through, the air's own light added. Without it a far glow stood out of the haze at
+// full strength.
+bool the_air_lies_before_a_glow() {
+    const std::string apply = shader("rt_apply.hlsl");
+    const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
+    bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
+    const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "float4(through * air_through, 1.0f)") &&
+                     holds(branch, "float4(hot * air_through, 1.0f), float4(haze"),
+                 "a glow's picture is dimmed by the air and takes the air's light");
+    return ok;
+}
+
+// What lights a wall is what a metal mirrors: a ray that meets no surface takes the lighting sky (the drawn sky and the
+// soft glow where that sky is too dim to light by), mirror rays too, so no metal mirrors black space.
+bool the_mirrors_meet_the_lit_sky() {
+    const std::string shade = shader("rt_shade.hlsli");
+    return expect(holds(shade, "float3 rt_sky_light(float3 dir) {") && holds(shade, "return rt_sky_lit(rt_sky_picture(dir), dir);") &&
+                      holds(shade, "return rt_sky_lit(rt_dome_drawn(h), "),
+                  "a mirror ray's sky is the lighting sky");
 }
 
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
@@ -1061,6 +1085,24 @@ bool only_ground_water_hides_whole_is_left_unlit() {
         }
     }
     return ok && expect(planted, "with no margin, ground left unlit would show at the shore");
+}
+
+// A shadow ray's start over a round thing's flat facet (rt_offset.hlsli lift_toward): the shader's part of the lift is the host's
+// (rt_offset.h), which rt_geometry_tests holds to a leg that stands on its own plank, and the sun's, the lamps' and a hit's ray all take it.
+// With the whole lift for every ray, Mario threw no shadow on what he stood on.
+bool a_shadow_rays_start_is_the_hosts() {
+    const std::string offset = shader("rt_offset.hlsli"), common = shader("rt_common.hlsli"), lamps = shader("rt_lights.hlsl"), shade = shader("rt_shade.hlsli");
+    const std::string own = body(offset, "float lift_toward(float lift, float facing, float away)");
+    bool ok = expect(holds(offset, "kLiftNone = 0.25f, kLiftLeast = 2.0f, kLiftFar = 1.0f / 1024.0f;") && galaxy::render::rt::kLiftNone == 0.25f &&
+                         galaxy::render::rt::kLiftLeast == 2.0f && galaxy::render::rt::kLiftFar == 1.0f / 1024.0f,
+                     "rt_offset.hlsli, rt_offset.h: one set of numbers for the lift");
+    ok &= expect(holds(own, "const float least = min(lift, kLiftLeast + away * kLiftFar);") &&
+                     holds(own, "return lerp(lift, least, smoothstep(0.0f, kLiftNone, facing));") && own.find("return") == own.rfind("return"),
+                 "rt_offset.hlsli lift_toward: the host's rule, and no other way out");
+    ok &= expect(holds(common, "lift_toward(s.lift, dot(s.normal, way), s.away)") && holds(lamps, "lift_toward(g_lamp_facet.w, facing, length(facet))") &&
+                     holds(shade, "lift_toward(s.lift, dot(dir, s.normal), s.away)") && holds(shade, "lift_toward(h.lift, dot(h.ng, sun), length(h.at))"),
+                 "the sun's ray, a lamp's, a bounce's and a hit's take the part their way needs");
+    return ok;
 }
 
 // The sun past the edge of the shade on a body light wanders in (rt_sun.hlsl, rt_reference.hlsl; rt_offset.hlsli rt_wander_lift): the ray
@@ -1886,6 +1928,10 @@ bool the_hot_passes_ask_for_less() {
         return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
+    const auto stands = [](const std::string& text) {
+        return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
+    };
+    ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
     ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
@@ -2013,6 +2059,8 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_air_is_the_one_fog();
     ok &= a_traced_glow_is_light();
+    ok &= the_air_lies_before_a_glow();
+    ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
@@ -2054,6 +2102,7 @@ int main(int argc, char** argv) {
     ok &= the_suns_rays_are_counted_as_taken();
     ok &= a_groups_rays_are_each_traced_once();
     ok &= whole_rows_are_read_wide();
+    ok &= a_shadow_rays_start_is_the_hosts();
     ok &= a_turned_faces_ray_goes_by_its_body();
     ok &= a_lobes_way_is_drawn_once_for_all();
     ok &= two_sun_rays_are_one_whichever_is_first();

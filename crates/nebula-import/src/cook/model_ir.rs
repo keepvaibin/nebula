@@ -365,7 +365,7 @@ pub struct TextureIr {
     pub record: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ArraysIr {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -382,7 +382,7 @@ impl ArraysIr {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ModelIr {
     pub scale_mode: u8,
     pub source_flags: u32,

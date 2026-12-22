@@ -259,6 +259,15 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
+/// Dark Matter's turning gratings are painted by their picture as it is, and the sand planet's thorns are a dull steel.
+#[test]
+fn the_gratings_keep_their_paint_and_the_thorns_are_dull() {
+    let review = ReviewTable::shipped();
+    let row = |model, material| review.merged(model, material).unwrap_or_else(|| panic!("{model} {material}: no row"));
+    assert_eq!(row("darkhopperrotatestepa", "Color01_v").colour, Some([1.0; 3]), "pink, purple, grey and brown, not olive");
+    assert!(row("flexiblesandplanet", "TogeMat_v").roughness.is_some_and(|r| r >= 0.4), "polished, they mirrored black space");
+}
+
 /// 3. Crystal cages: their dust and their painted sheen (the cyan the game adds) left out while tracing (AAA 12-10: no
 /// raster row; the solid crystal's own mirror and refraction in its place); clear glass and ice keep 0.15 of their
 /// art's tint at most, a crystal (ior 1.7 or more: CRYSTAL) its recipe's, a shell (thickness 0: its two walls take the
@@ -644,15 +653,6 @@ fn every_glass_sphere_is_clear() {
     let casts = SPHERE_CASTS.iter().map(|&p| (p, SPHERE_CAST_HUE, SPHERE_CAST_SAT, "a light cyan cast"));
     let casts = casts.chain(WATER_GLOBES.iter().map(|&p| (p, WATER_GLOBE_HUE, WATER_GLOBE_SAT, "the water's cyan-blue")));
     let casts = casts.chain(crystal_casts.iter().map(|&p| (p, CRYSTAL_CAST_HUE, CRYSTAL_CAST_SAT, "a crystal's identity hue")));
-    let boxes = in_family(&families, &CRYSTAL_BOXES);
-    assert!(boxes.len() >= CRYSTAL_BOXES.len(), "each Star Bit box a material of the game");
-    let most = CRYSTAL_BOX_MAT0.iter().copied().fold(0.0, f32::max);
-    for &(model, material) in &boxes {
-        let colour = review.merged(model, material).and_then(|r| r.colour);
-        if !colour.is_some_and(|c| c.iter().zip(CRYSTAL_BOX_MAT0).all(|(got, m)| (got - m / most).abs() <= 0.01)) {
-            faults.push(format!("Star Bit box {model} {material}: {colour:?}, not its MAT0 {CRYSTAL_BOX_MAT0:?} over its largest"));
-        }
-    }
     for ((model, material), hues, sats, what) in casts {
         let colour = review.merged(model, material).and_then(|r| r.colour);
         let ok = colour.is_some_and(|c| {

@@ -479,12 +479,16 @@ static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // normal `n` toward the eye): the refracted sun scattered once by Henyey-Greenstein's lobe (single_scatter, its way
 // down lengthening with depth), and the sky's and the sun's light the water sends back, kWaterDeepBody of it where it
 // is deep (water_light: rt_water_scattered's calibrated deep colour). `sun_v` the sun's visibility at the surface.
+// That light comes in from above all along the way, not through the face looked through: by the stage's up, as
+// rt_water_scattered takes it. By the face's own normal a ring's side wall and its far rim, seen along the water, had
+// the sky's light alone and drew a nearly black band. The face's own shadow counts as far as the face lies level.
+static const float kWaterSideFrom = 0.3f, kWaterSideLevel = 0.8f;  // a face's height (n.up): a side wall, level water
 float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) {
     const float3 toward = water_sun_toward(n, m.ior);
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;  // the key's light where no sun is traced (sun_v 1)
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
-    const float mu = saturate(dot(rt_sun_about(n), n));  // the sun's height over the water: low, it lays little on it
-    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun * (mu * water_entry(mu));
+    const float level = dot(g_up.xyz, g_up.xyz) > 0.25f ? smoothstep(kWaterSideFrom, kWaterSideLevel, dot(n, normalize(g_up.xyz))) : 1.0f;
+    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), sun_v, level) * rt_sun_into_water();
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
 }
@@ -701,19 +705,23 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
     return turn;
 }
 
-// The face water bends a look by: the pixel's own with its neighbours' of the same sheet, to kBendPixels each way. What lies under it
-// wavers as a whole. By each pixel's own face the finest ripples bent every pixel its own way, and a stone's outline under Sea Slide's
-// shore came apart into shreds a few pixels long (the ripples themselves show in the mirror and the glints, by each pixel's face).
-static const int kBendPixels = 6;
+// The face water bends a look by: the pixel's own with its neighbours' of the same sheet, to a 90th of the picture's height each
+// way (kBendPixelsLeast at least, so a smaller picture wavers no finer). What lies under it wavers as a whole. By each pixel's own
+// face the finest ripples bent every pixel its own way, and a stone's outline under Sea Slide's shore came apart into shreds a few
+// pixels long (the ripples themselves show in the mirror and the glints, by each pixel's face); by neighbours 6 pixels off, fish
+// under the surface were still torn into rings at 1440p.
+static const int kBendPixelsLeast = 8, kBendLinesEach = 90;
 float3 water_bend_face(int2 px, uint item, float3 n) {
     uint w_, h_;
     g_out.GetDimensions(w_, h_);
     const int2 last = int2(w_ - 1u, h_ - 1u);
+    const int whole = max(kBendPixelsLeast, int(h_) / kBendLinesEach);
     float3 sum = n;
-    [unroll] for (uint k = 0u; k < 8u; ++k) {
-        const int reach = k < 4u ? kBendPixels : kBendPixels / 2;  // four along the diagonals, four nearer along the axes
-        const int2 side = k < 4u ? int2((k & 1u) != 0u ? reach : -reach, (k & 2u) != 0u ? reach : -reach)
-                                 : (k & 1u) != 0u ? int2((k & 2u) != 0u ? reach : -reach, 0) : int2(0, (k & 2u) != 0u ? reach : -reach);
+    [unroll] for (uint k = 0u; k < 16u; ++k) {
+        const int reach = k < 8u ? whole : whole / 2;  // eight directions at the whole reach, eight at half
+        const uint way = k & 7u;
+        const int2 side = way < 4u ? int2((way & 1u) != 0u ? reach : -reach, (way & 2u) != 0u ? reach : -reach)
+                                   : (way & 1u) != 0u ? int2((way & 2u) != 0u ? reach : -reach, 0) : int2(0, (way & 2u) != 0u ? reach : -reach);
         const int2 q = clamp(px + side, int2(0, 0), last);
         if (g_item_map.Load(int3(q, 0)).x == item) {
             const float3 there = rt_unoct(g_normals.Load(int3(q, 0)).rg);

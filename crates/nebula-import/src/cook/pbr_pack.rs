@@ -1015,6 +1015,37 @@ fn by_review(s: &mut materials_table::Surface, r: &Reading, metal: &dyn Fn(&str)
     }
 }
 
+/// How far apart, in the art's encoded values, a mesh's corners have to stand a colour for them to be a painting.
+const PAINT_SPREAD: f64 = 0.1;
+
+/// A review row's colour on an art that draws no picture of the mesh and paints its corners (a coin's star): the paint
+/// stays, laid about the row's colour, which was all the record held.
+fn row_on_paint(art: &Art, material: usize, row: ArtColour, drawn: &Colour) -> ArtColour {
+    if drawn.slot & NO_TEXTURE != NO_TEXTURE || !(drawn.art.vertex_on_map || drawn.art.vertex_on_base) {
+        return row;
+    }
+    let (points, _) = art.points(material, FIT_POINTS);
+    let (mut sum, mut low, mut high) = ([0.0; 3], [f64::MAX; 3], [f64::MIN; 3]);
+    for (shape, at) in &points {
+        let mut vertex = [0.0; 3];
+        for (&v, share) in at.corner.iter().zip(at.share) {
+            let own = art.colours(&art.laid.meshes[*shape], v)[0];
+            (0..3).for_each(|k| vertex[k] += own[k] * share);
+        }
+        // In the art's encoded values, where the row's colour and the record's words are.
+        let shown = drawn.art.at([1.0; 3], vertex).map(encoded);
+        for k in 0..3 {
+            (sum[k], low[k], high[k]) = (sum[k] + shown[k], low[k].min(shown[k]), high[k].max(shown[k]));
+        }
+    }
+    if !(0..3).any(|k| high[k] - low[k] > PAINT_SPREAD) {
+        return row;
+    }
+    let by: [f32; 3] = [0, 1, 2].map(|k| (f64::from(row.gain[k]) / (sum[k] / points.len() as f64).max(0.02)) as f32);
+    let held = |c: [f32; 3]| [0, 1, 2].map(|k| (c[k] * by[k]).clamp(-materials_table::ART_MOST, materials_table::ART_MOST));
+    ArtColour { gain: held(drawn.art.gain), base: held(drawn.art.base), ..drawn.art }
+}
+
 #[cfg(test)]
 #[path = "surface_census.rs"]
 mod surface_census;
@@ -1079,7 +1110,11 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         // draws stays under it (Gearmo's face, a window's frame), and an art with none is that one colour. A signature's
         // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
         let flat = row.set.albedo.is_some();
-        s.art = if flat || reading.decided.colour.is_some() { s.art } else { colour.art };
+        s.art = match reading.decided.colour {
+            _ if flat => s.art,
+            Some(_) => row_on_paint(&Art { laid, m, split }, i, s.art, &colour),
+            None => colour.art,
+        };
         if let Some(tint) = row.set.tint {
             s.art = s.art.tinted(tint);
         }
@@ -1385,6 +1420,7 @@ impl Gathered {
     /// model the tables do not know.
     pub fn model(&mut self, file: &str, hash: u64, ir: &ModelIr, tables: &Tables, written: &Written) -> Option<(Vec<Vec<f64>>, Vec<u32>)> {
         let model = stem(file);
+        let ir = &*written.turned_on(&model, ir);
         let made = Laid::new(ir)
             .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
             .with_context(|| file.to_string());
@@ -1478,7 +1514,7 @@ pub fn gather(disc: &Path, tables: &Tables) -> Result<Gathered> {
         // C-13: the file's kind, by its ending.
         let lower = file.to_ascii_lowercase();
         if lower.ends_with(".brk") {
-            written.add(&super::clip::read(&bytes).with_context(|| file.to_string())?);
+            written.add(file, &super::clip::read(&bytes).with_context(|| file.to_string())?);
         } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
             written.add_moves(file, &super::clip::read(&bytes).with_context(|| file.to_string())?);
         }
@@ -1820,6 +1856,36 @@ mod tests {
             // A record that drops the picture all the same stops the cook, the row's colour or not.
             assert_eq!(picture_lost(&laid, m, &split, Family::Metal, None, !set.is_empty()), kept);
         }
+    }
+
+    /// A coin's star is painted on its corners and its map is a painted reflection: a review row's colour sets the coin's
+    /// hue and the star stays. A mesh painted one colour all over takes the row's colour alone.
+    #[test]
+    fn a_reviewed_colour_keeps_the_paint_on_the_corners() {
+        use super::super::census_invariants::tests::{asset, ball, Asset};
+        use super::super::census_invariants::shipped;
+        let star: fn([f64; 3]) -> f64 = |n| if n[1] > 0.5 { 1.0 } else { 0.4 };
+        let one: fn([f64; 3]) -> f64 = |_| 1.0;
+        let record = |paint: fn([f64; 3]) -> f64| {
+            let what = Asset { seen: true, ..asset("purplecoin", [[150, 110, 190], [160, 120, 200]], paint, "painted-metal", "") };
+            let (mut ir, pictures, mesh, posed) = ball(&what);
+            ir.materials[0].name = "lambert3_v".into();
+            // Half the reflection over the corners' colour.
+            ir.materials[0].stages[0].color_in = [15, 8, 12, 10];
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            let split = art_split::split(m).unwrap();
+            let mut tables = shipped().unwrap();
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{:016x}\t\tpainted-metal\t\tverified\ta coin\tpurplecoin\n", laid.signature(m, &split).0);
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            made_of("purplecoin", &laid, &tables, &Written::default()).unwrap().0[0].surface.art
+        };
+        let (painted, plain) = (record(star), record(one));
+        assert!(!plain.vertex_on_map && !plain.vertex_on_base, "one colour all over: {plain:?}");
+        assert!(painted.vertex_on_map || painted.vertex_on_base, "the star is lost: {painted:?}");
+        let (lit, shade) = (painted.at([1.0; 3], [1.0; 3]).map(materials_table::encoded), painted.at([1.0; 3], [0.4; 3]).map(materials_table::encoded));
+        assert!((0..3).all(|k| lit[k] >= f64::from(plain.gain[k]) - 1e-3 && shade[k] <= f64::from(plain.gain[k]) + 1e-3), "{lit:?} {shade:?} about {:?}", plain.gain);
+        assert!(lit[2] > shade[2] + 0.1, "{lit:?} {shade:?}");
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains

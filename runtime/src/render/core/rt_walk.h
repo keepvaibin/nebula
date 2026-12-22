@@ -987,6 +987,17 @@ inline void rt_band_colour(std::uint32_t corner, std::uint32_t& brightest) noexc
     brightest = out;
 }
 
+// A code-drawn prop's corner colour as its traced surface takes it (item word 11's kRtLookVertexColour, read against the
+// mid grey of rt_material.hlsli kVertexGrey, so halved). A grey corner is light the game painted (a flag's cloth by the
+// wind), which the traced light gives: white. A coloured one is the prop's paint, which its map does not hold: a flag
+// pole is one texel of its cloth's map times green corners, and drawn without them it was the cloth's blue.
+inline constexpr std::uint32_t kRtLookVertexColour = 8u << 8u;  // rt_material.hlsli kRtHitVertexColour
+[[nodiscard]] constexpr std::uint32_t rt_prop_colour(std::uint32_t corner) noexcept {
+    const std::uint32_t r = corner & 255u, g = corner >> 8u & 255u, b = corner >> 16u & 255u;
+    const std::uint32_t paint = r == g && g == b ? 0x808080u : (r + 1u) / 2u | (g + 1u) / 2u << 8u | (b + 1u) / 2u << 16u;
+    return (corner & 0xFF000000u) | paint;
+}
+
 // A snow floor's layer as the tracer reads it (SnowFloor, SnowFloorTile, snow_surface.hlsl), from its draw's table and its
 // constants' rows as rt_normal_map_maps takes them: the layer's colour (row 0) on the floor's heights (texture 1: white,
 // the height its alpha), cut where the height is not above the layer's threshold (row 1, 0 to 255). The raster cuts by the
@@ -1551,6 +1562,7 @@ public:
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
+    bool frame_bubbles_traced = true;  // effects' bubbles are spheres this frame (rt_particles.h rt_bubbles_traced)
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1624,6 +1636,7 @@ public:
     std::uint32_t frame_bubble_draws = 0u, frame_bubbles = 0u, frame_bubbles_left = 0u;
     // The unit sphere a bubble is drawn as (rt_sphere.h rt_sphere_corners), its corners in threes; made once.
     std::vector<std::array<float, 3>> bubble_sphere;
+    std::vector<std::array<float, 3>> bubble_sphere_fine;  // one cut more, for a frame of few (rt_bubble_cuts)
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
