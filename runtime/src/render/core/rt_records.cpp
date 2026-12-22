@@ -29,6 +29,25 @@ void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> po
     }
 }
 
+void rt_second_body(RtStageRecord& record, std::span<const pbr::CelestialBody> bodies) noexcept {
+    record.fill_light = {0.0f, 0.0f, 0.0f};
+    if (record.key.body == pbr::kNoSun || record.key.both_ways) {
+        return;
+    }
+    float most = 0.0f;
+    for (std::uint32_t k = 0; k < bodies.size(); ++k) {
+        const pbr::CelestialBody& b = bodies[k];
+        const float light = 0.2126f * b.illuminance.x + 0.7152f * b.illuminance.y + 0.0722f * b.illuminance.z;
+        const bool wide = b.kind == pbr::CelestialKind::PlanetShine || b.kind == pbr::CelestialKind::LavaSun || b.kind == pbr::CelestialKind::GalaxyCore;
+        if (k != record.key.body && wide && std::isfinite(light) && light > most) {
+            most = light;
+            record.fill_toward = b.toward;
+            record.fill_radius = b.angular_radius;
+            record.fill_light = b.illuminance;
+        }
+    }
+}
+
 bool RtSurfaces::open(std::string_view bytes, std::string& why) {
     pak_.reset();
     stages_.clear();
@@ -53,6 +72,7 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
         }
         RtStageRecord record{light->key(), {}, stage.celestial.exposure_low, stage.celestial.exposure_high, stage.sky.lighting};
         rt_room_key(record, stage.celestial.portals());
+        rt_second_body(record, stage.celestial.bodies());
         if (stage.celestial.sky_radiance < pak->skies().size()) {
             const pbr::float3 fill = pak->skies()[stage.celestial.sky_radiance].fill;
             const float scale = stage.celestial.sky_scale / 100.0f;
@@ -155,6 +175,16 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         out.sun[c] = lit ? sun[c] * (1.0f - kRtSkyShare) * level * std::max(row.sun_gain, 0.0f) : 0.0f;
         out.glow[c] = add * hue[c] * gain;
         out.sky[c] = drawn[c] * gain + out.glow[c];
+    }
+    // The second body where it lies: its lux over pi, as a lamp's on a white face, and in the mean what it gives past the
+    // sky already there, over its share of every direction.
+    if (record != nullptr) {
+        const float light[3] = {record->fill_light.x, record->fill_light.y, record->fill_light.z};
+        out.body_rim = std::cos(std::clamp(record->fill_radius, 0.0f, 1.5707963f));
+        for (int c = 0; c < 3; ++c) {
+            out.body[c] = std::max(light[c], 0.0f) / (3.14159265f * white);
+            out.sky[c] += std::max(out.body[c] - out.sky[c], 0.0f) * 0.5f * (1.0f - out.body_rim);
+        }
     }
     return out;
 }

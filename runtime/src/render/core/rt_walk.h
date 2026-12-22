@@ -644,6 +644,7 @@ struct RtFrameConstants {
     float water_body[4];    // g_water_body: what it sends back where deep, its particles' way
     float fall[4];          // g_fall: the kind's fall, sigma_a green and sigma_s a unit of its sheet (water_plan.h fall_absorb)
     float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
+    float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -659,7 +660,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 40u * 16u);
+static_assert(sizeof(RtFrameConstants) == 42u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -1065,6 +1066,7 @@ struct RtFrameInput {
     // The lighting sky past the drawn one (rt_sky.hlsli): rgb the soft glow, w the drawn picture's share; the world's up
     // and the sky's brightest part in the eye's space.
     float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
+    float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the

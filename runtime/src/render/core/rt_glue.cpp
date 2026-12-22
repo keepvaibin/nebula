@@ -5922,6 +5922,12 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     } else {
         std::copy_n(up_eye, 3u, bright);
     }
+    std::copy_n(light.body, 3u, in.sky_body);
+    if (record) {
+        const float way[3] = {record->fill_toward.x, record->fill_toward.y, record->fill_toward.z};
+        to_eye(way, in.sky_body_way);
+    }
+    in.sky_body_way[3] = light.body_rim;
     const float bright_length = vector_length(bright), up_length = vector_length(up_eye);
     for (int c = 0; c < 3; ++c) {
         in.sky_up[c] = up_length > 1e-6f ? up_eye[c] / up_length : 0.0f;
@@ -5953,6 +5959,12 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     if (source != rt_->sun_told || (traced && turned < 0.985f)) {
         rt_->sun_told = source;
         std::copy_n(world, 3u, rt_->sun_told_world);
+        float up_world[3]{};
+        for (unsigned c = 0; c < 3u; ++c) {
+            up_world[c] = in.world_from_eye[c][0] * in.up[0] + in.world_from_eye[c][1] * in.up[1] + in.world_from_eye[c][2] * in.up[2];
+        }
+        std::fprintf(stderr, "[rt] the ground's up there: %.3f %.3f %.3f in the world\n", static_cast<double>(up_world[0]),
+                     static_cast<double>(up_world[1]), static_cast<double>(up_world[2]));
         std::fprintf(stderr, "[rt] the traced sun: %s (toward %.3f %.3f %.3f in the world, %.1f degrees over the ground; its sky's"
                              " brightest part %.3f %.3f %.3f, weight %.1f)\n",
                      source, static_cast<double>(world[0]), static_cast<double>(world[1]), static_cast<double>(world[2]),

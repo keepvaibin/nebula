@@ -32,10 +32,18 @@ struct RtStageRecord {
     // kRtPortalFromAbove) the brightest such is `key`, traced as a sun is, soft by the portal's width: what stands in the
     // room casts a shadow. A room of level windows alone keeps its even light.
     bool room = false;
+    // The brightest of its wide bodies besides the key (a planet below, a sea of lava): it lights too, from where it
+    // lies in the lighting sky (rt_sky.hlsli). Black: none.
+    pbr::float3 fill_toward{0.0f, -1.0f, 0.0f};
+    float fill_radius = 0.0f;                       // radians
+    pbr::float3 fill_light{0.0f, 0.0f, 0.0f};       // lux on a face square to it
 };
 inline constexpr float kRtPortalFromAbove = 0.25f;
 // The key of a room by its portals (none: unchanged).
 void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> portals) noexcept;
+// Takes the stage's second body from `bodies`: the brightest wide one that is not the key. None where the key already
+// lights from both ways, or the stage is a room.
+void rt_second_body(RtStageRecord& record, std::span<const pbr::CelestialBody> bodies) noexcept;
 
 // The luminance that is white on a stage with no record (a mod's): the sky picture's own unit.
 inline constexpr float kRtWhiteDefault = 100.0f;
@@ -48,6 +56,8 @@ struct RtStageLight {
     float glow[3];             // the part of that mean the soft glow gives (rt_sky.hlsli), past the drawn sky
     float drawn = 1.0f;        // the share of the drawn picture in the lighting sky (the row's gains)
     float white = kRtWhiteDefault;
+    float body[3]{};           // the second body's light where it lies (fill_light), the scene's units
+    float body_rim = 1.0f;     // the cosine of its radius
 };
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage

@@ -42,7 +42,10 @@ float3 rt_sky_glow(float3 dir) {
     return max(g_sky_glow.rgb, 0.0f) * rt_sky_glow_shape(dot(dir, g_sky_up.xyz), dot(dir, g_sky_bright.xyz));
 }
 float3 rt_sky_lit(float3 drawn, float3 dir) {
-    return drawn * g_sky_glow.w + rt_sky_glow(dir);
+    const float3 sky = drawn * g_sky_glow.w + rt_sky_glow(dir);
+    const float toward = dot(dir, g_sky_body_way.xyz);
+    return float3(rt_sky_body(sky.r, toward, g_sky_body_way.w, g_sky_body.r), rt_sky_body(sky.g, toward, g_sky_body_way.w, g_sky_body.g),
+                  rt_sky_body(sky.b, toward, g_sky_body_way.w, g_sky_body.b));
 }
 // What a white surface open to the whole sky shows: the lighting sky's mean (the host's, rt_records.h rt_stage_light).
 float3 rt_sky_mean() {

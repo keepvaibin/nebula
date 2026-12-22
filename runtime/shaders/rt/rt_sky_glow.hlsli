@@ -15,4 +15,11 @@ float rt_sky_glow_shape(float above, float toward) {
     return 1.0f + kRtGlowAbove * above + kRtGlowToward * (bright * bright - 1.0f / 6.0f);
 }
 
+// One channel of the sky along a way with the stage's second body in it: `toward` the cosine to the body's middle, `rim`
+// that of its radius, `body` the body's light there. Within it the sky is at least the body's light (what the picture
+// already shows of it counts), with a soft edge.
+float rt_sky_body(float sky, float toward, float rim, float body) {
+    return sky + max(body - sky, 0.0f) * saturate((toward - rim) * 4.0f);
+}
+
 #endif

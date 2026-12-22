@@ -25,6 +25,7 @@
 
 namespace shader_text {
 using std::max;
+inline float saturate(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 #include "../../../shaders/rt/rt_sky_glow.hlsli"
 }  // namespace shader_text
 
@@ -237,6 +238,39 @@ void the_room_key() {
     dark.lighting = 1.6f;
     const RtStageLight even = rt_stage_light(&dark, RtStage{}, none);
     expect(std::fabs(luma(even.sun) + luma(even.sky) - (portal_share + 1.6f / 20.0f)) < 0.001f, "the even share is the row's lighting and nothing more");
+}
+
+// A stage with a sun and a planet below: the planet lights too, from below, by its own lux.
+void the_second_body() {
+    pbr::CelestialBody bodies[2]{};
+    bodies[0].toward = {0.0f, 1.0f, 0.0f};
+    bodies[0].illuminance = {314.0f, 314.0f, 314.0f};
+    bodies[0].kind = pbr::CelestialKind::AuthoredSkySun;
+    bodies[1].toward = {0.0f, -1.0f, 0.0f};
+    bodies[1].angular_radius = 1.5533f;  // 89 degrees
+    bodies[1].illuminance = {157.0f, 157.0f, 157.0f};
+    bodies[1].kind = pbr::CelestialKind::PlanetShine;
+    RtStageRecord record;
+    record.key.body = 0u;
+    record.key.toward = bodies[0].toward;
+    record.key.illuminance = bodies[0].illuminance;
+    record.white_low = 50.0f;
+    record.white_high = 150.0f;
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    const RtStageLight alone = rt_stage_light(&record, RtStage{}, none);
+    rt_second_body(record, std::span(bodies));
+    const RtStageLight with = rt_stage_light(&record, RtStage{}, none);
+    expect(alone.body[0] == 0.0f && std::fabs(with.body[0] - 157.0f / (3.14159265f * with.white)) < 1e-4f && with.sun[0] == alone.sun[0],
+           "the planet lights by its lux, the sun as it did");
+    expect(std::fabs(with.sky[0] - alone.sky[0] - (with.body[0] - alone.sky[0]) * 0.5f * (1.0f - with.body_rim)) < 1e-4f && with.sky[0] > alone.sky[0],
+           "and in the sky's mean by its share of every direction");
+    using shader_text::rt_sky_body;
+    expect(rt_sky_body(0.1f, 1.0f, with.body_rim, 0.4f) == 0.4f && rt_sky_body(0.1f, -1.0f, with.body_rim, 0.4f) == 0.1f &&
+               rt_sky_body(0.6f, 1.0f, with.body_rim, 0.4f) == 0.6f,
+           "a way into the planet meets its light, one away the sky, a brighter picture of it stays");
+    record.key.both_ways = true;
+    rt_second_body(record, std::span(bodies));
+    expect(record.fill_light.x == 0.0f, "bodies across from each other already light both ways");
 }
 
 void the_live_colour() {
@@ -627,6 +661,7 @@ int main(int count, char** arguments) {
     the_stage_light();
     the_sky_glow();
     the_room_key();
+    the_second_body();
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();

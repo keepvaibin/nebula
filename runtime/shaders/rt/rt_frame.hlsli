@@ -80,6 +80,8 @@ cbuffer FrameConstants : register(b0) {
                             // share of the drawn picture in it (the stage row's sky gain)
     float4 g_sky_up;        // xyz: the world's up, in the eye's space (the glow is brighter above)
     float4 g_sky_bright;    // xyz: the sky's brightest part, in the eye's space (and toward it)
+    float4 g_sky_body;      // rgb: the light of the stage's second body where it lies (rt_sky.hlsli), black: none
+    float4 g_sky_body_way;  // xyz: the way to it, in the eye's space; w the cosine of its radius
 };
 
 // The stage's white, cd/m2 (rt_records.h RtStageLight::white): a luminance L is L / rt_white() in the scene's units.
