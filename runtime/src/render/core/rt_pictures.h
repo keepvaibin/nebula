@@ -110,6 +110,8 @@ public:
         image.format = NEBULA_TEXTURE_IMAGE;
         made.id = textures_->register_image(image);
         made.users = 1u;
+        std::fprintf(stderr, "[rt] surfaces: the finished picture %016llx (%ux%u) is loaded\n", static_cast<unsigned long long>(picture),
+                     static_cast<unsigned>(side[0]), static_cast<unsigned>(side[1]));
         loaded_.emplace(picture, std::move(made));
         return true;
 #else
