@@ -115,7 +115,7 @@ static const float3 kTubeTint = float3(0.30f, 0.92f, 1.0f);
 // on its bed and on the surfing courses were slate grey). And its waves draw that
 // light together and spread it, so the water inside is lit in soft patches, kTubeShafts about their mean, kTubeCell units across,
 // that wander kTubeDrift units about their place, once round in kTubeDriftTime seconds.
-static const float kTubeLit = 0.55f;
+static const float kTubeLit = 0.75f;
 static const float kTubeBedLit = 0.35f;
 static const float kTubeShafts = 0.28f;
 static const float2 kTubeCell = float2(620.0f, 230.0f);

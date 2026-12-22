@@ -134,8 +134,16 @@ static const float kPlungeAlbedo = 0.85f;
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
 // a little greener for the short way through (red and blue are lost first).
+// What a ring of water along a rail (Sea Slide, the surfing courses) mirrors is seen in its own turquoise. Its sheet is met at a
+// graze nearly everywhere, by an eye that stands on its bank, and the sky about it is white cloud: mirrored white, a fifth of the
+// picture's light was grey and the ring read as mist. A look, not optics: the glints of the sun stay white.
+static const float3 kRailMirror = float3(0.45f, 0.82f, 1.0f);
 static const float kCrestWrap = 0.25f;
 static const float3 kCrestHue = float3(1.0f, 1.25f, 1.10f);
+// Whether a ring of the water's table is one along a rail (rt_common.hlsli's table: its rows, one for a level sheet).
+bool clear_on_rail(uint ring) {
+    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (ring & ~kRingHit) * 16u) > 1u;
+}
 float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) {
     if ((g_items.Load(at + 4u) & kItemLit) == 0u) {
         return float3(1.0f, 1.0f, 1.0f);
@@ -374,6 +382,7 @@ void clear_pixel(uint3 id, bool lone) {
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
+    r *= clear_on_rail(ring) ? kRailMirror : float3(1.0f, 1.0f, 1.0f);
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
     // Crystal and glass (not ice) are polished dielectric skins: kCrystalGlint or kGlassGlint to kPolishedMost whatever
