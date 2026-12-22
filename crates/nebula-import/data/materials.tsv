@@ -2415,7 +2415,7 @@ a8dc102a7ed1fd87		grass	through=0,0,0	verified		stareggroadeggplanetalow/siba_lo
 a8e1106f9d46686f		rock		verified		submarinevolcanoplanetlow/CutStoneB_v +1
 a8fd19279eff5a5f		tile		verified		astroroomlibrary/GreenHachiMat_v
 a9310c7a1df9b0d0		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanet/BeanFace2_v
-a9310c7a1df9b0d0	broadbeancrowdplanet/BeanFace2_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
+a9310c7a1df9b0d0	broadbeancrowdplanet/BeanFace2_v	fruit-skin	coat=0 rough=0.95	verified	C-05: one side is painted darker than the four stops a gain may lift; matt like the other beans
 a94044c91d469cc7		painted-metal		verified	its art is painted in colours no bare metal has	tripod2bosslow/IronEdge3_v +1
 a951fbb6774d583b		eye		verified		tetukuri/eye
 a95cd822f0f72f59		not-drawn		verified		lavajambosunplanetbloom/BloomMat_v
@@ -3298,7 +3298,7 @@ e49ac41fefb86a02		fruit-skin		verified		lavamazecubeplanet/Fruit_v
 e4bf2130cb4da73b		lacquer		verified		elementblockfire/ElementBlockMat +3
 e4c5dc275c64d08d		rock		verified		deathsandenvironmentrock/RockAMat_v
 e4d82f76fdff93d4		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanet/BeanFace_v +3
-e4d82f76fdff93d4	broadbeanplanetc/BeanFace_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
+e4d82f76fdff93d4	broadbeanplanetc/BeanFace_v	fruit-skin	coat=0 rough=0.95	verified	C-05: one side is painted darker than the four stops a gain may lift; matt like the other beans
 e4d82f76fdff93d4	wormeatenplanetd/blinn2_v	fruit-skin		verified	C-05: one side is painted darker than the four stops a gain may lift
 e4d855f5f0682725		brick		verified		minireversekingdomgalaxy/StoneJ_v +1
 e4e0a63129cd0c2c		painted-metal		verified		asteroidblockrotatestepa/NutMat_v
