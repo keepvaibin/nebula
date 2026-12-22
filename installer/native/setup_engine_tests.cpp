@@ -442,8 +442,8 @@ void WindowFits(const World&) {
     expect(laid(96, 1366, 768) == 96, "100 % is as it was");
     expect(laid(120, 1366, 768) == 120, "125 % on 768 lines needs no smaller layout");
     expect(laid(168, 1920, 1080) == 168, "175 % on 1080 lines needs none");
-    const unsigned small = laid(168, 1366, 768);
-    expect(small < 168 && small >= 96 && 520L * small / 96 + 68 <= 768 - 84, "175 % on 768 lines is laid out smaller and fits");
+    const unsigned smaller = laid(168, 1366, 768);
+    expect(smaller < 168 && smaller >= 96 && 520L * smaller / 96 + 68 <= 768 - 84, "175 % on 768 lines is laid out smaller and fits");
     expect(laid(144, 640, 480) == 96, "never smaller than 100 %");
 }
 
