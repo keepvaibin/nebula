@@ -14,6 +14,7 @@
 #include "render/core/present_gate.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
 #include "galaxy/render/vendor_latency.h"
@@ -2952,6 +2953,7 @@ void RendererVk::present_swapchain_image() {
     const std::int64_t present_call = galaxy::qpc_now();
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+        const DisplayWait waits;
         result = swapchain_calls_.present(context.queue(), &info);
     }
     // The display model: each timed present, with the refresh it was drawn for (0: none), when it was ready (before any
@@ -4136,6 +4138,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     VkResult result = VK_SUCCESS;
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+        const DisplayWait waits;
         galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
         result = swapchain_calls_.acquire(context.device(), swapchain_.handle, kAcquireTimeoutNs, frame.acquired, VK_NULL_HANDLE,
                                           &image);

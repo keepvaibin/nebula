@@ -1365,6 +1365,7 @@ private:
 
 
     std::string next_backbuffer_capture_path_;
+    std::string generated_capture_path_;  // of the frame AMD makes at the coming present, where a test asked a picture
     // The pictures copied out (the presented picture and the display picture), each its own readback buffer; a display
     // picture's texture is held until its copy is done.
     struct CaptureReadback {

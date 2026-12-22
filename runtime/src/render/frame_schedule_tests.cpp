@@ -18,6 +18,7 @@
 #include "galaxy/frame_phase.h"
 #include "galaxy/game_step.h"
 #include "galaxy/precise_wait.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/render/resolution_governor.h"
@@ -32,6 +33,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <set>
@@ -2240,6 +2243,116 @@ void test_arbiter_pressure() {
     check(schedule.resolution_pressure() == 1.0, "cool again: the share comes back");
 }
 
+// Pictures alone (no in-between pictures: a limit of 60 or 30) on a renderer that cannot say a present was late (Direct3D), `seconds` of
+// them `apart_ms` one after another at the present rate `rate`: `own_ms` the render thread's own work a picture, `game_ms` its wait for the
+// game's next list, `gpu_ms` the GPU's time, which the detail governor and dynamic resolution read against the arbiter's budget.
+struct Alone {
+    double pressure = 0.0;
+    double budget_ms = 0.0;
+    unsigned detail = 0u;  // far scenery's level
+    unsigned sixteenths = 0u;
+    bool missed = false;
+};
+Alone play_alone(double rate, double apart_ms, double own_ms, double game_ms, double gpu_ms, double seconds, bool dynres = true,
+                 int hitch_every = 0, double hitch_ms = 0.0) {
+    SimDisplay display = display_at(60.0, true);
+    display.rate = rate;
+    display.dynres = dynres;
+    display.full_gpu_ms = gpu_ms;
+    FrameSchedule schedule(display, kFrequency);
+    display.schedule = &schedule;
+    schedule.configure(0u, 0);
+    DetailGovernor detail;
+    const auto ticks = [](double ms) { return static_cast<std::int64_t>(std::llround(ms * static_cast<double>(kFrequency) / 1000.0)); };
+    std::int64_t now = kFrequency;
+    std::uint64_t waited = 0u;
+    const int pictures = static_cast<int>(seconds * 1000.0 / apart_ms);
+    for (int i = 0; i < pictures; ++i) {
+        const double apart = hitch_every != 0 && i % hitch_every == hitch_every - 1 ? hitch_ms : apart_ms;
+        now += ticks(apart);
+        waited += static_cast<std::uint64_t>(ticks(game_ms));
+        schedule.frame_alone(now, static_cast<std::uint64_t>(ticks(own_ms)), waited, rate);
+        (void)detail.update(gpu_ms, display.budget_ms, apart, display.governor.sixteenths() == 16u);
+    }
+    return {schedule.resolution_pressure(), display.budget_ms, detail.level(), display.governor.sixteenths(), schedule.target_missed()};
+}
+
+void test_arbiter_pictures_alone() {
+    // The owner's play: 60, the GPU 14.2 ms, the render thread 2.2 ms and its wait for the display the rest of the slot.
+    const Alone at60 = play_alone(60.0, 1000.0 / 60.0, 2.2, 1.0, 14.2, 20.0);
+    check(at60.pressure == 1.0 && std::abs(at60.budget_ms - 1000.0 / 60.0) < 1e-9, "60, every picture in its slot: the budget is the slot");
+    check(at60.detail == 0u && at60.sixteenths == 16u, "60, 14.2 ms of GPU time: far scenery and the resolution stay whole");
+    check(!at60.missed, "60, every picture in its slot: no missed target");
+    // At 30 a picture has 33 ms, on the render thread too.
+    const Alone at30 = play_alone(30.0, 1000.0 / 30.0, 2.2, 15.0, 28.5, 20.0);
+    check(at30.pressure == 1.0 && std::abs(at30.budget_ms - 1000.0 / 30.0) < 1e-9, "30, every picture in its slot: the budget is 33 ms");
+    check(at30.detail == 0u && at30.sixteenths == 16u && !at30.missed, "30: far scenery and the resolution whole, no missed target");
+    const Alone slow30 = play_alone(30.0, 1000.0 / 30.0, 20.0, 2.0, 10.0, 20.0);
+    check(slow30.pressure == 1.0 && !slow30.missed, "30, the render thread 20 ms a picture: in its slot, not past a step's 17 ms");
+    // Pictures that are late: 55 a second at 60, and one in five a refresh late.
+    const Alone behind = play_alone(60.0, 18.2, 2.2, 0.0, 14.0, 20.0, false);
+    check(behind.pressure < 1.0 && behind.budget_ms < 16.0, "60, a picture every 18.2 ms: late, the budget falls");
+    check(behind.missed, "60, twenty seconds late with nothing to lower: the target is missed");
+    check(play_alone(60.0, 1000.0 / 60.0, 2.2, 0.0, 14.0, 1.0, false, 5, 2000.0 / 60.0).pressure < 1.0, "60, one picture in five a refresh late: late");
+    check(play_alone(60.0, 1000.0 / 60.0, 13.5, 0.0, 8.0, 1.0).pressure < 1.0, "60, the render thread's own work past 12.5 ms: near its slot");
+    // Not late: a game that is itself slow, and a hitch now and then.
+    check(play_alone(60.0, 20.0, 2.2, 6.0, 10.0, 20.0).pressure == 1.0, "60, a game of 50 steps a second: no picture of the renderer's is late");
+    check(play_alone(60.0, 1000.0 / 60.0, 2.2, 1.0, 10.0, 20.0, true, 120, 70.0).pressure == 1.0, "60, a hitch every two seconds: no load");
+}
+
+// The render thread's own work (display_wait.h): a wait for the display, held in a DisplayWait, is none of it.
+void test_own_work() {
+    const auto ms = [](std::uint64_t ticks) { return static_cast<double>(ticks) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()); };
+    const auto busy = [](double for_ms) {
+        const std::int64_t until = galaxy::qpc_now() + static_cast<std::int64_t>(for_ms * static_cast<double>(galaxy::qpc_frequency()) / 1000.0);
+        while (galaxy::qpc_now() < until) {
+        }
+    };
+    const std::int64_t from = galaxy::qpc_now();
+    const OwnWork work;
+    busy(3.0);
+    {
+        const DisplayWait waits;
+        busy(30.0);
+    }
+    const std::int64_t now = galaxy::qpc_now();
+    const double whole = ms(static_cast<std::uint64_t>(now - from));
+    const double own = ms(work.spent(now));
+    check(own >= 2.9 && own <= whole - 29.9, "the wait for the display is no work of the thread's");
+#ifdef GALAXY_RENDER_SOURCES
+    // Every renderer holds its waits for the display in one: the pacer's sleep, the next image and the present.
+    const auto text_of = [](const char* name) {
+        std::ifstream file(std::string(GALAXY_RENDER_SOURCES) + name, std::ios::binary);
+        std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    };
+    const auto held = [&](const char* name, const char* part, int times) {
+        const std::string text = text_of(name);
+        const std::string span = std::string("RenderPart::") + part + ");\n";
+        int found = 0, waits = 0;
+        for (std::size_t at = text.find(span); at != std::string::npos; at = text.find(span, at + 1u)) {
+            ++found;
+            const std::size_t next = text.find_first_not_of(' ', at + span.size());
+            waits += text.compare(next, 24u, "const DisplayWait waits;") == 0 ? 1 : 0;
+        }
+        if (found != times || waits != times) {
+            std::printf("%s %s: %d waits, %d held\n", name, part, found, waits);
+        }
+        return found == times && waits == times;
+    };
+    check(held("renderer_common.cpp", "PacingSleep", 1), "the pacer's sleep is a wait for the display");
+    check(held("renderer_d3d12.cpp", "Acquire", 1) && held("renderer_d3d12.cpp", "Present", 1), "Direct3D 12's waits for the display");
+    check(held("d3d11/renderer_d3d11.cpp", "Acquire", 1) && held("d3d11/renderer_d3d11.cpp", "Present", 1), "Direct3D 11's");
+    check(held("vk/renderer_vk.cpp", "Acquire", 1) && held("vk/renderer_vk.cpp", "Present", 1), "Vulkan's");
+    check(held("mtl/renderer_mtl.mm", "Acquire", 2), "Metal's");
+    const std::string core = text_of("render_core.cpp");
+    check(core.find("schedule_.frame_alone(now, work.spent(now), game_waited_ticks_,") != std::string::npos &&
+              core.find("const std::uint64_t spent = work.spent(galaxy::qpc_now());") != std::string::npos,
+          "the render core gives the schedule the thread's own work");
+#endif
+}
+
 // G10.6's proof 1: a ramp of the render thread's time a picture at 120 Hz (an 8.33 ms slot), half a millisecond more
 // each second from 4 ms. A picture is late once its time passes the slot (8.5 ms on). The arbiter's first step down of
 // the resolution comes from the ready times past three quarters of the slot (6.5 ms), before the first late picture; it
@@ -2821,6 +2934,8 @@ int main() {
     test_arbiter_resolution_first();
     test_arbiter_returns_by_trial();
     test_arbiter_pressure();
+    test_arbiter_pictures_alone();
+    test_own_work();
     test_arbiter_before_a_miss();
     test_arbiter_warming();
     test_game_mode_ceiling();

@@ -2,6 +2,7 @@
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/render/utility_shaders.h"
@@ -4341,6 +4342,7 @@ void RendererD3D12::present_to_swap_chain() {
     DxgiPresent model_present{std::exchange(present_moment_, 0), galaxy::qpc_now(), 0};
     if (latency_wait_ != nullptr && vsync != 0u && !generating && !fsr_swap_chain_ && !present_skipped_) {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+        const DisplayWait waits;
         if (timeline_present) {
             galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
         }
@@ -4363,9 +4365,25 @@ void RendererD3D12::present_to_swap_chain() {
         if (!may_skip) {
             core::gPresentGate.begin_present();
         }
-        const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
-        present_hr = swap_chain_->Present(vsync, present_flags);
+        // A picture the test asked of this frame: the frame AMD makes between the last one and it, too.
+        CaptureReadback made{};
+        const UINT made_pitch = (host_window::backbuffer_width * 4u + 255u) & ~255u;
+        const std::string made_path = std::exchange(generated_capture_path_, {});
+        if (!made_path.empty() && fsr_swap_chain_ && generating) {
+            made = capture_readback(static_cast<UINT64>(made_pitch) * host_window::backbuffer_height, L"generated frame capture");
+            fsr_generation_.copy_next(made.buffer.Get(), made_pitch);
+        }
+        {
+            const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+            const DisplayWait waits;
+            present_hr = swap_chain_->Present(vsync, present_flags);
+        }
         core::gPresentGate.end_present();
+        // Copied on this queue inside the Present: written with the next frame's fence.
+        if (made.buffer && fsr_generation_.copied()) {
+            captures_.recorded({std::move(made), 0u, made_path, host_window::backbuffer_width, host_window::backbuffer_height, made_pitch,
+                                hdr_active_ || ten_bit_active_ ? Captures::Form::TenBit : Captures::Form::Rgba8});
+        }
         galaxy::timeline::note_present(core::gPresentGate.in_play());
     }
     if (generating && collect_present_telemetry) {
@@ -5485,6 +5503,7 @@ bool RendererD3D12::record_temporal_upscale(ID3D12Resource* picture, const Frame
             prepare.camera_far = in.camera_far;
             prepare.fov_y = in.fov_y;
             prepare.common = common;
+            prepare.reset = in.reset;
             hand_generation();
             (void)fsr_generation_.prepare(prepare);
             if (common) {
@@ -7414,6 +7433,7 @@ bool RendererD3D12::present(
         capture.undo();
         // A resize after this copy is recorded leaves its own footprint with it.
         captures_.recorded({std::move(readback), 0u, next_backbuffer_capture_path_, w, h, row_pitch, Captures::Form::Rgba8});
+        generated_capture_path_ = next_backbuffer_capture_path_ + ".generated.ppm";
     }
 
     back.undo();

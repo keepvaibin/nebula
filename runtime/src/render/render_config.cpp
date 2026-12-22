@@ -15,7 +15,6 @@
 #include <array>
 #include <bit>
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <cerrno>
 #include <cctype>
@@ -661,15 +660,8 @@ RenderConfig get_render_config() {
 
 namespace {
 std::atomic<bool> s_frame_generation_running{false};
-std::atomic<bool> s_frame_generation_allowed{false};
-// When the game's latest frame generation report came (steady clock, ms; 0 none yet).
-std::atomic<std::int64_t> s_frame_generation_report_ms{0};
-constexpr std::int64_t kFrameGenerationReportMs = 100;
-
-std::int64_t steady_ms() noexcept {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+std::atomic<bool> s_frame_generation_reported{false};  // on the frame the game is making
+std::atomic<bool> s_frame_generation_allowed{false};   // on the frame whose picture is shown
 }  // namespace
 
 void set_frame_generation_running(bool running) noexcept {
@@ -679,15 +671,16 @@ void set_frame_generation_running(bool running) noexcept {
 bool frame_generation_running() noexcept { return s_frame_generation_running.load(std::memory_order_relaxed); }
 
 void note_frame_generation_allowed(bool allowed) noexcept {
-    s_frame_generation_allowed.store(allowed, std::memory_order_relaxed);
-    s_frame_generation_report_ms.store(steady_ms(), std::memory_order_relaxed);
+    s_frame_generation_reported.store(allowed, std::memory_order_relaxed);
 }
 
-bool frame_generation_allowed() noexcept {
-    const std::int64_t at = s_frame_generation_report_ms.load(std::memory_order_relaxed);
-    return s_frame_generation_allowed.load(std::memory_order_relaxed) && at != 0 &&
-           steady_ms() - at < kFrameGenerationReportMs;
+bool take_frame_generation_report() noexcept { return s_frame_generation_reported.exchange(false, std::memory_order_relaxed); }
+
+void set_frame_generation_allowed(bool allowed) noexcept {
+    s_frame_generation_allowed.store(allowed, std::memory_order_relaxed);
 }
+
+bool frame_generation_allowed() noexcept { return s_frame_generation_allowed.load(std::memory_order_relaxed); }
 
 RenderTimingConfig resolve_frame_timing_config_from_environment() {
     return RenderTimingConfig{};
