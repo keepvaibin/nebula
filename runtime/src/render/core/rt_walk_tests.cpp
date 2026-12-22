@@ -1849,6 +1849,41 @@ bool the_cache_traces_1440ps_paths_at_4k() {
     return ok;
 }
 
+// A pixel the bounce light's checkerboard leaves out holds no light (IndirectRaw, a under 0). What stands behind glass takes the
+// screen's light (rt_transmit.hlsl), in DLSS Ray Reconstruction's plan straight from that picture: rt_screen_cache gives a neighbour's
+// on the same thing or says no, never the zeros. Good Egg's capsule was 21 levels too dark, in dots, with them.
+bool a_left_out_pixel_is_no_light() {
+    bool reads = false;
+    for (const RtNode& node : kRtNodes) {
+        reads = reads || (node.shader == RtShader::Transmit && std::ranges::find(node.reads, RtRes::IndirectRaw) != std::ranges::end(node.reads));
+    }
+    bool ok = expect(reads, "the glass reads the bounce light as traced in one plan, so its left-out pixels come before rt_screen_cache");
+    const std::filesystem::path hlsli =
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders" / "rt" / "rt_shade.hlsli";
+    std::ifstream file(hlsli, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    const std::string source = text.str();
+    const std::size_t light = source.find("bool rt_screen_light("), cache = source.find("bool rt_screen_cache(");
+    const std::size_t before = source.find("bool rt_screen_cache_before(");
+    ok &= expect(light != std::string::npos && cache != std::string::npos && before != std::string::npos && light < cache && cache < before,
+                 "rt_shade.hlsli has rt_screen_light, then rt_screen_cache in its two forms");
+    if (!ok) {
+        return false;
+    }
+    const std::string one = source.substr(light, cache - light), both = source.substr(cache, before - cache);
+    ok &= expect(one.find("[branch] if (light.a < 0.0f) {") != std::string::npos && one.find("return light.a >= 0.0f;") != std::string::npos,
+                 "a left-out pixel is asked for by its mark, and is no light when no neighbour has any");
+    ok &= expect(one.find("there.g == here.g && there.b == here.b") != std::string::npos, "the neighbour is of the same thing");
+    std::size_t calls = 0u;
+    for (std::size_t at = both.find("return rt_screen_light(guide, sky, p, o);"); at != std::string::npos;
+         at = both.find("return rt_screen_light(guide, sky, p, o);", at + 1u)) {
+        ++calls;
+    }
+    ok &= expect(calls == 2u && both.find("sky.Load(") == std::string::npos, "both forms of rt_screen_cache take their light by rt_screen_light alone");
+    return ok;
+}
+
 // Glass drawn opaque after the tracer's point (rt_later_glass): a silvered sheet or framed glass is the clear layer's,
 // bare glass the game's art over the picture.
 bool silvered_glass_after_the_point_is_the_clear_layers() {
@@ -4419,6 +4454,7 @@ int main(int argc, char** argv) {
     ok &= the_histories_hold_their_seconds_at_any_rate();
     ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_cache_traces_1440ps_paths_at_4k();
+    ok &= a_left_out_pixel_is_no_light();
     ok &= silvered_glass_after_the_point_is_the_clear_layers();
     ok &= the_paths_trace_once_a_frame();
     ok &= the_denoiser_reads_only_its_own_history();

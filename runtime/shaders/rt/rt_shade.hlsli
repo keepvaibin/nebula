@@ -1231,6 +1231,25 @@ bool rt_screen_pixel(Texture2D<float4> guide, float3 at, uint slot, float3 n, ou
     return uint(seen.g) + uint(seen.b) * 1024u == slot && dot(rt_unpack_normal(seen.a), n) >= kScreenSameFacing;
 }
 
+// The light a picture of this frame holds at a pixel. One the bounce light's checkerboard left out (IndirectRaw, a under 0: what DLSS Ray
+// Reconstruction's plan reads here) holds none: then a pixel's beside it on the same thing, as far away, each of which has a ray. False:
+// neither is, and the caller asks the radiance cache. Read as light, the zeros darkened what stands behind glass, every other pixel of it.
+bool rt_screen_light(Texture2D<float4> guide, Texture2D<float4> sky, int3 p, out float3 o) {
+    float4 light = sky.Load(p);
+    [branch] if (light.a < 0.0f) {
+        const float4 here = guide.Load(p);
+        [unroll] for (int k = 0; k < 2; ++k) {
+            const int3 q = p + int3((p.x & 1) == k ? 1 : -1, 0, 0);
+            const float4 there = guide.Load(q);
+            if (light.a < 0.0f && there.a != 0.0f && there.g == here.g && there.b == here.b && abs(there.r - here.r) <= 0.02f * here.r + 2.0f) {
+                light = sky.Load(q);
+            }
+        }
+    }
+    o = max(light.rgb, 0.0f);
+    return light.a >= 0.0f;
+}
+
 // The light a picture of THIS frame (`sky`, `guide` its surface guide) holds where the hit is on the screen and the screen shows
 // that very surface: this frame's I (rt_transmit.hlsl, rt_reflect.hlsl). A picture of the frame before is rt_screen_cache_before's.
 bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, float3 at, out float3 o) {
@@ -1239,8 +1258,7 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, float3 at, 
     if (!rt_screen_pixel(guide, at, p)) {
         return false;
     }
-    o = sky.Load(p).rgb;
-    return true;
+    return rt_screen_light(guide, sky, p, o);
 }
 // The same for a hit, matched by its thing and side as well (rt_screen_pixel with the slot): the form to call.
 bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, out float3 o) {
@@ -1249,8 +1267,7 @@ bool rt_screen_cache(Texture2D<float4> guide, Texture2D<float4> sky, RtHit h, ou
     if (!rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
         return false;
     }
-    o = sky.Load(p).rgb;
-    return true;
+    return rt_screen_light(guide, sky, p, o);
 }
 
 // The same from the frame before's pictures (more than one bounce over time, 10.2 item 5): the hit taken to where it stood in that
