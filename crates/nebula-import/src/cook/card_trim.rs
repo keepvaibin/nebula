@@ -536,62 +536,11 @@ pub fn trim_and_bend(ir: &ModelIr, meshes: &mut [MeshStreams], opacity: &[Option
             all_cards.push((card, kept));
         }
     }
-    // Apply each trim: the card's triangles replaced, in the plain and refined lists alike, by a fan of new vertices.
-    for (card, kept) in &all_cards {
-        let m = &mut meshes[card.mesh];
-        let uv_of = |m: &MeshStreams, v: u32, k: usize| -> P2 {
-            let t = m.coord(v as usize, k);
-            [t[0] as f64, t[1] as f64]
-        };
-        let opacity_coord = opacity[ir.shapes[card.mesh].material as usize].as_ref().and_then(|o| o.texel.as_ref()).map(|t| t.coord as usize).unwrap();
-        let uv: Vec<P2> = card.corners.iter().map(|&v| uv_of(m, v, opacity_coord)).collect();
-        let fit = Affine::new([uv[0], uv[1], uv[2]]).unwrap();
-        let attrs: Vec<Vec<f64>> = card.corners.iter().map(|&v| attributes(m, v)).collect();
-        let before = area(&uv).abs();
-        stats.area_before += before;
-        stats.area_after += area(kept).abs();
-        stats.trimmed += 1;
-        stats.triangles_before += card.triangles.len() as u64;
-        stats.triangles_after += (kept.len() - 2) as u64;
-        // The card's winding: its first triangle's turn in UV.
-        let t0 = card.triangles[0];
-        let (a, b, c) = (uv_of(m, m.indices[t0], opacity_coord), uv_of(m, m.indices[t0 + 1], opacity_coord), uv_of(m, m.indices[t0 + 2], opacity_coord));
-        let counter = cross2(a, b, c) > 0.0;
-        let first = m.positions.len() as u32;
-        let matrix = m.matrices[card.corners[0] as usize];
-        for p in kept {
-            let w = fit.weights(*p);
-            let at = |k: usize| attrs[0][k] * w[0] + attrs[1][k] * w[1] + attrs[2][k] * w[2];
-            m.positions.push([at(0) as f32, at(1) as f32, at(2) as f32]);
-            let n = [at(3), at(4), at(5)];
-            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            m.normals.push(if l > 0.0 { [(n[0] / l) as f32, (n[1] / l) as f32, (n[2] / l) as f32] } else { [0.0; 3] });
-            m.tangents.push([[0.0; 3]; 2]);
-            let colour = |base: usize| (0..4).map(|s| ((at(base + s) + 0.5).floor().clamp(0.0, 255.0) as u32) << (8 * s)).fold(0, |x, y| x | y);
-            m.colors.push(colour(6));
-            m.colors1.push(colour(10));
-            for k in 0..m.coordinates.len() {
-                if k == opacity_coord {
-                    m.coords.push([p[0] as f32, p[1] as f32]);
-                } else {
-                    m.coords.push([at(14 + 2 * k) as f32, at(15 + 2 * k) as f32]);
-                }
-            }
-            m.matrices.push(matrix);
-        }
-        let mut fan: Vec<u32> = Vec::new();
-        for i in 1..kept.len() as u32 - 1 {
-            if counter {
-                fan.extend_from_slice(&[first, first + i, first + i + 1]);
-            } else {
-                fan.extend_from_slice(&[first, first + i + 1, first + i]);
-            }
-        }
-        let old: Vec<[u32; 3]> = card.triangles.iter().map(|&t| [m.indices[t], m.indices[t + 1], m.indices[t + 2]]).collect();
-        replace_triangles(&mut m.indices, &old, &fan);
-        if !m.refined_indices.is_empty() {
-            replace_triangles(&mut m.refined_indices, &old, &fan);
-        }
+    // Apply the trims, mesh by mesh.
+    for of_one_mesh in all_cards.chunk_by(|a, b| a.0.mesh == b.0.mesh) {
+        let mesh = of_one_mesh[0].0.mesh;
+        let coord = opacity[ir.shapes[mesh].material as usize].as_ref().and_then(|o| o.texel.as_ref()).map(|t| t.coord as usize).unwrap();
+        apply_trims(&mut meshes[mesh], coord, of_one_mesh, &mut stats);
     }
     // Clumps: cards of one mesh whose bounds overlap (grown by 1 % of their size).
     // Every card of an eligible mesh, trimmed or not, takes part in its clump (found again on the trimmed mesh).
@@ -726,6 +675,92 @@ pub fn bend(n: [f32; 3], p: D3, centre: D3) -> Option<[f32; 3]> {
         return None;
     }
     Some([(s[0] / ls) as f32, (s[1] / ls) as f32, (s[2] / ls) as f32])
+}
+
+/// One mesh's trims: each card's triangles replaced, in the plain and refined lists alike, by a fan of new vertices.
+/// The new vertices join the plain mesh's own, before the refinement's: a plain draw is handed vertex_count vertices and
+/// no more (Direct3D 12 ends its stream there, and so do the tracer's skinning and structures).
+fn apply_trims(m: &mut MeshStreams, opacity_coord: usize, cards: &[(Card, Vec<P2>)], stats: &mut TrimStats) {
+    // Every card's triangles by their vertices, read before the first replacement moves what follows it in the list.
+    let olds: Vec<Vec<[u32; 3]>> = cards.iter().map(|(card, _)| card.triangles.iter().map(|&t| [m.indices[t], m.indices[t + 1], m.indices[t + 2]]).collect()).collect();
+    let first_new = m.positions.len();
+    for ((card, kept), old) in cards.iter().zip(&olds) {
+        let uv_of = |m: &MeshStreams, v: u32, k: usize| -> P2 {
+            let t = m.coord(v as usize, k);
+            [t[0] as f64, t[1] as f64]
+        };
+        let uv: Vec<P2> = card.corners.iter().map(|&v| uv_of(m, v, opacity_coord)).collect();
+        let fit = Affine::new([uv[0], uv[1], uv[2]]).unwrap();
+        let attrs: Vec<Vec<f64>> = card.corners.iter().map(|&v| attributes(m, v)).collect();
+        let before = area(&uv).abs();
+        stats.area_before += before;
+        stats.area_after += area(kept).abs();
+        stats.trimmed += 1;
+        stats.triangles_before += card.triangles.len() as u64;
+        stats.triangles_after += (kept.len() - 2) as u64;
+        // The card's winding: its first triangle's turn in UV.
+        let [a, b, c] = old[0].map(|v| uv_of(m, v, opacity_coord));
+        let counter = cross2(a, b, c) > 0.0;
+        let first = m.positions.len() as u32;
+        let matrix = m.matrices[card.corners[0] as usize];
+        for p in kept {
+            let w = fit.weights(*p);
+            let at = |k: usize| attrs[0][k] * w[0] + attrs[1][k] * w[1] + attrs[2][k] * w[2];
+            m.positions.push([at(0) as f32, at(1) as f32, at(2) as f32]);
+            let n = [at(3), at(4), at(5)];
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            m.normals.push(if l > 0.0 { [(n[0] / l) as f32, (n[1] / l) as f32, (n[2] / l) as f32] } else { [0.0; 3] });
+            m.tangents.push([[0.0; 3]; 2]);
+            let colour = |base: usize| (0..4).map(|s| ((at(base + s) + 0.5).floor().clamp(0.0, 255.0) as u32) << (8 * s)).fold(0, |x, y| x | y);
+            m.colors.push(colour(6));
+            m.colors1.push(colour(10));
+            for k in 0..m.coordinates.len() {
+                if k == opacity_coord {
+                    m.coords.push([p[0] as f32, p[1] as f32]);
+                } else {
+                    m.coords.push([at(14 + 2 * k) as f32, at(15 + 2 * k) as f32]);
+                }
+            }
+            m.matrices.push(matrix);
+        }
+        let mut fan: Vec<u32> = Vec::new();
+        for i in 1..kept.len() as u32 - 1 {
+            if counter {
+                fan.extend_from_slice(&[first, first + i, first + i + 1]);
+            } else {
+                fan.extend_from_slice(&[first, first + i + 1, first + i]);
+            }
+        }
+        replace_triangles(&mut m.indices, old, &fan);
+        if !m.refined_indices.is_empty() {
+            replace_triangles(&mut m.refined_indices, old, &fan);
+        }
+    }
+    join_plain_mesh(m, first_new);
+}
+
+/// The vertices from `first_new` on move to the end of the plain mesh's, the refinement's after them, in every stream and
+/// both lists.
+fn join_plain_mesh(m: &mut MeshStreams, first_new: usize) {
+    let base = m.base_vertices as usize;
+    let (new, refinement) = (m.positions.len() - first_new, first_new - base);
+    m.positions[base..].rotate_right(new);
+    m.normals[base..].rotate_right(new);
+    m.tangents[base..].rotate_right(new);
+    m.colors[base..].rotate_right(new);
+    m.colors1[base..].rotate_right(new);
+    m.matrices[base..].rotate_right(new);
+    let room = m.coordinates.len();
+    m.coords[base * room..].rotate_right(new * room);
+    for i in m.indices.iter_mut().chain(m.refined_indices.iter_mut()) {
+        let v = *i as usize;
+        if v >= first_new {
+            *i -= refinement as u32;
+        } else if v >= base {
+            *i += new as u32;
+        }
+    }
+    m.base_vertices += new as u32;
 }
 
 /// `list`'s triangles equal (in order) to `old` removed, `new` put where the first of them was.
@@ -869,6 +904,55 @@ mod tests {
         let mut list = m.indices.clone();
         replace_triangles(&mut list, &[[0, 1, 2], [0, 2, 3]], &[9, 9, 9]);
         assert_eq!(list, vec![9, 9, 9]);
+    }
+
+    /// Two quad cards of one mesh, then a vertex the refinement added: both cards are trimmed to their own five-sided
+    /// fans, every corner of the plain list is one of the plain mesh's own vertices (a Direct3D 12 draw of it is handed
+    /// no other), and the refinement's vertex is still where it was.
+    #[test]
+    fn two_trimmed_cards_keep_their_own_fans_within_the_plain_mesh() {
+        let mut m = MeshStreams { coordinates: vec![true], ..Default::default() };
+        let put = |m: &mut MeshStreams, p: [f32; 3], uv: [f32; 2]| {
+            m.positions.push(p);
+            m.normals.push([0.0, 0.0, 1.0]);
+            m.tangents.push([[0.0; 3]; 2]);
+            m.colors.push(0xFFFF_FFFF);
+            m.colors1.push(0);
+            m.coords.push(uv);
+            m.matrices.push(0);
+        };
+        for x in [0.0f32, 20.0] {
+            for (dx, dy) in [(0.0f32, 0.0f32), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                put(&mut m, [x + 10.0 * dx, 10.0 * dy, 0.0], [dx, dy]);
+            }
+        }
+        m.indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        m.base_vertices = 8;
+        // What the refinement would add: a vertex past the plain mesh's and a refined triangle that names it.
+        put(&mut m, [5.0, -3.0, 1.0], [0.5, 0.0]);
+        m.refined_indices = [m.indices.clone(), vec![0, 8, 1]].concat();
+        let cards = find_cards(0, &m, 0);
+        assert_eq!(cards.len(), 2);
+        let kept: Vec<P2> = vec![[0.1, 0.1], [0.9, 0.1], [0.9, 0.6], [0.5, 0.9], [0.1, 0.6]];
+        let trims: Vec<(Card, Vec<P2>)> = cards.into_iter().map(|c| (c, kept.clone())).collect();
+        apply_trims(&mut m, 0, &trims, &mut TrimStats::default());
+        assert_eq!(m.positions.len(), 8 + 1 + 10);
+        let past: Vec<u32> = m.indices.iter().copied().filter(|&i| i >= m.base_vertices).collect();
+        assert!(past.is_empty(), "plain corners past the plain mesh's {} vertices: {past:?}", m.base_vertices);
+        // Three triangles a card, each wholly of its own card's five new corners.
+        let xs: Vec<(f32, f32)> = m.indices.chunks_exact(3).map(|t| {
+            let x = [t[0], t[1], t[2]].map(|i| m.positions[i as usize][0]);
+            (x.iter().copied().fold(f32::MAX, f32::min), x.iter().copied().fold(f32::MIN, f32::max))
+        }).collect();
+        assert_eq!(m.indices.len(), 6 * 3, "triangles at x {xs:?}");
+        assert_eq!((xs.iter().filter(|x| x.0 >= 1.0 && x.1 <= 9.0).count(), xs.iter().filter(|x| x.0 >= 21.0 && x.1 <= 29.0).count()), (3, 3), "{xs:?}");
+        // The refined list: the same six, then the refinement's triangle with its own vertex.
+        assert_eq!(m.refined_indices.len(), 7 * 3);
+        assert_eq!(m.refined_indices[..18], m.indices[..]);
+        let added = m.refined_indices[18..].iter().map(|&i| m.positions[i as usize]).nth(1).unwrap();
+        assert_eq!(added, [5.0, -3.0, 1.0]);
+        assert_eq!(m.coords.len(), m.positions.len());
+        assert_eq!(m.matrices.len(), m.positions.len());
     }
 
     /// A card subdivided into a 2x2 grid (8 triangles, an interior vertex) is one card of four corners; a bent one
