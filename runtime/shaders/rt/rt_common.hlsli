@@ -12,6 +12,7 @@
 #include "rt_frame.hlsli"
 #include "rt_sample.hlsli"
 #include "rt_offset.hlsli"
+#include "rt_falloff.hlsli"
 // The items' buffer, before the closure: a pass of the tracer's own (as rt_wide.hlsli tells them) reads the closure's table of shares from it (surface_closure.hlsli pbr_dfg, at
 // g_sky.w). As a constant of the shader, the 8 KB of it stood in every thread's own memory on Vulkan.
 #if !defined(NEBULA_PBR_ENHANCED_SURFACE_HLSLI) && defined(__SHADER_STAGE_COMPUTE) && __SHADER_TARGET_STAGE == __SHADER_STAGE_COMPUTE
@@ -873,11 +874,22 @@ float rt_water_cover(float way) {
 float3 rt_water_body() {
     return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0300f, 0.2960f, 0.3560f);
 }
+// The share of the sun's light on a face square to it that enters level water: its height over it (mu) times what the
+// surface lets through there (Fresnel, F0 0.02). By the stage's up, not the surface's own normal: by that a ball of water
+// showed its facets. A low sun lays little on water; none from under the horizon.
+float rt_sun_into_water() {
+    const float l2 = dot(g_up.xyz, g_up.xyz);
+    if (l2 <= 0.25f) {
+        return 1.0f;  // no up known
+    }
+    const float3 up = g_up.xyz * rsqrt(l2);
+    const float mu = saturate(dot(rt_sun_about(up), up)), g = 1.0f - mu;
+    return mu * (1.0f - (0.02f + 0.98f * g * g * g * g * g));
+}
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
-// its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
-// ball of water showed its facets), over `way` units of it.
+// its visibility there `v`, with no facing (water scatters what enters it the same every way), over `way` units of it.
 float3 rt_water_scattered(float way, float3 v) {
-    return rt_water_cover(way) * rt_water_body() * (g_sky_light.rgb + g_sun_light.rgb * v);
+    return rt_water_cover(way) * rt_water_body() * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }
 // The water as a medium the eye is in (g_more.z bit 12). kWaterBody is what a sea sends back up through its surface
 // as the game shows it from above (luminance 0.24 of the stage's light); as the haze every way under water, every way
@@ -895,7 +907,7 @@ bool rt_eye_under() {
     return (g_more.z & 4096u) != 0u;
 }
 float3 rt_under_scattered(float way, float3 v) {
-    return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v);
+    return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);
@@ -1292,10 +1304,11 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
             const float along = dot(off, n);
             const float width = place.w + beam_spread * max(along, 0.0f);
             const float soft = kBeamEdge * width + kBeamSpread * max(along, 0.0f);
-            const float end = along / max(colour.w, 1.0f);
-            const float fade = saturate(1.0f - end * end);
+            const float reach = max(colour.w, 1.0f);
             const float spread_over = place.w / max(width, 1e-3f);
-            beam_share = along > 0.0f ? (1.0f - smoothstep(width - soft, width + soft, wide)) * fade * fade * spread_over * spread_over : 0.0f;
+            beam_share = along > 0.0f ? (1.0f - smoothstep(width - soft, width + soft, wide)) * rt_reach_window(along * along, reach * reach) *
+                                            spread_over * spread_over
+                                      : 0.0f;
         }
     }
     const float3 to = lit_from - at;
@@ -1310,10 +1323,7 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     if (beam) {
         return colour.rgb * (facing_it * beam_share);
     }
-    const float fade = 1.0f - far2 / (colour.w * colour.w);
-    // r^2 / (d^2 + r^2): finite where a light of no size stands on the point itself (0 there, as everywhere for it).
-    const float near_ = place.w * place.w;
-    return colour.rgb * (near_ > 0.0f ? near_ / (far2 + near_) : 0.0f) * (facing_it * fade * fade * disc_cosine);
+    return colour.rgb * rt_lamp_falloff(far2, place.w * place.w, colour.w * colour.w) * (facing_it * disc_cosine);
 }
 
 // ---- The surface images (rt_surface.hlsl writes them; every later pass reads them) ----

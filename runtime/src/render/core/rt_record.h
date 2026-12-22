@@ -62,7 +62,7 @@ constexpr std::uint32_t kRtLookEnvAdded = 1u << 30u;
 // What made a material a light (hit_record.rs GLOW_*, glow_source bits 5-7): a hot body by its name (lava, a sun).
 constexpr std::uint8_t kRtmtGlowName = 2u;
 // The emission's bytes (item word 14 bits 0-23): a channel's square root over kRtEmissionMost, so a dim glow keeps its
-// steps (rt_shade.hlsli rt_hit_read squares it back). 1 is a white surface lit at the stage's exposure; 16 leaves room for
+// steps (rt_shade.hlsli rt_hit_read squares it back). 1 is the stage's white; 16 leaves room for
 // a hot body's luminance (lava's 500 cd/m2 is 10.5 at a bright stage's 150 lux), which 4 clipped.
 constexpr float kRtEmissionMost = 16.0f;
 // Item word 23 (rt_frame.hlsli kOptics*): bits 0-7 the transmission x 255; bits 8-15 the body, 0 the class's own, else
@@ -172,12 +172,39 @@ inline std::uint32_t rt_emission_bytes(const float emission[3]) noexcept {
     return out;
 }
 
-// A hot body's emission (word 14's low three bytes) from its glow (colour, largest channel 1; then minus its luminance,
-// cd/m2) at the stage's exposure (lux): its luminance over a white surface's at the exposure (E / pi), as a lamp's light is
-// its intensity over the exposure (rt_emitters.cpp finish).
-inline std::uint32_t rt_hot_emission_bytes(const float glow[4], float exposure) noexcept {
-    const float level = std::min(-glow[3] * 3.14159265f / std::max(exposure, 1.0f), kRtEmissionMost);
-    const float emission[3] = {glow[0] * level, glow[1] * level, glow[2] * level};
+// A colour of the tables or the art (display encoded, 0 to 1), linear.
+inline float rt_srgb_linear(float x) noexcept {
+    x = std::clamp(x, 0.0f, 1.0f);
+    return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+}
+
+// A light's hue from its colour: linear, at a luminance of 1. The colour names the hue and the light's own number its
+// strength, so a deep orange sends as much light as white does. Black: none. Every lamp's and every hot surface's colour
+// is converted here, once.
+inline void rt_linear_hue(const float in[3], float out[3]) noexcept {
+    static constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
+    float luminance = 0.0f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = rt_srgb_linear(in[c]);
+        luminance += kLuma[c] * out[c];
+    }
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = luminance > 1e-6f ? out[c] / luminance : 0.0f;
+    }
+}
+
+// A hot body's emission (word 14's low three bytes, linear) from its glow (colour; then minus its luminance, cd/m2) at
+// the stage's white (cd/m2, rt_records.h RtStageLight::white): its luminance over white, as every source's is. Past what a
+// channel holds, all three come down together: its hue stays.
+inline std::uint32_t rt_hot_emission_bytes(const float glow[4], float white_nits) noexcept {
+    const float level = std::max(-glow[3], 0.0f) / std::max(white_nits, 1.0f);
+    float emission[3];
+    rt_linear_hue(glow, emission);
+    const float peak = std::max({emission[0], emission[1], emission[2]}) * level;
+    const float held = peak > kRtEmissionMost ? level * (kRtEmissionMost / peak) : level;
+    for (float& c : emission) {
+        c *= held;
+    }
     return rt_emission_bytes(emission);
 }
 

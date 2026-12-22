@@ -643,6 +643,8 @@ struct RtFrameConstants {
     float water_absorb[4];  // g_water_absorb: the stage's water kind's absorption to green's, the share of its colour kept
     float water_body[4];    // g_water_body: what it sends back where deep, its particles' way
     float fall[4];          // g_fall: the kind's fall, sigma_a green and sigma_s a unit of its sheet (water_plan.h fall_absorb)
+    float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
+    float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -658,7 +660,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 37u * 16u);
+static_assert(sizeof(RtFrameConstants) == 42u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -682,7 +684,7 @@ inline constexpr std::uint32_t kRtLongGap = 1u << 25u;
 inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
-// see every glow as before, and the exposure is the stage's, so the pictures differ by the light the glows give alone.
+// see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
 // How far a gathered ray of the scene's light reaches (rt_shade.hlsli kIndirectReach), units.
 inline constexpr float kRtIndirectReach = 20000.0f;
 // Ray tracing's parts as the player set them (rt_frame.hlsli rt_part: two bits a part, 0 off to 3 high: sun, lights,
@@ -1061,6 +1063,10 @@ struct RtFrameInput {
     float sun[4]{};                        // xyz 0: no sun traced
     bool sun_both_ways = false;            // its like stands across from it (rt_frame.hlsli rt_sun_about)
     float sun_light[4]{}, sky_light[4]{};  // light units: the sun's on a face square to it, the lighting sky's mean
+    // The lighting sky past the drawn one (rt_sky.hlsli): rgb the soft glow, w the drawn picture's share; the world's up
+    // and the sky's brightest part in the eye's space.
+    float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
+    float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
@@ -1528,7 +1534,7 @@ public:
     // these are traced as solids and the row does nothing. Counted and named, never silent (an invariant refuses any).
     std::uint32_t frame_raster_opaque = 0u;
     // The frame's other lights (rt_scene_items), in the world: the particle effects' draws that are lights
-    // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
+    // (RtEffects.tsv), and the glowing parts with a bound (their candela; the list is finished at the stage's white); with
     // how many of each the scene drew and how many the list took (the audit's G6).
     std::vector<RtLamp> frame_effect_lamps, frame_glow_lamps;
     // The game's record as the picture takes it: the stage's last whole one held where a read is lost (rt_game_bridge.h).
@@ -1556,8 +1562,10 @@ public:
         RtLamp lamp;
         std::uint32_t item = 0u;
         float score = 0.0f;
+        float row_candela = 0.0f;  // the row's candela for the whole thing, which its parts share (rt_share_candela)
     };
     std::vector<GlowCandidate> frame_glow_candidates;
+    std::vector<std::array<float, 4>> frame_glow_bodies;  // every glowing draw's bound (rt_drop_owned)
     std::uint32_t frame_glow_left = 0u;  // candidates past kRtGlowLampsMost, made area lights
     // The glowing parts' lamps as last drawn (rt_hold_unseen_lamps: one the game stops drawing as it leaves the view is kept
     // there), and the particle effects' as their light follows their particles (rt_steady_lamps); the stage each is of, and
@@ -1593,7 +1601,7 @@ public:
     std::uint64_t frame_clip_edge_key = 0u;
     float frame_clip_edge[4]{};
     std::uint32_t frame_area_lights = 0u;  // glowing draws made area lights (kRtItemArea)
-    float hot_exposure = 150.0f;           // the exposure a hot body's luminance is shown at, lux (the frame before's)
+    float hot_white = 100.0f;              // the white a hot body's luminance is shown at, cd/m2 (the frame before's)
     float frame_area_reach = 0.0f;         // the farthest side of their bounds from the eye, units (-1: none bound)
     std::uint32_t frame_effect_draws = 0u, frame_effect_particles = 0u, frame_glow_draws = 0u, frame_glow_skinned = 0u;
     std::uint32_t frame_glow_chains = 0u;  // glowing draws made chains of lamps (rt_glue.cpp rt_glow_chain)
