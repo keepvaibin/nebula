@@ -160,6 +160,11 @@ struct RtGlowLink {
 
 // Each link's share of its part's length, in units: by its line's (a sphere's: its thickness), the whole no less than
 // rt_chain_lengths' walk through the links (compact parts far apart, a room's fixtures, light by the walk between them).
+// The chain of a ribbon: strips whose pairs of vertices stand across a line at its posts (an electric rail's crossed planes, one wire over the
+// other), told by the triangles that join them. One link from post to post, the wires that run beside one another one line at their middle,
+// and spans in a row joined past kRtGlowChainMost links. Empty where the mesh is none (its pairs further across than apart): rt_glow_chain's.
+[[nodiscard]] std::vector<RtGlowLink> rt_ribbon_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride,
+                                                      const std::uint32_t* indices, std::uint32_t index_count, const float (*rows)[4]);
 [[nodiscard]] std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain);
 // Link `link` as `lamp`: its place, thickness, line.
 void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept;

@@ -4846,9 +4846,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         std::vector<RtGlowLink> site_chain;
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
                         registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
-                                                                  const std::uint32_t*, std::uint32_t) {
+                                                                  const std::uint32_t* indices, std::uint32_t index_count) {
                             if (stride == mesh.site_stride) {
-                                site_chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                                site_chain = core::rt_ribbon_chain(vertices, vertex_bytes / stride, stride, indices, index_count, rows);
+                                if (site_chain.empty()) {
+                                    site_chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                                }
                             }
                         });
                         const std::vector<float> link_lengths = core::rt_glow_chain_lengths(site_chain);
@@ -5336,9 +5339,12 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         item.matrix < block.joint_count && block.joints != nullptr) {
                         const float(*rows)[4] = block.joints + 3u * item.matrix;
                         registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
-                                                                  const std::uint32_t*, std::uint32_t) {
+                                                                  const std::uint32_t* indices, std::uint32_t index_count) {
                             if (stride == mesh.site_stride) {
-                                chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                                chain = core::rt_ribbon_chain(vertices, vertex_bytes / stride, stride, indices, index_count, rows);
+                                if (chain.empty()) {
+                                    chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                                }
                             }
                         });
                     }
