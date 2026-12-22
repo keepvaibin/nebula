@@ -276,7 +276,8 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         };
         const float face = kLuma[0] * out.sun[0] + kLuma[1] * out.sun[1] + kLuma[2] * out.sun[2];
         const float takes = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * out.sky[2];
-        const float most = std::max(kRtFullSun * face / kRtSunToSky, record->lighting / white);
+        // Never under the open stage's own floor: a shaded hedge yard stays readable by day as by night.
+        const float most = std::max({kRtFullSun * face / kRtSunToSky, record->lighting / white, kRtOpenShare});
         const float day = ramp(0.65f, 0.85f, face) * ramp(0.04f, 0.065f, gives);  // above the clouds is 0.066, space 0.04
         // A day's sun is warm or neutral: a snow stage's bluish one comes to neutral, its blue left to the shade.
         if (out.sun[2] > out.sun[0]) {
