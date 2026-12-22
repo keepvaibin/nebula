@@ -898,7 +898,7 @@ impl Gathered {
             // A surface whose colour a row gives keeps it.
             let was = colour_of(&art, i, level, over, based, lit, pictured);
             if one.surface.art != was.art {
-                skip(None);
+                skip(Some(finished::Why::RowColour));
                 continue;
             }
             let plan = match finished::plan(laid, i, split, rt_measure::base_coordinate(m), written.moves(file, &m.name)) {
@@ -921,6 +921,7 @@ impl Gathered {
             };
             let hash = long(&record, 32);
             self.pictures.entry(hash).or_insert(record);
+            self.pictured.push((model.to_string(), one.material, hash, one.fit.off, colour.fit.off, apart));
             plain.push(one.clone());
             one.surface.art = colour.art;
             one.surface.texture[0] = colour.slot;
@@ -1041,6 +1042,9 @@ pub struct Gathered {
     /// model, material, its record's and its cleaned art's distance, and why (None: the picture did not help).
     pictures: BTreeMap<u64, Vec<u8>>,
     unfinished: Vec<(String, u32, f64, f64, Option<finished::Why>)>,
+    /// The materials that read a finished picture: model, material, picture, how far off before and after, how far the
+    /// cleaned map is from the drawn one.
+    pictured: Vec<(String, u32, u64, f64, f64, f64)>,
 }
 
 impl std::fmt::Debug for Gathered {
@@ -1097,6 +1101,11 @@ impl Gathered {
         std::mem::take(&mut self.pictures)
     }
 
+    /// The materials that read a finished picture (the fields' order).
+    pub fn pictured(&self) -> &[(String, u32, u64, f64, f64, f64)] {
+        &self.pictured
+    }
+
     /// The materials that needed a finished picture and have none.
     pub fn unfinished(&self) -> &[(String, u32, f64, f64, Option<finished::Why>)] {
         &self.unfinished
@@ -1112,6 +1121,7 @@ impl Gathered {
         self.unknown = self.unknown.take().or(after.unknown);
         self.pictures.extend(after.pictures);
         self.unfinished.extend(after.unfinished);
+        self.pictured.extend(after.pictured);
     }
 
     /// The section, each sky's texels to `take`.

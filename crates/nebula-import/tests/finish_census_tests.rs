@@ -163,6 +163,14 @@ fn write_the_finished_pictures() {
         .map(|(model, material, off, apart, why)| format!("{model}\t{material}\t{off:.4}\t{apart:.4}\t{}\n", why.map_or("no-gain".into(), |w| format!("{w:?}"))))
         .collect();
     unfinished.sort();
+    let mut read: Vec<String> = gathered
+        .pictured()
+        .iter()
+        .map(|(model, material, hash, before, after, apart)| format!("{model}\t{material}\t{hash:016x}\t{before:.4}\t{after:.4}\t{apart:.4}\n"))
+        .collect();
+    read.sort();
+    std::fs::write(out.join("pictured.tsv"), read.concat()).unwrap();
+    println!("{} materials read one", read.len());
     let (pack, report) = gathered.cook(&tables, 16, &mut |_| Ok(())).unwrap();
     let made: std::collections::BTreeSet<u64> = pack.maps.iter().filter(|m| m[1] & !0xFF == pbr_pack::finished::MADE_MARK).map(|m| m[0]).collect();
     assert!(made.iter().all(|h| pictures.contains_key(h)), "a picture the records name is not among those written");

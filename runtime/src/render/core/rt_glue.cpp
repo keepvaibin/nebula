@@ -5025,7 +5025,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 // Its finished picture, unless a texture pack puts another in the place of one that went into it.
                 std::uint32_t made = pbr::kNoTexture;
                 if (material.made.picture != 0u) {
-                    bool packed = rt_->micromap_pack_key != 0u && material.made.source_count > core::kRtMadeSources;
+                    // While the packs are still being listed any of them may be replaced.
+                    bool packed = rt_->micromap_pack_key == TextureStore::kPackPending ||
+                                  (rt_->micromap_pack_key != 0u && material.made.source_count > core::kRtMadeSources);
                     for (std::uint32_t n = 0u; rt_->micromap_pack_key != 0u && n < std::min(material.made.source_count, core::kRtMadeSources); ++n) {
                         packed = packed || texture_store_.texture_pack_replaces(material.made.sources[n]);
                     }

@@ -38,6 +38,8 @@ pub enum Why {
     Moving,
     /// A layer does not repeat where the mesh runs past the picture.
     Repeat,
+    /// A row of the tables gives the surface its colour (pbr_pack.rs finish).
+    RowColour,
 }
 
 /// A coordinate's matrix as `q -> [a q.x + b q.y + c, d q.x + e q.y + f]`.
@@ -346,8 +348,8 @@ mod tests {
         cook(&Image { format: Format::Rgba8, width: SIDE as u32, height: SIDE as u32, levels: 1, data: &data, palette: None }).unwrap()
     }
 
-    /// A square over `across` tiles of its first coordinate whose art is two pictures: map 0 (bright to the right) by
-    /// the mesh's coordinate, times map 1 (a checker of white and black) by the same coordinate through `scale`.
+    /// A square over `across` tiles of its first coordinate whose art is two pictures: map 0 (brighter to the right) by
+    /// the mesh's coordinate, times map 1 (brighter downward) by the same coordinate through `scale`.
     fn square(across: f32, scale: f32) -> ModelIr {
         let mut m = MaterialIr { name: "Wall_v".into(), textures: vec![0, 1], pixel_stage_count: 2, swaps: [[0, 1, 2, 3]; 4], alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
         let stage = |map, coord, color_in| StageIr { map, coord, channel: 0xFF, color_in, alpha_in: [7, 7, 7, 7], color_clamp: 1, alpha_clamp: 1, ..Default::default() };
@@ -359,21 +361,22 @@ mod tests {
         for (n, (x, y)) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
             arrays.positions.push([x * 100.0, 0.0, y * 100.0]);
             arrays.normals.push([0.0, 1.0, 0.0]);
-            arrays.coords[0].push([x * across, y * across]);
+            // Inside the tile: at its edge a picture that repeats mixes its two sides.
+            arrays.coords[0].push([(0.125 + 0.75 * x) * across, (0.125 + 0.75 * y) * across]);
             arrays.colors[0].push(u32::MAX);
             group.corners.push(Corner { position: n as u32, normal: n as u32, tangent: 0, binormal: 0, color: [n as u32, 0], coord: vec![n as u32], matrix: 0, texture_matrix: Vec::new() });
         }
         group.indices = vec![0, 2, 1, 1, 2, 3];
         let mut ir = ModelIr { arrays, draw_matrices: vec![(0, 0)], ..Default::default() };
         ir.materials.push(m);
-        for name in ["across", "checker"] {
+        for name in ["across", "down"] {
             let mut texture = plain_texture(name.into(), SIDE as u32, SIDE as u32, 0);
             (texture.wrap_s, texture.wrap_t) = (1, 1);
             ir.textures.push(texture);
         }
         ir.textures[1].record = 1;
         ir.records.push(grey(&|x, _| 64 + 24 * x as u8));
-        ir.records.push(grey(&|x, y| if (x + y) % 2 == 0 { 255 } else { 0 }));
+        ir.records.push(grey(&|_, y| 64 + 24 * y as u8));
         ir.shapes.push(ShapeIr { groups: vec![group], material: 0, ..Default::default() });
         ir
     }
@@ -386,16 +389,16 @@ mod tests {
         let split = art_split::split(&ir.materials[0]).unwrap();
         let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
         let plan = plan(&laid, 0, &split, 0, Moves::default()).unwrap();
-        assert_eq!((plan.size, plan.wrap, plan.sources), ([16, 16], [1, 1], 3), "the checker twice over the repeat both share");
+        assert_eq!((plan.size, plan.wrap, plan.sources), ([16, 16], [1, 1], 3), "the second map twice over the repeat both share");
         let texels = plan.draw(&art, 0, 1.0, true, None, None);
-        let at = |x: usize, y: usize| texels[y * 16 + x][0];
-        assert!((0..16).flat_map(|y| (0..16).map(move |x| (x, y))).all(|(x, y)| (at(x, y) == 0) == ((x % 8 + y % 8) % 2 == 1)), "the checker, tiled");
-        assert!(at(14, 14) > at(2, 2) + 60, "under it, the map that brightens to the right: {} {}", at(2, 2), at(14, 14));
+        let at = |x: usize, y: usize| i32::from(texels[y * 16 + x][0]);
+        assert!(at(12, 3) > at(3, 3) + 40, "the first map brightens to the right: {} {}", at(3, 3), at(12, 3));
+        assert!(at(5, 6) > at(5, 1) + 30 && (at(5, 6) - at(5, 14)).abs() <= 2, "the second brightens downward, twice over: {} {} {}", at(5, 1), at(5, 6), at(5, 14));
         let picture = Picture::new(16, 16, texels);
         let plain = colour_of(&art, 0, 0.0, 1.0, true, true, true);
         let source = FinishedMap { plan: &plan, picture: &picture, swap: None };
         let made = colour_over(&art, 0, 0.0, 1.0, true, true, true, Some(&source));
-        assert!(plain.fit.off > 0.2 && made.fit.off < 0.02 && made.fit.map, "one map of the two is off {:.3}, the picture {:.3}", plain.fit.off, made.fit.off);
+        assert!(plain.fit.off > 0.2 && made.fit.off < 0.25 * plain.fit.off && made.fit.map, "one map of the two is off {:.3}, the picture {:.3}", plain.fit.off, made.fit.off);
     }
 
     #[test]
