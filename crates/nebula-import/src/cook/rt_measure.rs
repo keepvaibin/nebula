@@ -287,7 +287,7 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     // A character's face part (a skinned mesh's, rt_marks.tsv) is a plain surface and never a sheen body.
     let face = super::programs::mesh_skinned(ir, m) && hit_record::face_kind(&m.name) != 0;
     // A review row's class stands over the readings below (rt_census.rs, the universal families): the body under a
-    // painted sheen and an unlit tone are the cook's guesses from the program, the row the review's choice.
+    // painted sheen is the cook's guess from the program, the row the review's choice.
     let reviewed = r.rule == hit_record::REVIEW_RULE;
     // The body under a painted sheen mirrors for real (the sheen is not drawn while tracing).
     if let Some(hit_record::SheenRole::Body { kind, .. }) = hit_record::sheen_roles_kept(ir, stem).get(material).copied() {
@@ -325,8 +325,6 @@ pub fn finish_reading(ir: &ModelIr, stem: &str, material: usize, thickness: f32,
     if let Some(map) = colour_map_mean(ir, m) {
         hit_record::metal_kind_over_paint(named_kind, [map[0], map[1], map[2]], r);
     }
-    // An unlit tone shows itself (hit_record::unlit_tone_rule), whatever a review row named it but a bare metal.
-    hit_record::unlit_tone_rule(m, r);
     hit_record::review_unmetal(reviewed && was_metal, art, r);
     hit_record::coat_in_its_sheen(reviewed, r);
     hit_record::coat_of_kind(reviewed, r);
@@ -649,12 +647,11 @@ fn colour_map_mean(ir: &ModelIr, m: &MaterialIr) -> Option<[f32; 4]> {
 }
 
 /// Record flags 2 of a finished reading (HIT2_PAINTED_LIT, HIT2_TWIN_BACKFACE, HIT2_LENS, HIT2_HIDDEN, HIT2_COLOUR_UNLIT,
-/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). An unlit tone (hit_record::unlit_tone_rule) is never painted and lit: it
-/// shows itself, as does a review's painted row of kind art (its art as the game draws it, unlit: an inside lit by its
-/// paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
+/// HIT2_RASTER, HIT2_ENV_BY_VERTEX, HIT2_HOT_HUE). A review's painted row of kind art is never painted and lit: it
+/// shows itself (its art as the game draws it: an inside lit by its paint, Good Egg's capsule). `unpainted`: painted light is taken out of its art on some mesh
 /// (model_write::unpainted).
 pub fn flags2(m: &MaterialIr, r: &Reading, unpainted: bool) -> u8 {
-    let shows_art = r.rule == hit_record::UNLIT_TONE || painted_as_art(r);
+    let shows_art = painted_as_art(r);
     let painted_lit = r.class == Class::Painted && !shows_art && (super::debake::debakes(m) || unpainted);
     (if painted_lit { HIT2_PAINTED_LIT } else { 0 })
         | (if r.twin_backface { HIT2_TWIN_BACKFACE } else { 0 })
@@ -1002,7 +999,10 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
                 coords[1] |= high;
             }
         }
-        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && super::model_write::unpainted(ir, stem, i))];
+        // A painted surface that is solid and gives no light takes the stage's light like any other (a butterfly, an
+        // eye, a tree of sweets): it showed the game's flat picture, and no lamp or shadow reached it.
+        let solid = r.signals.blend == 0 && glow[3] == 0.0 && r.emission == [0.0; 3];
+        let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && (solid || super::model_write::unpainted(ir, stem, i)))];
         census_row(stem, &m.name, &r, flags, glow, rule, &measures[i], paint);
         records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
@@ -1415,7 +1415,7 @@ mod tests {
         let fall = record_of("foresthomeplanetindirect", "FallBackFaceMat_v");
         assert_eq!((fall[0], fall[101] & HIT2_TWIN_BACKFACE), (Class::WaterFoam as u8, HIT2_TWIN_BACKFACE));
         // Any other material: no bit.
-        assert_eq!(record_of("testmodel", "Rock_v")[101], 0);
+        assert_eq!(record_of("testmodel", "Rock_v")[101] & HIT2_TWIN_BACKFACE, 0);
     }
 
     /// A black hole's core (rt_materials.tsv `traced` lens) is a lens and hidden; a stand-in the review hides (the cup's

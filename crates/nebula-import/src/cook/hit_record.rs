@@ -130,6 +130,8 @@ pub struct Decided {
     pub kind: u8,
     /// The colour its row gives, encoded.
     pub colour: Option<[f32; 3]>,
+    /// Its row says how much it glows (the reading's emission).
+    pub emission: bool,
 }
 
 /// The class, its numbers and the rules that chose it.
@@ -375,6 +377,9 @@ pub fn follow_twin(stem: &str, material: &str, r: &mut Reading, own_metal: &dyn 
     r.twin_backface = near.twin_backface;
     r.wave_scale = near.wave_scale;
     // What was decided of the near model is decided of its twin; its colour stays its own.
+    if near.decided.emission {
+        r.emission = near.emission;
+    }
     r.decided = Decided { colour: r.decided.colour, ..near.decided };
     r.rule = "its near twin's";
 }
@@ -1034,62 +1039,18 @@ pub fn shown_with_maps(m: &MaterialIr, mean: &dyn Fn(u8) -> Option<[f32; 4]>) ->
     Some([out[0], out[1], out[2]].map(|v| v.clamp(0.0, 1.0)))
 }
 
-/// The rule of an unlit tone (unlit_tone_rule).
-pub const UNLIT_TONE: &str =
-    "an unlit tone: its vertex colour added as an offset (a stylised metal or glow, not painted light), shown as the game draws it";
-
-/// An unlit tone: a draw whose colour channel takes no light and whose program adds its vertex colour as an offset (a
-/// stage's added input the raster colour, less a half) is a stylised tone the game shows the same on every side, not
-/// a colour lit by painted light: Bowser's Star Reactor's arena (the vertex colour, a teal by its glow map, the
-/// reflection by the vertex colour, less a half each) and Space Junk's rolling cylinder. Read as a lit gloss (its
-/// reflection half its look) the tracer lit it: in space its faces turned from the sun went black (the cylinder a black
-/// pillar where the game shows it teal, the arena's green walls 0.15 of the game's), and de-baked as painted light it
-/// was lit as well. Painted, not de-baked (rt_measure.rs flags2): it shows its colour as the game draws it. After the
-/// review: its rows named it a gloss by its look, not by its program. A class that shows itself or is clear keeps its,
-/// and so does a review's bare metal, of any kind (rt_census.rs TIER_A, the owner's choice for Space Junk's start
-/// platform and the spikes and trim of RTQA-023, their painted stripes the traced reflection's to give: Ghostly's door
-/// ring of kind silver was made painted here).
-pub fn unlit_tone_rule(m: &MaterialIr, r: &mut Reading) {
-    // A review's metal, and a metal the painted-metal law made a satin coat (rt_census.rs painted_not_bare), keep their
-    // class: Bowser's blue coin ramp and the JumpBeamer room's panels add their vertex colour, yet are paint over metal.
-    if (r.rule == REVIEW_RULE && r.class == Class::Metal) || r.rule == super::rt_census::PAINTED_METAL_RULE {
-        return;
-    }
-    let channels = 2 * (m.channel_count as usize).min(2);
-    if channels == 0 || m.channels[0].enable != 0 || m.channels[0].material_source == 0 {
-        return;
-    }
-    // An unlit draw is shown as the game draws it already, its painted reflection over it (a coin's gold): only a lit
-    // one would have its offset relit.
-    if !matches!(r.class, Class::Dielectric | Class::Gloss | Class::Metal) || r.signals.blend != 0 || !r.signals.lit {
-        return;
-    }
-    // The raster colour added (a stage's d) and a half taken off there or at a later stage: Bowser's Star Reactor's
-    // walls add it at their glow stage and take the half off with their environment stage.
-    let count = (m.pixel_stage_count as usize).min(m.stages.len());
-    let added = m.stages[..count].iter().position(|s| s.color_in[3] == RASTER_COLOUR);
-    let offset = added.is_some_and(|first| m.stages[first..count].iter().any(|s| s.color_bias == BIAS_LESS_HALF));
-    if !offset {
-        return;
-    }
-    r.class = Class::Painted;
-    r.metal = 0.0;
-    // A roughness its review row gives stands: the surface record takes what is decided (Decided), and 0.9 is this rule's guess.
-    if !r.decided.roughness {
-        r.roughness = 0.9;
-    }
-    r.rule = UNLIT_TONE;
-}
-
-/// A stage's colour input that is the raster colour, and the bias that takes a half away (GX TEV).
+/// A stage's colour input that is the raster colour (GX TEV).
 const RASTER_COLOUR: u8 = 10;
-const BIAS_LESS_HALF: u8 = 2;
 
 /// Colour channel n as the rasteriser hands it over (raster_colour) with its alpha channel lit too: the alpha's own
 /// material and ambient alpha, the light added where its channel sums lights.
 fn raster_lit(m: &MaterialIr, code: u8, light: f32) -> [f32; 4] {
     raster_colour(m, code, light)
 }
+
+/// The rule of an unlit tone, which no reading takes any more: such a surface keeps its class and the tracer lights it.
+/// Only rt_census_tests.rs still names it.
+pub const UNLIT_TONE: &str = "an unlit tone";
 
 /// A lit material whose colour does not rise with light: its program run under no light and under full light (both
 /// channels lit as the raster lights them, maps mid grey, painted reflections none) shows no brighter a colour under
@@ -2063,6 +2024,7 @@ impl ReviewTable {
             }
             if let Some(v) = row.emission {
                 r.emission = v.map(|x| x.clamp(0.0, 16.0));
+                r.decided.emission = true;
             }
             if let Some(v) = row.traced_hidden {
                 r.traced_hidden = v;
@@ -2637,73 +2599,6 @@ lake	Body	painted				0.24 0.51 0.68
         let mut none = doubled.clone();
         none.stages[0].color_in = [15, 15, 15, 8];
         assert_eq!(vertex_shown(&none), 1.0, "no vertex colour read");
-    }
-
-    #[test]
-    fn a_vertex_colour_added_as_an_offset_is_an_unlit_tone() {
-        // Bowser's Star Reactor's arena and Space Junk's cylinder: the vertex colour plus a lerp of two registers by the
-        // glow map, less a half (a c0, b c1, c the map, d the raster colour, bias a half less), on an unlit
-        // vertex-coloured channel, its alpha channel lit. Read as a gloss (its reflection's rules or a review row).
-        let tone = |d: u8, bias: u8| {
-            let mut m = painted();
-            m.channels[0].material_source = 1;
-            m.channels[1].enable = 1;
-            m.channels[1].light_mask = 1;
-            m.stages[0] = stage([2, 4, 8, d], [7, 7, 7, 5]);
-            m.stages[0].channel = 0;
-            m.stages[0].map = 0;
-            m.stages[0].color_bias = bias;
-            m
-        };
-        let as_gloss = |m: &MaterialIr| {
-            let mut r = read(m);
-            r.class = Class::Gloss;
-            unlit_tone_rule(m, &mut r);
-            r
-        };
-        let arena = as_gloss(&tone(10, 2));
-        assert_eq!((arena.class, arena.rule), (Class::Painted, UNLIT_TONE), "the offset tone shows as the game draws it");
-        // Gateway Galaxy's green pipes and CubeBubble's plastics: polished by their rows, and packed at the rule's 0.9 as if decided.
-        assert_eq!(arena.roughness, 0.9, "no row: the rule's own");
-        let mut pipe = read(&tone(10, 2));
-        review("model\tmaterial\tclass\troughness\nanything\tpipe_v\tgloss\t0.06\n", "anything", "pipe_v", &mut pipe);
-        unlit_tone_rule(&tone(10, 2), &mut pipe);
-        assert_eq!((pipe.class, pipe.rule, pipe.decided.roughness), (Class::Painted, UNLIT_TONE, true));
-        assert!((pipe.roughness - 0.06).abs() < 1e-6, "the row's roughness stands, not {}", pipe.roughness);
-        assert_eq!(as_gloss(&tone(10, 0)).class, Class::Gloss, "the vertex colour added whole is a colour, not an offset");
-        assert_eq!(as_gloss(&tone(0, 2)).class, Class::Gloss, "no raster colour added");
-        // A review's bare metal of any kind stays a metal (Tier A); a rule's metal is the tone.
-        let as_metal = |kind: u8, rule: &'static str| {
-            let m = tone(10, 2);
-            let mut r = read(&m);
-            (r.class, r.metal_kind, r.rule) = (Class::Metal, kind, rule);
-            unlit_tone_rule(&m, &mut r);
-            r.class
-        };
-        assert_eq!(as_metal(255, REVIEW_RULE), Class::Metal, "the review's bare metal");
-        assert_eq!(as_metal(1, REVIEW_RULE), Class::Metal, "a review's gold (Ghostly's door fittings): a metal");
-        assert_eq!(as_metal(255, DARK_BASE_METAL), Class::Painted, "a rule's metal");
-        // Added whole at one stage, the half taken off at the next (the walls' environment stage).
-        let mut walls = tone(10, 0);
-        walls.stages.push(stage([15, 10, 8, 0], [7, 7, 7, 5]));
-        walls.stages[1].color_bias = 2;
-        walls.pixel_stage_count = 2;
-        assert_eq!(as_gloss(&walls).class, Class::Painted, "the half taken off at a later stage");
-        let mut before = walls.clone();
-        before.stages.swap(0, 1);
-        before.stages[0].color_in = [15, 15, 15, 0];
-        assert_eq!(as_gloss(&before).class, Class::Gloss, "a half taken off before the colour is added is no offset of it");
-        let mut lit = tone(10, 2);
-        lit.channels[0].enable = 1;
-        lit.channels[0].light_mask = 1;
-        assert_eq!(as_gloss(&lit).class, Class::Gloss, "a lit colour channel is lit");
-        let mut coin = tone(10, 2);
-        coin.channels[1].enable = 0;
-        assert_eq!(as_gloss(&coin).class, Class::Gloss, "an unlit draw (a coin) is shown as drawn already, its mirror kept");
-        let mut glass = read(&tone(10, 2));
-        glass.class = Class::Glass;
-        unlit_tone_rule(&tone(10, 2), &mut glass);
-        assert_eq!(glass.class, Class::Glass, "a clear class keeps its");
     }
 
     #[test]

@@ -1529,8 +1529,8 @@ mod tests {
         assert_eq!(with[HEADER_WORDS * 4..end as usize], without[HEADER_WORDS * 4..end as usize]);
     }
 
-    /// A painted material whose vertex colour de-bakes is lit by the tracer (record flags 2); one that does not de-bake
-    /// keeps its paint as the light, and a lit material is no painted one.
+    /// A solid painted material is lit by the tracer (record flags 2), whether or not its vertex colour de-bakes: left to
+    /// show itself, no lamp lit it and no shadow fell on it. A lit material is no painted one.
     #[test]
     fn a_painted_material_that_debakes_is_painted_lit() {
         use super::super::rt_measure::{rtmt, HIT2_PAINTED_LIT, RTMT_BYTES};
@@ -1538,10 +1538,9 @@ mod tests {
         // Material 0 paints from its vertex colour (de-bakes), material 1 is a plain unlit colour (does not).
         let flag = |ir: &ModelIr, i: usize| rtmt(ir, "testmodel", &meshes, 0).unwrap()[i * RTMT_BYTES + 101];
         assert_eq!(rtmt(&ir, "testmodel", &meshes, 0).unwrap()[0], 7, "painted: not lit, opaque");
-        assert_eq!((flag(&ir, 0), flag(&ir, 1)), (HIT2_PAINTED_LIT, 0));
+        assert_eq!((flag(&ir, 0), flag(&ir, 1)), (HIT2_PAINTED_LIT, HIT2_PAINTED_LIT));
         // Material 1 given a map stage (debake_map::debakes_map: its light may be painted in its map) whose map holds
-        // no light on any mesh (none readable here): not de-baked, so it shows itself (a fire bar's core went black,
-        // relit with the sun behind it in space).
+        // no light on any mesh (none readable here): solid all the same, so lit.
         let mapped = &mut ir;
         if mapped.materials[1].stages.is_empty() {
             mapped.materials[1].stages.push(Default::default());
@@ -1550,7 +1549,12 @@ mod tests {
         mapped.materials[1].stages[0].coord = 0;
         assert!(super::super::debake_map::debakes_map(&mapped.materials[1]));
         assert_eq!(rtmt(&mapped, "testmodel", &meshes, 0).unwrap()[RTMT_BYTES], 7, "a mapped unlit colour is still painted");
-        assert_eq!(flag(&mapped, 1), 0, "a map that holds no light is not de-baked: it shows itself");
+        assert_eq!(flag(&mapped, 1), HIT2_PAINTED_LIT, "a solid surface takes the light");
+        // Added to what is behind it, it is no solid surface and keeps showing itself.
+        let was = (mapped.materials[1].blend_type, mapped.materials[1].blend_src, mapped.materials[1].blend_dst);
+        (mapped.materials[1].blend_type, mapped.materials[1].blend_src, mapped.materials[1].blend_dst) = (1, 4, 5);
+        assert_eq!(flag(&mapped, 1), 0, "a see-through overlay is not relit");
+        (mapped.materials[1].blend_type, mapped.materials[1].blend_src, mapped.materials[1].blend_dst) = was;
         // Lit by the game's lights, its colour the vertex's: de-baked but a lit class, not Painted.
         ir.materials[0].channels[0].enable = 1;
         ir.materials[0].channels[0].light_mask = 1;
