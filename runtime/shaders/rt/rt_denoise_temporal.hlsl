@@ -34,17 +34,20 @@ RT_FORMAT(r16f) RWTexture2D<float> g_specular_changed : register(u5);  // 1 wher
 struct About {
     float3 mean;          // the light of the 3 x 3 of the pixel's surface
     float3 middle, room;  // perceived: their mean, their spread
+    float3 grain;         // the spread about a slope laid through them (rt_grain)
     float count;
 };
 struct Sums {
-    float3 light, first, square;
+    float3 light, first, square, across, down;
     float count;
 };
-void sums_add(inout Sums s, float3 light) {
+void sums_add(inout Sums s, float3 light, float x, float y) {
     const float3 v = rt_perceive(light);
     s.light += light;
     s.first += v;
     s.square += v * v;
+    s.across += v * x;
+    s.down += v * y;
     s.count += 1.0f;
 }
 About sums_about(Sums s) {
@@ -53,7 +56,13 @@ About sums_about(Sums s) {
     a.count = s.count;
     a.mean = s.light / n;
     a.middle = s.first / n;
-    a.room = sqrt(max(s.square / n - a.middle * a.middle, 0.0f));
+    const float3 variance = max(s.square / n - a.middle * a.middle, 0.0f);
+    a.room = sqrt(variance);
+    a.grain = a.room;
+    if (s.count > 8.5f) {
+        const float3 across = s.across / 6.0f, down = s.down / 6.0f;
+        a.grain = float3(rt_grain(variance.x, across.x, down.x), rt_grain(variance.y, across.y, down.y), rt_grain(variance.z, across.z, down.z));
+    }
     return a;
 }
 
@@ -127,10 +136,10 @@ void remember_pixel(uint2 id, int2 size) {
             }
             const float4 d = g_diffuse.Load(at), s = g_specular.Load(at);
             if (d.a >= 0.0f) {
-                sums_add(sum_d, d.rgb);
+                sums_add(sum_d, d.rgb, float(x), float(y));
             }
             if (s.a >= 0.0f) {
-                sums_add(sum_s, s.rgb);
+                sums_add(sum_s, s.rgb, float(x), float(y));
             }
         }
     }
@@ -176,7 +185,7 @@ void remember_pixel(uint2 id, int2 size) {
     g_specular_slow[id] = rt_finite(float4(s.slow, s.frames));
     g_specular_fast[id] = rt_finite(float4(s.fast, s.spread));
     // Over space and over time at once, never the one for the other.
-    const float stray_d = rt_stray(about_d.room, d.spread), stray_s = rt_stray(about_s.room, s.spread);
+    const float stray_d = rt_stray(about_d.grain, d.spread), stray_s = rt_stray(about_s.grain, s.spread);
     const float moved_d = was_d.frames >= 1.0f ? rt_apart(rt_perceive(d.slow), rt_perceive(was_d.slow)) : 0.0f;
     const float moved_s = was_s.frames >= 1.0f ? rt_apart(rt_perceive(s.slow), rt_perceive(was_s.slow)) : 0.0f;
     const bool lit_d = changed_d > 0.5f && moved_d > 0.2f, lit_s = changed_s > 0.5f && moved_s > 0.2f;

@@ -12,6 +12,19 @@
 #define RT_OUT(type) out type
 #endif
 
+// ---- Whose kept sample a pixel takes over where another denoiser follows (raw signals: rt_walk.h kRtRawSignals): one's of its own square of four
+// by four, another each frame, all the picture's the same way (`turn`: a number of the frame's), and none taken twice (Wyman and Panteleev's
+// permutation sampling). Handed on from the pixel's own place a bright sample stood there for as long as it was kept: no noise to that denoiser
+// but the cloth's own pattern, which it drew sharp, a sleeve full of red sparks. The square's own checkerboard stays as it is.
+int2 rt_shuffled(int2 at, uint turn) {
+    const int across = int(turn & 3u), down = int(turn >> 2u & 3u);
+    return int2(((at.x + across) ^ 3) - across, ((at.y + down) ^ 3) - down);
+}
+// Only from the same piece of surface: `facing` the two normals' dot, `away` and `other` their distances.
+bool rt_same_piece(float facing, float away, float other) {
+    return facing >= 0.9f && abs(other - away) < 0.01f * away + 1.0f;
+}
+
 // ---- Perceptual colour: x = log2(1 + luma), y and z the orange and the green chroma as shares of the luma (Co within -2 to
 // 2, Cg within -1 to 1), weighed by x. A light of 0.002 is told from one of 0.004 as surely as 1 from 2, and red from blue of one
 // brightness; near black the chroma counts for as little as the light does.
@@ -153,6 +166,16 @@ float rt_specular_radius(float rough, float away, float hit, float pixel, float 
     const float most = lerp(1.5f, kRtSpecularMost, smoothstep(0.03f, 0.2f, rough));
     return min(0.5f * lobe, most) * lerp(0.35f, 1.0f, saturate(noise));
 }
+// The roughness a mirror's pixel is filtered by where its surface turns by `turn` (radians) within it: a bevel three pixels wide shows a
+// whole room in each of them, a wide lobe for all the smoothness of its metal. None of that on a face that is flat or gently round.
+static const float kRtCurvedLeast = 0.03f, kRtCurvedMost = 0.35f;
+float rt_curved_rough(float rough, float turn) {
+    return max(rough, min(sqrt(rough * rough + 0.5f * max(turn - kRtCurvedLeast, 0.0f)), kRtCurvedMost));
+}
+// How far a disc of `radius` goes across a bend of `curve` before the surface has turned by `room` (radians), and no less than a pixel (`wide`).
+float rt_across_bend(float radius, float curve, float room, float wide) {
+    return curve > 0.0f ? min(radius, max(room / curve, wide)) : radius;
+}
 // How much of a neighbour facing `facing` (the two normals' dot) a diffuse light takes: whole on a flat, falling round a curve, none
 // from 60 degrees on: a ring's or a glove's curve is one surface, a wall's corner is two.
 float rt_diffuse_facing(float facing) {
@@ -176,6 +199,12 @@ float rt_noise_left(float spread, float frames, float held) {
 // count: a reservoir picks by the luma, so its light may stand still in that and be another sample's colour in each pixel.
 float rt_stray(float3 room, float spread) {
     return sqrt(room.x * room.x + 0.25f * (room.y * room.y + room.z * room.z) + spread * spread);  // as rt_apart weighs them
+}
+// The spread of nine pixels about a smooth slope through them, from their variance about their mean and the slope (`across`, `down`: a
+// pixel's step): what of it is grain. A highlight's flank, a penumbra, taken for noise, was blurred by a turning disc, which laid its own
+// grain there. (4 / 3: what a slope laid through nine takes of pure noise.)
+float rt_grain(float variance, float across, float down) {
+    return sqrt(max(variance - (across * across + down * down) * (2.0f / 3.0f), 0.0f) * (4.0f / 3.0f));
 }
 // The same of a pixel whose average has just gone `moved` (perceived) to another light: it may be off by as much as a good part of that. The
 // pixels of one surface see a light change a frame or two apart, by chance; without this those that had and those that had not stood in

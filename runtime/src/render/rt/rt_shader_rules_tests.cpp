@@ -859,7 +859,7 @@ bool a_reflections_history_goes_with_its_image() {
     std::string planted = time;
     const std::size_t at = planted.find("g_specular_fast_before, seen, image,");
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
-    ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bulge(") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
+    ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "rt_curved_rough(smooth_as, surface_turn)") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
                  "rt_denoise_preblur.hlsl: the image's place by its distance and the surface's bulge, its frames by what the lobe hides");
     return ok & expect(holds(mirror, "rt_mirrored(") && holds(mirror, "kItemDynamic") && holds(mirror, "rr_mirror_share("), "rt_reflect.hlsl: a moving body's image by its own move");
 }
@@ -1388,7 +1388,8 @@ bool every_history_forgets_by_one_rule() {
     std::stringstream walk;
     walk << walk_in.rdbuf();
     // A spike's limit: the clear layer's and the air's by a ray's own light, the denoiser's before any history sees the ray. (A coin toss has none.)
-    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_preblur.hlsl"), "rt_lone_most("),
+    ok &= expect(holds(shader("rt_clear_time.hlsl"), "rt_outlier(") && holds(shader("rt_volume.hlsl"), "rt_outlier(") && holds(shader("rt_denoise_common.hlsli"), "rt_lone_most(") &&
+                     holds(shader("rt_denoise_preblur.hlsl"), "sum_mean("),
                  "each signal's one limit of a spike");
     return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
 }
@@ -1718,16 +1719,17 @@ bool two_steps_soften_as_the_square() {
 bool the_hot_passes_ask_for_less() {
     const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
-    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;") && holds(lights, "j < asked; ++j"),
-                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked (one alone showed its grain, 12-19), "
+    bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;") && holds(lights, "j < asked; ++j") &&
+                         holds(lights, "if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= kLampsSure) {"),
+                     "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where High's own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
     ok &= expect(holds(lights, "min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
     ok &= expect(holds(mirror, "look_.faces == 0u && rt_metal_in_metal(look_.h)") && holds(mirror, "rt_sun_solid() |"),
                  "rt_reflect.hlsl: a hit's sun by the solid things alone only as rt_sun_solid says");
-    // A lobe shows the shells and the particles on its way up to a roughness of 0.35 where it mirrors a twenty-fifth; a wider or a dimmer one spends
-    // a fifth of the pass on sparks spread past seeing. Both are asked by one test. Planted: one of the two asked whatever the lobe.
+    // A lobe shows the shells and the particles on its way up to a roughness of 0.1 where it mirrors a twenty-fifth; in a wider one a lamp's halo laid
+    // a second, paler highlight beside the lamp's own. Both are asked by one test. Planted: one of the two asked whatever the lobe.
     const auto fine_lobes = [](const std::string& text) {
-        return constant(text, "kFineRough") == 0.35 && constant(text, "kFineLeast") == 0.04 && holds(text, "const bool fine = roughness <= kFineRough && mirrors >= kFineLeast;") &&
+        return constant(text, "kFineRough") == 0.1 && constant(text, "kBounceRough") == 0.35 && constant(text, "kFineLeast") == 0.04 && holds(text, "const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = roughness <= kBounceRough && mirrors >= kFineLeast;") &&
                holds(text, "g_look_shells = fine;") && holds(text, "[branch] if (fine) {\n        seen = mirror_sprites(");
     };
     const auto swapped = [](std::string text, const std::string& from, const std::string& to) {
@@ -1756,6 +1758,16 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, g_more.y)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
+    // Where another denoiser follows, both reservoirs are handed on from another pixel of the same piece of surface (rt_shuffled), and there alone.
+    // Planted: from the pixel's own; from any surface.
+    const auto shuffles = [](const std::string& text, const std::string& own) {
+        return holds(text, ("if (" + own + " && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled").c_str()) && holds(text, ", rt_hash(g_more.y)), int2(0, 0), ") &&
+               holds(text, "rt_same_piece(dot(rt_unpack_normal(other.a), ") && holds(text, "other.a != 0.0f && other.g == ");
+    };
+    for (const auto& [text, own] : {std::pair<std::string, std::string>{lights, "j == 0u"}, std::pair<std::string, std::string>{indirect, "own"}}) {
+        ok &= expect(shuffles(text, own) && !shuffles(changed(text, own + " && (g_more.z & 2048u) != 0u", "false"), own) && !shuffles(changed(text, "rt_same_piece(dot(", "(0.0f < dot("), own),
+                     "raw signals: a kept sample is taken over from another pixel of the same piece of surface each frame");
+    }
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
@@ -1768,18 +1780,45 @@ bool the_hot_passes_ask_for_less() {
                holds(text, "all_shown = lamp_all_shown(arrives);");
     };
     ok &= expect(all_shown(lights) && !all_shown(changed(lights, "lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
-    // The wide discs turn once a frame for a square of four (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
+    // The wide discs turn once a frame for the whole picture (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
     for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
         const std::string text = shader(file);
-        const auto as_one = [](const std::string& of) { return holds(of, "turn = denoise_turn_wide(id, g_more.y") && !holds(of, "denoise_turn(id"); };
-        ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(id", "denoise_turn(id")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
+        const auto as_one = [](const std::string& of) { return holds(of, "turn = denoise_turn_wide(g_more.y") && !holds(of, "denoise_turn(id"); };
+        ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(g_more.y", "denoise_turn(id, g_more.y")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
+        // And lies along a bend (denoise_lay), each signal across it by its own room. Planted: one of the two as round as on a flat face.
+        const auto laid = [](const std::string& of) {
+            const std::size_t lay = of.find("curve = denoise_lay(g_guide, pixel, guide, size, normal, "), d = of.find("across_d = rt_across_bend("), s = of.find("across_s = rt_across_bend(");
+            return lay != std::string::npos && d != std::string::npos && s != std::string::npos && lay < d && d < s && holds(of, ", curve, 0.4f, ") && holds(of, ", curve, 0.02f + 0.75f * rough * rough, ");
+        };
+        ok &= expect(laid(text) && !laid(changed(text, "across_s = rt_across_bend(", "across_s = (")) && !laid(changed(text, "curve = denoise_lay(", "curve = (")),
+                     (std::string(file) + ": its disc lies along a bend").c_str());
     }
     // Where every hit stood is found for another denoiser, and for the built-in one where the thing moves by itself. Planted: never for the still.
     const auto told = [](const std::string& text) { return holds(text, "if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {"); };
     const std::string walk = shader("../../src/render/core/rt_walk.cpp");
     ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u);"),
                  "rt_reflect.hlsl: every hit's place told where another denoiser reads it");
-    ok &= expect(holds(mirror, "if (fine && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
+    ok &= expect(holds(mirror, "if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
+    // What the screen showed at a hit is the lamps' light and the bounce's in one: told apart by the cache's, or a black floor mirrors the lit room as a
+    // grey haze. Planted: all of it taken for the bounce.
+    const auto apart = [](const std::string& text) { return holds(text, "o = min(o, known);\n                lamps = known - o;") && holds(text, "metal_hit && shown, lamps, seed);"); };
+    ok &= expect(apart(mirror) && !apart(changed(mirror, "o = min(o, known);\n                lamps = known - o;", "o = known;")), "rt_reflect.hlsl: a hit's lamps and its bounce told apart");
+    // Another denoiser gets no lone spark and no light from over an edge: each raw signal is read through denoise_raw, by item, normal and plane.
+    // Planted: a signal read as it is; the normal not asked; the spike not held.
+    const std::string common = shader("rt_denoise_common.hlsli"), apply = shader("rt_apply.hlsl"), mirrored = shader("rt_reflect_out.hlsl");
+    const auto fed = [](const std::string& body_, const std::string& spec) {
+        return holds(body_, "denoise_raw(g_indirect, about, pixel.xy, false, raw)") && holds(body_, "denoise_raw(g_lamps, about, pixel.xy, false, raw)") &&
+               holds(spec, "denoise_raw(g_bounce, about, pixel, false, raw)") && holds(spec, "denoise_raw(g_reflect, seen_about, pixel, true, raw)") &&
+               holds(spec, "denoise_raw(g_lights_spec, seen_about, pixel, false, raw)") && !holds(body_, "g_lamps.Load(") && !holds(spec, "g_lights_spec.Load(");
+    };
+    const auto surface = [](const std::string& text) {
+        return holds(text, "if (!denoise_same_item(guide, theirs)) {") && holds(text, "r.w[k] = facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f;") &&
+               holds(text, "light.rgb *= min(1.0f, rt_lone_most(rt_ycocg_luma(all.light) / all.weight) / max(luma, 1e-6f));");
+    };
+    ok &= expect(fed(apply, mirrored) && !fed(apply, changed(mirrored, "denoise_raw(g_lights_spec, seen_about, pixel, false, raw)", "true")) && surface(common) &&
+                     !surface(changed(common, "facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f", "saturate(1.0f - off)")) &&
+                     !surface(changed(common, "light.rgb *= min(1.0f, rt_lone_most(", "light.rgb *= min(1.0f, (")),
+                 "the raw signals another denoiser reads: held, and of the pixel's own surface");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
     ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "own_met = sheet;") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&

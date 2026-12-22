@@ -671,6 +671,101 @@ static void colours_are_noise() {
     g_ok = g_ok && good;
     std::printf("two colours of one brightness: each counts %.3f in the other: %s\n", static_cast<double>(mix), good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
+// Nine pixels of a smooth slope hold no grain, whatever its steepness, and nine of pure noise hold all of it, as often as many as too little
+// (rt_grain). The fault: the spread about their mean, which calls a highlight's flank noise, and the blur lays its own grain there.
+static void a_slope_is_no_grain() {
+    const auto grain = [](const float (&v)[9]) {
+        float first = 0.0f, square = 0.0f, across = 0.0f, down = 0.0f;
+        for (int k = 0; k < 9; ++k) {
+            first += v[k];
+            square += v[k] * v[k];
+            across += v[k] * static_cast<float>(k % 3 - 1);
+            down += v[k] * static_cast<float>(k / 3 - 1);
+        }
+        const float variance = std::max(square / 9.0f - first * first / 81.0f, 0.0f);
+        return g_blind ? std::sqrt(variance) : rt_grain(variance, across / 6.0f, down / 6.0f);
+    };
+    std::mt19937 draw(11u);
+    std::normal_distribution<float> noise(0.0f, 0.1f);
+    double slope = 0.0, found = 0.0, whole = 0.0;
+    const int turns = 20000;
+    for (int t = 0; t < turns; ++t) {
+        float flat[9], steep[9], first = 0.0f, square = 0.0f;
+        const float x = 0.3f * std::cos(static_cast<float>(t)), y = 0.3f * std::sin(static_cast<float>(t));
+        for (int k = 0; k < 9; ++k) {
+            flat[k] = noise(draw);
+            steep[k] = 1.0f + x * static_cast<float>(k % 3 - 1) + y * static_cast<float>(k / 3 - 1);
+            first += flat[k];
+            square += flat[k] * flat[k];
+        }
+        slope = std::max(slope, static_cast<double>(grain(steep)));
+        const double g = grain(flat);
+        found += g * g;
+        whole += square / 9.0 - first * first / 81.0;
+    }
+    const double share = std::sqrt(found / whole);
+    const bool level = slope < 0.01, good = g_blind ? !level : level && share > 0.97 && share < 1.03;
+    g_ok = g_ok && good;
+    std::printf("a smooth slope's grain %.4f, pure noise's %.2f of its spread: %s\n", slope, share, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// A mirror's pixel is filtered by how far its surface turns within it (rt_curved_rough): a bevel three pixels wide as a wide lobe, a flat mirror and
+// a ball two hundred pixels across as the mirrors they are, a rough face as it was. The fault: the metal's own roughness alone, and the bevel keeps one ray's dots.
+static void a_bevel_is_a_wide_lobe() {
+    const auto by = [](float rough, float turn) { return g_blind ? rough : rt_curved_rough(rough, turn); };
+    const float bevel = by(0.02f, 0.25f), flat = by(0.02f, 0.0f), ball = by(0.02f, 1.0f / 100.0f), rough = by(0.6f, 0.25f);
+    const bool wide = bevel > 0.25f && rt_specular_radius(bevel, 500.0f, 5000.0f, 0.0006f, 1.0f) > 8.0f, kept = flat == 0.02f && ball == 0.02f && rough == 0.6f;
+    const bool good = g_blind ? !wide : wide && kept;
+    g_ok = g_ok && good;
+    std::printf("a bevel's lobe %.2f, a flat mirror's %.2f, a ball's %.2f, a rough face's %.2f: %s\n", static_cast<double>(bevel), static_cast<double>(flat),
+                static_cast<double>(ball), static_cast<double>(rough), good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// The wide discs lie along a bend and reach across it only as far as the lobe goes (rt_across_bend, rt_denoise_common.hlsli denoise_lay): on a bevel
+// three pixels wide that turns a quarter of a radian a pixel most of the eight taps meet it, and a flat face keeps its round disc whole.
+// The fault: the round disc, of which one tap or none meets the bevel, and each of its pixels keeps one ray's dots.
+static void a_disc_lies_along_a_bend() {
+    int met = 0, asked = 0;
+    for (int frame = 0; frame < 64; ++frame) {
+        for (int k = 0; k < 8; ++k) {
+            const float angle = 2.3999632f * static_cast<float>(k) + 6.2831853f * 0.61803399f * static_cast<float>(frame);
+            const float out = std::sqrt((static_cast<float>(k) + 0.5f) / 8.0f);
+            met += std::fabs(out * std::sin(angle) * (g_blind ? 20.0f : rt_across_bend(20.0f, 0.25f, 0.4f, 1.0f))) <= 1.5f ? 1 : 0;
+            ++asked;
+        }
+    }
+    const double share = static_cast<double>(met) / asked;
+    const bool most = share > 0.85, good = g_blind ? !most : most && rt_across_bend(20.0f, 0.0f, 0.4f, 1.0f) == 20.0f && rt_across_bend(20.0f, 1.0f, 0.4f, 1.0f) == 1.0f;
+    g_ok = g_ok && good;
+    std::printf("of a wide disc's taps %.0f in a hundred meet a bevel three pixels wide: %s\n", 100.0 * share, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// Where another denoiser follows, a pixel takes a kept sample over from another pixel of its square each frame (rt_shuffled): no two pixels take the
+// same one, none reaches over three pixels, the checkerboard's traced pixels take traced ones, and a sample moves on every frame. The fault: each
+// takes its own, and a bright sample stands on one pixel for as long as it is kept.
+static void a_kept_sample_moves_on() {
+    std::mt19937 any(5u);
+    bool whole = true;
+    int stood = 0, asked = 0;
+    for (int frame = 0; frame < 64; ++frame) {
+        const uint turn = any();
+        std::vector<int> taken;
+        for (int y = 8; y < 24; ++y) {
+            for (int x = 8; x < 24; ++x) {
+                const int2 from = g_blind ? int2(x, y) : rt_shuffled(int2(x, y), turn);
+                whole = whole && std::abs(from.x - x) <= 3 && std::abs(from.y - y) <= 3 && ((from.x + from.y) & 1) == ((x + y) & 1);
+                taken.push_back(from.y * 64 + from.x);
+                stood += from.x == x && from.y == y ? 1 : 0;
+                ++asked;
+            }
+        }
+        std::sort(taken.begin(), taken.end());
+        whole = whole && std::adjacent_find(taken.begin(), taken.end()) == taken.end();
+    }
+    const bool moves = stood == 0, good = g_blind ? !moves : moves && whole;
+    g_ok = g_ok && good;
+    std::printf("of the samples handed on %d of %d stay on their pixel: %s\n", stood, asked, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
 
 // A pixel that has just gone to another light says it may be off by a good part of the way (rt_noise_moved), and one that stands says nothing more.
 // And the bounce's own sample is asked for by every pixel once in any four frames, by a quarter of them in each (gi_sure).
@@ -1257,6 +1352,10 @@ int main() {
         mirrors();
         blur_over_space();
         noise_of_held_samples();
+        a_bevel_is_a_wide_lobe();
+        a_disc_lies_along_a_bend();
+        a_kept_sample_moves_on();
+        a_slope_is_no_grain();
         moved_and_sure();
         colours_shown();
         a_place_is_one();

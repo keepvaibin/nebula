@@ -27,10 +27,10 @@ float denoise_turn(uint2 pixel, uint frame) {
     return 6.2831853f * frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
 
-// The wide discs' turn: one a frame, and a quarter more for each of a square of four pixels. A turn of its own at every pixel sent each to
-// other memory than the one beside it, and the blur took two and a half times as long.
-float denoise_turn_wide(uint2 pixel, uint frame) {
-    return 6.2831853f * (frac(0.61803399f * float(frame & 1023u)) + 0.25f * float((pixel.x & 1u) + (pixel.y & 1u) * 2u));
+// The wide discs' turn: one a frame for the whole picture. A turn of its own at every pixel sent each to other memory than the one beside it,
+// and the blur took four times as long.
+float denoise_turn_wide(uint frame) {
+    return 6.2831853f * frac(0.61803399f * float(frame & 1023u));
 }
 
 bool denoise_same_item(float4 a, float4 b) {
@@ -53,12 +53,19 @@ void denoise_sides(float3 n, out float3 side, out float3 up) {
 }
 
 // How much the pixel's surface bulges for its mirror image (rt_bulge_of), from its neighbours two pixels off.
-float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size) {
+// `turn`: how far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last
+// pixel before its edge is flat).
+float denoise_bends(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size, out float turn) {
     float ways[2] = {0.0f, 0.0f};
+    const float3 normal = rt_unpack_normal(guide.a);
+    turn = 0.0f;
     [unroll] for (int way = 0; way < 2; ++way) {
         const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
         const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, size - 1);
         const float4 at_a = guides.Load(int3(a, 0)), at_b = guides.Load(int3(b, 0));
+        if (denoise_same_item(guide, at_a) && denoise_same_item(guide, at_b)) {
+            turn = max(turn, 0.5f * min(length(rt_unpack_normal(at_a.a) - normal), length(rt_unpack_normal(at_b.a) - normal)));
+        }
         if (rt_same_surface_now(guide, at_a) && rt_same_surface_now(guide, at_b)) {
             ways[way] = rt_bulge(denoise_place(b, at_b.r) - denoise_place(a, at_a.r),
                                  rt_unoct(normals.Load(int3(b, 0)).rg) - rt_unoct(normals.Load(int3(a, 0)).rg));
@@ -67,30 +74,145 @@ float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pi
     return rt_bulge_of(ways[0], ways[1]);
 }
 
-// A raw signal at a pixel as the composite reads it where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl): a pixel the
-// checkerboard left out (a under 0) by the four beside it on its surface, each of which has a ray. False: none of them has.
-bool denoise_filled(Texture2D<float4> raw, Texture2D<float4> guides, int2 pixel, float4 guide, out float4 light) {
+// How a wide disc is laid where the surface bends: `side` the way it turns least, `up` across, the way its normal goes. Returns how fast it turns
+// that way (radians a unit of length; 0: flat, and the two are as they were). A round disc of eight taps all but never meets a bevel three pixels
+// wide: each of its pixels kept its own ray's grain, however old its history.
+float denoise_lay(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size, float3 normal, float wide, inout float3 side, inout float3 up) {
+    float3 most = float3(0.0f, 0.0f, 0.0f), way_there = most;
+    [unroll] for (int way = 0; way < 2; ++way) {
+        const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
+        int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, size - 1);
+        float4 at_a = guides.Load(int3(a, 0)), at_b = guides.Load(int3(b, 0));
+        if (!denoise_same_item(guide, at_a)) {
+            a = pixel;
+            at_a = guide;
+        }
+        if (!denoise_same_item(guide, at_b)) {
+            b = pixel;
+            at_b = guide;
+        }
+        const float3 turned = rt_unpack_normal(at_b.a) - rt_unpack_normal(at_a.a);
+        if (dot(turned, turned) > dot(most, most)) {
+            most = turned;
+            way_there = denoise_place(b, at_b.r) - denoise_place(a, at_a.r);
+        }
+    }
+    const float3 across = most - normal * dot(normal, most);
+    const float turn = length(across);
+    const bool bent = turn > 0.02f;
+    if (bent) {
+        up = across / turn;
+        side = cross(normal, up);
+    }
+    return bent ? turn / max(abs(dot(way_there, up)), wide) : 0.0f;
+}
+
+// A signal's taps, summed as they come. Only the brightest of them can bring far more than all the others do.
+static const float kFar = 60000.0f;
+struct Sum {
+    float3 light, bright;       // `bright` the brightest tap's
+    float weight, near;         // `near` by nearness: how far off what brings the light stands
+    float bright_luma, bright_weight;
+};
+void sum_add(inout Sum t, float3 light, float hit, float w) {
+    const float luma = rt_ycocg_luma(light);
+    t.light += light * w;
+    t.weight += w;
+    t.near += w / max(hit, 1.0f);
+    if (luma >= t.bright_luma) {
+        t.bright = light;
+        t.bright_luma = luma;
+        t.bright_weight = w;
+    }
+}
+// The taps' mean, the brightest held to what the others bring (rt_lone_most); a how far off. a -1: no ray.
+float4 sum_mean(Sum t) {
+    const float rest = t.weight - t.bright_weight;
+    const float others = rest > 0.0f ? max(rt_ycocg_luma(t.light) - t.bright_luma * t.bright_weight, 0.0f) / rest : t.bright_luma;
+    const float held = min(1.0f, rt_lone_most(others) / max(t.bright_luma, 1e-6f));
+    const float3 light = t.light - t.bright * (t.bright_weight * (1.0f - held));
+    return t.weight > 0.0f ? float4(light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
+}
+
+float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size) {
+    float turn;
+    return denoise_bends(guides, normals, pixel, guide, size, turn);
+}
+
+// The raw signals as a composite reads them where another denoiser follows (rt_apply.hlsl, rt_reflect_out.hlsl), made ready as the built-in
+// one's first pass makes its own (rt_denoise_preblur.hlsl): a ray that brings far more than the others about it on its surface is held to them
+// (rt_lone_most), and a pixel the checkerboard left out (a under 0) takes the four beside it on its surface, each of which has a ray. By the
+// item alone a body's round back, its strap and the arm before it were one surface: the fill crossed them, and lone sparks stood on dark cloth.
+struct RawAbout {
+    float w[9];   // how much each of the 3 x 3 counts, row by row; the middle's is 1
+    int nearest;  // the likest of the four beside the pixel on its item, whatever it faces; 4: none is
+};
+RawAbout denoise_raw_about(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {
+    RawAbout r;
+    r.nearest = 4;
+    float likest = -1.0e9f;
+    const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
+    const float room = 0.003f * guide.r + 1.0f;
+    [unroll] for (int k = 0; k < 9; ++k) {
+        const int2 at = pixel + int2(k % 3 - 1, k / 3 - 1);
+        r.w[k] = k == 4 ? 1.0f : 0.0f;
+        if (k == 4 || any(at < 0) || any(at >= size)) {
+            continue;
+        }
+        const float4 theirs = guides.Load(int3(at, 0));
+        if (!denoise_same_item(guide, theirs)) {
+            continue;
+        }
+        const float facing = dot(rt_unpack_normal(theirs.a), normal), off = abs(dot(denoise_place(at, theirs.r) - place, normal)) / room;
+        r.w[k] = facing >= kRtSameFacing ? saturate(1.0f - off) : 0.0f;
+        const float like = facing - off;
+        if ((k & 1) != 0 && like > likest) {
+            likest = like;
+            r.nearest = k;
+        }
+    }
+    return r;
+}
+// The pixel alone, the four beside it only where it has no ray of its own.
+RawAbout denoise_raw_alone(RawAbout about) {
+    RawAbout r = about;
+    [unroll] for (int k = 0; k < 9; ++k) {
+        r.w[k] = k == 4 ? 1.0f : 0.0f;
+    }
+    return r;
+}
+// False: no pixel about it has a ray. a: how far off what brings the light stands. `lobes`: a 0 there is a face whose lobe no ray was cast
+// for (R), and only its like count beside it; else it is a light of none, which counts as the others do.
+bool denoise_raw(Texture2D<float4> raw, RawAbout about, int2 pixel, bool lobes, out float4 light) {
     light = raw.Load(int3(pixel, 0));
-    bool there_is = light.a >= 0.0f;
-    [branch] if (!there_is) {
-        uint width, height;
-        raw.GetDimensions(width, height);
-        float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        float n = 0.0f;
-        [unroll] for (int k = 0; k < 4; ++k) {
-            const int2 at = pixel + (k == 0 ? int2(-1, 0) : k == 1 ? int2(1, 0) : k == 2 ? int2(0, -1) : int2(0, 1));
-            if (all(at >= 0) && all(at < int2(width, height)) && denoise_same_item(guide, guides.Load(int3(at, 0)))) {
-                const float4 there = raw.Load(int3(at, 0));
-                if (there.a >= 0.0f) {
-                    sum += there;
-                    n += 1.0f;
+    const bool own = light.a >= 0.0f, traced = light.a != 0.0f;
+    Sum all = (Sum)0;
+    float4 likest = float4(0.0f, 0.0f, 0.0f, -1.0f);
+    [unroll] for (int k = 0; k < 9; ++k) {
+        if (k != 4 && (about.w[k] > 0.0f || k == about.nearest)) {
+            const float4 there = raw.Load(int3(pixel + int2(k % 3 - 1, k / 3 - 1), 0));
+            if (there.a >= 0.0f && (!lobes || (there.a != 0.0f) == traced)) {
+                if (about.w[k] > 0.0f) {
+                    sum_add(all, there.rgb, there.a, about.w[k]);
                 }
+                likest = k == about.nearest ? there : likest;
             }
         }
-        there_is = n > 0.0f;
-        light = there_is ? sum / n : float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
-    return there_is;
+    bool found = own;
+    if (own) {
+        const float luma = rt_ycocg_luma(light.rgb);
+        if (all.weight > 0.0f) {
+            light.rgb *= min(1.0f, rt_lone_most(rt_ycocg_luma(all.light) / all.weight) / max(luma, 1e-6f));
+        }
+    } else if (all.weight > 0.0f) {
+        light = sum_mean(all);
+        found = true;
+    } else {
+        light = likest;
+        found = likest.a >= 0.0f;
+    }
+    return found;
 }
 
 #endif  // NEBULA_RT_DENOISE_COMMON_HLSLI

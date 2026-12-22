@@ -72,9 +72,10 @@ static const float kReflectLift = 0.02f;
 #include "rt_denoise_common.hlsli"  // the image's place: rt_mirrored, denoise_bulge
 #include "rt_rr_motion.hlsli"       // rr_mirror_share
 
-// The particles and the shells on a ray's way (mirror_sprites, g_look_shells) and what a metal it meets mirrors (rt_metal_next) are drawn into a lobe no wider than this that mirrors
-// at least this share: in a wider or a dimmer one a spark is spread past seeing, and to look for them is a fifth of the pass.
-static const float kFineRough = 0.35f, kFineLeast = 0.04f;
+// The particles and the shells on a ray's way (mirror_sprites, g_look_shells) are drawn into a lobe of kFineRough at most, what a metal it
+// meets mirrors (rt_metal_next) into one of kBounceRough, each where it mirrors at least kFineLeast. In a wider lobe a halo is spread past
+// seeing: it only laid a second, paler highlight beside each lamp's own (path-traced: none), for a third of the pass.
+static const float kFineRough = 0.1f, kBounceRough = 0.35f, kFineLeast = 0.04f;
 // A lobe wider than kDullRough that mirrors under kDullLeast sees what the body sees: no ray, I in its place (rt_denoise_preblur.hlsl).
 static const float kDullRough = 0.65f, kDullLeast = 0.02f;
 
@@ -216,7 +217,7 @@ void reflect_at(uint2 px, int2 size) {
     }
     const float3 from = rt_ray_origin(s, dir);
     const float cone = abs(g_ray.x) + 0.5f * roughness;
-    const bool fine = roughness <= kFineRough && mirrors >= kFineLeast;
+    const bool fine = roughness <= kFineRough && mirrors >= kFineLeast, bounces = roughness <= kBounceRough && mirrors >= kFineLeast;
     // One walk (rt_look): a clear thing met is seen through, as every other looking ray sees it (as the second layer's
     // mirror, rt_apply.hlsl); a miss reads the dome along the ray's direction from the eye (the miss rule). far_ is the
     // way to the first thing met (kReflectReach where none).
@@ -228,17 +229,21 @@ void reflect_at(uint2 px, int2 size) {
     }
     float3 end = look_.shown;
     if (look_.hit) {
-        float3 o = rt_sky_about(look_.h.ns);
-        bool shown = false;
+        float3 o = rt_sky_about(look_.h.ns), lamps = float3(0.0f, 0.0f, 0.0f);
+        bool shown = false;  // `lamps` is known
         if (look_.faces == 0u) {
-            // A thing met first (no clear face before it) takes all the light the frame before's picture had on it, the lamps' too;
-            // else the radiance cache's or the open sky's, with the grid's lamps.
+            // A thing met first (no clear face before it) takes all the light the frame before's picture had on it, the lamps' and the
+            // bounce's in one; else the radiance cache's or the open sky's, with the grid's lamps. The two are told apart by the cache's:
+            // what the thing mirrors is the sky as far as the bounce says it is open to it, and the lamps'. All of it taken for the
+            // bounce, a black floor mirrored the lit room about it as a grey haze.
             float3 known;
-            if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, look_.h, known)) {
+            if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                 o = known;
-                shown = true;
-            } else if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
-                o = known;
+            }
+            shown = (g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, look_.h, known);
+            if (shown) {
+                o = min(o, known);
+                lamps = known - o;
             }
             // (The built-in denoiser asks it of a thing that moves by itself alone: the rest it follows by the ray's length.)
             if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {
@@ -251,11 +256,10 @@ void reflect_at(uint2 px, int2 size) {
         RtHit bounce = look_.h;
         float3 bounce_o = o;
         uint first = 1u;
-        uint given = shown ? kRtShadeMirrorGiven : 0u;  // its mirror shows `o` whole (rt_hit_radiance_lit's rule)
-        if (fine && look_.faces == 0u && rt_metal_in_metal(look_.h)) {
+        uint given = 0u;
+        if (bounces && look_.faces == 0u && rt_metal_in_metal(look_.h)) {
             float3 sky;
-            given = kRtShadeMirrorGiven;  // its own mirror way was traced: `o` is that light, and its lamps the grid's
-            shown = false;
+            given = kRtShadeMirrorGiven;  // its own mirror way was traced: `o` is that light
             if (rt_metal_next(look_.h, seed, bounce, bounce_o, sky)) {
                 first = 0u;
             } else {
@@ -268,7 +272,7 @@ void reflect_at(uint2 px, int2 size) {
                 bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
             }
             const float3 sent = rt_hit_radiance_with(bounce, rt_sun_solid() | (metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown),
-                                                     metal_hit ? o : bounce_o, metal_hit && shown, float3(0.0f, 0.0f, 0.0f), seed);
+                                                     metal_hit ? o : bounce_o, metal_hit && shown, lamps, seed);
             if (metal_hit) {
                 end = sent;
             } else {

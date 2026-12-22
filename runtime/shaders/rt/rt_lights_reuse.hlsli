@@ -18,7 +18,7 @@
 
 static const uint kLampOthers = 3u;
 // The candidates a reservoir carries at most, at any frame rate: with more, a light drawn by a bad chance stayed for as long.
-static const float kMostLightM = 20.0f;
+static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a memory that needs no neighbour's (High)
 
 // The boiling filter: a reservoir drawn by a small chance brings many times the light of those about it, and handed on from frame to frame it
 // lights a patch that grows and moves. One that brings over kLampBoil times the mean of its group's others is handed on at that much.
