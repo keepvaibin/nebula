@@ -1877,6 +1877,10 @@ bool the_hot_passes_ask_for_less() {
         return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
+    const auto stands = [](const std::string& text) {
+        return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
+    };
+    ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
     ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's two neighbours at Ultra, one below, and the faint glints stay");

@@ -60,6 +60,14 @@ bool lamp_reaches(float3 from, float4 place, uint, uint point_) { return (g_blin
 // ---- The room: floor z 0, ceiling z 2, a wall at x 0 from the floor to kWall.
 constexpr float kRoomHigh = 2.0f, kWall = 0.5f;
 static float g_wall = kWall;  // how high it stands now (straddled)
+// Or a roof with a round hole in it, over a floor far from the eye (the_sky_through_a_hole): eye space, the eye at 0.
+static bool g_roof = false;
+constexpr float kRoof = 600.0f, kHole = 150.0f;
+static const float3 kHoleAt = {1300.0f, 0.0f, kRoof};
+static bool roof_open(float3 at, float3 way) {
+    const float t = (kRoof - at.z) / way.z, x = at.x + way.x * t - kHoleAt.x, y = at.y + way.y * t - kHoleAt.y;
+    return x * x + y * y < kHole * kHole;
+}
 static bool room_sees(float3 at, float3 sample) {
     if (sample.z < kRoomHigh - 1e-3f) {
         return true;  // on the wall, which each side has its own face of (its normal tells them apart below)
@@ -70,6 +78,9 @@ static bool room_sees(float3 at, float3 sample) {
     return sample.z * at.x / (at.x - sample.x) >= g_wall;
 }
 bool gi_sees(float3 at, float3 n, float3 sample) {
+    if (g_roof) {
+        return sample.z > at.z && (sample.z < kRoof + 1.0f || roof_open(at, sample - at));
+    }
     if (g_blind && elsewhere(at)) {
         return true;
     }
@@ -265,6 +276,69 @@ static void room(int frames) {
         before.swap(now);
     }
     judge("bounce light either side of a wall", x, got, truth, {-1.0f, -0.6f, -0.3f, -0.1f, 0.0f, 0.1f, 0.3f, 0.6f, 1.0f}, 0.02);
+}
+
+// The sky through a hole in a roof, on a floor 1200 to 1456 units from the eye, under a dome of 9000: each pixel's light over time against the share of its
+// rays that go out by the hole. The fault: a sky sample stands where the eye's own ray meets the dome, a tenth of a turn beside its way.
+static void the_sky_through_a_hole(int frames) {
+    constexpr int kRow = 128;
+    constexpr float kDome = 9000.0f, kLooks = 20000.0f, kDark = 0.02f;
+    const bool fault = std::exchange(g_blind, false);
+    g_roof = true;
+    const auto place = [](int i) { return float3{1200.0f + 2.0f * static_cast<float>(i), 0.0f, 0.0f}; };
+    const auto meets = [&](float3 at, float3 dir) {
+        GiReservoir r;
+        r.m = 1.0f;
+        r.w = 0.0f;
+        r.n = {-dir.x, -dir.y, -dir.z};
+        if (roof_open(at, dir)) {
+            r.at = fault ? dir * kDome : gi_sky_at(at, dir, kLooks);
+            r.light = {1.0f, 1.0f, 1.0f};
+            return r;
+        }
+        r.at = at + dir * (kRoof / std::max(dir.z, 1e-6f));
+        r.light = {kDark, kDark, kDark};
+        return r;
+    };
+    std::vector<float> x(kRow);
+    std::vector<double> truth(kRow), got(kRow);
+    GiReservoir nothing;
+    nothing.m = nothing.w = 0.0f;
+    std::vector<GiReservoir> before(kRow, nothing), now(kRow, nothing);
+    const int warm = 60;
+    for (int i = 0; i < kRow; ++i) {
+        x[static_cast<size_t>(i)] = static_cast<float>(i);
+        uint seed = rt_hash(static_cast<uint>(i) + 31u);
+        for (int k = 0; k < 100000; ++k) {
+            const float2 u = {(static_cast<float>(k) + rt_random(seed)) / 100000.0f, rt_random(seed)};
+            truth[static_cast<size_t>(i)] += static_cast<double>(meets(place(i), rt_cosine(kUp, u)).light.x) / 100000.0;
+        }
+    }
+    for (int f = 0; f < frames + warm; ++f) {
+        for (int i = 0; i < kRow; ++i) {
+            uint seed = rt_hash(static_cast<uint>(f) * 4096u + static_cast<uint>(i) + 5u);
+            const float3 at = place(i);
+            const GiReservoir fresh = meets(at, rt_cosine(kUp, rt_random2(seed)));
+            GiOther others[2];
+            uint count = 0u;
+            for (uint k = 0; k < 2u && f > 0; ++k) {  // the pass's: its own and one neighbour
+                const int j = k == 0u ? i : i + static_cast<int>(std::floor((rt_random(seed) * 2.0f - 1.0f) * 16.0f + 0.5f));
+                if (j < 0 || j >= kRow) {
+                    continue;
+                }
+                others[count++] = {before[static_cast<size_t>(j)], place(j), kUp, k == 0u, k == 0u && gi_sure(static_cast<uint>(i), 0u, static_cast<uint>(f), false)};
+            }
+            float3 shown;
+            now[static_cast<size_t>(i)] = gi_shared(fresh, others, count, at, kUp, 20.0f, shown, seed);
+            if (f >= warm) {
+                got[static_cast<size_t>(i)] += static_cast<double>(shown.x) / frames;
+            }
+        }
+        before.swap(now);
+    }
+    g_roof = false;
+    g_blind = fault;
+    judge("the sky through a hole in a roof", x, got, truth, {0.0f, 32.0f, 64.0f, 96.0f, 128.0f}, 0.03);
 }
 
 // The pixel's own reservoir of the frame before was drawn by another pixel of its block, up to a pixel and a half away: over a wall's top
@@ -1788,6 +1862,7 @@ int main() {
         rim();
         a_highlight_lights_every_way();
         a_wide_lobe_sees_no_speck();
+        the_sky_through_a_hole(20000);
         straddled();
         lamps(1, 20000);
         lamps(8, 20000);
