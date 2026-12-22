@@ -3488,6 +3488,26 @@ bool the_bubble_sphere_is_closed_and_outward() {
     ok &= expect(outward(corners, area, off) == 80u, "every face turned outward");
     ok &= expect(off < 1e-5f, "every corner on the unit sphere (its place its normal)");
     ok &= expect(area > 0.9 * 4.0 * 3.14159265 && area < 4.0 * 3.14159265, "its surface within a tenth under the sphere's");
+    // A frame of few bubbles draws them finer (a large one shows its facets), in the memory the most coarse ones take.
+    ok &= expect(rt_bubble_cuts(1u) == 2u && rt_bubble_cuts(kRtBubbleFineMost) == 2u && rt_bubble_cuts(kRtBubbleFineMost + 1u) == 1u,
+                 "few bubbles are cut twice, many once");
+    const std::vector<std::array<float, 3>> fine = rt_sphere_corners(rt_bubble_cuts(1u));
+    ok &= expect(fine.size() == 960u && fine.size() * kRtBubbleFineMost <= corners.size() * 128u, "the fine ones take no more memory");
+    ok &= expect(outward(fine, area, off) == 320u && off < 1e-5f && area > 0.97 * 4.0 * 3.14159265, "the finer sphere is closed, outward and rounder");
+    // The big bubble's own triangles (rt_round_piece), here the coarse sphere's: four for one, the new corners on the
+    // sphere where a straight edge's middle lies well inside it; the piece keeps its layout.
+    std::vector<std::uint32_t> words(7u, 0u);  // another draw's words before it
+    const auto n = static_cast<std::uint32_t>(corners.size());
+    words.resize(7u + std::size_t{n} * 10u, 0xFFFFFFFFu);
+    for (std::uint32_t c = 0; c < n; ++c) {
+        std::memcpy(&words[7u + std::size_t{c} * 3u], corners[c].data(), 12u);
+        std::memcpy(&words[7u + std::size_t{n} * 3u + std::size_t{c} * 6u], corners[c].data(), 12u);
+    }
+    const std::uint32_t made = rt_round_piece(words, 7u, n);
+    ok &= expect(made == 4u * n && words.size() == 7u + std::size_t{made} * 10u && words.back() == made - 1u, "four triangles for one, the list after");
+    std::vector<std::array<float, 3>> rounded(made);
+    std::memcpy(rounded.data(), &words[7u], std::size_t{made} * 12u);
+    ok &= expect(outward(rounded, area, off) == made / 3u && off < 5e-3f, "every new corner on the sphere within 0.5 % (a straight middle is 5 % inside), turned outward");
     // Planted: one face turned inward is found.
     std::vector<std::array<float, 3>> turned = corners;
     std::swap(turned[1], turned[2]);
