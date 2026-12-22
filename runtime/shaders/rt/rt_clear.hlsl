@@ -124,6 +124,7 @@ static const float kMirrorConeTurns = 8.0f;
 // share of 0.06 Freezeflame's ice slide and Toy Time's floor read as a sheet of window glass: nothing to stand on.
 static const float kIceFrost = 0.2f, kIcePaintedFrost = 0.7f;
 static const float kIceArtFrom = 0.15f, kIceArtWhite = 0.6f;
+static const float kIceBodyOwn = 0.45f;
 // A glaze or a frost lit softly: light comes through it from every side, so a face turned from the sun keeps
 // kGlazeWrap of the sun's light and the sun held off keeps kGlazeShade of it. Lit as an opaque face, a Starshroom's
 // window on its shaded side was a black void under its mirror (RTAAA-005).
@@ -481,7 +482,9 @@ void clear_pixel(uint3 id, bool lone) {
         // Garden's, the breakable ones), the mirror and the stone inside under it.
         if (mode == kOpticIce) {
             const float3 art = rt_clear_body_art(at, g_layer_base.Load(here));
-            const float frost = lerp(kIceFrost, kIcePaintedFrost, smoothstep(kIceArtFrom, kIceArtWhite, luminance(art)));
+            const float painted = lerp(kIceFrost, kIcePaintedFrost, smoothstep(kIceArtFrom, kIceArtWhite, luminance(art)));
+            // A row of half a body or more says itself how milky its ice is (Ice Mario, the ice creatures): no frost on it.
+            const float frost = optics.body < kIceBodyOwn ? painted : 0.0f;
             const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, frost)));
             under = lerp(art * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
