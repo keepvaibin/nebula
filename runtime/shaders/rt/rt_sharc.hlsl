@@ -91,7 +91,7 @@ float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
     const float3 front = sun * max(turned, 0.0f) + d, behind = sun * max(-turned, 0.0f);
     const float3 white = float3(1.0f, 1.0f, 1.0f);
     albedo = pbr_gather(s, look, white, white, white, white, white, none) - s.emission;
-    return pbr_gather(s, look, pbr_flesh_light(front, s.scatter), pbr_flesh_light(behind, s.scatter), front, front, none, none);
+    return pbr_gather(s, look, front, behind, front, front, none, none);
 }
 
 // What the eye's ray through the pixel meets first: the item and triangle the visibility buffer names there, met by the ray where it crosses

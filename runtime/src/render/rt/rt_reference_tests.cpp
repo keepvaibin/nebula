@@ -478,23 +478,12 @@ void cases(float fault) {
         holds("a leaf with a lamp behind it", leaf.through * lamp * (20.0f * 20.0f / (400.0f * 400.0f)), look({0.0f, 0.0f, -50.0f}, kUp), 1 << 12);
     }
 
-    // Flesh that keeps the light's brightness and none of its hue, white: grey light back under a blue sky; and a closed
-    // room of it, glowing green, sums to its own glow and the rest of the series in grey.
+    // Skin under a blue sky and beside a red lamp takes their hue as everything does.
     {
         Body skin = flat(kKindRect, {0.0f, 0.0f, 0.0f}, kUp, 5.0f, {0.8f, 0.5f, 0.4f});
         skin.scatter = {1.0f, 0.3f, 0.0f};
         set({.bodies = {skin}, .sky = sky * fault});
-        holds("flesh under a blue sky", skin.base * dot(sky, float3(0.2126f, 0.7152f, 0.0722f)), look({0.0f, 0.0f, 50.0f}, kDown), 1 << 17);
-        Body room;
-        room.kind = kKindInside;
-        room.size = 500.0f;
-        room.base = {0.5f, 0.5f, 0.5f};
-        room.emit = float3(0.1f, 0.4f, 0.1f) * fault;
-        room.scatter = {0.001f, 0.0f, 0.0f};
-        set({.bodies = {room}});
-        const float3 own(0.1f, 0.4f, 0.1f);
-        const float even = dot(own, float3(0.2126f, 0.7152f, 0.0722f));
-        holds("a closed room of flesh: its glow, then grey", own + float3(even, even, even), look({0.0f, 0.0f, 0.0f}, kUp), 1 << 18);
+        holds("skin under a blue sky", skin.base * sky, look({0.0f, 0.0f, 50.0f}, kDown), 1 << 17);
     }
 
     // A closed room without a lamp: what its air carries (rt_room.hlsli), on a floor in the middle of a black ball: every way on is

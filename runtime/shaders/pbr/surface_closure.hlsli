@@ -129,18 +129,6 @@ inline float3 pbr_scattered_shadow(float3 seen, float3 scatter) {
     const float3 one = float3(1.0f, 1.0f, 1.0f);
     return pow(saturate(seen), one / (one + scatter));
 }
-// Light on flesh, by how much farther red wanders in it than blue (skin 0.81, a damp smooth skin 0.5, snow none): what
-// comes out has passed through blood and fat, which give a strong hue of the light's own back as their own warmth. The
-// light's luminance stays, that share of its hue goes: a blue nebula's light leaves a face warm and dim, never grey. A
-// white light is untouched, and none is none.
-inline float pbr_flesh_share(float3 scatter) {
-    const float strongest = max(scatter.x, max(scatter.y, scatter.z));
-    return strongest > 0.0f ? saturate((scatter.x - scatter.z) / strongest) : 0.0f;
-}
-inline float3 pbr_flesh_light(float3 light, float3 scatter) {
-    const float even = pbr_luminance(light);
-    return lerp(light, float3(even, even, even), pbr_flesh_share(scatter));
-}
 
 inline float pbr_pow5(float x) {
     const float x2 = x * x;

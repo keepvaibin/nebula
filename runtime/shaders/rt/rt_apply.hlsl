@@ -457,10 +457,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
     // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
-    // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light. All of it by
-    // the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
+    // Skin takes the hue of the light that falls on it, as everything does. All of it by the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
     // specular picture's, or where none was made the light from every side.
-    const float3 around = pbr_flesh_light(light * cue, made.scatter);
+    const float3 around = light * cue;
     const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
     // A thin sheet's far side takes its own side's light (the radiance cache's), through it toward the eye by its `behind` and
     // `straight` shares; its near side's light here passed the face's own light through to itself (W5 thin-sheet
@@ -469,10 +468,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // sheet seen first hand, all of it new each frame (12-18, the Observatory's ring: 11 levels of 255).
     float3 rear = around;
     [branch] if (rt_has_rear(shares)) {
-        rear = pbr_flesh_light(rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light), made.scatter);
+        rear = rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light);
     }
     float3 shaded = pbr_gather(made, shares, around, rear, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), rear,
-                               sun_shown * pbr_flesh_light(square * cue, made.scatter)) + mirrored;
+                               sun_shown * (square * cue)) + mirrored;
     // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
     shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);

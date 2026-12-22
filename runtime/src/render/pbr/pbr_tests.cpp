@@ -146,7 +146,7 @@ void a_colour_past_white_keeps_its_hue() {
 }
 
 // Light that wanders inside: it takes no more than came, reddens the shade's edge, and makes none of its own.
-void flesh_is_warm_and_gives_no_light() {
+void light_wanders_in_flesh_and_none_is_made() {
     const float3 skin(0.8f, 0.3f, 0.15f), snow(2.0f, 3.0f, 4.0f), none(0.0f, 0.0f, 0.0f);
     for (const float bend : {0.5f, 4.0f, 20.0f, 1.0e6f}) {
         const float3 wrap = pbr_wrap_of(skin, bend);
@@ -164,13 +164,6 @@ void flesh_is_warm_and_gives_no_light() {
     expect(near(pbr_scattered_shadow(none, skin), none, 0.0f) && near(pbr_scattered_shadow({1.0f, 1.0f, 1.0f}, skin), {1.0f, 1.0f, 1.0f}, 1e-6f), "a whole shadow stays whole");
     const float3 half = pbr_scattered_shadow({0.5f, 0.5f, 0.5f}, skin);
     expect(half.x > half.y && half.y > half.z && half.z > 0.5f, "a shadow's edge is warm on skin");
-    // The file select's blue and violet nebula on Mario's face, and on his cap, which is felt.
-    const float3 nebula(0.12f, 0.2f, 0.9f), face(0.8f, 0.36f, 0.2f);
-    const float3 seen = face * pbr_flesh_light(nebula, skin);
-    expect(seen.x > seen.y && seen.y > seen.z * 0.9f, "a face under a blue sky is no blue or grey");
-    expect(near(pbr_luminance(pbr_flesh_light(nebula, skin)), pbr_luminance(nebula), 1e-5f), "the light on it is as much as came");
-    expect(near(pbr_flesh_light(none, skin), none, 0.0f) && near(pbr_flesh_light(nebula, none), nebula, 0.0f) && near(pbr_flesh_light(nebula, snow), nebula, 1e-6f),
-           "no light gives none; felt and snow take the light as it is");
 }
 
 // The raster's enhanced look wraps its lights on skin by the same numbers as the tracer and the physical look.
@@ -781,7 +774,7 @@ void the_fur(const std::string& folder) {
         expect(text.find("pbr_gather(made, shares, around, rear,") != std::string::npos && text.find("pbr_gather(made, shares, around, around,") == std::string::npos &&
                    text.find("#define NEBULA_RT_SHARC 1") != std::string::npos &&
                    shade.find("if (rt_sharc_find(at, -n, seed, found))") != std::string::npos &&
-                   shade.find("return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);") != std::string::npos &&
+                   shade.find("return pbr_gather(s, look, light, rear, seen, seen, rear, lights);") != std::string::npos &&
                    shade.find("return pbr_gather(s, look, light, light, seen, seen, o, lights);") == std::string::npos,
                "thin sheets: the far side's light (rt_rear_light) behind and straight through, on the screen and at a hit");
     }
@@ -931,7 +924,7 @@ int main(int argc, char** argv) {
         expect(false, "surface_record_golden.txt has its records");
     }
     a_colour_past_white_keeps_its_hue();
-    flesh_is_warm_and_gives_no_light();
+    light_wanders_in_flesh_and_none_is_made();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
     brown_hair_stays_brown(golden);
