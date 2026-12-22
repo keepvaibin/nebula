@@ -70,16 +70,15 @@ bool within(const fs::path& inner, const fs::path& folder) {
     return true;
 }
 
-std::uint64_t parent_process() {
+std::uint64_t parent_of(std::uint64_t process) {
 #if defined(_WIN32)
-    const DWORD self = GetCurrentProcessId();
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
     std::uint64_t parent = 0;
     for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
-        if (entry.th32ProcessID == self) {
+        if (entry.th32ProcessID == process) {
             parent = entry.th32ParentProcessID;
             break;
         }
@@ -87,6 +86,7 @@ std::uint64_t parent_process() {
     CloseHandle(snapshot);
     return parent;
 #else
+    (void)process;  // Linux and macOS: only this process's parent is asked for
     const pid_t parent = getppid();
     return parent > 1 ? static_cast<std::uint64_t>(parent) : 0u;
 #endif
@@ -99,6 +99,33 @@ std::uint64_t own_process() {
     return static_cast<std::uint64_t>(getpid());
 #endif
 }
+
+#if defined(_WIN32)
+std::wstring program_of(std::uint64_t process) {
+    const HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(process));
+    if (handle == nullptr) return {};
+    std::wstring path(32768u, L'\0');
+    DWORD length = static_cast<DWORD>(path.size());
+    if (QueryFullProcessImageNameW(handle, 0, path.data(), &length) == FALSE) length = 0;
+    CloseHandle(handle);
+    path.resize(length);
+    return path;
+}
+
+// True when this process is <name>-x86-64-v2.exe and `process` is <name>.exe beside it: the AVX2 program, whose entry runs
+// this build in its place on an older CPU (host_entry_win32.cpp) before any of the program's own code.
+bool runs_in_place_of(std::uint64_t process) {
+    constexpr std::wstring_view kBaseline = L"-x86-64-v2.exe";
+    std::wstring own = program_of(GetCurrentProcessId());
+    const std::wstring other = program_of(process);
+    if (own.size() <= kBaseline.size() || other.empty()) return false;
+    const std::size_t stem = own.size() - kBaseline.size();
+    if (CompareStringOrdinal(own.c_str() + stem, -1, kBaseline.data(), -1, TRUE) != CSTR_EQUAL) return false;
+    own.resize(stem);
+    own += L".exe";
+    return CompareStringOrdinal(own.c_str(), -1, other.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+#endif
 
 // When a process started: `order` compares with another process's on this computer, `unix_seconds` with a clock's time.
 struct Started {
@@ -227,7 +254,11 @@ Verdict check(const fs::path& file, std::string_view text, const Facts& facts) {
 Facts this_start() {
     Facts facts;
     // A process number is given again once its process ended: one that started after this start is no parent of it.
-    const std::uint64_t parent = parent_process();
+    std::uint64_t parent = parent_of(own_process());
+#if defined(_WIN32)
+    // Started in the AVX2 program's place, the session was written for the start above that one.
+    if (runs_in_place_of(parent)) parent = parent_of(parent);
+#endif
     const Started theirs = parent == 0u ? Started{} : started(parent);
     const Started own = started(own_process());
     if (theirs.order == 0u || own.order == 0u || theirs.order <= own.order) {

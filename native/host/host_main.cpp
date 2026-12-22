@@ -2629,6 +2629,9 @@ unsigned gStartCheckResizeHeight = 0u;
 
 // Official Dev Mode's session, taken at this start, handed on to the start that takes over (take_dev_session).
 void hand_on_dev_session();
+// The same for a program this process starts and waits for in its place (hand_off_to): its session file. Empty: Dev
+// Mode is off. Nullopt: it is on and no session could be written.
+std::optional<fs::path> dev_session_for_sibling();
 
 #if defined(NEBULA_HOST_RENDERER)
 // The renderer: the game's records reach it in frames (render_frame at the game's frame end and, while the start runs
@@ -6287,10 +6290,23 @@ void hand_off_to(galaxy::render::RendererKind kind, const char* why) {
     if (path.empty()) {
         return;
     }
+    // This start took Dev Mode's session and its file is gone: the other program gets one of its own, or it would play
+    // on the player's saves.
+    const std::optional<fs::path> session = dev_session_for_sibling();
+    if (!session) {
+        log_line("dev mode:", "the session could not be handed on: this program plays");
+        return;
+    }
+    const std::wstring more = session->empty() ? std::wstring() : L" --dev-session \"" + session->wstring() + L"\"";
     log_line((std::string("host: ") + renderer_title(kind) + " takes the start:").c_str(), why);
     galaxy::whole_lines::flush();
     unsigned long code = 1u;
-    if (!nebula_run_sibling(path.c_str(), &code)) {
+    const int ran = nebula_run_sibling_adding(path.c_str(), more.c_str(), &code);
+    if (!session->empty()) {
+        std::error_code error;
+        fs::remove(*session, error);  // taken by the other program, or left by one that did not start
+    }
+    if (!ran) {
         log_line((std::string("host: the ") + renderer_title(kind) + " program did not start or was lost (ended):").c_str(), why);
         return;
     }
@@ -7694,6 +7710,15 @@ void hand_on_dev_session() {
     add_restart_argument(file);
 #endif
 }
+
+#if defined(_WIN32)
+std::optional<fs::path> dev_session_for_sibling() {
+    if (!gDevStart.on) return fs::path();
+    fs::path file = galaxy::dev_session::hand_on(gDevStart.session, GetCurrentProcessId());
+    if (file.empty()) return std::nullopt;
+    return file;
+}
+#endif
 
 // The save folder a start plays on: the player's, or Dev Mode's own under it.
 fs::path dev_save_root(const fs::path& saves) {

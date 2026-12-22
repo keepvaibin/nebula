@@ -11,6 +11,9 @@
 
 #if defined(_WIN32) && defined(_M_X64)
 extern "C" int nebula_run_sibling(const wchar_t* path, unsigned long* exit_code);
+// nebula_run_sibling with `more` added at the end of the command line (a later launch argument wins): what this start
+// took that the other program cannot take again (Dev Mode's session file).
+extern "C" int nebula_run_sibling_adding(const wchar_t* path, const wchar_t* more, unsigned long* exit_code);
 
 // The four calls the start checks, as kernel32 gives them (Windows' BOOL, HANDLE, DWORD): a test replaces them to make
 // each one fail. Null takes kernel32's.
