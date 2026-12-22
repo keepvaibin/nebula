@@ -43,62 +43,42 @@ constexpr RtResInfo kInfo[kRtResCount] = {
     {"sun-distance-before", ImageFormat::R16f, RtSize::Full, false},
     {"Nebula RT Sun Blur", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Sun", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Near Raw", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Near Average", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"near-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Near Light", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"near-light-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reservoirs", ImageFormat::Rgba16f, RtSize::Full, true},
     {"reservoirs-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Lights Spec", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Average", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"lights-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Moments", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"moments-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Deviation", ImageFormat::R16f, RtSize::Full, false},
-    {"Nebula RT Lights Blur A", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Blur B", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Spec Average", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"lights-spec-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Spec Short", ImageFormat::Rg16f, RtSize::Full, true},
-    {"lights-spec-short-before", ImageFormat::Rg16f, RtSize::Full, false},
-    {"Nebula RT Lights Spec", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Spec Blur A", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lights Spec Blur B", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Half, true},
-    {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Half, false},
-    {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Half, true},
-    {"gi-weights-before", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Guide", ImageFormat::Rgba32f, RtSize::Half, true},  // r whole: rt_indirect.hlsl gi_drawn_from
-    {"indirect-guide-before", ImageFormat::Rgba32f, RtSize::Half, false},
-    {"Nebula RT Indirect Motion", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Raw", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Average", ImageFormat::Rgba16f, RtSize::Half, true},
-    {"indirect-average-before", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Moments", ImageFormat::Rgba16f, RtSize::Half, true},
-    {"indirect-moments-before", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Deviation", ImageFormat::R16f, RtSize::Half, false},
-    {"Nebula RT Indirect Blur A", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Blur B", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect Half", ImageFormat::Rgba16f, RtSize::Half, false},
-    {"Nebula RT Indirect", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"indirect-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT GI Reservoirs", ImageFormat::Rgba32ui, RtSize::Full, true},
+    {"gi-reservoirs-before", ImageFormat::Rgba32ui, RtSize::Full, false},
+    {"Nebula RT GI Weights", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"gi-weights-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Indirect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reflect Raw", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Reflect Average", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"reflect-average-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Reflect Moved", ImageFormat::R8, RtSize::Full, false},
-    {"Nebula RT Reflect Frames", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"reflect-frames-before", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Reflect Blur", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Reflect", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Reflect Hit Info", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Diffuse Pre", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Pre", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Denoise Move", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Diffuse Slow", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"diffuse-slow-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Diffuse Fast", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"diffuse-fast-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Slow", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"specular-slow-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Fast", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"specular-fast-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Denoise Noise", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Moved", ImageFormat::R16f, RtSize::Full, false},
+    {"Nebula RT Diffuse Fix", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Fix", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Diffuse Blur", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Blur", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Diffuse Out", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"diffuse-out-before", ImageFormat::Rgba16f, RtSize::Full, false},
+    {"Nebula RT Specular Out", ImageFormat::Rgba16f, RtSize::Full, true},
+    {"specular-out-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Mirror", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Blue Noise", ImageFormat::Rgba8, RtSize::Noise, false},
     {"Nebula RT Factor", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Added", ImageFormat::Rgba16f, RtSize::Full, false},
-    {"Nebula RT Lamps Seen", ImageFormat::Rgba16f, RtSize::Full, true},
-    {"lamps-seen-before", ImageFormat::Rgba16f, RtSize::Full, false},
     {"Nebula RT Reference Mean A", ImageFormat::Rgba32f, RtSize::Reference, false},
     {"Nebula RT Reference Mean B", ImageFormat::Rgba32f, RtSize::Reference, false},
     {"Nebula RT Paths V", ImageFormat::Rgba32f, RtSize::Reference, true},
@@ -163,7 +143,7 @@ static_assert(kNodeSun < kRtNodeCount && kNodeAccumulateFirst < kRtNodeCount && 
               kNodeAccumulateBack < kRtNodeCount && kNodeSharcClear < kRtNodeCount);
 
 // The sky and bounce light's modes (rt_indirect.hlsl g_pass.y) by its part's level (rt_frame.hlsli rt_part): low the
-// sky alone, medium one bounce with ReSTIR GI, high three neighbours, the grid's lights shadowed, the screen's own I.
+// sky alone, medium one bounce with ReSTIR GI, high the grid's lights shadowed and the light the screen had.
 constexpr std::uint32_t kIndirectSky = 0u, kIndirectMedium = 1u, kIndirectHigh = 2u;
 // The sun's and the lights' parts (rt_frame.hlsli kPartSun, kPartLights): off, the passes are not planned.
 constexpr std::uint32_t sun_level(std::uint32_t parts) noexcept { return parts & 3u; }
@@ -172,7 +152,7 @@ constexpr std::uint32_t kPartIndirect = 2u;  // rt_frame.hlsli kPartIndirect
 constexpr float kSharcNearCell = 15.0f;  // rt_frame.hlsli g_sharc_anchor.w
 constexpr std::uint32_t indirect_level(std::uint32_t parts) noexcept { return parts >> (kPartIndirect * 2u) & 3u; }
 // The reflections' part (rt_frame.hlsli kPartReflect): off, or traced; High (3) every reflecting class up to roughness
-// 0.6 with the lamps shadowed at hits, below it to 0.25 on a quarter of the pixels a frame (rt_reflect.hlsl g_pass.y).
+// 0.7 with the lamps shadowed at hits, below it to 0.55 and 0.35 at half the pixels a frame (rt_reflect.hlsl g_pass.y).
 constexpr std::uint32_t kPartReflect = 3u;
 constexpr std::uint32_t reflect_level(std::uint32_t parts) noexcept { return parts >> (kPartReflect * 2u) & 3u; }
 // The clear layer's part (rt_frame.hlsli kPartTransmit): off, or water and glass traced (rt_transmit.hlsl, rt_clear.hlsl).
@@ -192,30 +172,26 @@ constexpr bool in_reference(const RtNode& node) noexcept {
 }
 
 // A node of the path-traced reference's plan: its own, the surfaces before them and the real-time composite after (the
-// specular picture, the lit apply: the means stand in for every filter's image); the clear layer's sun and colour,
+// specular picture, the apply: the means stand in for the denoiser's images); the clear layer's sun and colour,
 // and the radiance cache its colour's mirror ray ends in (rt_plan takes the clear layer's only with water or glass).
 constexpr bool in_paths(const RtNode& node) noexcept {
+    if (node.guides) {
+        return false;
+    }
     return node.paths || (!node.reference && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface)) ||
            (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::SunSoft || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
            node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve || node.shader == RtShader::ReflectOut ||
-           (node.shader == RtShader::Apply && !node.reference && node.reads[5] == RtRes::LightsOut) || node.shader == RtShader::Scatter;
+           (node.shader == RtShader::Apply && !node.reference) || node.shader == RtShader::Scatter;
 }
 
-// A node the game's lamps need (rt_lights.hlsl, its filters, the apply that adds their light): planned on a frame with
-// emitters alone; the plain apply on a frame without.
-constexpr bool for_lamps(const RtNode& node) noexcept {
-    return !node.indirect && (node.shader == RtShader::Lights || node.shader == RtShader::LightsTime || node.shader == RtShader::LightsVariance ||
-                              node.shader == RtShader::LightsSpace || node.shader == RtShader::SpecSpace || (node.shader == RtShader::Apply && node.reads[5] == RtRes::LightsOut));
-}
+// The game's lamps' node (rt_lights.hlsl): planned on a frame with emitters alone.
+constexpr bool for_lamps(const RtNode& node) noexcept { return node.shader == RtShader::Lights; }
 // The sun's rays and filter over the opaque layer (the real-time graph's; the clear layer's sun pass stays, its shader
 // writing an unshadowed V with the part off).
 constexpr bool sun_chain(const RtNode& node) noexcept {
     return !node.clear && !node.reference && !node.paths &&
            (node.shader == RtShader::Sun || node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime ||
             node.shader == RtShader::SunBlur);
-}
-constexpr bool without_lamps(const RtNode& node) noexcept {
-    return node.shader == RtShader::Apply && !node.reference && node.reads[5] != RtRes::LightsOut;
 }
 
 // A signal's measure or view (rt_signals.hlsl, kRtNodes' signal-*), where the passes that make the signal are in the plan.
@@ -227,7 +203,7 @@ constexpr bool signal_made(const RtNode& node, const RtPlan& plan) noexcept {
     case 5u: return plan.indirect;
     case 7u: return plan.clear;
     case 8u: return plan.volume;
-    default: return true;  // the near field, every frame's
+    default: return true;
     }
 }
 
@@ -477,8 +453,14 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.guides = in.guides && !in.reference;
     plan.roughness_apart = plan.guides && in.roughness_apart;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
-        if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
+        if (for_lamps(kRtNodes[i]) && !plan.lamps) {
             continue;
+        }
+        if (rt_denoises(kRtNodes[i]) && !(plan.lamps || plan.indirect || plan.reflect)) {
+            continue;  // no signal of its was traced
+        }
+        if (plan.guides && rt_takes_denoised(kRtNodes[i])) {
+            continue;  // the signals go out raw: the composite's raw nodes run
         }
         const bool cache_node = kRtNodes[i].cache == RtCache::Write;
         if ((kRtNodes[i].indirect && !(cache_node ? plan.cache : plan.indirect)) || (kRtNodes[i].reflect && !plan.reflect) ||
@@ -487,9 +469,6 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
         }
         if (kRtNodes[i].paths || (kRtNodes[i].guides && !plan.guides)) {
             continue;
-        }
-        if (!in.near_field && (kRtNodes[i].shader == RtShader::NearRays || kRtNodes[i].shader == RtShader::NearTime)) {
-            continue;  // nothing reads them (RtPlanInput::near_field)
         }
         if (kRtNodes[i].shader == RtShader::Signals && ((!in.signals && in.signal != kRtNodes[i].step) || !signal_made(kRtNodes[i], plan))) {
             continue;
@@ -541,12 +520,8 @@ bool rt_node_needs(const RtNode& later, const RtNode& earlier) noexcept {
             return true;  // it writes what the earlier one reads or writes
         }
     }
-    if (later.cache != RtCache::None && earlier.cache != RtCache::None &&
-        (later.cache == RtCache::Write || earlier.cache == RtCache::Write)) {
-        return true;  // the radiance cache: a write orders itself against every read and write of it
-    }
-    // The gather's constants say whether the near field's V is in I (g_pass.z bit 1): the near field's filter first.
-    return later.shader == RtShader::Indirect && node_writes(earlier, RtRes::NearAverage);
+    return later.cache != RtCache::None && earlier.cache != RtCache::None &&
+           (later.cache == RtCache::Write || earlier.cache == RtCache::Write);  // the radiance cache: a write orders itself against every use
 }
 
 RtSchedule rt_schedule(const RtPlan& plan) noexcept {
@@ -613,7 +588,7 @@ bool rt_res_read_after_walk(RtRes res) noexcept {
     case RtRes::Factor: case RtRes::Added: case RtRes::Clear: case RtRes::ClearShown:
     case RtRes::RrDiffuse: case RtRes::RrSpecular: case RtRes::RrNormalRoughness: case RtRes::RrHit: case RtRes::RrDiffuseHit:
     case RtRes::RrSpecularMotion: case RtRes::RrRoughness:
-    case RtRes::Moments: case RtRes::ReflectMoved:  // the reactive pass (reactive())
+    case RtRes::DenoiseNoise: case RtRes::SpecularMoved:  // the reactive pass (reactive())
         return true;
     default:
         return false;
@@ -986,12 +961,10 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         const bool froxel = info.size == RtSize::Froxel;
         w = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(width, 16u)
-                         : info.size == RtSize::Half  ? ceil_div(width, 2u)
                          : froxel                     ? kRtFroxels[0]
                                                       : width);
         h = std::max(1u, info.size == RtSize::Noise ? kRtBlueNoiseSize
                          : info.size == RtSize::Tiles ? ceil_div(height, 16u)
-                         : info.size == RtSize::Half  ? ceil_div(height, 2u)
                          : froxel                     ? kRtFroxels[1]
                                                       : height);
         d = froxel ? kRtFroxels[2] : 1u;
@@ -1856,7 +1829,6 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.lamps = in.lamps && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     plan_in.indirect = indirect_level(in.parts) != 0u;
-    plan_in.near_field = rt_near_wanted(in.parts);
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.volume = in.air && volume_level(in.parts) != 0u;
     release_retired(in.frame_index);
@@ -2108,7 +2080,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         cpu_parts_.mark(3u);
     }
     plan_in.indirect = indirect_level(in.parts) != 0u;
-    plan_in.near_field = rt_near_wanted(in.parts);
     plan_in.reflect = reflect_level(in.parts) != 0u;
     plan_in.clear = in.clear && transmit_level(in.parts) != 0u;
     // The light volume where the stage has air, wherever the camera is under water (the water the medium on the eye's
@@ -2420,13 +2391,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // `constants` the frame's constants the pass reads (the reference's sun passes each have their own sample's).
     std::array<std::uint8_t, kRtResCount> written{};
     const bool indirect_history = history && indirect_before_;
-    const bool near_history = history && near_before_;  // the near rays' (a second one or not) and their filter's
+    const bool denoised_history = history && denoised_before_;  // the denoiser's histories, and the light its picture had
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
     const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, in.frame_index);
-    // The near rays' (rt_near.hlsl): half the pixels a frame below High; their filter (rt_near_time.hlsl) fills the rest.
-    const std::uint32_t near_checker = plan.paths ? 0u : rt_near_checker_phase(in.parts, in.frame_index);
+    // The bounce light's and the reflections' (an outside denoiser of the raw signals takes a reflection ray at every pixel).
+    const bool indirect_halved = rt_half_rays(in.parts, kPartIndirect);
+    const bool reflect_halved = !plan.guides && rt_half_rays(in.parts, kPartReflect);
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
@@ -2488,22 +2460,14 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             // g_pass.y: the step; primary-vis-clear's, 1 where the water's rings stand in the scene (rt_water_vis.hlsli).
             pc.pass[1] = node.shader == RtShader::PrimaryVis && node.clear ? (rings_placed_ ? 1u : 0u) : step;
             pc.pass[2] = node.last;
-            // g_pass.w: the near field's filter, that its history holds the frame before's (rt_near_time.hlsl); the
-            // real-time apply, that the near field is bound (the reference's has none: it is open).
-            // The near field's time pass: 1 its history is there. The apply: bit 0 the near field is bound, bit 1 the lamps'.
-            // The apply: bit 2 I is bound (the sky and bounce light ran this frame: it holds the near field's openness).
-            // The apply: bit 3 the specular picture is bound (rt_reflect_out.hlsl).
-            const bool indirect_ran = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
-            const bool lights_spec = written[static_cast<std::size_t>(RtRes::LightsSpec)] != 0u;
-            const bool mirror_ran = written[static_cast<std::size_t>(RtRes::Mirror)] != 0u;
-            const bool scatter_ran = written[static_cast<std::size_t>(RtRes::Scatter)] != 0u;
-            const bool near_ran = written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u;
-            const bool sun_ran = written[static_cast<std::size_t>(RtRes::SunOut)] != 0u;
-            // The apply: bit 4 the air's scatter is bound (t18, rt_scatter.hlsl); bit 5 the sun's V (t11: its part is on).
-            pc.pass[3] = node.shader == RtShader::NearTime                    ? (near_history ? 1u : 0u)
-                         : node.shader == RtShader::Apply && !node.reference ? (near_ran ? 1u : 0u) | (node.reads[5] == RtRes::LightsOut ? 2u : 0u) |
-                                                                                   (indirect_ran ? 4u : 0u) | (mirror_ran ? 8u : 0u) |
-                                                                                   (scatter_ran ? 16u : 0u) | (sun_ran ? 32u : 0u)
+            const auto ran = [&](RtRes res) { return written[static_cast<std::size_t>(res)] != 0u; };
+            const bool scatter_ran = ran(RtRes::Scatter);
+            const auto takes = [&](std::size_t read) { return node.reads[read] != RtRes::None && ran(node.reads[read]); };  // bound and written
+            // g_pass.w. The apply: bit 0 the lamps' light as traced (t13), 1 the denoiser's diffuse (t14), 2 I as traced (t16), 3 the specular
+            // picture (t17, rt_reflect_out.hlsl), 4 the air's scatter (t18, rt_scatter.hlsl), 5 the sun's V (t11: its part is on).
+            pc.pass[3] = node.shader == RtShader::Apply && !node.reference
+                             ? (takes(4u) ? 1u : 0u) | (takes(5u) ? 2u : 0u) | (takes(7u) ? 4u : 0u) | (takes(8u) ? 8u : 0u) | (takes(9u) ? 16u : 0u) |
+                                   (takes(2u) ? 32u : 0u)
                          // The reference's has the sun's V alone, its samples' mean. Not told so, it showed every surface unshadowed.
                          : node.shader == RtShader::Apply ? 32u
                          : node.shader == RtShader::SharcUpdate || node.shader == RtShader::Transmit || node.shader == RtShader::Clear ||
@@ -2526,12 +2490,6 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             } else if (node.shader == RtShader::Sun) {
                 // g_pass.w 1: the walk before's average is the filter's own, so it tells where Ultra's second ray is worth its time.
                 pc.pass[3] = !node.clear && !plan.reference && !plan.paths && !plan.guides && history && sun_before_ ? 1u : 0u;
-            } else if (node.shader == RtShader::NearRays) {
-                // g_pass.y the checkerboard's phase (0 every pixel); z 1: the shading frame is there (t4 at g_pass.w): the
-                // near rays' hits are shaded, else V_near alone.
-                pc.pass[1] = near_checker;
-                pc.pass[2] = (shading_frame ? 1u : 0u) | (near_history ? 2u : 0u);  // bit 1: the walk before's V_near and guide are there
-                pc.pass[3] = shading_frame ? shade_at : 0u;
             } else if (node.shader == RtShader::Surface && !node.clear) {
                 // g_pass.y 1: the ground water hides whole is named no surface, where the water's own picture is sure to be there (it
                 // was in the walk before) and nothing else reads the surface under it: an outside denoiser's guides, the path-traced
@@ -2559,39 +2517,30 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             if (node.shader == RtShader::Apply && in.landing_cue) {
                 std::memcpy(pc.value, in.cue, sizeof(pc.value));  // the landing cue's line (rt_apply.hlsl)
             }
-            // The near field is the gather's only on High (the gather then starts past its reach); I multiplies it in
-            // then, and below High the gather reaches every distance itself.
-            const bool near_in_indirect = indirect_mode == kIndirectHigh && written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u;
             if (node.shader == RtShader::Indirect) {
-                // g_pass.y the mode; z bit 0 the histories, 1 the near field, 2 the dome's counts, 4 the walk before's
-                // lamps' light (Added) at the pixels it shows; w the shading frame; the values this frame's eye from
-                // the frame before's.
+                // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 its light on the screen (DiffuseOut), 2 the dome's counts,
+                // 3 half the pixels; w the shading frame; the values this frame's eye from the frame before's.
                 pc.pass[1] = indirect_mode;
-                pc.pass[2] = (indirect_history ? 1u : 0u) | (near_in_indirect ? 2u : 0u) | 4u |
-                             (history && lamps_seen_before_ ? 16u : 0u);
+                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u);
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
-            } else if (node.shader == RtShader::IndirectUp) {
-                pc.value[0][2] = near_in_indirect ? 1.0f : 0.0f;
             } else if (node.shader == RtShader::Reflect) {
-                // g_pass.y 3 Ultra (a second ray where the history wants it), 2 High, 1 below it; z bit 0 I is there to
-                // read, 1 the walk before's lamps' light (LampsSeen), 2 the lamps' highlights are drawn (a glowing body
-                // leaves its lamp's share to them), 4 the walk before's
-                // guide and reflection frames are this average's (t18, t19: reflect-time's own history); w the shading frame.
+                // g_pass.y 3 Ultra, 2 High, 1 below it; z bit 0 the walk before's light on the screen (DiffuseOut), 2 the lamps' highlights
+                // are drawn (a glowing body leaves its lamp's share to them), 3 half the pixels; w the shading frame.
                 pc.pass[1] = reflect_level(in.parts) == 3u ? ((in.parts & kRtPartsTwoRays) != 0u ? 3u : 2u) : 1u;
-                pc.pass[2] = (indirect_ran ? 1u : 0u) | (history && lamps_seen_before_ ? 2u : 0u) | (lights_spec ? 4u : 0u) |
-                             (history && reflect_before_ ? 16u : 0u);
+                pc.pass[2] = (denoised_history ? 1u : 0u) | (ran(RtRes::LightsSpec) ? 4u : 0u) | (reflect_halved ? 8u : 0u);
                 pc.pass[3] = shade_at;
-            } else if (node.shader == RtShader::ReflectTime) {
-                pc.pass[3] = history && reflect_before_ ? 1u : 0u;  // the walk before's average and frames are its own
+            } else if (node.shader == RtShader::DenoisePreblur) {
+                // g_pass.w bit 0 the lamps ran, 1 the bounce light, 2 the reflections, 3 the walk before's specular is its own.
+                pc.pass[3] = (takes(0u) ? 1u : 0u) | (takes(1u) ? 2u : 0u) | (takes(2u) ? 4u : 0u) | (denoised_history ? 8u : 0u);
+            } else if (node.shader == RtShader::DenoiseTemporal || node.shader == RtShader::DenoisePostblur) {
+                pc.pass[3] = denoised_history ? 1u : 0u;
             } else if (node.shader == RtShader::ClearTime) {
                 pc.pass[1] = checker;  // the pixels the checkerboard left out, which it fills
                 pc.pass[3] = history && clear_before_ ? 1u : 0u;  // the walk before's average and clear guide are its own
             } else if (node.shader == RtShader::Signals) {
                 // g_pass.w bit 2 this signal is shown, at bits 4-6's stage; bit 3 it is measured.
                 pc.pass[3] = (in.signal == node.step ? 4u : 0u) | (in.signals ? 8u : 0u) | (in.signal_stage & 7u) << 4u;
-            } else if (node.shader == RtShader::ReflectSpace) {
-                // (its step alone: the normals and the frames, t13 and t14, are always the frame's)
             } else if (node.shader == RtShader::RrGuides) {
                 // g_pass.w bit 0 R raw holds this frame's reflection rays, 1 the shading normals are bound, 2 I raw the
                 // bounce rays', 3 the clear layer's surfaces this frame's (t15-t18, t20), 4 the albedos in Rec.709, 5 the
@@ -2606,11 +2555,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     }
                 }
             } else if (node.shader == RtShader::ReflectOut) {
-                // g_pass.w bit 0 R is the path tracer's mean, 1 the lamps' highlights, 2 I, 3 R, 4 the sun's V, 5 the
-                // highlights over time and space (t17: lights-spec-space's, where they were filtered).
-                pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::LightsSpecOut)] != 0u ? 32u : 0u);
+                // g_pass.w bit 1 the lamps' highlights as traced (t14), 2 I (t16), 3 R (t17), 4 the sun's V (t15), 5 the denoiser's two.
+                pc.pass[3] = (takes(5u) ? 2u : 0u) | (takes(7u) ? 4u : 0u) | (takes(8u) ? 8u : 0u) | (takes(6u) ? 16u : 0u) |
+                             (takes(0u) && takes(9u) ? 32u : 0u);
             }
             if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
                 // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).
@@ -2618,38 +2565,24 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::Transmit) {
                 pc.pass[1] = checker;  // g_pass.y: the checkerboard's phase (rt_checker.hlsli)
-                // g_pass.z bit 0 the opaque layer's I is there to read (t16): a hit through glass that the screen shows takes
-                // it (rt_transmit.hlsl transmit_shade).
-                pc.pass[2] = indirect_ran ? 1u : 0u;
-            }
-            if (node.shader == RtShader::LightsTime) {
-                // g_pass.w bit 1: the lamps' highlights are there to filter too (t16; their history t17, the roughness t18; u2).
-                pc.pass[3] = (node.reads[7] == RtRes::LightsSpec && lights_spec) ? 2u : 0u;
+                // g_pass.z bit 0 the light on the opaque layer is there to read (t16): a hit through glass that the screen shows takes
+                // it (rt_transmit.hlsl transmit_light).
+                pc.pass[2] = takes(7u) ? 1u : 0u;
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
             unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);
             if ((checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) ||
-                (near_checker != 0u && node.shader == RtShader::NearRays)) {
+                (indirect_halved && node.shader == RtShader::Indirect) || (reflect_halved && node.shader == RtShader::Reflect)) {
                 groups_x = ceil_div(ceil_div(in.width, 2u), 8u);  // half of each row a frame
             } else if (node.shader == RtShader::Lights && !node.clear && lights_level(in.parts) == 1u) {
                 // Low's checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
                 groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
-            } else if (node.shader == RtShader::Reflect && !plan.paths && !plan.guides) {
-                // Raw signals aside, a thread a 2 x 2 block (rt_reflect.hlsl main).
-                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
-                groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
             } else if (node.grid == RtGrid::Tiles) {
                 groups_x = ceil_div(in.width, 16u);
                 groups_y = ceil_div(in.height, 16u);
             } else if (node.grid == RtGrid::Noise) {
                 groups_x = groups_y = kRtBlueNoiseSize / 8u;
-            } else if (node.grid == RtGrid::Half) {
-                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
-                groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
-            } else if (node.grid == RtGrid::HalfTiles) {
-                groups_x = ceil_div(ceil_div(in.width, 2u), 16u);
-                groups_y = ceil_div(ceil_div(in.height, 2u), 16u);
             } else if (node.grid == RtGrid::Cells) {
                 groups_x = rt::kSharcCells / 64u;
                 groups_y = 1u;
@@ -2736,28 +2669,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         const Staged staged = stage(node_index, step, constants, binds);
         record(staged, binds);
     };
-    // The sky and bounce light: its histories are the frame before's only where that frame ran it. Its filters at half
-    // size read the eye's terms for a half-size pixel (each twice a pixel's step, the viewport's corner halved).
-    auto half_constants = common.constants;
-    if (plan.indirect) {
-        const RtUpload half = in.allocate(kRtFrameConstantBytes, 256u);
-        if (half.cpu != nullptr) {
-            RtFrameConstants half_fc = fc;
-            half_fc.ray[0] *= 2.0f;
-            half_fc.ray[2] *= 2.0f;
-            half_fc.ray_before[0] *= 2.0f;
-            half_fc.ray_before[2] *= 2.0f;
-            half_fc.viewport[0] *= 0.5f;
-            half_fc.viewport[1] *= 0.5f;
-            half_fc.viewport[2] = static_cast<float>(ceil_div(in.width, 2u));
-            half_fc.viewport[3] = static_cast<float>(ceil_div(in.height, 2u));
-            half_fc.kept[2] = indirect_history ? 1u : 0u;
-            std::memcpy(half.cpu, &half_fc, sizeof(half_fc));
-            half_constants = {half.gpu, kRtFrameConstantBytes};
-        }
-    }
-    // The lamps' passes read their histories (the reservoirs, the average, the moments) only where the frame before ran
-    // them too: else their own constants say there is none.
+    // The lamps' pass reads its reservoirs only where the frame before ran it too: else its own constants say there are none.
     auto lamp_constants = common.constants;
     if (plan.lamps && history && !lamps_before_) {
         const RtUpload fresh = in.allocate(kRtFrameConstantBytes, 256u);
@@ -2780,11 +2692,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             clear_constants = {filtered.gpu, kRtFrameConstantBytes};
         }
     }
-    const auto constants_of = [&](const RtNode& node, bool half_size) -> const auto& {
-        return node.shader == RtShader::ClearTime ? clear_constants
-               : for_lamps(node)                  ? lamp_constants
-               : half_size                        ? half_constants
-                                                  : common.constants;
+    const auto constants_of = [&](const RtNode& node) -> const auto& {
+        return node.shader == RtShader::ClearTime ? clear_constants : for_lamps(node) ? lamp_constants : common.constants;
     };
     bool reference_whole = true;  // every sample of the reference went into its mean
     // The real-time graph by levels (rt_schedule): each level staged, its images prepared in one batch of barriers,
@@ -2814,8 +2723,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                     }
                     clear_tried = true;
                 }
-                const bool half_size = node.indirect && (node.grid == RtGrid::Half || node.grid == RtGrid::HalfTiles) && node.shader != RtShader::Indirect;
-                const Staged one = stage(node_index, node.step, constants_of(node, half_size), level_binds[count]);
+                const Staged one = stage(node_index, node.step, constants_of(node), level_binds[count]);
                 if (!one.ready) {
                     record(one, level_binds[count]);  // refused: counted, nothing recorded
                     continue;
@@ -2862,8 +2770,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 }
                 continue;
             }
-            const bool half_size = node.indirect && (node.grid == RtGrid::Half || node.grid == RtGrid::HalfTiles) && node.shader != RtShader::Indirect;
-            run(node_index, node.step, constants_of(node, half_size));
+            run(node_index, node.step, constants_of(node));
             continue;
         }
         // The reference picture: the sun pass once for each sample, the frame's constants with that sample's number
@@ -2936,16 +2843,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearShown : RtRes::Clear) : rt::kNoImage;
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
-    lamps_before_ = written[static_cast<std::size_t>(RtRes::LightsOut)] != 0u;
-    lamps_seen_before_ = written[static_cast<std::size_t>(RtRes::LampsSeen)] != 0u;
+    lamps_before_ = written[static_cast<std::size_t>(RtRes::Reservoirs)] != 0u;
+    // Its last pass writes both pictures or none; the path tracer's stand in their images too, but are no history of it.
+    denoised_before_ = !plan.paths && written[static_cast<std::size_t>(RtRes::DiffuseOut)] != 0u;
     sun_before_ = written[static_cast<std::size_t>(RtRes::SunAverage)] != 0u;
-    reflect_before_ = written[static_cast<std::size_t>(RtRes::ReflectAverage)] != 0u;
-    // Its filter writes both averages or none. A frame that ran without it (its program not made yet or refused, the reference, the
-    // path tracer) left an older frame's in its images, which this frame's motion would not find.
-    near_before_ = history_ && written[static_cast<std::size_t>(RtRes::NearAverage)] != 0u &&
-                   written[static_cast<std::size_t>(RtRes::NearLight)] != 0u;
     clear_before_ = clear_timed;
-    indirect_before_ = written[static_cast<std::size_t>(RtRes::Indirect)] != 0u;
+    indirect_before_ = written[static_cast<std::size_t>(RtRes::GiReservoirs)] != 0u;
     volume_before_ = written[static_cast<std::size_t>(RtRes::Volume)] != 0u;
     paths_before_ = written[static_cast<std::size_t>(RtRes::PathV)] != 0u;
     // The reactive pass's reads, for the scene's end (reactive()): what changed this frame, where it ran.
@@ -2955,12 +2858,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     if (report.recorded != 0u && !plan.reference && !plan.paths) {
         reactive_binds_.constants = common.constants;
         reactive_binds_.buffers[0] = common.buffers[0];
-        if (written[static_cast<std::size_t>(RtRes::Moments)] != 0u) {
-            reactive_binds_.reads[0] = image(RtRes::Moments);
+        if (written[static_cast<std::size_t>(RtRes::DenoiseNoise)] != 0u) {
+            reactive_binds_.reads[0] = image(RtRes::DenoiseNoise);
             reactive_bits_ |= 4u;
         }
-        if (written[static_cast<std::size_t>(RtRes::ReflectMoved)] != 0u) {
-            reactive_binds_.reads[1] = image(RtRes::ReflectMoved);
+        if (written[static_cast<std::size_t>(RtRes::SpecularMoved)] != 0u) {
+            reactive_binds_.reads[1] = image(RtRes::SpecularMoved);
             reactive_bits_ |= 1u;
         }
         if (written[static_cast<std::size_t>(RtRes::ItemMap2)] != 0u && clear_items.texture != nullptr) {
