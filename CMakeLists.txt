@@ -1360,7 +1360,7 @@ if(Python3_EXECUTABLE)
                 "import sys; sys.path.insert(0, sys.argv[1]); import groups; print(';'.join(groups.groups()), end='')" "${galaxy_judge_dir}"
             OUTPUT_VARIABLE galaxy_judge_groups COMMAND_ERROR_IS_FATAL ANY)
         foreach(group IN LISTS galaxy_judge_groups)
-            add_test(NAME galaxy_rt_judge_${group}_tests
+            add_test(NAME "galaxy_rt_judge_${group}_tests"
                 COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/groups.py" ${group})
         endforeach()
         add_test(NAME galaxy_rt_judge_groups_tests
