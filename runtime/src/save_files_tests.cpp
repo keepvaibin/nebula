@@ -2,6 +2,7 @@
 // missing files, deletes, and names that would leave the save folder. The backups spaced in time (SV4) and a crashed
 // write's sibling cleaned at the folder's first use (SV6).
 #include "galaxy/save_files.h"
+#include "galaxy/test_files.h"
 #include "galaxy/test_temp.h"
 
 #include <array>
@@ -330,6 +331,39 @@ int main() {
                                  text(away / "Nebula.sav") == "newer",
                              "N-28: a file without backups is not followed");
         }
+    }
+
+    // A save another program holds (a sync client, a virus scanner), or that the system gives no answer about (a
+    // network drive), is not missing and not damaged (-4, NEBULA_SAVE_HELD), and it is not written over.
+    {
+        const fs::path busy = root / "busy";
+        passed &= expect(write(busy, "Nebula.sav", save.data(), kSaveSize) == kDone, "held: the save is made");
+        const std::string whole = galaxy::test::bytes_of(busy / "Nebula.sav");
+        {
+            galaxy::test::Held held(busy / "Nebula.sav");
+            if (held.ok()) {
+                const int got = read(busy, "Nebula.sav", buffer.data(), kBufferSize, &length);
+                std::cout << "a held save reads as " << got << '\n';
+                passed &= expect(got == -4, "a save another program holds is held, not damaged");
+                passed &= expect(write(busy, "Nebula.sav", save.data(), 100) != kDone, "and it is not written over");
+            } else {
+                std::cout << "not run: nothing holds a file from this user\n";
+            }
+        }
+        {
+            galaxy::test::Hidden hidden(busy / "Nebula.sav");
+            if (hidden.ok()) {
+                const int got = read(busy, "Nebula.sav", buffer.data(), kBufferSize, &length);
+                std::cout << "a save the system gives no answer about reads as " << got << '\n';
+                passed &= expect(got == -4, "a save the system gives no answer about is held, not missing");
+                passed &= expect(write(busy, "Nebula.sav", save.data(), 100) != kDone, "and it is not written over");
+            } else {
+                std::cout << "not run: nothing hides a file from this user\n";
+            }
+        }
+        passed &= expect(galaxy::test::bytes_of(busy / "Nebula.sav") == whole &&
+                             read(busy, "Nebula.sav", buffer.data(), kBufferSize, &length) == kDone && length == kSaveSize,
+                         "once let go it reads back whole");
     }
 
     // SV6: a crashed write's sibling (its process gone) is deleted at the folder's first use in a session.

@@ -58,11 +58,11 @@ RefLit ref_lamp(PbrSurface s, PbrLook o, float3 at, float3 from, float3 n, float
     const float3 toward = rt_toward_light(place, start, u, reach);
     light *= (reach > 1.0f ? rt_through(start, toward, reach, slot, place) : float3(1.0f, 1.0f, 1.0f)) * float(count);
     if (far_side) {
-        r.body = o.behind * pbr_flesh_light(light, s.scatter);
+        r.body = o.behind * light;
         return r;
     }
     r.light = light;
-    r.body = (o.diffuse + o.sheen) * pbr_flesh_light(light, s.scatter);
+    r.body = (o.diffuse + o.sheen) * light;
     const float3 to = float3(place.x, place.y, place.z) - at;
     const float far_ = max(length(to), 1e-3f);
     const float facing = dot(n, to) / far_;
@@ -99,27 +99,41 @@ uint ref_way(PbrLook o, float u, RT_OUT(float3) weight) {
     return way;
 }
 
+// A closed room's own light on a way that met `h` (rt_room.hlsli rt_room_light): there where each of six ways on from
+// there meets a thing and no sky, each asked by a ray, so on average the share the cache's count gives.
+float3 ref_room(RtHit h, float3 dir, float far_, RT_INOUT(uint) seed) {
+    if (!rt_room_lit()) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const float3 from = rt_off(h.at, h.ng);
+    for (uint k = 0u; k < kRtRoomAsks; ++k) {
+        const RtLook on = rt_look(from, rt_cosine(h.ns, rt_random2(seed)), kRefReach, 1.0f, 0u, true);
+        if (!on.hit) {
+            return float3(0.0f, 0.0f, 0.0f);
+        }
+    }
+    return rt_room_light(dir, far_, 1.0f);
+}
+
 // The radiance arriving at `from` along `dir`, by path tracing. `lighting`: the path lights something (it has left a body:
 // the sky and bounce light I), so a miss shows the lighting sky; a path that only looks (an eye's, a mirror's, a mirror in a
 // mirror's) the dome as drawn. `shows`: what a glowing body of the lamps' list still shows of itself if this way meets it: 1 to
 // the eye or in a smooth mirror, 1 - shade_lamp_share after a rougher lobe, 0 after a body, whose lamps were asked by name
 // (next-event estimation, ref_lamp). So each lamp is counted once, whatever the surfaces between. At each surface: its own light,
 // the sun by a ray to a uniform point of its disc, one lamp of all, and one way on (ref_way), weighed by what that way sends
-// back over its chance. Light that wanders through flesh leaves its hue there (pbr_flesh_light, a straight line in the light):
-// the path takes the light whole or by its luminance alone, each as often as the surface does, so every path stays one of
-// three numbers. A clear thing (glass-class, not glowing) chooses by its exact Fresnel to mirror or to let the ray through
+// back over its chance. A clear thing (glass-class, not glowing) chooses by its exact Fresnel to mirror or to let the ray through
 // (half its body's through-colour a face), each way unweighed. A path that lights takes the water on its way
 // (rt_water_way), as the gather's rays.
 float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float shows, RT_INOUT(uint) seed) {
-    const float3 even = float3(1.0f, 1.0f, 1.0f);
-    float3 result = float3(0.0f, 0.0f, 0.0f), weight = even;
-    float3 flesh = even;  // before the last flesh that took the hue: what its luminance is times
-    bool grey = false;
+    float3 result = float3(0.0f, 0.0f, 0.0f), weight = float3(1.0f, 1.0f, 1.0f);
     for (uint bounce = 0u; bounce < kRefBounces; ++bounce) {
         const float cone = abs(g_ray.x) + 0.35f * roughness;
         const RtLook l = rt_look(from, dir, kRefReach, cone, 0u, true);
         if (lighting) {
             weight *= rt_water_way(from, dir, l.far_);
+            if (l.hit) {
+                result += weight * ref_room(l.h, dir, l.far_, seed);
+            }
         }
         float3 sent = float3(0.0f, 0.0f, 0.0f);  // what this surface (or the sky) adds
         bool ends = false;
@@ -149,7 +163,7 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
         }
         float3 on = float3(0.0f, 0.0f, 0.0f);
         uint way = kRefNone;
-        float rough = 1.0f, flesh_share = 0.0f;  // of the way's lobe; of the body's light that leaves its hue there
+        float rough = 1.0f;  // of the way's lobe
         if (!ends) {
             const PbrSurface s = rt_hit_surface(h, false);
             const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
@@ -163,16 +177,15 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
             const float2 disc = rt_random2(seed);
             if (rt_lum(sun_body) > 0.0f || to_sun.z > 0.0f) {
                 const float3 square = rt_hit_sun(h, true, disc) * rt_sun_light() * (kPbrPi * rt_hit_sun_soft(h, sun_way));
-                sent += sun_body * pbr_flesh_light(square, s.scatter) +
+                sent += sun_body * square +
                         (pbr_light_mirror(lit, wide, v, to_sun) + pbr_light_coat(lit, wide, v, to_sun)) * square;
             }
             const RefLit lamp = ref_lamp(s, look, h.at, rt_off(h.at, h.ng), h.ns, h.view, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
             sent += lamp.body + lamp.mirrors;
             way = ref_way(look, rt_random(seed), on);
             rough = way == kRefCoat ? s.coat_roughness : s.roughness;
-            flesh_share = pbr_flesh_share(s.scatter);
         }
-        result += flesh * (grey ? even * rt_lum(weight * sent) : weight * sent);
+        result += weight * sent;
         if (way == kRefNone) {
             break;
         }
@@ -195,14 +208,8 @@ float3 ref_path(float3 from, float3 dir, float roughness, bool lighting, float s
             roughness = 1.0f;
             lighting = true;
             shows = 0.0f;
-            if (rt_random(seed) < flesh_share) {
-                flesh *= grey ? even * rt_lum(weight) : weight;
-                weight = even;
-                grey = true;
-            }
         }
-        const float3 carries = flesh * (grey ? even * rt_lum(weight) : weight);
-        const float most = max(carries.x, max(carries.y, carries.z));
+        const float most = max(weight.x, max(weight.y, weight.z));
         if (!(most > 0.0f)) {
             break;
         }

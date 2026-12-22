@@ -5,7 +5,11 @@
 //
 // DownCS: the source's region in boxes of c_size.z x c_size.z texels into u0, each texel clamped to 1 as the 8-bit scene
 // target keeps it; with c_params.x over 0 (HDR output: a float scene keeping the light past white) its real brightness
-// up to c_params.x (bloom::source_ceiling: the tracer's frame at most kTracedCeiling), below 0 cut.
+// up to c_params.x (bloom::source_ceiling), below 0 cut.
+// A traced frame's glow is light (c_sigma.x of Down, c_params.w of Composite over 1: bloom::light_glow): each texel's
+// colour goes back through the display's curve to the light it shows, and gives what it has past the stage's white, its
+// hue kept, whatever the game's threshold; the composite adds a share of that light to the kept scene's light and shows
+// the sum by the curve. So a lamp glows a little and the sun a lot, and a dark thing beside either stays dark.
 // BoxCS: a box of c_params.x texels along axis c_size.w (the game's 4 x 4 pixel workspace texel at the internal
 // resolution); with c_params.y >= 0 the selection after it: the colour where its intensity or channel
 // c_params.z (red, green or blue) reaches the boundary c_params.y (bloom::selection_boundary), else black.
@@ -38,10 +42,49 @@ WORK_FORMAT RWTexture2D<float4> u_second : register(u1);
 WORK_FORMAT RWTexture2D<float4> u_third : register(u2);
 SamplerState s_linear : register(s0);
 
+// The traced picture's display curve and its way back (shaders/pbr/display_transform.hlsli pbr_shoulder, pbr_display,
+// pbr_shoulder_inverse; render_config_tests.cpp holds the two to one number each: this file is compiled alone, on the player's
+// machine too). `wide`: HDR output, a power of 1 / 2.2 over a peak of 8; else sRGB's encode over 1, whose last codes hold the
+// light of 16 whites and more: taken for 16.
+static const float kShoulder = 0.66f, kRoom = 0.34f, kWhite = 0.83f, kWidePeak = 8.0f, kHighlight = 0.35f;
+static const float kLightMost = 16.0f, kWideLightMost = 64.0f;
+float bloom_curve(float x, bool wide) {
+    const float past = max(x - 1.0f, 0.0f), left = kWidePeak - kWhite, u = 0.25f / left * past * (1.0f + kHighlight * past);
+    const float up = 1.0f - kRoom * kRoom / (max(x, kShoulder) - kShoulder + kRoom);
+    return x <= kShoulder ? x : wide && x > 1.0f ? kWhite + left * u / (1.0f + u) : up;
+}
+float bloom_curve_back(float y, bool wide) {
+    const float up = kRoom * kRoom / max(1.0f - y, 1e-4f) + kShoulder - kRoom;
+    const float left = kWidePeak - kWhite, r = min((y - kWhite) / left, 0.999f), c = 4.0f * left * r / (1.0f - r);
+    const float past = 1.0f + 2.0f * c / (1.0f + sqrt(1.0f + 4.0f * kHighlight * max(c, 0.0f)));
+    return y <= kShoulder ? y : wide ? min(y > kWhite ? past : up, kWideLightMost) : min(up, kLightMost);
+}
+float3 bloom_light(float3 code, bool wide) {
+    const float3 v = max(code, 0.0f);
+    const float3 low = v / 12.92f, high = pow((min(v, 1.0f) + 0.055f) / 1.055f, 2.4f);
+    const float3 shown = wide ? pow(v, 2.2f) : float3(v.r <= 0.04045f ? low.r : high.r, v.g <= 0.04045f ? low.g : high.g, v.b <= 0.04045f ? low.b : high.b);
+    const float most = max(shown.r, max(shown.g, shown.b));
+    return shown * (bloom_curve_back(most, wide) / max(most, 1e-6f));
+}
+float3 bloom_shown(float3 light, bool wide) {
+    const float most = max(light.r, max(light.g, light.b));
+    const float3 c = max(light * (bloom_curve(most, wide) / max(most, 1e-6f)), 0.0f);
+    const float3 low = c * 12.92f, high = 1.055f * pow(c, 1.0f / 2.4f) - 0.055f;
+    return wide ? pow(c, 1.0f / 2.2f) : float3(c.r <= 0.0031308f ? low.r : high.r, c.g <= 0.0031308f ? low.g : high.g, c.b <= 0.0031308f ? low.b : high.b);
+}
+
 // A source texel as the selection reads it: clamped to 1 as the 8-bit scene target keeps it, or (c_params.x over 0,
 // HDR output) its real brightness up to c_params.x.
 float3 texel_of(float3 c) {
-    return c_params.x != 0.0f ? clamp(c, 0.0f, c_params.x) : saturate(c);
+    float3 taken;
+    [branch] if (c_sigma.x != 0.0f) {
+        const float3 light = bloom_light(c, c_sigma.x == 2.0f);
+        const float most = max(light.r, max(light.g, light.b));
+        taken = light * (max(most - 1.0f, 0.0f) / max(most, 1e-6f));
+    } else {
+        taken = c_params.x != 0.0f ? clamp(c, 0.0f, c_params.x) : saturate(c);
+    }
+    return taken;
 }
 
 [numthreads(8, 8, 1)]
@@ -232,6 +275,17 @@ float3 bloom_contribution(float2 position) {
 // Kind 0 (the game's own chain restoring its kept scene): the scene alone.
 float4 CompositePS(float4 position : SV_Position) : SV_Target0 {
     const float4 kept = t_source.Load(int3(int2(position.xy), 0));
+    if (c_params.w > 1.0f) {
+        // Light on light. What is added never darkens a channel: a colour at the target's end keeps its place there.
+        const bool wide = c_params.w == 3.0f;
+        const float3 first = t_second.SampleLevel(s_linear, min(position.xy * c_uv.xy, c_sigma.xy), 0.0f).rgb;
+        const float3 second = c_params.z == 1.0f ? t_third.SampleLevel(s_linear, min(position.xy * c_uv.zw, c_sigma.zw), 0.0f).rgb : first;
+        const float3 glow = (0.6f * first + 0.4f * second) * (c_params.x * c_params.y);
+        if (max(glow.r, max(glow.g, glow.b)) < 1e-5f) {
+            return kept;
+        }
+        return float4(max(kept.rgb, bloom_shown(bloom_light(kept.rgb, wide) + glow, wide)), kept.a);
+    }
     return float4(kept.rgb + bloom_contribution(position.xy), kept.a);
 }
 

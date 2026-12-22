@@ -86,6 +86,10 @@ static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
 // past the bed (the water mesh's edge over a shore, a crack between the ground's meshes) and is aimed at the drawn bed.
 static const float kBedWays = 4.0f, kBedSlack = 30.0f;
+// The drawn bed is ground, never a swimmer or a fish: where the depth holds one behind the surface, a bent look that goes
+// on past it to the floor is the true view, and one aimed at it laid a second Mario over the bent one. Item word 1
+// (rt_glue.cpp kRtItemDynamic).
+static const uint kItemMoves = 1u << 26u;
 static const float kGlassTint = 1.0f;      // 13.2: the art's whole tint at the thickness (was 0.5)
 static const float kSeenReach = 4000000.0f;
 // The path-traced reference's turns inside a body (RTQA-050): total internal reflection followed on, never ended by the
@@ -98,29 +102,12 @@ static const float kGemGrazeLeast = 0.25f;
 // Water left by its own far face onto nothing: under kThroughWays clear ways inside, a body in the open seen through;
 // past kBottomlessWays, a sea over the void, deep (rt_water_view keeps under a tenth of the green past 2).
 static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
-// A ring of water (Sea Slide's OceanRing, its tube's walls the planet's own water): a sea bent round a planet, not a ball of clear
-// water. Its walls show the sea's own turquoise within kTubeWay units of it, kTubeOpen of it before the sky and kTubeBed before
-// what lies in it or past it (its rocks, its fish, its far bank), and thin to clear along its rims. By the stage's clear way alone
-// (28,000 units, the ring 2,400 across at its widest) its walls were a hollow grey glass.
-static const float kTubeWay = 900.0f;
-static const float kTubeOpen = 0.97f;
-static const float kTubeBed = 0.85f;
-// The light such a ring sends back of what falls on it: sunlit through its walls as well as its top, with no dark deep under it,
-// it is brighter and bluer than a sea seen from above (the game's own: 17 192 250). And what its water leaves of what is seen
-// through it, whole by kTubeWay: the red goes first.
-static const float3 kTubeBody = float3(0.010f, 0.540f, 0.930f);
-static const float3 kTubeTint = float3(0.30f, 0.92f, 1.0f);
-// The sun reaches the water behind a wall in its own shade, through the ring's top and its far side: kTubeLit of it is never
-// shaded, nor kTubeBedLit of it on what lies in the water (by the shade of the face alone, the ring's undersides and the shadows
-// on its bed and on the surfing courses were slate grey). And its waves draw that
-// light together and spread it, so the water inside is lit in soft patches, kTubeShafts about their mean, kTubeCell units across,
-// that wander kTubeDrift units about their place, once round in kTubeDriftTime seconds.
-static const float kTubeLit = 0.75f;
-static const float kTubeBedLit = 0.35f;
-static const float kTubeShafts = 0.28f;
-static const float2 kTubeCell = float2(620.0f, 230.0f);
-static const float kTubeDrift = 130.0f;
-static const float kTubeDriftTime = 24.0f;
+// A ring of water along a rail (Sea Slide's OceanRing, the surfing courses) is the stage's own water, as clear as any: its
+// colour comes of the way through it alone (the owner, 12-08 and 12-21: clear with a slight cyan, never bluer). Its sheet is
+// drawn with no underside: seen from above with nothing solid under it, it is a slab kTubeDepth deep over the open, and the
+// look goes on out of its far side to what lies below. Deep enough that thin water over the sky takes some red from it
+// and reads a slight cyan by its own absorption: at 700 it took so little that the slides read grey-white.
+static const float kTubeDepth = 1400.0f;
 // A wave's face turned to the sun takes in more of it than the still water does, one turned away less, and the water under each
 // sends back as much more or less: the swell's own light and shade. By this share of the change of the sun's cosine.
 static const float kWaveSunlit = 1.2f;
@@ -135,6 +122,7 @@ static const float kUnderWaveBend = 0.25f;  // the ripple's share of the surface
 // the next along the turn: diagonal lines and flow stripes over Beach Bowl's lagoon and down the falls. Counted in the
 // pixel's own angle, the same at 1440p and 4K.
 static const float kConeTurnPixels = 8.0f;
+static const float kGlassPale = 0.35f, kGlassDyed = 0.7f;  // glass art's saturation as displayed (transmit_filter)
 // The filter colour a clear thing passes, in linear light at its own thickness (`layer`: the clear layer's colour at
 // the pixel, rt_surface.hlsl g_base). The record's configured tint where the review or its family gives one (item
 // word 15 bits 0-7, the tint keep: a crystal's or a glass sphere's cast, 0.55 0.88 1.0) and the game's live paint is
@@ -157,12 +145,32 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
         // first, whatever the game paints over it (a cage's program paints the copy of the frame it is drawn over, which
         // the tracer does not lay: through that paint the crystals read cream); else the pixel's own colour; else white.
         const uint colour = g_items.Load(at + 48u);
-        const float3 art = configured ? rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f)
-                           : own      ? rt_lin(layer.rgb)
-                                      : float3(1.0f, 1.0f, 1.0f);
+        // A black cast is none (no stone passes nothing: the green warp star's row): the pixel's paint instead.
+        const bool black = (colour & 0xFFFFFFu) == 0u;
+        const float3 art = configured && !black ? rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f)
+                           : own || (black && layer.a > 0.5f * kRtLayerOwn) ? rt_lin(layer.rgb)
+                                                                            : float3(1.0f, 1.0f, 1.0f);
         return clamp(art / max(max(art.r, max(art.g, art.b)), 0.002f), 1e-4f, 1.0f);
     }
-    return max(own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at), 1e-4f);
+    const float ior = rt_clear_ior(at);
+    const uint colour = g_items.Load(at + 48u);
+    // A row's cast is its colour; a white one says only how clear and a black one nothing, and the art keeps the colour
+    // then (the Observatory's pink walkway, whose row is a pane's; the blue ice blocks).
+    const bool cast_given = configured && !clear_blank_row(colour);
+    const bool painted = own || (!cast_given && layer.a > 0.5f * kRtLayerOwn);
+    const float3 cast = painted ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
+    if (cast_given || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
+        return max(cast, 1e-4f);  // a row's cast, an air body, ice (rt_clear.hlsl frosts it)
+    }
+    // Dyed glass (the Observatory's walkways, a green star): where its art is a saturated colour, what it passes is that
+    // hue with its brightest channel whole, as a dye takes the other two. Pale art keeps the light cast (a window, a
+    // dome): by that cast alone every colour of glass went white.
+    const float3 art = layer.a > 0.5f * kRtLayerOwn ? layer.rgb
+                                                    : float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f;
+    const float bright = max(art.r, max(art.g, art.b));
+    const float dyed = bright > 0.1f ? smoothstep(kGlassPale, kGlassDyed, 1.0f - min(art.r, min(art.g, art.b)) / bright) : 0.0f;
+    const float3 lin = rt_lin(art);
+    return max(lerp(cast, lin / max(max(lin.r, max(lin.g, lin.b)), 0.002f), dyed), 1e-4f);
 }
 // The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade):
 // the light the water over it scatters back down (as much as that way of it sends up toward the eye, rt_water_scattered:
@@ -198,6 +206,7 @@ float transmit_cos_inside(float ior, float c) {
 struct TransmitLook {
     float3 from, dir;  // the ray (the reference traces its paths along it)
     bool met;          // `solid`: a thing within reach
+    bool moving;       // what it met is a character or a moving part
     float far_;
 #if !RT_TRANSMIT_REFERENCE
     RtLook l;
@@ -224,6 +233,7 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     if (!k.met && !solid) {
         k.far_ = kSeenReach;
     }
+    k.moving = k.met && (g_items.Load(g_at.x + met_item * kItemBytes + 4u) & kItemMoves) != 0u;
 #else
     // Through a code-drawn sea (g_past_copy), on past a solid the game draws after the frame it shows through it
     // (kRtOpticsPastCopy: an ocean ring's pipe), at most kPastCopyLooks times.
@@ -236,7 +246,9 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
         // river behind it is seen, its surface mirroring the sky. Past no clear face at all, the look met the river's
         // bed under it as if dry, a navy band along the top of Beach Bowl's fall where the game paints it bright.
         g_look_no_glass = g_look_bare;
+        g_look_eye = true;  // seen through: the drawn sky
         k.l = rt_look(at_, dir, max(whole - run, 1.0f), cone, solid && !waters ? 0u : kClearFaces, !solid);
+        g_look_eye = false;
         g_look_no_glass = false;
         if (!g_past_copy || !k.l.hit || (g_items.Load(g_at.x + k.l.h.item * kItemBytes + 92u) & kRtOpticsPastCopy) == 0u ||
             again + 1u == kPastCopyLooks) {
@@ -252,9 +264,16 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     k.l.added = added + tint * k.l.added;
     k.l.tint *= tint;
     k.met = k.l.met;
+    k.moving = k.l.hit && (g_items.Load(g_at.x + k.l.h.item * kItemBytes + 4u) & kItemMoves) != 0u;
     k.far_ = k.l.far_;
 #endif
     return k;
+}
+
+// What of the sun's light crosses the surface into the water at cosine `mu` in air (1 - F, Schlick at 1.333's 0.02).
+float water_entry(float mu) {
+    const float g = 1.0f - saturate(mu);
+    return 1.0f - (0.02f + 0.98f * g * g * g * g * g);
 }
 
 #if !RT_TRANSMIT_REFERENCE
@@ -269,12 +288,6 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
 // the water's absorption over the way.
 static const float kBedLean = 0.5f;
 static const float kWaterIndex = 1.333f;
-
-// What of the sun's light crosses the surface into the water at cosine `mu` in air (1 - F, Schlick at 1.333's 0.02).
-float water_entry(float mu) {
-    const float g = 1.0f - saturate(mu);
-    return 1.0f - (0.02f + 0.98f * g * g * g * g * g);
-}
 
 // The way toward the sun under water, the surface's normal `up` (unit, toward the air): Snell's law, the tangential part
 // over the index, the normal part what makes it unit (a low sun stands high in the water: 40 degrees up in air, 63
@@ -305,13 +318,16 @@ float3 water_sun(float3 up) {
 // kCausticShore units (a wet shore shows none) and fades with the water's clear way (a deep bed takes the light even).
 // Seen through the surface from above, the bed took the sun with no caustics at all: only beds the eye met under water
 // showed them (RT-AAA spec, Subsystem 4.1).
+// `pixel`: how wide a pixel is on the bed. Lines finer than kCausticPixels of it are not drawn: read through, each pixel took one place
+// of a net it could not hold, and Beach Bowl's far shallows were a field of bright dots and scratches.
 static const float kCausticShore = 40.0f, kCausticPeak = 4.0f;
-float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water) {
+static const float kCausticPixels = 2.0f;
+float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, float pixel) {
     const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
-    const float3 h = sea_curvature(water, rt_wave_world(surface_at), rt_world_dir(up), 2.0f * g_sun.w * depth, depth);
+    const float3 h = sea_curvature(water, rt_wave_world(surface_at), rt_world_dir(up), max(2.0f * g_sun.w * depth, kCausticPixels * pixel), depth);
     const float c = depth * (1.0f - 1.0f / kWaterIndex);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticPeak), kCausticPeak);
@@ -335,7 +351,9 @@ float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float
         v *= rt_water_absorb(to_surface);
     }
     const float mu = dot(rt_sun_about(up), up);
-    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water);
+    // The pixel as it lies on the bed, drawn out along a low look to four times its width at the most.
+    const float pixel = -h_at.z * abs(g_ray.x) / max(abs(dot(normalize(h_at), up)), 0.25f);
+    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water, pixel);
 }
 // The bed's normal as the water's light meets it (kBedLean). For the bed's shading alone: where a ray leaves the bed and which of the
 // radiance cache's cells is its own go by the bed's own normal. Put in its place before those, the lean read the cache for
@@ -432,8 +450,8 @@ float3 fall_sheet(float3 seen, float sheet, float3 light) {
 // inside and the open air outside: by the open sky's on both, the sheet seen from behind a fall was lit as the open
 // air, a flat grey wall), its far side's light passed through by kFallBackShare, the sun on its face and through it
 // (kFoamThroughShare), and the lamps. `froth`: the light on its white water, a dense froth that scatters what reaches it
-// from every side (the sun whole, either side's light whole: lit as a face, white water came out half the foam's at its
-// foot, grey bands).
+// from every side: half the sun at the least, the whole where it faces the sun, the two sides' mean sky: never more than
+// a white thing there takes (both sides' light whole, froth was brighter than any white thing).
 static const float kFallBackShare = 0.5f;
 float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 froth) {
 #if RT_TRANSMIT_REFERENCE
@@ -442,7 +460,7 @@ float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 
     const float3 front = rt_sharc_find_smooth(at, n, rt_sky_about(n)), back = rt_sharc_find_smooth(at, -n, rt_sky_about(-n));
 #endif
     const float facing = dot(n, rt_sun_about(n));
-    froth = sun_lit + max(front, 0.0f) + max(back, 0.0f) + lamps;
+    froth = sun_lit * (0.5f + 0.5f * max(facing, 0.0f)) + 0.5f * (max(front, 0.0f) + max(back, 0.0f)) + lamps;
     return sun_lit * (max(facing, 0.0f) + kFoamThroughShare * max(-facing, 0.0f)) + max(front, 0.0f) + kFallBackShare * max(back, 0.0f) + lamps;
 }
 static const float kFallFootShare = 0.25f, kFallFootFade = 2.0f;  // a fall's foot (transmit_pixel): its share of the drop, its sheets
@@ -455,23 +473,15 @@ static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // The light the water itself sends toward the eye along `way` units of the view `dir` (into the water, the surface's
 // normal `n` toward the eye): the refracted sun scattered once by Henyey-Greenstein's lobe (single_scatter, its way
 // down lengthening with depth), and the sky's and the sun's light the water sends back, kWaterDeepBody of it where it
-// is deep (water_light: `body`, rt_water_scattered's calibrated deep colour or a ring's). `sun_v` the sun's visibility at the surface.
-float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v, float3 body) {
+// is deep (water_light: rt_water_scattered's calibrated deep colour). `sun_v` the sun's visibility at the surface.
+float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) {
     const float3 toward = water_sun_toward(n, m.ior);
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;  // the key's light where no sun is traced (sun_v 1)
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
-    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun;
+    const float mu = saturate(dot(rt_sun_about(n), n));  // the sun's height over the water: low, it lays little on it
+    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun * (mu * water_entry(mu));
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
-                       diffuse, body, way);
-}
-// The light inside a ring's water at `p` of the world, 1 on the mean: the noise on three planes, so a wall of any lie shows it.
-float tube_light(float3 p) {
-    const float turn = 2.0f * kWaterPi * g_stage.z / kTubeDriftTime;
-    p += kTubeDrift * float3(sin(turn), cos(turn), sin(turn + 2.1f));
-    const float3 a = p / kTubeCell.x, b = p / kTubeCell.y;
-    const float wide = sea_noise(a.xy) + sea_noise(a.yz + 19.3f) + sea_noise(a.zx + 37.1f);
-    const float fine = sea_noise(b.xy + 53.7f) + sea_noise(b.yz + 71.9f) + sea_noise(b.zx + 89.3f);
-    return 1.0f + kTubeShafts * clamp(4.0f * ((0.6f * wide + 0.4f * fine) / 3.0f - 0.5f), -1.0f, 1.0f);
+                       diffuse, rt_water_body(), way);
 }
 // How much more of the sun a wave's face takes in than its body's still water (kWaveSunlit). 1 for water no ring takes.
 float wave_sunlit(uint at, float3 place, float3 n) {
@@ -609,7 +619,9 @@ static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
 // face, kGemWrap of it held on the side turned away (light enters every facet and scatters through the stone), and
 // forward through the stone toward the eye, kGemForward of it, sharpening as the eye looks into the sun
 // (Henyey-Greenstein's forward lobe, its cube: g near 0.6); the stage's lamps (the light grid: coins, Mario's spin,
-// Star Bits) and the sky's light, the sky's mean at least (a stone in deep space by its nebula, never black). Every
+// Star Bits) and the light about the face: the radiance cache's where it holds it (a crystal in a cave takes the
+// cave's light, each facet what it faces, not an open sky it cannot see), else the lighting sky's mean (a stone in
+// deep space by its sky's glow, never black). Every
 // gem, whatever its program sums: the game marks its crystals unlit (item word 1 without kItemLit) because it fakes
 // their shading with a painted sphere map the tracer does not draw; taken whole as their light, Space Junk's
 // octagonal tube read a flat matte teal with no facet lit apart from the next.
@@ -618,12 +630,13 @@ float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;
     const float wrap = kGemWrap + (1.0f - kGemWrap) * saturate(dot(n, rt_sun_about(n)));
     const float forward = kGemForward * pow(saturate(dot(look, rt_sun_about(look))), 3.0f);
-    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + max(max(g_sky_light.rgb, 0.0f), rt_sky_mean());
+#if RT_TRANSMIT_REFERENCE
+    const float3 about = rt_sky_mean();
+#else
+    const float3 about = max(rt_sharc_find_smooth(at, n, rt_sky_mean()), 0.0f);
+#endif
+    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + about;
 }
-// The share of its waves' turn water gives what lies under it (the turn its rippled face gives past its facet's). Whole,
-// Fish Tunnel's fish broke into scattered fragments and Sea Slide's rock into strips, where the game's water draw
-// wavers them gently.
-static const float kWaterWaveBend = 0.35f;
 static const uint kWalkSteps = kPanesHigh + 1u;
 // A step's phases: the first (an own face and a look), the water's fallback (an own face alone), the last look alone.
 // How far past the pixel's place, in its skins, the walk's first face is looked for (own_face's least): the place
@@ -662,16 +675,10 @@ bool shelf_near(float3 at, float3 n, out float3 bed, out float off) {
     return met;
 }
 
-// Whether the stage's water runs along a rail: one of its traced rings is a channel's, with a row a stretch (rt_common.hlsli's
-// table of the water).
-bool rail_water() {
-    const uint table = asuint(g_sky_faces.z);
-    const uint rings = table != 0u ? min(g_items.Load(g_at.x + table + 4u), 16u) : 0u;
-    uint rows = 0u;
-    [loop] for (uint k = 0u; k < rings; ++k) {
-        rows = max(rows, g_items.Load(g_at.x + table + 20u + k * 16u));
-    }
-    return rows > 1u;
+// Whether the pixel's ring of water (rt_item_ring) is a channel along a rail, with a row a stretch (rt_common.hlsli's table
+// of the water). Asked of the stage's whole table, one ring on a rail made a channel of every water of the stage.
+bool ring_on_rail(uint ring) {
+    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (ring & ~kRingHit) * 16u) > 1u;
 }
 
 // The turn of the surface's normal from the pixel to its neighbours of the same item (the larger of the two axes'
@@ -693,6 +700,28 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
         turn = max(turn, least < 2.0f ? least : 0.0f);
     }
     return turn;
+}
+
+// The face water bends a look by: the pixel's own with its neighbours' of the same sheet, to kBendPixels each way. What lies under it
+// wavers as a whole. By each pixel's own face the finest ripples bent every pixel its own way, and a stone's outline under Sea Slide's
+// shore came apart into shreds a few pixels long (the ripples themselves show in the mirror and the glints, by each pixel's face).
+static const int kBendPixels = 6;
+float3 water_bend_face(int2 px, uint item, float3 n) {
+    uint w_, h_;
+    g_out.GetDimensions(w_, h_);
+    const int2 last = int2(w_ - 1u, h_ - 1u);
+    float3 sum = n;
+    [unroll] for (uint k = 0u; k < 8u; ++k) {
+        const int reach = k < 4u ? kBendPixels : kBendPixels / 2;  // four along the diagonals, four nearer along the axes
+        const int2 side = k < 4u ? int2((k & 1u) != 0u ? reach : -reach, (k & 2u) != 0u ? reach : -reach)
+                                 : (k & 1u) != 0u ? int2((k & 2u) != 0u ? reach : -reach, 0) : int2(0, (k & 2u) != 0u ? reach : -reach);
+        const int2 q = clamp(px + side, int2(0, 0), last);
+        if (g_item_map.Load(int3(q, 0)).x == item) {
+            const float3 there = rt_unoct(g_normals.Load(int3(q, 0)).rg);
+            sum += dot(there, n) < 0.0f ? -there : there;
+        }
+    }
+    return normalize(sum);
 }
 
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
@@ -776,8 +805,7 @@ void transmit_pixel(uint3 id, bool lone) {
         const RtSurface u = rt_surface(int2(id.xy), guide, g_normals.Load(here), g_motion.Load(here).w);
         const float3 eye_dir = normalize(u.at);
         // Toward the eye (down into the water). The surface's own smooth shape (its vertices' normal where the eye's ray
-        // meets it, no ripple: transmit_face) with kUnderWaveBend of the ripple's tilt over it, as the look down from the
-        // air takes kWaterWaveBend of it. By the ripple whole each pixel near the critical angle went to the sky or the
+        // meets it, no ripple: transmit_face) with kUnderWaveBend of the ripple's tilt over it. By the ripple whole each pixel near the critical angle went to the sky or the
         // mirror on its own: Bonefin's sea ceiling a camouflage of green, yellow and dark blue patches (RTAAA-028); damped
         // toward the flat facet's normal instead, the sea's triangles showed as straight edges.
         const float3 un_waves = dot(u.smooth_, eye_dir) < 0.0f ? u.smooth_ : -u.smooth_;
@@ -832,7 +860,7 @@ void transmit_pixel(uint3 id, bool lone) {
         // its way out; the mirror's: the deep water's own light), never nothing. A branch neither estimate can see (a
         // dark sky over lit things) is traced.
         const bool window = mirror_share < 1.0f;
-        const float3 window_pre = rt_sky_light(out_dir);
+        const float3 window_pre = rt_sky_picture(out_dir);
         const float3 mirror_pre = under_fill(1.0e30f, under_sun.xxx);
         InterfacePaths paths;
         paths.fresnel = mirror_share;
@@ -942,7 +970,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // smooth normal the crystals bent the view as a lens, the Star Bits inside smeared across the faces.
     const bool crystal = kMeetsGlass && klass == kClassGlass && ior >= 1.7f;
     // A solid body of glass of water's index (not a film: thicker than kThinGlass; not an air body or ice by its index):
-    // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), walked straight through.
+    // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), a lens of water.
     const bool water_body = kMeetsGlass && klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
     // A soap bubble's skin in air, as rt_clear.hlsl clear_mode tells it (kOpticFilm).
     const bool film = kMeetsGlass && klass == kClassGlass && !rt_eye_under() && !rt_clear_fall(at) &&
@@ -1019,10 +1047,6 @@ void transmit_pixel(uint3 id, bool lone) {
     // is its own air or glass) go on through water (rt_shade.hlsli g_look_under): what they meet seen through its way,
     // the sea's surface from inside, the deep water's colour where they meet nothing.
     const bool under_glass = kMeetsGlass && rt_eye_under() && !water && !foam;
-    // A code-drawn water sphere (OceanSphere) as its draw shows it: its surface laid over what lies behind, unbent (its
-    // shader warps nothing behind it). Bent in and out at 1.33 the ball was a lens: Bonefin's inner planet shrunk to a
-    // spot in its middle, the sky behind turned over across the rest, where the game shows the planet whole.
-    const bool unbent = water && (g_items.Load(at + 92u) & kRtOpticsSea) != 0u && g_items.Load(g_items.Load(at + 68u)) == kRtSeaSphere;
     g_past_copy = water && (g_items.Load(at + 92u) & kRtOpticsSea) != 0u;
     // Aerated water (a fall's veil, foam): the art's tint none, water's medium over kFoamVeil instead.
     const bool fall = foam || (way_kind == kWayWalls && rt_clear_fall(at));
@@ -1079,16 +1103,10 @@ void transmit_pixel(uint3 id, bool lone) {
         if (way_kind == kWayWater) {
             // Into water from air: refract never turns back, and the refracted ray's cosine is at least
             // sqrt(1 - 1/ior^2).
-            // Water bent by its waves, not by its plane or its round shape (the game's water draw warps nothing under or
-            // behind it): the turn its rippled face gives the look past the turn its own facet would, so what lies under
-            // it stays where the art draws it and the waves still waver it. Bent by the plane at 1.33, Fish Tunnel's fish
-            // and Sea Slide's rock stood far out across the water from where the game shows them (RTQA-009); by its
-            // round shape, Bonefin's inner planet shrank to a spot. Unbent whole, the waves showed on the paint alone.
-            {
-                const float3 facet = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
-                const float3 by_wave = refract(look, n, 1.0f / c_ior), by_facet = refract(look, facet, 1.0f / c_ior);
-                dir = dot(by_wave, by_wave) > 0.5f && dot(by_facet, by_facet) > 0.5f ? normalize(look + kWaterWaveBend * (by_wave - by_facet)) : look;
-            }
+            // Snell's law at the surface's own face, its waves and its round shape alike: a ball of water is a strong lens,
+            // a bed stands nearer than it is, and the way under it is the bent one (straight on, a low look took its
+            // colour over up to 3.9 times the way). The face is the pixel's with its neighbours' (water_bend_face).
+            dir = refract(look, water_bend_face(int2(id.xy), item, n), 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;
             to_surface = s.skin / max(-dot(dir, n), 1e-4f);
@@ -1110,11 +1128,11 @@ void transmit_pixel(uint3 id, bool lone) {
             }
         } else {
             // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
-            // water globe (water_body) straight on, as the game draws it.
-            dir = water_body || gem_sheet ? look : refract(look, n, 1.0f / seen_ior);
+            // water globe (water_body) bends it as any body does.
+            dir = gem_sheet ? look : refract(look, n, 1.0f / seen_ior);
             // In along the face's own (geometric) normal: by the smooth normal, tilted at a bevel, the refracted way
             // could point out of the face and the step past the skin land outside a convex corner.
-            if (!water_body && !gem_sheet && dot(dir, dir) > 0.5f && dot(dir, facet) >= 0.0f) {
+            if (!gem_sheet && dot(dir, dir) > 0.5f && dot(dir, facet) >= 0.0f) {
                 dir = refract(look, facet, 1.0f / seen_ior);
             }
             from = s.at - facet * s.skin;
@@ -1155,6 +1173,7 @@ void transmit_pixel(uint3 id, bool lone) {
         float3 seen = float3(0.0f, 0.0f, 0.0f);
         bool deep = false;       // water: no bed, the way endless
         bool deep_test = false;  // water: the last look meeting nothing is deep water
+        bool over_open = false;  // water: a channel's, nothing solid under it, seen through to what lies below
         bool shade = false;      // the walk ends on `last`
         bool bed = false;        // water: `last` is the bed, under the water (transmit_shade's fill)
         bool shore = false;      // water: the bed met on the eye's ray at the shore's edge, `shore_way` under water
@@ -1209,6 +1228,19 @@ void transmit_pixel(uint3 id, bool lone) {
                 }
             }
             if (sheet) {
+                if (own_met && ring_on_rail(rt_item_ring(at))) {
+                    // A channel's water over the open is no sea without a floor: on, out by its flat underside, to what lies below. Ended
+                    // as deep water, Sea Slide's ring past its sand was one flat teal and Loopdeeswoop's course a flat slate, whatever
+                    // sky stood under them.
+                    const float3 still = rt_ring_normal(rt_item_ring(at), s.at), up = dot(still, look) < 0.0f ? still : -still;
+                    way = kTubeDepth / max(-dot(dir, up), 0.25f);
+                    from = s.at + dir * way;
+                    const float3 bent = refract(dir, up, c_ior);
+                    dir = dot(bent, bent) > 0.0f ? bent : normalize(dir - up * dot(dir, up));  // past the turn: along it, no jump
+                    over_open = true;
+                    phase = kStepLast;
+                    continue;
+                }
                 if (own_met) {
                     deep = true;
                     why_colour = float3(1.0f, 1.0f, 0.0f);
@@ -1250,7 +1282,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 g_look_under = false;
                 if (stage == 0u) {
                     k = got;
-                } else if (got.met) {
+                } else if (got.met && !got.moving) {
                     k = got;
                     if (stage == 3u) {
                         dir = look;
@@ -1304,7 +1336,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 if (!more && stage <= 1u) {
                     stage = 2u;
                     float3 shelf_bed;
-                    if (!k.met && eye_way > 1.0f && eye_way < kFloorFarthest && !rt_eye_under() && !unbent &&
+                    if (!k.met && eye_way > 1.0f && eye_way < kFloorFarthest && !rt_eye_under() &&
                         shelf_near(above, n, shelf_bed, shelf_off)) {
                         const float3 to_bed = shelf_bed - above;
                         q_reach = length(to_bed);
@@ -1363,7 +1395,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const TransmitFace h = transmit_face(self, own_triangle, own_where, own_far, own_from, dir);
             if (way_kind == kWayWater) {
                 way = own_far + to_surface;
-                const float3 bent = unbent ? dir : refract(dir, h.ns, c_ior);  // h.ns faces the ray: inside; water to air
+                const float3 bent = refract(dir, h.ns, c_ior);  // h.ns faces the ray: inside; water to air
                 const bool leaves = dot(bent, bent) > 0.0f;
                 const float exit_skin = max(0.003f * length(h.at), 0.5f);
                 from = h.at + (leaves ? -h.ns : h.ns) * exit_skin;
@@ -1399,9 +1431,9 @@ void transmit_pixel(uint3 id, bool lone) {
                 // (each by its own index, the walks met other faces and turned back at others: the stone torn into red,
                 // green and blue blocks, Koopa Jr.'s bow crystal); each leaves by its own (its fire), the middle's way
                 // where its own turns back at the edge of the critical angle.
-                const float3 bent = water_body ? dir : refract(dir, h.ns, seen_ior);
+                const float3 bent = refract(dir, h.ns, seen_ior);
                 if (dot(bent, bent) > 0.0f) {
-                    const float3 own_bent = water_body ? dir : refract(dir, h.ns, c_ior);
+                    const float3 own_bent = refract(dir, h.ns, c_ior);
                     dir = dot(own_bent, own_bent) > 0.0f ? own_bent : bent;
                     phase = kStepLast;
                 } else {
@@ -1426,22 +1458,19 @@ void transmit_pixel(uint3 id, bool lone) {
         if (trapped) {
             shade = false;
         } else if (!shade && traced) {
-            seen = under_glass ? rt_under_scattered(1.0e30f, sun_v) : rt_sky_light(dir);
+            seen = under_glass ? rt_under_scattered(1.0e30f, sun_v) : rt_sky_picture(dir);
         }
         // Water: how far its way goes to the open water's own colour (bottomless).
         // Out through its own far face onto no solid or cut-out thing: a body of water in the open (a ring of it, a
         // ball: Sea Slide's OceanRing, an OceanSphere) shows what lies past it through its own way, the sky through the
         // tube; a far face many clear ways off is the underside of a sea over the void (OceanBowl), deep water as an
-        // open sheet. Between kThroughWays and kBottomlessWays the one gives way to the other. A water sphere (unbent)
-        // is the same: the sky past it through its own way, as clear as the stage's water (the owner, 12-08: clear,
-        // never bluer). Held to deep water whole, as the game's inner wall paints it, Bonefin's ball (some 4000 units
+        // open sheet. Between kThroughWays and kBottomlessWays the one gives way to the other. A water sphere is the
+        // same: the sky past it through its own way, as clear as the stage's water (the owner, 12-08: clear, never
+        // bluer). Held to deep water whole, as the game's inner wall paints it, Bonefin's ball (some 4000 units
         // across, a half of its clear way) read an opaque teal with the fortress faint in it and its paint laid at full
         // cover.
         const bool open_end = deep_test && !(last.far_ < kSeenReach);
-        float bottomless = deep ? 1.0f : open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear()) : 0.0f;
-        const bool tube = way_kind == kWayWater && !unbent && !rt_eye_under() && rail_water();
-        const float tube_way = tube ? smoothstep(0.0f, open_sheet ? 2.0f * kTubeWay : kTubeWay, way) : 0.0f;
-        bottomless = max(bottomless, tube_way * (open_end ? kTubeOpen : kTubeBed));
+        const float bottomless = deep ? 1.0f : !over_open && open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear()) : 0.0f;
         // The look's whole read, one textual rt_hit_read (each is a copy of the material program's evaluator in the
         // pass: RTQA-051): the hit (or the dome) the walk ends on, its shape alone read on the way (RT_LOOK_SHAPE), read
         // whole here: its colour and its program's. The reference's paths read every hit as they go.
@@ -1451,7 +1480,7 @@ void transmit_pixel(uint3 id, bool lone) {
             rt_hit_read(last.l.read_item, last.l.read_triangle, last.l.read_where, last.l.read_t, last.l.read_origin,
                         last.l.read_dir, last.l.read_cone, h);
             if (last.l.pending_dome) {
-                last.l.shown = rt_dome_light(h);
+                last.l.shown = last.l.eye ? rt_dome_drawn(h) : rt_dome_light(h);
             } else {
                 last.l.h = h;
             }
@@ -1535,7 +1564,6 @@ void transmit_pixel(uint3 id, bool lone) {
                         v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v,
                                           sea_water(rt_item_ring(at), g_items.Load(at + 60u), bed_depth))
                                 : rt_hit_sun_blended(sun_from, toward, through);
-                        v = tube ? lerp(v, float3(1.0f, 1.0f, 1.0f), kTubeBedLit) : v;
                     }
                 }
                 if (bed) {
@@ -1565,16 +1593,15 @@ void transmit_pixel(uint3 id, bool lone) {
             // colour this way traces, and laid at a share over the traced way it took the game's tint twice and wrote a
             // repeating ripple grid over Beach Bowl's shallows (100007).
             const WaterMedium medium = water_medium();
-            float3 body = rt_water_body(), sun_in = sun_v;
-            if (tube) {
-                body = kTubeBody * tube_light(rt_wave_world(s.at) + rt_world_dir(dir) * min(0.5f * way, 300.0f));
-                sun_in = lerp(sun_v, float3(1.0f, 1.0f, 1.0f), kTubeLit);
-            }
-            const float3 sunlit = sun_in * wave_sunlit(at, s.at, n);
-            const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit, body);
-            const float3 through = seen * water_through(medium, way) * lerp(float3(1.0f, 1.0f, 1.0f), kTubeTint, tube_way) +
-                                   water_glow(medium, dir, n, way, sunlit, body);
+            const float3 sunlit = sun_v * wave_sunlit(at, s.at, n);
+            const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
+            const float3 through = seen * water_through(medium, way) + water_glow(medium, dir, n, way, sunlit);
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
+            // Thin over ground, its surface goes (rt_clear.hlsl lays the white water over it whole): the same way that
+            // colours it. Never to nothing here, so the white water of a shore's last units still has a pixel to lie on.
+            if (bed && !rt_eye_under()) {
+                share = max(share * water_edge_share(way), 1.0f / 255.0f);
+            }
         } else if (foam) {
             // A fall's sheet (audit 03 §6.3): what lies behind as its flowing face bends it (the walk's one look, `seen`,
             // by fall_refract) and, where the water is (rt_waves.hlsli fall_water_at), through the sheet's water (kFoamVeil
@@ -1610,13 +1637,14 @@ void transmit_pixel(uint3 id, bool lone) {
             // solid's thickness): its row's colour over its thickness taken over the way inside (Beer-Lambert), and in
             // place of what it takes the water's own light, every body of water's scattering colour (kWaterBody) under
             // the stage's light, by the share the way covers (rt_water_cover's rule over the globe's own absorption).
-            // Seen straight through (no lens: the game's globe warps nothing inside it), so the island and the core
-            // inside stand where the art draws them; bent at 1.333 the core swelled to twice its size over the whole
-            // lower globe. By the stage's sea (12,390 units to 1/e) a globe's chord took almost nothing: clouds through
-            // a clear lens where the game shows a teal ball (RTAAA-024).
+            // A real ball of water: the walk bends the look in and out (a strong lens), and the stage's lamps light its
+            // water as the sky and the sun do. By the stage's sea (12,390 units to 1/e) a globe's chord took almost
+            // nothing: its colour is its row's (RTAAA-024).
             const float3 keep_water = exp(log(clamp(colour, 1e-4f, 1.0f)) / max(thickness, 1.0f) * kGlassTint * inside);
             const float cover_water = 1.0f - dot(keep_water, float3(0.2126f, 0.7152f, 0.0722f));
-            t = seen * keep_water + cover_water * rt_water_body() * (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v);
+            t = seen * keep_water + cover_water * rt_water_body() *
+                                    (max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * sun_v +
+                                     rt_grid_light_whole(s.at, n_eye, 0xFFFFFFFFu, true));
         } else {
             // Over its thickness, or its first chord where the record gives none (a crystal's shell row); a solid inside
             // a crystal through its cast at the tint keep (kGemInteriorKeep where its record gives none).

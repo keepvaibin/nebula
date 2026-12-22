@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <new>
 #include <span>
 #include <vector>
@@ -758,6 +759,23 @@ void test_iir() {
         high = std::max(high, std::fabs(static_cast<double>(out[i * 2u + 1u])));
     }
     expect(high < 0.25 * 0.5, "IIR lowers the top", high);
+}
+
+// A filter whose output is not a number starts again from silence, the mix stays finite and the restart is counted (the
+// player's log says the count, GitHub 123).
+void test_iir_restart_counted() {
+    Game game;
+    for (std::uint32_t i = 0; i < 4096u; ++i) {
+        game.put16(i * 2u, 16384);
+    }
+    NebulaVoice& v = game.pcm16(0u, 0u, 4096u, NEBULA_AUDIO_BUS_LEFT, 32767);
+    v.iir_on = 1u;
+    v.iir[0] = std::numeric_limits<float>::quiet_NaN();
+    AudioMixer mixer(48000u);
+    game.attach(mixer);
+    const std::vector<float> out = run(mixer, 2u);
+    expect(mixer.filter_restarts() > 0u, "a filter that gave no number is counted", static_cast<double>(mixer.filter_restarts()));
+    expect(std::all_of(out.begin(), out.end(), [](float x) { return std::isfinite(x); }), "and the mix stays finite");
 }
 
 // AD3: a voice's IIR switched on (the underwater filter coming in), changed and switched off moves from the old filter
@@ -1715,6 +1733,7 @@ int main() {
     test_placed_surround();
     test_fir_delay();
     test_iir();
+    test_iir_restart_counted();
     test_iir_switch_fades();
     test_square();
     test_categories();

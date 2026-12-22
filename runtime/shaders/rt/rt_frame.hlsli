@@ -52,7 +52,7 @@ cbuffer FrameConstants : register(b0) {
     float4 g_sun_light;    // rgb: the light on a face square to the sun as the raster sums it: the key light of the
                            // light set most of the scene is lit by (K, 0 to 1; GX's channel, program.hlsli light_term)
     float4 g_sky_light;    // rgb: the lighting sky's, as the raster sums it: the ambient those draws read (A, 0 to 1);
-                           // w: the exposure
+                           // w: the stage's white, the luminance that is 1 in the scene's units, cd/m2
     float4 g_sky_faces;    // x 1: the sky picture is drawn this frame (g_sky_picture, rt_shade.hlsli rt_sky_picture); z: the first
                            // byte of the water rings' table in the items' buffer, a uint's bits, 0 none
                            // (rt_common.hlsli rt_hit_triangle)
@@ -76,7 +76,19 @@ cbuffer FrameConstants : register(b0) {
     float4 g_water_body;    // rgb what it sends back where deep; w its particles' way, in clear ways
     float4 g_fall;          // x: the stage's water kind's fall, its green absorption a unit of its sheet; y its bubbles'
                             // scattering a unit, every colour alike (water_plan.h fall_absorb, fall_scatter); zw unused
+    float4 g_sky_glow;      // the lighting sky past the drawn one (rt_sky.hlsli rt_sky_lit): rgb the soft glow's mean; w the
+                            // share of the drawn picture in it (the stage row's sky gain)
+    float4 g_sky_up;        // xyz: the world's up, in the eye's space (the glow is brighter above)
+    float4 g_sky_bright;    // xyz: the sky's brightest part, in the eye's space (and toward it)
+    float4 g_sky_body;      // rgb: the light of the stage's second body where it lies (rt_sky.hlsli), black: none
+    float4 g_sky_body_way;  // xyz: the way to it, in the eye's space; w the cosine of its radius
+    float4 g_room;          // rgb: the light a closed room's own air carries (rt_room.hlsli rt_room_light), light units; black: none
 };
+
+// The stage's white, cd/m2 (rt_records.h RtStageLight::white): a luminance L is L / rt_white() in the scene's units.
+float rt_white() {
+    return g_sky_light.w > 0.0f ? g_sky_light.w : 100.0f;
+}
 
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).
 // Unclamped above 1, as traced_lin.
@@ -93,18 +105,6 @@ float3 rt_lin(float3 c) {
 static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
 float3 rt_sun_about(float3 n) {
     return (g_more.z & kSunBothWays) != 0u && dot(g_sun.xyz, n) < 0.0f ? -g_sun.xyz : g_sun.xyz;
-}
-
-// I, the sky and bounce light at a surface, as a surface takes it: as traced (a corner, a ship's underside, a cave as
-// dark as the light that reaches it), held to two and a half times the open lighting sky's luminance at most (a
-// bright bounce), its hue kept, so a hot sample the filters spread stays inside it.
-static const float kIndirectMost = 2.5f;
-float3 rt_indirect_held(float3 i) {
-    const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
-    const float3 sky = max(g_sky_light.rgb, 0.0f);
-    i = max(i, 0.0f);
-    const float open_sky = dot(sky, kLum), seen = dot(i, kLum);
-    return seen > kIndirectMost * open_sky && seen > 1e-6f ? i * (kIndirectMost * open_sky / seen) : i;
 }
 
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting

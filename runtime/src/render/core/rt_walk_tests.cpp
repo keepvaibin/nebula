@@ -458,7 +458,7 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
     far_lamp.id = 2u;
     far_lamp.position[0] = 100000.0f;
     ok &= expect(list.add_lamp(near_lamp, eye) && list.add_lamp(far_lamp, eye), "two lamps");
-    list.finish(100.0f);
+    list.finish(100.0f / 3.14159265f);
     const float up[3] = {0.0f, 1.0f, 0.0f};
     list.grid(up);
     const auto& axis = list.grid_axis();
@@ -507,7 +507,7 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
         landmark.kind = n % 4u == 3u ? 2u : 0u;
         full.add_lamp(landmark, eye);
     }
-    full.finish(100.0f);
+    full.finish(100.0f / 3.14159265f);
     full.grid(up);
     const std::span<const std::uint32_t> held = full.grid_words();
     std::size_t held_total = 0u, strongest = 0u, standing_for = 0u, particle_entries = 0u;
@@ -555,7 +555,7 @@ bool a_beam_keeps_its_way_share_and_reach() {
     ok &= expect(!list.add_lamp(dark, eye), "a beam with no share is none");
     ok &= expect(list.emitters().size() == 1u, "one emitter");
     const float shared_before = list.emitters()[0].colour[2];
-    list.finish(rt_stage_exposure(0.2f, 0.5f));
+    list.finish(100.0f / 3.14159265f);
     const RtEmitter& e = list.emitters()[0];
     ok &= expect(e.kind == kRtEmitterBeam && (e.shape & 7u) == kRtShapeBeam, "its kind and shape");
     ok &= expect(e.reach == 1600.0f && e.radius == 150.0f, "finish keeps its reach and radius");
@@ -700,8 +700,8 @@ bool a_cone_of_light_is_measured_and_spreads() {
     spot.candela = 400.0f;
     spot.colour[0] = spot.colour[1] = spot.colour[2] = 1.0f;
     ok &= expect(list.add_lamp(spot, eye), "a spotlight is a light");
-    const float exposure = 100.0f;
-    list.finish(exposure);
+    const float exposure = 100.0f;  // pi W
+    list.finish(exposure / 3.14159265f);
     const RtEmitter& e = list.emitters()[0];
     ok &= expect((e.kind & 0xFFFFu) == kRtEmitterBeam && (e.kind >> 16u) == static_cast<std::uint32_t>(std::lround(cone.spread * 4096.0f)),
                  "its spread in its kind word");
@@ -727,7 +727,7 @@ bool a_cone_of_light_is_measured_and_spreads() {
     std::fill_n(wayless.direction, 3u, 0.0f);
     ok &= expect(!spots.add_lamp(wayless, eye) && spots.emitters().empty(), "a spot with no way is none, and leaves no emitter");
     ok &= expect(spots.add_lamp(lamp, eye), "a spot is a light");
-    spots.finish(exposure);
+    spots.finish(exposure / 3.14159265f);
     const RtEmitter& s = spots.emitters()[0];
     const auto degrees = [](std::uint32_t step) { return static_cast<float>(step) * kRtSpotAngleStep; };
     ok &= expect((s.kind & 0xFFFFu) == kRtEmitterSpot && (s.shape & 7u) == kRtShapeBeam, "its kind and shape");
@@ -758,7 +758,7 @@ bool a_landmark_lamp_reaches_past_the_small_caps() {
     core.id = 0x78;
     core.macro = true;
     ok &= expect(list.add_lamp(big, eye) && list.add_lamp(core, eye), "both are lights");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     const RtEmitter& capped = list.emitters()[0];
     const RtEmitter& landmark = list.emitters()[1];
     ok &= expect(capped.radius == kRtLampMostRadius && capped.reach == kRtLampMostReach, "unmarked: held to a small lamp's caps");
@@ -766,7 +766,7 @@ bool a_landmark_lamp_reaches_past_the_small_caps() {
                  "a landmark keeps its size and reaches past 10,000 units");
     list.begin();
     ok &= expect(list.add_lamp(core, eye) && list.add_lamp(big, eye), "listed again, the other way round");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     ok &= expect(list.emitters()[0].reach > 10000.0f && list.emitters()[1].reach == kRtLampMostReach,
                  "the mark follows its own lamp after a new frame's begin");
     return ok;
@@ -790,9 +790,6 @@ bool the_emitters_are_finished_binned_and_linked() {
     ok &= expect(list.emitters().size() == 1u, "one emitter");
     const RtEmitter& e = list.emitters()[0];
     ok &= expect(e.centre[2] == -1000.0f && e.radius == 25.0f && e.slot == 0xFFFFFFFFu && e.kind == 0u, "its place, size and kind");
-    const float exposure = rt_stage_exposure(0.39f, 1.0f);
-    ok &= expect(exposure > 40.0f && exposure <= 150.0f && rt_stage_exposure(0.0f, 0.0f) == 40.0f &&
-                     rt_stage_exposure(1.0f, 1.0f) == 150.0f, "the exposure lies between space's and a bright day's");
     const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
     float overhead[3]{}, low_sun[3]{};
     rt_sun_through_air(1.0f, overhead);
@@ -863,10 +860,10 @@ bool the_emitters_are_finished_binned_and_linked() {
     rt_sky_hue(grey_dome, 0.55f, 2.2f, grey);
     rt_sky_hue(black, 0.55f, 2.2f, none);
     ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-4f && std::fabs(grey[2] - 1.0f) < 1e-4f && none[1] == 1.0f, "a grey or black dome lights grey");
-    list.finish(150.0f);
-    // 150 cd over (150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
+    list.finish(150.0f / 3.14159265f);
+    // 150 cd over (pi W = 150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
     // game's falloff halves (r^2 / (d^2 + r^2)); reach sqrt(150 / 3) m.
-    ok &= expect(std::fabs(list.emitters()[0].colour[1] - 16.0f) < 1e-3f, "its colour is its light at the source over the exposure");
+    ok &= expect(std::fabs(list.emitters()[0].colour[1] - 16.0f) < 1e-3f, "its colour is its light at the source over pi W");
     ok &= expect(std::fabs(list.emitters()[0].reach - 100.0f * std::sqrt(50.0f)) < 0.1f, "its reach is where it falls under a fiftieth");
     const float ray[4] = {2.0f / 64.0f * 0.5f, -0.5f, -2.0f / 64.0f * 0.5f, 0.5f};  // 64 x 64 pixels, 90 degrees
     list.bin(64u, 64u, ray);
@@ -883,14 +880,14 @@ bool the_emitters_are_finished_binned_and_linked() {
     RtLamp other = lamp;
     other.id = 0x99;
     ok &= expect(list.add_lamp(other, eye) && list.add_lamp(lamp, eye), "two lamps the next frame");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(true);
     ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the frame before's lamp is found at its new place in the list");
     ok &= expect(list.places_before()[3] == 0.0f && list.places_before()[4 + 2] == -1000.0f && list.places_before()[4 + 0] == 0.0f &&
                      list.places_before()[4 + 3] > 0.0f, "where it was before, with its reach; the new one was not there");
     list.begin();
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(false);
     ok &= expect(list.count_before() == 0u && list.emitters().empty(), "a cut links none");
@@ -901,13 +898,13 @@ bool the_emitters_are_finished_binned_and_linked() {
     crossed_b.position[0] = 500.0f;
     list.begin();
     ok &= expect(list.add_lamp(crossed_a, eye), "the first lamp");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(true);
     list.begin();
     ok &= expect(list.add_lamp(crossed_b, eye) && list.add_lamp(crossed_a, eye), "a lamp of the same folded id before it");
     ok &= expect(list.emitters()[0].id == list.emitters()[1].id, "the two fold to one 32-bit id");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(true);
     ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the lamp before is found as itself, not the other");
@@ -2614,7 +2611,9 @@ bool the_denoiser_reads_only_its_own_history() {
         std::uint32_t bit;
     };
     const Reader readers[] = {{RtShader::DenoisePreblur, 3u, 8u}, {RtShader::DenoiseTemporal, 3u, 1u}, {RtShader::DenoisePostblur, 3u, 1u},
-                              {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u}};
+                              {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u},
+                              // The water's filter and the air's, which run on a frame with either alone.
+                              {RtShader::ClearTime, 3u, 1u}, {RtShader::Volume, 2u, 1u}};
     struct Told {
         std::uint32_t ran = 0u, history = 0u;  // of the readers, by bit
     };
@@ -2681,6 +2680,16 @@ bool the_denoiser_reads_only_its_own_history() {
         ok &= expect(none(frame(plain)), "nor the denoiser a history");
         ok &= expect(there(frame(plain)), "then it is there again");
     }
+    // The first water or glass, and the first beam of light in the air, make images of their own: the rest of the picture keeps its history.
+    const auto water = [](RtFrameInput& in) { in.clear = true; };
+    const auto beam = [](RtFrameInput& in) { in.air = 1.0f; };
+    constexpr std::uint32_t kWater = 32u, kAir = 64u;
+    const auto told = [](const Told& t, std::uint32_t ran, std::uint32_t history) { return t.ran == ran && t.history == history; };
+    ok &= expect(told(frame(water), kAll | kWater, kAll), "the first water in view leaves the picture its history, and has none of its own");
+    ok &= expect(told(frame(water), kAll | kWater, kAll | kWater), "then it has its own");
+    ok &= expect(there(frame(plain)) && told(frame(water), kAll | kWater, kAll), "gone and come again, it starts again alone");
+    ok &= expect(told(frame(beam), kAll | kAir, kAll) && told(frame(beam), kAll | kAir, kAll | kAir), "and so does the first light in the air");
+    ok &= expect(there(frame(plain)), "the picture's own is there throughout");
     ok &= expect(none(frame([](RtFrameInput& in) { in.cut = true; })), "a cut starts it again");
     ok &= expect(there(frame(plain)), "once");
     const auto larger = [](RtFrameInput& in) { in.width = 1280u; in.height = 720u; };
@@ -3362,16 +3371,16 @@ bool a_skinned_draw_is_posed_by_its_palette() {
 }  // namespace
 
 // The pak's stage table: each row's numbers by the stage's name in any case, a cell out of its range held to it, an
-// empty cell the default, a stage without a row the defaults; the exposure between a row's limits.
+// empty cell the default, a stage without a row the defaults.
 bool the_stage_rows_are_read() {
     bool ok = true;
     RtStageTable table;
     const std::size_t rows = table.read(
-        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\twater\r\n"
-        "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
-        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\tLagoon\r\n"
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\twater\r\n"
+        "LibraryRoom\tnone\t\t\t\t\t\t\ta closed room\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\tLagoon\r\n"
         "TestB\tkey\r\n"
-        "TestC\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tstill\r\n"
+        "TestC\t\t\t\t\t\t\t\t\t\t\t\t\tstill\r\n"
         "\tobject\r\n");
     ok &= expect(rows == 4u && table.size() == 4u, "three named rows are read (a row without a name is not)");
     const RtStage* library = table.find(rt_stage_hash("libraryroom"));
@@ -3381,11 +3390,10 @@ bool the_stage_rows_are_read() {
     const RtStage* a = table.find(rt_stage_hash("TestA"));
     ok &= expect(a != nullptr && a->sun == RtStage::Sun::Fixed && a->direction[1] == 1.0f && a->direction[0] == 0.0f,
                  "a direction toward the sun is a fixed sun, unit length");
-    ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
-                     a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
+    ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
                      a->wave_scale == 1.0f && a->air_colour[0] == 1.0f && a->air_colour[1] == 0.8f && a->air_colour[2] == 0.0f &&
                      a->water_hue == 0.0f && a->sky_hue == 0.25f && a->water_kind == water::WaterKind::Lagoon,
-                 "a cell out of range is held to it; exposure high is never under low; every column is read");
+                 "a cell out of range is held to it; every column is read");
     const RtStage* b = table.find(rt_stage_hash("TestB"));
     ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f && b->water_kind == water::WaterKind::Sea &&
                      b->air_colour[0] == 1.0f &&
@@ -3396,25 +3404,7 @@ bool the_stage_rows_are_read() {
                  "a ball of still water takes its kind's grey loss without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
-    // The owner's night over Star Festival's cooked row (kRtStageLooks): ambient 1.0, the sky's light 0.55 and the moon (sun gain) 0.42
-    // whatever the row says, every other cell the row's; another stage keeps its own gains. Planted: the look not laid over the row.
-    // The ambient a third of what it was: 1.6 on the display's encoding was 1.6^2.4 = 3.1 times the light (rt_records.cpp).
-    RtStageTable night;
-    ok &= expect(night.read("stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\texposure low\n"
-                            "PeachCastleGardenGalaxy\t-0.299 0.906 -0.299\t1.15\t0.0175\t1.6\t3\t40\n"
-                            "OtherGalaxy\t\t1.15\t\t1.6\t3\n") == 2u,
-                 "Star Festival's row and another are read");
-    const RtStage* garden = night.find(rt_stage_hash("PeachCastleGardenGalaxy"));
-    const RtStage* other = night.find(rt_stage_hash("OtherGalaxy"));
-    ok &= expect(garden != nullptr && garden->ambient_gain == 1.0f && garden->sky_gain == 0.55f && garden->sun_gain == 0.42f &&
-                     garden->sun_size == 0.0175f && garden->exposure_low == 40.0f && garden->sun == RtStage::Sun::Fixed,
-                 "Star Festival's night: ambient 1.0, sky 0.55, moon 0.42; the rest as cooked");
-    ok &= expect(std::pow(1.6, 2.4) > 3.0 && std::pow(1.0, 2.4) == 1.0, "the ambient's gain on the display's encoding: 1.6 was 3.1 times the light");
-    ok &= expect(other != nullptr && other->sky_gain == 3.0f && other->sun_gain == 1.15f && other->ambient_gain == 1.6f,
-                 "another stage keeps its row's gains");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
-    ok &= expect(rt_stage_exposure(0.0f, 0.0f, 60.0f, 90.0f) == 60.0f && rt_stage_exposure(1.0f, 1.0f, 60.0f, 90.0f) == 90.0f,
-                 "a stage's exposure lies between its row's limits");
     return ok;
 }
 
@@ -3551,15 +3541,19 @@ bool a_record_reads_back_whole() {
     };
     ok &= expect(std::fabs(channel(0) - 2.0f) < 0.02f && std::fabs(channel(1) - 0.25f) < 0.01f && channel(2) == kRtEmissionMost,
                  "its emission: a channel's square root over the most, held to it");
-    // A hot body at its luminance over a white surface's at the exposure: lava's 500 cd/m2 at 150 lux 10.5, at 40 lux held.
+    // A hot body at its luminance over the stage's white, its colour converted once: lava's 500 cd/m2 at a white of 100
+    // is a luminance of 5, its orange linear (green 0.171 of red, not the encoded 0.45); past what a channel holds (a white
+    // of 20: red 74 of 16) it keeps its hue.
     const float lava[4] = {1.0f, 0.45f, 0.12f, -500.0f};
-    const auto hot = [&](float exposure, unsigned c) {
-        const float root = static_cast<float>(rt_hot_emission_bytes(lava, exposure) >> (8u * c) & 255u) / 255.0f;
+    const auto hot = [&](float white, unsigned c) {
+        const float root = static_cast<float>(rt_hot_emission_bytes(lava, white) >> (8u * c) & 255u) / 255.0f;
         return root * root * kRtEmissionMost;
     };
-    ok &= expect(std::fabs(hot(150.0f, 0) - 10.47f) < 0.15f && std::fabs(hot(150.0f, 1) / hot(150.0f, 0) - 0.45f) < 0.02f &&
-                     hot(40.0f, 0) == kRtEmissionMost,
-                 "a hot body shows the luminance it lights with, over the exposure's white");
+    const auto shows = [&](float white) { return 0.2126f * hot(white, 0) + 0.7152f * hot(white, 1) + 0.0722f * hot(white, 2); };
+    ok &= expect(std::fabs(shows(100.0f) - 5.0f) < 0.15f && std::fabs(hot(100.0f, 1) / hot(100.0f, 0) - 0.171f) < 0.01f,
+                 "a hot body shows the luminance it lights with, over the stage's white, in its own linear hue");
+    ok &= expect(hot(20.0f, 0) == kRtEmissionMost && std::fabs(hot(20.0f, 1) / hot(20.0f, 0) - 0.171f) < 0.01f,
+                 "past a channel's most its hue stays");
     ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == -300.0f,
                  "its glow: colour, then a luminance");
     ok &= expect((look.glow_source & 31u) == 2u && look.glow_source >> 5u == kRtmtGlowName, "its glow's row and rule");
@@ -3600,6 +3594,25 @@ bool a_record_reads_back_whole() {
                  "a row the game tints, tints the light");
     const float off[3] = {0.0f, 0.0f, 0.0f};
     ok &= expect(rt_live_glow(look, off, colour) == 0.0f, "a row the game turns black turns the light off");
+    // Rainbow Mario (rt_glow.tsv invinciblemario, his register C0 160 0 0 in the file): the hue the game has him at.
+    RtLook rainbow;
+    rainbow.glow[0] = 1.0f;
+    rainbow.glow[1] = rainbow.glow[2] = 0.0f;
+    rainbow.glow[3] = 600.0f;
+    rainbow.glow_cooked_known = true;
+    rainbow.glow_cooked[0] = 160.0f / 255.0f;
+    rainbow.glow_cooked[1] = rainbow.glow_cooked[2] = 0.0f;
+    const float file_red[3] = {160.0f / 255.0f, 0.0f, 0.0f};
+    ok &= expect(std::fabs(rt_live_glow(rainbow, file_red, colour) - 600.0f) < 1e-2f && colour[0] == 1.0f && colour[1] == 0.0f && colour[2] == 0.0f,
+                 "the file's red: the table's own light");
+    const float green[3] = {0.0f, 180.0f / 255.0f, 0.0f};
+    ok &= expect(std::fabs(rt_live_glow(rainbow, green, colour) - 675.0f) < 1.0f && colour[0] == 0.0f && colour[1] == 1.0f && colour[2] == 0.0f,
+                 "his register turned green: a green light, no cyan");
+    const float violet[3] = {20.0f / 255.0f, 20.0f / 255.0f, 200.0f / 255.0f};
+    ok &= expect(rt_live_glow(rainbow, violet, colour) > 0.0f && colour[2] == 1.0f && std::fabs(colour[0] - 0.1f) < 1e-3f && std::fabs(colour[1] - 0.1f) < 1e-3f,
+                 "blue: each channel by its own value");
+    rainbow.glow_cooked[0] = 0.0f;
+    ok &= expect(rt_live_glow(rainbow, file_red, colour) > 600.0f && colour[0] == 1.0f && colour[1] == 0.0f, "a row cooked black lights by its live value");
     // Flags 2 (byte 101): a back-face twin is hidden and a twin; the review's hidden alone is no twin; a lens is a lens.
     std::uint8_t flagged[kRtmtBytes]{};
     flagged[0] = kRtmtWater;
@@ -4215,6 +4228,19 @@ bool the_raster_names_list_items() {
         ok &= expect(source.find("uint2 vis : SV_Target2;") != std::string::npos &&
                          source.find("uint2(draw_vis_item + i.vis_instance, i.vis_primitive)") != std::string::npos,
                      "the vis form writes (the draw's item plus its instance, the triangle) to the third target");
+        // A hand-written program's pixels name theirs too, or the raster's own colour stays on a surface the tracer holds
+        // (rows 651 and 334): the triangle its pixel stage's own input, never a member of the structure both stages share.
+        std::ifstream written_file(hlsli.parent_path() / "native_material.hlsli");
+        std::stringstream written_text;
+        written_text << written_file.rdbuf();
+        const std::string written = written_text.str();
+        const std::size_t shared = written.find("struct NativeVaryings {");
+        ok &= expect(written.find("NativeOut native_ps(NativeVaryings i NATIVE_PS_VIS) {") != std::string::npos &&
+                         written.find("#define NATIVE_PS_VIS , uint vis_primitive : SV_PrimitiveID") != std::string::npos &&
+                         written.find("uint2(draw_vis_item + i.vis_instance, vis_primitive)") != std::string::npos,
+                     "a hand-written program's pixel names its draw's item and its triangle");
+        ok &= expect(shared != std::string::npos && written.find("SV_PrimitiveID;", shared) == std::string::npos,
+                     "the structure both stages share holds no SV_PrimitiveID, which no vertex stage writes");
     }
     // The tracer's lookup through the list map.
     const std::uint32_t map[] = {0u, 5u, 1u, 9u};  // list item 0 holds no tracer item; 1 is item 4; 2 item 0; 3 item 8
@@ -4349,6 +4375,56 @@ bool the_code_drawn_props_are_lit_and_traced() {
     ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_VERTEX_ALPHA, true, true) == RtSiteProp::None &&
                      rt_site_prop(NEBULA_SHADER_NORMAL_MAP, true, true) == RtSiteProp::None,
                  "another program's mesh is no prop");
+    // A snow floor's layers (row 651: Snow Cap's small planet had no snow while tracing): the layer's colour on the floor's
+    // heights, the second map; the first, the raster's own field, is a target no ray reads.
+    ok &= expect(rt_site_prop(NEBULA_SHADER_SNOW_SURFACE, true, true) == RtSiteProp::Lit, "a snow floor's layer is a lit traced surface");
+    constexpr std::uint32_t kTarget = 1u << 31u;
+    const std::uint32_t maps[] = {7u | kTarget, 0u, 9u, 0u};
+    const float rows[2][4] = {{220.0f / 255.0f, 217.0f / 255.0f, 250.0f / 255.0f, 0.5f}, {41.0f, 0.3f, 0.5f, 1.0f}};
+    const RtSnowLayer layer = rt_snow_layer(maps, 2u, rows, 2u, true, kTarget);
+    ok &= expect(layer.there && layer.map == 9u && layer.colour == (220u | 217u << 8u | 250u << 16u), "its colour, and its heights' map");
+    ok &= expect(layer.cutoff > 41.0f / 255.0f && layer.cutoff <= 42.0f / 255.0f, "a height at the threshold is no snow, the next one is");
+    ok &= expect(!rt_snow_layer(maps, 1u, rows, 2u, true, kTarget).there && !rt_snow_layer(maps, 2u, nullptr, 0u, true, kTarget).there &&
+                     !rt_snow_layer(maps, 2u, rows, 2u, false, kTarget).there,
+                 "without its heights, its rows or a coordinate the layer is left out, never traced whole");
+    const std::uint32_t both[] = {7u | kTarget, 0u, 9u | kTarget, 0u};
+    ok &= expect(!rt_snow_layer(both, 2u, rows, 2u, true, kTarget).there, "a target is no map of the tracer's");
+    return ok;
+}
+
+// Row 334: ropes, vines, stalks, webs and water plants are bands, whose corners stand in no mesh. The tracer places them as
+// native_material.hlsli does, and takes the light painted on their faces off.
+bool a_band_stands_where_the_raster_draws_it() {
+    bool ok = true;
+    const auto stands_at = [](const float (&a)[3], float x, float y, float z) {
+        return std::fabs(a[0] - x) < 1e-4f && std::fabs(a[1] - y) < 1e-4f && std::fabs(a[2] - z) < 1e-4f;
+    };
+    // The view: right (0.6, 0, -0.8), up (0, 1, 0), its third axis (0.8, 0, 0.6).
+    const float view[3][3] = {{0.6f, 0.0f, -0.8f}, {0.0f, 1.0f, 0.0f}, {0.8f, 0.0f, 0.6f}};
+    float at[3];
+    const float own[12] = {10.0f, 20.0f, 30.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 4.0f, -2.0f, 1.0f};
+    rt_band_corner(own, view, at);
+    ok &= expect(stands_at(at, 8.0f, 20.0f, 34.0f), "a rope's corner: its point, x along its side and y along its front");
+    const float flat[12] = {10.0f, 20.0f, 30.0f, 9.0f, 9.0f, 9.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f};
+    rt_band_corner(flat, view, at);
+    ok &= expect(stands_at(at, 22.0f, 20.0f, 14.0f), "a water plant's corner: along the view's right, whatever its record's side");
+    const float turned[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 5.0f, 2.0f};
+    rt_band_corner(turned, view, at);
+    ok &= expect(stands_at(at, -3.0f, 0.0f, 4.0f), "a trail's corner: a quarter turned about the view");
+    const float flake[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 3.0f, 3.0f};
+    rt_band_corner(flake, view, at);
+    ok &= expect(stands_at(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
+    std::uint32_t colour = 0u;
+    for (const std::uint32_t corner : {0xFF646464u, 0xFF969696u, 0xFFFFFFFFu}) {
+        rt_band_colour(corner, colour);
+    }
+    ok &= expect(colour == 0xFFFFFFFFu, "a stalk's painted sides are one white");
+    colour = 0u;
+    rt_band_colour(0xFFD7C8C8u, colour);
+    ok &= expect(colour == 0xFFD7C8C8u, "a cocoon's one colour stays");
+    ok &= expect(rt_site_band(NEBULA_SHADER_TEX_MODULATE) && rt_site_band(NEBULA_SHADER_WATER_PLANT) && rt_site_band(NEBULA_SHADER_SPIDER_THREAD) &&
+                     !rt_site_band(NEBULA_SHADER_NONE) && !rt_site_band(NEBULA_SHADER_SNOW_SURFACE),
+                 "the bands the tracer takes");
     return ok;
 }
 
@@ -4485,6 +4561,7 @@ int main(int argc, char** argv) {
     ok &= the_effect_rows_are_read();
     ok &= the_game_passes_the_trace_stands_for_are_left_out();
     ok &= the_code_drawn_props_are_lit_and_traced();
+    ok &= a_band_stands_where_the_raster_draws_it();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
     if (!ok) {

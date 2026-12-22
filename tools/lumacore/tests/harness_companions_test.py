@@ -1,5 +1,5 @@
 """harness_companions_test.py: a run's own copy of the bin folder holds what a player's copy has beside the program
-(luma_test.py copy_companions): the Direct3D runtime in D3D12, the shader compiler in dxc, the fonts in fonts. Without the first the
+(luma_test.py copy_companions): the Direct3D runtime in D3D12, the shader compiler in dxc, a trial's shaders in dev. Without the first the
 game draws with Windows' own runtime and says "Windows' own (D3D12\\ missing or not accepted)".
 
 python -X utf8 -I tools/lumacore/tests/harness_companions_test.py
@@ -31,7 +31,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         work = pathlib.Path(folder)
         build, run = work / "bin", work / "run-bin"
-        files = {"D3D12/D3D12Core.dll": b"runtime", "D3D12/d3d12SDKLayers.dll": b"layers"}
+        files = {"D3D12/D3D12Core.dll": b"runtime", "D3D12/d3d12SDKLayers.dll": b"layers", "dev/rt_shaders.bin": b"trial"}
         # A build folder an older build left a folder of fonts in: a run takes none (the disc's fonts draw every text).
         for name, data in dict(files, **{"generated/a.bin": b"x", "Nebula.exe": b"x", "fonts/old.bin": b"fonts"}).items():
             (build / name).parent.mkdir(parents=True, exist_ok=True)

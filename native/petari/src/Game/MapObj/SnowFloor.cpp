@@ -63,8 +63,8 @@ void SnowFloor::init(const TableIter& rIter) {
 
     initLocalPoint(rIter);
     drawSetup();
-    mTextures[0] = new GameTexture(::sTextureSize, ::sTextureSize);
-    mTextures[1] = new GameTexture(::sTextureSize, ::sTextureSize);
+    mTextures[0] = new GameTexture(::sTextureSize, ::sTextureSize, NEBULA_TEXTURE_LINEAR_LA8);
+    mTextures[1] = new GameTexture(::sTextureSize, ::sTextureSize, NEBULA_TEXTURE_LINEAR_LA8);
     mTexture = mTextures[0];
     mTextureIndex = 0;
     mImage = mTexture->image();
@@ -485,13 +485,13 @@ void SnowFloor::createTexture() {
 
         for (u32 y = 0; y < ::sTextureSize; y++) {
             for (u32 x = 0; x < ::sTextureSize; x++) {
-                mImage[index] = MR::clamp(static_cast< s32 >(mSnowDepth[index]), 0, 255);
+                SnowFields::writeHeight(mImage, index, mSnowDepth[index]);
                 index++;
             }
         }
 
         // The depths as rows of texels (nebula_cooked_texture.h): the renderer reads them as they are.
-        RenderTexture::linear(mImage, NEBULA_TEXTURE_LINEAR_L8, ::sTextureSize, ::sTextureSize, 1);
+        RenderTexture::linear(mImage, NEBULA_TEXTURE_LINEAR_LA8, ::sTextureSize, ::sTextureSize, 1);
     }
 }
 
@@ -629,6 +629,9 @@ void SnowFloor::draw() const {
     material.mState.cull = NEBULA_CULL_BACK;
     material.setDepth(true, NEBULA_COMPARE_LEQUAL, true);
     material.setTexture(0, field ? mField.field() : mTexture);
+    if (field) {
+        material.setTexture(1, mTexture);  // the tracer's: it reads no target (rt_walk.h rt_snow_layer)
+    }
     SnowFields::Layer layer;
     layer.unitsADepth = static_cast< f32 >(::sLayerHeight) / static_cast< f32 >(240 / ::sLayerCount);
     layer.extent[0] = 2.0f * mHalfAngle * mRadius;

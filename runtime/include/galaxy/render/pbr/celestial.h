@@ -123,7 +123,7 @@ struct StageSky {
     float3 air_low;                   // the tint an area may give the stage's air, channel by channel over the air's own
     float air_density = 1.0f;         // and the most times its own density
     float3 air_high;
-    std::uint32_t spare = 0;
+    float lighting = 0.0f;            // the lighting sky's least mean, cd/m2 (celestial.tsv lighting); 0: the drawn sky as it is
 };
 static_assert(sizeof(StageSky) == 80);
 

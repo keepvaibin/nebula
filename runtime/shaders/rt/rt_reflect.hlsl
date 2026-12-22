@@ -102,7 +102,7 @@ bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out f
     next = h;
     o = sky = float3(0.0f, 0.0f, 0.0f);
     if (!rt_closest(from, dir, kReflectReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
-        sky = rt_sky_picture(dir);  // the miss rule
+        sky = rt_sky_light(dir);  // the miss rule, in the lighting sky
         return false;
     }
     rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, next);
@@ -288,7 +288,7 @@ void reflect_at(uint2 px, int2 size) {
     }
     // The length within half precision's finite range (kNoOccluder: nothing met): a value over it converts to the
     // largest finite one on D3D12 but may be Inf on Vulkan, and Inf - Inf in the filters' weights is NaN.
-    g_raw[px] = rt_finite(float4(min(lobe_weight * seen, 64.0f), clamp(look_.far_, 1.0f, kNoOccluder)));
+    g_raw[px] = rt_finite(float4(rt_radiance(lobe_weight * seen, 64.0f), clamp(look_.far_, 1.0f, kNoOccluder)));
 }
 
 // The checkerboard: a thread a pair of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave

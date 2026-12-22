@@ -27,6 +27,8 @@ public:
     void swapDrawBuffer(u32 drawBuffer);
     void setDynamicList(const MarioModelTint* pTint);
     void setDrawView(u32 view);
+    // The view just calculated reads the normals of view `view`'s pose (a pose laid flat keeps none that face the eye).
+    void takeNormalsFrom(u32 view);
     void directDraw();
     void drawIn(Material* pMaterial, u32 index);
     // Called on each draw just before it is added.
