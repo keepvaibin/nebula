@@ -108,6 +108,22 @@ if [ "${1:-}" = --rollback ]; then
     tell "$words" info
     exit 0
 fi
+# The game starting itself again (--started-again; after an update, through this script) hands back the --pak and --saves this
+# script gave it: they are given again below.
+again=0
+left=$#
+while [ "$left" -gt 0 ]; do
+    argument=$1
+    shift
+    left=$((left - 1))
+    if [ "$left" -gt 0 ] && { { [ "$argument" = --pak ] && [ "$1" = "$root/content/game.pak" ]; } || { [ "$argument" = --saves ] && [ "$1" = "$data/saves" ]; }; }; then
+        shift
+        left=$((left - 1))
+        continue
+    fi
+    [ "$argument" != --started-again ] || again=1
+    set -- "$@" "$argument"
+done
 # The menu entry started with no file or link: no --import.
 [ "$#" = 1 ] && [ "$1" = "--import" ] && shift
 export LD_LIBRARY_PATH="$root/versions/$version${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -136,6 +152,8 @@ if game_stale "$root" "$root/versions/$version"; then
     game_prepare "$root" "$disc" "$LD_LIBRARY_PATH" "$root/versions/$version/nebula-import" || stop "$game_why"
 fi
 game_unlock
+# Started again by the game: what it writes goes where the start before it sent it, and that start's script tells an error.
+[ "$again" = 0 ] || exec "$program" --pak "$root/content/game.pak" --saves "$data/saves" "$@"
 log=
 if [ ! -t 2 ] && mkdir -p "$data/logs" 2>/dev/null; then
     [ ! -f "$data/logs/game.log" ] || mv -f "$data/logs/game.log" "$data/logs/game.previous.log" 2>/dev/null || true

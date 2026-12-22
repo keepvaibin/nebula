@@ -6,9 +6,10 @@
 # ${XDG_DATA_HOME:-~/.local/share}/Nebula, so the AppImage and an installed copy share the prepared game, the saves and
 # the log. On the first start, with no prepared game there, it asks for the player's disc image (a window of the desktop
 # when zenity or kdialog is there, else the terminal) and prepares the game from it with the image's nebula-import, as
-# install.sh does. Arguments go to the game (the menu entry's --import <file or link>); a start that names its own pak or
-# is a start check (--pak, --start-check: the game starting itself again after an update, the release's own check) goes
-# to the game as given.
+# install.sh does. Arguments go to the game (the menu entry's --import <file or link>); a start that names another pak or
+# is a start check (--pak, --start-check: the release's own check, a test's) goes to the game as given. The game starting
+# itself again (--started-again, after an update too) hands back the --pak and --saves this script gave it: that start is
+# checked like any other, as the image may be a newer one now.
 # What the game prints goes to <data>/logs/game.log (the run before: game.previous.log) unless a terminal takes it, as
 # nebula-launch does. It never ends without a word: in the terminal if there is one, else in a window of the desktop
 # (zenity, kdialog, notify-send, xmessage), else in nebula-message.txt in the data folder.
@@ -84,10 +85,32 @@ choose_disc() {
 # system's and keep the system's libraries.
 libraries=$appdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
+own=$data/content/game.pak
+direct=0
+before=
 for argument in "$@"; do
     case $argument in
-        --pak | --pak=* | --start-check | --start-check=*) exec env LD_LIBRARY_PATH="$libraries" "$program" "$@" ;;
+        --start-check | --start-check=*) direct=1 ;;
+        --pak=*) [ "${argument#--pak=}" = "$own" ] || direct=1 ;;
     esac
+    [ "$before" != --pak ] || [ "$argument" = "$own" ] || direct=1
+    before=$argument
+done
+[ "$direct" = 0 ] || exec env LD_LIBRARY_PATH="$libraries" "$program" "$@"
+# The --pak and --saves of an earlier start of this script go: they are given again below.
+again=0
+left=$#
+while [ "$left" -gt 0 ]; do
+    argument=$1
+    shift
+    left=$((left - 1))
+    if [ "$left" -gt 0 ] && { { [ "$argument" = --pak ] && [ "$1" = "$own" ]; } || { [ "$argument" = --saves ] && [ "$1" = "$data/saves" ]; }; }; then
+        shift
+        left=$((left - 1))
+        continue
+    fi
+    [ "$argument" != --started-again ] || again=1
+    set -- "$@" "$argument"
 done
 
 # The game prepared from the player's disc image into <data>/content (nebula-game.sh: one program at a time, content.new first, then in
@@ -118,6 +141,8 @@ game_unlock
 
 # The menu entry started with no file or link: no --import.
 [ "$#" = 1 ] && [ "$1" = "--import" ] && shift
+# Started again by the game: what it writes goes where the start before it sent it, and that start's script tells an error.
+[ "$again" = 0 ] || exec env LD_LIBRARY_PATH="$libraries" "$program" --pak "$data/content/game.pak" --saves "$data/saves" "$@"
 log=
 if [ ! -t 2 ] && mkdir -p "$data/logs" 2>/dev/null; then
     [ ! -f "$data/logs/game.log" ] || mv -f "$data/logs/game.log" "$data/logs/game.previous.log" 2>/dev/null || true

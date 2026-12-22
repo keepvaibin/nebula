@@ -6587,8 +6587,15 @@ galaxy::saves::ExitAnswer ask_wait_for_save() {
 #else
         std::string exe = "/proc/self/exe";
         // An AppImage: the image file itself, which mounts itself again (the program in the old mount goes with the
-        // mount, which ends when the descriptors closed at the exec do).
-        if (const char* image = std::getenv("APPIMAGE"); image != nullptr && image[0] == '/') exe = image;
+        // mount, which ends when the descriptors closed at the exec do). A folder install that an update moved to another
+        // version: its nebula-launch, which starts that one (/proc/self/exe is still the version that was running).
+        if (const char* image = std::getenv("APPIMAGE"); image != nullptr && image[0] == '/') {
+            exe = image;
+#if defined(NEBULA_UPDATE_CHECK)
+        } else if (const fs::path launcher = galaxy::update::restart_launcher(galaxy::program_directory()); !launcher.empty()) {
+            exe = launcher.string();
+#endif
+        }
         const char* const folder = "/proc/self/fd";
 #endif
         std::vector<char*> arguments;
