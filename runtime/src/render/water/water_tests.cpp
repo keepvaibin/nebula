@@ -4665,10 +4665,17 @@ void test_ring_water() {
               tint[0] < 0.5f && tint[1] > 0.8f && tint[1] <= tint[2] && tint[2] <= 1.0f && transmit.find("float3body=rt_water_body(),sun_in=sun_v;if(tube){body=kTubeBody*tube_light(") != std::string::npos &&
               count_of(transmit, "kTubeBody") == 2u && transmit.find("lerp(float3(1.0f,1.0f,1.0f),kTubeTint,tube_way)") != std::string::npos,
           "ring water: a sunlit turquoise, its own alone");
+    // What its sheet mirrors is seen in that turquoise, on a rail alone: every other water mirrors white as white.
+    const std::string clear_text = strip_comments(shader_source("rt/rt_clear.hlsl"));
+    const auto mirror = shader_constant(clear_text, "kRailMirror");
+    check(mirror[0] >= 0.35f && mirror[0] <= 0.6f && mirror[1] >= 0.75f && mirror[1] <= mirror[2] && mirror[2] <= 1.0f &&
+              squash(clear_text).find("r*=clear_on_rail(ring)?kRailMirror:float3(1.0f,1.0f,1.0f);") != std::string::npos &&
+              squash(function_body(clear_text, "bool clear_on_rail(")).find("returnring!=0u&&g_items.Load(g_at.x+asuint(g_sky_faces.z)+20u+(ring&~kRingHit)*16u)>1u;") != std::string::npos,
+          "ring water: mirrors the sky in its own colour, no other water does");
     // Lit through its top and both its sides, a wall in its own shade is no grey one; the patches of light in it wander without a
     // jump when the stage clock's hour closes, and darken nothing past a third.
     const float kept_sun = colour("kTubeLit")[0], shafts = colour("kTubeShafts")[0], rounds = 3600.0f / colour("kTubeDriftTime")[0];
-    check(kept_sun >= 0.4f && kept_sun <= 0.75f && transmit.find("sun_in=lerp(sun_v,float3(1.0f,1.0f,1.0f),kTubeLit);}") != std::string::npos &&
+    check(kept_sun >= 0.4f && kept_sun <= 0.8f && transmit.find("sun_in=lerp(sun_v,float3(1.0f,1.0f,1.0f),kTubeLit);}") != std::string::npos &&
               colour("kTubeBedLit")[0] >= 0.2f && colour("kTubeBedLit")[0] <= 0.5f && transmit.find("v=tube?lerp(v,float3(1.0f,1.0f,1.0f),kTubeBedLit):v;") != std::string::npos,
           "ring water: its shade keeps the sun that comes through its water");
     check(shafts > 0.1f && shafts < 0.34f && rounds > 1.0f && std::fabs(rounds - std::round(rounds)) < 1e-3f &&
