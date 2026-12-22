@@ -41,9 +41,7 @@ void gather_pixel(uint2 id, int2 size) {
     const float4 guide = g_guide.Load(here);
     const bool lamps = (g_pass.w & 1u) != 0u, bounce = (g_pass.w & 2u) != 0u, mirrors = (g_pass.w & 4u) != 0u;
     const float smooth_as = rt_lobe_rough(pixel, g_material.Load(here).r);
-    float surface_turn;
-    const float bulge = denoise_bends(g_guide, g_normals, pixel, guide, size, surface_turn);
-    const float rough = rt_curved_rough(smooth_as, surface_turn);  // what the filters go by
+    const float rough = rt_curved_rough(smooth_as, denoise_turns(g_guide, pixel, guide, size));  // what the filters go by
     const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
     const float turn = denoise_turn(id, g_more.y);
     const float room = 0.003f * guide.r + 1.0f;
@@ -157,7 +155,7 @@ void gather_pixel(uint2 id, int2 size) {
     float2 move = motion.xy;
     float most = kRtSlowFrames;
     if (motion.z > 0.0f) {
-        const float share = rr_mirror_share(smooth_as);
+        const float bulge = denoise_bulge(g_guide, g_normals, pixel, guide, size), share = rr_mirror_share(smooth_as);
         const float3 look = normalize(place);
         const float3 smooth_ = rt_unoct(g_normals.Load(here).rg);
         const float3 facing = dot(smooth_, look) < 0.0f ? smooth_ : normal;
