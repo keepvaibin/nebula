@@ -908,6 +908,15 @@ bool a_beds_fill_is_by_its_linear_colour() {
                   "rt_transmit.hlsl bed_light: a bed's encoded colour is decoded before light is sent by it");
 }
 
+// Painted light taken out of a surface stands in its corners' gains, which the cook writes only where the record holds
+// the paint they take out (pbr_pack.rs held_stops). Applied only where the record read a vertex colour, the light painted
+// into a surface's picture stayed in it: urchin eyes, bees, larvae at half their colour and less.
+bool every_surfaces_corner_gains_are_applied() {
+    const std::string paint = body(shader("rt_shade.hlsli"), "RtPaint rt_paint_at(");
+    return expect(holds(paint, "pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;"),
+                  "rt_shade.hlsli rt_paint_at: the corners' gains are applied to every surface");
+}
+
 // A bed under water is shaded by a normal that leans toward the surface (bed_leaned): put in the hit only once the radiance cache and
 // the lamps' rays have gone by the bed's own. As it was, bed_light turned the hit's normal itself, before both.
 bool a_beds_rays_leave_by_its_own_normal() {
@@ -1897,6 +1906,7 @@ int main(int argc, char** argv) {
     ok &= ray_tracing_off_compiles_nothing();
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
+    ok &= every_surfaces_corner_gains_are_applied();
     ok &= a_beds_rays_leave_by_its_own_normal();
     ok &= the_waters_ray_ends_past_what_is_shown();
     ok &= only_ground_water_hides_whole_is_left_unlit();
