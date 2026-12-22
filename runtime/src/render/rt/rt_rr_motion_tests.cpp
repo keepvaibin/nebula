@@ -258,6 +258,37 @@ bool a_rough_face_does_not_flicker() {
     return ok;
 }
 
+// The upscaler moves each frame's picture by a part of a pixel, and the eye rays with it. A motion found through them holds the
+// step between the two; what DLSS is given does not.
+bool the_jitter_is_no_motion() {
+    const auto jittered = [](float2 by) {
+        float4 r = ray_terms();
+        r.y -= by.x * r.x;
+        r.w -= by.y * r.z;
+        return r;
+    };
+    const float2 steps[][2] = {{{-0.25f, 0.1667f}, {0.375f, -0.3889f}}, {{0.4375f, -0.4f}, {-0.4375f, 0.4f}}, {{0.0f, 0.0f}, {0.0f, 0.0f}}};
+    const Eye then = eye_at({0.0f, 300.0f, 900.0f}, {0.0f, 0.0f, 0.0f}), there = eye_at({40.0f, 310.0f, 880.0f}, {15.0f, 0.0f, 0.0f});
+    bool ok = true;
+    for (const Eye& now : {then, there}) {
+        const Before b = before_of(now, then);
+        for (const auto& s : steps) {
+            const float4 ray = jittered(s[0]), ray_before = jittered(s[1]);
+            for (const float3 at : {float3(0.0f, 0.0f, -900.0f), float3(-420.0f, 160.0f, -700.0f), float3(900.0f, -300.0f, -4000.0f)}) {
+                const float2 pixel = {(at.x / -at.z - ray.y) / ray.x, (at.y / -at.z - ray.w) / ray.z};
+                const float3 before = rr_before(b.row[0], b.row[1], b.row[2], at);
+                float2 was;
+                ok &= expect(rr_seen_before(ray_before, before, was), "the case is before the eye");
+                const float2 found = was - pixel, step = rr_jitter_step(ray, ray_before), told = found - step;
+                const float2 truth = pixel_of(before) - pixel_of(at);
+                ok &= expect(apart(told, truth) < 0.005f, "the motion without either frame's jitter");
+                ok &= expect(apart(step, {s[1].x - s[0].x, s[1].y - s[0].y}) < 0.005f, "and what is left out is the jitter's step");
+            }
+        }
+    }
+    return ok;
+}
+
 bool what_cannot_be_seen() {
     float2 was = {7.0f, 7.0f};
     bool ok = expect(!rr_seen_before(ray_terms(), {0.0f, 0.0f, 5.0f}, was) && was.x == 0.0f && was.y == 0.0f, "nothing is seen behind the eye");
@@ -273,8 +304,9 @@ bool what_cannot_be_seen() {
 int main() {
     using namespace galaxy::pbr;
     const bool steps = an_eye_that_steps(), moves = a_mirror_that_moves(), sky = the_open_sky(), lobe = the_lobe_widens(),
-               unseen = what_cannot_be_seen(), rough = a_rough_face_does_not_flicker();
-    const bool ok = steps && moves && sky && lobe && unseen && rough;
+               unseen = what_cannot_be_seen(), rough = a_rough_face_does_not_flicker(),
+               still = the_jitter_is_no_motion();
+    const bool ok = steps && moves && sky && lobe && unseen && rough && still;
     std::puts(ok ? "reflection motion tests passed" : "reflection motion tests FAILED");
     return ok ? 0 : 1;
 }
