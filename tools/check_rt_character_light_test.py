@@ -20,7 +20,7 @@ APPLY = "runtime/shaders/rt/rt_apply.hlsl"
 COMMON = "runtime/shaders/rt/rt_common.hlsli"
 MATERIAL = "runtime/shaders/rt/rt_material.hlsli"
 SHADE = "runtime/shaders/rt/rt_shade.hlsli"
-LIT = "    const float3 around = pbr_flesh_light(light * cue + lamps, made.scatter);"
+LIT = "    const float3 around = pbr_flesh_light(light * cue, made.scatter);"
 
 
 class Tree:

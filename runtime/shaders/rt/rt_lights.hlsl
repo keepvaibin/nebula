@@ -15,6 +15,8 @@
 // average a pixel gets the sum of every light with its shadow, at a cost that does not grow with the lights: a ray for this
 // frame's sample, one from each neighbour that sample might have come from, one more where the kept light is another's. What it
 // hands on is held to its group's (lamp_boil), and the denoiser (rt_denoise_preblur.hlsl) takes what noise is left. Not on itself.
+// Where all of them arrive whole it shows the sum of what they lay there, by the share that arrives (lamp_all_shown): the one it kept says how
+// much, never which.
 // The kept light also gives its highlight on every lit surface (the surface's own lobes, its coat's too, widened by the
 // source's size as it is seen, Karis 2013), by the same weight: LightsSpec, over what the surface mirrors (pbr_mirrors), so it is
 // one signal with the reflections' R, and rt_reflect_out.hlsl multiplies both by that once.
@@ -92,10 +94,12 @@ float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, fl
 // (A chance to draw by, never the light shown: each kept light is shown whole, over the chance it was drawn with.)
 static LampSurface g_lamp_on;
 static uint g_lamp_self = 0xFFFFFFFFu;
+static float3 g_lamp_shine;  // the highlight of the light lamp_shows was asked last
 float lamp_shows(uint index, float3 at, float3 n, out float3 light, out float4 place, out uint slot) {
     light = emitter_light(g_glow.x + index * 48u, at, n, g_lamp_self, place, slot);
     const float lays = dot(light, kLuminance);
-    return lays > 0.0f ? lays * g_lamp_on.body + dot(lamp_highlight(g_lamp_on, index, light, place, at, n, false), kLuminance) : 0.0f;
+    g_lamp_shine = lays > 0.0f ? lamp_highlight(g_lamp_on, index, light, place, at, n, false) : float3(0.0f, 0.0f, 0.0f);
+    return lays > 0.0f ? lays * g_lamp_on.body + dot(g_lamp_shine, kLuminance) : 0.0f;
 }
 // Whether the light's point reaches a surface from `from` (just off it): one ray, stopping short of the source's own body.
 // Cutouts too: a railing, a card, leaves cast the lamp's shadow, their holes not. The light's own body (its model's glowing
@@ -203,6 +207,11 @@ void lights_at(uint3 id, out float4 held, out float brings) {
         canon.slot = 0u;
         g_lamp_on = on;
         g_lamp_self = self;
+        // What all the lamps would lay on the body and show on the faces, unshadowed, by the candidates (lamp_all_shown); the highlight's
+        // way by nearness.
+        const bool under = (g_more.z & 4096u) != 0u;
+        float3 all_light = float3(0.0f, 0.0f, 0.0f), all_shine = float3(0.0f, 0.0f, 0.0f);
+        float shine_near = 0.0f;
         for (uint k = 0u; k < tries; ++k) {
             uint in_list = k;
             float stands = 1.0f;
@@ -218,6 +227,14 @@ void lights_at(uint3 id, out float4 held, out float brings) {
             const float mine = lamp_shows(index, s.at, s.smooth_, light, place, slot);
             if (!(mine > 0.0f)) {
                 continue;
+            }
+            {
+                const float way = max(length(place.xyz - s.at), 1.0f);
+                const float3 through = under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f);
+                const float3 shine = g_lamp_shine * through * stands;
+                all_light += light * through * stands;
+                all_shine += shine;
+                shine_near += dot(shine, kLuminance) / way;
             }
             // Its weight: what it shows here by how many of the list it stands for, as a share of the candidates.
             const float w = mine * stands * canon.count;
@@ -310,16 +327,22 @@ void lights_at(uint3 id, out float4 held, out float brings) {
         if (kept.weight > 0.0f) {
             // The camera under water (g_more.z bit 12): what it sees lies in the water, and a lamp's light reaches it
             // through as much water as the way from the lamp (rt_water_absorb, as the sun's rays under water take).
-            if ((g_more.z & 4096u) != 0u) {
+            if (under) {
                 kept.light *= rt_water_absorb(length(kept.place.xyz - s.at));
             }
+            const float arrives = kept.weight * kept.shows * canon.count / max(sum, 1e-20f), all_shown = lamp_all_shown(arrives);
             // Far over what a picture shows is cut.
-            added = min(kept.light * kept.weight, float3(32.0f, 32.0f, 32.0f));
+            added = min(lerp(kept.light * kept.weight, all_light * arrives, all_shown), float3(32.0f, 32.0f, 32.0f));
             wide = clamp(2.0f * kept.place.w, 1.0f, kNoOccluder);
             brings = dot(kept.light, kLuminance) * kept.weight;
-            const float3 spec = lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight;
+            const float3 whole = lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true);
+            const float rough_ = dot(lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, false), kLuminance);
+            // (The candidates' highlights are without what a wide light's lobe loses: made good as the kept one's is.)
+            const float good = rough_ > 1e-6f ? clamp(dot(whole, kLuminance) / rough_, 0.5f, 2.0f) : 1.0f;
+            const float3 spec = lerp(whole * kept.weight, all_shine * (arrives * good), all_shown);
+            const float shine_way = shine_near > 0.0f ? dot(all_shine, kLuminance) / shine_near : kNoOccluder;
             g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)) / max(pbr_mirrors(on.look), 1e-3f),
-                                                    clamp(length(kept.place.xyz - s.at), 1.0f, kNoOccluder)));
+                                                    clamp(lerp(length(kept.place.xyz - s.at), shine_way, all_shown), 1.0f, kNoOccluder)));
         }
         held = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
     }

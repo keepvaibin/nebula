@@ -13,11 +13,15 @@
 #define NEBULA_RT_INDIRECT_REUSE_HLSLI
 
 #include "rt_sampling.hlsli"
+#ifdef __cplusplus
+#define RT_LOOP
+#else
+#define RT_LOOP [loop]
+#endif
 
 // A sample is moved between two receivers only where the solid angle it covers changes by no more than three times either way. Past that it is
 // not shared at all, by the one rule for either of them (gi_jacobian): a change cut to the bound would bring light that is not there.
 static const float kMostJacobian = 3.0f;
-static const uint kGiOthers = 3u;  // the pixel's own reservoir of the frame before and two neighbours
 
 struct GiReservoir {
     float3 at;     // the sample's place (eye space of this frame)
@@ -31,7 +35,15 @@ struct GiOther {
     GiReservoir r;
     float3 at, n;
     bool own;  // the pixel's own surface a frame ago: what one sees of a sample the other sees
+    bool sure;  // its sample was found in sight from here lately: no ray asks again this frame
 };
+
+// Whether a pixel takes its own kept sample for one still in sight this frame: three frames in four (below Ultra). A quarter of the squares of
+// eight ask in each, every one once in four: what comes to stand before a sample is found within as many. A whole square at once, for the
+// card walks its pixels together: one ray among them costs near what all of theirs do.
+bool gi_sure(uint x, uint y, uint frame) {
+    return (((x >> 3u) + (y >> 3u) * 2u + frame) & 3u) != 0u;
+}
 
 // The target at a receiver: the sample's light by the receiver's facing to it.
 float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
@@ -59,51 +71,73 @@ float gi_jacobian(float3 sample_at, float3 sample_n, float3 x, float3 q) {
     return jacobian <= kMostJacobian && jacobian * kMostJacobian >= 1.0f ? jacobian : -1.0f;
 }
 
-// The pixel's reservoir of its new sample and `count` others. `fresh`: a cosine ray's sample (its count 1). `sum` the kept
-// one's share of light: the estimate is light / lum(light) * sum / pi.
-GiReservoir gi_share(GiReservoir fresh, GiOther others[kGiOthers], uint count, float3 x, float3 n, float most, RT_OUT(float) sum, RT_INOUT(uint) seed) {
-    GiReservoir r = fresh;
-    const float first = kRtPi * rt_lum(fresh.light);  // its target over its chance: the cosine cancelled
+// The pixel's new sample and the others, one at a time: no list of them is held, which cost the card more than their rays do.
+// `fresh`: a cosine ray's sample (its count 1). `shown` is the light of every one of them by its share (over pi: the estimate), not the one kept
+// sample's: the draw goes by the luma, and where a yellow sand and a blue sky are as bright as each other each pixel stood in the colour of
+// one for as long as it kept it.
+struct GiSum {
+    float3 at, n, light;  // the one kept of the others
+    float3 shown;         // their light, of `count` pairs
+    float weights;        // their weights' sum
+    float shares;         // the new sample's share beside each, summed
+    float count, m;
+};
+GiSum gi_none() {
+    GiSum s;
+    s.at = s.n = s.light = s.shown = float3(0.0f, 0.0f, 0.0f);
+    s.weights = s.shares = s.count = s.m = 0.0f;
+    return s;
+}
+void gi_add(RT_INOUT(GiSum) s, GiReservoir fresh, GiOther o, float3 x, float3 n, RT_INOUT(uint) seed) {
+    s.count += 1.0f;
+    s.m += o.r.m;
     const float fresh_target = gi_target(fresh.light, fresh.at, x, n);
-    const float pair = count != 0u ? 1.0f / float(count) : 1.0f;
-    float own = count != 0u ? 0.0f : 1.0f;
-    for (uint j = 0u; j < count; ++j) {
-        const GiOther o = others[j];
-        r.m += o.r.m;
-        float theirs = 0.0f;
-        const float moved = gi_jacobian(fresh.at, fresh.n, x, o.at);
-        if (first > 0.0f && moved > 0.0f) {
-            theirs = o.r.m * gi_target(fresh.light, fresh.at, o.at, o.n) / moved;
-            if (theirs > 0.0f && !o.own && !gi_sees(o.at, o.n, fresh.at)) {
-                theirs = 0.0f;
+    const float moved = gi_jacobian(fresh.at, fresh.n, x, o.at);
+    const float drawn = moved > 0.0f ? o.r.m * gi_target(fresh.light, fresh.at, o.at, o.n) / moved : 0.0f;  // had it looked for the new sample
+    const float jacobian = gi_jacobian(o.r.at, o.r.n, x, o.at);
+    const float here = gi_target(o.r.light, o.r.at, x, n);
+    const bool brings = jacobian > 0.0f && here > 0.0f && o.r.w > 0.0f;
+    // Two rays at most: whether the other sees the new sample, and whether the pixel sees the other's. The pixel's own reservoir is asked the second
+    // as well: what drew it stood up to a pixel and a half away, and a wall's edge may lie between (every fourth frame below Ultra: `sure`).
+    bool theirs_sees = drawn > 0.0f, here_sees = brings;
+    RT_LOOP for (uint way = 0u; way < 2u; ++way) {
+        const bool first = way == 0u;
+        if (first ? theirs_sees && !o.own : here_sees && !o.sure) {
+            const bool sees = gi_sees(first ? o.at : x, first ? o.n : n, first ? fresh.at : o.r.at);
+            theirs_sees = first ? sees : theirs_sees;
+            here_sees = first ? here_sees : sees;
+        }
+    }
+    s.shares += theirs_sees ? fresh.m * fresh_target / max(fresh.m * fresh_target + drawn, 1e-20f) : 1.0f;
+    if (here_sees) {
+        const float theirs = o.r.m * gi_target(o.r.light, o.r.at, o.at, o.n) / jacobian;
+        const float w = theirs / max(theirs + fresh.m * here, 1e-20f) * here * o.r.w * jacobian;
+        if (w > 0.0f) {
+            s.weights += w;
+            s.shown += o.r.light * (w / (rt_lum(o.r.light) * kRtPi));
+            if (rt_random(seed) * s.weights < w) {
+                s.at = o.r.at;
+                s.n = o.r.n;
+                s.light = o.r.light;
             }
         }
-        own += pair * (theirs > 0.0f ? fresh.m * fresh_target / max(fresh.m * fresh_target + theirs, 1e-20f) : 1.0f);
     }
-    sum = own * first;
-    for (uint i = 0u; i < count; ++i) {
-        const GiOther o = others[i];
-        const float jacobian = gi_jacobian(o.r.at, o.r.n, x, o.at);
-        const float here = gi_target(o.r.light, o.r.at, x, n);
-        // The pixel's own reservoir is asked as well: what drew it stood up to a pixel and a half away, and a wall's edge may lie between.
-        if (!(jacobian > 0.0f) || !(here > 0.0f) || !(o.r.w > 0.0f) || !gi_sees(x, n, o.r.at)) {
-            continue;
-        }
-        const float theirs = o.r.m * gi_target(o.r.light, o.r.at, o.at, o.n) / jacobian;
-        const float w = pair * theirs / max(theirs + fresh.m * here, 1e-20f) * here * o.r.w * jacobian;
-        if (!(w > 0.0f)) {
-            continue;
-        }
-        sum += w;
-        if (rt_random(seed) * sum < w) {
-            r.at = o.r.at;
-            r.n = o.r.n;
-            r.light = o.r.light;
-        }
+}
+// The pixel's reservoir of them all, 1/count a pair.
+GiReservoir gi_end(GiSum s, GiReservoir fresh, float3 x, float3 n, float most, RT_OUT(float3) shown, RT_INOUT(uint) seed) {
+    GiReservoir r = fresh;
+    const float pair = 1.0f / max(s.count, 1.0f), share = s.count > 0.0f ? s.shares * pair : 1.0f;
+    const float own = share * kRtPi * rt_lum(fresh.light);  // its target over its chance: the cosine cancelled
+    const float others = s.weights * pair, sum = own + others;
+    shown = fresh.light * share + s.shown * pair;
+    if (rt_random(seed) * sum < others) {
+        r.at = s.at;
+        r.n = s.n;
+        r.light = s.light;
     }
     const float target = gi_target(r.light, r.at, x, n);
     r.w = target > 0.0f ? sum / target : 0.0f;
-    r.m = min(r.m, most);
+    r.m = min(fresh.m + s.m, most);
     return r;
 }
 

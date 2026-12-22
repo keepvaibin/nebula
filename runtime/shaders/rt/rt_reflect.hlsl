@@ -18,11 +18,12 @@
 // ray's length (0: the pixel does not reflect; -1: no ray this frame). And of what the ray met (ReflectHitInfo): xy how far its
 // mirror image moved on the picture since the frame before, pixels (previous less current, as the surface's motion); z 1 where it
 // is a thing that moves or bends by itself; w how surely the image is that one point's: 1 for a mirror, falling as the lobe widens, 0
-// where nothing was met. A reflection followed by the move of what it shows does not smear a walking body over a floor.
+// where nothing was met, and for the built-in denoiser where a still thing was. A reflection followed by the move of what it shows does not smear a walking body over a floor.
 // Pass constants: g_pass.y 3 Ultra, 2 High (the lights shadowed at hits), 1 below High (Medium and Low, by the part's level: their
 // roughness, traced_rough); g_pass.z bit 0 the frame before's light on the screen (t13, DiffuseOut: the lamps' and the bounce's in
 // one) is there to read, bit 2 the local lights' highlights are drawn (a glowing body leaves its lamp's share to them), bit 3 half
-// the pixels (the checkerboard: a thread a pair of pixels side by side); g_pass.w the shading frame's first byte in t4.
+// the pixels (the checkerboard: a thread a pair of pixels side by side), bit 4 another denoiser reads ReflectHitInfo of every hit;
+// g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
@@ -71,7 +72,7 @@ static const float kReflectLift = 0.02f;
 #include "rt_denoise_common.hlsli"  // the image's place: rt_mirrored, denoise_bulge
 #include "rt_rr_motion.hlsli"       // rr_mirror_share
 
-// The particles and the shells on a ray's way (mirror_sprites, g_look_shells) are drawn into a lobe no wider than this that mirrors
+// The particles and the shells on a ray's way (mirror_sprites, g_look_shells) and what a metal it meets mirrors (rt_metal_next) are drawn into a lobe no wider than this that mirrors
 // at least this share: in a wider or a dimmer one a spark is spread past seeing, and to look for them is a fifth of the pass.
 static const float kFineRough = 0.35f, kFineLeast = 0.04f;
 // A lobe wider than kDullRough that mirrors under kDullLeast sees what the body sees: no ray, I in its place (rt_denoise_preblur.hlsl).
@@ -239,7 +240,8 @@ void reflect_at(uint2 px, int2 size) {
             } else if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                 o = known;
             }
-            if (look_.met) {
+            // (The built-in denoiser asks it of a thing that moves by itself alone: the rest it follows by the ray's length.)
+            if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {
                 g_hit_info[px] = rt_finite(hit_told(int2(px), guide, n, roughness, look_.h, dir, look_.far_, size));
             }
         }
@@ -250,7 +252,7 @@ void reflect_at(uint2 px, int2 size) {
         float3 bounce_o = o;
         uint first = 1u;
         uint given = shown ? kRtShadeMirrorGiven : 0u;  // its mirror shows `o` whole (rt_hit_radiance_lit's rule)
-        if (look_.faces == 0u && rt_metal_in_metal(look_.h)) {
+        if (fine && look_.faces == 0u && rt_metal_in_metal(look_.h)) {
             float3 sky;
             given = kRtShadeMirrorGiven;  // its own mirror way was traced: `o` is that light, and its lamps the grid's
             shown = false;

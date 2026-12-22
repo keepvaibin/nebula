@@ -1,19 +1,21 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The unified denoiser's third pass: a pixel new on the picture (uncovered, or its light just changed) has a frame or two of rays behind it
-// and would show their grain. Until it has four it takes the older averages of its own surface from as far as sixteen pixels about it, less
+// and would show their grain. Until it has four it takes the older averages of its own surface from as far as sixteen pixels about it, by eight taps, less
 // of them with each frame of its own. A pixel with four or more is handed on as it is: nearly all of a picture, for a load and a store.
+// Each signal's a turns here from its age into the noise left in it, which the blur asks of every tap (rt_denoise_blur.hlsl).
 #include "rt_denoise_common.hlsli"
 
 Texture2D<float4> g_diffuse : register(t9);   // rgb, a the frames
 Texture2D<float4> g_specular : register(t10);
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_move : register(t12);     // z the lobe's roughness
-RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);
+Texture2D<float4> g_noise : register(t13);    // x, y the noise left in the two, perceived
+RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_out : register(u0);   // rgb, a the noise left
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_out : register(u1);
 
 static const float kYoung = 4.0f;  // frames
-static const uint kTaps = 16u;
+static const uint kTaps = 8u;
 
 // A pixel: its young signals filled, the others handed on.
 void fix_pixel(uint2 id, int2 size) {
@@ -25,7 +27,7 @@ void fix_pixel(uint2 id, int2 size) {
         const float4 guide = g_guide.Load(here);
         if (guide.a != 0.0f) {
             const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-            const float rough = g_move.Load(here).z, turn = denoise_turn(id, g_more.y);
+            const float rough = g_move.Load(here).z, turn = denoise_turn_wide(id, g_more.y);
             // The step between taps, pixels: eight for a pixel with nothing behind it, four for one that is nearly done.
             const float reach_d = 2.0f * lerp(8.0f, 4.0f, saturate(diffuse.a / kYoung));
             const float reach_s = 2.0f * lerp(8.0f, 4.0f, saturate(specular.a / kYoung)) * smoothstep(0.0f, 0.25f, rough);
@@ -70,8 +72,9 @@ void fix_pixel(uint2 id, int2 size) {
             specular.rgb = young_s ? sum_s / weight_s : specular.rgb;
         }
     }
-    g_diffuse_out[id] = rt_finite(diffuse);
-    g_specular_out[id] = rt_finite(specular);
+    const float2 left = g_noise.Load(here).xy;
+    g_diffuse_out[id] = rt_finite(float4(diffuse.rgb, left.x));
+    g_specular_out[id] = rt_finite(float4(specular.rgb, left.y));
 }
 
 [numthreads(8, 8, 1)]

@@ -32,6 +32,14 @@ float lamp_boil(float mine, float sum, float count) {
     return mine > most ? most / mine : 1.0f;
 }
 
+// Whether a pixel shows all of its lamps or the one it kept. The kept one stands for them all: right on average, but its colour and the place of
+// its highlight are its own, and a pixel shows one lamp's for many frames while its neighbour shows another's. What all of them would lay
+// there unshadowed is known from the draw; where `arrives`, the share of it the reservoir finds let through, is about whole, that is shown,
+// by as much as arrives. Where a lamp is hidden the kept one is shown, or the shadow would take the hidden one's colour.
+float lamp_all_shown(float arrives) {
+    return 1.0f - smoothstep(0.06f, 0.16f, abs(arrives - 1.0f));
+}
+
 struct LampSample {
     uint index, point_;  // the light's number in this frame's list (0xFFFFFFFF: none), the point of its disc
     float weight;        // what its unshadowed light is multiplied by; 0 where it does not reach

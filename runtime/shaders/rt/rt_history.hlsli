@@ -165,9 +165,33 @@ float rt_specular_facing(float facing, float rough) {
     const float t = saturate(1.0f - turn / lobe);
     return t * (2.0f - t);
 }
-// The deviation of an average of `frames` whose frames stray by `spread`.
-float rt_noise_left(float spread, float frames) {
-    return spread / sqrt(max(min(2.0f * frames - 1.0f, 2.0f * kRtSlowFrames), 1.0f));
+// The deviation of an average of `frames` whose frames stray by `spread`, each `held` for so many: a light kept by a reservoir is the same
+// sample frame after frame, and thirty frames of it say no more than a few. Taken for thirty, the specks a still view keeps were
+// thought to be the picture, and the blur left them.
+static const float kRtHeldDiffuse = 8.0f, kRtHeldSpecular = 4.0f;
+float rt_noise_left(float spread, float frames, float held) {
+    return spread / sqrt(max(min(2.0f * frames - 1.0f, 2.0f * kRtSlowFrames) / held, 1.0f));
+}
+// How far a light strays, by its spread about the pixel (luma and both chromas) and its luma's from frame to frame, both together. The chromas
+// count: a reservoir picks by the luma, so its light may stand still in that and be another sample's colour in each pixel.
+float rt_stray(float3 room, float spread) {
+    return sqrt(room.x * room.x + 0.25f * (room.y * room.y + room.z * room.z) + spread * spread);  // as rt_apart weighs them
+}
+// The same of a pixel whose average has just gone `moved` (perceived) to another light: it may be off by as much as a good part of that. The
+// pixels of one surface see a light change a frame or two apart, by chance; without this those that had and those that had not stood in
+// patches, each sure of its light, and the blur kept them so.
+float rt_noise_moved(float left, float moved, float changed) {
+    return max(left, 0.5f * moved * changed);
+}
+// Two ages (0 to 31 frames, whole) in one half float.
+float rt_ages(float one, float other) {
+    return floor(clamp(one, 0.0f, 31.0f) + 0.5f) + 32.0f * floor(clamp(other, 0.0f, 31.0f) + 0.5f);
+}
+float rt_age_other(float kept) {
+    return floor(kept / 32.0f);
+}
+float rt_age_one(float kept) {
+    return kept - 32.0f * rt_age_other(kept);
 }
 // How much a tap `apart` (rt_apart) from the pixel weighs where noise of `left` is what parts them; `light` the pixel's perceived luma.
 float rt_light_weight(float apart, float left, float light) {
