@@ -56,6 +56,8 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
 // (now.compose_inverses) each one's inverse, the identity for one of no inverse (the pass's world job then takes the
 // joint as it is).
 [[nodiscard]] std::size_t compose_camera_rows(const ListData& now) noexcept;
-void write_compose_cameras(const ListData& now, const std::vector<Affine34>& cameras, float (*out)[4]) noexcept;
+// `sky_tilt`: rows of a turn in the game's world (3 x 3) every sky centred on the camera takes before the view (the ray
+// traced look's, rt_records.h rt_sky_tilt); null: none. A sky's jobs read camera rows of their own, after the others'.
+void write_compose_cameras(const ListData& now, const std::vector<Affine34>& cameras, float (*out)[4], const float* sky_tilt = nullptr) noexcept;
 
 }  // namespace galaxy::render::core

@@ -731,6 +731,83 @@ void the_observatory_pipes() {
     expect(std::equal(std::begin(bare.words), std::end(bare.words), std::begin(cooked.words)), "with no program its cooked surface");
 }
 
+// The 12 stages whose table turns the sky model 30 degrees about its x, where the game draws it upright (by its bearing
+// alone): the drawn sky, brought to the table (rt_sky_tilt), shows its sun within a degree of where the stage's light
+// comes from. `golden` lies in runtime/src/render/pbr; the table in crates/nebula-import/data.
+void the_sky_tilt(const std::string& golden) {
+    const std::string at = golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/celestial.tsv";
+    std::ifstream table(at);
+    expect(static_cast<bool>(table), "the celestial table opens");
+    using Turn = std::array<float, 9>;
+    const auto turned = [](const float* rows, const std::array<float, 3>& v) {
+        return std::array<float, 3>{rows[0] * v[0] + rows[1] * v[1] + rows[2] * v[2], rows[3] * v[0] + rows[4] * v[1] + rows[5] * v[2],
+                                    rows[6] * v[0] + rows[7] * v[1] + rows[8] * v[2]};
+    };
+    const auto degrees = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        const float along = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) /
+                            std::sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
+        return std::acos(std::clamp(along, -1.0f, 1.0f)) * 57.29578f;
+    };
+    // vrorbit's painted sun in its model: on the horizon, straight behind.
+    const std::array<float, 3> painted{0.0024f, -0.0117f, -1.0f};
+    const float radian = 0.017453293f;
+    int stages = 0, suns = 0;
+    float bearing = 0.0f;
+    std::string stage, line;
+    bool of_twelve = false;
+    while (std::getline(table, line)) {
+        std::vector<std::string> cells;
+        std::istringstream in(line);
+        for (std::string cell; std::getline(in, cell, '\t');) {
+            cells.push_back(cell);
+        }
+        cells.resize(std::max<std::size_t>(cells.size(), 7u));
+        const float cx = std::cos(30.0f * radian), sx = std::sin(30.0f * radian);
+        const float cy = std::cos(bearing * radian), sy = std::sin(bearing * radian);
+        if (cells[1] == "stage" || cells[1] == "interior") {
+            float turn[3] = {0.0f, 0.0f, 0.0f};
+            std::istringstream(cells[6]) >> turn[0] >> turn[1] >> turn[2];
+            stage = cells[0];
+            bearing = turn[1];
+            of_twelve = turn[0] == 30.0f && turn[2] == 0.0f && (cells[5].rfind("vrorbit", 0) == 0 || cells[5].rfind("vrdarkspace", 0) == 0) &&
+                        stage != "CubeBubbleExLv2Galaxy";  // the game turns this one so itself
+            if (!of_twelve) {
+                continue;
+            }
+            ++stages;
+            const float c = std::cos(bearing * radian), s = std::sin(bearing * radian);
+            const Turn game{c, 0.0f, s, 0.0f, 1.0f, 0.0f, -s, 0.0f, c};
+            const Turn whole{c, sx * s, cx * s, 0.0f, cx, -sx, -s, sx * c, cx * c};  // celestial.rs turn_rows: Ry Rx
+            const float drawn_up[3] = {0.0f, 1.0f, 0.0f}, table_up[3] = {whole[1], whole[4], whole[7]};
+            float tilt[9];
+            rt_sky_tilt(drawn_up, table_up, tilt);
+            for (const std::array<float, 3>& way : {painted, std::array<float, 3>{1.0f, 0.0f, 0.0f}, std::array<float, 3>{0.3f, 0.8f, 0.5f}}) {
+                const std::array<float, 3> shown = turned(tilt, turned(game.data(), way));
+                expect(degrees(shown, turned(whole.data(), way)) < 1.0f, ("the drawn sky stands as the table holds it: " + stage).c_str());
+            }
+        } else if (of_twelve && cells[1] == "sun" && cells[2] != "mesh" && cells[2] != "sky") {
+            std::array<float, 3> light{};
+            std::istringstream(cells[2]) >> light[0] >> light[1] >> light[2];
+            const Turn game{cy, 0.0f, sy, 0.0f, 1.0f, 0.0f, -sy, 0.0f, cy};
+            const float drawn_up[3] = {0.0f, 1.0f, 0.0f}, table_up[3] = {sx * sy, cx, sx * cy};
+            float tilt[9];
+            rt_sky_tilt(drawn_up, table_up, tilt);
+            ++suns;
+            expect(degrees(turned(tilt, turned(game.data(), painted)), light) < 1.0f,
+                   ("the drawn sun stands within a degree of the light's: " + stage).c_str());
+        }
+    }
+    expect(stages == 12 && suns == 10, "the table's twelve such stages, ten with a sun in numbers");
+    // The game turns it so itself, or holds it upright as the table does: nothing is added.
+    const float tabled[3] = {0.3536f, 0.8660f, 0.3536f}, upright[3] = {0.0f, 1.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f};
+    for (const auto& [drawn, held] : {std::pair{tabled, tabled}, std::pair{upright, upright}, std::pair{side, upright}}) {
+        float tilt[9];
+        rt_sky_tilt(drawn, held, tilt);
+        expect(tilt[0] == 1.0f && tilt[4] == 1.0f && tilt[8] == 1.0f && tilt[1] == 0.0f && tilt[3] == 0.0f,
+               "a sky drawn as the table holds it, or held another way altogether, is left alone");
+    }
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -742,6 +819,7 @@ int main(int count, char** arguments) {
     the_room_key();
     white_stays_white();
     the_second_body();
+    the_sky_tilt(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();

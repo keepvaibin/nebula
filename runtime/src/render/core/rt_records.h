@@ -37,7 +37,14 @@ struct RtStageRecord {
     pbr::float3 fill_toward{0.0f, -1.0f, 0.0f};
     float fill_radius = 0.0f;                       // radians
     pbr::float3 fill_light{0.0f, 0.0f, 0.0f};       // lux on a face square to it
+    // Where the table's turn (celestial.tsv `turn`) puts the sky model's up, in the stage's world. The record's sun and
+    // the sky's light are turned so; the sky the game draws is brought to it (rt_sky_tilt).
+    float sky_up[3]{0.0f, 1.0f, 0.0f};
 };
+// The turn, in the stage's world, that brings a drawn sky's own up (`drawn_up`: the model's up as the game places it) to
+// the table's (`table_up`): the rows of a rotation about the line square to both. Identity where they agree within a
+// degree (the game turns it so itself) or stand more than 45 apart (another way to hold the model, not a tilt).
+void rt_sky_tilt(const float drawn_up[3], const float table_up[3], float (&rows)[9]) noexcept;
 inline constexpr float kRtPortalFromAbove = 0.25f;
 // The key of a room by its portals (none: unchanged).
 void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> portals) noexcept;

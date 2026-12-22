@@ -206,6 +206,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
     const std::uint32_t inverses_at = list.camera_count * 3u;
     now.compose_jobs = jobs;
     now.compose_inverses = inverses;
+    const std::uint32_t sky_cameras_at = list.camera_count * (inverses ? 6u : 3u);  // write_compose_cameras
     now.compose_inputs.assign(std::size_t{inputs_end} * 4u, 0.0f);
     auto* out = reinterpret_cast<float (*)[4]>(now.compose_inputs.data());
     auto* job_out = reinterpret_cast<compose::Job*>(now.compose_inputs.data());
@@ -296,6 +297,7 @@ void pack_compose(ListData& now, const ListData* before, bool moving, const std:
             if (at_camera(block)) {
                 eye.base_row = base_row;
                 eye.flags |= compose::kJobAtCamera;
+                eye.camera_row = sky_cameras_at + block.camera * 3u;
             }
             if (!weighted && model != nullptr && model->has_billboard) {
                 const std::uint8_t kind = model->joints[index].billboard;
@@ -410,13 +412,22 @@ float view_stretch(const Affine34& view) noexcept {
 }
 
 std::size_t compose_camera_rows(const ListData& now) noexcept {
-    return std::size_t{now.list->camera_count} * (now.compose_inverses ? 6u : 3u);
+    return std::size_t{now.list->camera_count} * (now.compose_inverses ? 9u : 6u);
 }
 
-void write_compose_cameras(const ListData& now, const std::vector<Affine34>& cameras, float (*out)[4]) noexcept {
+void write_compose_cameras(const ListData& now, const std::vector<Affine34>& cameras, float (*out)[4], const float* sky_tilt) noexcept {
     const std::uint32_t count = now.list->camera_count;
+    const std::uint32_t sky_cameras_at = count * (now.compose_inverses ? 6u : 3u);
     for (std::uint32_t c = 0; c < count; ++c) {
         std::memcpy(out[c * 3u], cameras[c].data(), 48u);
+        Affine34 sky = cameras[c];
+        for (unsigned r = 0; sky_tilt != nullptr && r < 3u; ++r) {
+            for (unsigned k = 0; k < 3u; ++k) {
+                sky[r * 4u + k] = cameras[c][r * 4u] * sky_tilt[k] + cameras[c][r * 4u + 1u] * sky_tilt[3u + k] +
+                                  cameras[c][r * 4u + 2u] * sky_tilt[6u + k];
+            }
+        }
+        std::memcpy(out[sky_cameras_at + c * 3u], sky.data(), 48u);
     }
     if (!now.compose_inverses) {
         return;

@@ -393,6 +393,7 @@ private:
         {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},  {{0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
         {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},  {{0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}}};
     bool rt_sky_drawn_ = false;  // the picture was drawn at this walk's scene begin
+    bool sky_tilt_told_ = false;  // the sky's up, as drawn and as tabled, said once (rt_sky_tilt)
     int rt_sky_face_ = -1;       // walk_view: the face being drawn, -1 none
     bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
     std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
