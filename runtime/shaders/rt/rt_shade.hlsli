@@ -912,13 +912,15 @@ float rt_hit_facing(RtHit h) {
 // list, so a cell of no more lights than that has every one looked at once: with two drawn anywhere in it, a lamp mirrored off
 // the screen was found on some frames and not on others. Lights outside the grid (over 60 m away) are not seen by bounce rays.
 static const uint kGridDrawn = 8u;
+// For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
+static const uint kGridDrawnBounce = 4u;
 // A lamp's light through the water on its way (`to`: from the surface to the lamp), where the eye is under water (the
 // lamps and what they light stand in the sea): Beer-Lambert by the water's own absorption (rt_water_absorb), red
 // taken first, so a lava vent's warm light reaches the stone and the swimmer some metres off and fades to amber.
 float3 rt_lamp_water(float3 to) {
     return rt_eye_under() ? rt_water_absorb(length(to)) : float3(1.0f, 1.0f, 1.0f);
 }
-float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint seed) {
+float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed, inout uint seed) {
     if (g_shade.grid.z == 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
@@ -935,7 +937,7 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
     float3 kept = float3(0.0f, 0.0f, 0.0f);
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint kept_slot = 0u;
-    const uint drawn = min(run.y, kGridDrawn);
+    const uint drawn = min(run.y, most);
     const float stretch = float(run.y) / float(drawn);  // of the list, each draw's
     [loop] for (uint k = 0u; k < drawn; ++k) {
         const float along = run.y > drawn ? rt_random(seed) : 0.5f;
@@ -969,6 +971,9 @@ float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint s
         }
     }
     return estimate;
+}
+float3 rt_grid_light(float3 at, float3 n, uint self, bool shadowed, inout uint seed) {
+    return rt_grid_light_of(kGridDrawn, at, n, self, shadowed, seed);
 }
 
 // ---- What a hit shows, for the real-time passes. Options:
@@ -1190,7 +1195,10 @@ float3 rt_grid_light_as(uint options, float3 at, float3 n, uint self, inout uint
     if ((options & kRtShadeLightOne) != 0u) {
         return rt_grid_light_one(at, n, self, seed);
     }
-    return (options & kRtShadeLightWhole) != 0u ? rt_grid_light_whole(at, n, self, shadowed) : rt_grid_light(at, n, self, shadowed, seed);
+    if ((options & kRtShadeLightWhole) != 0u) {
+        return rt_grid_light_whole(at, n, self, shadowed);
+    }
+    return rt_grid_light_of((options & kRtShadeLighting) != 0u ? kGridDrawnBounce : kGridDrawn, at, n, self, shadowed, seed);
 }
 
 
