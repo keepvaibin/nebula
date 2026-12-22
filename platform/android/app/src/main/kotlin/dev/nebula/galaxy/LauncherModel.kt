@@ -19,6 +19,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+/** Saves handed to Nebula, and the file's name. */
+data class SharedSaves(val uri: Uri, val name: String)
+
 /** What the importer found in a disc image (crates/nebula-import identify). */
 data class DiscIdentity(
     val supported: Boolean,
@@ -101,7 +104,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         if (driverBusy) return
         driverBusy = true
         viewModelScope.launch(Dispatchers.IO) {
-            leftoversCleared.await()
+            Leftovers.await()
             val failure = runCatching { GpuDrivers.import(app, uri) }.exceptionOrNull()
             withContext(Dispatchers.Main) {
                 driverBusy = false
@@ -129,10 +132,12 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
             modQueue.addLast(uri)
             return
         }
+        // Counted once for the files waiting behind it too (importMod calls itself for the next).
+        if (modResults.isEmpty()) ImportGate.enter()
         modProgress = 0f
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         Thread {
-            leftoversCleared.await()
+            Leftovers.await()
             // The running game reads the mods folder and writes mods.ini: none is added under it.
             val result = if (SaveTransfer.gameRunning(app)) {
                 ModImportResult(false, "", "", "", app.getString(R.string.CloseGameFirst), app.getString(R.string.GameRunning))
@@ -149,6 +154,7 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     modResult = if (modResults.size == 1) modResults[0].second else together(modResults)
                     modResults.clear()
+                    ImportGate.leave()
                 }
             }
         }.start()
@@ -178,6 +184,10 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty() || screen == Screen.Import) return
         viewModelScope.launch(Dispatchers.IO) {
             val kinds = uris.groupBy { runCatching { DropKind.of(app, it) }.getOrDefault(DropKind.Mod) }
+            // Saves another app handed to Nebula replace the player's only after a yes (Settings > Import saves asks its own).
+            val saves = kinds[DropKind.Saves]?.firstOrNull()
+            val replaces = saves != null && SaveTransfer.hasSaves(app)
+            val savesName = saves?.let { DropKind.nameAndSize(app, it).first }.orEmpty()
             withContext(Dispatchers.Main) {
                 kinds[DropKind.Disc]?.firstOrNull()?.let {
                     choose(it)
@@ -187,13 +197,18 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
                     transferResult = TransferResult(false, app.getString(R.string.SetUpFirstTitle), app.getString(R.string.SetUpFirstText))
                     return@withContext
                 }
-                kinds[DropKind.Saves]?.firstOrNull()?.let { importSaves(it) }
+                if (saves != null) {
+                    if (replaces) sharedSaves = SharedSaves(saves, savesName) else importSaves(saves)
+                }
                 kinds[DropKind.Miis]?.let { importMiis(it) }
                 // An app with no mod support takes no mod.
                 if (BuildConfig.MODS) kinds[DropKind.Mod]?.forEach { importMod(it) }
             }
         }
     }
+
+    /** Saves shared to Nebula or dropped on it, waiting for the player's yes before they replace the ones there. */
+    var sharedSaves by mutableStateOf<SharedSaves?>(null)
 
     /** A save export or import under way. */
     var saveBusy by mutableStateOf(false)
@@ -221,14 +236,17 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
     fun importMiis(uris: List<Uri>) {
         if (miiBusy || uris.isEmpty()) return
         miiBusy = true
-        viewModelScope.launch(Dispatchers.IO) {
+        ImportGate.enter()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
             val result = runCatching { MiiImport.import(app, uris) }
                 .getOrElse { TransferResult(false, app.getString(R.string.MiisFailed), it.message ?: app.getString(R.string.UnknownError)) }
-            withContext(Dispatchers.Main) {
+            main.post {
+                ImportGate.leave()
                 miiBusy = false
                 transferResult = result
             }
-        }
+        }.start()
     }
 
     /** Every save as one .zip at [uri] (the place the player chose). */
@@ -243,26 +261,50 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportSaves(uri: Uri) = transferSaves { SaveTransfer.export(app, uri) }
+    fun exportSaves(uri: Uri) = transferSaves(imports = false) { SaveTransfer.export(app, uri) }
 
     /** The saves in the file at [uri] in place of the game's (the saves in place are backed up first). */
-    fun importSaves(uri: Uri) = transferSaves { SaveTransfer.import(app, uri, install?.gameId.orEmpty()) }
+    fun importSaves(uri: Uri) = transferSaves(imports = true) { SaveTransfer.import(app, uri, install?.gameId.orEmpty()) }
 
-    private fun transferSaves(work: () -> TransferResult) {
+    /** The saves as they were before the last import. */
+    fun putBackSaves() = transferSaves(imports = true) { SaveTransfer.putBack(app) }
+
+    /** The newest copy taken before an import (Settings offers to put it back), or null. */
+    var saveBackup by mutableStateOf<java.io.File?>(null)
+        private set
+
+    fun refreshSaveBackup() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val newest = SaveTransfer.newestBackup(GameFiles.data(app))
+            withContext(Dispatchers.Main) { saveBackup = newest }
+        }
+    }
+
+    // A thread of its own, as the mod import's: it runs to its end though its launcher goes, and opens Play again then.
+    private fun transferSaves(imports: Boolean, work: () -> TransferResult) {
         if (saveBusy) return
         saveBusy = true
-        viewModelScope.launch(Dispatchers.IO) {
-            leftoversCleared.await()
-            val result = runCatching(work).getOrElse {
-                TransferResult(false, app.getString(R.string.SavesFailed), it.message ?: app.getString(R.string.UnknownError))
+        if (imports) ImportGate.enter()
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            var result: TransferResult? = null
+            try {
+                Leftovers.await()
+                result = runCatching(work).getOrElse {
+                    TransferResult(false, app.getString(R.string.SavesFailed), it.message ?: app.getString(R.string.UnknownError))
+                }
+            } finally {
+                if (imports) main.post { ImportGate.leave() }
             }
             val saves = Storage.saveBytes(app)
-            withContext(Dispatchers.Main) {
+            val newest = SaveTransfer.newestBackup(GameFiles.data(app))
+            main.post {
                 saveBusy = false
                 saveBytes = saves
+                saveBackup = newest
                 transferResult = result
             }
-        }
+        }.start()
     }
 
     fun updateRecordNextRun(value: Boolean) {
@@ -272,21 +314,10 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
 
     val imports = Imports.state
 
-    /** Open until the imports' leftovers are cleared (P-096): every import waits for it, off the main thread. */
-    private val leftoversCleared = java.util.concurrent.CountDownLatch(1)
-
     init {
-        // Saves a cut-off save import moved aside go back before anything can start the game (one rename).
-        Leftovers.restoreSaves(GameFiles.saves(app))
-        // An import's copy the app's end cut off, and saves it moved aside: none of these imports runs before this
-        // model, and each waits for the clear. Off the main thread: a mod's copy can be gigabytes.
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                Leftovers.clear(GameFiles.data(app), GameFiles.saves(app))
-            } finally {
-                leftoversCleared.countDown()
-            }
-        }
+        // An import's copy the app's end cut off, and saves it moved aside (P-096). Off the main thread: a mod's copy
+        // can be gigabytes; every import waits for it.
+        Leftovers.atStart(GameFiles.data(app), GameFiles.saves(app))
         if (Imports.state.value is ImportState.Running) {
             screen = Screen.Import
         } else {
@@ -544,8 +575,14 @@ class LauncherModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** From the launcher's activity, so the game joins its task and ends back here. */
-    fun launchGame(activity: Context) {
+    fun launchGame(activity: Context): Boolean {
+        // The game reads what an import is writing: it starts after.
+        ImportGate.playRefusal(Imports.state.value is ImportState.Running)?.let { why ->
+            transferResult = TransferResult(false, app.getString(R.string.ImportRunning), app.getString(why))
+            return false
+        }
         activity.startActivity(GameLaunch.intent(activity))
+        return true
     }
 
     private fun checkLastRun() {

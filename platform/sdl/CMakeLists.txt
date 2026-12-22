@@ -346,7 +346,8 @@ target_sources(galaxy_render_vk PRIVATE ${rt}/render/core/rt_records.cpp ${rt}/r
 # Vulkan back end and galaxy_rt_walk; platform/linux/check_sdl_sources.py holds this list to that one). NEBULA_RT_HOST makes
 # the render core call the frame graph. The shaders: GALAXY_RT_SHADER_DIR_SPIRV, the folder of rt_shaders_spirv.h
 # (tools/dev/compile_rt_shaders.py spirv, with a dxc that writes SPIR-V). A build without them holds none: ray tracing
-# never starts and galaxy_rt_vk_context_tests fails on a device that can trace. Android has no tracer (rt_active.h);
+# never starts and galaxy_rt_vk_context_tests fails on a device that can trace. A build that makes a package with ray
+# tracing (NEBULA_REQUIRE_RT, a CMake or environment variable) stops without them. Android has no tracer (rt_active.h);
 # Apple's has its own Metal back end (platform/apple/metal.cmake).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(GALAXY_RT_SHADER_DIR_SPIRV "" CACHE PATH "Folder of rt_shaders_spirv.h (tools/dev/compile_rt_shaders.py spirv)")
@@ -374,6 +375,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         endif()
         target_include_directories(galaxy_render_vk PRIVATE "${GALAXY_RT_SHADER_DIR_SPIRV}")
         target_compile_definitions(galaxy_render_vk PRIVATE GALAXY_RT_SPIRV=1)
+    elseif(NEBULA_REQUIRE_RT OR "$ENV{NEBULA_REQUIRE_RT}" MATCHES "^(ON|on|1|TRUE|true|YES|yes|Y|y)$")
+        message(FATAL_ERROR "No GALAXY_RT_SHADER_DIR_SPIRV: this build makes a package with ray tracing (NEBULA_REQUIRE_RT), "
+                            "and without the tracer's shaders the program would hold no ray tracer")
     else()
         message(WARNING "No GALAXY_RT_SHADER_DIR_SPIRV: the Vulkan renderer holds no tracer shaders, ray tracing will not "
                         "start and galaxy_rt_vk_context_tests fails on a ray-tracing device")

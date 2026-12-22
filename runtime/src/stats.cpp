@@ -3,6 +3,7 @@
 #include "galaxy/atomic_file.h"
 #include "galaxy/runtime_settings.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
@@ -187,9 +188,10 @@ void start_writer_locked(State& s) {
     s.wake.notify_all();
 }
 
-// Reads the file into `s`. Missing: an empty store. Unreadable: the backup's counts are shown, and load_failed holds
-// every write back (RC1). Lines that cannot be read: kept, each name's count taken from the backup, a clean file
-// written. A read after a failed one adds the session's counts to the file's.
+// Reads the file into `s`. Missing: an empty store. Held: the backup's counts are shown, and load_failed holds every
+// write back (RC1). Damaged (lines that cannot be read, or less than the backup holds: a file left empty or cut off;
+// counts only grow): the unreadable lines are kept, each name's count taken from the backup, the file kept aside and a
+// clean one written. A read after a failed one adds the session's counts to the file's.
 void read_store_locked(State& s) {
     const std::filesystem::path file = file_path_locked(s);
     if (!file.empty() && !s.loaded) (void)io::remove_stale_temporaries(file.parent_path());
@@ -214,6 +216,25 @@ void read_store_locked(State& s) {
     if (!file.empty() && io::read_file(backup_path_of(file), backup_text) == io::ReadResult::Found) {
         backup = parse_store(backup_text, {});
         backup_read = true;
+    }
+    // Cut off between two lines, or inside a number: every line it has reads.
+    bool cut = false;
+    if (result == io::ReadResult::Found && parsed.bad_lines == 0u && backup_read) {
+        for (const auto& [name, value] : backup.counters) {
+            const auto it = parsed.counters.find(name);
+            cut = cut || it == parsed.counters.end() || it->second < value;
+        }
+        for (const std::string& line : backup.kept) {
+            if (std::find(parsed.kept.begin(), parsed.kept.end(), line) == parsed.kept.end()) {
+                parsed.kept.push_back(line);
+                cut = true;
+            }
+        }
+        if (cut) {
+            std::cerr << "[stats] " << file_name
+                      << " holds less than its backup: the backup's counts are taken and a clean file written\n";
+            use_backup = true;
+        }
     }
     if (use_backup && backup_read) {
         for (const auto& [name, value] : backup.counters) {
@@ -250,21 +271,16 @@ void read_store_locked(State& s) {
         if (was_failed) start_writer_locked(s);
         return;
     }
-    if (parsed.bad_lines != 0u || was_failed) {
+    if (parsed.bad_lines != 0u || cut) {
+        (void)io::keep_damaged(file, text);
+    }
+    if (parsed.bad_lines != 0u || cut || was_failed) {
         start_writer_locked(s);
         return;
     }
-    // The last good file: refreshed only by a clean file whose every count is at least the backup's (counts only
-    // grow, so a file with less was cut short, and the backup is what it lost).
-    bool covers_backup = true;
-    for (const auto& [name, value] : backup.counters) {
-        const auto it = s.counters.find(name);
-        covers_backup = covers_backup && it != s.counters.end() && it->second >= value;
-    }
-    if (!text.empty() && (!backup_read || (covers_backup && backup_text != text))) {
+    // The last good file: refreshed only by a clean file.
+    if (!text.empty() && (!backup_read || backup_text != text)) {
         (void)io::write_file_atomically(backup_path_of(file), text);
-    } else if (!covers_backup) {
-        std::cerr << "[stats] " << file_name << " holds less than its backup: the backup is kept as it is\n";
     }
 }
 

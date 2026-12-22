@@ -29,6 +29,8 @@ object SaveTransfer {
     private const val MAX_FILE_BYTES = 16L shl 20
     private const val MAX_TOTAL_BYTES = 64L shl 20
     private const val BACKUPS_KEPT = 5
+    private const val BACKUP_NAME = "Saves before import "
+    private const val NEBULA_SAVE_FORMAT = 5L    // SaveDataHandler.cpp cVersion
     private val SAVE_NAMES = Regex("^(Nebula\\.sav|GameData\\.bin)(\\.[0-9]+|\\.v2)?$")
 
     fun gameRunning(context: Context): Boolean =
@@ -84,7 +86,51 @@ object SaveTransfer {
     private fun isZip(bytes: ByteArray) = bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
         bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
 
-    /** Replaces the saves with those in the file at [uri] (a .zip, Nebula.sav or GameData.bin). */
+    /** The newest copy of the saves taken before an import, or null: what Put back earlier saves goes back to. */
+    fun newestBackup(data: File): File? =
+        File(data, "save-backups").listFiles { f -> f.isFile && f.name.startsWith(BACKUP_NAME) && f.name.endsWith(".zip") }
+            ?.maxByOrNull { it.name }
+
+    /** The saves as [newestBackup] holds them, the whole folder; the saves in place are backed up first. */
+    @Synchronized
+    fun putBack(context: Context): TransferResult {
+        if (gameRunning(context)) {
+            return TransferResult(false, context.getString(R.string.GameRunning), context.getString(R.string.CloseGameFirst))
+        }
+        val taken = restoreNewest(GameFiles.data(context), GameFiles.saves(context), context::getString) ?: return noSavesYet(context)
+        val date = java.text.DateFormat.getDateTimeInstance().format(taken)
+        return TransferResult(true, context.getString(R.string.SavesPutBack), context.getString(R.string.SavesPutBackText, date))
+    }
+
+    /** [putBack]'s files: when the copy put back was taken, null when there is none. [text] says what failed. */
+    internal fun restoreNewest(data: File, saves: File, text: (Int) -> String): Date? {
+        val backup = newestBackup(data) ?: return null
+        val incoming = File(data, "${Leftovers.SAVE_INCOMING}${System.nanoTime()}")
+        try {
+            // Read before the saves in place are backed up: that keeps only the newest copies.
+            val entries = unzipAll(backup.readBytes(), text)
+            val staged = File(incoming, "saves")
+            write(staged, entries)
+            val taken = Date(backup.lastModified())
+            backUp(data, saves, text)
+            replaceSaves(saves, staged, text)
+            return taken
+        } finally {
+            incoming.deleteRecursively()
+        }
+    }
+
+    private fun write(folder: File, entries: List<Pair<String, ByteArray>>) {
+        folder.mkdirs()
+        for ((path, content) in entries) {
+            val file = File(folder, path)
+            file.parentFile?.mkdirs()
+            file.writeBytes(content)
+        }
+    }
+
+    /** Replaces the saves with those in the file at [uri] (a .zip, Nebula.sav or GameData.bin). One at a time in the process. */
+    @Synchronized
     fun import(context: Context, uri: Uri, gameId: String): TransferResult {
         if (gameRunning(context)) {
             return TransferResult(false, context.getString(R.string.GameRunning), context.getString(R.string.CloseGameFirst))
@@ -112,13 +158,9 @@ object SaveTransfer {
             }
             // Each save is checked as the game checks it before anything in place changes.
             for ((path, content) in saves) {
-                val problem = if (path.substringAfterLast('/').startsWith("Nebula.sav")) {
-                    if (singleFileName(content) == "Nebula.sav") null
-                    else context.getString(R.string.NotNebulaSave, path.substringAfterLast('/'))
-                } else {
-                    validGameData(content)?.let { context.getString(it) }
-                }
-                if (problem != null) return TransferResult(false, context.getString(R.string.SaveDamaged), problem)
+                val name = path.substringAfterLast('/')
+                val problem = saveProblem(name, content) ?: continue
+                return TransferResult(false, context.getString(R.string.SaveDamaged), context.getString(problem, name))
             }
             val miis = files.firstOrNull { it.first == MII_LIBRARY }
             if (miis != null && !String(miis.second, Charsets.UTF_8).startsWith(MII_LIBRARY_FORMAT)) {
@@ -126,9 +168,9 @@ object SaveTransfer {
             }
             val staged = File(incoming, "saves")
             stage(GameFiles.saves(context), staged, files.filter { it.first !in PROGRESS })
-            val backedUp = backUp(context)
+            val backedUp = backUp(GameFiles.data(context), GameFiles.saves(context), context::getString)
             val placed = saves.joinToString(", ") { it.first.substringAfterLast('/') }
-            replaceSaves(context, GameFiles.saves(context), staged)
+            replaceSaves(GameFiles.saves(context), staged, context::getString)
             handOver(data, progress)
             return TransferResult(
                 true, context.getString(R.string.SavesImported),
@@ -138,6 +180,33 @@ object SaveTransfer {
         } finally {
             incoming.deleteRecursively()
         }
+    }
+
+    /** What is wrong with the save file [name] holding [content], as the text that says it; null when the game reads it. */
+    @StringRes
+    internal fun saveProblem(name: String, content: ByteArray): Int? =
+        if (name.startsWith("Nebula.sav")) nebulaSaveProblem(content) else validGameData(content)
+
+    // Nebula.sav as the game checks it before it reads one (SaveDataHandler.cpp readNative), little-endian: "NBSV", the
+    // format (4 or 5), the CRC-32 of all after the 16-byte header, the file count; a 20-byte row per file, its size the
+    // last four; the files after the table.
+    @StringRes
+    private fun nebulaSaveProblem(d: ByteArray): Int? {
+        if (singleFileName(d) != "Nebula.sav") return R.string.NotNebulaSave
+        val header = java.nio.ByteBuffer.wrap(d).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun u32(at: Int) = header.getInt(at).toLong() and 0xFFFFFFFFL
+        val version = u32(4)
+        if (version > NEBULA_SAVE_FORMAT) return R.string.NebulaSaveNewer
+        val count = u32(12)
+        val check = java.util.zip.CRC32().apply { update(d, 16, d.size - 16) }.value
+        if (version < 4 || count > (d.size - 16) / 20 || check != u32(8)) return R.string.NebulaSaveDamaged
+        var place = 16 + count * 20
+        for (i in 0 until count.toInt()) {
+            val size = u32(16 + i * 20 + 16)
+            if (size > d.size - place) return R.string.NebulaSaveDamaged
+            place += size
+        }
+        return null
     }
 
     // Save files under the save folder (not tmp/), by their path inside it.
@@ -196,20 +265,16 @@ object SaveTransfer {
                 }
             }
         }
-        for ((path, content) in files) {
-            val file = File(staged, path)
-            file.parentFile?.mkdirs()
-            file.writeBytes(content)
-        }
+        write(staged, files)
     }
 
     // The .zip's files under the save folder's own top folders, with one shared outer folder (a zipped "saves", or "nand" from earlier builds) taken
     // off. Paths that leave the folder, and sizes past any save's, refuse the whole file.
     private fun unzipSaves(context: Context, bytes: ByteArray): List<Pair<String, ByteArray>> {
-        return savePaths(unzipAll(context, bytes))
+        return savePaths(unzipAll(bytes, context::getString))
     }
 
-    private fun unzipAll(context: Context, bytes: ByteArray): List<Pair<String, ByteArray>> {
+    private fun unzipAll(bytes: ByteArray, text: (Int) -> String): List<Pair<String, ByteArray>> {
         val entries = ArrayList<Pair<String, ByteArray>>()
         var total = 0L
         ZipInputStream(bytes.inputStream()).use { zip ->
@@ -217,10 +282,10 @@ object SaveTransfer {
                 val entry = zip.nextEntry ?: break
                 if (entry.isDirectory) continue
                 val path = entry.name.replace('\\', '/').trimStart('/')
-                if (path.split('/').any { it == ".." || it.isEmpty() }) throw IOException(context.getString(R.string.ZipOutside))
-                val content = readAtMost(zip, MAX_FILE_BYTES) ?: throw IOException(context.getString(R.string.ZipTooLarge))
+                if (path.split('/').any { it == ".." || it.isEmpty() }) throw IOException(text(R.string.ZipOutside))
+                val content = readAtMost(zip, MAX_FILE_BYTES) ?: throw IOException(text(R.string.ZipTooLarge))
                 total += content.size
-                if (total > MAX_TOTAL_BYTES) throw IOException(context.getString(R.string.ZipTooLarge))
+                if (total > MAX_TOTAL_BYTES) throw IOException(text(R.string.ZipTooLarge))
                 entries += path to content
             }
         }
@@ -347,28 +412,29 @@ object SaveTransfer {
     }
 
     // The saves in place as save-backups/Saves before import <time>.zip; the newest five are kept. False: none to keep.
-    private fun backUp(context: Context): Boolean {
-        val files = saveFiles(GameFiles.saves(context))
+    private fun backUp(data: File, saves: File, text: (Int) -> String): Boolean {
+        val files = saveFiles(saves)
         if (files.isEmpty()) return false
-        val folder = File(GameFiles.data(context), "save-backups")
+        val folder = File(data, "save-backups")
         folder.mkdirs()
-        val stamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.ROOT).format(Date())
-        val backup = File(folder, "Saves before import $stamp.zip")
+        // To the millisecond: two in one second are two files, and the names sort by age.
+        val stamp = SimpleDateFormat("yyyy-MM-dd HHmmss-SSS", Locale.ROOT).format(Date())
+        val backup = File(folder, "$BACKUP_NAME$stamp.zip")
         val writing = File(folder, ".${backup.name}${Leftovers.WRITING}")
         writing.outputStream().use { zip(files, it) }
-        if (!writing.renameTo(backup)) throw IOException(context.getString(R.string.BackupFailed))
-        folder.listFiles { f -> f.name.startsWith("Saves before import ") }.orEmpty()
+        if (!writing.renameTo(backup)) throw IOException(text(R.string.BackupFailed))
+        folder.listFiles { f -> f.name.startsWith(BACKUP_NAME) }.orEmpty()
             .sortedByDescending { it.name }.drop(BACKUPS_KEPT).forEach { it.delete() }
         return true
     }
 
     // The staged folder becomes the save folder: renames, so a failure leaves the old saves whole.
-    private fun replaceSaves(context: Context, saveFolder: File, staged: File) {
+    private fun replaceSaves(saveFolder: File, staged: File, text: (Int) -> String) {
         val old = File(saveFolder.parentFile, "${Leftovers.SAVES_REPLACED}${System.nanoTime()}")
-        if (saveFolder.exists() && !saveFolder.renameTo(old)) throw IOException(context.getString(R.string.SaveFolderFailed))
+        if (saveFolder.exists() && !saveFolder.renameTo(old)) throw IOException(text(R.string.SaveFolderFailed))
         if (!staged.renameTo(saveFolder)) {
             old.renameTo(saveFolder)
-            throw IOException(context.getString(R.string.SaveFolderFailed))
+            throw IOException(text(R.string.SaveFolderFailed))
         }
         old.deleteRecursively()
     }

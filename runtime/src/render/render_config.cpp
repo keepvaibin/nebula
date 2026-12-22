@@ -15,7 +15,6 @@
 #include <array>
 #include <bit>
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 #include <cerrno>
 #include <cctype>
@@ -661,15 +660,8 @@ RenderConfig get_render_config() {
 
 namespace {
 std::atomic<bool> s_frame_generation_running{false};
-std::atomic<bool> s_frame_generation_allowed{false};
-// When the game's latest frame generation report came (steady clock, ms; 0 none yet).
-std::atomic<std::int64_t> s_frame_generation_report_ms{0};
-constexpr std::int64_t kFrameGenerationReportMs = 100;
-
-std::int64_t steady_ms() noexcept {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+std::atomic<bool> s_frame_generation_reported{false};  // on the frame the game is making
+std::atomic<bool> s_frame_generation_allowed{false};   // on the frame whose picture is shown
 }  // namespace
 
 void set_frame_generation_running(bool running) noexcept {
@@ -679,15 +671,16 @@ void set_frame_generation_running(bool running) noexcept {
 bool frame_generation_running() noexcept { return s_frame_generation_running.load(std::memory_order_relaxed); }
 
 void note_frame_generation_allowed(bool allowed) noexcept {
-    s_frame_generation_allowed.store(allowed, std::memory_order_relaxed);
-    s_frame_generation_report_ms.store(steady_ms(), std::memory_order_relaxed);
+    s_frame_generation_reported.store(allowed, std::memory_order_relaxed);
 }
 
-bool frame_generation_allowed() noexcept {
-    const std::int64_t at = s_frame_generation_report_ms.load(std::memory_order_relaxed);
-    return s_frame_generation_allowed.load(std::memory_order_relaxed) && at != 0 &&
-           steady_ms() - at < kFrameGenerationReportMs;
+bool take_frame_generation_report() noexcept { return s_frame_generation_reported.exchange(false, std::memory_order_relaxed); }
+
+void set_frame_generation_allowed(bool allowed) noexcept {
+    s_frame_generation_allowed.store(allowed, std::memory_order_relaxed);
 }
+
+bool frame_generation_allowed() noexcept { return s_frame_generation_allowed.load(std::memory_order_relaxed); }
 
 RenderTimingConfig resolve_frame_timing_config_from_environment() {
     return RenderTimingConfig{};
@@ -758,15 +751,10 @@ void publish_render_config(const RenderConfig& cfg) {
     s_lock.unlock();
 }
 
-// config.ini whole; nothing when it is not there or cannot be read.
+// config.ini whole; nothing when it is not there or cannot be read now (galaxy/atomic_file.h).
 std::optional<std::string> read_config_file(const std::filesystem::path& path) {
-    if (path.empty()) return std::nullopt;
-    FILE* const file = galaxy::open_path(path, "rb");
-    if (file == nullptr) return std::nullopt;
     std::string text;
-    char part[4096];
-    for (std::size_t count = 0; (count = std::fread(part, 1u, sizeof(part), file)) != 0u;) text.append(part, count);
-    std::fclose(file);
+    if (io::read_file(path, text) != io::ReadResult::Found) return std::nullopt;
     return text;
 }
 
@@ -812,7 +800,19 @@ void load_render_config_from_file() {
     std::error_code missing;
     s_first_start.store(!path.empty() && !std::filesystem::exists(path, missing) && !missing, std::memory_order_relaxed);
     ConfigFile file{get_render_config_chosen(), {}, 0u};
-    file = read_config_text(read_config_file(path).value_or(std::string()), file);
+    std::string text;
+    std::error_code why;
+    const io::ReadResult read = io::read_file(path, text, &why);
+    file = read_config_text(text, file);
+    // A file that cannot be read now (another program holds it, the drive answers with an error): the game runs on these
+    // first values and nothing is written over it until it has been read (read_held_render_config).
+    if (read == io::ReadResult::Held) {
+        std::fprintf(stderr, "[settings] config.ini cannot be read now (%s): nothing is written over it until it can be\n",
+                     why.message().c_str());
+        io::hold_writes(path);
+    } else {
+        io::allow_writes(path);
+    }
     s_file_output_lines.store(file.output_lines, std::memory_order_relaxed);
     // This start runs on what the file names.
     file.render.gpu = file.start.gpu;
@@ -863,6 +863,28 @@ void apply_benchmark_presenting(RenderConfig& cfg) noexcept {
     cfg.max_fps = kUnlimitedFrameRate;
 }
 
+namespace {
+// config.ini's text taken over the live settings. The device was created on the session's GPU by its renderer, so the
+// file's are for the next start. `outside`: a change made outside the game, the newer choice of those two too.
+void take_config_text(const std::string& text, std::uint64_t write_time, bool outside, const ui::CommitToken& token) {
+    const ConfigFile file = read_config_text(text, {get_render_config_chosen(), {}, 0u});
+    s_file_output_lines.store(file.output_lines, std::memory_order_relaxed);
+    set_render_config(file.render, token);
+
+    s_lock.lock();
+    s_config_write_time = write_time;
+    if (outside || !s_gpu_chosen_here) {
+        s_file_gpu = file.start.gpu;
+        s_gpu_chosen_here = false;
+    }
+    if (outside || !s_renderer_chosen_here) {
+        s_file_renderer = file.start.renderer;
+        s_renderer_chosen_here = false;
+    }
+    s_lock.unlock();
+}
+}  // namespace
+
 bool reload_render_config_if_changed() {
     const std::filesystem::path path = config_path();
     const std::uint64_t write_time = file_write_time(path);
@@ -874,20 +896,24 @@ bool reload_render_config_if_changed() {
     }
     const std::optional<std::string> text = read_config_file(path);
     if (!text) {
-        return false;  // Being replaced; the next check reads it.
+        return false;  // Being replaced or held; the next check reads it.
     }
-    // The device was created on the session's GPU by its renderer; a new choice is for the next start.
-    const ConfigFile file = read_config_text(*text, {get_render_config_chosen(), {}, 0u});
-    s_file_output_lines.store(file.output_lines, std::memory_order_relaxed);
-    set_render_config(file.render, ui::StartupLoader::token());
+    take_config_text(*text, write_time, true, ui::StartupLoader::token());
+    io::allow_writes(path);
+    return true;
+}
 
-    s_lock.lock();
-    s_config_write_time = write_time;
-    s_file_gpu = file.start.gpu;
-    s_gpu_chosen_here = false;  // an edit made outside the game is the newer choice
-    s_file_renderer = file.start.renderer;
-    s_renderer_chosen_here = false;
-    s_lock.unlock();
+bool read_held_render_config() {
+    const std::filesystem::path path = config_path();
+    if (!io::writes_held(path)) return true;
+    std::string text;
+    const io::ReadResult read = io::read_file(path, text);
+    if (read == io::ReadResult::Held) return false;
+    if (read == io::ReadResult::Found) {
+        take_config_text(text, file_write_time(path), false, ui::StartupLoader::token());
+        std::fprintf(stderr, "[settings] config.ini can be read now: its settings are taken\n");
+    }
+    io::allow_writes(path);
     return true;
 }
 
@@ -900,7 +926,7 @@ bool save_render_config_to_file() {
         return false;  // a benchmark's settings are its own, never the player's file
     }
     const std::filesystem::path path = config_path();
-    if (path.empty() || !settings::finish_commit(path.parent_path())) {
+    if (path.empty() || !settings::finish_commit(path.parent_path()) || !read_held_render_config()) {
         return false;
     }
     const std::lock_guard<std::mutex> writing(settings::files_mutex());

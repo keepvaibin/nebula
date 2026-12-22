@@ -165,6 +165,8 @@ public:
     void unconfirmed(const SettingsValues* before) override {
         waiting = before != nullptr;
         if (before != nullptr) waiting_before = *before;
+        galaxy::hold_unconfirmed_input_mode(before != nullptr ? std::optional<galaxy::RuntimeInputMode>(before->runtime.input_mode)
+                                                              : std::nullopt);
     }
 
     const fs::path& folder() const { return folder_; }
@@ -501,6 +503,44 @@ void rebuild_failures(TestHost& host) {
 }
 
 // ---- A change of the display, until the player keeps it.
+// Row 887: an input mode that leaves the controller it was chosen with dead is kept only when the player says so.
+void input_mode(TestHost& host) {
+    using galaxy::RuntimeInputMode;
+    const std::optional<input::DeviceKey> pad = input::DeviceKey{input::ControlScheme::Xbox, 0u};
+    const std::optional<input::DeviceKey> keyboard = input::DeviceKey{};
+    expect(input_mode_asks(RuntimeInputMode::KeyboardMouse, pad) && input_mode_asks(RuntimeInputMode::RealWiimote, pad) &&
+               input_mode_asks(RuntimeInputMode::WiimoteMotion, pad),
+           "keyboard and mouse only or a Wii Remote mode chosen with a controller is asked about");
+    expect(!input_mode_asks(RuntimeInputMode::KeyboardMouse, keyboard) &&
+               !input_mode_asks(RuntimeInputMode::KeyboardMouse, std::nullopt) && !input_mode_asks(RuntimeInputMode::Auto, pad) &&
+               !input_mode_asks(RuntimeInputMode::Controller, pad),
+           "chosen with the keyboard or the mouse, or a mode that keeps the pad: no question");
+    for (const bool keep : {true, false}) {
+        host.reset();
+        const RuntimeInputMode was = host.live().runtime.input_mode;
+        const auto written = [&](RuntimeInputMode mode) {
+            return whole(host.folder() / "runtime_settings.ini")
+                       .find(std::string("input_mode=") + galaxy::runtime_input_mode_name(mode) + "\n") != std::string::npos;
+        };
+        SettingsTransaction draft;
+        draft.begin(host);
+        draft.draft().runtime.input_mode = RuntimeInputMode::KeyboardMouse;
+        expect(draft.apply(host) == Outcome::Applied && draft.confirming(), "the input mode is asked about");
+        expect(host.live().runtime.input_mode == RuntimeInputMode::KeyboardMouse, "and runs meanwhile");
+        expect(written(was), "the files hold the mode that worked while the question waits");
+        expect(galaxy::save_runtime_settings_to_file() && written(was), "also after a save made for something else");
+        if (keep) {
+            draft.keep(host);
+            expect(galaxy::save_runtime_settings_to_file() && written(RuntimeInputMode::KeyboardMouse), "kept: the next save has it");
+        } else {
+            draft.go_back(host);
+            expect(host.live().runtime.input_mode == was && written(was), "undone: the old mode runs and is in the files");
+        }
+        expect(!draft.confirming() && !host.waiting, "answered");
+    }
+    std::printf("settings transaction: the input mode is asked about, kept or undone\n");
+}
+
 void confirm(TestHost& host) {
     for (const bool keep : {true, false}) {
         host.reset();
@@ -1290,6 +1330,7 @@ int main(int count, char** arguments) {
         write_failures(host);
         rebuild_failures(host);
         confirm(host);
+        input_mode(host);
         display_given_up_while_written(host);
         from_outside(host);
         during_a_write(host);

@@ -2717,6 +2717,17 @@ void RenderCore::rt_review_hidden() {
                 continue;
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
+            const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
+            const std::uint32_t site = (vertex & NEBULA_PROGRAM_SITE) != 0u ? rt_site_shader(vertex) : 0u;
+            // The rim of light round the player where a surface hides him (PlayerModel's behind pass in the enhanced and
+            // traced looks): drawn before the opaque end, the traced picture covered it and nothing showed him. It goes
+            // as the fill does: at its place it parks the bit where he is behind, his visible draws clear it (it is not
+            // one of them), and it is drawn over the traced picture where the bit stands.
+            if (site == NEBULA_SHADER_SILHOUETTE_RIM) {
+                held.push_back(i);
+                rt_->frame_fill_items.push_back(i);
+                continue;
+            }
             // Every form of his visible surface, blended or not (Boo Mario's see-through body, a powered form's
             // sheen): drawn again it passes where it is in front of the depth (its own, or the ground behind a form
             // that writes none; rt_zero_depth_func). Opaque forms alone were taken, and the fill's mark and a drop
@@ -2729,8 +2740,6 @@ void RenderCore::rt_review_hidden() {
                 }
             }
             const bool tested = (state & kRtDepthTest) != 0u, coloured = (state & kRtColourWrite) != 0u;
-            const std::uint64_t vertex = registries_.pipeline(item.pipeline).desc.vertex;
-            const std::uint32_t site = (vertex & NEBULA_PROGRAM_SITE) != 0u ? rt_site_shader(vertex) : 0u;
             if (core::rt_held_over(site, blended, tested, coloured, false)) {
                 held.push_back(i);  // fur's shells: their mesh is the skin's own, whose look says nothing of them
                 continue;
@@ -2747,6 +2756,7 @@ void RenderCore::rt_review_hidden() {
     }
     std::sort(held.begin(), held.end());
     std::sort(rt_->frame_zero_items.begin(), rt_->frame_zero_items.end());
+    std::sort(rt_->frame_fill_items.begin(), rt_->frame_fill_items.end());
 }
 
 const std::vector<std::uint32_t>* RenderCore::rt_take_held_overlays() noexcept {
@@ -2759,6 +2769,14 @@ const std::vector<std::uint32_t>* RenderCore::rt_take_held_overlays() noexcept {
 
 bool RenderCore::rt_zeroes_stencil(std::uint32_t draw) const noexcept {
     return rt_ != nullptr && std::binary_search(rt_->frame_zero_items.begin(), rt_->frame_zero_items.end(), draw);
+}
+
+bool RenderCore::rt_fills_in(const NebulaFramePass& pass) const noexcept {
+    if (rt_ == nullptr) {
+        return false;
+    }
+    const auto first = std::lower_bound(rt_->frame_fill_items.begin(), rt_->frame_fill_items.end(), pass.first_item);
+    return first != rt_->frame_fill_items.end() && *first < pass.first_item + pass.item_count;
 }
 
 bool RenderCore::rt_zeroes_in(const NebulaFramePass& pass) const noexcept {
@@ -4512,7 +4530,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         *water_out++ = c;  // a list, corner by corner
                     }
                 };
-                if (!registries_.with_live_mesh(item.mesh, copy_water) || corners == 0u) {
+                // As the raster draws it: a kept shape's corners moved at this picture's time (walk_kept_shapes).
+                if (!with_walk_mesh(item.mesh, copy_water) || corners == 0u) {
                     ++rt_->frame_left[3];
                     if (over_budget) {
                         tell_left(item, site_clear ? "no structure: the site arena's room, water" : "no structure: the site arena's room, a solid");

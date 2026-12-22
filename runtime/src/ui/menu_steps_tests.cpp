@@ -2,21 +2,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The steps a mod UI test is written in (galaxy/ui/menu_steps.h), on the menu itself with the mods those tests use: each
 // screen the tests walk is reached and answered by name. A step that cannot be done changes nothing and says what shows.
+#include "galaxy/achievements.h"
 #include "galaxy/mod_log.h"
 #include "galaxy/mods.h"
 #include "galaxy/render_api.h"
+#include "galaxy/save_transfer.h"
+#include "galaxy/stats.h"
 #include "galaxy/test_temp.h"
 #include "galaxy/ui/menu_steps.h"
 #include "galaxy/ui/settings_tabs.h"
 #include "galaxy/ui/settings_threads.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <luma_modlog.h>
+#include <nebula_save_import.h>
 #include <set>
 #include <string>
 #include <thread>
@@ -134,6 +139,90 @@ void places() {
     expect(menu_place({SettingsWindow::ModQuestion, SettingsScreen::ModPage}, true, 5u) == "mod_question", "a question hides its screen");
 }
 }  // namespace
+
+// A Nebula.sav of format 5 with one user's game data and config, its bytes from `seed`.
+std::vector<std::uint8_t> native_save(std::uint8_t seed) {
+    const std::pair<const char*, std::size_t> rows[] = {{"mario1", 24}, {"config1", 8}};
+    std::vector<std::uint8_t> out(16 + 2 * 20, 0u);
+    const auto put = [&out](std::size_t at, std::uint32_t value) {
+        for (unsigned i = 0; i < 4u; ++i) out[at + i] = static_cast<std::uint8_t>(value >> (8u * i));
+    };
+    put(0, 0x5653424Eu);
+    put(4, 5u);
+    put(12, 2u);
+    for (std::size_t i = 0; i < 2u; ++i) {
+        std::memcpy(out.data() + 16 + i * 20, rows[i].first, std::strlen(rows[i].first));
+        put(16 + i * 20 + 16, static_cast<std::uint32_t>(rows[i].second));
+        for (std::size_t j = 0; j < rows[i].second; ++j) out.push_back(static_cast<std::uint8_t>(seed + i * 31 + j));
+    }
+    std::uint32_t crc = 0xFFFFFFFFu;
+    for (std::size_t i = 16; i < out.size(); ++i) {
+        crc ^= out[i];
+        for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1u) != 0u ? 0xEDB88320u : 0u);
+    }
+    put(8, crc ^ 0xFFFFFFFFu);
+    return out;
+}
+
+// The game's half of the file by file import: the test answers each read as the game thread would.
+std::atomic<int> s_reads{0};
+NebulaSaveImportDone s_read_done = nullptr;
+void* s_read_context = nullptr;
+std::int32_t game_read(const std::uint8_t*, std::uint32_t, NebulaSaveImportDone done, void* context) {
+    s_read_done = done;
+    s_read_context = context;
+    ++s_reads;
+    return NEBULA_SAVE_IMPORT_OK;
+}
+
+void answer_read(int which) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (s_reads.load() < which && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    expect(s_reads.load() == which, "the game was asked to read the save, time " + std::to_string(which));
+    if (s_reads.load() != which) return;
+    const std::vector<std::uint8_t> imported = native_save(9u), current = native_save(7u);
+    NebulaSaveImportFile theirs[NEBULA_SAVE_IMPORT_FILES] = {}, mine[NEBULA_SAVE_IMPORT_FILES] = {};
+    theirs[0].exists = mine[0].exists = 1u;
+    theirs[0].stars = 3u;
+    s_read_done(s_read_context, NEBULA_SAVE_IMPORT_OK, imported.data(), static_cast<std::uint32_t>(imported.size()), theirs,
+                current.data(), static_cast<std::uint32_t>(current.size()), mine);
+}
+
+// An archive brought over file by file takes its achievements and statistics with it, as the whole import does.
+void saves_by_file(const std::filesystem::path& root) {
+    namespace st = galaxy::save_transfer;
+    const std::filesystem::path theirs = root / "their-saves", mine = root / "my-saves";
+    for (const auto& [folder, seed] : {std::pair{theirs, std::uint8_t{9}}, std::pair{mine, std::uint8_t{7}}}) {
+        std::filesystem::create_directories(folder / "RMGE");
+        const std::vector<std::uint8_t> bytes = native_save(seed);
+        std::ofstream(folder / "RMGE" / "Nebula.sav", std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    std::vector<std::byte> zip;
+    expect(st::make_export(theirs, "2.0.0", &zip, {"gateway=2026-01-01T00:00:00Z\n", "coins=5\n"}) == st::Error::kNone,
+           "the other device's export");
+    const std::filesystem::path archive = root / "their-saves.zip";
+    std::ofstream(archive, std::ios::binary).write(reinterpret_cast<const char*>(zip.data()), static_cast<std::streamsize>(zip.size()));
+    galaxy::achievements::set_path_for_tests(root / "mine" / "achievements.ini");
+    galaxy::stats::set_path_for_tests(root / "mine" / "stats.ini");
+    std::filesystem::create_directories(root / "mine");
+    st::set_game_saves(mine, "RMGE");
+    st::set_game_reader(&game_read);
+
+    galaxy::render::native_settings_files_dropped({archive});
+    answer_read(1);  // the choice file by file
+    (void)galaxy::render::native_settings_view();
+    does("wait|button|S.IMPORT", "the choice, with its IMPORT");
+    expect(!galaxy::achievements::unlocked("gateway"), "nothing merged before the player says so");
+    does("press|S.IMPORT", "imported");
+    answer_read(2);  // the write
+    expect(galaxy::render::finish_background_writes(10000u), "the import has ended");
+    expect(galaxy::achievements::unlocked("gateway"), "the archive's achievement came with the file");
+    expect(galaxy::stats::get("coins") == 5u, "and its statistics");
+    st::set_game_reader(nullptr);
+    galaxy::achievements::set_path_for_tests({});
+    galaxy::stats::set_path_for_tests({});
+}
 
 int main(int argc, char** argv) {
     // The menu asks which renderers start by starting this program again: no answer here, and no second test.
@@ -258,6 +347,7 @@ int main(int argc, char** argv) {
         else galaxy::render::native_settings_input(NativeSettingsInput::Close, 0);
     }
     does("wait|closed", "closed again");
+    saves_by_file(root);
     galaxy::modlog::begin(nullptr, 0u);
 
     galaxy::ui::finish_settings_threads(5000);

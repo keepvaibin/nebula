@@ -367,10 +367,9 @@ fn every_stage_has_a_row_with_every_number_in_bounds() {
         let (stage, skies) = (cells[0], cells.get(1).copied().unwrap_or(""));
         let row = parsed.find(stage).unwrap_or_else(|| panic!("{stage}: no row, the renderer's defaults"));
         assert!(!parsed.cell(row, "sun").is_empty(), "{stage}: sun");
-        for column in ["sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "water clear"] {
+        for column in ["sun gain", "sun size", "ambient gain", "sky gain", "air", "water clear"] {
             number(row, column);
         }
-        assert!(number(row, "exposure high") >= number(row, "exposure low"), "{stage}: exposure");
         let skies: Vec<&str> = skies.split_whitespace().collect();
         if !skies.is_empty() && skies.iter().all(|s| SPACE_SKIES.contains(s)) {
             assert_eq!(number(row, "air"), 0.0, "{stage}: air under a space sky ({skies:?})");

@@ -931,6 +931,9 @@ endforeach()
 foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
+# Where the frame generation report goes with its frame is read from the render core's source.
+target_compile_definitions(galaxy_render_config_tests PRIVATE
+    GALAXY_RENDER_CORE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/render_core.cpp")
 # The CPU compose the walk made until R5.8: the reference the compose pass is held to (render/core/compose_reference.h).
 target_sources(galaxy_render_core_host_tests PRIVATE ${render_src}/core/compose_reference.cpp)
 target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_reference.cpp)
@@ -1348,6 +1351,48 @@ if(Python3_EXECUTABLE)
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants.py" --quiet
                     --tree "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
+endif()
+
+# The programs that judge ray traced pictures, and their own tests (tools/verify/v2_judges, tools/rt_verify, tools/verify/
+# w7_visual_audit.py): a judge that passes a wrong picture is found here, not by the fault it let through. They need numpy,
+# Pillow and pytest; where those are missing they are not registered, and the gate, whose list names them, calls that a
+# fault of the tool (tools/gate/unit-tests.tsv), never a pass.
+if(Python3_EXECUTABLE)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -I -c "import numpy, PIL, pytest" RESULT_VARIABLE galaxy_judges_missing
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT galaxy_judges_missing)
+        # The judges' own tests take minutes in one process: tools/verify/v2_judges/groups.py shares them out into groups that
+        # run side by side, and its test_groups.py proves the groups together hold every test.
+        set(galaxy_judge_dir "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${galaxy_judge_dir}/groups.py")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -B -I -c
+                "import sys; sys.path.insert(0, sys.argv[1]); import groups; print(';'.join(groups.groups()), end='')" "${galaxy_judge_dir}"
+            OUTPUT_VARIABLE galaxy_judge_groups COMMAND_ERROR_IS_FATAL ANY)
+        foreach(group IN LISTS galaxy_judge_groups)
+            add_test(NAME "galaxy_rt_judge_${group}_tests"
+                COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/groups.py" ${group})
+        endforeach()
+        add_test(NAME galaxy_rt_judge_groups_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I -m pytest -q -p no:cacheprovider
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_groups.py")
+        add_test(NAME galaxy_rt_verify_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/rt_verify_test.py")
+        add_test(NAME galaxy_rt_shimmer_judge_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/shimmer_judge_test.py")
+        add_test(NAME galaxy_rt_visual_loop_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/visual_loop_test.py")
+        add_test(NAME galaxy_rt_visual_audit_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/tests/w7_visual_audit_test.py")
+    endif()
+endif()
+
+# Every test this build registers is named by tools/gate/unit-tests.tsv, the list the gate counts a run of unit/windows
+# against (tools/gate/unit_list.py). A test added without its line there would make that check a fault of the tool at the
+# next landing, and nowhere sooner.
+if(WIN32 AND Python3_EXECUTABLE)
+    add_test(NAME galaxy_unit_list_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/gate/unit_list.py" --check unit/windows
+                --build "${CMAKE_BINARY_DIR}" --ctest "${CMAKE_CTEST_COMMAND}")
 endif()
 
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every

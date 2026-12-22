@@ -14,6 +14,7 @@
 #include "render/core/present_gate.h"
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/vk/streamline_vk.h"
 #include "galaxy/render/vendor_latency.h"
@@ -1267,11 +1268,12 @@ bool RendererVk::create_swapchain() {
         info.oldSwapchain = VK_NULL_HANDLE;
     }
     bool amd = false;
-    vk::SwapchainCalls calls{vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR};
+    vk::SwapchainCalls calls{vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR,
+                             vkSetHdrMetadataEXT};
     if (fsr) {
         amd = vk::FsrFrameGenerationVk::create_swap_chain(info, handle, calls);
         if (!amd) {
-            calls = {vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR};
+            calls = {vkDestroySwapchainKHR, vkGetSwapchainImagesKHR, vkAcquireNextImageKHR, vkQueuePresentKHR, vkSetHdrMetadataEXT};
             handle = VK_NULL_HANDLE;
         }
     }
@@ -1460,28 +1462,13 @@ bool RendererVk::create_swapchain() {
         vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &present_pass_), "present render pass");
         // Frame generation's HUD-less picture (present_fg_hudless): the swap chain's format, so the chain's present
         // pipelines write it as they write the swap chain image (HDR10's encoding too), ending shader-readable for the
-        // generator. Cleared by command; its writes reach the generator's reads.
+        // generator. Cleared by command. The present pass's own dependency, or those pipelines could not be used in it
+        // (render pass compatibility); the generator's reads are ordered by barriers about the pass.
         if (hudless_pass_ != VK_NULL_HANDLE) {
             vkDestroyRenderPass(device, hudless_pass_, nullptr);
         }
         attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        VkSubpassDependency hudless_dependencies[2]{};
-        hudless_dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-        hudless_dependencies[0].dstSubpass = 0;
-        hudless_dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                               VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        hudless_dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        hudless_dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        hudless_dependencies[1].srcSubpass = 0;
-        hudless_dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-        hudless_dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        hudless_dependencies[1].dstStageMask =
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-        hudless_dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        hudless_dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-        pass_info.dependencyCount = 2;
-        pass_info.pDependencies = hudless_dependencies;
         vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &hudless_pass_), "HUD-less render pass");
         present_pass_format_ = format.format;
         if (present_pass_replaced) {
@@ -1620,7 +1607,7 @@ void RendererVk::read_display_hdr() {
 
 void RendererVk::apply_hdr_metadata(const PostOutput& levels) {
     const vk::Context& context = vk::Context::get();
-    if (!context.hdr_metadata() || swapchain_.handle == VK_NULL_HANDLE) {
+    if (!context.hdr_metadata() || swapchain_.handle == VK_NULL_HANDLE || swapchain_calls_.set_hdr_metadata == nullptr) {
         return;
     }
     const HdrMetadata m = hdr10_metadata(get_display_hdr(), levels);
@@ -1633,7 +1620,7 @@ void RendererVk::apply_hdr_metadata(const PostOutput& levels) {
     meta.minLuminance = m.min_luminance;
     meta.maxContentLightLevel = m.max_content_light;
     meta.maxFrameAverageLightLevel = m.max_frame_average_light;
-    vkSetHdrMetadataEXT(context.device(), 1u, &swapchain_.handle, &meta);
+    swapchain_calls_.set_hdr_metadata(context.device(), 1u, &swapchain_.handle, &meta);  // AMD's own for its swap chain
 }
 
 void RendererVk::destroy_swapchain() noexcept {
@@ -2951,6 +2938,7 @@ void RendererVk::present_swapchain_image() {
     const std::int64_t present_call = galaxy::qpc_now();
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+        const DisplayWait waits;
         result = swapchain_calls_.present(context.queue(), &info);
     }
     // The display model: each timed present, with the refresh it was drawn for (0: none), when it was ready (before any
@@ -4135,6 +4123,7 @@ bool RendererVk::present(const DisplayTexture* source, bool capture_backbuffer, 
     VkResult result = VK_SUCCESS;
     {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+        const DisplayWait waits;
         galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
         result = swapchain_calls_.acquire(context.device(), swapchain_.handle, kAcquireTimeoutNs, frame.acquired, VK_NULL_HANDLE,
                                           &image);

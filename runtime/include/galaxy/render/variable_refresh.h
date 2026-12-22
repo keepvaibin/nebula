@@ -66,11 +66,16 @@ inline constexpr double kStartMarginSeconds = 1.0 / 3600.0;
     return mode_hz > 0.0 && mode_hz / 1.25 >= steps_per_second - 0.01;
 }
 
+// The lowest rate a variable display's range is read to go down to: presents held further apart than its period say
+// nothing about the display (below its range a variable display shows pictures again on its own).
+inline constexpr double kRangeLowestHz = 48.0;
+
 // The presents' proof (point 5, Windows and Linux): presents held at the probe rate (`probe_period`, 1.25 mode periods:
 // between the mode's rate and half of it, never a whole number of refreshes), each with how long it stayed up. A fixed
 // display shows each for whole mode periods (1 and 2 refreshes at the probe), a variable one for the presents' own
-// interval. A present counts only when the pacer held it between one and two mode periods, its spacing within 5 % of
-// that, and its time up says one of the two and not both (at the mode's own rate they are the same). Over 120 counted:
+// interval. A present counts only when the pacer held it at one mode period or more and no further apart than two, or
+// than the lowest rate of a range (`longest`: a limit of 60 on a 144 or 165 Hz mode holds presents 2.4 and 2.75 periods
+// apart, under the probe's rate), its spacing within 5 % of that, and its time up says one of the two and not both (at the mode's own rate they are the same). Over 120 counted:
 // 90 % whole is fixed, 90 % the presents' own is variable, else another 120. Presents below the probe rate never count,
 // so a machine too slow to hold it gives no new answer. With an answer held, a window that says the other asks again.
 class RefreshProof {
@@ -78,10 +83,11 @@ public:
     static constexpr int kCounted = 120;
 
     // A new question (a display change, full screen, focus, another display, the mode): `mode_period` in the clock's
-    // ticks (0: not known, nothing is proved).
-    void restart(std::int64_t mode_period) noexcept {
+    // ticks (0: not known, nothing is proved). `longest`: the period of a range's lowest rate (kRangeLowestHz).
+    void restart(std::int64_t mode_period, std::int64_t longest = 0) noexcept {
         *this = RefreshProof{};
         mode_ = mode_period > 0 ? mode_period : 0;
+        longest_ = longest > 2 * mode_ ? longest : 2 * mode_;
     }
     [[nodiscard]] RefreshKind answer() const noexcept { return answer_; }
     [[nodiscard]] std::int64_t mode_period() const noexcept { return mode_; }
@@ -92,7 +98,7 @@ public:
     // A present the pacer held to `held`, the next present `spacing` after it, and the time from its being shown to the
     // next one's (`shown`; ticks).
     void note(std::int64_t held, std::int64_t spacing, std::int64_t shown) noexcept {
-        if (mode_ <= 0 || held < mode_ || held > 2 * mode_ || shown <= 0 || spacing <= 0) return;
+        if (mode_ <= 0 || held < mode_ || held > longest_ || shown <= 0 || spacing <= 0) return;
         if (std::llabs(spacing - held) * 20 > held) return;
         const std::int64_t refreshes = (shown + mode_ / 2) / mode_;
         const bool whole = refreshes >= 1 && std::llabs(shown - refreshes * mode_) * 10 <= mode_;
@@ -114,6 +120,7 @@ public:
 
 private:
     std::int64_t mode_ = 0;
+    std::int64_t longest_ = 0;
     RefreshKind answer_ = RefreshKind::kUnknown;
     int counted_ = 0;
     int whole_ = 0;
@@ -158,9 +165,9 @@ public:
     // reports (hidden, or a remote session's) stops holding them, with no answer (fixed) until it is asked again.
     static constexpr int kProbePresents = 600;
 
-    // A new question: the mode's period in the clock's ticks (0: not known).
-    void ask(std::int64_t mode_period) noexcept {
-        proof_.restart(mode_period);
+    // A new question: the mode's period in the clock's ticks (0: not known), and a range's longest (RefreshProof).
+    void ask(std::int64_t mode_period, std::int64_t longest = 0) noexcept {
+        proof_.restart(mode_period, longest);
         intervals_.clear();
         presents_ = 0;
     }

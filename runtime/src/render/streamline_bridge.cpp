@@ -502,7 +502,7 @@ void tag_backbuffer_region(ID3D12GraphicsCommandList* list, unsigned left, unsig
 }
 
 void tag_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* hudless, unsigned width,
-                 unsigned height) noexcept {
+                 unsigned height, bool common) noexcept {
     if (!frame_generation_supported() || !g_generation.tagged()) {
         return;
     }
@@ -510,7 +510,7 @@ void tag_hudless(ID3D12GraphicsCommandList* list, ID3D12Resource* hudless, unsig
     if (token == nullptr) {
         return;
     }
-    sl::Resource resource(sl::ResourceType::eTex2d, hudless, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    sl::Resource resource(sl::ResourceType::eTex2d, hudless, common ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_RENDER_TARGET);
     sl::Extent extent{};
     extent.width = width;
     extent.height = height;
@@ -894,7 +894,7 @@ void reflex_sleep() noexcept { (void)galaxy::render::vendor_latency::sleep(frame
 bool latency_ready() noexcept { return false; }
 #endif
 bool tag_frame_generation(const FrameGenerationInputs&) noexcept { return false; }
-void tag_hudless(ID3D12GraphicsCommandList*, ID3D12Resource*, unsigned, unsigned) noexcept {}
+void tag_hudless(ID3D12GraphicsCommandList*, ID3D12Resource*, unsigned, unsigned, bool) noexcept {}
 void tag_backbuffer_region(ID3D12GraphicsCommandList*, unsigned, unsigned, unsigned, unsigned) noexcept {}
 #if !defined(GALAXY_STREAMLINE_VK)
 void set_frame_generation(unsigned, bool, float) noexcept {}

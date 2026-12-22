@@ -19,6 +19,7 @@
 #include "render/core/compose_plan.h"
 #include "render/core/fade_stencil.h"
 #include "render/core/walk_plan.h"
+#include "render/core/shape_walk.h"
 #include "render/core/frame_plan.h"
 #include "render/core/traced_shapes.h"
 #include "render/core/material_block.h"
@@ -58,10 +59,10 @@ void note_program_drawn(std::uint64_t vertex, std::uint64_t pixel) {
 namespace galaxy::render {
 
 using core::game_lod_bias;
-using core::keeps_first_level;
 using core::kRowsPerLight;
 using core::kRowsPerMatrix;
 using core::sampler_generation_in;
+using core::take_made_levels;
 using core::ListData;
 using core::WalkTime;
 
@@ -686,6 +687,9 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
         walk_.same_list_ring = same_list;
         now.ring_address = vertices.gpu;
     }
+    walk_.same_list_shapes = same_list;
+    walk_.shapes_from_before = from_before;
+    walk_kept_shapes(now, before, time, any_placed);
     if (list.ring_index_count != 0u) {
         const std::size_t bytes = std::size_t{list.ring_index_count} * 4u;
         const UploadRing::Allocation indices = renderer_.index_ring().allocate(bytes, 4u);
@@ -1207,11 +1211,8 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
             mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
-            // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
-            if (keeps_first_level(handle.generated_mips, native_look)) {
-                mode.min_lod = 0.0f;
-                mode.max_lod = 0.0f;
-            }
+            // Original keeps to the game's first level; Enhanced and Ray Traced read the cook's levels too.
+            take_made_levels(mode, handle.generated_mips, native_look);
             const std::uint32_t slot = core.renderer_.sampler_slot(
                 make_sampler_key(mode, handle.mip_levels, handle.lod_shift, handle.lod_arbitrary, handle.authored_levels));
             const auto bias = sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels);
@@ -1286,10 +1287,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
             mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
             mode.min_lod = t.min_lod;
             mode.max_lod = t.max_lod;
-            if (keeps_first_level(handle.generated_mips, native_look)) {
-                mode.min_lod = 0.0f;
-                mode.max_lod = 0.0f;
-            }
+            take_made_levels(mode, handle.generated_mips, native_look);
             table.list_pairs[2u * i + 1u] = static_cast<std::uint32_t>(sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels))
                                             << gpu::kTableBiasShift;
         }
@@ -1342,11 +1340,8 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 mode.min_lod = t.min_lod;
                 mode.max_lod = t.max_lod;
                 const TextureHandle& handle = handles[i];
-                // Original keeps to the game's first level; Enhanced and Ray Traced sample the cook's levels too.
-                if (keeps_first_level(handle.generated_mips, native_look)) {
-                    mode.min_lod = 0.0f;
-                    mode.max_lod = 0.0f;
-                }
+                // Original keeps to the game's first level; Enhanced and Ray Traced read the cook's levels too.
+                take_made_levels(mode, handle.generated_mips, native_look);
                 keys[i] = make_sampler_key(mode, handle.mip_levels, handle.lod_shift, handle.lod_arbitrary,
                                            handle.authored_levels);
                 table.map_bias |= static_cast<std::uint32_t>(
@@ -1713,6 +1708,8 @@ void RenderCore::replay_pass(core::PassReplay& replay, const NebulaFramePass& pa
         gpu::Address ring_vertices() const noexcept { return core.walk_.ring_vertices; }
         gpu::Address ring_before(std::uint32_t item, gpu::Address own) const noexcept { return core.ring_item_before(item, own); }
         gpu::Address ring_indices() const noexcept { return core.walk_.ring_indices; }
+        gpu::Address shape_positions(std::uint32_t item) const { return core.shape_positions(item); }
+        gpu::Address shape_before(std::uint32_t item) const { return core.shape_before(item); }
         gpu::Address zero(std::uint32_t bytes) { return core.renderer_.zero_stream(bytes); }
         const core::ReplayTable& table(std::uint32_t slot) const noexcept { return core.replay_tables_[slot]; }
     };
@@ -2519,18 +2516,17 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                     encoder.draw(item.count, 1u, item.first);
                 }
             } else if (mesh->site_stride != 0u) {
+                // A state mesh whose shape changed since the step before is drawn between the two (walk_kept_shapes).
                 const std::uint32_t bytes = mesh->vertex_count * mesh->site_stride;
-                encoder.set_stream(gpu::kStreamPosition, {mesh->positions, bytes, mesh->site_stride});
+                encoder.set_stream(gpu::kStreamPosition, {shape_positions(i), bytes, mesh->site_stride});
+                if constexpr (Draws::kReplay) {
+                    encoder.fix(core::ReplayFixKind::ShapePositions, i);
+                }
                 if (motion_form) {
-                    // A state mesh's shape a list before, when it has the same vertices (NEBULA_ITEM_BEFORE_MESH).
-                    gpu::Address before = mesh->positions;
-                    if ((item.flags & NEBULA_ITEM_BEFORE_MESH) != 0u) {
-                        const core::GpuMesh& previous = registries_.mesh(item.ring_count);
-                        if (previous.positions != 0u && previous.site_stride == mesh->site_stride && previous.vertex_count == mesh->vertex_count) {
-                            before = previous.positions;
-                        }
+                    encoder.set_stream(gpu::kStreamBefore, {shape_before(i), bytes, mesh->site_stride});
+                    if constexpr (Draws::kReplay) {
+                        encoder.fix(core::ReplayFixKind::ShapeBefore, i);
                     }
-                    encoder.set_stream(gpu::kStreamBefore, {before, bytes, mesh->site_stride});
                 }
                 encoder.set_stream(gpu::kStreamZero, {renderer_.zero_stream(16u), 16u, 0u});
                 if (mesh->index_count != 0u) {
@@ -2568,6 +2564,125 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
     if (pattern_live) {
         (void)fade_pattern(encoder, true, pattern_parked, pattern_aux);
     }
+}
+
+// Ropes, vines, webs, flags, ribbons, water plants and shadows are kept meshes, rewritten on the step: each draw of a
+// changed one that pairs with its shape before is moved at t in a copy of the mesh (its own run of the indices), so it is
+// drawn between the two steps as Mario and the ring's vertices are.
+void RenderCore::walk_kept_shapes(const core::ListData& now, const core::ListData* before, const core::WalkTime& time, bool any_placed) {
+    const NebulaFrameList& list = *now.list;
+    walk_shapes_last_.swap(walk_shapes_);
+    walk_shapes_.clear();
+    walk_shape_bytes_.clear();
+    const bool moving = time.t < 1.0f && before != nullptr && !now.cut;
+    std::uint32_t from_mesh = NEBULA_NONE32, from_stride = 0u;  // the mesh walk_shape_from_ holds (many draws share one)
+    for (std::uint32_t i = 0; i < list.item_count; ++i) {
+        const NebulaFrameItem& item = list.items[i];
+        if ((item.flags & NEBULA_ITEM_BEFORE_MESH) == 0u || (item.flags & (NEBULA_ITEM_RING | NEBULA_ITEM_INSTANCES)) != 0u) {
+            continue;
+        }
+        auto shape = std::find_if(walk_shapes_.begin(), walk_shapes_.end(), [&](const KeptShape& s) { return s.mesh == item.mesh; });
+        if (shape == walk_shapes_.end()) {
+            walk_shapes_.push_back(KeptShape{item.mesh});
+            shape = walk_shapes_.end() - 1;
+        }
+        if (!moving || (any_placed && item.view < list.view_count && walk_view_placed_[item.view] != 0u)) {
+            continue;
+        }
+        const std::uint32_t pair = now.item_before[i];
+        if (pair == NEBULA_NONE32 || !core::shape_pair_matches(item, before->list->items[pair])) {
+            continue;
+        }
+        const NebulaFrameItem& other = before->list->items[pair];
+        // Two visits, one at a time: each takes the registry's lock.
+        if (other.mesh != from_mesh) {
+            from_mesh = NEBULA_NONE32;
+            if (!registries_.with_live_mesh(other.mesh, [&](const std::byte* v, std::uint32_t bytes, std::uint32_t stride,
+                                                            const std::uint32_t* indices, std::uint32_t count) {
+                    walk_shape_from_.assign(v, v + bytes);
+                    walk_shape_from_indices_.assign(indices, indices + count);
+                    from_stride = stride;
+                })) {
+                continue;
+            }
+            from_mesh = other.mesh;
+        }
+        registries_.with_live_mesh(item.mesh, [&](const std::byte* v, std::uint32_t bytes, std::uint32_t stride,
+                                                  const std::uint32_t* indices, std::uint32_t count) {
+            if (!shape->copied) {
+                shape->at = walk_shape_bytes_.size();
+                shape->bytes = bytes;
+                shape->copied = true;
+                walk_shape_bytes_.insert(walk_shape_bytes_.end(), v, v + bytes);
+            }
+            const core::ShapeMesh to{v, bytes, stride, indices, count};
+            const core::ShapeMesh from{walk_shape_from_.data(), static_cast<std::uint32_t>(walk_shape_from_.size()), from_stride,
+                                       walk_shape_from_indices_.data(), static_cast<std::uint32_t>(walk_shape_from_indices_.size())};
+            const std::uint32_t run = std::min(item.count, count - std::min(item.first, count));
+            shape->moved = core::blend_shape(to, item.first, from, other.first, run, core::shape_floats(item), time.t,
+                                             walk_shape_bytes_.data() + shape->at) ||
+                           shape->moved;
+        });
+    }
+    for (KeptShape& shape : walk_shapes_) {
+        if (!shape.moved) {
+            continue;
+        }
+        const UploadRing::Allocation out = renderer_.vertex_ring().try_allocate(shape.bytes, 16u);
+        if (out.cpu == nullptr) {
+            continue;  // no room: drawn as the step left it
+        }
+        std::memcpy(out.cpu, walk_shape_bytes_.data() + shape.at, shape.bytes);
+        shape.address = out.gpu;
+    }
+}
+
+gpu::Address RenderCore::shape_positions(std::uint32_t index) const {
+    const std::uint32_t mesh = walk_.now->list->items[index].mesh;
+    for (const KeptShape& shape : walk_shapes_) {
+        if (shape.mesh == mesh && shape.address != 0u) {
+            return shape.address;
+        }
+    }
+    return registries_.mesh(mesh).positions;
+}
+
+gpu::Address RenderCore::shape_before(std::uint32_t index) const {
+    const NebulaFrameItem& item = walk_.now->list->items[index];
+    const core::GpuMesh& mesh = registries_.mesh(item.mesh);
+    // What the last walk drew under `id`: its moved copy, when it has these vertices.
+    const auto drawn = [&](std::uint32_t id) -> gpu::Address {
+        const core::GpuMesh& other = registries_.mesh(id);
+        if (other.site_stride != mesh.site_stride || other.vertex_count != mesh.vertex_count) {
+            return 0u;
+        }
+        for (const KeptShape& shape : walk_shapes_last_) {
+            if (shape.mesh == id && shape.address != 0u) {
+                return shape.address;
+            }
+        }
+        return 0u;
+    };
+    if (walk_.same_list_shapes) {
+        const gpu::Address at = drawn(item.mesh);
+        return at != 0u ? at : mesh.positions;  // this list again: its own shape as it was drawn
+    }
+    if (walk_.shapes_from_before && !walk_.now->item_before.empty()) {
+        const std::uint32_t pair = walk_.now->item_before[index];
+        if (pair != NEBULA_NONE32) {
+            if (const gpu::Address at = drawn(walk_.before->list->items[pair].mesh); at != 0u) {
+                return at;
+            }
+        }
+    }
+    // A state mesh's shape a list before, when it has the same vertices (NEBULA_ITEM_BEFORE_MESH).
+    if ((item.flags & NEBULA_ITEM_BEFORE_MESH) != 0u) {
+        const core::GpuMesh& previous = registries_.mesh(item.ring_count);
+        if (previous.positions != 0u && previous.site_stride == mesh.site_stride && previous.vertex_count == mesh.vertex_count) {
+            return previous.positions;
+        }
+    }
+    return mesh.positions;
 }
 
 gpu::Address RenderCore::ring_item_before(std::uint32_t index, gpu::Address own) const noexcept {
@@ -2918,9 +3033,11 @@ void RenderCore::rt_draw_held_overlays() {
         if (first == held.end() || *first >= pass.first_item + pass.item_count) {
             continue;
         }
-        // Before the fill: the player's visible draws, the stencil set to 0 where they pass the depth, so his marks stay
-        // only where a surface hides him (the game draws him after its fill, over it wherever he is seen).
-        if (pass.phase == kPhaseFill && !zeroed) {
+        // Before the fill, and the player's rim the phase before it: the player's visible draws, the stencil set to 0
+        // where they pass the depth, so his marks stay only where a surface hides him (the game draws him after its
+        // fill, over it wherever he is seen).
+        const bool fills = pass.phase == kPhaseFill || rt_fills_in(pass);
+        if (fills && !zeroed) {
             zeroed = true;
             rt_zero_walk_ = true;
             rt_zero_lacking_ = false;
@@ -2934,7 +3051,7 @@ void RenderCore::rt_draw_held_overlays() {
             rt_zero_walk_ = false;
         }
         // Where one of them is not made yet (its first frames), no fill: the visible Mario is never darkened.
-        if (pass.phase == kPhaseFill && rt_zero_lacking_) {
+        if (fills && rt_zero_lacking_) {
             continue;
         }
         DirectDraws draws(renderer_.encoder(), renderer_);

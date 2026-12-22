@@ -202,13 +202,14 @@ std::string code_of_hex(std::string_view hex) {
     return code;
 }
 
-// A mod's file name in <code>/luma: letters, digits, '.', '_', '-', not starting with '.', at most 128 bytes.
+// A mod's file name in <code>/luma: letters, digits, '.', '_', '-' and '+' (a mod out of a modpack runs as
+// "<pack>+<mod>", mods.cpp pack_member_key), not starting with '.', at most 128 bytes.
 bool is_mod_file_name(std::string_view name) noexcept {
     if (name.empty() || name.size() > 128 || name.front() == '.') {
         return false;
     }
     return std::all_of(name.begin(), name.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '+';
     });
 }
 
@@ -621,6 +622,7 @@ ImportPlan plan_tree(Tree tree, Kind kind, std::string_view target) {
     for (const std::string_view code : kReleaseCodes) {
         for (const auto role : {Canonical::kNative, Canonical::kGameData}) {
             bool seen = false;
+            bool newer = false;
             for (const std::string_view copy : kCopies) {
                 const std::string path = (role == Canonical::kNative ? native_save_path(code) : game_data_path(code)) + std::string(copy);
                 const auto it = tree.files.find(path);
@@ -629,8 +631,14 @@ ImportPlan plan_tree(Tree tree, Kind kind, std::string_view target) {
                 }
                 seen = true;
                 if (role == Canonical::kNative) {
-                    if (check_native_save(it->second) == Error::kNone) {
+                    const Error check = check_native_save(it->second);
+                    if (check == Error::kNone) {
                         saves[std::string(code)].first = it->second;
+                        break;
+                    }
+                    // A newer Nebula's save: an older copy beside it is older progress and never stands in for it.
+                    if (check == Error::kNewerVersion) {
+                        newer = true;
                         break;
                     }
                 } else if (const GameDataCheck check = check_game_data(it->second); check.error == Error::kNone) {
@@ -640,6 +648,12 @@ ImportPlan plan_tree(Tree tree, Kind kind, std::string_view target) {
                 }
             }
             if (seen && !saves.contains(std::string(code))) {
+                // Nebula's own save, there and none of it good: the console save it was converted from is older
+                // progress and never stands in for it.
+                if (role == Canonical::kNative) {
+                    plan.error = newer ? Error::kNewerVersion : Error::kDamaged;
+                    return plan;
+                }
                 damaged.insert(std::string(code));
             }
         }
@@ -1175,19 +1189,28 @@ Error read_file(const fs::path& path, std::size_t most, Bytes* out) {
     if (size > most) {
         return Error::kTooLarge;
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    std::string bytes;
+    if (io::read_file(path, bytes) != io::ReadResult::Found) {
         return Error::kIo;
     }
-    out->resize(static_cast<std::size_t>(size));
-    in.read(reinterpret_cast<char*>(out->data()), static_cast<std::streamsize>(size));
-    return in && static_cast<std::uintmax_t>(in.gcount()) == size ? Error::kNone : Error::kIo;
+    if (bytes.size() > most) {
+        return Error::kTooLarge;
+    }
+    out->resize(bytes.size());
+    if (!bytes.empty()) {
+        std::memcpy(out->data(), bytes.data(), bytes.size());
+    }
+    return Error::kNone;
 }
 
 // A file, also one a link names: a player's save may be a link into a synchronised folder, and it is a save like any other.
 bool is_file(const fs::path& path) {
     std::error_code error;
     return fs::is_regular_file(path, error) && !error;
+}
+// A save's file that is there, or that the system gives no answer about: what is asked before it is gone over.
+bool maybe_file(const fs::path& path) {
+    return io::look_at_file(path) != io::ReadResult::Missing;
 }
 bool is_folder(const fs::path& path) {
     std::error_code error;
@@ -1219,8 +1242,9 @@ Error read_save_folder(const fs::path& root, Tree* tree) {
     std::size_t total = 0;
     const auto take = [&](const std::string& path) -> Error {
         const fs::path file = root / text_path(path);
-        if (!is_file(file)) {
-            return Error::kNone;
+        // A file the system gives no answer about is not a file that is not there (galaxy/atomic_file.h).
+        if (const io::ReadResult there = io::look_at_file(file); there != io::ReadResult::Found) {
+            return there == io::ReadResult::Held ? Error::kIo : Error::kNone;
         }
         Bytes bytes;
         const Error error = read_file(file, kMaxFileBytes, &bytes);
@@ -1249,12 +1273,16 @@ Error read_save_folder(const fs::path& root, Tree* tree) {
         for (const std::string& folder : {std::string(code) + "/" + std::string(kModFolder),
                                          std::string(code) + "/" + std::string(kModFolder) + "/" + std::string(kReplacedFolder)}) {
             std::error_code error;
-            if (!is_folder(root / text_path(folder))) {
+            const fs::file_status status = fs::status(root / text_path(folder), error);
+            if (status.type() == fs::file_type::not_found || (!error && !fs::is_directory(status))) {
                 continue;
+            }
+            if (error) {
+                return Error::kIo;
             }
             for (fs::directory_iterator it(root / text_path(folder), error), end; !error && it != end; it.increment(error)) {
                 const std::string name = path_text(it->path().filename());
-                if (!is_mod_file_name(name) || !is_file(it->path())) {
+                if (!is_mod_file_name(name) || io::look_at_file(it->path()) == io::ReadResult::Missing) {
                     continue;
                 }
                 if (++mods > kMaxModFiles) {
@@ -1281,8 +1309,8 @@ Error read_save_folder(const fs::path& root, Tree* tree) {
 bool holds_save(const fs::path& root) {
     for (const std::string_view code : kReleaseCodes) {
         for (const std::string_view copy : kCopies) {
-            if (is_file(root / text_path(native_save_path(code) + std::string(copy))) ||
-                is_file(root / text_path(game_data_path(code) + std::string(copy)))) {
+            if (maybe_file(root / text_path(native_save_path(code) + std::string(copy))) ||
+                maybe_file(root / text_path(game_data_path(code) + std::string(copy)))) {
                 return true;
             }
         }
@@ -1537,6 +1565,9 @@ bool same_file_bytes(const fs::path& file, ByteSpan expected) {
            std::equal(bytes.begin(), bytes.end(), expected.begin());
 }
 
+// One import or undoing at a time: a save request that looks for a journal waits for an import that is running.
+std::recursive_mutex gImportMutex;
+
 // ---- the import's journal ----
 // Beside the root: "<root>.import-journal", written before an import's first move and removed after its last. Lines:
 // the head, "staging\t<name>", "backup\t<name or nothing>", then "replaced\t<path>" for each file moved aside (each
@@ -1583,11 +1614,29 @@ std::vector<std::string> replaced_paths(const ImportPlan& plan, const fs::path& 
     }
     std::vector<std::string> present;
     for (const std::string& path : paths) {
-        if (is_file(root / text_path(path))) {
+        // One the system gives no answer about is listed too: its move then fails and the import is undone, so nothing
+        // goes over it without a copy.
+        if (maybe_file(root / text_path(path))) {
             present.push_back(path);
         }
     }
     return present;
+}
+
+// Whether one of `paths` under `root` is a Nebula.sav (or a copy of one) that a newer Nebula wrote.
+bool any_newer_save(const fs::path& root, const std::vector<std::string>& paths) {
+    for (const std::string& path : paths) {
+        const std::size_t name = path.rfind('/');
+        if (name == std::string::npos || !std::string_view(path).substr(name + 1).starts_with("Nebula.sav")) {
+            continue;
+        }
+        Bytes bytes;
+        if (read_file(root / text_path(path), kMaxFileBytes, &bytes) == Error::kNone &&
+            check_native_save(bytes) == Error::kNewerVersion) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -1612,15 +1661,21 @@ std::vector<std::byte> left_console_save(const fs::path& save_root, std::string_
             return {};
         }
         for (const std::string_view copy : kCopies) {
-            if (is_file(save_root / text_path(native_save_path(code) + std::string(copy)))) {
-                return {};  // converted already: the game reads its Nebula.sav
+            if (maybe_file(save_root / text_path(native_save_path(code) + std::string(copy)))) {
+                return {};  // converted already (or cannot be looked at now): the game reads its Nebula.sav
             }
         }
         for (const std::string_view copy : kCopies) {
             const fs::path file = save_root / text_path(game_data_path(code) + std::string(copy));
             Bytes bytes;
-            if (is_file(file) && read_file(file, kMaxFileBytes, &bytes) == Error::kNone &&
-                check_game_data(bytes).error == Error::kNone) {
+            if (!maybe_file(file)) {
+                continue;
+            }
+            const Error read = read_file(file, kMaxFileBytes, &bytes);
+            if (read == Error::kIo) {
+                return {};  // out of reach now: an older copy is not converted in its place
+            }
+            if (read == Error::kNone && check_game_data(bytes).error == Error::kNone) {
                 return bytes;
             }
         }
@@ -1748,8 +1803,8 @@ bool replaces_saves(const ImportPlan& plan, const std::filesystem::path& save_ro
         const fs::path root = clean_root(save_root);
         for (const std::string& code : plan.codes) {
             for (const std::string_view copy : kCopies) {
-                if (is_file(root / text_path(native_save_path(code) + std::string(copy))) ||
-                    is_file(root / text_path(game_data_path(code) + std::string(copy)))) {
+                if (maybe_file(root / text_path(native_save_path(code) + std::string(copy))) ||
+                    maybe_file(root / text_path(game_data_path(code) + std::string(copy)))) {
                     return true;
                 }
             }
@@ -1788,6 +1843,15 @@ bool is_save_source(const std::filesystem::path& source, const ImportPlan& plan)
     return false;
 }
 
+bool newer_save_in_place(const ImportPlan& plan, const std::filesystem::path& save_root) noexcept {
+    try {
+        const fs::path root = clean_root(save_root);
+        return any_newer_save(root, replaced_paths(plan, root));
+    } catch (...) {
+        return false;  // commit_import asks again before it moves anything
+    }
+}
+
 ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& save_root) noexcept {
     ImportResult result;
     if (plan.error != Error::kNone || plan.files.empty()) {
@@ -1796,6 +1860,14 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
     }
     fs::path staging;
     try {
+        const std::lock_guard<std::recursive_mutex> importing(gImportMutex);
+        // An earlier import that stopped half way is undone first; while it cannot be, no other goes over what it left.
+        bool unfinished = false;
+        (void)recover_import(save_root, &unfinished);
+        if (unfinished) {
+            result.error = Error::kIo;
+            return result;
+        }
         const fs::path root = clean_root(save_root);
         std::error_code error;
         fs::create_directories(root, error);
@@ -1818,6 +1890,11 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
         // The replaced files aside, then the new ones in; on a failure, each move undone in reverse. The journal first,
         // so a start after a process that ended between two moves puts the save back (recover_import).
         const std::vector<std::string> replaced = replaced_paths(plan, root);
+        if (any_newer_save(root, replaced)) {
+            fs::remove_all(staging, error);
+            result.error = Error::kNewerHere;
+            return result;
+        }
         const fs::path backup = replaced.empty() ? fs::path() : free_sibling(root, "-backup-" + local_stamp());
         if (!write_journal(root, staging, backup, replaced, plan.files)) {
             fs::remove_all(staging, error);
@@ -1894,17 +1971,29 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
     }
 }
 
-std::string recover_import(const std::filesystem::path& save_root) noexcept {
+std::string recover_import(const std::filesystem::path& save_root, bool* unfinished) noexcept {
+    if (unfinished != nullptr) {
+        *unfinished = false;
+    }
+    // The journal stays and the saves it names are half changed.
+    const auto waits = [unfinished](std::string said) {
+        if (unfinished != nullptr) {
+            *unfinished = true;
+        }
+        return said;
+    };
     try {
+        const std::lock_guard<std::recursive_mutex> importing(gImportMutex);
         const fs::path root = clean_root(save_root);
         const fs::path journal = journal_path(root);
         std::error_code error;
-        if (!fs::is_regular_file(journal, error)) {
+        const io::ReadResult there = io::look_at_file(journal);
+        if (there == io::ReadResult::Missing) {
             return {};
         }
         Bytes bytes;
-        if (read_file(journal, 1u << 20, &bytes) != Error::kNone) {
-            return "a save import's journal " + path_text(journal) + " cannot be read; it is left as it is";
+        if (there != io::ReadResult::Found || read_file(journal, 1u << 20, &bytes) == Error::kIo) {
+            return waits("a save import's journal " + path_text(journal) + " cannot be read now; it is tried again");
         }
         // The journal's names: folders beside the root that the import made, and paths inside the root.
         const std::string own = path_text(root.filename());
@@ -1977,15 +2066,18 @@ std::string recover_import(const std::filesystem::path& save_root) noexcept {
             ++failures;
         }
         if (failures != 0) {
-            return "a save import that stopped half way could not be undone whole (" + std::to_string(failures) +
-                   " files); its journal " + path_text(journal) + " stays for the next start";
+            return waits("a save import that stopped half way could not be undone whole (" + std::to_string(failures) +
+                         " files); its journal " + path_text(journal) + " stays and it is tried again");
         }
         fs::remove_all(staging_folder, error);
-        fs::remove(journal, error);
+        if (!remove_journal(journal)) {
+            return waits("a save import that stopped half way was undone, but its journal " + path_text(journal) +
+                         " cannot be removed; it is tried again");
+        }
         return "a save import that stopped half way was undone: " + std::to_string(restored) + " files put back, " +
                std::to_string(removed) + " removed";
     } catch (...) {
-        return "a save import's journal could not be read";
+        return waits("a save import's journal could not be read");
     }
 }
 
@@ -1993,6 +2085,11 @@ Error make_export(const std::filesystem::path& save_root, std::string_view nebul
                   const Progress& progress) noexcept {
     try {
         zip->clear();
+        bool unfinished = false;
+        (void)recover_import(save_root, &unfinished);
+        if (unfinished) {
+            return Error::kIo;
+        }
         const fs::path root = clean_root(save_root);
         Tree tree;
         if (is_folder(root)) {
@@ -2007,6 +2104,7 @@ Error make_export(const std::filesystem::path& save_root, std::string_view nebul
         for (const std::string_view code : kReleaseCodes) {
             bool present = false;
             bool valid = false;
+            bool newer = false;
             for (const bool native : {true, false}) {
                 const std::string base = native ? native_save_path(code) : game_data_path(code);
                 for (const std::string_view copy : kCopies) {
@@ -2015,11 +2113,20 @@ Error make_export(const std::filesystem::path& save_root, std::string_view nebul
                         continue;
                     }
                     present = true;
-                    if (native ? check_native_save(it->second) == Error::kNone : check_game_data(it->second).error == Error::kNone) {
+                    const Error check = native ? check_native_save(it->second) : check_game_data(it->second).error;
+                    if (check == Error::kNone) {
                         files.push_back({base, it->second});
                         valid = true;
                         break;
                     }
+                    if (native && check == Error::kNewerVersion) {
+                        newer = true;  // never an older copy in its place
+                        break;
+                    }
+                }
+                // Nebula's own save, there and none of it good: the console save is older progress, not this save.
+                if (native && present && !valid) {
+                    return newer ? Error::kNewerVersion : Error::kDamaged;
                 }
             }
             if (present && !valid) {
@@ -2135,12 +2242,19 @@ namespace {
 std::mutex gGameSavesMutex;
 fs::path gGameSaveRoot;
 std::string gGameCode;
+bool gGameSavesOfMod = false;
 }  // namespace
 
-void set_game_saves(const std::filesystem::path& save_root, std::string_view code) {
+void set_game_saves(const std::filesystem::path& save_root, std::string_view code, bool of_mod) {
     const std::lock_guard<std::mutex> lock(gGameSavesMutex);
     gGameSaveRoot = save_root;
     gGameCode = std::string(code);
+    gGameSavesOfMod = of_mod;
+}
+
+bool game_saves_of_mod() {
+    const std::lock_guard<std::mutex> lock(gGameSavesMutex);
+    return gGameSavesOfMod;
 }
 
 std::filesystem::path game_save_root() {
