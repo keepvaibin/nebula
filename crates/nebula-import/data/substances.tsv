@@ -33,7 +33,7 @@ mud-wet	earth	0.04 0.30			1.5	0.35		1.0 0.08 1.333		opaque								mud and soil u
 rock	stone	0.05 0.50			1.5	0.85				opaque								cliffs, asteroids, boulders
 rock-wet	stone	0.03 0.35			1.5	0.35		1.0 0.08 1.333		opaque								cave walls and shores under a film of water
 brick	stone	0.06 0.55			1.5	0.88				opaque								brick, cut stone, plaster, concrete, paving
-tile	stone	0.06 0.80			1.52	0.3		0.6 0.12 1.5		opaque								glazed tile and painted ceramic
+tile	stone	0.06 0.80			1.52	0.5		1.0 0.12 1.5		opaque								glazed tile and painted ceramic
 marble	stone	0.10 0.80			1.49	0.2				opaque				0.4 0.3 0.2				polished stone floors: light wanders a few millimetres in it
 wood	wood	0.05 0.50			1.5	0.7				opaque								bare planks, crates, trunks
 wood-varnished	wood	0.05 0.50			1.5	0.6		0.8 0.2 1.5		opaque								furniture, ship rails, instruments

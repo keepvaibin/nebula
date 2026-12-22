@@ -315,6 +315,24 @@ pub trait Inputs {
     fn atom(&self, atom: Atom) -> f64;
 }
 
+/// The inputs with every picture black: what is left of an expression is its registers' and constants'.
+struct NoPicture<'a>(&'a dyn Inputs);
+
+impl Inputs for NoPicture<'_> {
+    fn map(&self, _: Fetch) -> f64 {
+        0.0
+    }
+    fn ramp_top(&self, _: u8, _: u8) -> f64 {
+        0.0
+    }
+    fn row(&self, row: Row) -> f64 {
+        self.0.row(row)
+    }
+    fn atom(&self, atom: Atom) -> f64 {
+        self.0.atom(atom)
+    }
+}
+
 /// Why a material cannot be split without a row that says what its artist meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Review {
@@ -1130,8 +1148,10 @@ impl Split {
     /// surface's own colour loses it: [red, green, blue], 0 or less, beside what `art` holds of it already. The game shows
     /// such a thing at SEEN_LIGHT, where the same number is a larger share of the colour: a penguin's grey picture less
     /// (50, 42, 0) is navy there, and pale at the full light `art` is read at. A register added on top is a floor of light
-    /// and no paint, and stays as it is. All that is shown without light counts, at the point itself: a register under 0
-    /// beside a picture or a mask that lifts it takes nothing (a Hungry Luma came out black by its register alone).
+    /// and no paint, and stays as it is. A picture or a mask shown without light can lift a register under 0, at the point
+    /// itself, and then it takes that much less (a Hungry Luma came out black by its register alone); it never takes more:
+    /// what a picture takes off a lit picture is the art itself, shading and seams, and no hue of a register (grass, wood
+    /// and moss came out black by it).
     /// Only what a channel loses more than the least of the three counts: that is the hue. What all three lose alike is dark
     /// and no hue, `art` holds it already, and how dark a thing is seen is the light's: a spiked mine, green and cream less
     /// (30, 30, 30), was black in the shade by losing it twice.
@@ -1139,7 +1159,9 @@ impl Split {
         if !self.lit {
             return [0.0; 3];
         }
-        let less = [0, 1, 2].map(|c: usize| self.run(&self.glow[c], inputs).min(0.0));
+        let less = [0, 1, 2].map(|c: usize| {
+            self.run(&self.glow[c], &NoPicture(inputs)).max(self.run(&self.glow[c], inputs)).min(0.0)
+        });
         let alike = less[0].max(less[1]).max(less[2]);
         less.map(|v| (v - alike) * (1.0 / SEEN_LIGHT - 1.0))
     }
@@ -1861,6 +1883,13 @@ mod tests {
         assert_eq!(bright.taken(&Numbers { m: &lifted, maps: &|_| [0.55; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 }), [0.0; 3], "0.55 - 50/255 is above 0");
         let dark = bright.taken(&Numbers { m: &lifted, maps: &|_| [0.1; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 });
         assert!((dark[0] - (0.1 - 50.0 / 255.0) * (1.0 / SEEN_LIGHT - 1.0)).abs() < 1e-9, "where the picture lifts less than the register takes: {}", dark[0]);
+        // A picture taken off a lit picture is the art's own shading: no register is under 0, and nothing is taken.
+        let mut shaded = m.clone();
+        shaded.registers = [[0; 4]; 4];
+        shaded.stages = vec![stage(0, 0, [15, 8, 10, 15], [7, 7, 7, 4]), StageIr { color_op: 1, ..stage(1, 0, [15, 8, 12, 0], [7, 7, 7, 0]) }];
+        shaded.pixel_stage_count = 2;
+        let maps = |n: u8| if n == 1 { [0.1, 0.3, 0.3, 1.0] } else { [0.55; 4] };
+        assert_eq!(split(&shaded).unwrap().taken(&Numbers { m: &shaded, maps: &maps, lit: &|_, _| 1.0, vertex: &|_, _| 1.0 }), [0.0; 3], "what a picture takes off");
         // A thing no light falls on is shown as it is.
         let mut shown = m.clone();
         shown.channels[0].enable = 0;
