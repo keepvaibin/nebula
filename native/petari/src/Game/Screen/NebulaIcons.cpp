@@ -898,9 +898,13 @@ namespace NebulaIcons {
             }
             startJoyConSet(index);
         }
-        do {
+        // A set painted before (the window back at an earlier size) is complete: there is nothing to paint, it is shown.
+        while (rSet.mNext < cJcPictures) {
             paintJoyConBand(rSet);
-        } while (rSet.mNext < cJcPictures && (NebulaClock::nowNs() - start) / 1000 < budgetMicros);
+            if ((NebulaClock::nowNs() - start) / 1000 >= budgetMicros) {
+                break;
+            }
+        }
         rSet.mSpent += NebulaClock::nowNs() - start;
         rSet.mCalls++;
         if (rSet.mNext < cJcPictures) {
