@@ -148,24 +148,29 @@ void group_lamps(uint thread, uint2 first, uint2 across, uint2 run) {
 }
 // About how much brighter the pixel's faces show a lamp than its body does, a chance to draw by: `l` the way to it, `spread` its radius over
 // how far it is.
-float lamp_gloss(LampSurface on, float3 n, float3 v, float3 l, float spread) {
-    const float alpha = min(on.s.roughness * on.s.roughness + 0.5f * spread + 0.002f, 1.0f), a2 = alpha * alpha;
+float lamp_gloss(float roughness, float3 n, float3 v, float3 l, float spread) {
+    const float alpha = min(roughness * roughness + 0.5f * spread + 0.002f, 1.0f), a2 = alpha * alpha;
     const float nh = saturate(dot(n, rt_safe_normalize(l + v, n))), d = nh * nh * (a2 - 1.0f) + 1.0f;
     return 0.25f * a2 / max(d * d, 1e-9f);
 }
 
 // How bright the pixel shows the lamp of `record`: what it lays there (emitter_light, none on its own body, behind a disc, beside a beam: a lamp
-// that brings nothing takes no try from those that do), and about its highlight. `v` the way to the eye, `faces` how much the pixel's faces
-// mirror, `body_share` how much of a glowing body's highlight the lamps bring (the rays bring the rest).
-float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, float faces, float body_share) {
+// that brings nothing takes no try from those that do), and about its highlight. `v` the way to the eye; `faces` how much the pixel's face
+// mirrors (x) and how much of a glowing body's highlight the lamps bring to it (y; the rays bring the rest), and its coat's two (z, w).
+float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, float4 faces) {
     float4 place;
     uint slot;
     const float lays = dot(emitter_light(record, at, n, g_lamp_self, place, slot), kLuminance);
     float shows = on.body;
-    [branch] if (faces > 0.0f && lays > 0.0f) {
+    [branch] if (faces.x + faces.z > 0.0f && lays > 0.0f) {
         const float3 to = place.xyz - at;
-        const float far_ = max(length(to), 1e-3f), share = body_share < 1.0f && g_drops.Load(record + 36u) == 1u ? body_share : 1.0f;
-        shows += faces * share * lamp_gloss(on, n, v, to / far_, place.w / far_);
+        const float far_ = max(length(to), 1e-3f);
+        const float2 share = min(faces.y, faces.w) < 1.0f && g_drops.Load(record + 36u) == 1u ? faces.yw : float2(1.0f, 1.0f);
+        shows += faces.x * share.x * lamp_gloss(on.s.roughness, n, v, to / far_, place.w / far_);
+        // (A coat is the sharper of the two: by the body's lobe its small bright highlight was a rare find.)
+        [branch] if (faces.z > 0.0f) {
+            shows += faces.z * share.y * lamp_gloss(on.s.coat_roughness, n, v, to / far_, place.w / far_);
+        }
     }
     return lays * shows;
 }
@@ -266,18 +271,19 @@ void lights_at(uint3 id, out float4 held) {
                     }
                 }
             } else {
-                const float faces = on.shines ? dot(on.look.mirror, kLuminance) + on.look.coat : 0.0f, body_share = shade_lamp_share(true, on.s.roughness);
+                const float4 faces = on.shines ? float4(dot(on.look.mirror, kLuminance), shade_lamp_share(true, on.s.roughness), on.look.coat, shade_lamp_share(true, on.s.coat_roughness)) :
+                                                 float4(0.0f, 1.0f, 0.0f, 1.0f);
                 float until[16], all = 0.0f;  // what the lamps lay, added up to each word's end
                 [loop] for (uint word = 0u; word < 16u; ++word) {
                     uint bits = s_reach[word];
                     [loop] while (bits != 0u) {
                         const uint k = word * 32u + firstbitlow(bits);
                         bits &= bits - 1u;
-                        all += lamp_weighs(on, g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u, s.at, s.smooth_, -look, faces, body_share);
+                        all += lamp_weighs(on, g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u, s.at, s.smooth_, -look, faces);
                     }
                     until[word] = all;
                 }
-                const float step_ = all / float(tries), first = rt_sample(id.xy, g_more.y, kSampleLightTry).x;
+                const float step_ = all / float(tries), first = lamp_first(rt_sample(id.xy, g_more.y, kSampleLightTry).x, rt_hash(seed ^ 0x9E3779B9u));
                 uint taken = 0u;
                 [loop] for (uint again = 0u; again < 16u && all > 0.0f && taken < tries; ++again) {
                     if (lamp_tried(until[again], step_, first, tries) <= taken) {
@@ -288,7 +294,7 @@ void lights_at(uint3 id, out float4 held) {
                     [loop] while (bits != 0u && taken < tries) {
                         const uint k = again * 32u + firstbitlow(bits);
                         bits &= bits - 1u;
-                        const float w = lamp_weighs(on, g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u, s.at, s.smooth_, -look, faces, body_share);
+                        const float w = lamp_weighs(on, g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u, s.at, s.smooth_, -look, faces);
                         so_far += w;
                         const uint before = lamp_tried(so_far, step_, first, tries);
                         if (before > taken && w > 0.0f) {

@@ -123,6 +123,20 @@ constexpr RtResInfo kInfo[kRtResCount] = {
 };
 
 constexpr bool is_before(RtRes res) noexcept { return rt_res_base(res) != res; }
+// An image only the clear layer's or the air's passes write. Their histories are read only where the walk before wrote them (clear_before_,
+// volume_before_), so a new one takes nothing from the rest of the picture.
+constexpr bool of_a_layer(RtRes res) noexcept {
+    bool layer = false;
+    for (const RtNode& node : kRtNodes) {
+        for (const RtRes write : node.writes) {
+            if (write == res && !node.clear && !node.volume) {
+                return false;
+            }
+            layer = layer || write == res;
+        }
+    }
+    return layer;
+}
 
 // The node of kRtNodes named `name` (each name is one node's).
 constexpr std::size_t node_named(std::string_view name) noexcept {
@@ -962,7 +976,9 @@ void RtWalk::free_images(std::uint64_t frame_index) noexcept {
 
 // The images the plan's nodes name, at this size, and the noise: what a part no longer names goes (retired, freed once
 // no recorded frame reads it), what it names and lacks is made, so a part off holds no memory and one turned on makes
-// its own. A frame that made any image reads no history (the new images hold none). The noise is filled once made.
+// its own. A frame that made any image reads no history (the new images hold none), but where all of them are the clear layer's or the air's
+// (of_a_layer): the first water or light beam in view made those, and the whole picture forgot what it had gathered and turned grainy. The noise
+// is filled once made.
 // `until`: no image is made past it but the first (the warming); images_left_ then says some are still to make.
 bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, std::uint64_t frame_index,
                            const std::chrono::steady_clock::time_point* until) {
@@ -1061,7 +1077,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         }
         alias_lives_ = lives;  // (retire_heap cleared it)
     }
-    bool all = true;
+    bool all = true, forgets = false;
     // A pair's images one at a time: both at once held a frame of the warming 5 ms at 3840x2160 on Direct3D 12.
     for (std::size_t k = 2; k < kRtResCount * 2u && all; ++k) {
         const std::size_t r = k / 2u, set = k % 2u;
@@ -1091,6 +1107,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
             break;
         }
         made = true;
+        forgets = forgets || !(aliased_[r] || of_a_layer(static_cast<RtRes>(r)));  // (a shared one holds nothing past its frame)
         if (static_cast<RtRes>(r) == RtRes::BlueNoise) {
             noise_filled_ = false;
         }
@@ -1113,8 +1130,10 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
         free_images(frame_index);
         return false;
     }
-    if (made) {
+    if (forgets) {
         history_ = false;
+    }
+    if (made) {
         whole_walks_ = 2u;
     }
     if (images_left_) {
@@ -2152,7 +2171,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         whole_walks_ = 2u;
     }
     const unsigned wide = whole_walks_ != 0u ? images_width_ : in.width, high = whole_walks_ != 0u ? images_height_ : in.height;
-    const bool history = history_ && !in.cut && !in.no_history && in.frame_index - last_frame_ <= kRtMostFramesApart;
+    // (Another denoiser starts again: what the one before kept is not all its own.)
+    const bool history = history_ && plan.guides == guides_before_ && !in.cut && !in.no_history && in.frame_index - last_frame_ <= kRtMostFramesApart;
     report.history = history;
     report.cut = in.cut;
 
@@ -2911,6 +2931,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearShown : RtRes::Clear) : rt::kNoImage;
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
+    guides_before_ = plan.guides;
     lamps_before_ = written[static_cast<std::size_t>(RtRes::Reservoirs)] != 0u;
     // Its last pass writes both pictures or none; the path tracer's stand in their images too, but are no history of it.
     denoised_before_ = !plan.paths && written[static_cast<std::size_t>(RtRes::DiffuseOut)] != 0u;

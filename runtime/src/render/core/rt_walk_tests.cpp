@@ -2611,7 +2611,9 @@ bool the_denoiser_reads_only_its_own_history() {
         std::uint32_t bit;
     };
     const Reader readers[] = {{RtShader::DenoisePreblur, 3u, 8u}, {RtShader::DenoiseTemporal, 3u, 1u}, {RtShader::DenoisePostblur, 3u, 1u},
-                              {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u}};
+                              {RtShader::Indirect, 2u, 2u}, {RtShader::Reflect, 2u, 1u},
+                              // The water's filter and the air's, which run on a frame with either alone.
+                              {RtShader::ClearTime, 3u, 1u}, {RtShader::Volume, 2u, 1u}};
     struct Told {
         std::uint32_t ran = 0u, history = 0u;  // of the readers, by bit
     };
@@ -2678,6 +2680,16 @@ bool the_denoiser_reads_only_its_own_history() {
         ok &= expect(none(frame(plain)), "nor the denoiser a history");
         ok &= expect(there(frame(plain)), "then it is there again");
     }
+    // The first water or glass, and the first beam of light in the air, make images of their own: the rest of the picture keeps its history.
+    const auto water = [](RtFrameInput& in) { in.clear = true; };
+    const auto beam = [](RtFrameInput& in) { in.air = 1.0f; };
+    constexpr std::uint32_t kWater = 32u, kAir = 64u;
+    const auto told = [](const Told& t, std::uint32_t ran, std::uint32_t history) { return t.ran == ran && t.history == history; };
+    ok &= expect(told(frame(water), kAll | kWater, kAll), "the first water in view leaves the picture its history, and has none of its own");
+    ok &= expect(told(frame(water), kAll | kWater, kAll | kWater), "then it has its own");
+    ok &= expect(there(frame(plain)) && told(frame(water), kAll | kWater, kAll), "gone and come again, it starts again alone");
+    ok &= expect(told(frame(beam), kAll | kAir, kAll) && told(frame(beam), kAll | kAir, kAll | kAir), "and so does the first light in the air");
+    ok &= expect(there(frame(plain)), "the picture's own is there throughout");
     ok &= expect(none(frame([](RtFrameInput& in) { in.cut = true; })), "a cut starts it again");
     ok &= expect(there(frame(plain)), "once");
     const auto larger = [](RtFrameInput& in) { in.width = 1280u; in.height = 720u; };

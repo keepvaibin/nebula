@@ -27,6 +27,11 @@ static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a me
 uint lamp_tried(float until, float step_, float first, uint tries) {
     return min(uint(max(ceil(until / step_ - first), 0.0f)), tries);
 }
+// Where in the first step they start: the blue noise's number (`drawn`, the middle of one of 256 steps) and a place within that step (`number`, a
+// hash). By the 256 alone a lamp whose share of the sum fell between two of them was tried in no frame, and what it lays was missing for good.
+float lamp_first(float drawn, uint number) {
+    return drawn + ((float(number >> 8u) + 0.5f) / 16777216.0f - 0.5f) / 256.0f;
+}
 
 // Whether a pixel shows all of its lamps or the one it kept. The kept one stands for them all: right on average, but its colour and the place of
 // its highlight are its own, and a pixel shows one lamp's for many frames while its neighbour shows another's. What all of them would lay
