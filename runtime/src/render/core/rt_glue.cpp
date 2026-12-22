@@ -4440,7 +4440,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // traced picture, not a solid of the world (Good Egg's capsule, RTQA-005); a silvered sheet or glass over a
             // frame copy is a body of the clear layer, its raster draw left out (Freezeflame's lake, RTAAA-022).
             const core::RtLaterGlass later_kind = core::rt_later_glass(later, blended, dome, (drawn_material.look.look & 255u) == kRtClassGlass,
-                                                                       drawn_material.look.look >> 24u, framed_glass);
+                                                                       drawn_material.look.look >> 24u, framed_glass,
+                                                                       drawn_material.opaque_material);
             const bool later_clear = later_kind == core::RtLaterGlass::Clear;
             const bool later_glass = later_kind == core::RtLaterGlass::LeftOut;
             const bool second = (blended || water_body || framed_glass || later_clear) && !dome;
