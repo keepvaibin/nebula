@@ -1,6 +1,8 @@
 // galaxy/host_wait.h (P-281): the event pump's block ends at a wake from another thread, never loses a wake that came
 // before it, and runs to its bound with none; the display clock's sleep is tried again on EINTR only.
+// galaxy/load_wait.h: a scene's load waits while pipelines are made, and gives up on a driver that makes none.
 #include "galaxy/host_wait.h"
+#include "galaxy/load_wait.h"
 
 #include <atomic>
 #include <cerrno>
@@ -83,6 +85,34 @@ int main() {
         int calls = 0;
         const bool slept = galaxy::sleep_through_interruptions([&] { return ++calls == 1 ? EINTR : EFAULT; });
         passed &= expect(!slept && calls == 2, "an interruption then another error ends at the error");
+    }
+
+    // A load's wait for its pipelines.
+    {
+        const Clock::time_point t0 = Clock::now();
+        galaxy::LoadWait none;
+        passed &= expect(!none.waits(0u, 5u, t0) && none.waited() == 0ms, "a scene with every pipeline made does not wait");
+
+        // A cold driver cache on a slow PC: 40 passes, one done every 4 s, 160 s in all.
+        galaxy::LoadWait slow;
+        bool waited = true;
+        for (std::uint32_t s = 0u; s < 160u; ++s) {
+            waited &= slow.waits(40u - s / 4u, 100u + s / 4u, t0 + std::chrono::seconds(s));
+        }
+        passed &= expect(waited, "a load whose pipelines keep being made waits for all of them, past 60 s");
+        passed &= expect(!slow.waits(0u, 140u, t0 + 160s) && slow.waited() == 160s,
+                         "and ends with the last one, its length known");
+
+        // Another load after it counts from its own start.
+        passed &= expect(slow.waits(1u, 140u, t0 + 500s) && slow.waited() == 0ms && slow.waits(1u, 140u, t0 + 559s),
+                         "the next load's wait begins anew");
+        // A driver that never returns: none made for 60 s, whatever is asked for meanwhile.
+        passed &= expect(!slow.waits(3u, 140u, t0 + 560s) && slow.waited() == 60s,
+                         "with none made for 60 s the load goes on without them");
+        galaxy::LoadWait late;
+        passed &= expect(late.waits(2u, 0u, t0) && late.waits(1u, 1u, t0 + 59s) && late.waits(1u, 1u, t0 + 118s) &&
+                             !late.waits(1u, 1u, t0 + 119s),
+                         "one made late starts the 60 s again, once");
     }
 
     if (!passed) return 1;

@@ -781,7 +781,8 @@ file. Fixed at R1.2 (`runtime/src/render/core/pipelines.cpp`, `missing`): no dra
 one first finds its cell empty, is left out of that picture, and its form goes to the front of the queue as an urgent job
 at the normal priority; the deferred job later finds the cell filled. A scene's load (`GameSystemSceneController::exeInitializeScene`)
 asks the host `NEBULA_OPTION_SCENE_PIPELINES` each step: 1 while the queue and the registered-but-not-queued pipelines
-are not empty (`pipeline_progress`), at most 60 s. With fixed steps the game never waits (the frames waited would be the
+are not empty (`pipeline_progress`), for as long as they keep being made: it goes on without them only once none has been
+made for 60 s (`galaxy/load_wait.h`). With fixed steps the game never waits (the frames waited would be the
 machine's): the render thread makes the queue before its next picture (`drain_pipelines`), and a draw that still misses
 waits for its worker, so two runs draw alike. Before play (no picture with a scene yet: the start's set is being made, on a
 new driver cache for a third of a second and more) a draw that misses waits for its worker in the same way: the start
