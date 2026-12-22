@@ -1525,6 +1525,30 @@ static void thin_shadow() {
     }
 }
 
+// The sun on a chrome pipe met by a ray that lights a wall (rt_shade.hlsli rt_hit_lit): over all the ways the light leaves by, as much of it as the
+// highlight sends, and no way more than another. The fault: the highlight itself, which one way in a thousand takes whole.
+static void a_highlight_lights_every_way() {
+    const PbrSurface metal = shade_surface_of(shade_material({1.0f, 1.0f, 1.0f}, 0.14f, 1.0f, 1.5f, {0.0f, 0.0f, 0.0f}, kShadeBehindOpaque)), lit = pbr_lit_by(metal, 0.005f);
+    const float3 l = {std::sin(0.7f), 0.0f, std::cos(0.7f)};
+    double sums[2] = {0.0, 0.0}, most = 0.0;
+    const int rings = 1200, turns = 1200;  // even steps of the cosine's own chance: a mean is what a matt wall takes
+    for (int i = 0; i < rings; ++i) {
+        for (int k = 0; k < turns; ++k) {
+            const float r = std::sqrt((static_cast<float>(i) + 0.5f) / static_cast<float>(rings)), a = 2.0f * kPbrPi * (static_cast<float>(k) + 0.5f) / static_cast<float>(turns);
+            const float3 v = {r * std::cos(a), r * std::sin(a), std::sqrt(1.0f - r * r)};
+            const PbrLook look = pbr_look(metal, v.z, 0.0f, 1.0e6f);
+            const double shine = pbr_light_mirror(lit, pbr_look_lit(lit, look), v, l).x, even = pbr_mirrors(look).x * l.z / kPbrPi;
+            sums[0] += shine;
+            sums[1] += even;
+            most = std::max(most, g_blind ? shine : even);
+        }
+    }
+    const double count = static_cast<double>(rings) * turns, all = sums[1] / sums[0], peak = most * count / sums[g_blind ? 0 : 1];
+    const bool good = g_blind ? peak > 100.0 : peak < 1.5 && std::abs(all - 1.0) < 0.1;
+    g_ok = g_ok && good;
+    std::printf("the sun on a chrome pipe, to the rays that light a wall: %.3f of its highlight's light, the brightest way %.1f times the mean: %s\n", all, peak, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // A metal tube a few pixels thick under a small lamp, sliding over the pixels: its highlight is steady, its light within a tenth of the
 // tube's own. `slant`: the tube's way on the screen. The fault: the lobe widened every way round, as the raster's is.
 static void rim() {
@@ -1712,6 +1736,7 @@ int main() {
         second_toss();
         thin_shadow();
         rim();
+        a_highlight_lights_every_way();
         straddled();
         lamps(1, 20000);
         lamps(8, 20000);
