@@ -402,7 +402,8 @@ void clear_pixel(uint3 id, bool lone) {
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
     if ((crystal || mode == kOpticGlass) && !under_look && !l.hit) {
-        r = max(r, glass_surround(dir, n));
+        // First the sky the player sees there, as the opaque mirrors take it; the studio light only where that is darker.
+        r = max(r, max(rt_environment_sky(g_wrap, dir, kGlassGlint), glass_surround(dir, n)));
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;

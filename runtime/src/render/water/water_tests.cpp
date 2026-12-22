@@ -2138,6 +2138,8 @@ void test_shader_guard() {
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
+    check(walk.find(":water_body&&!rt_eye_under()?kGlobeIor:") != std::string::npos,
+          "water: a globe of it is a gentle lens, so what it holds is clearly seen");
     check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
           "water: froth takes no more light than a white thing there");
 
@@ -5103,7 +5105,7 @@ void test_clear_bodies() {
     check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
           "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
     check(clear.find("if((crystal||mode==kOpticGlass)&&!under_look&&!l.hit){") != std::string::npos &&
-              clear.find("r=max(r,glass_surround(dir,n));") != std::string::npos,
+              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),glass_surround(dir,n)));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
 }
 

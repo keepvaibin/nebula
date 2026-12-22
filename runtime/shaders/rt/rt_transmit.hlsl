@@ -81,6 +81,10 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // through the stone's cast at its tint keep (kGemInteriorKeep where its record gives none: an encased thing legible in
 // its own colours).
 static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteriorKeep = 0.14f;
+// A water globe (glass at water's index, holding things: Snow Cap's, Space Junk's water planets) bends the look as a
+// gentle lens, not water's whole 1.333: at 1.333 the small dark cap at the globe's foot stood as a great black dome over
+// its lower third, twice its size, and what the globe holds was not clearly seen.
+static const float kGlobeIor = 1.12f;
 static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
@@ -1072,7 +1076,10 @@ void transmit_pixel(uint3 id, bool lone) {
         n = foam ? fall_side[c] : n_eye;
         // Glass bends by its index against the medium about it (rt_ior_seen); water by its own; a body of air met from
         // air (a bubble's skin: rt_clear.hlsl clear_mode's film) not at all.
-        const float seen_ior = water || foam ? ior : ior < kRtAirMost && !rt_eye_under() ? 1.0f : rt_ior_seen(ior);
+        const float seen_ior = water || foam ? ior
+                               : water_body && !rt_eye_under()          ? kGlobeIor
+                               : ior < kRtAirMost && !rt_eye_under()    ? 1.0f
+                                                                        : rt_ior_seen(ior);
         const float c_ior = colours == 3u ? seen_ior + kCrystalSpread * (float(c) - 1.0f) : seen_ior;
         float3 from = rt_ray_origin(s, look), dir = look;  // walls: straight on
         float3 out_normal = n;  // a body: the last face's normal toward the outside
@@ -1119,7 +1126,7 @@ void transmit_pixel(uint3 id, bool lone) {
             }
         } else {
             // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
-            // water globe (water_body) bends it as any body does.
+            // water globe (water_body) bends it gently (kGlobeIor).
             dir = gem_sheet ? look : refract(look, n, 1.0f / seen_ior);
             // In along the face's own (geometric) normal: by the smooth normal, tilted at a bevel, the refracted way
             // could point out of the face and the step past the skin land outside a convex corner.
