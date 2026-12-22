@@ -189,7 +189,7 @@ void MarioActor::calcViewReflectionModel() {
     NebulaMtxConcat(mModelUnbaseMtx.mMtx, offset.toMtxPtr(), offset.toMtxPtr());
     NebulaMtxConcat(matrix.toMtxPtr(), offset.toMtxPtr(), matrix.toMtxPtr());
     NebulaMtxConcat(ModelSys::mViewMtx, matrix.toMtxPtr(), ModelSys::mViewMtx);
-    pModel->viewCalc3(3, nullptr);
+    pModel->viewCalc3(PlayerModel::View_Mirror, nullptr);
     MR::loadViewMtx();
 }
 
@@ -278,7 +278,7 @@ void MarioActor::calcViewWallShadowModel() {
     Vec3f translation = mPosition + normal * (10.0f + horizontal.length());
     MR::setMtxTrans(matrix, translation.x, translation.y, translation.z);
     NebulaMtxConcat(matrix, mModelUnbaseMtx.mMtx, matrix);
-    pSimple->viewCalcRef(3, pModel);
+    pSimple->viewCalcRef(PlayerModel::View_Mirror, pModel);
     mWallShadeOn = 1;
 }
 
@@ -317,7 +317,7 @@ void MarioActor::drawShadow() const {
     NebulaMtxScale(matrix.toMtxPtr(), mScale.x, mScale.y, mScale.z);
     NebulaMtxConcat(matrix.toMtxPtr(), mModelUnbaseMtx.mMtx, matrix.toMtxPtr());
     NebulaMtxConcat(getModel()->getBaseTRMtx(), matrix.toMtxPtr(), pSimple->getBaseTRMtx());
-    mCollisionShadow->calcView(pSimple, 2, getModel());
+    mCollisionShadow->calcView(pSimple, PlayerModel::View_Shadow, getModel());
     if (mMario->mSinkTimer > 180) {
         return;
     }
@@ -411,7 +411,7 @@ void MarioActor::calcViewSilhouetteModel() {
     // His own shape first: the model laid flat below has no normal along the view, and the rim of the enhanced and traced
     // looks (materials/silhouette_rim.hlsl) is bright where the normal is square to the view, so all of it would be.
     NebulaMtxConcat(pModel->getBaseTRMtx(), mModelUnbaseMtx.mMtx, matrix);
-    pSimple->viewCalcRef(0, pModel);
+    pSimple->viewCalcRef(PlayerModel::View_SilhouetteNormals, pModel);
     NebulaMtxCopy(pModel->getBaseTRMtx(), matrix);
     Vec3f x;
     MR::extractMtxXDir(matrix, &x);
@@ -438,8 +438,8 @@ void MarioActor::calcViewSilhouetteModel() {
         SilhouetteRim::bringNearer(matrix, &mCamPos.x, (translation - mCamPos).dot(direction));
     }
     NebulaMtxConcat(matrix, mModelUnbaseMtx.mMtx, matrix);
-    pSimple->viewCalcRef(1, pModel);
-    pSimple->takeNormalsFrom(0);
+    pSimple->viewCalcRef(PlayerModel::View_Silhouette, pModel);
+    pSimple->takeNormalsFrom(PlayerModel::View_SilhouetteNormals);
 }
 
 f32 MarioActor::calcCylinderToCenter(const AreaObj* pAreaObj, Vec3f* pVec) {
@@ -571,7 +571,7 @@ void MarioActor::drawSilhouette() const {
     }
 
     PlayerModel* pModel = getSimpleModel();
-    pModel->setDrawView(1);
+    pModel->setDrawView(PlayerModel::View_Silhouette);
     pModel->mDrawPasses = PlayerModel::Pass_BehindMark;
     pModel->directDraw();
     pModel->mDrawPasses &= ~PlayerModel::Pass_BehindMark;
