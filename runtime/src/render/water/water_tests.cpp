@@ -2077,7 +2077,7 @@ void test_shader_guard() {
         const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
         check(t.find("fall_plunge(") == std::string::npos &&
                   clear_t.find("constfloat3froth=kPlungeAlbedo*(sun*v+sky)*plunge;") != std::string::npos &&
-                  clear_t.find("constfloat3below=keep_rgb*under+froth;") != std::string::npos &&
+                  clear_t.find("constfloat3below=keep_rgb*under*film_dye+froth;") != std::string::npos &&
                   clear_t.find("under=lerp(under,kPlungeAlbedo") == std::string::npos &&
                   clear_t.find("constfloatstruck=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
                   clear_t.find("constfloatplunge=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
@@ -3846,7 +3846,7 @@ void test_water_light() {
           "crest light, white water: read for water alone");
     check(c.find("under+=rt_water_body()*kCrestHue*sun*v*(crest_sss*(toward*toward*toward+kCrestWrap*saturate(1.0f-c)));") != std::string::npos &&
               c.find("}elseif(water){constfloattoward=saturate(dot(look,rt_sun_about(n)));") != std::string::npos &&
-              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under+froth;"),
+              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under*film_dye+froth;"),
           "crest light: the sun that reaches it alone, in the stage's own water, under the mirror and beside the white water");
     const std::array<float, 3> hue = shader_constant(clear, "kCrestHue");
     check(hue[0] <= 1.0f && hue[1] >= 1.0f && hue[1] <= 1.4f && hue[2] >= 1.0f && hue[2] <= 1.4f, "crest light: a shade toward teal, no neon");
