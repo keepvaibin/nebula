@@ -5075,6 +5075,32 @@ void test_ring_water() {
     check(inside == 10.0f && std::fabs(nearest_distance(box, v) - 1000.0f) < 0.01f, "ring water: the eye's distance is to the rail's box");
 }
 
+// Clear bodies that are not water (glass, crystal, ice, a soap film): each keeps its own colour and can be seen.
+void test_clear_bodies() {
+    const std::string transmit = squash(strip_comments(shader_source("rt/rt_transmit.hlsl")));
+    const std::string clear_text = strip_comments(shader_source("rt/rt_clear.hlsl"));
+    const std::string clear = squash(clear_text);
+    check(transmit.find("constboolcast_given=configured&&!clear_blank_row(colour);constboolpainted=own||(!cast_given&&layer.a>0.5f*kRtLayerOwn);") !=
+              std::string::npos,
+          "glass: a row of white or black gives no cast, so the art keeps its colour (the pink walkway)");
+    check(transmit.find("returnmax(lerp(cast,lin/max(max(lin.r,max(lin.g,lin.b)),0.002f),dyed),1e-4f);") != std::string::npos &&
+              transmit.find("kGlassPale=0.35f,kGlassDyed=0.7f;") != std::string::npos,
+          "glass: saturated art is a dye: it passes that hue whole, not a tenth of its colour (the door jewels)");
+    check(transmit.find("constboolblack=(colour&0xFFFFFFu)==0u;constfloat3art=configured&&!black?") != std::string::npos,
+          "glass: a black row is no cast on a stone: the pixel's paint colours it (the green warp star)");
+    check(clear.find("constfloatkIceFrost=0.2f,kIcePaintedFrost=0.7f;") != std::string::npos &&
+              clear.find("constfloatpainted=lerp(kIceFrost,kIcePaintedFrost,smoothstep(kIceArtFrom,kIceArtWhite,luminance(art)));") != std::string::npos,
+          "ice: its frost follows its art, so a white floor is seen to stand on");
+    check(clear.find("constfloatfrost=optics.body<kIceBodyOwn?painted:0.0f;") != std::string::npos,
+          "ice: an ice creature whose row says its own milk takes no frost by its art");
+    check(clear.find("constfloat3art=clear_blank_row(row_colour)&&layer.a>0.5f*kRtLayerOwn?min(rt_lin(layer.rgb),0.9f):rt_clear_body_art(at,layer);") !=
+              std::string::npos,
+          "ice: a white row does not bleach a blue block: the art says the colour");
+    const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
+    check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
+          "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
+}
+
 void test_water_owner() {
     namespace rt = galaxy::render::rt;
     using rt::rt_water_owner;
@@ -5369,6 +5395,7 @@ int main() {
     test_sea_waves();
     test_water_contacts();
     test_ring_water();
+    test_clear_bodies();
     test_water_owner();
     test_water_start();
     test_bowl_rim();
