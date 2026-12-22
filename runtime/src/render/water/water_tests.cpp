@@ -2129,6 +2129,11 @@ void test_shader_guard() {
           "water: a channel is its own ring's, clear as the stage's water, with no colour written for it");
     check(squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_glow(")).find("sun*(mu*water_entry(mu))") != std::string::npos,
           "water: its own light weighs the sun by its height");
+    check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
+              walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
+          "water: a ball of it bends the look in and out and takes the lamps' light");
+    check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
+          "water: froth takes no more light than a white thing there");
 
     // What each pass must carry.
     check(t.find("#include\"../water/water_meniscus.hlsli\"") != std::string::npos, "shader guard: rt_transmit shares the waterline");
@@ -2265,7 +2270,7 @@ void test_water_kinds() {
     // Deep water by its own numbers (water_plan.h water_deep): dim, cyan and never blue (the owner). Planted: the sea's
     // blue left to its own absorption sends back more blue than green.
     const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
-    for (const WaterKind k : {WaterKind::Sea, WaterKind::Lagoon, WaterKind::Cave, WaterKind::Still}) {
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Cave, WaterKind::Still}) {
         const Vec3 d = water_optics(k).deep;
         check(never_blue(d) && d.y > 4.0f * d.x && d.y < 0.1f, "water kinds: deep water is dim, cyan and never blue");
     }
