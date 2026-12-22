@@ -289,6 +289,7 @@ FloodResult flood(HANDLE pad, int rate, double seconds, galaxy::host::AudioDevic
     FloodResult result;
     std::atomic<std::uint32_t> sent{0};
     std::atomic<int> taps_taken{0};
+    std::atomic<bool> game_down{false};  // the button as the game last read it
     std::atomic<bool> done{false};
     static std::uint32_t s_number = 0;  // goes on over the floods, so a stale state is never taken for a new one
     const std::uint32_t first = s_number;
@@ -305,6 +306,7 @@ FloodResult flood(HANDLE pad, int rate, double seconds, galaxy::host::AudioDevic
             const bool now_down = (pads[0].decoded.buttons & pad_bits::bit(pad_bits::kSouthBit)) != 0u;
             if (now_down && !down) taps_taken.fetch_add(1, std::memory_order_acq_rel);
             down = now_down;
+            game_down.store(down, std::memory_order_release);
             const auto behind = static_cast<std::int16_t>(static_cast<std::uint16_t>(newest - number_of(pads[0])));
             most_behind = std::max(most_behind, static_cast<std::uint32_t>(std::max<int>(behind, 0)));
         }
@@ -319,7 +321,9 @@ FloodResult flood(HANDLE pad, int rate, double seconds, galaxy::host::AudioDevic
     for (std::uint32_t i = 1; i <= count;) {
         const auto due = std::min(count, static_cast<std::uint32_t>(ms_since(began) * rate / 1000.0));
         for (; i <= due; ++i) {
-            // A tap is down for one report; the next one waits for the game to have had the last, or for it to be lost.
+            // A tap is down for one report; the next one waits for the game to have had the last, or for it to be lost, and to
+            // have read the button up since: two presses with no read between them are one to any game (its thread stood still
+            // for longer than that on a full PC, and the second was counted as lost).
             if (waiting && taps_taken.load(std::memory_order_acquire) == result.taps - result.lost_taps) {
                 waiting = false;
                 result.slowest_tap_ms = std::max(result.slowest_tap_ms, ms_since(tapped));
@@ -327,7 +331,7 @@ FloodResult flood(HANDLE pad, int rate, double seconds, galaxy::host::AudioDevic
                 waiting = false;
                 ++result.lost_taps;
             }
-            const bool tap = !waiting && ms_since(tapped) > 20.0 && i + 1 < count;
+            const bool tap = !waiting && !game_down.load(std::memory_order_acquire) && ms_since(tapped) > 20.0 && i + 1 < count;
             result.dropped += send_report(pad, dualsense_report(++s_number, tap)) ? 0 : 1;
             sent.store(s_number, std::memory_order_release);
             if (tap) {
