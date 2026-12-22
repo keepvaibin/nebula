@@ -117,6 +117,7 @@ static const float kUnderWaveBend = 0.25f;  // the ripple's share of the surface
 // the next along the turn: diagonal lines and flow stripes over Beach Bowl's lagoon and down the falls. Counted in the
 // pixel's own angle, the same at 1440p and 4K.
 static const float kConeTurnPixels = 8.0f;
+static const float kGlassPale = 0.35f, kGlassDyed = 0.7f;  // glass art's saturation as displayed (transmit_filter)
 // The filter colour a clear thing passes, in linear light at its own thickness (`layer`: the clear layer's colour at
 // the pixel, rt_surface.hlsl g_base). The record's configured tint where the review or its family gives one (item
 // word 15 bits 0-7, the tint keep: a crystal's or a glass sphere's cast, 0.55 0.88 1.0) and the game's live paint is
@@ -144,7 +145,20 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
                                       : float3(1.0f, 1.0f, 1.0f);
         return clamp(art / max(max(art.r, max(art.g, art.b)), 0.002f), 1e-4f, 1.0f);
     }
-    return max(own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at), 1e-4f);
+    const float3 cast = own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
+    const float ior = rt_clear_ior(at);
+    if (configured || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
+        return max(cast, 1e-4f);  // a row's cast, an air body, ice (rt_clear.hlsl frosts it)
+    }
+    // Dyed glass (the Observatory's walkways, the jewels round its doors, a green star): where its art is a saturated
+    // colour, what it passes is that hue with its brightest channel whole, as a dye takes the other two. Pale art keeps
+    // the light cast (a window, a dome): by that cast alone every colour of glass went white.
+    const uint colour = g_items.Load(at + 48u);
+    const float3 art = own ? layer.rgb : float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f;
+    const float bright = max(art.r, max(art.g, art.b));
+    const float dyed = bright > 0.1f ? smoothstep(kGlassPale, kGlassDyed, 1.0f - min(art.r, min(art.g, art.b)) / bright) : 0.0f;
+    const float3 lin = rt_lin(art);
+    return max(lerp(cast, lin / max(max(lin.r, max(lin.g, lin.b)), 0.002f), dyed), 1e-4f);
 }
 // The least light about a bed `way` units under water, the sun's visibility at the surface `sun_v` (transmit_shade):
 // the light the water over it scatters back down (as much as that way of it sends up toward the eye, rt_water_scattered:
