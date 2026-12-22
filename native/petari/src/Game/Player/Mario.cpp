@@ -702,7 +702,6 @@ void Mario::createMtxDir(MtxPtr pMtx, const Vec3f& rFront, const Vec3f& rUp, con
         if (mMovementStates.mode2D || mActionStates.circular2D) {
             f32 sideAngleDiff = MR::diffAngleAbs(side, mPrevMtxSide);
             f32 frontAngleDiff = MR::diffAngleAbs(front, mPrevMtxFront);
-            f32 upAngleDiff = MR::diffAngleAbs(up, mPrevMtxUp);
             if (sideAngleDiff < mActor->mConst->getTable()->mVibrationAbsorbAngleS) {
                 side = mPrevMtxSide;
             } else {
@@ -715,7 +714,7 @@ void Mario::createMtxDir(MtxPtr pMtx, const Vec3f& rFront, const Vec3f& rUp, con
                 mPrevMtxFront = front;
             }
 
-            if (upAngleDiff < mActor->mConst->getTable()->mVibrationAbsorbAngleH) {
+            if (isOneDirection(up, mPrevMtxUp)) {
                 up = mPrevMtxUp;
             } else {
                 mPrevMtxUp = up;
