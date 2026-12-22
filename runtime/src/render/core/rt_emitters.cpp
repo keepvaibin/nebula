@@ -1230,6 +1230,84 @@ std::uint32_t RtEmitterList::grid_cells_over(std::uint32_t most) const noexcept 
     return over;
 }
 
+std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]) {
+    struct Place {
+        float world[3], own[3];  // own: along the part's own axes, in the world's units
+    };
+    std::vector<Place> places;
+    places.reserve(count);
+    float along[3], lo[3] = {INFINITY, INFINITY, INFINITY}, hi[3] = {-INFINITY, -INFINITY, -INFINITY};
+    for (unsigned a = 0; a < 3u; ++a) {
+        along[a] = std::sqrt(rows[0][a] * rows[0][a] + rows[1][a] * rows[1][a] + rows[2][a] * rows[2][a]);
+    }
+    for (std::uint32_t v = 0; v < count; ++v) {
+        float p[3];
+        std::memcpy(p, vertices + std::size_t{v} * stride, sizeof(p));
+        Place q{};
+        for (unsigned r = 0; r < 3u; ++r) {
+            q.world[r] = rows[r][0] * p[0] + rows[r][1] * p[1] + rows[r][2] * p[2] + rows[r][3];
+            q.own[r] = p[r] * along[r];
+            lo[r] = std::min(lo[r], q.own[r]);
+            hi[r] = std::max(hi[r], q.own[r]);
+        }
+        if (!std::isfinite(q.world[0] + q.world[1] + q.world[2] + q.own[0] + q.own[1] + q.own[2])) {
+            return {};
+        }
+        places.push_back(q);
+    }
+    if (places.empty()) {
+        return {};
+    }
+    // A hair past a whole number of cells, so a side that ends on a cell's edge does not make and lose a cell by its last bit.
+    const float longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    float cell = std::max(kRtGlowChainCell, longest / static_cast<float>(kRtGlowChainMost)) * 1.0005f;
+    struct Gathered {
+        std::int32_t key[3];
+        double sum[3];
+        std::uint32_t count;
+    };
+    std::vector<Gathered> cells;
+    std::vector<std::size_t> in(places.size());
+    for (bool fits = false; !fits; cell *= 2.0f) {
+        cells.clear();
+        fits = true;
+        for (std::size_t n = 0; n < places.size(); ++n) {
+            std::int32_t key[3];
+            for (unsigned r = 0; r < 3u; ++r) {
+                key[r] = static_cast<std::int32_t>(std::floor((places[n].own[r] - lo[r]) / cell));
+            }
+            const auto found = std::find_if(cells.begin(), cells.end(), [&](const Gathered& g) {
+                return g.key[0] == key[0] && g.key[1] == key[1] && g.key[2] == key[2];
+            });
+            in[n] = static_cast<std::size_t>(found - cells.begin());
+            if (found == cells.end()) {
+                if (cells.size() == kRtGlowChainMost) {
+                    fits = false;
+                    break;
+                }
+                cells.push_back({{key[0], key[1], key[2]}, {0.0, 0.0, 0.0}, 0u});
+            }
+            for (unsigned r = 0; r < 3u; ++r) {
+                cells[in[n]].sum[r] += places[n].world[r];
+            }
+            ++cells[in[n]].count;
+        }
+    }
+    std::vector<RtGlowLink> links(cells.size());
+    for (std::size_t c = 0; c < cells.size(); ++c) {
+        for (unsigned r = 0; r < 3u; ++r) {
+            links[c].at[r] = static_cast<float>(cells[c].sum[r] / cells[c].count);
+        }
+        links[c].radius = kRtGlowChainNarrowest;
+    }
+    for (std::size_t n = 0; n < places.size(); ++n) {
+        RtGlowLink& link = links[in[n]];
+        const float dx = places[n].world[0] - link.at[0], dy = places[n].world[1] - link.at[1], dz = places[n].world[2] - link.at[2];
+        link.radius = std::min(std::max(link.radius, std::sqrt(dx * dx + dy * dy + dz * dz)), kRtGlowMostRadius);
+    }
+    return links;
+}
+
 bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept {
     float e[3];
     for (unsigned r = 0; r < 3u; ++r) {
@@ -1241,6 +1319,29 @@ bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_wor
     }
     return std::fabs(e[0]) + across * e[2] <= radius * std::sqrt(1.0f + across * across) &&
            std::fabs(e[1]) + up * e[2] <= radius * std::sqrt(1.0f + up * up);
+}
+
+bool rt_landmark_light(std::vector<RtLamp>& lamps, const RtLandmarkLight& drawn, RtLandmarkLight& last) {
+    if (std::none_of(lamps.begin(), lamps.end(), [](const RtLamp& lamp) { return lamp.macro; })) {
+        last = {};
+        return false;
+    }
+    if (drawn.known || drawn.stage != last.stage || drawn.step < last.step) {
+        last = drawn;
+    }
+    last.step = drawn.step;
+    if (!last.known) {
+        return false;
+    }
+    for (RtLamp& lamp : lamps) {
+        if (lamp.macro) {
+            std::copy_n(last.colour, 3u, lamp.colour);
+            std::copy_n(last.body, 3u, lamp.position);
+            lamp.radius = last.body[3];
+            lamp.candela = last.candela;
+        }
+    }
+    return true;
 }
 
 std::uint32_t rt_hold_unseen_lamps(const std::vector<RtLamp>& drawn, std::vector<RtHeldLamp>& held, std::uint32_t now,

@@ -470,18 +470,13 @@ constexpr std::uint32_t kRtClipBoxVertices = 36u;
 constexpr std::size_t kRtGlowLampsMost = 256u;
 // A landmark lamp's score past the list's cap (RtLamp::macro): above any lamp's, under rt_keep_strongest's bar for no room.
 constexpr float kRtLandmarkScore = 1e30f;
-constexpr float kRtGlowMostRadius = 400.0f, kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
+constexpr float kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
 // The star core's lamp at scale 1: its body's radius (units) and its intensity (candela): at a day's exposure it adds
 // a fiftieth of a lit surface some 11,500 units off, across the Observatory's plaza and terraces.
 constexpr float kRtStarCoreRadius = 400.0f, kRtStarCoreCandela = 40000.0f;
 // A particle's quad (the game's jpa_pos table, particle_quads.hlsli): 50 units a side, half of it from the particle's
 // place to its edge, before the particle's own scale (a billboard's size x and y, a world quad's matrix columns).
 constexpr float kRtParticleQuadHalf = 25.0f;
-// A glowing part the game draws from its own vertices that is wider than one emitter (an electric rail's spark: long
-// and thin, its bound a sphere about all of it) is a chain of emitters along its vertices (rt_glow_chain): a cell's
-// side, units; the most a part makes (the cell grows until it fits); a link's least radius, units.
-constexpr float kRtGlowChainCell = 300.0f, kRtGlowChainNarrowest = 25.0f;
-constexpr std::size_t kRtGlowChainMost = 16u;
 // A glowing part this much longer than it is wide (its mesh box's longest side over the next) is a chain of lamps
 // along it though one lamp would hold it: a rail's one lamp at its middle lit the ground by its ends at a fraction.
 constexpr float kRtGlowLongShape = 3.0f;
@@ -496,10 +491,6 @@ constexpr std::uint32_t kRtGlowThinMostCorners = 1u << 16u;
 // record's glow rule GLOW_NAME): it shows its own colour whatever light reaches it.
 constexpr std::uint32_t kRtItemArea = 32u, kRtItemBeing = 1u << 30u, kRtItemHot = 1u << 31u;
 
-// A glowing part's chain of emitters (kRtGlowChainCell): its vertices (`count` places of three floats `stride` bytes
-// apart) taken to the world by `rows` (3 rows of 4) and gathered by cell; a link at each cell's mean, its radius the
-// farthest of its vertices from that mean. Its length there (twice the radius, in metres) scales a candela strength:
-// rt_glow.tsv gives a long thin model's value a metre of its length. Empty where a place is not a number.
 // A glowing part's surface over `longest` squared: its triangles (`list` of `list_count` corners, or each three of its
 // `count` places where it has none), places of three floats `stride` bytes apart, in the units of `longest`. Infinite
 // where it cannot be told (too few or too many corners, a corner past its places, not a number).
@@ -535,10 +526,7 @@ float rt_glow_thinness(const std::byte* vertices, std::uint32_t count, std::uint
     return std::isfinite(share) ? static_cast<float>(share) : INFINITY;
 }
 
-struct RtGlowLink {
-    float at[3];
-    float radius;
-};
+using core::RtGlowLink;
 // Each link's share of its part's length (rt_emitters.h rt_chain_lengths).
 std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
     std::vector<float> at(chain.size() * 3u), radius(chain.size());
@@ -551,86 +539,6 @@ std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
 // A glow candidate's item where no traced body stands for it (a code-drawn glow the raster draws: an electric rail,
 // a warp pod's tube): a lamp if it is among the strongest, never an area light.
 constexpr std::uint32_t kRtGlowNoItem = 0xFFFFFFFFu;
-std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]) {
-    std::vector<std::array<float, 3>> world;
-    world.reserve(count);
-    float lo[3] = {INFINITY, INFINITY, INFINITY}, hi[3] = {-INFINITY, -INFINITY, -INFINITY};
-    for (std::uint32_t v = 0; v < count; ++v) {
-        float p[3];
-        std::memcpy(p, vertices + std::size_t{v} * stride, sizeof(p));
-        std::array<float, 3> w{};
-        for (unsigned r = 0; r < 3u; ++r) {
-            w[r] = rows[r][0] * p[0] + rows[r][1] * p[1] + rows[r][2] * p[2] + rows[r][3];
-            lo[r] = std::min(lo[r], w[r]);
-            hi[r] = std::max(hi[r], w[r]);
-        }
-        if (!std::isfinite(w[0] + w[1] + w[2])) {
-            return {};
-        }
-        world.push_back(w);
-    }
-    if (world.empty()) {
-        return {};
-    }
-    const float longest = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    float cell = std::max(kRtGlowChainCell, longest / static_cast<float>(kRtGlowChainMost));
-    struct Gathered {
-        std::int32_t key[3];
-        double sum[3];
-        std::uint32_t count;
-    };
-    std::vector<Gathered> cells;
-    for (;;) {
-        cells.clear();
-        bool fits = true;
-        for (const std::array<float, 3>& w : world) {
-            std::int32_t key[3];
-            for (unsigned r = 0; r < 3u; ++r) {
-                key[r] = static_cast<std::int32_t>(std::floor((w[r] - lo[r]) / cell));
-            }
-            auto found = std::find_if(cells.begin(), cells.end(), [&](const Gathered& g) {
-                return g.key[0] == key[0] && g.key[1] == key[1] && g.key[2] == key[2];
-            });
-            if (found == cells.end()) {
-                if (cells.size() == kRtGlowChainMost) {
-                    fits = false;
-                    break;
-                }
-                cells.push_back({{key[0], key[1], key[2]}, {0.0, 0.0, 0.0}, 0u});
-                found = cells.end() - 1;
-            }
-            for (unsigned r = 0; r < 3u; ++r) {
-                found->sum[r] += w[r];
-            }
-            ++found->count;
-        }
-        if (fits) {
-            break;
-        }
-        cell *= 2.0f;
-    }
-    std::vector<RtGlowLink> links(cells.size());
-    for (std::size_t c = 0; c < cells.size(); ++c) {
-        for (unsigned r = 0; r < 3u; ++r) {
-            links[c].at[r] = static_cast<float>(cells[c].sum[r] / cells[c].count);
-        }
-        links[c].radius = kRtGlowChainNarrowest;
-    }
-    for (const std::array<float, 3>& w : world) {
-        std::int32_t key[3];
-        for (unsigned r = 0; r < 3u; ++r) {
-            key[r] = static_cast<std::int32_t>(std::floor((w[r] - lo[r]) / cell));
-        }
-        for (std::size_t c = 0; c < cells.size(); ++c) {
-            if (cells[c].key[0] == key[0] && cells[c].key[1] == key[1] && cells[c].key[2] == key[2]) {
-                const float dx = w[0] - links[c].at[0], dy = w[1] - links[c].at[1], dz = w[2] - links[c].at[2];
-                links[c].radius = std::min(std::max(links[c].radius, std::sqrt(dx * dx + dy * dy + dz * dz)), kRtGlowMostRadius);
-                break;
-            }
-        }
-    }
-    return links;
-}
 
 // The glowing parts' lamps the game stopped drawing as they left the view, as candidates where they were last drawn
 // (rt_emitters.h rt_hold_unseen_lamps). A new stage, or the stage begun again (its world's steps back), drops them all.
@@ -639,6 +547,7 @@ void rt_hold_unseen_glows(core::RtWalk& rt, const core::RtFrameInput& in) {
     if (stage != rt.held_glow_stage || now < rt.held_glow_steps) {
         rt.held_glow_stage = stage;
         rt.held_glows.clear();
+        rt.held_spots.clear();
     }
     rt.held_glow_steps = now;
     std::vector<core::RtLamp> drawn, unseen;
@@ -650,6 +559,13 @@ void rt_hold_unseen_glows(core::RtWalk& rt, const core::RtFrameInput& in) {
     for (const core::RtLamp& lamp : unseen) {
         rt.frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
     }
+    // The glowing parts that are spots (a headlamp's, a boss's eye): what they light can be in the view while they are not.
+    drawn.clear();
+    std::copy_if(rt.frame_beam_lamps.begin(), rt.frame_beam_lamps.end(), std::back_inserter(drawn),
+                 [](const core::RtLamp& lamp) { return lamp.kind == core::kRtEmitterSpot; });
+    unseen.clear();
+    rt.frame_glow_held += core::rt_hold_unseen_lamps(drawn, rt.held_spots, now, in.eye_from_world, in.ray, unseen);
+    rt.frame_beam_lamps.insert(rt.frame_beam_lamps.end(), unseen.begin(), unseen.end());
 }
 
 // The particle effects' lamps, their light over time (rt_emitters.h rt_steady_lamps). A world held still (the pause menu)
@@ -1770,16 +1686,21 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         // drawn: a heavy stage (a reactor's hundreds of glows and sparks) keeps the lamps beside the player.
         // The star core's landmark lamp by its own glow draw (rt_scene_items): one source, its colour the art's live
         // one and its light rising with the core's size (dim and small with no Grand Star, full with six).
+        core::RtLandmarkLight core_drawn;
+        core_drawn.stage = core::rt_stage_now();
+        core_drawn.step = rt_->frame_world_steps;
         if (rt_->frame_core_found) {
-            for (core::RtLamp& lamp : rt_->frame_lamp_input) {
-                if (!lamp.macro) {
-                    continue;
-                }
-                std::copy_n(rt_->frame_core_colour, 3u, lamp.colour);
-                std::copy_n(rt_->frame_core_body, 3u, lamp.position);
-                lamp.radius = rt_->frame_core_body[3];
-                lamp.candela = rt_->frame_core_candela;
-            }
+            std::copy_n(rt_->frame_core_colour, 3u, core_drawn.colour);
+            std::copy_n(rt_->frame_core_body, 4u, core_drawn.body);
+            core_drawn.candela = rt_->frame_core_candela;
+            core_drawn.known = true;
+        }
+        const bool core_lit = core::rt_landmark_light(rt_->frame_lamp_input, core_drawn, rt_->core_light);
+        if (core_lit && rt_->core_out == rt_->frame_core_found) {
+            rt_->core_out = !rt_->frame_core_found;
+            std::fprintf(stderr, "[rt] star core: %s\n", rt_->core_out ? "not drawn, its last light stands" : "drawn");
+        }
+        if (rt_->frame_core_found) {
             const float told[4] = {rt_->frame_core_colour[0], rt_->frame_core_colour[1], rt_->frame_core_colour[2],
                                    rt_->frame_core_candela};
             bool moved = false;
@@ -4216,7 +4137,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     core::RtLamp lamp;
                     lamp.id = core::rt_lamp_id(list.blocks[item.block].slot, list.blocks[item.block].generation, item.mesh, 0x200u);
                     std::copy_n(glare_bound.data(), 3u, lamp.position);
-                    lamp.radius = std::min(glare_bound[3], kRtGlowMostRadius);
+                    lamp.radius = std::min(glare_bound[3], core::kRtGlowMostRadius);
                     std::copy_n(glare_colour, 3u, lamp.colour);
                     const float metres = lamp.radius / core::kRtUnitsPerMetre;
                     lamp.candela = glare_strength > 0.0f ? glare_strength : -glare_strength * 3.14159265f * metres * metres * kRtGlowShare;
@@ -4807,7 +4728,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
                                                                   const std::uint32_t*, std::uint32_t) {
                             if (stride == mesh.site_stride) {
-                                site_chain = rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                                site_chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
                             }
                         });
                         const std::vector<float> link_lengths = rt_glow_chain_lengths(site_chain);
@@ -5142,7 +5063,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 if (skinned && strength > look.glow[3] && look.glow[3] > 0.0f) {
                     strength = look.glow[3];
                 }
-                const bool lamp_fits = bound[3] > 0.0f && bound[3] <= kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
+                const bool lamp_fits = bound[3] > 0.0f && bound[3] <= core::kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
                 // The Observatory's star core's own glow (a glow by luminance whose body stands within the landmark lamp's,
                 // rt_takes_lamps): its live colour, its size and its light by its luminance are the landmark lamp's, the
                 // core's one light (a lamp of its own besides lit the plaza twice, in two colours). It makes no lamp here.
@@ -5265,7 +5186,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         registries_.with_live_mesh(item.mesh, [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride,
                                                                   const std::uint32_t*, std::uint32_t) {
                             if (stride == mesh.site_stride) {
-                                chain = rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
+                                chain = core::rt_glow_chain(vertices, vertex_bytes / stride, stride, rows);
                             }
                         });
                     }
@@ -5286,7 +5207,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         joint = model->draw_matrices[item.matrix].index;
                     }
                     if (joint < block.joint_count) {
-                        chain = rt_glow_chain(reinterpret_cast<const std::byte*>(mesh.spine.data()),
+                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(mesh.spine.data()),
                                               static_cast<std::uint32_t>(mesh.spine.size() / 3u), 12u, block.joints + 3u * joint);
                     }
                 }

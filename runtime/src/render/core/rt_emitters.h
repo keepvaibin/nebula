@@ -111,6 +111,19 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
 // to 1.7 times its length (C6). A lone link keeps its diameter.
 [[nodiscard]] std::vector<float> rt_chain_lengths(const float* at, const float* radius, std::size_t count);
 
+// A glowing part wider than one emitter (an electric rail's spark: long and thin, its bound a sphere about all of it) is a chain of them along
+// its vertices (`count` places of three floats `stride` bytes apart, taken to the world by `rows`, 3 rows of 4): a link at the mean of each
+// cell's, its radius the farthest of them from it. A cell is kRtGlowChainCell units a side, along the PART's own axes, and grows until there are
+// kRtGlowChainMost at most. By the world's axes a turning part's vertices changed cells: its links moved, came and went, and as each is named by its
+// number, took one another's history. Empty where a place is not a number.
+inline constexpr float kRtGlowMostRadius = 400.0f, kRtGlowChainCell = 300.0f, kRtGlowChainNarrowest = 25.0f;
+inline constexpr std::size_t kRtGlowChainMost = 16u;
+struct RtGlowLink {
+    float at[3];
+    float radius;
+};
+[[nodiscard]] std::vector<RtGlowLink> rt_glow_chain(const std::byte* vertices, std::uint32_t count, std::uint32_t stride, const float (*rows)[4]);
+
 // The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
 // most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.
 template <class Lamp, class Score>
@@ -299,6 +312,18 @@ struct RtHeldLamp {
 // Whether a sphere about `at` (the world's) of `radius` is in the view: its place in the eye's space (the eye looks along
 // -z) against the four sides, `ray` rt_eye_ray's terms (the half width and height at a unit's depth |ray[1]|, |ray[3]|).
 [[nodiscard]] bool rt_sphere_in_view(const float at[3], float radius, const float eye_from_world[3][4], const float ray[4]) noexcept;
+
+// A landmark's light (RtLamp::macro: the Observatory's star core) as its own glow's draw gives it. The game leaves that draw out while the core is
+// outside the camera's draw volume; the lamp's stand-in is white and of another strength, so it stands as last `drawn` (`last`) until it is drawn
+// again, the stage has no landmark, or another stage or the same one begun again (`step`, its world's, gone back: another save's Grand Stars) is
+// played. One landmark a stage. False: no landmark, or none drawn yet (the stand-in lights).
+struct RtLandmarkLight {
+    float colour[3]{}, body[4]{};  // the body's place and radius
+    float candela = 0.0f;
+    std::uint32_t stage = 0u, step = 0u;
+    bool known = false;
+};
+bool rt_landmark_light(std::vector<RtLamp>& lamps, const RtLandmarkLight& drawn, RtLandmarkLight& last);
 
 // The held lamps to light this frame besides `drawn` (this frame's), into `unseen`; `held` made this frame's: every drawn
 // lamp at step `now`, and the held ones still out of the view. Returns how many it adds.

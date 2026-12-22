@@ -1418,6 +1418,8 @@ public:
     // display's), its body in the world (radius in [3]) and its candela by its luminance and size. The landmark lamp
     // takes them as the frame's lamps are finished; cleared by rt_takes_lamps.
     bool frame_core_found = false;
+    RtLandmarkLight core_light;  // as last drawn: it stands while the core is not (rt_landmark_light)
+    bool core_out = false;       // the log's last word: not drawn
     float frame_core_colour[3]{};
     float frame_core_body[4]{};
     float frame_core_candela = 0.0f;
@@ -1560,7 +1562,7 @@ public:
     // The glowing parts' lamps as last drawn (rt_hold_unseen_lamps: one the game stops drawing as it leaves the view is kept
     // there), and the particle effects' as their light follows their particles (rt_steady_lamps); the stage each is of, and
     // the world step it was at; this frame's held glows and fading effects.
-    std::vector<RtHeldLamp> held_glows;
+    std::vector<RtHeldLamp> held_glows, held_spots;
     std::vector<RtSteadyLamp> steady_effects;
     std::uint32_t held_glow_stage = 0xFFFFFFFFu, held_glow_steps = 0u, steady_effect_stage = 0xFFFFFFFFu, steady_effect_steps = 0u;
     std::uint32_t frame_world_steps = 0u, frame_glow_held = 0u, frame_effects_fading = 0u;

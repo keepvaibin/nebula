@@ -833,7 +833,109 @@ void test_effect_light_steady() {
            "an effect's light: no step past 8 % of it, its mean kept, gone after its particles, held while the world is; frame by frame (planted) refused");
 }
 
+// A long glowing part's chain of lamps turns with the part: each link stays at its own place on it, so its number names one lamp from frame to
+// frame. The fault (planted: the part's vertices given as the world has them, so its cells lie along the world's axes): links come, go and trade
+// places as it turns. Returns the most a link moved along the part, or -1 where their number changed.
+float turning_chain(bool by_the_world) {
+    using galaxy::render::core::RtGlowLink;
+    std::vector<float> bar;
+    for (int n = 0; n <= 160; ++n) {
+        for (const float side : {-10.0f, 10.0f}) {
+            bar.insert(bar.end(), {25.0f * static_cast<float>(n) - 700.0f, side, 30.0f * std::sin(0.1f * static_cast<float>(n))});
+        }
+    }
+    const std::uint32_t count = static_cast<std::uint32_t>(bar.size() / 3u);
+    constexpr float kIdentity[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    std::vector<RtGlowLink> first;
+    float most = 0.0f;
+    for (int turn = 0; turn < 90; ++turn) {
+        const float c = 1.3f * std::cos(0.02f * static_cast<float>(turn)), s = 1.3f * std::sin(0.02f * static_cast<float>(turn));
+        const float rows[3][4] = {{c, -s, 0.0f, 5000.0f}, {s, c, 0.0f, -300.0f}, {0.0f, 0.0f, 1.3f, 40.0f}};
+        std::vector<float> world(bar.size());
+        for (std::uint32_t v = 0; v < count; ++v) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                world[v * 3u + r] = rows[r][0] * bar[v * 3u] + rows[r][1] * bar[v * 3u + 1u] + rows[r][2] * bar[v * 3u + 2u] + rows[r][3];
+            }
+        }
+        std::vector<RtGlowLink> chain = galaxy::render::core::rt_glow_chain(
+            reinterpret_cast<const std::byte*>(by_the_world ? world.data() : bar.data()), count, 12u, by_the_world ? kIdentity : rows);
+        for (RtGlowLink& link : chain) {  // back onto the part, in the world's units
+            const float x = link.at[0] - rows[0][3], y = link.at[1] - rows[1][3], z = link.at[2] - rows[2][3];
+            link.at[0] = (c * x + s * y) / 1.3f;
+            link.at[1] = (c * y - s * x) / 1.3f;
+            link.at[2] = z;
+        }
+        if (turn == 0) {
+            first = chain;
+        }
+        if (chain.empty() || chain.size() != first.size()) {
+            return -1.0f;
+        }
+        for (std::size_t n = 0; n < chain.size(); ++n) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                most = std::max(most, std::fabs(chain[n].at[r] - first[n].at[r]));
+            }
+        }
+    }
+    return most;
+}
+
+void test_chain_turns_with_its_part() {
+    const float own = turning_chain(false), planted = turning_chain(true);
+    std::printf("a turning part's chain: its links move %.3f units along it (by the world's axes, planted: %.1f, -1: their number changes)\n",
+                static_cast<double>(own), static_cast<double>(planted));
+    expect(own >= 0.0f && own < 0.1f && (planted < 0.0f || planted > 50.0f), "a turning part's chain: every link stays at its place on the part; cells by the world's axes (planted) refused");
+}
+
+// The star core's lamp while its own draw is left out: as last drawn, at once and for as long as the stage has it; forgotten with the stage. The
+// fault: the stand-in in every frame that does not draw it (planted: the last light forgotten each frame).
+bool core_keeps_its_light(bool forgets) {
+    using galaxy::render::core::RtLandmarkLight;
+    RtLandmarkLight last, red;
+    red.colour[0] = 1.0f;
+    red.colour[1] = 0.12f;
+    red.body[0] = 10.0f;
+    red.body[3] = 304.0f;
+    red.candela = 2619.0f;
+    red.known = true;
+    red.stage = 4u;
+    bool ok = true;
+    for (int frame = 0; frame < 6; ++frame) {
+        RtLamp stand_in = lamp_at(7u, 0.0f, 0.0f, 0.0f, 40000.0f, 400.0f, 0u);
+        stand_in.macro = true;
+        std::vector<RtLamp> lamps{lamp_at(1u, 5.0f, 0.0f, 0.0f, 50.0f, 20.0f, 0u), stand_in};
+        RtLandmarkLight drawn = frame == 1 ? red : RtLandmarkLight{};
+        drawn.stage = 4u;
+        drawn.step = 100u + static_cast<std::uint32_t>(frame);
+        const bool lit = galaxy::render::core::rt_landmark_light(lamps, drawn, last);
+        ok = ok && lit == (frame >= 1) && lamps[0].candela == 50.0f && lamps[1].candela == (frame >= 1 ? 2619.0f : 40000.0f) &&
+             (frame == 0 || (lamps[1].colour[1] == 0.12f && lamps[1].radius == 304.0f && lamps[1].position[0] == 10.0f));
+        if (forgets) {
+            last = {};
+        }
+    }
+    // The same stage begun again (a save with fewer Grand Stars, its steps gone back), or another: the old light is not the new one's.
+    for (const std::uint32_t stage : {4u, 5u}) {
+        RtLandmarkLight before = red, drawn;
+        before.step = 106u;
+        drawn.stage = stage;
+        drawn.step = stage == 4u ? 3u : 200u;
+        std::vector<RtLamp> lamps{lamp_at(7u, 0.0f, 0.0f, 0.0f, 40000.0f, 400.0f, 0u)};
+        lamps[0].macro = true;
+        ok = ok && !galaxy::render::core::rt_landmark_light(lamps, drawn, before) && lamps[0].candela == 40000.0f;
+    }
+    std::vector<RtLamp> elsewhere{lamp_at(1u, 5.0f, 0.0f, 0.0f, 50.0f, 20.0f, 0u)};
+    return ok && !galaxy::render::core::rt_landmark_light(elsewhere, {}, last) && !last.known;
+}
+
+void test_core_keeps_its_light() {
+    expect(core_keeps_its_light(false) && !core_keeps_its_light(true),
+           "the star core out of the view: its last light stands, and goes with its stage; the white stand-in each frame (planted) refused");
+}
+
 int main() {
+    test_chain_turns_with_its_part();
+    test_core_keeps_its_light();
     test_same_as_the_sort();
     test_edges();
     test_not_a_number_and_black();
