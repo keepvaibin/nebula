@@ -119,6 +119,13 @@ fn every_use_has_one_answer() {
             let bare = hit_record::paint_colour(&ir.materials[i], &|n| if sprites.contains(&n) { Some([0.0, 0.0, 0.0, 1.0]) } else { means.get(usize::from(n)).copied().flatten() }, vertex[i]);
             let sprite = if sprites.is_empty() { "-".to_string() } else { format!("{:.3} {:.3}", light(bare), light(drawn)) };
             let shade = hit_record::shade_colour(&ir.materials[i], &|n| means.get(usize::from(n)).copied().flatten(), vertex[i]);
+            // A surface the game draws in colour has no black record: a lamp's, a pane's and a bare metal's colour is
+            // elsewhere. (The Hungry Luma's body, 2026-12-22: his register took more off than his picture gives.)
+            let most = |c: [f32; 3]| c[0].max(c[1]).max(c[2]);
+            let paints = s.transport == Transport::Opaque && s.metalness == 0.0 && !matches!(substance.family, Family::None | Family::Light);
+            if paints && most(s.art.gain) <= 0.0 && most(s.art.base) <= 0.0 && most(drawn) > 0.1 {
+                faults.push("black");
+            }
             let said = reading.review_colour.map_or("-".to_string(), |c| format!("{:.3} {:.3} {:.3}", c[0], c[1], c[2]));
             if show.split(',').any(|w| w == model) {
                 let m = &ir.materials[i];
