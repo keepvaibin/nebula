@@ -516,14 +516,11 @@ void clear_pixel(uint3 id, bool lone) {
         colour = rt_eye_medium(colour, air, air_traced, length(s.at));
     }
     // A fall over the opaque layer's picture by its alpha, 1 less the frame's share under it (what its sheets and the
-    // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha, the
-    // game's fog over that (the fall's draw fogs its own colour, the frame under it holds its own fog).
+    // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha.
     // A fall's sheet whole over its foot's share: the frame under it where it fades into what it falls on.
     const float sheet_a = 1.0f - frame_share;
     const bool as_light = (g_pass.z & 8u) != 0u;
-    const float3 toned = as_light ? max(colour, 0.0f) : rt_tone(colour);
-    // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
-    const float3 shown = view == 0u && !as_light && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
+    const float3 shown = as_light ? max(colour, 0.0f) : rt_tone(colour);
     // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
     // shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);

@@ -12,7 +12,7 @@
 //   the facing a surface keeps to be the pixel's own (rt_same_surface.hlsli kRtSameFacing) is the host's
 //     (rt_denoiser.h);
 //   the console's mirror copy is no part of the traced scene (rt_instances.hlsl kPlacedMirrorView);
-//   the game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance);
+//   the game's fog lies over no traced picture, and is taken off a glow's (rt_common.hlsli rt_fog_of, rt_fog_distance);
 //   a painted material whose light is painted into its art, and every draw of the sky's dome, shows itself in the
 //   real-time surface pass (rt_surface.hlsl rt_shows_itself: item word 15 kLookShowsItself, item flag kItemSky): the
 //   title screen's far Earth;
@@ -251,10 +251,11 @@ bool the_mirror_copy_is_not_traced() {
     return ok;
 }
 
-// The game's fog over a traced draw is radial (rt_common.hlsli rt_fog_distance): a perspective type's distance is the
+// No pass lays the game's fog over what it traced; a glow the raster drew is freed of the fog its draw laid. That fog is
+// radial (rt_common.hlsli rt_fog_distance): a perspective type's distance is the
 // eye-space point's length, the same at a 32:9 picture's corner as at its middle; an orthographic type's the depth along
 // the view. Every caller hands the point itself, never its depth.
-bool the_fog_is_radial() {
+bool the_air_is_the_one_fog() {
     const std::string common = shader("rt_common.hlsli");
     bool ok = expect(!common.empty(), "rt_common.hlsli is read");
     ok &= expect(holds(common, "return (type & 8u) != 0u ? -eye.z : length(eye);"), "perspective fog measures the point's length");
@@ -263,9 +264,12 @@ bool the_fog_is_radial() {
     const std::string apply = shader("rt_apply.hlsl");
     const std::string clear = shader("rt_clear.hlsl");
     ok &= expect(holds(apply, "rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at)") &&
-                     holds(apply, "rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy))") &&
-                     holds(clear, "rt_fogged(at, toned, s.at)"),
-                 "every fog call hands the eye-space point");
+                     holds(apply, "freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;"),
+                 "a glow is freed of the fog its draw laid, by the eye-space point");
+    for (const char* pass : {"rt_apply.hlsl", "rt_clear.hlsl", "rt_clear_time.hlsl", "rt_reflect_out.hlsl", "rt_tone.hlsli"}) {
+        const std::string text = shader(pass);
+        ok &= expect(!text.empty() && !holds(text, "rt_fogged("), "no pass lays the game's fog over what it traced");
+    }
     for (const std::string* text : {&apply, &clear}) {
         for (const char* call : {"rt_fog_of(", "rt_fogged("}) {
             for (std::size_t at = text->find(call); at != std::string::npos; at = text->find(call, at + 1)) {
@@ -1398,12 +1402,12 @@ bool every_history_forgets_by_one_rule() {
     return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
 }
 
-// What the clear layer averages is light (rt_clear.hlsl, rt_clear_time.hlsl): the tone and the fog are laid on the average, once.
+// What the clear layer averages is light (rt_clear.hlsl, rt_clear_time.hlsl): the tone is laid on the average, once.
 bool the_clear_layer_averages_light() {
     const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 id"), put = body(time, "void put(");
-    return expect(holds(clear, "as_light ? max(colour, 0.0f) : rt_tone(colour)") && !filter.empty() && !holds(filter, "rt_tone(") && !holds(filter, "rt_fogged(") &&
-                      holds(put, "rt_tone(light)") && holds(put, "rt_fogged("),
-                  "rt_clear_time.hlsl: light in the history, the tone and the fog on its average");
+    return expect(holds(clear, "as_light ? max(colour, 0.0f) : rt_tone(colour)") && !filter.empty() && !holds(filter, "rt_tone(") &&
+                      holds(put, "rt_tone(light)"),
+                  "rt_clear_time.hlsl: light in the history, the tone on its average");
 }
 
 // A filter's group keeps little (rt_tile.hlsli): a processor runs as many groups at a time as its shared memory holds, and 16 KB a group
@@ -1882,7 +1886,7 @@ int main(int argc, char** argv) {
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();
-    ok &= the_fog_is_radial();
+    ok &= the_air_is_the_one_fog();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
