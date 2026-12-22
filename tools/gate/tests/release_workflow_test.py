@@ -13,6 +13,9 @@ python -X utf8 -I tools/gate/tests/release_workflow_test.py
 - Every package the game's update check asks for (runtime/src/update: Nebula-Setup.exe, the Linux tar.gz and AppImage, the Mac zip) gets its
   <package>.manifest in its job (the Windows job's "The update manifest" step is run by bash on a planted Setup), the job
   uploads it, and installer/sign-release.ps1 signs it.
+- The Mac app holds the tracer's shaders (release.yml and apple.yml): the rt-spirv job compiles them on Windows
+  (.github/actions/rt-spirv), the Mac job waits for it, builds with -R on its artifact and has check_macos_app.py look for every
+  one in the program. Each link of that is taken away in turn, which must be refused.
 Exit 0 when every case holds.
 """
 import os
@@ -52,6 +55,34 @@ def job_text(job):
     """A job's lines: from its name at two spaces to the next job."""
     match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(job), WORKFLOW, flags=re.S | re.M)
     return match.group(1) if match else ""
+
+
+def tracer_shader_faults(workflow, mac_job, action):
+    """What keeps the Mac app of `workflow` from having the tracer's shaders."""
+    def job(name):
+        match = re.search(r"^  %s:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)" % re.escape(name), workflow, flags=re.S | re.M)
+        return match.group(1) if match else ""
+
+    makes, mac, bad = job("rt-spirv"), job(mac_job), []
+    head = mac.split("runs-on")[0]
+    if "runs-on: windows-latest" not in makes or "uses: ./.github/actions/rt-spirv" not in makes:
+        bad.append("no rt-spirv job on Windows")
+    if not re.search(r"needs: (?:rt-spirv|\[[^\]]*\brt-spirv\b[^\]]*\])", head) or (
+            "if:" in head and "needs.rt-spirv.result == 'success'" not in head):
+        bad.append("the Mac job does not wait for the shaders")
+    if not re.search(r"translate_rt_shaders_msl\.py bound [^\n]*dxc\.exe\" \"\$out\"", action) or "bound.tsv" not in action or "*.spv" not in action:
+        bad.append("the action does not compile the shaders")
+    artifact = re.search(r"upload-artifact@.*?\n\s+name: (\S+)", action, re.S)
+    if artifact is None or not re.search(r"download-artifact@[^\n]*\n\s+with:\n\s+name: %s\n\s+path: \$\{\{ runner\.temp \}\}/rt-spirv\n"
+                                         % re.escape(artifact.group(1)), mac):
+        bad.append("the Mac job does not take the shaders' artifact")
+    if not re.search(r"sh platform/apple/build_macos\.sh [^\n]*-R \"\$RUNNER_TEMP/rt-spirv\"", mac):
+        bad.append("the Mac app is built without -R")
+    if not re.search(r"check_macos_app\.py [^\n]*--rt-msl \"\$RUNNER_TEMP/rt-spirv\"", mac):
+        bad.append("nothing looks for the shaders in the app")
+    if not all(re.search(r"^  DXC_%s: \S+$" % name, workflow, re.M) for name in ("RELEASE", "ARCHIVE", "SHA256")):
+        bad.append("the DirectX Shader Compiler is not pinned")
+    return bad
 
 
 def bash():
@@ -135,6 +166,24 @@ with tempfile.TemporaryDirectory(prefix="release-workflow-") as folder:
     check("brew install llvm" not in macos and "LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz" in macos,
           "the Mac job takes the pinned compiler of check.yml, not Homebrew's newest")
     check("runs-on: macos-15-intel" in job_text("macos-intel"), "the Intel Mac's start check runs on an Intel Mac")
+    # The tracer's shaders in the Mac app, and each link of the way there taken away.
+    action = (TREE / ".github" / "actions" / "rt-spirv" / "action.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+    apple = (TREE / ".github" / "workflows" / "apple.yml").read_text(encoding="utf-8").replace("\r\n", "\n")
+    for name, workflow, job in (("release.yml", WORKFLOW, "macos"), ("apple.yml", apple, "apple")):
+        check(not tracer_shader_faults(workflow, job, action), "%s: %s" % (name, tracer_shader_faults(workflow, job, action)))
+        for what, taken, given in (
+                ("the job's Windows runner", "runs-on: windows-latest", "runs-on: macos-15"),
+                ("the wait for the shaders", ", rt-spirv]" if name == "release.yml" else "needs: rt-spirv\n", "]" if name == "release.yml" else "\n"),
+                ("the artifact", "name: rt-spirv-metal", "name: rt-spirv"),
+                ("-R", ' -R "$RUNNER_TEMP/rt-spirv"', ""),
+                ("the look for them in the app", ' --rt-msl "$RUNNER_TEMP/rt-spirv"', ""),
+                ("the compiler's pin", "  DXC_SHA256: ", "  DXC_SUM: ")):
+            planted = workflow.replace(taken, given)
+            check(planted != workflow and tracer_shader_faults(planted, job, action), "planted: %s without %s is refused" % (name, what))
+    planted = WORKFLOW.replace("needs.rt-spirv.result == 'success' && ", "")
+    check(planted != WORKFLOW and tracer_shader_faults(planted, "macos", action), "planted: a Mac job that goes on after a failed rt-spirv job is refused")
+    planted = action.replace("translate_rt_shaders_msl.py bound", "translate_rt_shaders_msl.py selftest")
+    check(planted != action and tracer_shader_faults(WORKFLOW, "macos", planted), "planted: an action that compiles nothing is refused")
     linux = job_text("linux")
     check("--gpu-validation 1" in linux and "vulkan-validationlayers" in linux and "VK-LIVE-ERR" in linux,
           "the Linux start check runs the validation layer and fails on its errors")

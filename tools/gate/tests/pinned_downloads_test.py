@@ -7,7 +7,7 @@ python -X utf8 -I tools/gate/tests/pinned_downloads_test.py
 - Every curl download is followed in its step by a SHA-256 check of the file it wrote (shasum -a 256 -c, sha256sum -c,
   or Get-FileHash), and every digest it is checked against is 64 hex digits; a git clone by tag checks the commit.
 - The workflows agree on LLVM_VERSION, its four LLVM_SHA256_* digests and RUST_TOOLCHAIN (an exact version), and every
-  dtolnay/rust-toolchain step installs RUST_TOOLCHAIN.
+  dtolnay/rust-toolchain step installs RUST_TOOLCHAIN. Those that name the DirectX Shader Compiler agree on it and its digest.
 - tools/fetch_build_deps.sh pins a tree digest for each fetch and MoltenVK's archive SHA-256; its tree_digest agrees with
   the one computed here; run with a stand-in curl on a folder that lacks one dependency, it keeps an archive that unpacks
   to the pinned digest and refuses one that does not (nothing kept, no work folder left).
@@ -98,6 +98,9 @@ workflows = {n: t for n, t in texts.items() if n.startswith(".github/workflows/"
 for var in ("LLVM_VERSION", "LLVM_SHA256_WINDOWS", "LLVM_SHA256_LINUX", "LLVM_SHA256_MACOS", "LLVM_SHA256_SOURCE", "RUST_TOOLCHAIN"):
     values = {n: env_value(t, var) for n, t in workflows.items() if "LLVM_VERSION" in t}
     check(len(set(values.values())) == 1 and None not in values.values(), "the workflows agree on %s: %s" % (var, values))
+for var in ("DXC_RELEASE", "DXC_ARCHIVE", "DXC_SHA256"):
+    values = {n: env_value(t, var) for n, t in workflows.items() if "DXC_" in t}
+    check(len(values) > 1 and len(set(values.values())) == 1 and None not in values.values(), "the workflows agree on %s: %s" % (var, values))
 check(re.fullmatch(r"\d+\.\d+\.\d+", env_value(workflows[".github/workflows/release.yml"], "RUST_TOOLCHAIN") or "") is not None,
       "RUST_TOOLCHAIN is an exact version")
 

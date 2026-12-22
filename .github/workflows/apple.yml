@@ -25,6 +25,10 @@ env:
   LLVM_SHA256_LINUX: c5ac8ef89ca39d30cb32e9b83772f995dd891c685ebc188d593c943a64d5f8b5
   LLVM_SHA256_MACOS: 8059d9d9eeb059c30d812b4a37291888f8dcba04d2b5ace61fd12d2904eaa0e9
   LLVM_SHA256_SOURCE: 6e0b376a1f6d9873e7dfb09ae6e04b9c7024400f01733fa4c29be69d5c138bc2
+  # The DirectX Shader Compiler of release.yml, for the tracer's shaders (.github/actions/rt-spirv).
+  DXC_RELEASE: v1.9.2609
+  DXC_ARCHIVE: dxc_2026_09_29.zip
+  DXC_SHA256: ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1
 
 jobs:
   unit:
@@ -51,8 +55,17 @@ jobs:
           python3 -X utf8 -I tools/check_apple_gpu_features.py
           python3 -X utf8 -I tools/check_platform_items.py .
 
+  rt-spirv:
+    name: The tracer's shaders for the Mac app
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: ./.github/actions/rt-spirv
+
   apple:
     name: Mac and iOS
+    needs: rt-spirv
     runs-on: macos-15
     timeout-minutes: 300
     env:
@@ -125,11 +138,16 @@ jobs:
           # The iOS builds read the same toolchain folder: libc++ for every platform side by side.
           cp -Rn "$TOOLS/libcxx-ios/." "$TOOLS/toolchain/libcxx/"
           ls "$TOOLS/toolchain/libcxx"
+      - name: The tracer's shaders (SPIR-V at their Metal places, from the rt-spirv job)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8
+        with:
+          name: rt-spirv-metal
+          path: ${{ runner.temp }}/rt-spirv
       - name: Build Nebula.app (Mac, Intel and Apple silicon)
         run: |
           mkdir -p "$RUNNER_TEMP/shipped"
           cp installer/lumakit/lumakit.luma "$RUNNER_TEMP/shipped/"
-          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped"
+          sh platform/apple/build_macos.sh -t "$TOOLS" -w "$WORK" -a "x86_64 arm64" -m "$RUNNER_TEMP/shipped" -R "$RUNNER_TEMP/rt-spirv"
           lipo -archs "$WORK/Nebula.app/Contents/MacOS/Nebula"
       - name: The game's unit tests (arm64, the build's own tree and compiler)
         run: |
@@ -172,7 +190,7 @@ jobs:
         timeout-minutes: 5
         run: |
           sh platform/apple/check_module.sh "$WORK/Nebula.app" "$RUNNER_TEMP/module-check"
-          python3 -X utf8 -I tools/check_macos_app.py "$WORK/Nebula.app" --mods
+          python3 -X utf8 -I tools/check_macos_app.py "$WORK/Nebula.app" --mods --rt-msl "$RUNNER_TEMP/rt-spirv"
       - name: Build Nebula.app (iOS Simulator)
         run: |
           sh platform/ios/build_ios.sh -t "$TOOLS" -w "$HOME/nebula-work/ios-sim" \

@@ -1,6 +1,7 @@
 """check_macos_app.py: whether Nebula.app (or the Mac zip that holds it) can run on a Mac that has nothing of ours but the app.
 
     python -X utf8 -I tools/check_macos_app.py <Nebula.app | Nebula-macOS.zip> [--mods | --no-mods] [--minos 12.0]
+                                               [--rt-msl <tracer SPIR-V>]
 
 Reads the files only (no Mac is needed; build_macos.sh and release.yml run it on the packed app). For every Mach-O file in
 Contents/MacOS and Contents/Frameworks, and for each processor in it (the app is for Intel and Apple processors, so both
@@ -19,6 +20,9 @@ The app holds the plain game module (libsmg_game_plain.dylib) and, with --mods, 
 app and breaks its signature) and has "How to open Nebula.txt". Contents/Resources holds LICENSE and THIRD-PARTY-NOTICES.md
 with the full texts of BoringSSL's and FidelityFX FSR 1's licenses, and every license list under docs/licenses/ the notices
 link to (tools/package_notices.py).
+With --rt-msl (the folder build_macos.sh -R was given, in which the build leaves the MSL it made of each shader): the program's
+every half holds the whole MSL of every tracer and water shader runtime/shaders/rt/shaders.tsv lists for Metal. A program without
+them starts and passes the rest, and its ray tracing does not start.
 
 Prints what it found, one line each; exit 0 when the app is as asked, 1 when not, 2 when it cannot be read.
 """
@@ -49,12 +53,29 @@ NOTICES = "Contents/Resources/THIRD-PARTY-NOTICES.md"
 NOTICE_TEXTS = ("third_party/boringssl/LICENSE", "third_party/fidelityfx-fsr1/LICENSE.txt")
 
 
-def package_notices():
-    """tools/package_notices.py as a module: what the notices link to is read where it is written."""
-    spec = importlib.util.spec_from_file_location("package_notices", pathlib.Path(__file__).resolve().parent / "package_notices.py")
+def tool(name):
+    """tools/<name>.py as a module."""
+    path = pathlib.Path(__file__).resolve().parent / (name + ".py")
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def package_notices():
+    """tools/package_notices.py as a module: what the notices link to is read where it is written."""
+    return tool("package_notices")
+
+
+def tracer_msl(folder):
+    """{shader: the MSL the build made of it, or None}, of every row of shaders.tsv Metal has (translate_rt_shaders_msl.py)."""
+    translate = tool("dev/translate_rt_shaders_msl")
+    out = {}
+    for row in translate.wanted_rows(translate.rows_of(pathlib.Path(translate.SOURCES) / "shaders.tsv")):
+        path = folder / (row[0] + ".metal")
+        text = path.read_bytes() if path.is_file() else b""
+        out[row[0]] = text if b"kernel void main0(" in text else None
+    return out
 
 
 class Unreadable(Exception):
@@ -199,7 +220,7 @@ def expand_rpath(rpath, image):
     return None
 
 
-def check(path, mods, minos):
+def check(path, mods, minos, rt_msl=None):
     """(lines, number of faults)."""
     lines = []
     faults = [0]
@@ -244,6 +265,19 @@ def check(path, mods, minos):
         for cpu in REQUIRED_CPUS:
             if cpu not in found:
                 fault("%s has no %s half" % (name, cpu))
+        if name == "Contents/MacOS/Nebula" and rt_msl is not None:
+            shaders = tracer_msl(rt_msl)
+            unmade = [s for s, text in shaders.items() if text is None]
+            if unmade or not shaders:
+                fault("%s has the MSL of %d of the tracer's %d shaders (without %s): the build made none of the others"
+                      % (rt_msl, len(shaders) - len(unmade), len(shaders), ", ".join(unmade[:3]) or "a list"))
+            for cpu, piece in sorted(found.items()):
+                absent = [s for s, text in shaders.items() if text is not None and text not in piece]
+                if absent:
+                    fault("%s (%s) lacks %d of the tracer's %d shaders (%s): ray tracing would not start"
+                          % (name, cpu, len(absent), len(shaders), ", ".join(absent[:3])))
+                else:
+                    lines.append("%s %s: the tracer's %d shaders" % (name, cpu, len(shaders) - len(unmade)))
         for cpu, piece in sorted(found.items()):
             try:
                 filetype, cmds = commands(piece)
@@ -317,11 +351,19 @@ def main(argv):
     if "--minos" in argv:
         minos = argv[argv.index("--minos") + 1]
         arguments = [a for a in arguments if a != minos]
+    rt_msl = None
+    if "--rt-msl" in argv:
+        at = argv.index("--rt-msl") + 1
+        if at == len(argv) or argv[at].startswith("--"):
+            print("--rt-msl needs the folder build_macos.sh -R was given")
+            return 2
+        rt_msl = pathlib.Path(argv[at])
+        arguments = [a for a in arguments if a != argv[at]]
     if len(arguments) != 1:
         print(__doc__)
         return 2
     try:
-        lines, faults = check(pathlib.Path(arguments[0]), mods, minos)
+        lines, faults = check(pathlib.Path(arguments[0]), mods, minos, rt_msl)
     except (Unreadable, OSError, zipfile.BadZipFile, struct.error, ValueError) as why:
         print("check_macos_app.py: cannot read %s: %s" % (arguments[0], why))
         return 2

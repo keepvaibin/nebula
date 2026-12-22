@@ -1,0 +1,35 @@
+# The tracer's shaders for the Mac app (platform/apple/build_macos.sh -R). A Mac has no dxc: a Windows runner compiles every tracer
+# shader to SPIR-V with each register at its Metal place (tools/dev/translate_rt_shaders_msl.py bound), and the Mac job turns that
+# into MSL, which Apple's compiler checks. The workflow's env names the DXC archive and its SHA-256 (release.yml, apple.yml).
+name: The tracer's SPIR-V for Metal
+description: Compiles the ray tracer's shaders to SPIR-V at their Metal places and keeps them as the artifact rt-spirv-metal
+runs:
+  using: composite
+  steps:
+    - name: DirectX Shader Compiler
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o dxc.zip \
+          "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DXC_RELEASE/$DXC_ARCHIVE"
+        echo "$DXC_SHA256  dxc.zip" | shasum -a 256 -c -
+        # The archive's paths use backslashes, which unzip warns about (exit 1); .NET's reader takes them as folders.
+        pwsh -NoProfile -Command 'Expand-Archive -LiteralPath dxc.zip -DestinationPath dxc'
+    - name: Compile the tracer's shaders
+      shell: bash
+      run: |
+        out="$RUNNER_TEMP/rt-spirv"
+        python -X utf8 -I tools/dev/translate_rt_shaders_msl.py bound "$RUNNER_TEMP/dxc/bin/x64/dxc.exe" "$out"
+        # A whole run leaves the list; every shader in it has its SPIR-V.
+        shaders=$(($(wc -l < "$out/bound.tsv") - 1))
+        compiled=$(find "$out" -maxdepth 1 -name '*.spv' -size +0 | wc -l)
+        echo "$shaders shaders in bound.tsv, $compiled of them compiled"
+        [ "$shaders" -gt 0 ] && [ "$shaders" -eq "$compiled" ]
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+      with:
+        name: rt-spirv-metal
+        path: |
+          ${{ runner.temp }}/rt-spirv/bound.tsv
+          ${{ runner.temp }}/rt-spirv/*.spv
+        retention-days: 7
+        if-no-files-found: error

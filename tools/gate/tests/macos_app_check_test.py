@@ -8,7 +8,9 @@ of these is planted alone and must be refused, naming the file and the half: a l
 (the beta's fault class: it is there on GitHub's Mac and not on a player's), a Homebrew library, an @rpath library no file of
 the app answers, an absolute rpath, a minimum macOS above 12.0, a missing half, a module with no signature, a program with the
 hardened runtime, no team and no library-validation entitlement, a library with entitlements, a missing plain module, a rows
-module in a no-mod app, no rows module in an app with mods, and an unpacking tool's "._" file in the zip. Exit 0 when every case holds.
+module in a no-mod app, no rows module in an app with mods, and an unpacking tool's "._" file in the zip. With --rt-msl: a program
+that holds every tracer shader's MSL passes; one with no shaders (built without -R), one whose Intel half lacks them, one with a
+single shader left out or changed by a byte, and a folder in which the build made no MSL are refused. Exit 0 when every case holds.
 """
 import io
 import pathlib
@@ -103,11 +105,11 @@ def fat(halves):
 GOOD_ENTITLEMENTS = {"com.apple.security.cs.disable-library-validation": True}
 
 
-def program(x86=None, arm=None):
+def program(x86=None, arm=None, tail_x86=b"", tail_arm=b""):
     both = {"libraries": (SYSTEM, "/System/Library/Frameworks/Metal.framework/Versions/A/Metal"), "signature": signature_blob(0x10002, "", GOOD_ENTITLEMENTS)}
     x86 = dict(both, **(x86 or {}))
     arm = dict(both, **(arm or {}))
-    return fat([(X86, thin(X86, 2, **x86)), (ARM, thin(ARM, 2, **arm))])
+    return fat([(X86, thin(X86, 2, **x86) + tail_x86), (ARM, thin(ARM, 2, **arm) + tail_arm)])
 
 
 def module(x86=None, arm=None, halves=("x86_64", "arm64")):
@@ -261,6 +263,39 @@ with tempfile.TemporaryDirectory() as folder:
     target.write_bytes(b"not a zip")
     code, _out = run(target, "--no-mods")
     check(code == 2, "a file that is no zip cannot be read (exit 2): %d" % code)
+
+# The tracer's shaders: the MSL the build left beside the SPIR-V, whole in both halves of the program.
+rows = [line.split("\t") for line in (TREE / "runtime/shaders/rt/shaders.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        if line and not line.startswith("#")]
+names = [row[0] for row in rows if row[3] == "table" or row[0].startswith("water_")]
+msl = {name: b"#include <metal_stdlib>\n// %s\nkernel void main0(uint3 id) {}\n" % name.encode() for name in names}
+check(len(names) > 40, "shaders.tsv lists the shaders Metal has: %d" % len(names))
+whole = b"\0".join(msl.values())
+with tempfile.TemporaryDirectory() as folder:
+    made = pathlib.Path(folder) / "rt-spirv"
+    plant(made, {name + ".metal": text for name, text in msl.items()})
+    traced = clean()
+    traced["Contents/MacOS/Nebula"] = program(tail_x86=whole, tail_arm=whole)
+    plant(pathlib.Path(folder) / "Nebula.app", traced)
+    code, out = run(pathlib.Path(folder) / "Nebula.app", "--no-mods", "--rt-msl", str(made))
+    check(code == 0 and "arm64: the tracer's %d shaders" % len(names) in out and "x86_64: the tracer's" in out,
+          "a program with the tracer's shaders passes: %s" % out)
+    refused(clean(), ["(x86_64) lacks %d" % len(names), "(arm64) lacks %d" % len(names)], "a program built without -R", "--no-mods",
+            "--rt-msl", str(made))
+    for what, x86, arm, words in (
+            ("an Intel half without the tracer's shaders", b"", whole, ["(x86_64) lacks %d" % len(names)]),
+            ("a shader left out of the arm64 half", whole, b"\0".join(t for n, t in msl.items() if n != names[7]), ["(arm64) lacks 1 ", names[7]]),
+            ("a shader that is another by one byte", whole.replace(b"// " + names[3].encode() + b"\n", b"// " + names[3].encode()[:-1] + b"?\n"), whole,
+             ["(x86_64) lacks 1 ", names[3]])):
+        planted = clean()
+        planted["Contents/MacOS/Nebula"] = program(tail_x86=x86, tail_arm=arm)
+        refused(planted, words, what, "--no-mods", "--rt-msl", str(made), as_zip=True)
+    (made / (names[5] + ".metal")).unlink()
+    refused(traced, ["the MSL of %d of the tracer's %d" % (len(names) - 1, len(names)), names[5]], "a shader the build made no MSL of", "--no-mods",
+            "--rt-msl", str(made))
+    refused(traced, ["the MSL of 0 of"], "a folder with no MSL", "--no-mods", "--rt-msl", str(pathlib.Path(folder) / "nowhere"))
+    code, out = run(pathlib.Path(folder) / "Nebula.app", "--no-mods", "--rt-msl")
+    check(code == 2, "--rt-msl without its folder: %d" % code)
 
 if failures:
     print("macos_app_check_test.py: FAILED:\n  " + "\n  ".join(failures))
