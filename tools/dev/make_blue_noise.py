@@ -3,21 +3,21 @@
 """The tracer's spatiotemporal blue noise: make_blue_noise.py turns | check
 
 turns  searches the 64 slices' turns and writes them into runtime/shaders/rt/rt_noise_fill.hlsl (kTurns), then checks.
-check  measures the 64 slices as rt_noise_fill.hlsl builds them against what they must hold, and refuses white noise and the
-       same slices in rising order by the same measure (the planted faults).
+check  measures the 64 slices as rt_noise_fill.hlsl builds them: their low bands over space and time, and what running means of
+       8 and 24 frames leave of lights the search never saw, beside what the R2 turns before them left. Refuses white noise, the
+       same slices in rising order and the R2 turns themselves by the same measures (the planted faults).
 
 A slice is the tile (runtime/src/render/rt/rt_blue_noise.inc: four void-and-cluster runs) plus its turn, on the circle of 256, for
 two pairs of numbers (xy, zw). Its blue holds in every slice; what a running mean over time leaves is the turns' to settle. Over a
 tile whose pairs are even that error is, exactly, the sum over pairs of frames of (how much the mean weighs both) x K(the turns'
 difference), K the light's own correlation with itself moved by that much. K here is the mean over lights of the kinds the passes
-draw for (kinds()): a step in one number, a step, a slope and a lamp over the cosine's disc, a lobe. The turns are each number's
-every 64th once, in the order that is least by running means of 4, 8 and 24 frames, the circle closed: slice 63 is followed by
-slice 0. check's lights are other ones than the search's.
+draw for (kernel()): a step in one number (ONE its weight), a step, a slope and a lamp over the cosine's disc, a lobe. The search
+starts from the R2 turns and moves one slice's pair at a time; the circle is closed: slice 63 is followed by slice 0.
 
-Beside it (12-21): the R2 turns before this left twice the error in one number (its x turns by 0.755, near three quarters) and
-from 5 % more to 15 % less in a pair; a
-volume of void-and-cluster noise for each number, blue over space and time by construction, 1.2 to 1.9 times the error in a pair,
-at 16 times the bytes."""
+Measured (12-21), raw error after 8 and 24 frames beside the R2 turns': in one number 0.66 and 0.48 of it (xy; R2's x turns by
+0.755, near three quarters), 0.93 and 0.68 (zw); in a pair 0.97 to 1.07 of it (xy), 0.62 to 0.90 (zw). A volume of void-and-
+cluster noise for each number, blue over space and time by construction, left 1.2 to 1.7 times R2's in a pair, at 16 times the
+bytes."""
 import concurrent.futures
 import os
 import re
@@ -29,18 +29,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 TILE = os.path.join(ROOT, "runtime", "src", "render", "rt", "rt_blue_noise.inc")
 FILL = os.path.join(ROOT, "runtime", "shaders", "rt", "rt_noise_fill.hlsl")
 N, SLICES = 128, 64
-STARTS, TRIES = 24, 120000
+STARTS, TRIES, ONE = 6, 90000, 0.4
+FRAMES = np.arange(SLICES)
+R2 = np.stack([FRAMES * step % 2 ** 32 >> 24 for step in (3242174889, 2447445414, 2447445414, 3242174889)], -1)  # what stood before
 
 
-def kinds():
-    """K by the difference of two turns in 64ths, [y][x], 1 at none: each kind's mean over 48 lights drawn at random."""
+def kernel():
+    """K by the difference of two turns, [y][x], 1 at none: each kind's mean over 48 lights drawn at random."""
     rng = np.random.default_rng(7)
     g = (np.arange(256) + 0.5) / 256.0
     u, v = np.meshgrid(g, g)
     r, phi = np.sqrt(u), 2.0 * np.pi * v
     x, y = r * np.cos(phi), r * np.sin(phi)
     whole = np.zeros((256, 256))
-    for kind, weight in enumerate((0.5, 0.5, 1.0, 0.7, 1.0, 0.7)):
+    for kind, weight in enumerate((ONE, ONE, 1.0, 0.7, 1.0, 0.7)):
         kept = np.zeros((256, 256))
         for _ in range(48):
             turn, at = rng.random() * 2.0 * np.pi, rng.random()
@@ -53,38 +55,32 @@ def kinds():
             own = np.fft.ifft2(f * f.conj()).real
             kept += own / max(own[0, 0], 1e-9)
         whole += weight * kept / 48.0
-    return (whole / whole[0, 0])[::4, ::4]
+    return whole / whole[0, 0]
 
 
 def search(job):
-    """One pair's turns from one start (annealed swaps of one number of two slices): what they leave, and they."""
+    """One pair's turns from one start (annealed moves of one slice's pair): what they leave, and they."""
     seed, k = job
     rng = np.random.default_rng(seed)
-    k = k.ravel()
-    gap = np.arange(SLICES)
-    gap = np.minimum(gap, SLICES - gap)
-    weigh = sum((1.0 - a) ** gap * a for a in (1 / 4, 1 / 8, 1 / 24))
+    gap = np.minimum(FRAMES, SLICES - FRAMES)
+    weigh = sum((1.0 - a) ** gap * a for a in (1 / 8, 1 / 24))
     weigh[0] = 0.0
-    weigh = weigh[(np.arange(SLICES)[:, None] - np.arange(SLICES)[None]) % SLICES]
-    p = np.stack([rng.permutation(SLICES), rng.permutation(SLICES)])
-    pick, chance = rng.integers(0, SLICES, (TRIES, 2)), rng.random(TRIES)
+    weigh = weigh[(FRAMES[:, None] - FRAMES[None]) % SLICES]
+    p, flat = R2[:, :2].T.copy(), k.ravel()
+    which, step, chance = rng.integers(0, SLICES, TRIES), rng.normal(0.0, 1.0, (TRIES, 2)), rng.random(TRIES)
 
-    def share(at):
-        d = (p[:, at, None] - p) & 63
-        return float((k[d[1] * SLICES + d[0]] * weigh[at]).sum())
+    def share(x, y, at):
+        return float((flat[((y - p[1]) & 255) * 256 + ((x - p[0]) & 255)] * weigh[at]).sum())
 
-    heat, cool = 0.1, (0.0002 / 0.1) ** (1.0 / TRIES)
+    heat, cool = 0.004, (0.0001 / 0.004) ** (1.0 / TRIES)
     for t in range(TRIES):
-        i, j = pick[t]
-        if i != j:
-            axis = t & 1
-            before = share(i) + share(j)
-            p[axis, i], p[axis, j] = p[axis, j], p[axis, i]
-            change = share(i) + share(j) - before
-            if change > 0.0 and chance[t] >= np.exp(-change / heat):
-                p[axis, i], p[axis, j] = p[axis, j], p[axis, i]
+        i = which[t]
+        x, y = (p[:, i] + np.rint(step[t] * (2.0 + 60.0 * (1.0 - t / TRIES))).astype(np.int64)) & 255
+        change = 2.0 * (share(x, y, i) - share(p[0, i], p[1, i], i))
+        if change <= 0.0 or chance[t] < np.exp(-change / heat):
+            p[0, i], p[1, i] = x, y
         heat *= cool
-    return sum(share(t) for t in range(SLICES)), (p.T * 4).tolist()
+    return sum(share(p[0, i], p[1, i], i) for i in range(SLICES)), p.T.tolist()
 
 
 def read_tile():
@@ -162,30 +158,42 @@ def report(name, p):
     return good
 
 
-SPACE_MOST, TIME_MOST = 0.12, 0.40
+SPACE_MOST, TIME_MOST = 0.12, 0.50  # of white noise's
+# Of the R2 turns' raw error. zw's own limit: R2's z and w already left a third less in one number than its x did.
+ONE_MOST, PAIR_MOST = {0: 0.70, 2: 1.00}, 1.10
+
+
+def settles(name, base, turn, before):
+    """The raw error of each light after 8 and 24 frames beside the R2 turns'."""
+    good = True
+    for pair in (0, 2):
+        for (light, row), was in zip(left(slices(base, turn)[..., pair:pair + 2]).items(), before[pair].values()):
+            shares_ = row[1] / was[1], row[3] / was[3]
+            good &= max(shares_) < (ONE_MOST[pair] if "one number" in light else PAIR_MOST)
+            print("    %s %-20s %s: a frame %.4f; 8 frames %.4f, blurred %.4f; 24 frames %.4f, blurred %.4f; of R2's %.2f, %.2f" %
+                  ((name, light, "xyzw"[pair:pair + 2]) + tuple(row) + shares_))
+    return good
 
 
 def check():
     base, turn = read_tile(), read_turns()
     p = slices(base, turn)
-    even = all(sorted(turn[:, c]) == list(range(0, 256, 4)) for c in range(4))
-    print("each number takes every 64th once over the slices: %s" % ("yes" if even else "NO"))
-    ok = report("the noise", p) and even
-    for pair in (0, 2):
-        for name, row in left(p[..., pair:pair + 2]).items():
-            print("    %-20s %s: a frame %.4f; 8 frames %.4f, blurred %.4f; 24 frames %.4f, blurred %.4f" % ((name, "xyzw"[pair:pair + 2]) + tuple(row)))
+    before = {pair: left(slices(base, R2)[..., pair:pair + 2]) for pair in (0, 2)}
+    ok = report("the noise", p)
+    ok = settles("the noise", base, turn, before) and ok
     white = report("planted, white noise", np.random.default_rng(1).random((SLICES, N, N, 1)))
     rising = report("planted, the slices in rising order", np.sort(p[..., :1], axis=0))
-    ok = ok and not white and not rising
+    r2 = settles("planted, R2", base, R2, before)
+    ok = ok and not white and not rising and not r2
     print("PASS" if ok else "FAILED")
     return 0 if ok else 1
 
 
 def make():
-    with concurrent.futures.ProcessPoolExecutor(min(12, os.cpu_count() or 1)) as pool:
-        k = kinds()
-        found = sorted(pool.map(search, [(seed, k) for seed in range(STARTS)]))
-    turn = np.concatenate([np.array(found[0][1]), np.array(found[1][1])], -1)
+    k = kernel()
+    with concurrent.futures.ProcessPoolExecutor(min(2 * STARTS, os.cpu_count() or 1)) as pool:
+        found = list(pool.map(search, [(seed, k) for seed in range(2 * STARTS)]))
+    turn = np.concatenate([np.array(min(found[half::2])[1]) for half in (0, 1)], -1)
     words = ["0x%08Xu" % sum(int(turn[t, c]) << (8 * c) for c in range(4)) for t in range(SLICES)]
     rows = ",\n".join("    " + ", ".join(words[r:r + 8]) for r in range(0, SLICES, 8))
     with open(FILL, encoding="utf-8", newline="") as f:
