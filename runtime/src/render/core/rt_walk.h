@@ -89,7 +89,7 @@ enum class RtRes : std::uint8_t {
     SunRaw, SunTiles, SunAverage, SunAverageBefore, SunDistance, SunDistanceBefore, SunBlur, SunOut,
     // The game's lamps (rt_lights.hlsl): one light a pixel, its reservoir, its highlight over what the surface mirrors.
     LightsRaw, Reservoirs, ReservoirsBefore, LightsSpec,
-    // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below High): its reservoirs (the sample's place,
+    // The sky and bounce light (rt_indirect.hlsl) at every pixel (a checkerboard below Ultra): its reservoirs (the sample's place,
     // normal and M; its light and W), I raw (rgb, a the sample's way; -1 no ray this frame).
     GiReservoirs, GiReservoirsBefore, GiWeights, GiWeightsBefore, IndirectRaw,
     // The reflections (rt_reflect.hlsl): R raw (rgb the radiance seen, a the ray's length: 0 not traced, -1 no ray this frame); of what the
@@ -758,10 +758,11 @@ struct RtPartsRequest {
     return level >= 4u ? kRtSharcStride : level >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
-// level: Low and Medium (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3). The denoiser's first pass fills the rest.
+// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below Ultra, where its rays
+// cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part) noexcept {
     const unsigned level = rt_part_level(parts, part);
-    return level == 1u || level == 2u;
+    return level >= 1u && level <= (part == 2u ? 3u : 2u);
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
