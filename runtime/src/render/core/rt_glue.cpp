@@ -5914,6 +5914,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sky, 3u, in.sky_light);
+    in.sun_light[3] = light.taken;  // rt_frame.hlsli g_sun_light.w
     in.sky_light[3] = light.white;  // rt_frame.hlsli g_sky_light.w
     // The lighting sky past the drawn one (rt_sky.hlsli): its glow brighter above and toward the sky's brightest part, as
     // the dome shows it, else the stage's key. A room's light falls from above (its portals, celestial.tsv): a soft wide

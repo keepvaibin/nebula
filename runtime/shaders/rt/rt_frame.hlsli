@@ -114,7 +114,8 @@ float3 rt_indirect_held(float3 i) {
     const float3 kLum = float3(0.2126f, 0.7152f, 0.0722f);
     const float3 sky = max(g_sky_light.rgb, 0.0f);
     i = max(i, 0.0f);
-    const float open_sky = dot(sky, kLum), seen = dot(i, kLum);
+    // By day the bound is the whole sky's, not the share a body takes of it: a sunlit wall's bounce is not less for that.
+    const float open_sky = dot(sky, kLum) / max(1.0f - g_sun_light.w, 0.2f), seen = dot(i, kLum);
     return seen > kIndirectMost * open_sky && seen > 1e-6f ? i * (kIndirectMost * open_sky / seen) : i;
 }
 

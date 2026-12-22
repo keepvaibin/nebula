@@ -770,7 +770,12 @@ float3 rt_sky_patch(float3 sky) {
 // as the mean already is (rt_sky_mean).
 float3 rt_sky_lighting(float3 sky) {
     const float3 patch = rt_sky_patch(sky);
-    return lerp(patch, rt_lum(patch).xxx, saturate(g_sky_up.w));
+    float3 lit = lerp(patch, rt_lum(patch).xxx, saturate(g_sky_up.w));
+    if (g_sun_light.w > 0.0f) {  // a day's sun carries the light (core::kRtSunToSky): less sky, never green or warm
+        lit.b = max(lit.b, max(lit.r, lit.g));
+        lit *= 1.0f - saturate(g_sun_light.w);
+    }
+    return lit;
 }
 
 // The dome's luminance into the counters (fixed point, kDomeUnit a unit, each direction held to 8: the 4096 directions
