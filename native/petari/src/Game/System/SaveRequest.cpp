@@ -31,6 +31,8 @@ SaveRequest::Result SaveRequest::getResult() const {
         return Result_NoFile;
     case NEBULA_SAVE_TOO_LARGE:
         return Result_Corrupted;
+    case NEBULA_SAVE_HELD:
+        return Result_Held;
     default:
         return Result_Failed;
     }

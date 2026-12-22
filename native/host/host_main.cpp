@@ -4722,7 +4722,7 @@ uint32_t svc_option(void*, uint32_t what) {
 
 static_assert(int{galaxy::saves::kDone} == NEBULA_SAVE_DONE && int{galaxy::saves::kNoFile} == NEBULA_SAVE_NO_FILE &&
                   int{galaxy::saves::kTooLarge} == NEBULA_SAVE_TOO_LARGE &&
-                  int{galaxy::saves::kFailed} == NEBULA_SAVE_FAILED,
+                  int{galaxy::saves::kFailed} == NEBULA_SAVE_FAILED && int{galaxy::saves::kHeld} == NEBULA_SAVE_HELD,
               "save results are the game's");
 
 // The save half of the Mods page's REMOVED MODS line (services/save.md 5, services/mods.md 8): the mods' global files,
@@ -4779,6 +4779,24 @@ std::vector<std::pair<std::string, std::string>> gCookOwners;
 std::mutex gSavesMutex;
 std::condition_variable gSavesDone;
 
+// A save import that stopped half way and cannot be undone yet leaves the main save folder half old and half new
+// (save_transfer::recover_import): nothing of it is read or written until it is undone. Every save request tries again;
+// with no journal that costs one question of the file system. On the save worker.
+bool saves_half_imported() {
+#if !defined(NEBULA_HOST_RENDERER)
+    return false;  // no menu, no import
+#else
+    const fs::path& root = gModSaveRoot.empty() ? gSaveRoot : gModSaveRoot;  // the saves the game plays
+    if (root.empty()) return false;
+    bool unfinished = false;
+    const std::string said = galaxy::save_transfer::recover_import(root, &unfinished);
+    static bool told = false;
+    if (!said.empty() && !(unfinished && told)) log_line("saves:", said.c_str());
+    told = unfinished;
+    return unfinished;
+#endif
+}
+
 // gFs stays one worker taking its queue in order (FIFO): the game's save, save.global's luma/<id>.bin writes and a
 // broken file's luma/<id>.bin.broken copy rely on a later request never passing an earlier one.
 void svc_save_request(void*, const NebulaSaveRequest* request) {
@@ -4817,7 +4835,9 @@ void svc_save_request(void*, const NebulaSaveRequest* request) {
                 std::error_code made;
                 placed = !file.empty() && (r.op != NEBULA_SAVE_WRITE || fs::create_directories(folder, made) || !made);
             }
-            if (placed) {
+            if (placed && saves_half_imported()) {
+                result = r.op == NEBULA_SAVE_READ ? galaxy::saves::kHeld : galaxy::saves::kFailed;
+            } else if (placed) {
                 switch (r.op) {
                 case NEBULA_SAVE_READ:
                     result = galaxy::saves::read(folder, file, r.buffer, r.size, r.length);
@@ -7043,14 +7063,16 @@ void prepare_mod_files(const fs::path& settings_folder, const std::string& game_
         // Each copy is made whole beside its place first, so a start cut off or a full drive never leaves a part of a save as the pack's.
         // Copy Vanilla Save Here (a pack's own saves): the player's main save in place of the pack's, which is kept
         // beside until the next such copy.
-        if (galaxy::mods::main_save_copy_waits(plan.save_folder) && fs::exists(mine, save_error)) {
+        // Never a copy of a main save an import left half changed.
+        const bool half = saves_half_imported();
+        if (!half && galaxy::mods::main_save_copy_waits(plan.save_folder) && fs::exists(mine, save_error)) {
             const fs::path kept = theirs.parent_path() / (theirs.filename().native() + fs::path(".before-copy").native());
             const bool copied = copy_folder_whole(mine, theirs, kept);
             // The wish goes once it is done or refused; a start cut off before this does it again.
             (void)galaxy::mods::take_main_save_copy(plan.save_folder);
             log_line("mods:", copied ? "the main save was copied to the pack's saves"
                                      : "the main save could not be copied to the pack's saves (is the drive full?): the pack's own stay as they were");
-        } else if (!fs::exists(theirs, save_error)) {
+        } else if (!fs::exists(theirs, save_error) && !(half && plan.save_clone)) {
             if (!plan.save_start.empty()) {
                 const fs::path start = plan.save_start / gSaveDataPath.substr(1);
                 fs::create_directories(plan.save_folder, save_error);
@@ -8827,7 +8849,12 @@ int main(int argc, char** argv) {
         // it, and the game's first load converts it once and writes Nebula.sav (nebula_save_import.h). Every player's
         // host has the importer; the headless test host has none and reads Nebula.sav only.
         const fs::path root = !gModSaveRoot.empty() ? gModSaveRoot : gSaveRoot;
-        if (!root.empty() && !gSaveDataPath.empty()) {
+        // A mod that keeps its own saves: the SAVES rows export and import the save the game plays, never the main one.
+        if (!gModSaveRoot.empty()) {
+            galaxy::save_transfer::set_game_saves(gModSaveRoot, std::string_view(gPak.id, 4), true);
+            log_line("saves:", "export and import use the mod's own save");
+        }
+        if (!root.empty() && !gSaveDataPath.empty() && !saves_half_imported()) {
             gLeftConsoleSave = galaxy::save_transfer::left_console_save(root, std::string_view(gPak.id, 4));
         }
         if (!gLeftConsoleSave.empty() && gLeftConsoleSave.size() <= UINT32_MAX) {

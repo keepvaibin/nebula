@@ -1997,13 +1997,14 @@ fn each_in_order<F: Send>(
                 }
                 let (index, found) = done_rx.recv().map_err(|_| anyhow::anyhow!("the walk's workers stopped"))?;
                 ready.insert(index, found);
+                // Told as each is read, in whatever order: one slow file does not hold the bar.
+                done += order[index].length;
+                if !tell(done as f64 / whole.max(1) as f64) {
+                    bail!("the import was cancelled");
+                }
             };
             take(found?);
             in_flight -= taken.length;
-            done += taken.length;
-            if !tell(done as f64 / whole.max(1) as f64) {
-                bail!("the import was cancelled");
-            }
         }
         Ok(())
     })
