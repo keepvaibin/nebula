@@ -589,10 +589,13 @@ pub fn write_cooked_pak(
 ) -> Result<u64> {
     let _cook = COOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let files = pak_files(system.fst())?;
-    // Of the whole: the models' first reading about a twelfth, the files, the skies about a third.
+    // A disc without some of the stages' files is said so now, not after the minutes the files take.
+    fluid_pack::embed::stages_to_cook(&files, &fluid_bodies::stage_names())?;
+    // Of the whole: the models' first reading about a fourteenth, the files, the stages' water, the skies the rest.
     let of_files: u64 = files.iter().map(|f| f.length).sum();
     let first = of_files / 8;
-    let total = first + of_files + of_files / 2;
+    let water = of_files / 8;
+    let total = first + of_files + water + of_files / 2;
     if !progress(0, total) {
         bail!("the import was cancelled");
     }
@@ -744,10 +747,11 @@ pub fn write_cooked_pak(
     placed.extend(place(&mut pak, &mut at, texture::NAMES_PATH, vec![item], stats)?);
     placed.extend(place_rt_tables(&mut pak, &mut at, stats)?);
     // The stages' fluids, some 100 s on one thread: stopped between stages when the player stops the import (C-03).
-    placed.extend(fluid_pack::embed::place_fluid_paks_told(&mut pak, &mut at, &files, read, stats, &mut |_| {
-        progress(first + of_files, total)
+    placed.extend(fluid_pack::embed::place_fluid_paks_told(&mut pak, &mut at, &files, read, stats, &mut |share| {
+        progress(first + of_files + (share.clamp(0.0, 1.0) * water as f64) as u64, total)
     })?);
-    let mut tell = |share: f64| progress(first + of_files + (share.clamp(0.0, 1.0) * (total - first - of_files) as f64) as u64, total);
+    let skies = first + of_files + water;
+    let mut tell = |share: f64| progress(skies + (share.clamp(0.0, 1.0) * (total - skies) as f64) as u64, total);
     placed.extend(place_surfaces(&mut pak, &mut at, &mut tell, stats)?);
     if !progress(total, total) {
         bail!("the import was cancelled");
