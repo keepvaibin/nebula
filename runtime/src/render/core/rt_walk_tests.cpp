@@ -14,6 +14,7 @@
 #include "render/core/fade_stencil.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/frame_core.h"
+#include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
@@ -4495,6 +4496,59 @@ bool a_normal_mapped_object_keeps_its_colour_and_relief() {
 
 // Every pass the walk times lands in a bucket of the benchmark's frame table (gpu_pass_times.h): its nodes, its builds,
 // and the water's async submission. A name with none would end a traced benchmark with a fault.
+// A mesh the game gives no normals: Drip Drop's round grass is a fan of wedges about its middle, and each wedge took its own
+// flat normal and stood out in its own brightness. The made normals are shared by the wedges that meet; a crate's edges
+// and a card with two sides keep the flat triangle's.
+bool a_mesh_without_normals_is_round_where_its_faces_are() {
+    using core::made_normals;
+    bool ok = true;
+    // The fan as the game stores it: every wedge with vertices of its own.
+    std::vector<float> places;
+    std::vector<std::uint16_t> corners;
+    const auto corner = [&](float x, float y, float z) {
+        corners.push_back(static_cast<std::uint16_t>(places.size() / 3u));
+        places.insert(places.end(), {x, y, z});
+    };
+    constexpr std::uint32_t kWedges = 12u;
+    const auto rim = [&](std::uint32_t k) {
+        const float turn = 6.2831853f * static_cast<float>(k % kWedges) / static_cast<float>(kWedges);
+        corner(1000.0f * std::cos(turn), 0.0f, 1000.0f * std::sin(turn));
+    };
+    for (std::uint32_t k = 0; k < kWedges; ++k) {
+        corner(0.0f, 200.0f, 0.0f);
+        rim(k + 1u);
+        rim(k);
+    }
+    const auto made = [&] {
+        return made_normals(reinterpret_cast<const std::byte*>(places.data()), static_cast<std::uint32_t>(places.size() / 3u),
+                            [&](std::uint32_t n) { return std::uint32_t{corners[n]}; }, static_cast<std::uint32_t>(corners.size()));
+    };
+    const auto fan = made();
+    const auto alike = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        return std::abs(a[0] - b[0]) < 1e-4f && std::abs(a[1] - b[1]) < 1e-4f && std::abs(a[2] - b[2]) < 1e-4f;
+    };
+    for (std::uint32_t k = 0; k < kWedges; ++k) {
+        const std::uint32_t next = (k + 1u) % kWedges;
+        ok &= expect(alike(fan[3u * k], {0.0f, 1.0f, 0.0f}), "the middle of a round fan looks straight up from every wedge");
+        ok &= expect(alike(fan[3u * k + 1u], fan[3u * next + 2u]), "two wedges share the normal where they meet: no step between them");
+        ok &= expect(fan[3u * k + 1u][1] > 0.9f, "the rim's normal is unit and looks up");
+    }
+    // A crate's corner: three faces a right angle apart.
+    places.clear(), corners.clear();
+    const auto side = [&](std::array<float, 3> a, std::array<float, 3> b, std::array<float, 3> c) {
+        corner(a[0], a[1], a[2]), corner(b[0], b[1], b[2]), corner(c[0], c[1], c[2]);
+    };
+    side({0, 0, 0}, {1, 0, 0}, {0, 1, 0}), side({0, 0, 0}, {0, 1, 0}, {0, 0, 1}), side({0, 0, 0}, {0, 0, 1}, {1, 0, 0});
+    const auto crate = made();
+    ok &= expect(alike(crate[0], {0, 0, 0}) && alike(crate[3], {0, 0, 0}) && alike(crate[6], {0, 0, 0}), "a crate's corner stays sharp");
+    // A card with two sides: its faces cancel.
+    places.clear(), corners.clear();
+    side({0, 0, 0}, {1, 0, 0}, {0, 1, 0}), side({0, 0, 0}, {0, 1, 0}, {1, 0, 0});
+    const auto card = made();
+    ok &= expect(alike(card[0], {0, 0, 0}) && alike(card[5], {0, 0, 0}), "a card with two sides keeps its flat faces");
+    return ok;
+}
+
 bool every_timed_pass_has_a_bucket() {
     bool ok = true;
     for (const RtNode& node : kRtNodes) {
@@ -4573,6 +4627,7 @@ int main(int argc, char** argv) {
     ok &= a_band_stands_where_the_raster_draws_it();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
+    ok &= a_mesh_without_normals_is_round_where_its_faces_are();
     if (!ok) {
         std::cerr << "rt_walk_tests: FAILED\n";
         return 1;

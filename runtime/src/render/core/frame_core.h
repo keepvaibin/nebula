@@ -135,6 +135,8 @@ inline bool glow_lights_by_surface(float strength, bool long_shape, bool blended
 struct GpuMesh {
     gpu::Address positions = 0u;
     gpu::Address attributes = 0u;
+    // The attribute stream the tracer reads where the game gives the mesh no normals (made_normals.h); 0: its own.
+    gpu::Address made_attributes = 0u;
     gpu::Address matrices = 0u;
     gpu::Address further = 0u;
     gpu::Address indices = 0u;
