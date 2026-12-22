@@ -1663,11 +1663,17 @@ bool a_hard_shadows_edge_stays_dark() {
 // A ray that lights something takes the sun in a hit's mirror from every side (rt_reuse_tests.cpp a_highlight_lights_every_way has the numbers); a
 // mirror's own ray sees the highlight. Planted: the highlight for all of them.
 bool a_highlight_is_no_speck() {
+    const auto changed = [](std::string text, const std::string& from, const std::string& to) { return text.replace(text.find(from), from.size(), to); };
+    const auto seen_wide = [](const std::string& shade, const std::string& mirror) {
+        return holds(shade, "pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide)") && holds(mirror, "s_rt_lobe_wide = roughness >= 0.03f ? 2.0f * roughness * roughness : 0.0f;");
+    };
     std::string lit = body(shader("rt_shade.hlsli"), "float3 rt_hit_lit(");
     const std::string ask = "if (lighting && (options & kRtShadeLampsShown) == 0u) {\n        lights += pbr_mirrors(look) * square * (max(l.z, 0.0f) / kPbrPi);\n    } else {";
     const bool good = holds(lit, ask.c_str());
     const std::size_t at = lit.find(ask);
-    return expect(good && !holds(at == std::string::npos ? lit : lit.replace(at, 11u, "if (false &&"), ask.c_str()), "rt_shade.hlsli: a chrome pipe's highlight is no speck on the wall it lights");
+    return expect(good && !holds(at == std::string::npos ? lit : lit.replace(at, 11u, "if (false &&"), ask.c_str()), "rt_shade.hlsli: a chrome pipe's highlight is no speck on the wall it lights") &
+           expect(seen_wide(shader("rt_shade.hlsli"), shader("rt_reflect.hlsl")) && !seen_wide(shader("rt_shade.hlsli"), changed(shader("rt_reflect.hlsl"), "2.0f * roughness * roughness : 0.0f", "0.0f : 0.0f")),
+                  "rt_reflect.hlsl: nor on the brushed metal that mirrors it");
 }
 
 // A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it
@@ -1896,9 +1902,15 @@ bool the_hot_passes_ask_for_less() {
     // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
     const auto one_place = [](const std::string& text) {
         return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
-               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= moved;");
+               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= max(moved, 0.0f);");
     };
     ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, guide.r);\n", "s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
+    // In one of a pixel's four rays its kept sample is looked at again (rt_reuse_tests.cpp a_light_goes_out has the numbers). Planted: never.
+    const auto looks = [](const std::string& text) {
+        return holds(text, "!gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)) {\n        kept = kept_before(pixel, size, guide, motion, x);") &&
+               holds(text, "const bool again = kept.m >= kLookAgainFrom && ") && holds(text, "const float3 today = gi_look_again(kept, fresh, x, n);");
+    };
+    ok &= expect(looks(indirect) && !looks(changed(indirect, "const bool again = kept.m", "const bool again = false && kept.m")), "rt_indirect.hlsl: a kept sample's light is asked for again");
     // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
     const auto all_shown = [](const std::string& text) {
         return holds(text, "lerp(kept.light * kept.weight, all_light * arrives, all_shown)") && holds(text, "lerp(whole * kept.weight, all_shine * (arrives * good), all_shown)") &&
