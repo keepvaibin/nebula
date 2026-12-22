@@ -434,7 +434,7 @@ void lights_at(uint3 id, out float4 held) {
         // (A light new this frame was none of the others' tries: its light a frame ago is 0.)
         const bool known = canon.index != 0xFFFFFFFFu && asfloat(g_drops.Load(g_kept.x + max(g_kept.y, 1u) * 4u + canon.index * 16u + 12u)) > 0.0f;
         LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, kMostLightM, seed);
-        kept.weight = min(kept.weight, 60000.0f);
+        kept.weight = min(rt_finite(kept.weight), 60000.0f);
         if (kept.weight > 0.0f) {
             // The camera under water (g_more.z bit 12): what it sees lies in the water, and a lamp's light reaches it
             // through as much water as the way from the lamp (rt_water_absorb, as the sun's rays under water take).
@@ -451,7 +451,7 @@ void lights_at(uint3 id, out float4 held) {
             const float good = rough_ > 1e-6f ? clamp(dot(whole, kLuminance) / rough_, 0.5f, 2.0f) : 1.0f;
             const float3 spec = lerp(whole * kept.weight, all_shine * (arrives * good), all_shown);
             const float shine_way = shine_near > 0.0f ? dot(all_shine, kLuminance) / shine_near : kNoOccluder;
-            g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)) / max(pbr_mirrors(on.look), 1e-3f),
+            g_lights_spec[id.xy] = rt_finite(float4(rt_radiance(spec, 32.0f) / max(pbr_mirrors(on.look), 1e-3f),
                                                     clamp(lerp(length(kept.place.xyz - s.at), shine_way, all_shown), 1.0f, kNoOccluder)));
         }
         held = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);

@@ -235,6 +235,7 @@ void indirect_at(int2 pixel, int2 size) {
                 fresh.light += rt_room_light(dir, far_, closed);
             }
         }
+        fresh.light = rt_radiance(fresh.light, kMostWeight);
         // High: what the water on the way lets through.
         if (mode == kModeHigh) {
             fresh.light *= rt_water_way(from, dir, met == 2u ? far_ : kIndirectReach);
@@ -301,8 +302,8 @@ void indirect_at(int2 pixel, int2 size) {
     const GiReservoir r = gi_end(sums, fresh, x, n, gi_most(), shown, seed);
     const bool lit = rt_lum(shown) > 0.0f;
     g_reservoirs[id] = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
-    g_weights[id] = rt_finite(float4(r.light, min(r.w, kMostWeight)));
-    g_raw[id] = rt_finite(float4(min(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
+    g_weights[id] = rt_finite(float4(r.light, min(rt_finite(r.w), kMostWeight)));
+    g_raw[id] = rt_finite(float4(rt_radiance(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
 }
 
 // The checkerboard: a thread a pair of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave

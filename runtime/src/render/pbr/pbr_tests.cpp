@@ -146,6 +146,24 @@ void a_colour_past_white_keeps_its_hue() {
 }
 
 // Light that wanders inside: it takes no more than came, reddens the shade's edge, and makes none of its own.
+// A light straight over a face: its cosine is a hair over 1 in 32 bits, and what the surface sends back is a number, the same as
+// a hair to the side. (The sun square over Sweet Sweet's belt turned every level floor black for a frame, and lit the walls.)
+void a_light_straight_over_is_a_number(const std::map<std::string, SurfaceRecord>& golden) {
+    int seen = 0, broken = 0;
+    for (const auto& [name, record] : golden) {
+        const PbrSurface s = closure_surface(unpack_surface(record));
+        const PbrLook o = pbr_look(s, 0.6f, 0.0f, 1.0e9f);
+        const float3 v = {0.8f, 0.0f, 0.6f};
+        const float3 beside = pbr_light(s, o, v, {0.0f, 0.0f, 0.9999999f});
+        for (const float over : {1.0f, 1.0000001f, 1.0000005f}) {
+            const float3 sent = pbr_light(s, o, v, {0.0f, 0.0f, over});
+            ++seen;
+            broken += near(sent, beside, 1e-3f * (1.0f + beside.x + beside.y + beside.z)) ? 0 : 1;
+        }
+    }
+    expect(seen > 0 && broken == 0, "a light straight over a face gives a number: " + std::to_string(broken) + " of " + std::to_string(seen) + " do not");
+}
+
 void light_wanders_in_flesh_and_none_is_made() {
     const float3 skin(0.8f, 0.3f, 0.15f), snow(2.0f, 3.0f, 4.0f), none(0.0f, 0.0f, 0.0f);
     for (const float bend : {0.5f, 4.0f, 20.0f, 1.0e6f}) {
@@ -936,6 +954,7 @@ int main(int argc, char** argv) {
         expect(false, "surface_record_golden.txt has its records");
     }
     a_colour_past_white_keeps_its_hue();
+    a_light_straight_over_is_a_number(golden);
     light_wanders_in_flesh_and_none_is_made();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);

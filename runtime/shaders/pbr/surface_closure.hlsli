@@ -365,9 +365,11 @@ inline float3 pbr_light_body(PbrSurface s, PbrLook o, float3 l) {
     if (l.z < 0.0f) {
         return sum + o.behind * (-l.z) / kPbrPi;
     }
-    // The sheen leans to grazing lights too: (1 - n.l)^m over the half-sphere sums to 2 / ((m + 1)(m + 2)).
+    // The sheen leans to grazing lights too: (1 - n.l)^m over the half-sphere sums to 2 / ((m + 1)(m + 2)). A light straight over
+    // the face comes in a hair over 1, and the root of what is then under 0 is no number: every level floor went black for the
+    // frame the sun stood square over it, sheen or none.
     const float m = lerp(3.0f, 1.0f, saturate(s.sheen_roughness));
-    return sum + o.sheen * (pow(1.0f - l.z, m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
+    return sum + o.sheen * (pow(saturate(1.0f - l.z), m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
 }
 inline float3 pbr_light_coat(PbrSurface s, PbrLook o, float3 v, float3 l) {
     if (!(s.coat > 0.0f) || l.z < 0.0f) {

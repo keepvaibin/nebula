@@ -1445,6 +1445,18 @@ bool every_history_forgets_by_one_rule() {
         const std::string text = shader(file);
         ok &= expect(!text.empty() && !holds(text, "rt_lone_most(") && !holds(text, "rt_indirect_held("), (std::string(file) + ": no light is cut on its way").c_str());
     }
+    // What is no number is none before a limit is laid on it: min hands back the limit instead (rt_safe.hlsli), and one bad frame lit a stage
+    // with sixty thousand times white.
+    const std::string bounce = shader("rt_indirect.hlsl"), lamps = shader("rt_lights.hlsl"), mirrors = shader("rt_reflect.hlsl");
+    ok &= expect(holds(bounce, "fresh.light = rt_radiance(fresh.light, kMostWeight);") && holds(bounce, "rt_radiance(shown, kMostWeight)") &&
+                     holds(bounce, "min(rt_finite(r.w), kMostWeight)") && holds(lamps, "min(rt_finite(kept.weight), 60000.0f)") &&
+                     holds(lamps, "rt_radiance(spec, 32.0f)") && holds(mirrors, "rt_radiance(lobe_weight * seen, 64.0f)"),
+                 "no light that is no number becomes the most there is");
+    // Skin is lit by the light's own hue, on the screen, in a ray's hit, in the light cache and in the reference.
+    for (const char* file : {"rt_apply.hlsl", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_reference_paths.hlsli", "../pbr/surface_closure.hlsli"}) {
+        const std::string text = shader(file);
+        ok &= expect(!text.empty() && !holds(text, "pbr_flesh_light("), (std::string(file) + ": skin takes the light's hue").c_str());
+    }
     return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
 }
 
