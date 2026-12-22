@@ -132,7 +132,9 @@ float nearest_distance(const FluidBodyDesc& b, const WaterView& view) noexcept {
         d = std::fabs(length(view.eye - b.origin) - b.size.x);
     } else {
         const Vec3 p = view.eye - body_surface(b);
-        const float h = dot(p, b.up);
+        // A channel's box stands half its height to either side (rt_water_scene.cpp seen_body): its rail climbs and falls.
+        const bool channel = b.kind == FluidBodyKind::Ring || b.kind == FluidBodyKind::Road;
+        const float h = channel ? std::max(std::fabs(dot(p, b.up)) - b.size.y, 0.0f) : dot(p, b.up);
         const float u = dot(p, b.side);
         const float w = dot(p, b.front);
         float out = 0.0f;

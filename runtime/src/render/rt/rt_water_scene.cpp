@@ -28,6 +28,56 @@ namespace {
     return k == FluidBodyKind::Bowl || k == FluidBodyKind::AreaBox || k == FluidBodyKind::AreaCylinder || k == FluidBodyKind::Pool;
 }
 
+// What the plan sees of a body: a channel's as its rail runs, its box about the points and their handles (a Bezier curve stays
+// among them), half the width and its swell out. The pak places it by its actor's place and one width about that: Sea Slide's ring,
+// 25,000 units across, was seen only while the eye looked at its first 1,200, and its water went out elsewhere. The body's
+// own frame and what it owns (rt_water_owner) stay the pak's: by this box a ring would own the walls of its own tube.
+[[nodiscard]] FluidBodyDesc seen_body(const FluidBodyDesc& body, const ChannelDesc& channel) {
+    if (rail_parts(channel) == 0u) {
+        return body;
+    }
+    constexpr float kRise = 180.0f;   // OceanRing's two waves at their most (mWaveHeight1, mWaveHeight2)
+    Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 high = low * -1.0f;
+    for (const ChannelPoint& p : channel.points) {
+        for (const Vec3 at : {p.point, p.control_in, p.control_out}) {
+            const Vec3 d = at - body.origin;
+            const Vec3 on{dot(d, body.side), dot(d, body.up), dot(d, body.front)};
+            const Vec3 out{0.5f * p.width, kRise, 0.5f * p.width};
+            low = {std::min(low.x, on.x - out.x), std::min(low.y, on.y - out.y), std::min(low.z, on.z - out.z)};
+            high = {std::max(high.x, on.x + out.x), std::max(high.y, on.y + out.y), std::max(high.z, on.z + out.z)};
+        }
+    }
+    FluidBodyDesc seen = body;
+    const Vec3 middle = (low + high) * 0.5f;
+    seen.origin = body.origin + body.side * middle.x + body.up * middle.y + body.front * middle.z;
+    seen.size = (high - low) * 0.5f;
+    return seen;
+}
+
+// Which of a stage's rings the drawn one is. A code-drawn water's draw names its kind alone: its points stand in the world, so
+// it has no place of its own to be known by. Loopdeeloop has two rings, its start channel 575,000 units from its course; both
+// draws went to the first, and the channel's water was never placed. The game draws the one about the eye: that one keeps
+// its waves in `bodies` (the pak's record of each, `drawn` as this frame sees it) and any other has none, which rt_water_owner reads.
+void name_drawn_ring(std::vector<FluidBodyDesc>& bodies, const std::vector<FluidBodyDesc>& drawn, const WaterView& view) {
+    std::size_t nearest = bodies.size();
+    float least = std::numeric_limits<float>::max();
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        if (bodies[i].kind == FluidBodyKind::Ring) {
+            const float away = nearest_distance(drawn[i], view);
+            if (away < least) {
+                least = away;
+                nearest = i;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        if (bodies[i].kind == FluidBodyKind::Ring) {
+            bodies[i].waves = i == nearest ? drawn[i].waves : 0.0f;
+        }
+    }
+}
+
 }  // namespace
 
 std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDesc& channel) {
@@ -44,9 +94,9 @@ std::vector<RtWaterRow> rt_water_rows(const FluidBodyDesc& body, const ChannelDe
     rows.reserve(steps + 1u);
     for (std::uint32_t k = 0; k <= steps; ++k) {
         const RailSample at = sample_rail(channel, static_cast<float>(parts) * static_cast<float>(k) / static_cast<float>(steps));
-        // The sweep's normal there (build_channel).
+        // The sweep's normal there (build_channel), and how far off its bank is.
         const Vec3 side = normalize(cross(at.up, at.tangent));
-        rows.push_back({at.position, normalize(cross(at.tangent, side))});
+        rows.push_back({at.position, ring_normal(normalize(cross(at.tangent, side)), 0.5f * at.width)});
     }
     return rows;
 }
@@ -70,17 +120,20 @@ ChannelDesc rt_channel_of(const WaterStageData& stage, std::uint32_t body) {
     }
     const NfldBody& b = stage.bodies()[body];
     const FluidBodyDesc desc = stage.body_desc(body);
-    const float fallback = desc.size.x > 0.0f ? desc.size.x : 1200.0f;
+    // The game's OceanRing (sDefaultWidth 1200, the pak's default width) counts its width from the rail to a bank, and a point's
+    // second argument in twelfths of it (calcCurrentWidthRate; none given: the whole). Its first is the current's speed: taken for
+    // the width, it made one half as wide as the drawn water of every ring, which hid that water and left the sky in its place.
+    const float bank = desc.size.x > 0.0f ? desc.size.x : 1200.0f;
     for (const NfldRailPoint& p : stage.rail_of(b)) {
         ChannelPoint c;
         c.point = {p.point[0], p.point[1], p.point[2]};
         c.control_in = {p.control_in[0], p.control_in[1], p.control_in[2]};
         c.control_out = {p.control_out[0], p.control_out[1], p.control_out[2]};
-        c.width = p.args[0] > 0 ? static_cast<float>(p.args[0]) : fallback;
+        c.width = 2.0f * bank * (p.args[1] > 0 ? static_cast<float>(p.args[1]) / 12.0f : 1.0f);
         c.up = desc.up;
         out.points.push_back(c);
     }
-    out.closed = desc.kind == FluidBodyKind::Ring;
+    out.closed = (b.flags & kNfldBodyRailClosed) != 0u;   // Loopdeeloop's second ring is a course with two ends
     return out;
 }
 
@@ -178,9 +231,11 @@ void RtWaterScene::prepare_bodies() {
             for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
                 b.compute.ring_blas_triangles[r] = ring_blas_layout(b.boundary, r).triangles();
             }
-        } else if (channel_kind(b.compute.desc.kind)) {
+        } else if (channel_kind(b.compute.desc.kind) && b.compute.desc.kind != FluidBodyKind::Road) {
             b.channel = rt_channel_of(d, i);
         }
+        // A road of water (WaterRoad) is a round pipe about its rail, not a channel: a flat sheet swept along it stood in the pipe's
+        // place. It has none, so its drawn pipe stays in the scene.
         b.rows = rt_water_rows(b.compute.desc, b.channel);
     }
     occluded_.assign(bodies_.size(), false);
@@ -333,10 +388,13 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
 
     compute_.clear();
     geometry_.assign(bodies_.size(), WaterBodyGeometry{});
+    std::vector<FluidBodyDesc> seen;
+    seen.reserve(bodies_.size());
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
         Body& b = bodies_[i];
         update_geometry(b, view, ppr, input.body_eyes[i]);
-        const BodyBounds bounds = body_bounds(b.compute.desc);
+        seen.push_back(seen_body(b.compute.desc, b.channel));
+        const BodyBounds bounds = body_bounds(seen.back());
         fi.player_distance_to_water = std::min(fi.player_distance_to_water, std::max(length(view.focus - bounds.centre) - bounds.radius, 0.0f));
         if (b.clipmap) {
             for (std::uint32_t r = 0; r < kClipmapRings; ++r) {
@@ -350,7 +408,8 @@ std::vector<std::string> RtWaterScene::record(WaterGpuDevice& device, const RtWa
         }
         compute_.push_back(b.compute);
     }
-    const WaterFramePlan frame = planner_->plan(fi, descs_, wv, occluded_);
+    name_drawn_ring(descs_, seen, wv);
+    const WaterFramePlan frame = planner_->plan(fi, seen, wv, occluded_);
     plan_ = plan_water_compute(frame, compute_, input);
     if (!told_ && !plan_.dispatches.empty()) {
         // Once a stage: how much the traced frame's water runs.
@@ -458,6 +517,9 @@ std::uint32_t rt_water_owner(const std::vector<FluidBodyDesc>& bodies, std::opti
         }
         const Vec3 d = at - body_surface(b);
         float off = placed ? length(d) : 0.0f;
+        if (!placed && b.kind == FluidBodyKind::Ring && !(b.waves > 0.0f)) {
+            off = std::numeric_limits<float>::max() * 0.5f;   // not the ring the eye is at (name_drawn_ring): only where there is no other
+        }
         if (!kind.has_value()) {
             // A model's sheet is a body's surface where it lies in it: as level as it and over it, or as round and about it.
             if (!placed) {

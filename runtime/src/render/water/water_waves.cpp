@@ -78,6 +78,16 @@ Vec2 bowl_gradient(float clock, float share, float x, float z) noexcept {
 
 float bowl_rate(float off, float radius) noexcept { return std::clamp((radius - off) / kBowlRimFade, 0.0f, 1.0f); }
 
+float ring_bank(float across, float bank) noexcept {
+    if (!(bank > 0.0f)) {
+        return 1.0f;
+    }
+    const float t = std::clamp((1.0f - std::fabs(across) / bank) / kRingEdge, 0.0f, 1.0f);
+    return std::sin(0.5f * std::numbers::pi_v<float> * t);
+}
+
+Vec3 ring_normal(Vec3 normal, float bank) noexcept { return normal * (1.0f + kRingBankShare * std::max(bank, 0.0f)); }
+
 float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
                   float rate) noexcept {
     // WaterPoint::calcHeight: mHeight * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
@@ -133,13 +143,16 @@ float directional_spread(const WaveSpectrum& s, float theta) noexcept {
 
 float wave_shape(float k) noexcept {
     if (!(k > 0.0f)) return kLongWaveGain;
-    const float from = 2.0f * kPi / kLongWaveFrom;
-    const float to = 2.0f * kPi / kShortWaveFrom;
-    const float a = std::log(k / from) / std::log(to / from);
-    if (!(a > 0.0f)) return kLongWaveGain;
-    if (a >= 1.0f) return kShortWaveShare;
-    const float eased = a * a * (3.0f - 2.0f * a);
-    return kLongWaveGain + (kShortWaveShare - kLongWaveGain) * eased;
+    const float length = 2.0f * kPi / k;
+    // From one size of wave to the next shorter one: 0 at `from`, 1 at `to`.
+    const auto eased = [length](float from, float to) {
+        const float a = std::clamp(std::log(from / length) / std::log(from / to), 0.0f, 1.0f);
+        return a * a * (3.0f - 2.0f * a);
+    };
+    if (length > kMidWaveTo) {
+        return kLongWaveGain + (kMidWaveShare - kLongWaveGain) * eased(kLongWaveFrom, kMidWaveFrom);
+    }
+    return kMidWaveShare + (kShortWaveShare - kMidWaveShare) * eased(kMidWaveTo, kShortWaveFrom);
 }
 
 std::array<CascadeBand, 3> cascade_bands() noexcept {

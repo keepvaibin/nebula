@@ -39,7 +39,7 @@ static const float kPlayerZoneFade = 600.0f;
 static const float kDetailCapMax = 12.0f;
 static const float kDetailCapDepth = 0.2f;
 static const float kWaterlineReserve = 0.995f;
-static const float kBowlCurvature = 1.4e-4f;      // water_waves.h: the swell's own, all its waves at once
+static const float kBowlCurvature = 1.42e-3f;     // water_waves.h: the swell's own, all its waves at once
 static const float kNoBedDepth = 1.0e6f;
 static const float kDeepDepth = 4000.0f;             // the cook's 0xFFFF: no bed within reach
 static const uint kDepthDeep = 0xFFFFu;
@@ -65,14 +65,14 @@ float2 cis(float a) {
 // The long swell that runs through a bowl of sea under its wind waves (water_waves.h kSwell, which says why it is not the game's two
 // sines): a wave a row, its wave vector over the world's x and z, its height, its turns in kWaveLoopSeconds. `clock` the waves' own.
 static const uint kSwellWaves = 6u;
-static const float kSwellScale = 1.0f;   // water_waves.h kSwellScale: every height by it
+static const float kSwellScale = 2.1f;   // water_waves.h kSwellScale: every height by it
 static const float4 kSwell[kSwellWaves] = {
-    float4(0.0014271f, 0.0012517f, 2.9f, 56.0f),
-    float4(-0.0014709f, 0.0018826f, 2.5f, 62.0f),
-    float4(0.0026786f, -0.0013648f, 2.2f, 70.0f),
-    float4(-0.0036385f, -0.0010433f, 1.7f, 79.0f),
-    float4(0.0013220f, 0.0046105f, 1.2f, 88.0f),
-    float4(0.0017664f, -0.0057776f, 0.9f, 99.0f),
+    float4(0.0031396f, 0.0027537f, 2.9f, 82.0f),
+    float4(-0.0032360f, 0.0041417f, 2.5f, 93.0f),
+    float4(0.0058929f, -0.0030026f, 2.2f, 104.0f),
+    float4(-0.0080047f, -0.0022953f, 1.7f, 116.0f),
+    float4(0.0029084f, 0.0101431f, 1.2f, 131.0f),
+    float4(0.0038861f, -0.0127107f, 0.9f, 147.0f),
 };
 float swell_phase(float4 wave, float clock, float x, float z) {
     return wave.x * x + wave.y * z - 2.0f * kWaterPi * frac(wave.w * (clock / kWaveLoopSeconds));
@@ -108,6 +108,33 @@ float bowl_slope_bound(float clock, float share, float x, float z, float cap) {
     return length(bowl_gradient(clock, share, x, z)) + 0.5f * kBowlCurvature * max(cap, 0.0f);
 }
 
+// The game's place across a ring of water from ours: OceanRing counts it from one bank of its widest channel (sDefaultWidth 1200
+// from the rail) the other way over (rail x up; the sweep's side is up x rail, build_channel). Taken as ours, the waves drawn were
+// not the waves Mario swims on (OceanRing::calcWaveHeight).
+float ring_across(float across) {
+    return 1200.0f - across;
+}
+// OceanRing's outer points ease their waves out toward the bank (sEdgePointNum: two of the seven from the rail to it), so its
+// sheet meets the tube it lies in. Ours the same, ripples and all: standing on the bank they lifted the sheet off the tube, and
+// the sky showed through the slit. `across` from the rail, `bank` from the rail to its bank (0: no bank), `slope` how the share
+// that is left changes along `across`.
+static const float kRingEdge = 2.0f / 7.0f;
+float ring_bank(float across, float bank, out float slope) {
+    slope = 0.0f;
+    if (!(bank > 0.0f)) {
+        return 1.0f;
+    }
+    const float t = saturate((1.0f - abs(across) / bank) / kRingEdge);
+    if (t < 1.0f) {
+        slope = -sign(across) * cos(0.5f * kWaterPi * t) * (0.5f * kWaterPi) / (kRingEdge * bank);
+    }
+    return sin(0.5f * kWaterPi * t);
+}
+// How far off the bank is comes with the still surface's normal, as its length: 1 and this share of it (water_waves.h ring_normal).
+static const float kRingBankShare = 1e-4f;
+float ring_bank_of(float3 normal) {
+    return max((length(normal) - 1.0f) / kRingBankShare, 0.0f);
+}
 // WaterPoint::calcHeight: rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
 float ring_height(float theta1, float theta2, float height1, float height2, float across, float along, float rate) {
     return rate * (height1 * sin(theta1 + 0.003f * across + 0.0003f * along) + height2 * sin(theta2 + 0.0025f * along));
@@ -246,29 +273,48 @@ float sea_noise(float2 p) {
     }
     return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
 }
-// The three wave sets each repeat by their tile. Each is laid twice, the second turned by kSeaTurn and moved, at 1 / sqrt 2 of
-// its height apiece: the two grids share no repeat, and the sea's energy is kept. 69 degrees, a cross sea: the second copy's
-// waves cross the first's, where 35.4 (to 12-20) laid both near one heading and the sea drifted one way.
-static const float2 kSeaTurn = float2(0.35836795f, 0.93358043f);  // cos, sin of 69 degrees
+// The three wave sets each repeat by their tile. Each is laid twice: the wind's own sea, and a lower one across it, turned by
+// kSeaTurn, moved, and its waves kSeaStretch times as long. Their heights' squares sum to 1 (kSeaShare): the sea's energy is
+// kept. 57 degrees, a cross sea: the second copy's waves cross the first's, where 35.4 (to 12-20) laid both near one heading
+// and the sea drifted one way. Two equal copies at one size (gold6) made an even waffle of it, level stripes from low over it.
+static const float2 kSeaTurn = float2(0.54463904f, 0.83867057f);  // cos, sin of 57 degrees
 static const float2 kSeaMoved = float2(611.0f, 257.0f);
-static const float kSeaShare = 0.70710678f;
+static const float2 kSeaShare = float2(0.84f, 0.54258640f);
+static const float kSeaStretch = 1.19f;
+static const float kSeaStretchLod = 0.25096157f;  // log2 of it: how much finer the second copy's texels are seen
+// The share of a wave set's slope variance the two show together (a longer wave of one height is less steep).
+static const float kSeaSteep = kSeaShare.x * kSeaShare.x + kSeaShare.y * kSeaShare.y / (kSeaStretch * kSeaStretch);
+// The most of a wave set's height that draws the water sideways: a gust past it raises the waves and folds none over.
+static const float kSeaDrawMost = 1.1f;
 float2 sea_turned(float2 p) {
-    return float2(kSeaTurn.x * p.x + kSeaTurn.y * p.y, kSeaTurn.x * p.y - kSeaTurn.y * p.x) + kSeaMoved;
+    return float2(kSeaTurn.x * p.x + kSeaTurn.y * p.y, kSeaTurn.x * p.y - kSeaTurn.y * p.x) / kSeaStretch + kSeaMoved;
 }
 // A vector of the turned copy's, back on the plane.
 float2 sea_turned_back(float2 v) {
     return float2(kSeaTurn.x * v.x - kSeaTurn.y * v.y, kSeaTurn.y * v.x + kSeaTurn.x * v.y);
 }
-// Gusts make calm and rough patches: each wave set's height by its own noise, kSeaPatch units across, 1 on the mean.
-static const float3 kSeaPatch = float3(6000.0f, 2400.0f, 900.0f);
+// Gusts make calm and rough patches: each wave set's height by two octaves of its own noise, kSeaPatch units across, 1 on the
+// mean. The long waves so come in groups, a few high ones and then a lull (of one height all over, the far sea stood in even
+// rows); the two finer sets, what the wind raises first, are drawn out along the wind (kSeaStreak): glassy lanes and ruffled
+// ones, running into each other.
+static const float3 kSeaPatch = float3(4200.0f, 2400.0f, 900.0f);
+static const float2 kSeaStreak = float2(0.6f, 1.0f);
+float sea_gust(float2 p, float2 moved) {
+    return 0.35f + 1.3f * (0.68f * sea_noise(p + moved) + 0.32f * sea_noise(2.63f * p + moved.yx));
+}
 float3 sea_gusts(float2 p) {
-    return float3(0.35f + 1.3f * sea_noise(p / kSeaPatch.x), 0.35f + 1.3f * sea_noise(p / kSeaPatch.y + float2(17.0f, 5.0f)),
-                  0.35f + 1.3f * sea_noise(p / kSeaPatch.z + float2(34.0f, 10.0f)));
+    return float3(sea_gust(p / kSeaPatch.x, float2(51.0f, 15.0f)), sea_gust(p * kSeaStreak / kSeaPatch.y, float2(17.0f, 5.0f)),
+                  sea_gust(p * kSeaStreak / kSeaPatch.z, float2(34.0f, 10.0f)));
 }
 // How much of each wave set a body takes at `p`: its share of the sea's (`waves`), the gusts', and what the bed leaves: a wave
-// shorter than the depth does not feel it, a longer one is held by it.
+// shorter than the depth does not feel it, a longer one is held by it. A spring (0.25, the Observatory's) lies stiller yet: no
+// wind has room to raise it. From kSeaStill.y up, a fountain's 0.30 and a pool's 0.35, the share is the share, and the two finer
+// sets stand at least at kPoolRipples: a still pool out of doors is never glass, its light runs over it.
+static const float2 kSeaStill = float2(0.24f, 0.30f);
+static const float3 kPoolRipples = float3(0.0f, 0.45f, 0.80f);
 float3 sea_heights(float2 p, float waves, float depth, float3 k_mean) {
-    return waves * sea_gusts(p) * tanh(min(k_mean * depth, 10.0f));
+    const float lives = smoothstep(kSeaStill.x, kSeaStill.y, waves);
+    return max(waves * lerp(0.35f, 1.0f, lives), kPoolRipples * lives) * sea_gusts(p) * tanh(min(k_mean * depth, 10.0f));
 }
 // The mip whose texels are `footprint` units across.
 float sea_lod(float footprint, float tile) {
@@ -280,19 +326,21 @@ float4 sea_shift(Texture2DArray<float4> shift, SamplerState wrap, float3 tile, f
     float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float2 q = sea_turned(p);
     [unroll] for (uint c = 0u; c < kCascades; ++c) {
-        const float lod = sea_lod(footprint, tile[c]);
-        const float4 a = shift.SampleLevel(wrap, float3(p / tile[c], float(c)), lod);
-        const float4 b = shift.SampleLevel(wrap, float3(q / tile[c], float(c)), lod);
-        const float2 side = a.xz + sea_turned_back(b.xz);
-        sum += heights[c] * kSeaShare * float4(side.x, a.y + b.y, side.y, a.w + b.w - 2.0f);
+        const float4 a = shift.SampleLevel(wrap, float3(p / tile[c], float(c)), sea_lod(footprint, tile[c]));
+        const float4 b = shift.SampleLevel(wrap, float3(q / tile[c], float(c)), sea_lod(footprint / kSeaStretch, tile[c]));
+        const float2 side = kSeaShare.x * a.xz + kSeaShare.y * sea_turned_back(b.xz);
+        const float drawn = kSeaShare.x * (a.w - 1.0f) + kSeaShare.y / kSeaStretch * (b.w - 1.0f);
+        const float sideways = min(heights[c], kSeaDrawMost);
+        sum += float4(sideways * side.x, heights[c] * (kSeaShare.x * a.y + kSeaShare.y * b.y), sideways * side.y, sideways * drawn);
     }
     sum.w += 1.0f;
     return sum;
 }
 // How the sea rises along the plane at `p`, one wave set.
 float2 sea_slope(Texture2DArray<float2> slopes, SamplerState wrap, float tile, uint c, float2 p, float lod) {
-    return kSeaShare * (slopes.SampleLevel(wrap, float3(p / tile, float(c)), lod) +
-                        sea_turned_back(slopes.SampleLevel(wrap, float3(sea_turned(p) / tile, float(c)), lod)));
+    const float2 a = slopes.SampleLevel(wrap, float3(p / tile, float(c)), lod);
+    const float2 b = slopes.SampleLevel(wrap, float3(sea_turned(p) / tile, float(c)), max(lod - kSeaStretchLod, 0.0f));
+    return kSeaShare.x * a + kSeaShare.y / kSeaStretch * sea_turned_back(b);
 }
 // The slope where a point of the shifted surface stands: where the shift draws the water together a rise covers less ground.
 // (Against the shifted surface's own normal: 0.3 degrees on the mean at Beach Bowl's share of the sea, 1.3 at the whole.)

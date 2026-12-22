@@ -26,8 +26,8 @@
 static const float kScatterG = 0.9f;
 static const float kPathCut = 0.05f;                       // water_plan.h kPathCut
 static const float3 kClearSigmaA = float3(0.45f, 0.064f, 0.0145f) / 100.0f;   // §5.4, per unit
-static const float kFoamJacobian = 0.9f;                   // folding starts to whiten below this
-static const float kFoamJacobianFull = 0.4f;
+static const float kFoamJacobian = 0.78f;                  // a crest drawn together past this starts to whiten, in threads
+static const float kFoamJacobianFull = 0.35f;              // (rt_surface.hlsl water_foam): 2 % of an open sea is white, not a third
 static const float kWashDepth = 30.0f;                     // units of water over the bed where the swash foams
 static const float kWetSandDarkening = 0.55f;              // a saturated porous albedo (Lekner and Dorf 1988)
 static const float kWetSandRoughness = 0.15f;
