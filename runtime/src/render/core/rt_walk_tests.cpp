@@ -3600,6 +3600,25 @@ bool a_record_reads_back_whole() {
                  "a row the game tints, tints the light");
     const float off[3] = {0.0f, 0.0f, 0.0f};
     ok &= expect(rt_live_glow(look, off, colour) == 0.0f, "a row the game turns black turns the light off");
+    // Rainbow Mario (rt_glow.tsv invinciblemario, his register C0 160 0 0 in the file): the hue the game has him at.
+    RtLook rainbow;
+    rainbow.glow[0] = 1.0f;
+    rainbow.glow[1] = rainbow.glow[2] = 0.0f;
+    rainbow.glow[3] = 600.0f;
+    rainbow.glow_cooked_known = true;
+    rainbow.glow_cooked[0] = 160.0f / 255.0f;
+    rainbow.glow_cooked[1] = rainbow.glow_cooked[2] = 0.0f;
+    const float file_red[3] = {160.0f / 255.0f, 0.0f, 0.0f};
+    ok &= expect(std::fabs(rt_live_glow(rainbow, file_red, colour) - 600.0f) < 1e-2f && colour[0] == 1.0f && colour[1] == 0.0f && colour[2] == 0.0f,
+                 "the file's red: the table's own light");
+    const float green[3] = {0.0f, 180.0f / 255.0f, 0.0f};
+    ok &= expect(std::fabs(rt_live_glow(rainbow, green, colour) - 675.0f) < 1.0f && colour[0] == 0.0f && colour[1] == 1.0f && colour[2] == 0.0f,
+                 "his register turned green: a green light, no cyan");
+    const float violet[3] = {20.0f / 255.0f, 20.0f / 255.0f, 200.0f / 255.0f};
+    ok &= expect(rt_live_glow(rainbow, violet, colour) > 0.0f && colour[2] == 1.0f && std::fabs(colour[0] - 0.1f) < 1e-3f && std::fabs(colour[1] - 0.1f) < 1e-3f,
+                 "blue: each channel by its own value");
+    rainbow.glow_cooked[0] = 0.0f;
+    ok &= expect(rt_live_glow(rainbow, file_red, colour) > 600.0f && colour[0] == 1.0f && colour[1] == 0.0f, "a row cooked black lights by its live value");
     // Flags 2 (byte 101): a back-face twin is hidden and a twin; the review's hidden alone is no twin; a lens is a lens.
     std::uint8_t flagged[kRtmtBytes]{};
     flagged[0] = kRtmtWater;
@@ -4349,6 +4368,56 @@ bool the_code_drawn_props_are_lit_and_traced() {
     ok &= expect(rt_site_prop(NEBULA_SHADER_TEX_VERTEX_ALPHA, true, true) == RtSiteProp::None &&
                      rt_site_prop(NEBULA_SHADER_NORMAL_MAP, true, true) == RtSiteProp::None,
                  "another program's mesh is no prop");
+    // A snow floor's layers (row 651: Snow Cap's small planet had no snow while tracing): the layer's colour on the floor's
+    // heights, the second map; the first, the raster's own field, is a target no ray reads.
+    ok &= expect(rt_site_prop(NEBULA_SHADER_SNOW_SURFACE, true, true) == RtSiteProp::Lit, "a snow floor's layer is a lit traced surface");
+    constexpr std::uint32_t kTarget = 1u << 31u;
+    const std::uint32_t maps[] = {7u | kTarget, 0u, 9u, 0u};
+    const float rows[2][4] = {{220.0f / 255.0f, 217.0f / 255.0f, 250.0f / 255.0f, 0.5f}, {41.0f, 0.3f, 0.5f, 1.0f}};
+    const RtSnowLayer layer = rt_snow_layer(maps, 2u, rows, 2u, true, kTarget);
+    ok &= expect(layer.there && layer.map == 9u && layer.colour == (220u | 217u << 8u | 250u << 16u), "its colour, and its heights' map");
+    ok &= expect(layer.cutoff > 41.0f / 255.0f && layer.cutoff <= 42.0f / 255.0f, "a height at the threshold is no snow, the next one is");
+    ok &= expect(!rt_snow_layer(maps, 1u, rows, 2u, true, kTarget).there && !rt_snow_layer(maps, 2u, nullptr, 0u, true, kTarget).there &&
+                     !rt_snow_layer(maps, 2u, rows, 2u, false, kTarget).there,
+                 "without its heights, its rows or a coordinate the layer is left out, never traced whole");
+    const std::uint32_t both[] = {7u | kTarget, 0u, 9u | kTarget, 0u};
+    ok &= expect(!rt_snow_layer(both, 2u, rows, 2u, true, kTarget).there, "a target is no map of the tracer's");
+    return ok;
+}
+
+// Row 334: ropes, vines, stalks, webs and water plants are bands, whose corners stand in no mesh. The tracer places them as
+// native_material.hlsli does, and takes the light painted on their faces off.
+bool a_band_stands_where_the_raster_draws_it() {
+    bool ok = true;
+    const auto near = [](const float (&a)[3], float x, float y, float z) {
+        return std::fabs(a[0] - x) < 1e-4f && std::fabs(a[1] - y) < 1e-4f && std::fabs(a[2] - z) < 1e-4f;
+    };
+    // The view: right (0.6, 0, -0.8), up (0, 1, 0), its third axis (0.8, 0, 0.6).
+    const float view[3][3] = {{0.6f, 0.0f, -0.8f}, {0.0f, 1.0f, 0.0f}, {0.8f, 0.0f, 0.6f}};
+    float at[3];
+    const float own[12] = {10.0f, 20.0f, 30.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 4.0f, -2.0f, 1.0f};
+    rt_band_corner(own, view, at);
+    ok &= expect(near(at, 8.0f, 20.0f, 34.0f), "a rope's corner: its point, x along its side and y along its front");
+    const float flat[12] = {10.0f, 20.0f, 30.0f, 9.0f, 9.0f, 9.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f};
+    rt_band_corner(flat, view, at);
+    ok &= expect(near(at, 22.0f, 20.0f, 14.0f), "a water plant's corner: along the view's right, whatever its record's side");
+    const float turned[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 5.0f, 2.0f};
+    rt_band_corner(turned, view, at);
+    ok &= expect(near(at, -3.0f, 0.0f, 4.0f), "a trail's corner: a quarter turned about the view");
+    const float flake[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 3.0f, 3.0f};
+    rt_band_corner(flake, view, at);
+    ok &= expect(near(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
+    std::uint32_t colour = 0u;
+    for (const std::uint32_t corner : {0xFF646464u, 0xFF969696u, 0xFFFFFFFFu}) {
+        rt_band_colour(corner, colour);
+    }
+    ok &= expect(colour == 0xFFFFFFFFu, "a stalk's painted sides are one white");
+    colour = 0u;
+    rt_band_colour(0xFFD7C8C8u, colour);
+    ok &= expect(colour == 0xFFD7C8C8u, "a cocoon's one colour stays");
+    ok &= expect(rt_site_band(NEBULA_SHADER_TEX_MODULATE) && rt_site_band(NEBULA_SHADER_WATER_PLANT) && rt_site_band(NEBULA_SHADER_SPIDER_THREAD) &&
+                     !rt_site_band(NEBULA_SHADER_NONE) && !rt_site_band(NEBULA_SHADER_SNOW_SURFACE),
+                 "the bands the tracer takes");
     return ok;
 }
 
@@ -4485,6 +4554,7 @@ int main(int argc, char** argv) {
     ok &= the_effect_rows_are_read();
     ok &= the_game_passes_the_trace_stands_for_are_left_out();
     ok &= the_code_drawn_props_are_lit_and_traced();
+    ok &= a_band_stands_where_the_raster_draws_it();
     ok &= a_normal_mapped_object_keeps_its_colour_and_relief();
     ok &= the_fur_shells_name_their_skin();
     if (!ok) {

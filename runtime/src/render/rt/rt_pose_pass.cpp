@@ -55,6 +55,25 @@ bool pose_palette(std::span<const float> joints, std::span<const float> inverse_
         const Affine34 placed = affine_multiply(to_tracer, affine_multiply(entry_of(joints, j), entry_of(inverse_binds, j)));
         std::copy(placed.begin(), placed.end(), out.begin() + static_cast<std::ptrdiff_t>(j * kPoseEntryFloats));
     }
+    // A joint that is not a number (one of a body beside Beach Bowl's first eel, every picture) goes with the last one before
+    // it that is, the first ones with the first that is: its vertices stay on the body. The pose pass put them at the tracer's
+    // origin, and a triangle with one such corner was a sliver from the body to the middle of the world.
+    const auto good = [&](std::size_t j) {
+        return std::all_of(out.begin() + static_cast<std::ptrdiff_t>(j * kPoseEntryFloats),
+                           out.begin() + static_cast<std::ptrdiff_t>((j + 1u) * kPoseEntryFloats), [](float v) { return std::isfinite(v); });
+    };
+    std::size_t last = 0u;
+    while (last < count && !good(last)) {
+        ++last;
+    }
+    for (std::size_t j = 0; j < count && last < count; ++j) {
+        if (good(j)) {
+            last = j;
+            continue;
+        }
+        std::copy_n(out.begin() + static_cast<std::ptrdiff_t>(last * kPoseEntryFloats), kPoseEntryFloats,
+                    out.begin() + static_cast<std::ptrdiff_t>(j * kPoseEntryFloats));
+    }
     return true;
 }
 
