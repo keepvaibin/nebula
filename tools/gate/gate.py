@@ -1430,6 +1430,24 @@ def collision_proof(g, image):
     return fn
 
 
+def census_check(g, image):
+    """The surface census's fifteen rules over the finished game data (crates/nebula-import/tests/census_finished.rs): every
+    surface judged as the game.pak holds it, with the disc beside it. What breaks a rule today is named in
+    crates/nebula-import/data/census_known.tsv; anything else fails, and so does a name there that no longer breaks one."""
+    def fn(log):
+        if not g.pak:
+            return False, "no game data of %s to judge" % US_DISC, None, "tool"
+        env = {"CARGO_TARGET_DIR": str(pathlib.Path(g.args.build_root) / "cargo-test"), "PBR_DISC": str(image), "LUMA_GAME_PAK": str(g.pak)}
+        code = run(["cargo", "test", "--release", "--locked", "--offline", "-p", "nebula-import", "--test", "census_finished", "--",
+                    "--ignored", "--nocapture"], log, env=env, cwd=TREE, timeout=3600)
+        text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
+        said = next((l.strip() for l in text.splitlines() if "names break a rule" in l), last_line(text))
+        if code == 0 and "test result: ok. 1 passed" not in text:
+            return False, "the census's test did not run: " + said, None, "tool"
+        return code == 0, said
+    return fn
+
+
 EXES = {"d3d12": "Nebula.exe", "vulkan": "NebulaVk.exe", "d3d11": "NebulaD11.exe"}
 
 
@@ -4777,6 +4795,10 @@ def cpu_lane(g, discs_proved, with_self=True):
                     g.check("import/collision/%s" % disc, collision_proof(g, discs[disc]), ("build/windows",))
                 else:
                     g.missing("import/collision/%s" % disc, "no %s image in %s (--discs)" % (disc, g.args.discs))
+            if US_DISC in discs:
+                g.check("import/census", census_check(g, discs[US_DISC]), ("build/windows",))
+            else:
+                g.missing("import/census", "no %s image in %s (--discs)" % (US_DISC, g.args.discs))
             if with_self:
                 self_checks(g)
         finally:
