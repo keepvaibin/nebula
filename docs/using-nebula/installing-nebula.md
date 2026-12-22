@@ -58,10 +58,15 @@ Nebula runs on Windows on ARM through Windows x64 emulation. Install it using `N
 1. Open **Nebula**. Because the app is not signed by Apple, macOS blocks it on the first launch. Open **System Settings** > **Privacy & Security** and click **Open Anyway**. You can also reference `How to open Nebula.txt` inside the archive.
 1. Select your disc image when prompted.
 
+The **Ray Traced** look on macOS needs macOS 14 or later and a GPU that supports Metal ray tracing, which every Apple silicon Mac has. On other Macs, the **Look** setting says why it is not available.
+
 ## Installing Nebula on Android
 
 1. Download `Nebula-Android.apk` on your device and open it. Grant your browser or file manager permission to install unknown apps if prompted.
 1. Open Nebula and select your disc image.
+1. Tap **Play** to start the game.
+
+To start the game without the launcher, open **Settings** > **Add to Home screen**, choose a name and, if you like, a picture. The shortcut opens the game directly.
 
 To update Nebula on Android, install the new APK over the existing installation. Your saves and settings are preserved.
 

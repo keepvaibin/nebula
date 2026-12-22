@@ -85,9 +85,14 @@ Select an input mode in the first row of the **CONTROLS** page in Settings:
 | **INPUT: CONTROLLER ONLY** | `controller` | Game controllers only. |
 | **INPUT: WII REMOTE (SENSOR BAR)** | `real_wiimote` | Real Wii Remote pointing at a sensor bar. |
 | **INPUT: WII REMOTE (MOTION)** | `wiimote_motion` | Real Wii Remote pointing with Wii MotionPlus. |
-| **INPUT: PHONE** | `phone` | Android only. On-screen touch controls. |
+| **INPUT: PHONE** | `phone` | Android, iPhone, and iPad only. On-screen touch controls. |
 
-If no device is available for the selected mode (for example, **CONTROLLER ONLY** with no controller connected), Nebula pauses gameplay and notifies you until a device reconnects. Press <kbd>F1</kbd> or <kbd>Enter</kbd> to open Settings and switch modes.
+If no device is available for the selected mode (for example, **CONTROLLER ONLY** with no controller connected), Nebula pauses gameplay and notifies you until a device reconnects. Press <kbd>F1</kbd> or <kbd>Enter</kbd> to open Settings and switch modes. On a phone or tablet, tap the screen to switch to the touch controls.
+
+To bring the touch controls back without opening the game:
+
+* **Android:** In the Nebula launcher, open **Settings** > **Controllers** > **Reset to touch controls**. Close the game first.
+* **iPhone and iPad:** Touch and hold the Nebula icon on the Home Screen and choose **Reset to touch controls**.
 
 ### How Auto mode shares the pointer
 

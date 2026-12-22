@@ -36,10 +36,11 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 - **Regions and languages:** North America (RMGE01), Europe (RMGP01) and Japan (RMGJ01) discs, each in its own
   languages, with Nebula's menus in the game's language. Korea (RMGK01) is experimental: not yet tested on a real disc.
 - **Graphics:** Three looks: Original, Enhanced, and Ray Traced (traced lighting, shadows, reflections and water on
-  Direct3D 12 or Vulkan, with a GPU that has inline ray queries; LOW to ULTRA presets; DLSS Ray Reconstruction or the
-  built-in denoiser). Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader pipelines, arbitrary
-  aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface smoothing, Dolphin-format
-  texture packs and replacement movies (MP4, MKV, WebM).
+  Direct3D 12 or Vulkan with a GPU that has inline ray queries, or Metal on macOS 14+ with a GPU that supports ray
+  tracing; LOW to ULTRA presets; DLSS Ray Reconstruction or the built-in five-pass denoiser). 3D water with rolling
+  swells, shore foam and whitecaps. Draw-list renderer with 10-bit color blending, stencil shadows, precompiled shader
+  pipelines, arbitrary aspect ratios, HDR, MSAA/SMAA/FXAA/DLAA, SSAO/GTAO, dynamic resolution, curved surface
+  smoothing, Dolphin-format texture packs and replacement movies (MP4, MKV, WebM).
 - **Upscaling and frame rate:** DLSS, FSR 1, FSR 3, XeSS, SGSR 2 and MetalFX, plus native frame interpolation for high
   refresh-rate displays, DLSS/FSR Frame Generation and NVIDIA Reflex.
 - **Audio and text:** Native floating-point mixer at your device's sample rate with per-category volume controls (music,
