@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.nebula.galaxy.ui
 
+import dev.nebula.galaxy.ImportGate
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -220,6 +221,18 @@ fun NebulaApp(model: LauncherModel, onShareLog: () -> Unit) {
                 )
             },
             confirmButton = { TextButton(onClick = { model.modResult = null }) { Text(stringResource(R.string.OK)) } },
+        )
+    }
+    model.sharedSaves?.let { shared ->
+        AlertDialog(
+            onDismissRequest = { model.sharedSaves = null },
+            icon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = Night.Lavender) },
+            title = { Text(stringResource(R.string.ReplaceSavesTitle)) },
+            text = { Text(stringResource(R.string.SharedSavesText, shared.name)) },
+            confirmButton = {
+                TextButton(onClick = { model.sharedSaves = null; model.importSaves(shared.uri) }) { Text(stringResource(R.string.ReplaceSaves)) }
+            },
+            dismissButton = { TextButton(onClick = { model.sharedSaves = null }) { Text(stringResource(R.string.Cancel)) } },
         )
     }
     model.transferResult?.let { result ->
@@ -523,7 +536,7 @@ private fun ImportScreen(model: LauncherModel, onPlay: () -> Unit) {
                 Gap(8.dp)
                 Lead(stringResource(R.string.ReadyText))
                 Gap(32.dp)
-                PrimaryAction(stringResource(R.string.Play), Icons.Rounded.PlayArrow, onPlay, Modifier.fillMaxWidth(), tall = true)
+                PrimaryAction(stringResource(R.string.Play), Icons.Rounded.PlayArrow, onPlay, Modifier.fillMaxWidth(), enabled = !ImportGate.busy, tall = true)
                 Gap(12.dp)
                 SecondaryAction(stringResource(R.string.Done), null, { model.importDone(null) }, Modifier.fillMaxWidth())
             }
@@ -547,6 +560,9 @@ private fun ImportScreen(model: LauncherModel, onPlay: () -> Unit) {
     }
 }
 
+private fun backupDate(backup: java.io.File): String =
+    java.text.DateFormat.getDateTimeInstance().format(java.util.Date(backup.lastModified()))
+
 @Composable
 private fun HomeScreen(model: LauncherModel, onPlay: () -> Unit) {
     val controllers = rememberControllers()
@@ -564,7 +580,16 @@ private fun HomeScreen(model: LauncherModel, onPlay: () -> Unit) {
             }
         }
         val play: @Composable () -> Unit = {
-            PrimaryAction(stringResource(R.string.Play), Icons.Rounded.PlayArrow, onPlay, Modifier.widthIn(max = 360.dp).fillMaxWidth(), tall = true)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                PrimaryAction(stringResource(R.string.Play), Icons.Rounded.PlayArrow, onPlay, Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                    enabled = !ImportGate.busy, tall = true)
+                // While an import runs, why Play waits.
+                if (ImportGate.busy) {
+                    Gap(8.dp)
+                    Text(stringResource(R.string.PlayAfterImport), style = MaterialTheme.typography.bodyMedium, color = Night.TextDim,
+                        textAlign = TextAlign.Center)
+                }
+            }
         }
         val settings: @Composable () -> Unit = {
             SecondaryAction(stringResource(R.string.Settings), Icons.Rounded.Tune, { model.screen = Screen.Settings })
@@ -653,6 +678,8 @@ private fun SettingsScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmRemoveDriver by remember { mutableStateOf<GpuDriver?>(null) }
     var confirmImport by remember { mutableStateOf(false) }
+    var confirmPutBack by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { model.refreshSaveBackup() }
     val context = LocalContext.current
     var shortcutOpen by remember { mutableStateOf(false) }
     val shortcutSupported = remember { DirectLaunch.supported(context) }
@@ -694,6 +721,13 @@ private fun SettingsScreen(
                         if (!model.saveBusy) {
                             if (model.saveBytes > 0) confirmImport = true else saves.import()
                         }
+                    }
+                    model.saveBackup?.let { backup ->
+                        NavigationRow(
+                            Icons.Rounded.Refresh,
+                            stringResource(R.string.PutBackSaves),
+                            stringResource(R.string.PutBackSavesHint, backupDate(backup)),
+                        ) { if (!model.saveBusy) confirmPutBack = true }
                     }
                 }
 
@@ -822,6 +856,17 @@ private fun SettingsScreen(
         }
     }
     if (shortcutOpen) ShortcutDialog { shortcutOpen = false }
+    if (confirmPutBack) {
+        val date = model.saveBackup?.let { backupDate(it) }.orEmpty()
+        AlertDialog(
+            onDismissRequest = { confirmPutBack = false },
+            icon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+            title = { Text(stringResource(R.string.PutBackSaves)) },
+            text = { Text(stringResource(R.string.PutBackSavesText, date)) },
+            confirmButton = { TextButton(onClick = { confirmPutBack = false; model.putBackSaves() }) { Text(stringResource(R.string.ReplaceSaves)) } },
+            dismissButton = { TextButton(onClick = { confirmPutBack = false }) { Text(stringResource(R.string.Cancel)) } },
+        )
+    }
     if (confirmImport) {
         AlertDialog(
             onDismissRequest = { confirmImport = false },
