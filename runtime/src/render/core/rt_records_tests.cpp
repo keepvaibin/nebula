@@ -138,16 +138,19 @@ void the_stage_light() {
     expect(near(day.sun[0] / day.sun[2], 314.0f / 275.0f), "the sun has its record's colour");
     expect(near(day.sky[0], 0.397f) && near(day.sky[1], 0.532f) && near(day.sky[2], 0.796f) && luma(day.glow) == 0.0f && day.drawn == 1.0f,
            "a day's sky lights as it is drawn, its own colour, with no glow (not measured: the record's mean of it)");
-    const float seen[3] = {0.05f, 0.06f, 0.09f};
+    const float seen[3] = {0.25f, 0.3f, 0.45f};
     const RtStageLight measured = rt_stage_light(&beach, plain, seen);
-    expect(near(measured.sky[0], 0.05f) && near(measured.sky[2], 0.09f) && std::equal(day.sun, day.sun + 3, measured.sun),
+    expect(near(measured.sky[0], 0.25f) && near(measured.sky[2], 0.45f) && std::equal(day.sun, day.sun + 3, measured.sun),
            "the dome as measured is the sky's light; the sun is the record's alone");
     // A night: the drawn sky too dim, a glow of its hue up to the least the row gives (celestial.tsv lighting), in cd/m2.
-    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 9.0f);
+    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 12.0f);
     const float black[3] = {0.0002f, 0.0013f, 0.0021f};
     const RtStageLight night = rt_stage_light(&moon, plain, black);
-    expect(near(luma(night.sky), 9.0f / night.white) && night.sun[2] > night.sun[0], "a night's sky is raised to its row's least; its moon blue");
+    expect(near(luma(night.sky), 12.0f / night.white) && night.sun[2] > night.sun[0], "a night's sky is raised to its row's least; its moon blue");
     expect(night.sky[2] / night.sky[0] < 1.1f && near(luma(night.glow), luma(night.sky) - luma(black)), "a starfield colours no shade");
+    RtStageRecord space = moon;
+    space.lighting = 0.0f;
+    expect(near(luma(rt_stage_light(&space, plain, black).sky), kRtOpenShare), "a black sky in the open is raised to the one least share");
     const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);
     expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
     const RtStageLight less = rt_stage_light(&moon, [] { RtStage r; r.sky_gain = 0.55f; return r; }(), black);
