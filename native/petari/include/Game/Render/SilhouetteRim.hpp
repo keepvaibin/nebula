@@ -4,9 +4,11 @@
 // The original look marks the stencil where his simple model lies behind what is drawn (depth GEQUAL, nothing written
 // but the stencil) and MR::fillSilhouetteColor darkens the marked pixels half black over the whole screen. The enhanced
 // and traced looks mark nothing: the same draw is a rim of light (materials/silhouette_rim.hlsl) strictly behind the
-// frame's depth (GREATER; the host's reversed depth makes it LESS), added over the picture, its strength the Fresnel
-// term of his own normals, so his outline is crisp and his facing parts nearly clear. The fill then finds no mark of
-// his: it darkens only what the shadow volumes marked.
+// frame's depth (GREATER; the host's reversed depth makes it LESS), its strength the Fresnel term of his own normals, so
+// his outline is a soft edge and his facing parts nearly clear. It brightens what hides him by that share of itself
+// (destination colour times the rim, added), so it follows the picture's exposure in a dark room and a bright one and is
+// never more than twice the surface it lies on. The fill then finds no mark of his: it darkens only what the shadow
+// volumes marked.
 
 #include <nebula_game_api.h>
 #include <nebula_types.h>
@@ -14,11 +16,10 @@
 #include "Game/Render/LookChoices.hpp"
 
 namespace SilhouetteRim {
-    // The rim's light (linear; past 1 in a wide target), its strength at the very edge, the Fresnel exponent and the
-    // share kept where the body faces the eye.
+    // The share of the surface's own light the rim adds (at most 1: twice that light), its strength at the very edge, the
+    // Fresnel exponent and the share kept where the body faces the eye.
     inline constexpr f32 cColor[4] = {0.55f, 0.78f, 1.0f, 1.0f};
-    inline constexpr f32 cBrightness = 1.6f;
-    inline constexpr f32 cExponent = 3.0f;
+    inline constexpr f32 cExponent = 2.0f;
     inline constexpr f32 cCore = 0.04f;
 
     // The pass's fixed state, in PassState's fields (Game/Render/FrameList.hpp).
@@ -52,10 +53,11 @@ namespace SilhouetteRim {
             pass.stencil_op = NEBULA_STENCIL_ADD;
             return pass;
         }
-        // Strictly behind (a surface of his own at his own depth is not one that hides him), the rim added by its share.
+        // Strictly behind (a surface of his own at his own depth is not one that hides him), the surface brightened by the
+        // rim's share of itself.
         pass.depth_func = NEBULA_COMPARE_GREATER;
         pass.blend_op = NEBULA_BLEND_ADD;
-        pass.blend_src = NEBULA_FACTOR_SRC_ALPHA;
+        pass.blend_src = NEBULA_FACTOR_DST_COLOR;
         pass.blend_dst = NEBULA_FACTOR_ONE;
         pass.color_write = 1;
         pass.alpha_write = 0;
@@ -64,11 +66,11 @@ namespace SilhouetteRim {
         return pass;
     }
 
-    // The rim shader's two rows of constants: its light and edge strength, its exponent and core.
+    // The rim shader's two rows of constants: its share and edge strength, its exponent and core.
     inline void rows(f32 color[4], f32 shape[4]) {
-        color[0] = cColor[0] * cBrightness;
-        color[1] = cColor[1] * cBrightness;
-        color[2] = cColor[2] * cBrightness;
+        color[0] = cColor[0];
+        color[1] = cColor[1];
+        color[2] = cColor[2];
         color[3] = cColor[3];
         shape[0] = cExponent;
         shape[1] = cCore;
