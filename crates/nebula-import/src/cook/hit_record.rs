@@ -3098,7 +3098,7 @@ lake	Body	painted				0.24 0.51 0.68
         (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 1);
         m.name = "CableMat_v".into();
         let r = read(&m);
-        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r).0[3], -500.0);
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r).0[3], -300.0);
         for (layers, wanted) in [(["class:lava\town\t90\n", "class:lava\town\t95\n"], -95.0), (["class:lava\town\t95\n", "class:lava\town\t90\n"], -90.0)] {
             let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
             assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, wanted], GLOW_NAME));
@@ -3127,15 +3127,15 @@ lake	Body	painted				0.24 0.51 0.68
         }
         assert_eq!(glow_with_rule("vrsky", "CableMat_v", &r).1, GLOW_NONE);
         assert_eq!(glow_with_rule("testmodelbloom", "CableMat_v", &r).1, GLOW_NONE);
-        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -500.0], GLOW_NAME));
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &r), ([1.0, 1.0, 1.0, -300.0], GLOW_NAME));
         // A row of lava sets its colour (a saturated orange-red) at the lava class's luminance and keeps the name rule.
         let row = glow_with_rule("lavahomeplanet", "lavamat_v", &r);
-        assert_eq!(row, ([1.0, 0.4, 0.1, -500.0], GLOW_NAME));
+        assert_eq!(row, ([1.0, 0.4, 0.1, -300.0], GLOW_NAME));
         // The colour it shows with its own map (a red-orange map under a yellow-green register), not the register's.
         let mut lava = r.clone();
         lava.base = [0.55, 1.0, 0.02];
         lava.shown = Some([0.5, 0.25, 0.0]);
-        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &lava), ([1.0, 0.5, 0.0, -500.0], GLOW_NAME));
+        assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &lava), ([1.0, 0.5, 0.0, -300.0], GLOW_NAME));
         // A material showing almost nothing at the cook keeps the colour it had.
         lava.shown = Some([0.01, 0.0, 0.0]);
         assert_eq!(glow_with_rule("lavatestplanet", "lavamat_v", &lava).0[1], 1.0);
