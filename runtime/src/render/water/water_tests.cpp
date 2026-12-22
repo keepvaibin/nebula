@@ -2138,6 +2138,9 @@ void test_shader_guard() {
     check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),item,n),1.0f/c_ior);") != std::string::npos &&
               walk.find("unbent") == std::string::npos && walk.find("kWaterWaveBend") == std::string::npos,
           "water: what lies under it is seen by Snell's law at its face, a ball of it a lens");
+    const std::string bend = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_bend_face("));
+    check(bend.find("constintwhole=max(kBendPixelsLeast,int(h_)/kBendLinesEach);") != std::string::npos,
+          "water: the face it bends by is as wide on the picture at every size, so fish under it are not torn");
     check(walk.find("if(own_met&&ring_on_rail(rt_item_ring(at))){") != std::string::npos && walk.find("rail_water(") == std::string::npos &&
               walk.find("kTubeBody") == std::string::npos && walk.find("kTubeBedLit") == std::string::npos &&
               walk.find("kTubeTint") == std::string::npos &&
