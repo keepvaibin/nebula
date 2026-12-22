@@ -1369,6 +1369,10 @@ bool rt_has_rear(PbrLook look) {
 // No ray is traced for what it mirrors: the lamps, and the sky along its mirror's way as far as the hit is open to it. A
 // ray that lights something takes `o` there, the mean over its half of the world. Given: a ray went along its mirror's way and `o`
 // is what it brought, taken as it is: what it met stands in front of the sky, and the lamps it met are in it (kRtShadeMirrorGiven).
+// To a ray that lights something the sun in a hit's mirror is a light from every side too, as the lamps are there and as the radiance cache takes it
+// (rt_sharc.hlsl sharc_vertex). By its highlight a chrome pipe or a brass ring gave one ray in thousands a light a hundred times the wall's; the
+// reservoirs kept that ray and handed it on as if its light went every way alike (Ouyang et al. 2021 take what a ray meets for matt): a white or yellow
+// speck stood on the dark wall beside for as long as it was kept, under both denoisers. As much light in all, none of it in one place.
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
@@ -1378,8 +1382,12 @@ float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, fl
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread());
     const PbrLook wide = pbr_look_lit(lit, look);
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
-    const float3 lights = pbr_light_body(lit, look, l) * square +
-                          (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
+    float3 lights = pbr_light_body(lit, look, l) * square;
+    [branch] if (lighting && (options & kRtShadeLampsShown) == 0u) {
+        lights += pbr_mirrors(look) * square * (max(l.z, 0.0f) / kPbrPi);
+    } else {
+        lights += (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
+    }
     const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = d + o;
     float3 rear = o;

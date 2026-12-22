@@ -1651,6 +1651,16 @@ bool a_hard_shadows_edge_stays_dark() {
     return ok & expect(shown(false, true) > 0.1 && shown(true, false) > 0.1, "the mean, or the disc, across it would leave some");
 }
 
+// A ray that lights something takes the sun in a hit's mirror from every side (rt_reuse_tests.cpp a_highlight_lights_every_way has the numbers); a
+// mirror's own ray sees the highlight. Planted: the highlight for all of them.
+bool a_highlight_is_no_speck() {
+    std::string lit = body(shader("rt_shade.hlsli"), "float3 rt_hit_lit(");
+    const std::string ask = "if (lighting && (options & kRtShadeLampsShown) == 0u) {\n        lights += pbr_mirrors(look) * square * (max(l.z, 0.0f) / kPbrPi);\n    } else {";
+    const bool good = holds(lit, ask.c_str());
+    const std::size_t at = lit.find(ask);
+    return expect(good && !holds(at == std::string::npos ? lit : lit.replace(at, 11u, "if (false &&"), ask.c_str()), "rt_shade.hlsli: a chrome pipe's highlight is no speck on the wall it lights");
+}
+
 // A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it
 // would have seen without that ray is not laid over it, and a lamp that ray meets is seen there, for no other way brings it.
 bool a_traced_mirror_takes_the_skys_place() {
@@ -2013,6 +2023,7 @@ int main(int argc, char** argv) {
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
+    ok &= a_highlight_is_no_speck();
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= a_reflections_history_goes_with_its_image();
