@@ -1132,14 +1132,16 @@ impl Split {
     /// (50, 42, 0) is navy there, and pale at the full light `art` is read at. A register added on top is a floor of light
     /// and no paint, and stays as it is. All that is shown without light counts, at the point itself: a register under 0
     /// beside a picture or a mask that lifts it takes nothing (a Hungry Luma came out black by its register alone).
+    /// Only what a channel loses more than the least of the three counts: that is the hue. What all three lose alike is dark
+    /// and no hue, `art` holds it already, and how dark a thing is seen is the light's: a spiked mine, green and cream less
+    /// (30, 30, 30), was black in the shade by losing it twice.
     pub fn taken(&self, inputs: &dyn Inputs) -> [f64; 3] {
         if !self.lit {
             return [0.0; 3];
         }
-        [0, 1, 2].map(|c: usize| {
-            let unlit = self.run(&self.glow[c], inputs);
-            unlit.min(0.0) * (1.0 / SEEN_LIGHT - 1.0)
-        })
+        let less = [0, 1, 2].map(|c: usize| self.run(&self.glow[c], inputs).min(0.0));
+        let alike = less[0].max(less[1]).max(less[2]);
+        less.map(|v| (v - alike) * (1.0 / SEEN_LIGHT - 1.0))
     }
 
     /// A sum's value.
@@ -1840,6 +1842,16 @@ mod tests {
             assert!((seen[c] - (0.55 * SEEN_LIGHT + register / 255.0) / SEEN_LIGHT).abs() < 1e-9, "channel {c}: {}", seen[c]);
         }
         assert_eq!(taken[2], 0.0, "a register added on top is no paint");
+        // What all three lose alike is no hue: a mine's (-30, -30, -30) stays what the art holds of it, and of (-30, -30, -70)
+        // blue's 40 counts.
+        for (registers, hue) in [([-30, -30, -30, 0], [0.0, 0.0, 0.0]), ([-30, -30, -70, 0], [0.0, 0.0, -40.0])] {
+            let mut grey = m.clone();
+            grey.registers = [registers; 4];
+            let taken = split(&grey).unwrap().taken(&Numbers { m: &grey, maps: &|_| [0.55; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 });
+            for c in 0..3 {
+                assert!((taken[c] - hue[c] / 255.0 * (1.0 / SEEN_LIGHT - 1.0)).abs() < 1e-9, "{registers:?} channel {c}: {}", taken[c]);
+            }
+        }
         // The same register under a picture's alpha that is added without light: the whole of it is above 0, and nothing is taken.
         let mut lifted = m.clone();
         lifted.stages = vec![stage(0, 0, [15, 8, 10, 2], [7, 7, 7, 4]), stage(0, 0, [15, 9, 12, 0], [7, 7, 7, 0])];
