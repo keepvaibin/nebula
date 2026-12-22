@@ -133,6 +133,9 @@ static const float kMirrorLift = 0.02f;
 // With the pixel's spread alone a wave's mirror read the sky's and the shore's maps at their finest level where the
 // waves turn it by many pixels' worth: the far sea's reflections sparkled and crawled as the waves moved.
 static const float kMirrorConeTurns = 8.0f;
+// The far sea (from kSeaFarFrom units, wholly at kSeaFarTo): its mirror's normal kSeaFarCalm of the way back to the
+// still surface's, the open sky in it as a rough face holds it. Near water as it is.
+static const float kSeaFarFrom = 3000.0f, kSeaFarTo = 12000.0f, kSeaFarCalm = 0.8f, kSeaFarRough = 0.7f;
 // Ice: the share of its frost body (light scattered by the ice's own crystals and bubbles) over the view through, where
 // its record gives less. Its art says where it is rough: dark ice stays clear over what lies under it (kIceFrost), white
 // ice is frosted through (kIcePaintedFrost), between kIceArtFrom and kIceArtWhite of the art's linear luminance. At one
@@ -338,7 +341,10 @@ void clear_pixel(uint3 id, bool lone) {
     // skylight's pane from inside, its normals outward), and by it every mirror ray there was "under" the face and lifted
     // to graze its far side, where the sky picture's bright horizon laid a grey veil over the Observatory's skylight and
     // hid its stars (RTAAA-055, m17: the window 2.9 times m15's and the path tracer's).
-    float3 dir = reflect(look, n);
+    // Far water: waves under a pixel turn each mirror ray to another bit of the sky, white specks all over the far sea
+    // under clouds. With distance their slopes leave the mirror's normal and go into the sky's blur below (the owner).
+    const float far_sea = water && !rt_eye_under() ? smoothstep(kSeaFarFrom, kSeaFarTo, length(s.at)) : 0.0f;
+    float3 dir = reflect(look, normalize(lerp(n, shape_eye, kSeaFarCalm * far_sea)));
     if (dot(dir, over) <= 0.0f) {
         dir = normalize(dir - over * (dot(dir, over) - kMirrorLift));
     }
@@ -414,6 +420,9 @@ void clear_pixel(uint3 id, bool lone) {
     }
     if (water && !rt_eye_under() && ring_on_rail(ring)) {
         r = channel_water(r, rt_sky_mean());
+    }
+    if (far_sea > 0.0f && !l.hit) {
+        r = lerp(r, rt_environment_sky(g_wrap, dir, kSeaFarRough), far_sea);
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;

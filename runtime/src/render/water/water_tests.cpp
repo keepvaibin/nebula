@@ -2107,6 +2107,10 @@ void test_shader_guard() {
                   waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
                   squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
               "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
+        const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        check(seen_far.find("float3dir=reflect(look,normalize(lerp(n,shape_eye,kSeaFarCalm*far_sea)));") != std::string::npos &&
+                  seen_far.find("r=lerp(r,rt_environment_sky(g_wrap,dir,kSeaFarRough),far_sea);") != std::string::npos,
+              "water: far waves under a pixel leave the mirror's normal for the sky's blur, no white specks over the far sea");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
         // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
         check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
