@@ -102,6 +102,10 @@ void vulkan() {
     check(has(copy, "const bool wide = dest.texture->format == VK_FORMAT_R16G16B16A16_SFLOAT;") &&
               has(copy, "fg_hudless_display_->format != format") && has(copy, "begin.renderPass = wide ? color_pass_wide_ : color_pass_;"),
           "vulkan: the HUD-less display picture keeps the shown picture's light past white");
+    // The present pipelines draw in the HUD-less pass, so its dependencies are the present pass's, and its target's
+    // framebuffer is made for it whatever its format (10-bit: also the scene copies' format).
+    check(!has(text, "hudless_dependencies") && has(hudless, "framebuffer_for(*fg_hudless_target_, hudless_pass_);"),
+          "vulkan: the HUD-less pass and its framebuffer are ones the present pipelines may draw in");
     // Row 936: AMD's swap chain is AMD's object; its own call takes the metadata.
     const std::string metadata = body(text, "void RendererVk::apply_hdr_metadata(");
     check(has(metadata, "swapchain_calls_.set_hdr_metadata(context.device(), 1u, &swapchain_.handle, &meta);") &&

@@ -1462,28 +1462,13 @@ bool RendererVk::create_swapchain() {
         vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &present_pass_), "present render pass");
         // Frame generation's HUD-less picture (present_fg_hudless): the swap chain's format, so the chain's present
         // pipelines write it as they write the swap chain image (HDR10's encoding too), ending shader-readable for the
-        // generator. Cleared by command; its writes reach the generator's reads.
+        // generator. Cleared by command. The present pass's own dependency, or those pipelines could not be used in it
+        // (render pass compatibility); the generator's reads are ordered by barriers about the pass.
         if (hudless_pass_ != VK_NULL_HANDLE) {
             vkDestroyRenderPass(device, hudless_pass_, nullptr);
         }
         attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        VkSubpassDependency hudless_dependencies[2]{};
-        hudless_dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
-        hudless_dependencies[0].dstSubpass = 0;
-        hudless_dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                                               VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        hudless_dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        hudless_dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        hudless_dependencies[1].srcSubpass = 0;
-        hudless_dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-        hudless_dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        hudless_dependencies[1].dstStageMask =
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
-        hudless_dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        hudless_dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-        pass_info.dependencyCount = 2;
-        pass_info.pDependencies = hudless_dependencies;
         vk::check(vkCreateRenderPass(device, &pass_info, nullptr, &hudless_pass_), "HUD-less render pass");
         present_pass_format_ = format.format;
         if (present_pass_replaced) {

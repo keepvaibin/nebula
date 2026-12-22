@@ -922,7 +922,7 @@ private:
     // frame's descriptors.
     [[nodiscard]] VkFramebuffer scene_framebuffer();
     [[nodiscard]] VkDescriptorSet scene_color_source();
-    [[nodiscard]] VkFramebuffer framebuffer_for(vk::Texture& texture);
+    [[nodiscard]] VkFramebuffer framebuffer_for(vk::Texture& texture, VkRenderPass pass = VK_NULL_HANDLE);
     void refresh_display_rate(bool ask);
     void follow_window_and_resize();
 #if defined(_WIN32)

@@ -2044,9 +2044,13 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
         vk::streamline_vk::tag_hudless(commands, nullptr);
         return;
     }
+    // Behind the generator's reads of the picture before.
+    vkCmdPipelineBarrier(commands,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
     VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     begin.renderPass = hudless_pass_;
-    begin.framebuffer = framebuffer_for(*fg_hudless_target_);
+    begin.framebuffer = framebuffer_for(*fg_hudless_target_, hudless_pass_);
     begin.renderArea = {{0, 0}, {width, height}};
     vkCmdBeginRenderPass(commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
     VkClearValue clear{};
@@ -2063,6 +2067,13 @@ void RendererVk::present_fg_hudless(const DisplayTexture& source, const galaxy::
     shown.ten_bit = swapchain_.ten_bit;
     post_.finish_present(commands, step, area, allocate, shown);
     vkCmdEndRenderPass(commands);
+    VkMemoryBarrier written{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    written.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    written.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
+    // From all commands: the pass's final layout change ends at its implicit dependency's BOTTOM_OF_PIPE.
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                         &written, 0, nullptr, 0, nullptr);
     fg_hudless_target_->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     reset_draw_bindings();
     vk::TemporalImage picture{fg_hudless_target_->image, fg_hudless_target_->view, VK_IMAGE_ASPECT_COLOR_BIT, swapchain_.format, width, height, kUsage};
@@ -3559,7 +3570,9 @@ VkDescriptorSet RendererVk::constants_set(const VkBuffer* buffers, gpu::Address 
     return set;
 }
 
-VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture) {
+// `pass`: the pass the texture is written in where its format does not say (frame generation's HUD-less target, whose 10-bit
+// format is also the scene's copies').
+VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture, VkRenderPass pass) {
     if (texture.framebuffer == VK_NULL_HANDLE) {
         VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         // A target in the swap chain's format other than RGBA8 (frame generation's HUD-less) takes the HUD-less pass.
@@ -3570,6 +3583,9 @@ VkFramebuffer RendererVk::framebuffer_for(vk::Texture& texture) {
                                     hudless_pass_ != VK_NULL_HANDLE
                               ? hudless_pass_
                               : rgba8_pass_;
+        if (pass != VK_NULL_HANDLE) {
+            info.renderPass = pass;
+        }
         info.attachmentCount = 1;
         info.pAttachments = &texture.target_view;
         info.width = texture.width;
