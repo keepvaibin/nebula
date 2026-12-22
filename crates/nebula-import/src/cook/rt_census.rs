@@ -85,9 +85,14 @@ pub const CLEAR_BODY: f32 = 0.10;
 /// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
 /// through it. Its body stays in CLEAR_BODY_RANGE.
 pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
-pub const TINTED_CAGES: [(&str, &str); 1] = [("crystalcage*", "IndTex*")];
+/// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
+pub const TINTED_CAGES: [(&str, &str); 5] = [("crystalcage*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
 pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
-pub const CLEAR_CRYSTALS: [(&str, &str); 9] = [
+pub const CLEAR_CRYSTALS: [(&str, &str); 13] = [
+    ("demopeachcastlegate", "StarPiece1_v*"),
+    ("*star*", "StarPiece1_v*"),
+    ("starpiececluster", "StarPieceClusterMat_v"),
+    ("starpiececluster", "StarPieceClusterMat_v(2)"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
     ("crystalbox*", "IndTex*"),
@@ -122,7 +127,11 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 25] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
+    ("demopeachcastlegate", "StarPiece1_v*"),
+    ("*star*", "StarPiece1_v*"),
+    ("starpiececluster", "StarPieceClusterMat_v"),
+    ("starpiececluster", "StarPieceClusterMat_v(2)"),
     ("stardustrollingstepa", "lambert12_v"),
     ("crystalcage*", "IndTex*"),
     ("crystalcage*", "CrackMat*"),
@@ -625,11 +634,6 @@ pub const HIDDEN_FILLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat"
 /// cage from within as a lamp); the shell's search light under water a headlight (600, a searchlight's, bleached Mario
 /// white-mint at L-MTL-shell, 2.11x RT off).
 pub const STAR_BITS_IN_CAGE: (f32, f32) = (25.0, 35.0);
-/// What a Star Bit's own surface gives, cd/m2 at the brightest of its colour (its rows of materials.tsv: an opaque body, a
-/// `star`): about white paper's in the game's light, so its live colour shows as the game sets it in shade and in a
-/// mirror, and its lit side stays a body. The lamp its glow row lists is what lights others; a ray that lights something
-/// takes the light there alone (rt_shade.hlsli rt_hit_emission).
-pub const STAR_BIT_LIGHT: f32 = 90.0;
 /// Each crystal cage's and box's body (CAGE_BODIES) an explicit 0 row of its own in rt_glow.tsv, by material:
 /// a model's row (any strength) makes the cook stop reading its emissive layers as sheens (hit_record.rs sheen_layer),
 /// so the coin cages keep no model row (their HiLightMat stays a drawn sheen over its body, the m9 bar lk-ice-cage).
