@@ -60,6 +60,7 @@ unit/windows	galaxy_frame_schedule_tests
 unit/windows	galaxy_frame_snapshot_tests
 unit/windows	galaxy_frame_telemetry_tests
 unit/windows	galaxy_frame_timeline_tests
+unit/windows	galaxy_fsr_generation_tests
 unit/windows	galaxy_game_step_tests
 unit/windows	galaxy_gpu_pass_times_tests
 unit/windows	galaxy_gpu_sampler_tests

@@ -925,6 +925,9 @@ endforeach()
 foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
+# Where the frame generation report goes with its frame is read from the render core's source.
+target_compile_definitions(galaxy_render_config_tests PRIVATE
+    GALAXY_RENDER_CORE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/render_core.cpp")
 # The CPU compose the walk made until R5.8: the reference the compose pass is held to (render/core/compose_reference.h).
 target_sources(galaxy_render_core_host_tests PRIVATE ${render_src}/core/compose_reference.cpp)
 target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_reference.cpp)

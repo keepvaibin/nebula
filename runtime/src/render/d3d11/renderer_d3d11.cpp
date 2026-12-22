@@ -4,6 +4,7 @@
 // tables. The scene target, its passes, copies, pictures and the renderer's parts are renderer_d3d11_scene.cpp.
 #include "galaxy/game_step.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/d3d11/renderer_d3d11.h"
 #include "render/core/sampler_renewal.h"
@@ -831,6 +832,7 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
         DxgiPresent model_present{std::exchange(present_moment_, 0), galaxy::qpc_now(), 0};
         if (frame_latency_waitable_ != nullptr && vsync != 0u) {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+            const DisplayWait waits;
             if (timeline_present) {
                 galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
             }
@@ -851,6 +853,7 @@ std::uint64_t RendererD3D11::end_frame(bool present_swap_chain, SubmissionCallba
         HRESULT hr = S_OK;
         {
             const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+            const DisplayWait waits;
             hr = swap_chain_->Present(vsync, flags);
         }
         if (timeline_present) {

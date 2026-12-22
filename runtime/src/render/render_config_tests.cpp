@@ -15,6 +15,7 @@
 #include "galaxy/windows_api.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <process.h>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -544,13 +546,44 @@ int main() {
         set_frame_generation_running(false);
         passed &= expect(presented_max_fps(cfg) == 120.0f, "no frame generation: the player's rate");
         set_frame_generation_running(true);
-        note_frame_generation_allowed(false);
+        set_frame_generation_allowed(false);
         passed &= expect(presented_max_fps(cfg) == 120.0f, "frame generation not allowed: the player's rate, not 60");
-        note_frame_generation_allowed(true);
+        set_frame_generation_allowed(true);
         passed &= expect(presented_max_fps(cfg) == 60.0f,
                          "frame generation adding frames: 60 presented");
-        set_frame_generation_running(false);
+        // The game's report goes with the frame it was made on, and no clock takes it back: a picture shown 100 ms or more
+        // after its step (20 to 30 frames a second with the render queue's depth, or one long frame) turned generation off
+        // for one present and on again, the generated frames' history lost each time.
+        note_frame_generation_allowed(true);
+        passed &= expect(take_frame_generation_report(), "a list takes the report made on it");
+        passed &= expect(!take_frame_generation_report(), "a list with no report of its own (another scene's, a load's) allows none");
         note_frame_generation_allowed(false);
+        passed &= expect(frame_generation_allowed(), "the report on the next frame leaves the picture shown now alone");
+        passed &= expect(!take_frame_generation_report(), "a menu's frame allows none");
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        passed &= expect(frame_generation_allowed(), "a picture that takes 150 ms keeps its generated frames");
+        set_frame_generation_running(false);
+        set_frame_generation_allowed(false);
+        passed &= expect(!frame_generation_allowed(), "none once a list says so");
+        // Where the render core hands the report over (render_core.cpp), read from its source.
+        std::ifstream file(GALAXY_RENDER_CORE_CPP, std::ios::binary);
+        std::string core{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        core.erase(std::remove(core.begin(), core.end(), '\r'), core.end());
+        const auto once = [&](const char* text) {
+            const std::size_t at = core.find(text);
+            return at != std::string::npos && core.find(text, at + 1u) == std::string::npos;
+        };
+        passed &= expect(once("        chunk.shows = list_shows;\n        chunk.generates = take_frame_generation_report();\n"),
+                         "the game's thread takes the report with the list");
+        passed &= expect(once("list_arrived(FrameChunk& chunk) {\n    in_hand_list_ = nullptr;\n    set_frame_generation_allowed(chunk.generates);\n"),
+                         "the render thread sets it as the list arrives");
+        passed &= expect(once("    set_frame_generation_allowed(false);\n    renderer_.present(layout, !snapshot_path.empty(), true);\n"),
+                         "a black picture has none beside it");
+        const std::size_t again = core.find("void RenderCore::present_cached_display_on_thread(");
+        const std::size_t none = core.find("    if (duplicate_stamp) {\n", again), shown = core.find("renderer_.present(selected,", again);
+        passed &= expect(again != std::string::npos && none < shown &&
+                             core.substr(none, shown - none).find("        set_frame_generation_allowed(false);\n    }\n") != std::string::npos,
+                         "a picture shown again, the settings over a held game, has none");
     }
 
     {
