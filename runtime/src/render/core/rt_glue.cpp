@@ -5925,7 +5925,9 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     std::copy_n(light.body, 3u, in.sky_body);
     if (record) {
         const float way[3] = {record->fill_toward.x, record->fill_toward.y, record->fill_toward.z};
-        to_eye(way, in.sky_body_way);
+        float way_eye[3]{};
+        to_eye(way, way_eye);
+        std::copy_n(way_eye, 3u, in.sky_body_way);
     }
     in.sky_body_way[3] = light.body_rim;
     const float bright_length = vector_length(bright), up_length = vector_length(up_eye);
