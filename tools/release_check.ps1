@@ -1,8 +1,16 @@
-# release_check.ps1 -Path <folder> [-Installer <file>...] [-Allow <file>] [-RequireSigned] [-SkipDefender]
-# The gate every release folder passes before it is published. It checks, and exits 1 listing each failure:
+# release_check.ps1 -Path <folder> [-Installer <file>...] [-Allow <file>] [-RequireSigned] [-SkipDefender] [-NoPrivateTerms] [-NotSignedYet]
+# The gate every release folder passes before it is published: release.yml runs it on every package before it puts it on
+# the release, and installer/sign-release.ps1 runs it on the release's packages before it signs any. It checks, and exits 1
+# listing each failure:
 #   1. One build. No production source (native, runtime, platform; tools/ and *_tests.* are test code) names
 #      NEBULA_DEV, NEBULA_RELEASE or a test option (NEBULA_OPTION_TEST_), or includes tools/test_driver; no CMake file
-#      defines either name; -Path holds no test extension (nebula_test_extension.*).
+#      defines either name.
+#   1b. By name, among -Path's files and the entries of every package and archive: no test part (the test extension
+#      nebula_test_extension, the game half luma-test, a unit test program galaxy_*_tests) and no Nintendo game file (a
+#      disc image, the disc's own files, the game's archives, models, sounds and movies, or a packed game, game.pak).
+#   1c. Every Windows and Linux program that draws with Direct3D 12 or Vulkan (Nebula.exe, NebulaVk.exe, the Linux
+#      nebula) holds the ray tracer: the text its code prints about the tracer's development shaders is only in a program
+#      built with the tracer's shaders.
 #   2. Every file of -Path and every -Installer file, as bytes (ASCII and UTF-8 text) and as UTF-16 text, holds none of
 #      the following. A zip-format file (.zip, .apk, .jar, .nupkg, .aar, .luma) and a tar file (.tar, .tar.gz, .tgz: the
 #      Linux package) are read as their entries' names and unpacked contents, an AppImage as the files of its file system
@@ -15,7 +23,8 @@
 #      name; a license text's own authors are theirs to name: a file in a
 #      licenses folder, or named LICENSE, NOTICE, COPYING or THIRD-PARTY-NOTICES), a MAC address (six hex pairs joined by colons or
 #      hyphens, three hex quads joined by dots, or 12 hex digits after "mac"/"bdaddr"/"bluetooth"), or a personal term from the release key's
-#      private-terms.txt (one per line; kept out of the repository, so no name is ever written here). A finding prints
+#      private-terms.txt (one per line; kept out of the repository, so no name is ever written here; -NoPrivateTerms
+#      leaves them out, for a machine that does not hold that file, and says so). A finding prints
 #      its kind, file and offset with the private part masked. tools/release_check_allow.txt lists literal match texts
 #      to let through, each a third-party project's own address with where it comes from; -Allow names a local file of
 #      more (one per line, # starts a comment).
@@ -37,7 +46,8 @@
 #      or -RequireSigned is given) and otherwise reported "unsigned" (updates will not run it). Only the existence of the
 #      private key file is tested; no key is read or written here. Each package manifest of -Path (<package>.manifest,
 #      tools/release_manifest.py) must name the package beside it with its size and SHA-256, and its <package>.manifest.sig
-#      is held to the same rule as an installer's .sig.
+#      is held to the same rule as an installer's .sig. -NotSignedYet (installer/sign-release.ps1, which runs this before it
+#      signs) reports a missing .sig as "unsigned"; one that is there still has to verify.
 #   5. Microsoft Defender finds nothing in any file (scanned without remediation); -SkipDefender leaves this out.
 param(
     [Parameter(Mandatory = $true)][string]$Path,
@@ -45,7 +55,9 @@ param(
     [string]$Allow = "",
     [switch]$RequireSigned,
     [switch]$SkipDefender,
-    [switch]$SkipSource
+    [switch]$SkipSource,
+    [switch]$NoPrivateTerms,
+    [switch]$NotSignedYet
 )
 $ErrorActionPreference = "Stop"
 $failures = New-Object System.Collections.Generic.List[string]
@@ -75,9 +87,6 @@ foreach ($cmake in Get-ChildItem -LiteralPath $repo -Recurse -File |
         $failures.Add("$($cmake.FullName.Substring($repo.Length + 1)) defines a build kind: there is one build")
     }
 }
-foreach ($file in Get-ChildItem -LiteralPath $Path -Recurse -File -Filter "nebula_test_extension.*" -ErrorAction SilentlyContinue) {
-    $failures.Add("$($file.FullName) is the test extension: tests attach it, a release never holds it")
-}
 
 # ---- 2. What may not be in any shipped file ------------------------------------------------------------------------
 $prefixes = @("GALAXY_TEST_", "NEBULA_OPTION_TEST_", "NEBULA_TEST_", "NEBULA_DEV", "GALAXY_TRACE_", "GALAXY_DUMP_", "GALAXY_EXPORT_", "GALAXY_DEBUG_", "GALAXY_INPUT_",
@@ -85,7 +94,9 @@ $prefixes = @("GALAXY_TEST_", "NEBULA_OPTION_TEST_", "NEBULA_TEST_", "NEBULA_DEV
               "GALAXY_BOOT_FAST", "GALAXY_PROFILE_GAME", "GALAXY_INSPECT_", "GALAXY_CRASH_DUMP_DIR", "GALAXY_VK_")
 $terms = New-Object System.Collections.Generic.List[string]
 $privateTerms = Join-Path $env:USERPROFILE ".nebula-release-key\private-terms.txt"
-if (Test-Path -LiteralPath $privateTerms) {
+if ($NoPrivateTerms) {
+    $notes.Add("the personal terms were not checked here (-NoPrivateTerms): installer/sign-release.ps1 checks them before it signs")
+} elseif (Test-Path -LiteralPath $privateTerms) {
     foreach ($line in Get-Content -LiteralPath $privateTerms) { if ($line.Trim() -ne "") { $terms.Add($line.Trim()) } }
 } else {
     $failures.Add("$privateTerms is missing: the personal terms were not checked")
@@ -114,6 +125,7 @@ public sealed class NebulaScanOptions
     public string[] Terms = new string[0];
     public string[] Allow = new string[0];
     public bool LineMarkers = false;  // tracked files: "release-check: allow" on a finding's line or the line above
+    public bool PackageRules = false;  // shipped files: the names no release holds, and the tracer in the programs
     public int MaxPerKind = 8;
 }
 
@@ -142,6 +154,41 @@ public static class NebulaReleaseScan
     private static readonly Regex MacBare = new Regex(
         @"(?:bd_?addr|mac(?:[ _-]?addr(?:ess)?)?|bluetooth(?: address)?)\W{1,4}([0-9a-f]{12})(?![0-9a-f])",
         Opt | RegexOptions.IgnoreCase, Limit);
+
+    private static readonly Regex TestPart = new Regex(
+        @"^(?:(?:lib)?nebula_test_extension\.[a-z]+|luma-test\.(?:dll|so|dylib)|(?:lib)?galaxy_[a-z0-9_]+_tests(?:\.exe)?)$",
+        Opt | RegexOptions.IgnoreCase, Limit);
+    private static readonly Regex GameFile = new Regex(
+        @"^(?:boot\.bin|bi2\.bin|fst\.bin|apploader\.img|[^/]+\.(?:arc|ast|aw|baa|bmg|bnr|brres|brstm|ciso|dol|gcz|iso|nds|pak|rarc|rel|rso|rvz|sel|szs|thp|wad|wbfs|wia))$",
+        Opt | RegexOptions.IgnoreCase, Limit);
+    // A program that must hold the ray tracer: the Windows programs that draw with Direct3D 12 or Vulkan, in Setup's app
+    // folder (start\Nebula.exe is only the starter) or as files of a folder, and the Linux program, in the archive
+    // (files/nebula) or in the AppImage.
+    private static readonly Regex TracerProgram = new Regex(
+        @"(?:> app/|^(?!start\\)(?:[^!>]*\\)?)Nebula(?:Vk)?(?:-x86-64-v2)?\.exe$|(?:!(?:[^!]*/)?files/|AppImage > )nebula$", Opt, Limit);
+    // Only a program built with the tracer's shaders holds it (runtime/src/render/rt/rt_shaders.cpp).
+    private const string TracerText = "[dev-shaders] dev/rt_shaders.bin refused";
+
+    // A file that may not be in a release by its name alone; `name` is a path or an archive entry's name.
+    public static string NameFault(string name, string label, NebulaScanOptions o)
+    {
+        string file = name.Replace('\\', '/').TrimEnd('/');
+        file = file.Substring(file.LastIndexOf('/') + 1);
+        string kind = TestPart.IsMatch(file) ? "a test part: tests attach it, a release never holds it"
+                    : GameFile.IsMatch(file) ? "a Nintendo game file by its name: no release holds the game's data" : null;
+        if (kind == null) return null;
+        foreach (string allowed in o.Allow)
+        {
+            if (name.IndexOf(allowed, StringComparison.OrdinalIgnoreCase) >= 0) return null;
+        }
+        return label + ": " + kind;
+    }
+
+    private static void CheckName(string name, string label, NebulaScanOptions o, List<string> results)
+    {
+        string fault = o.PackageRules ? NameFault(name, label, o) : null;
+        if (fault != null) results.Add(fault);
+    }
 
     public static List<string> ScanFile(string path, string label, NebulaScanOptions options)
     {
@@ -195,6 +242,7 @@ public static class NebulaReleaseScan
             stream = new MemoryStream(png);
         }
         Dictionary<string, int> counts = new Dictionary<string, int>();
+        bool tracer = o.PackageRules && TracerProgram.IsMatch(label);
         byte[] buffer = new byte[Chunk + Overlap];
         int carry = 0;
         long baseOffset = 0;
@@ -212,6 +260,7 @@ public static class NebulaReleaseScan
             bool last = carry + got < buffer.Length;
             int limit = last ? length : length - Overlap;
             string latin = Latin1.GetString(buffer, 0, length);
+            if (tracer && latin.IndexOf(TracerText, StringComparison.Ordinal) >= 0) tracer = false;
             ScanText(latin, 0, 1, baseOffset, limit, label, o, results, counts, false);
             for (int align = 0; align < 2; align++)
             {
@@ -225,6 +274,7 @@ public static class NebulaReleaseScan
             baseOffset += length - Overlap;
             carry = Overlap;
         }
+        if (tracer) results.Add(label + ": holds no ray tracer: it was built without the tracer's shaders");
         foreach (KeyValuePair<string, int> pair in counts)
         {
             if (pair.Value > o.MaxPerKind) results.Add(label + ": " + pair.Key + ": " + (pair.Value - o.MaxPerKind) + " more");
@@ -244,6 +294,7 @@ public static class NebulaReleaseScan
                 {
                     string name = entry.FullName;
                     ScanText(name, 0, 1, 0, name.Length, label + "!" + name + " (its name)", o, results, counts, false);
+                    CheckName(name, label + "!" + name, o, results);
                     if (entry.Length == 0) continue;
                     using (Stream inner = entry.Open())
                     {
@@ -397,6 +448,7 @@ public static class NebulaReleaseScan
                     continue;
                 }
                 ScanText(name, 0, 1, 0, name.Length, label + "!" + name + " (its name)", o, results, counts, false);
+                CheckName(name, label + "!" + name, o, results);
                 if (type == '1' || type == '2')
                 {
                     string target = Field(block, 157, 100);
@@ -554,6 +606,8 @@ public static class NebulaReleaseScan
     private static bool LicenseText(string label)
     {
         string name = label.Substring(label.LastIndexOf('!') + 1).Replace('\\', '/').ToLowerInvariant();
+        int inside = name.LastIndexOf("> ", StringComparison.Ordinal);  // "<AppImage or Setup> > <path>"
+        if (inside >= 0) name = name.Substring(inside + 2);
         if (name.Contains("/licenses/") || name.StartsWith("licenses/")) return true;
         string file = name.Substring(name.LastIndexOf('/') + 1);
         return file.StartsWith("license") || file.StartsWith("licence") || file.StartsWith("notice") ||
@@ -686,6 +740,7 @@ $options = New-Object NebulaScanOptions
 $options.Prefixes = [string[]]$prefixes
 $options.Terms = [string[]]$terms.ToArray()
 $options.Allow = [string[]]$allowed.ToArray()
+$options.PackageRules = $true
 
 # ---- 2b. The files git tracks --------------------------------------------------------------------------------------------
 if ($SkipSource) {
@@ -872,10 +927,42 @@ foreach ($item in @($shipped | Where-Object { $_.Full -match '\.AppImage$' })) {
     if ($sevenZip -eq "") { $failures.Add("$($item.Label): an AppImage, and 7-Zip (7z.exe), which unpacks its file system, is not installed: its files were not checked"); continue }
     $folder = Join-Path ([IO.Path]::GetTempPath()) ("nebula-release-check-" + [Guid]::NewGuid().ToString("N"))
     $payloadFolders.Add($folder)
-    $output = & $sevenZip x -y "-o$folder" $item.Full 2>&1
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $folder)) {
-        $failures.Add("$($item.Label): 7-Zip could not unpack the AppImage (exit $LASTEXITCODE): $(($output | Select-Object -Last 2) -join ' ')")
+    # A tool's words on stderr are not this script's error: its exit code says whether it did its work.
+    $ErrorActionPreference = "Continue"
+    # Symbolic links (.DirIcon, libSDL3.so) are not made: Windows lets only some accounts make one. Each is written below
+    # as a file holding its target, which is checked like any file.
+    $output = & $sevenZip x -y "-snl-" "-o$folder" $item.Full 2>&1
+    $unpackedWith = $LASTEXITCODE
+    $links = New-Object System.Collections.Generic.List[string]
+    $entry = ""
+    $entries = $false
+    $fileSystemAt = [long]-1
+    $fileSystemLength = [long]0
+    foreach ($line in (& $sevenZip l -slt $item.Full 2>&1)) {
+        if ("$line" -eq '----------') { $entries = $true }
+        elseif (-not $entries -and "$line" -match '^Offset = (\d+)$') { $fileSystemAt = [long]$Matches[1] }
+        elseif (-not $entries -and "$line" -match '^Physical Size = (\d+)$') { $fileSystemLength = [long]$Matches[1] }
+        elseif ("$line" -match '^Path = (.*)$') { $entry = $Matches[1] }
+        elseif ("$line" -match '^Mode = l') { $links.Add($entry) }
+    }
+    $ErrorActionPreference = "Stop"
+    if ($unpackedWith -ne 0 -or -not (Test-Path -LiteralPath $folder)) {
+        $failures.Add("$($item.Label): 7-Zip could not unpack the AppImage (exit $unpackedWith): $(($output | Select-Object -Last 2) -join ' ')")
         continue
+    }
+    foreach ($link in $links) {
+        $to = Join-Path $folder $link
+        New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+        # The target's bytes, as 7-Zip writes them to its output (a PowerShell pipeline would read them as text).
+        $start = New-Object Diagnostics.ProcessStartInfo $sevenZip
+        $start.Arguments = 'x -so "{0}" "{1}"' -f $item.Full, $link
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $process = [Diagnostics.Process]::Start($start)
+        $stream = [IO.File]::Create($to)
+        try { $process.StandardOutput.BaseStream.CopyTo($stream) } finally { $stream.Dispose() }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { $failures.Add("$($item.Label) > ${link}: 7-Zip could not read the link (exit $($process.ExitCode))") }
     }
     $count = 0
     foreach ($entry in Get-ChildItem -LiteralPath $folder -Recurse -File) {
@@ -883,7 +970,16 @@ foreach ($item in @($shipped | Where-Object { $_.Full -match '\.AppImage$' })) {
         $count++
     }
     if ($count -eq 0) { $failures.Add("$($item.Label): the AppImage unpacked to no file") }
-    else { $notes.Add("$($item.Label): the $count files of its file system were checked as shipped files") }
+    elseif (-not (Test-Path -LiteralPath (Join-Path $folder "nebula") -PathType Leaf)) { $failures.Add("$($item.Label): no program 'nebula' in what was unpacked: not the AppImage's file system") }
+    else {
+        $notes.Add("$($item.Label): the $count files of its file system were checked as shipped files")
+        # The AppImage's own bytes are read with its file system's left out: compressed, they are arbitrary (they read as
+        # e-mail addresses), and what they hold is checked above, unpacked. The program before them is read as it is.
+        if ($fileSystemAt -gt 0 -and $fileSystemLength -gt 0 -and $fileSystemAt + $fileSystemLength -le (Get-Item -LiteralPath $item.Full).Length) {
+            $item | Add-Member -NotePropertyName PayloadAt -NotePropertyValue $fileSystemAt
+            $item | Add-Member -NotePropertyName PayloadLength -NotePropertyValue $fileSystemLength
+        }
+    }
 }
 foreach ($item in $shipped) {
     if ($item.Full -match '\.(tar\.(xz|bz2|zst|lz)|txz|tbz2?|7z|rar|dmg|xz|bz2|zst|cab|squashfs|sqfs)$') {
@@ -893,6 +989,8 @@ foreach ($item in $shipped) {
 
 foreach ($item in $shipped) {
     $extension = [IO.Path]::GetExtension($item.Full).ToLowerInvariant()
+    $named = [NebulaReleaseScan]::NameFault([IO.Path]::GetFileName($item.Full), $item.Label, $options)
+    if ($named) { $failures.Add($named) }
     if ($extension -in @(".exe", ".dll")) {
         $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($item.Full)
         if ([string]::IsNullOrWhiteSpace($info.ProductName) -or [string]::IsNullOrWhiteSpace($info.FileVersion) -or
@@ -933,7 +1031,7 @@ foreach ($item in $shipped) {
 $publicKeyFile = Join-Path $repo "installer\release-public-key.xml"
 # Signing is configured when the release key's private file is where the installer build looks for it (only its
 # existence is tested), or when -RequireSigned says it must be.
-$signingConfigured = $RequireSigned.IsPresent -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE ".nebula-release-key\nebula-release-private.xml"))
+$signingConfigured = -not $NotSignedYet -and ($RequireSigned.IsPresent -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE ".nebula-release-key\nebula-release-private.xml")))
 foreach ($item in $shipped) {
     if (-not $item.Installer) { continue }
     $signatureFile = $item.Full + ".sig"
@@ -997,12 +1095,14 @@ if ($SkipDefender) {
     if (-not (Test-Path -LiteralPath $defender)) {
         $failures.Add("Microsoft Defender's command line scanner is missing: nothing was scanned")
     } else {
+        $ErrorActionPreference = "Continue"
         foreach ($item in $shipped) {
             $output = & $defender -Scan -ScanType 3 -File $item.Full -DisableRemediation 2>&1
             if ($LASTEXITCODE -ne 0) {
                 $failures.Add("$($item.Label): Defender reports a threat or failed to scan (exit $LASTEXITCODE): $(($output | Select-Object -Last 3) -join ' ')")
             }
         }
+        $ErrorActionPreference = "Stop"
     }
 }
 
@@ -1013,5 +1113,5 @@ if ($failures.Count -ne 0) {
     $failures | ForEach-Object { Write-Output "  $_" }
     exit 1
 }
-Write-Output "release_check: $($shipped.Count) files passed (one build, version information, no test names, user paths, e-mail or MAC addresses, signatures, Defender)"
+Write-Output "release_check: $($shipped.Count) files passed (one build, version information, no test names, test parts or game files, user paths, e-mail or MAC addresses, the tracer, signatures, Defender)"
 exit 0

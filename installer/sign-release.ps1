@@ -9,6 +9,9 @@ The keys stay on this PC, so this script finishes the draft:
 
   installer/sign-release.ps1 -Tag v2.1.0 -Evidence <folder> -AndroidSigning <signing.properties>
 
+Nothing is signed that the release check (tools/release_check.ps1) refuses: it runs on every package of the release
+first, with this PC's private terms and Defender (the workflow's own run of it has neither).
+
 Nothing is signed that was not tested as it is: -Evidence holds a folder for each package, named as the package is, with the cases
 tools/release_verdict.py froze for it and their results, and its `check` has to be green for the tag's commit and the programs in the
 package. A package that is red, or that has no folder there, is named and left unsigned, and the script ends with an error.
@@ -126,6 +129,14 @@ function Test-Signature([string]$Path, [Security.Cryptography.RSACryptoServicePr
     return $Rsa.VerifyData([IO.File]::ReadAllBytes($Path), [Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), $signature)
 }
 
+# The release check on the packages as downloaded: private paths and secrets, this PC's private terms, test switches and
+# parts, Nintendo file names, the ray tracer in the programs, Defender. -NotSignedYet: their signatures are made below.
+function Test-Release([string]$Folder) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Split-Path -Parent $installer) 'tools\release_check.ps1') `
+        -Path $Folder -NotSignedYet | Out-Host
+    return $LASTEXITCODE -eq 0
+}
+
 # Whether a package was tested as it is, from the commit the tag names; what is open is told.
 function Test-Package([string]$Path, [string]$Name, [string]$Commit) {
     & python -X utf8 -I (Join-Path (Split-Path -Parent $installer) 'tools\release_verdict.py') check --package $Path --commit $Commit `
@@ -180,6 +191,7 @@ try {
         }
     }
     if ($untested.Count) { throw "Nothing was signed. Not tested as they are: $($untested -join ', ') (tools/release_verdict.py)" }
+    if (-not (Test-Release $folder)) { throw 'Nothing was signed: the release check refused the packages (tools/release_check.ps1).' }
 
     # 1. The Android app. An unsigned one is signed, and replaces a signed app made from an older build.
     if ($assets -contains $unsignedApk) {
