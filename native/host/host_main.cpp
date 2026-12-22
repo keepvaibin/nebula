@@ -8932,9 +8932,8 @@ int main(int argc, char** argv) {
     // This loop ticks each second: a gap this long between two ticks is the machine asleep, not the game stalled.
     constexpr auto kAsleep = std::chrono::seconds(3);
     auto last_tick = Clock::now();
-    uint32_t stall_frames = 0;
+    galaxy::StallGap stall_gap;
     std::uint32_t stall_made = 0;  // rt_pipelines_made at the last tick, while a start's hold lasts
-    auto stall_since = Clock::now();
     auto rebuild_since = Clock::time_point{};
     bool stall_dumped = false;
 #endif
@@ -9101,21 +9100,23 @@ int main(int argc, char** argv) {
         const std::uint32_t made = held ? start_made() : 0u;
         const bool hold_moved = held && made != stall_made;
         stall_made = made;
-        if (frames != stall_frames || frames == 0u || gSuspended || slept || IsDebuggerPresent() ||
-            (rebuilding && tick - rebuild_since < kRebuild) || hold_moved) {
-            stall_frames = frames;
-            stall_since = tick;
-        } else if (!stall_dumped && gCrashing.load() == 0 &&
-                   tick - stall_since >= (galaxy::luma_guard::mod_code_running() ? kGuardBackstop
-                                          : held                                  ? kStartStill
-                                                                                  : kStall)) {
+#if defined(NEBULA_HOST_RENDERER)
+        const std::uint64_t prepared = galaxy::render::pipelines_prepared();
+#else
+        constexpr std::uint64_t prepared = 0u;
+#endif
+        const double still_s = stall_gap.tick(std::chrono::duration<double>(tick - watch_began).count(), frames, prepared,
+                                              gSuspended || slept || IsDebuggerPresent() ||
+                                                  (rebuilding && tick - rebuild_since < kRebuild) || hold_moved);
+        const auto limit = galaxy::luma_guard::mod_code_running() ? kGuardBackstop : held ? kStartStill : kStall;
+        if (!stall_dumped && gCrashing.load() == 0 && still_s >= std::chrono::duration<double>(limit).count()) {
             // A crash being written is no stall: its threads wait for the crash's dump.
             stall_dumped = true;
             // Said now, with what the stall is now; the dump is the watcher's, on a thread of its own (StallDump), so
             // this loop goes on (on Windows it is the window's: its messages stay answered while a dump takes long).
             const char* const inside = gHostWait.load(std::memory_order_acquire);
             std::snprintf(gStallDump.facts, sizeof(gStallDump.facts), "the game made no frame for %lld s at frame %u; it was inside: %s",
-                          static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(tick - stall_since).count()), frames,
+                          static_cast<long long>(still_s), frames,
                           inside != nullptr ? inside : "the game's own code, or a wait not named here");
             log_line("host:", (std::string(gStallDump.facts) + "; every thread's stack is being written").c_str());
             gStallDump.asked = tick;
