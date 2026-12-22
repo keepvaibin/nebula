@@ -201,7 +201,10 @@ unit/windows	galaxy_rt_transient_heap_tests
 unit/windows	galaxy_rt_verify_tests
 unit/windows	galaxy_rt_visual_audit_tests
 unit/windows	galaxy_rt_visual_loop_tests
+unit/windows	galaxy_rt_vk_context_again_tests
 unit/windows	galaxy_rt_vk_context_elsewhere_tests
+unit/windows	galaxy_rt_vk_context_lost_tests
+unit/windows	galaxy_rt_vk_context_refused_tests
 unit/windows	galaxy_rt_vk_context_tests
 unit/windows	galaxy_rt_walk_tests
 unit/windows	galaxy_rt_warming_tests

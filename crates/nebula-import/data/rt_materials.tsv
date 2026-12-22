@@ -490,7 +490,7 @@ biribiribegomanspikeplanet	GroundBase_v	gloss	0.15	0							a painted reflection 
 biribiribegomanspikeplanet	kusizasi_v	metal	0.14	1							a bare metal (RTQA-023): metal, its art's own colour, roughness 0.140, so it shows a traced reflection blurred enough that the walls about it do not colour it; was gloss 0.15 metal 0. Before: a painted reflection 0.77 of its colour, not named a metal: gloss kept, polished (roughness 0.145) Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.1).		art
 bombtimeattack2planet	GroundBase_v	gloss	0.15	0							a painted reflection 0.84 of its colour, not named a metal: gloss kept, polished (roughness 0.15)
 bombtimeattackplanet	GroundBase_v	gloss	0.15	0							a painted reflection 0.84 of its colour, not named a metal: gloss kept, polished (roughness 0.15)
-bossbegomanhead	lambert2_v	metal	0.14	1							a painted reflection 0.65 of its colour and named a metal, was gloss: a metal (art) Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.27).		art
+bossbegomanhead	lambert2_v	gloss	0.14	0							Topmaniac's glowing red part (its art is flat red, materials.tsv: energy): a polished surface and no metal; a metal row made its numbered copies a metal character		
 bossbegomanhead	lambert4_v	metal	0.14	1							a painted reflection 0.67 of its colour and named a metal, was gloss: a metal (art) Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.27).		art
 bosscrab	BodyBall	gloss	0.15	0							a painted reflection 0.90 of its colour, not named a metal: gloss kept, polished (roughness 0.15)
 bosscrab	LegGrid	gloss	0.15	0							a painted reflection 0.71 of its colour, not named a metal: gloss kept, polished (roughness 0.15)

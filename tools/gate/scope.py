@@ -36,10 +36,10 @@ GROUPS = {
     "start": ("a start of each of the three renderers",
               ["start/*"]),
     # Some engine tests name another disc (`"disc"` in their test.json): that disc's data comes with the group (mend M-017).
-    "engine1": ("the engine tests on Direct3D 12, with their pictures and the other discs' data",
-                ["engine/d3d12", "pictures/engine/d3d12", "data/RMGP01", "data/RMGJ01"]),
-    "engine3": ("the engine tests on the three renderers, with their pictures and the other discs' data",
-                ["engine/*", "pictures/engine/*", "data/RMGP01", "data/RMGJ01"]),
+    "engine1": ("the engine tests on Direct3D 12, with their pictures and the other discs' data, and the ray traced places",
+                ["engine/d3d12", "pictures/engine/d3d12", "rt-places/d3d12", "data/RMGP01", "data/RMGJ01"]),
+    "engine3": ("the engine tests on the three renderers, with their pictures and the other discs' data, and the ray traced places",
+                ["engine/*", "pictures/engine/*", "rt-places/d3d12", "data/RMGP01", "data/RMGJ01"]),
     "tour1": ("the 12-stop tour on Direct3D 12, with its pictures and its replays",
               ["tour/d3d12", "pictures/tour/d3d12", "replays/d3d12", "pictures/declared"]),
     "tour3": ("the 12-stop tour on the three renderers, with pictures and replays (the other two renderers' replays "
@@ -50,7 +50,7 @@ GROUPS = {
                  "two other discs' tours on Direct3D 12, the tablet's 12 stops (the groups engine3, tour3 and tablet12 come with it), "
                  "and the pictures/declared check; the landing is of the main level, with these checks only. Every stop its "
                  "PICTURES-CHANGE.txt names is also played on the other discs' Direct3D 11 and Vulkan, which the long run compares",
-                 ["pictures/*", "engine/*", "tour/*", "replays/d3d12", "replays/vulkan", "replays/d3d11",
+                 ["pictures/*", "engine/*", "rt-places/d3d12", "tour/*", "replays/d3d12", "replays/vulkan", "replays/d3d11",
                   "pictures/declared"]),
     "regions": ("the other discs' tours on Direct3D 12, with their pictures, in a step's landing too: the landing is of the main "
                 "level, so it plays every stop of every tour that level has",
@@ -62,9 +62,9 @@ GROUPS = {
     "validate": ("the 12-stop tour on the three renderers with the graphics API's debug layer on (a layer that is not "
                  "installed on this PC is left out with one line)",
                  ["validate/*"]),
-    "import": ("the importer's tests, the collision proof on the US disc, the US game data of the tree's importer (found "
+    "import": ("the importer's tests, the collision proof and the surface census on the US disc, the US game data of the tree's importer (found "
                "by its key, else made again), and the 12-stop tour on Direct3D 12 with that data",
-               ["rust", "rust/shaders", "import/collision/RMGE01", "data/RMGE01", "tour/d3d12", "pictures/tour/d3d12", "replays/d3d12",
+               ["rust", "rust/shaders", "import/collision/RMGE01", "import/census", "data/RMGE01", "tour/d3d12", "pictures/tour/d3d12", "replays/d3d12",
                 "pictures/declared"]),
     "modui": ("the tests of Nebula's menu on the Mods pages, and every mod test whose own folder changed, on Direct3D 12",
               ["mods/pages"]),
