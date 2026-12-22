@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The unified denoiser's second pass: each signal over time, by two averages of fixed lengths (rt_history.hlsli rt_remember): the slow of
-// up to 30 frames is the light shown, the fast of 5 says where the light has gone, in its luma and both chromas. No length follows the
-// frame rate.
+// up to half a second is the light shown, the fast of a twelfth says where the light has gone, in its luma and both chromas: as long at
+// any frame rate. A memory still young goes on from what the frame before showed (rt_shown_for).
 // The diffuse is found by its surface's move, the specular by its image's (rt_denoise_preblur.hlsl): one place each, tested for the same
 // surface there (rt_footprint) and read between its pixels by a cubic of five filtered reads where all four about the place are the
 // surface's own, inside those four's range (never negative, never past them). Where the image's place shows another surface the
@@ -22,6 +22,8 @@ Texture2D<float4> g_diffuse_slow_before : register(t15);   // rgb, a the frames
 Texture2D<float4> g_diffuse_fast_before : register(t16);   // rgb, a the spread
 Texture2D<float4> g_specular_slow_before : register(t17);
 Texture2D<float4> g_specular_fast_before : register(t18);
+Texture2D<float4> g_diffuse_shown_before : register(t19);  // what the frame before showed of the two (rt_denoise_postblur.hlsl)
+Texture2D<float4> g_specular_shown_before : register(t20);
 SamplerState g_linear : register(s0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_slow : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_fast : register(u1);
@@ -69,7 +71,7 @@ About sums_about(Sums s) {
 // What the frame before remembers about `centre` (a pixel's middle there), from the four pixels `taken` names. False: nothing.
 bool memory_at(Texture2D<float4> slow, Texture2D<float4> fast, float2 centre, uint taken, float2 size, out RtMemory m) {
     m.slow = m.fast = float3(0.0f, 0.0f, 0.0f);
-    m.frames = m.spread = 0.0f;
+    m.frames = m.spread = m.stands = 0.0f;
     const float2 at = centre - 0.5f, corner = floor(at), part = at - corner;
     float3 least = float3(1.0e9f, 1.0e9f, 1.0e9f), most = float3(0.0f, 0.0f, 0.0f);
     float weight = 0.0f;
@@ -116,6 +118,27 @@ bool memory_at(Texture2D<float4> slow, Texture2D<float4> fast, float2 centre, ui
     return found;
 }
 
+// A young memory at `centre` begins from what the frame before showed there (rt_shown_for).
+void memory_shown(Texture2D<float4> shown, float2 centre, uint taken, inout RtMemory m) {
+    [branch] if (m.frames >= 0.5f && m.frames < kRtShownFrames) {
+        const float2 at = centre - 0.5f, corner = floor(at), part = at - corner;
+        float3 sum = float3(0.0f, 0.0f, 0.0f);
+        float weight = 0.0f;
+        [unroll] for (int tap = 0; tap < 4; ++tap) {
+            const int2 offset = int2(tap & 1, tap >> 1);
+            const float w = (taken >> uint(tap) & 1u) != 0u ? (offset.x != 0 ? part.x : 1.0f - part.x) * (offset.y != 0 ? part.y : 1.0f - part.y) : 0.0f;
+            if (w > 0.0f) {
+                sum += shown.Load(int3(int2(corner) + offset, 0)).rgb * w;
+                weight += w;
+            }
+        }
+        sum /= max(weight, 0.01f);
+        m.stands = weight > 0.01f ? rt_shown_for(m, sum) : 0.0f;
+        m.slow = lerp(m.slow, sum, m.stands);
+        m.stands *= kRtShownFrames;
+    }
+}
+
 // A pixel of a surface: both signals averaged.
 void remember_pixel(uint2 id, int2 size) {
     const int2 pixel = int2(id);
@@ -155,30 +178,35 @@ void remember_pixel(uint2 id, int2 size) {
             const uint taken = rt_footprint(g_guide_before, int2(floor(stood - 0.5f)), size, guide, motion.z, carried, moves, kRtSameFacing, then);
             const bool known = memory_at(g_diffuse_slow_before, g_diffuse_fast_before, stood, taken, float2(size), was_d);
             was_d.frames = known ? rt_revalidated(was_d.frames) : 0.0f;
+            memory_shown(g_diffuse_shown_before, stood, taken, was_d);
             // The image's place: a point of the surface's plane there.
             const float3 on = rt_eye_ray(g_ray_before, stood) * motion.z, ray = rt_eye_ray(g_ray_before, seen);
             const float along = dot(ray, then);
             const float away = along < -1e-4f ? dot(on, then) / along : -1.0f;
             bool found = false;
+            uint image = 0u;
             if (away > 0.0f) {
                 float3 ignored;
-                const uint image = rt_footprint(g_guide_before, int2(floor(seen - 0.5f)), size, guide, away, then, true, 0.9f, ignored);
+                image = rt_footprint(g_guide_before, int2(floor(seen - 0.5f)), size, guide, away, then, true, 0.9f, ignored);
                 found = memory_at(g_specular_slow_before, g_specular_fast_before, seen, image, float2(size), was_s);
             }
+            const bool by_image = found;
             if (!found && memory_at(g_specular_slow_before, g_specular_fast_before, stood, taken, float2(size), was_s)) {
                 was_s.frames = min(was_s.frames, kRtFreshFrames);
                 found = true;
             }
             was_s.frames = found ? rt_revalidated(was_s.frames) : 0.0f;
+            memory_shown(g_specular_shown_before, by_image ? seen : stood, by_image ? image : taken, was_s);
         }
     }
+    const float rate = rt_history_scale();
     float changed_d = 0.0f, changed_s = 0.0f;
     RtMemory d = was_d, s = was_s;
     if (about_d.count > 0.0f) {
-        d = rt_remember(was_d, own_d.a >= 0.0f ? own_d.rgb : about_d.mean, about_d.mean, about_d.middle, about_d.room, kRtSlowFrames, changed_d);
+        d = rt_remember(was_d, own_d.a >= 0.0f ? own_d.rgb : about_d.mean, about_d.mean, about_d.middle, about_d.room, rt_lasts(kRtSlowFrames, rate), rate, changed_d);
     }
     if (about_s.count > 0.0f) {
-        s = rt_remember(was_s, own_s.a >= 0.0f ? own_s.rgb : about_s.mean, about_s.mean, about_s.middle, about_s.room, max(move.w, 1.0f), changed_s);
+        s = rt_remember(was_s, own_s.a >= 0.0f ? own_s.rgb : about_s.mean, about_s.mean, about_s.middle, about_s.room, max(move.w, 1.0f), rate, changed_s);
     }
     g_diffuse_slow[id] = rt_finite(float4(d.slow, d.frames));
     g_diffuse_fast[id] = rt_finite(float4(d.fast, d.spread));
@@ -189,8 +217,8 @@ void remember_pixel(uint2 id, int2 size) {
     const float moved_d = was_d.frames >= 1.0f ? rt_apart(rt_perceive(d.slow), rt_perceive(was_d.slow)) : 0.0f;
     const float moved_s = was_s.frames >= 1.0f ? rt_apart(rt_perceive(s.slow), rt_perceive(was_s.slow)) : 0.0f;
     const bool lit_d = changed_d > 0.5f && moved_d > 0.2f, lit_s = changed_s > 0.5f && moved_s > 0.2f;
-    g_noise[id] = rt_finite(float4(rt_noise_moved(rt_noise_left(stray_d, d.frames, kRtHeldDiffuse), moved_d, changed_d),
-                                   rt_noise_moved(rt_noise_left(stray_s, s.frames, kRtHeldSpecular), moved_s, changed_s), rt_ages(d.frames, s.frames), lit_d ? -1.0f : 1.0f));
+    g_noise[id] = rt_finite(float4(rt_noise_moved(rt_noise_left(stray_d, d.frames, kRtHeldDiffuse, rate), moved_d, changed_d),
+                                   rt_noise_moved(rt_noise_left(stray_s, s.frames, kRtHeldSpecular, rate), moved_s, changed_s), rt_ages(d.frames, s.frames), lit_d ? -1.0f : 1.0f));
     g_specular_changed[id] = lit_s ? 1.0f : 0.0f;
 }
 

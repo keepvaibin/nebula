@@ -152,7 +152,8 @@ void gather_pixel(uint2 id, int2 size) {
     }
     g_specular[id] = rt_finite(have_r ? float4(seen + shine, hit) : float4(0.0f, 0.0f, 0.0f, -1.0f));
     float2 move = motion.xy;
-    float most = kRtSlowFrames;
+    const float rate = rt_history_scale();
+    float most = rt_lasts(kRtSlowFrames, rate);
     if (motion.z > 0.0f) {
         const float bulge = denoise_bulge(g_guide, g_normals, pixel, guide, size), share = rr_mirror_share(smooth_as);
         const float3 look = normalize(place);
@@ -177,7 +178,7 @@ void gather_pixel(uint2 id, int2 size) {
         move = lerp(motion.xy, whole, share);
         // What the widened lobe leaves unfollowed drags behind: the frames held fall with it.
         const float hides = rt_lobe_hides(smooth_as, guide.r, image, abs(g_ray.x));
-        most = rt_frames_drifting(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), distance(move, whole), hides, 4.0f);
+        most = rt_frames_drifting(rt_lasts(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), rate), distance(move, whole), hides, rt_lasts(4.0f, rate));
     } else {
         most = 0.0f;
     }

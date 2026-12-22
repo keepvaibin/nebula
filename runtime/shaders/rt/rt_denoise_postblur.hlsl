@@ -107,7 +107,7 @@ void settle_pixel(uint2 id, int2 size) {
             const float2 stood = float2(pixel) + 0.5f + motion.xy, seen = float2(pixel) + 0.5f + move.xy;
             const float3 carried = rt_normal_before(rt_unpack_normal(guide.a));
             const bool moves = rt_surface_moves(pixel, guide.r, motion);
-            const float most = 1.0f - 1.0f / kSteadyFrames;
+            const float most = 1.0f - 1.0f / rt_lasts(kSteadyFrames, rt_history_scale());
             float3 then;
             const uint taken = rt_footprint(g_guide_before, int2(floor(stood - 0.5f)), size, guide, motion.z, carried, moves, kRtSameFacing, then);
             keep_d = shown_at(g_diffuse_before, stood, taken, shown_d) ? min(most, 1.0f - 1.0f / max(diffuse.a, 1.0f)) : 0.0f;

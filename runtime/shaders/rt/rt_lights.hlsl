@@ -357,6 +357,7 @@ void lights_at(uint3 id, out float4 held) {
         // each its light (this frame's number; none where it kept none, its light is gone, or it found it in shadow), its
         // contribution weight, its confidence (the candidates behind it) and its surface, taken into this frame's eye space
         // (the frame before's from this one's is the camera's move: its inverse is its rotation's transpose).
+        const float rate = rt_history_scale(), most_light = rt_lasts(kMostLightM, rate);
         LampOther others[kLampOthers];
         uint count = 0u;
         for (uint k = 0u; k < kLampOthers; ++k) {
@@ -379,7 +380,7 @@ void lights_at(uint3 id, out float4 held) {
             const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;
             for (uint j = 0u; j < asked; ++j) {
                 // High's own memory is enough once it is long; the one beside it is for what has just come into sight. (Ultra asks both always.)
-                if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= kLampsSure) {
+                if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {
                     break;
                 }
                 float2 from_at = was;
@@ -412,7 +413,7 @@ void lights_at(uint3 id, out float4 held) {
                     continue;
                 }
                 const float4 theirs = g_reservoirs_before.Load(int3(from, 0));
-                const float behind = min(theirs.a, kMostLightM);
+                const float behind = min(theirs.a, most_light);
                 if (!(behind > 0.0f)) {
                     continue;
                 }
@@ -439,7 +440,7 @@ void lights_at(uint3 id, out float4 held) {
         }
         // (A light new this frame was none of the others' tries: its light a frame ago is 0.)
         const bool known = canon.index != 0xFFFFFFFFu && asfloat(g_drops.Load(g_kept.x + max(g_kept.y, 1u) * 4u + canon.index * 16u + 12u)) > 0.0f;
-        LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, kMostLightM, seed);
+        LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, most_light, seed);
         kept.weight = min(rt_finite(kept.weight), 60000.0f);
         if (kept.weight > 0.0f) {
             // The camera under water (g_more.z bit 12): what it sees lies in the water, and a lamp's light reaches it

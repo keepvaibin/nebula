@@ -418,9 +418,9 @@ static void a_place_is_one() {
 constexpr int kWide = 64;
 enum class Fault { None, Box, Long };
 struct Memory {
-    std::vector<RtMemory> was = std::vector<RtMemory>(kWide * kWide, RtMemory{{}, {}, 0.0f, 0.0f}), next = was;
+    std::vector<RtMemory> was = std::vector<RtMemory>(kWide * kWide, RtMemory{{}, {}, 0.0f, 0.0f, 0.0f}), next = was;
     // The mean of what is shown over the wall.
-    float3 frame(const std::vector<float3>& now, float most, Fault fault) {
+    float3 frame(const std::vector<float3>& now, float most, Fault fault, float rate = 1.0f) {
         float3 all;
         for (int y = 0; y < kWide; ++y) {
             for (int x = 0; x < kWide; ++x) {
@@ -443,7 +443,7 @@ struct Memory {
                     m.frames = min(m.frames + 1.0f, most);
                     m.slow = lerp(m.slow, now[i], 1.0f / m.frames);
                 } else {
-                    m = rt_remember(m, now[i], light, first, spread, most, changed);
+                    m = rt_remember(m, now[i], light, first, spread, most, rate, changed);
                 }
                 next[i] = m;
                 all = all + m.slow * (1.0f / (kWide * kWide));
@@ -502,6 +502,82 @@ static Wall wall(float chance, float bright, float after, float dim, Fault fault
     }
     out.mean /= counted;
     return out;
+}
+// A memory lasts as many seconds at 30 pictures a second as at 240 (rt_lasts). A light rises by so little that nothing calls it a change: how long
+// half of the rise takes. Then one that swells for half a second, as where the view moves: how much of it is still missing at the end. The fault:
+// lengths in pictures, whatever the rate.
+static void a_memory_lasts_as_long_at_any_rate() {
+    double takes[4] = {}, behind[4] = {};
+    const float rates[4] = {0.5f, 1.0f, 2.0f, 4.0f};
+    for (int r = 0; r < 4; ++r) {
+        const float rate = rates[r], used = g_blind ? 1.0f : rate, most = rt_lasts(kRtSlowFrames, used);
+        const int second = static_cast<int>(60.0f * rate);
+        Memory slight, swells;
+        uint seed = 5u, other = 6u;
+        for (int f = 0; f < 4 * second; ++f) {
+            slight.frame(rays(seed, 0.5f, grey(1.0f), grey(0.0f)), most, Fault::None, used);
+            swells.frame(rays(other, 0.2f, grey(1.0f), grey(0.0f)), most, Fault::None, used);
+        }
+        for (int f = 1; f <= 4 * second && takes[r] == 0.0; ++f) {
+            takes[r] = slight.frame(rays(seed, 0.515f, grey(1.0f), grey(0.0f)), most, Fault::None, used).x >= 0.5075f ? static_cast<double>(f) / second : 0.0;
+        }
+        float3 shown;
+        for (int f = 1; f <= second / 2; ++f) {
+            shown = swells.frame(rays(other, 0.2f + 0.4f * static_cast<float>(f) / static_cast<float>(second / 2), grey(1.0f), grey(0.0f)), most, Fault::None, used);
+        }
+        behind[r] = (0.6 - static_cast<double>(shown.x)) / 0.4;
+    }
+    double worst = 0.0;
+    for (int r = 0; r < 4; ++r) {
+        worst = std::max({worst, std::abs(takes[r] / takes[1] - 1.0), std::abs(behind[r] / behind[1] - 1.0)});
+    }
+    const bool good = g_blind ? worst > 0.7 : worst <= 0.4;
+    g_ok = g_ok && good;
+    std::printf("at 30, 60, 120, 240 a second: half of a slight rise after %.2f %.2f %.2f %.2f s, %.0f %.0f %.0f %.0f %% of a swell missing, worst %.0f %% apart: %s\n", takes[0], takes[1], takes[2],
+                takes[3], behind[0] * 100.0, behind[1] * 100.0, behind[2] * 100.0, behind[3] * 100.0, worst * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// A patch just uncovered: its first frames are shown filled from the older light about it (rt_denoise_history_fix.hlsl), and its memory goes on from
+// what was shown (rt_shown_for). The grain it shows on its fifth to twelfth frame over a settled one's; and a light that has just changed is not held
+// back by what was shown of the old one. The fault: the memory is its own few rays' mean.
+static void an_uncovered_patch_stays_smooth() {
+    uint seed = 31u;
+    const auto grain = [&](int frames, bool shown_too) {
+        double square = 0.0;
+        for (int p = 0; p < 4000; ++p) {
+            RtMemory m = {{}, {}, 0.0f, 0.0f, 0.0f};
+            float changed = 0.0f;
+            float3 shown = grey(0.5f);
+            for (int f = 0; f < frames; ++f) {
+                const float3 now = grey(rt_random(seed) < 0.5f ? 1.0f : 0.0f);
+                float3 about = grey(0.0f), first = grey(0.0f);
+                float squares = 0.0f;
+                for (int k = 0; k < 9; ++k) {
+                    const float3 c = k == 4 ? now : grey(rt_random(seed) < 0.5f ? 1.0f : 0.0f), v = rt_perceive(c);
+                    about = about + c * (1.0f / 9.0f);
+                    first = first + v * (1.0f / 9.0f);
+                    squares += v.x * v.x / 9.0f;
+                }
+                if (shown_too && m.frames >= 0.5f) {
+                    const float share = rt_shown_for(m, shown);
+                    m.slow = lerp(m.slow, shown, share);
+                    m.stands = share * kRtShownFrames;
+                }
+                m = rt_remember(m, now, about, first, {std::sqrt(std::max(squares - first.x * first.x, 0.0f)), 0.0f, 0.0f}, kRtSlowFrames, 1.0f, changed);
+                shown = m.frames < kRtYoungFrames ? grey(0.5f) : m.slow;  // (filled: the older light about it, level)
+            }
+            square += (static_cast<double>(m.slow.x) - 0.5) * (static_cast<double>(m.slow.x) - 0.5) / 4000.0;
+        }
+        return std::sqrt(square);
+    };
+    const double fifth = grain(5, !g_blind), eighth = grain(8, !g_blind), settled = grain(60, !g_blind);
+    // A lamp goes out: three frames young, the old light still on the picture.
+    const RtMemory dark = {grey(0.02f), grey(0.02f), 3.0f, 0.01f, 0.0f}, same = {grey(0.4f), grey(0.5f), 3.0f, 0.1f, 0.0f};
+    const float old = rt_shown_for(dark, grey(0.6f)), kept = rt_shown_for(same, grey(0.5f));
+    const bool good = (g_blind ? fifth > 0.16 : fifth < 0.11 && eighth < 0.13) && old == 0.0f && kept == 1.0f;
+    g_ok = g_ok && good;
+    std::printf("an uncovered patch: grain %.3f on its fifth frame, %.3f on its eighth, %.3f settled; the old light shown counts %.2f after a change: %s\n", fifth, eighth, settled, static_cast<double>(old),
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 static void over_time() {
     double worst = 0.0;
@@ -616,7 +692,7 @@ static void blur_over_space() {
                         rt_specular_facing(1.0f, 0.05f) == 1.0f && rt_specular_facing(at(5.0f), 0.05f) == 0.0f && rt_specular_facing(at(5.0f), 0.5f) > 0.5f;
     const bool fused = rt_fused_hit(1.0f, 10.0f, 0.0f, 9000.0f) == 10.0f && std::abs(rt_fused_hit(3.0f, 10.0f, 1.0f, 50.0f) - 20.0f) < 1e-4f && rt_fused_hit(0.0f, 10.0f, 0.0f, 50.0f) == 0.0f;
     const bool weights = rt_light_weight(0.0f, 0.0f, 1.0f) == 1.0f && rt_light_weight(0.5f, 0.01f, 1.0f) < 0.01f && rt_light_weight(0.05f, 0.1f, 1.0f) > 0.9f &&
-                         rt_noise_left(1.0f, 1.0f, 1.0f) == 1.0f && rt_noise_left(1.0f, 30.0f, 1.0f) < 0.14f && rt_noise_left(1.0f, 2.0f, kRtHeldDiffuse) == 1.0f;
+                         rt_noise_left(1.0f, 1.0f, 1.0f, 1.0f) == 1.0f && rt_noise_left(1.0f, 30.0f, 1.0f, 1.0f) < 0.14f && rt_noise_left(1.0f, 2.0f, kRtHeldDiffuse, 1.0f) == 1.0f;
     const bool good = g_blind ? !specular : specular && diffuse && facing && fused && weights;
     g_ok = g_ok && good;
     std::printf("the blur over space: a mirror %.1f pixels, a brushed metal %.1f, its contact %.1f: %s\n", static_cast<double>(wide(0.02f, 1000.0f, 1.0f)),
@@ -642,7 +718,7 @@ static void noise_of_held_samples() {
         }
         square += static_cast<double>(mean) * mean;
     }
-    const double holds = std::sqrt(square / pixels), thought = rt_noise_left(1.0f, kRtSlowFrames, g_blind ? 1.0f : kRtHeldDiffuse);
+    const double holds = std::sqrt(square / pixels), thought = rt_noise_left(1.0f, kRtSlowFrames, g_blind ? 1.0f : kRtHeldDiffuse, 1.0f);
     bool ages = true;
     for (int one = 0; one <= 31; ++one) {
         for (int other = 0; other <= 31; ++other) {
@@ -660,7 +736,7 @@ static void noise_of_held_samples() {
 static void colours_are_noise() {
     const float3 warm = rt_perceive({0.60f, 0.50f, 0.20f}), cold = rt_perceive({0.4f, 0.45f, 0.5f});
     const float3 half_ = (warm - cold) * 0.5f, room = {std::abs(half_.x), std::abs(half_.y), std::abs(half_.z)};
-    const float left = rt_noise_left(g_blind ? room.x : rt_stray(room, 0.0f), 1.0f, kRtHeldDiffuse), mix = rt_light_weight(rt_apart(warm, cold), left, warm.x);
+    const float left = rt_noise_left(g_blind ? room.x : rt_stray(room, 0.0f), 1.0f, kRtHeldDiffuse, 1.0f), mix = rt_light_weight(rt_apart(warm, cold), left, warm.x);
     const bool good = g_blind ? mix < 0.05f : room.x < 0.02f && mix > 0.4f && rt_stray({0.3f, 0.0f, 0.0f}, 0.4f) == 0.5f;
     g_ok = g_ok && good;
     std::printf("two colours of one brightness: each counts %.3f in the other: %s\n", static_cast<double>(mix), good ? (g_blind ? "refused" : "ok") : "FAIL");
@@ -1130,9 +1206,9 @@ static Shade shade(float chance, float after, float hasty = 1.0f) {  // hasty: e
                     const float room = 1.25f * std::max(spread, rt_toss_error(first, 25.0f) * 5.0f) + 0.02f;
                     moved = rt_toss_moved(before, first, 25.0f);
                     held = std::clamp(was[i], first - room, first + room);
-                    held += (first - held) * std::max(0.5f * moved, rt_toss_told(spread, std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved))));
+                    held += (first - held) * std::max(0.5f * moved, rt_toss_told(spread, std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f))));
                 }
-                age[i] = std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved));
+                age[i] = std::min(age[i] + 1.0f, rt_moved_frames(kMost, moved, 1.0f));
                 run[i] = rt_dark_run(run[i], 25.0f * hasty, first <= 0.0f);
                 now[i] = !g_blind && rt_dark_gone(run[i]) ? 0.0f : held + (raw[i] - held) / age[i];
                 sum += now[i];
@@ -1177,7 +1253,7 @@ static void shadow_passes() {
                     const float spread = std::sqrt(std::max(first - first * first, 0.0f)), tosses = 5.0f * kHigh;
                     const float room = 1.25f * std::max(spread, rt_toss_error(first, tosses) * std::sqrt(tosses)) + 0.02f;
                     const float moved = rt_toss_moved(before, first, tosses);
-                    const float count = std::min(age[n] + 1.0f, rt_moved_frames(16.0f, moved));
+                    const float count = std::min(age[n] + 1.0f, rt_moved_frames(16.0f, moved, 1.0f));
                     float held = std::clamp(was[n], first - room, first + room);
                     held += (first - held) * std::max(0.5f * moved, told ? rt_toss_told(spread, count) : 0.0f);
                     now[n] = held + (lit(edge, i) - held) / count;
@@ -1224,7 +1300,7 @@ static double shade_left(int own_taps, bool told, bool ultra, int after = 10, fl
                 }
                 const float spread = std::sqrt(std::max(square - first * first, 0.0f)), room = 1.25f * std::max(spread, rt_toss_error(first, taps) * std::sqrt(taps)) + 0.02f;
                 const float rays = twice ? 2.0f : 1.0f, moved = asked ? rt_toss_moved(was, first, taps * rays) : 0.0f;
-                const float count = std::min(age + 1.0f, rt_moved_frames(16.0f, std::max(moved, rt_moves_itself(own_move))));
+                const float count = std::min(age + 1.0f, rt_moved_frames(16.0f, std::max(moved, rt_moves_itself(own_move)), 1.0f));
                 float held = std::clamp(was, first - room, first + room);
                 held += (first - held) * std::max(0.5f * moved, asked ? rt_toss_told(spread, count) : 0.0f);
                 run = rt_dark_run(run, 25.0f * rays, about <= 0.0f);
@@ -1291,7 +1367,7 @@ static void shadows() {
     std::printf("a still shadow's thin edge: off by %.4f; a hasty count of misses (the fault) %.4f: %s\n", thin, hasty, thin_kept ? "ok" : "FAIL");
     // One ray's miss is never a change: five lit of 25 about a pixel where one in ten is.
     const bool calm = rt_toss_moved(0.1f, 0.2f, 25.0f) == 0.0f && rt_toss_moved(0.0f, 0.04f, 25.0f) == 0.0f && rt_toss_moved(1.0f, 0.0f, 25.0f) == 1.0f &&
-                      rt_moved_frames(16.0f, 1.0f) == 4.0f && rt_moved_frames(2.0f, 1.0f) == 2.0f;
+                      rt_moved_frames(16.0f, 1.0f, 1.0f) == 4.0f && rt_moved_frames(2.0f, 1.0f, 1.0f) == 2.0f && rt_moved_frames(64.0f, 1.0f, 4.0f) == 16.0f;
     g_ok = g_ok && calm;
     std::printf("a seldom ray is no change, a shadow gone is one: %s\n", calm ? "ok" : "FAIL");
 }
@@ -1556,6 +1632,8 @@ int main() {
         a_thin_thing_keeps_its_lamp();
         a_lamp_that_brings_nothing_takes_no_try();
         a_seldom_lamp_is_not_lost();
+        a_memory_lasts_as_long_at_any_rate();
+        an_uncovered_patch_stays_smooth();
         shadow_passes();
         light_gone();
         shadows();
