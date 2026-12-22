@@ -12,8 +12,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <utility>
 #include <vector>
 
+#include "../core/rt_room.h"
 #include "rt_shader_words.h"
 
 namespace galaxy::pbr {
@@ -585,7 +587,26 @@ void cases(float fault) {
 
 }  // namespace
 
+// The room's light by the game's ambient colour and key light (rt_room.h) against a ball of surfaces turned every way, each lit as
+// the game lights it. By the ambient colour alone, as it was, the room keeps a third.
+static void room_by_the_game() {
+    const auto light = [](double v) { v = std::min(v, 1.0); return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    for (const auto& [ambient, key] : {std::pair{0.4, 0.8}, {0.2, 1.0}, {0.6, 0.0}, {0.0, 0.5}}) {
+        double sum = 0.0;
+        constexpr int kWays = 20000;
+        for (int i = 0; i < kWays; ++i) {
+            sum += light(ambient + key * std::max(2.0 * (i + 0.5) / kWays - 1.0, 0.0));
+        }
+        const double want = sum / kWays, got = galaxy::render::core::rt_room_mean(float(ambient), float(key)), alone = light(ambient);
+        const bool good = std::fabs(got - want) < 0.02 * want + 0.001 && (key == 0.0 || alone < 0.7 * want);
+        std::printf("a room of ambient %.1f and key %.1f: %.3f, by every way %.3f, by the ambient alone %.3f: %s\n", ambient, key, got, want, alone,
+                    good ? "ok" : "FAIL");
+        g_ok = g_ok && good;
+    }
+}
+
 int main() {
+    room_by_the_game();
     cases(1.0f);
     std::printf("planted: a tenth too much\n");
     g_expect_off = true;

@@ -26,6 +26,7 @@
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_mends.h"
 #include "render/core/rt_records.h"
+#include "render/core/rt_room.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_sphere.h"
 #include "render/core/rt_walk.h"
@@ -33,6 +34,7 @@
 #include "rt_game_bridge.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -5811,23 +5813,41 @@ void RenderCore::rt_set_fills(const NebulaFrameList& list, const Affine34& view_
     in.sets = fills;
 }
 
-// The light a closed room's own air carries (rt_room.hlsli rt_room_light): the game names it at every draw, the ambient
-// colour of the light area the thing stands in (LightDirector: an area's own row of the stage's light data, else the
-// zone's). The mean of the draws' in light, eased over half a second, so the way through a door has no step. How much of it
-// a place takes is the light cache's to say: outdoors, none.
+// The light a closed room's own air carries (rt_room.hlsli rt_room_light): what the game lights a thing by at every draw, the
+// ambient colour and the key light of the light area it stands in (LightDirector: an area's own row of the stage's light data,
+// else the zone's; light 0 of the draw's set), as the mean on a surface turned any way (rt_room_mean). The camera's own fill,
+// light 1, is left out: a room does not turn with the eye. The mean of the draws', eased over half a second, so the way through
+// a door has no step. How much of it a place takes is the light cache's to say: outdoors, none.
 void RenderCore::rt_room(const NebulaFrameList& list, core::RtFrameInput& in) {
+    struct Light {
+        std::uint32_t pair, set;
+        float mean[3];
+    };
+    std::array<Light, 32> known;  // a frame has a handful of areas; what does not fit is worked out again
+    std::size_t known_count = 0u;
     double sum[3]{};
     std::uint32_t draws = 0u;
     for (std::uint32_t i = 0; i < list.item_count; ++i) {
-        const std::uint32_t c = list.items[i].constants;
+        const std::uint32_t c = list.items[i].constants, set = list.items[i].light_set;
         const std::uint32_t pair = c < list.constants_count ? list.constants[c].ambient : NEBULA_NONE32;
         if (pair == NEBULA_NONE32 || pair >= list.ambient_count) {
             continue;
         }
-        const float* colour = list.ambients[std::size_t{pair} * 2u];
+        const auto end = known.begin() + known_count;
+        auto at = std::find_if(known.begin(), end, [&](const Light& l) { return l.pair == pair && l.set == set; });
+        if (at == end) {
+            at = known.begin() + std::min(known_count, known.size() - 1u);
+            known_count = std::min(known_count + 1u, known.size());
+            const bool keyed = set < list.light_set_count && list.light_sets[set].count != 0u && list.light_sets[set].first < list.light_count;
+            const float* ambient = list.ambients[std::size_t{pair} * 2u];
+            at->pair = pair;
+            at->set = set;
+            for (int k = 0; k < 3; ++k) {
+                at->mean[k] = core::rt_room_mean(ambient[k], keyed ? list.lights[list.light_sets[set].first].color[k] / 255.0f : 0.0f);
+            }
+        }
         for (int k = 0; k < 3; ++k) {
-            const double v = std::isfinite(colour[k]) ? std::clamp(static_cast<double>(colour[k]), 0.0, 1.0) : 0.0;
-            sum[k] += v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            sum[k] += at->mean[k];
         }
         ++draws;
     }
@@ -5846,7 +5866,7 @@ void RenderCore::rt_room(const NebulaFrameList& list, core::RtFrameInput& in) {
     const float level = 0.2126f * rt_->room[0] + 0.7152f * rt_->room[1] + 0.0722f * rt_->room[2];
     if (std::fabs(level - rt_->room_told) > 0.02f) {
         rt_->room_told = level;
-        std::fprintf(stderr, "[rt] a closed room's own light here: %.3f %.3f %.3f of the stage's white (%u draws' ambient)\n",
+        std::fprintf(stderr, "[rt] a closed room's own light here: %.3f %.3f %.3f of the stage's white (the game's light on %u draws)\n",
                      static_cast<double>(rt_->room[0]), static_cast<double>(rt_->room[1]), static_cast<double>(rt_->room[2]), draws);
     }
 }
