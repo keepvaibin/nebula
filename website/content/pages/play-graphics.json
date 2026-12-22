@@ -65,7 +65,7 @@
       "cell_4_1": "DLSS, FSR 3, XeSS, SGSR 2 and MetalFX render fewer pixels and rebuild the image. FSR 1 scales the finished image.",
       "cell_4_2": "Start at a render scale of 67%; try 58% for more speed.",
       "row_5": "Anti-aliasing",
-      "cell_5_1": "SMAA, FXAA or MSAA.",
+      "cell_5_1": "SMAA, or MSAA in the Original look.",
       "cell_5_2": "MSAA costs the most GPU time.",
       "row_6": "Curved surfaces",
       "cell_6_1": "Smoother outlines on round models.",

@@ -498,6 +498,23 @@ code, asked, out = with_gh('sh tools/release_upload.sh "$TAG" dist/Nebula-Androi
 gone = sorted(line.split()[3] for line in asked.splitlines() if line.startswith("release delete-asset"))
 check(code == 0 and gone == ["Nebula-Android.apk", "Nebula-Android.apk.sig", "SHA256SUMS"],
       "planted: a new unsigned app takes the signed app made from the old one away: %d %s %r" % (code, gone, out[-300:]))
+# The notes are checked before the draft takes them: its own step, only for a release, ahead of the draft step.
+def notes_faults(workflow):
+    at = workflow.find("      - name: The notes are finished\n")
+    draft = workflow.find("      - name: The draft release\n")
+    step = workflow[at:draft] if 0 <= at < draft else ""
+    wanted = ("if: steps.what.outputs.publish == 'true'\n", "shell: pwsh\n",
+              './tools/release_check.ps1 -ReleaseNotes ".github/release-notes/$env:VERSION.md"\n', "exit $LASTEXITCODE\n")
+    return [w.strip() for w in wanted if w not in step] + (["continue-on-error"] if "continue-on-error" in step else [])
+
+
+check(not notes_faults(WORKFLOW), "release.yml checks the notes before the draft is made: %s" % notes_faults(WORKFLOW))
+for planted, fault in (("no step", WORKFLOW.replace("name: The notes are finished", "name: Gone")),
+                       ("a dropped exit code", WORKFLOW.replace("          exit $LASTEXITCODE\n      - name: The draft release",
+                                                                "      - name: The draft release")),
+                       ("no notes named", WORKFLOW.replace("-ReleaseNotes ", "-Path "))):
+    check(notes_faults(fault), "planted: %s before the draft is refused" % planted)
+
 draft_step = step_script("The draft release")
 code, asked, _ = with_gh(draft_step, "none")
 check(code == 0 and "release create v2.0.0" in asked, "the draft step creates a missing release as a draft: %d %r" % (code, asked))
