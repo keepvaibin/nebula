@@ -426,6 +426,76 @@ void the_two_colour_blend() {
            "planted: words that are no program change nothing");
 }
 
+// A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
+// tracer has the colour at the reflection's own level, as the cook has the file's, and not the dark end's.
+void a_ramp_between_two_colours() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    const auto program_of = [&](const int (&c0)[3], const int (&c1)[3], std::uint32_t operands) {
+        std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+        program[0] = 1u;  // one stage, no colour channel
+        for (int t = 1; t <= 4; ++t) {
+            program[t] = 0x03020100u;
+        }
+        program[5] = halves(c0[0], c0[1]);
+        program[6] = halves(c0[2], 0);
+        program[7] = halves(c1[0], c1[1]);
+        program[8] = halves(c1[2], 0);
+        std::uint32_t* const stage = program.data() + kRtProgramHeadWords;
+        stage[1] = operands;
+        stage[2] = 1u << 12u | 1u << 16u;  // added, doubled, clamped
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+        return program;
+    };
+    constexpr std::uint32_t kRampOperands = 2u | 4u << 8u | 8u << 16u | 15u << 24u;  // C0, C1, the map, zero
+    constexpr int kFile[2][3] = {{30, 0, 5}, {104, 53, 0}};
+    const auto pipe = program_of(kFile[0], kFile[1], kRampOperands);
+    expect(rt_program_ramp(pipe.data(), pipe.size(), 0u) && !rt_program_ramp(pipe.data(), pipe.size(), 1u), "the pipe's stage is a ramp by its own map");
+    const auto added = program_of(kFile[0], kFile[1], 15u | 8u << 8u | 8u << 16u | 2u << 24u);
+    expect(!rt_program_ramp(added.data(), added.size(), 0u), "a map added to a colour is no ramp");
+    const auto held = program_of(kFile[0], kFile[1], 2u | 0u << 8u | 8u << 16u | 15u << 24u);
+    expect(rt_program_ramp(held.data(), held.size(), 0u) == false, "a mix with an earlier stage's colour is no ramp");
+
+    // The game's green pipe: both registers.
+    std::array<std::uint32_t, 15> green{};
+    green[0] = 3u;
+    green[1] = halves(0, 30);
+    green[2] = halves(5, 0);
+    green[3] = halves(20, 104);
+    green[4] = halves(30, 0);
+    float file[4], live[4], dark_file[4], dark_live[4];
+    expect(rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.5f, nullptr, file) && rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.5f, green.data(), live) &&
+               rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.0f, nullptr, dark_file) &&
+               rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.0f, green.data(), dark_live),
+           "the ramp evaluates");
+    pbr::SurfaceNumbers s;
+    s.gain = {file[0], file[1], file[2]};
+    s.roughness = 0.18f;
+    const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), pipe.data(), pipe.size(), 0u, green.data()));
+    const float shown[3] = {turned.gain.x + turned.base.x, turned.gain.y + turned.base.y, turned.gain.z + turned.base.z};
+    for (int c = 0; c < 3; ++c) {
+        expect(std::fabs(shown[c] - live[c]) < 0.02f, "the green pipe has the ramp's middle, channel " + std::to_string(c) + ": " + std::to_string(shown[c]) +
+                                                          " for " + std::to_string(live[c]) + ", its dark end " + std::to_string(dark_live[c]));
+    }
+    // A metal keeps the end its real reflection lies over, and so does a plate that only pales toward its edge.
+    pbr::SurfaceNumbers metal = s;
+    metal.metalness = 1.0f;
+    metal.f0_from_art = true;
+    const pbr::SurfaceRecord iron = pbr::pack_surface(metal);
+    expect(rt_record_program(iron, pipe.data(), pipe.size(), 0u, green.data()) == rt_record_live(iron, dark_file, dark_live), "a metal goes by the first colour");
+    constexpr int kPlate[2][3] = {{80, 32, 4}, {97, 68, 72}};
+    const auto plate = program_of(kPlate[0], kPlate[1], kRampOperands);
+    float plate_file[4], plate_live[4];
+    expect(rt_program_evaluate(plate.data(), plate.size(), 0u, 0.0f, nullptr, plate_file) &&
+               rt_program_evaluate(plate.data(), plate.size(), 0u, 0.0f, green.data(), plate_live),
+           "the plate evaluates");
+    const pbr::SurfaceRecord orange = pbr::pack_surface(s);
+    expect(rt_record_program(orange, plate.data(), plate.size(), 0u, green.data()) == rt_record_live(orange, plate_file, plate_live),
+           "a plate that pales goes by its first colour");
+}
+
 // One surface, one roughness and metal, whichever word a pass reads.
 void the_look_of_a_record() {
     pbr::SurfaceNumbers s;
@@ -542,6 +612,7 @@ int main(int count, char** arguments) {
     the_stage_light();
     the_live_colour();
     the_two_colour_blend();
+    a_ramp_between_two_colours();
     the_look_of_a_record();
     the_observatory_pipes();
     the_list();

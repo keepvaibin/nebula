@@ -3768,8 +3768,12 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
                 v *= scale[r];
             }
         }
-        block[3] |= kRtCoordBase;
-        std::memcpy(&block[16], base_rows, 2u * sizeof(base_rows[0]));
+        // The mesh's own coordinate as it is (most draws' whose file has no matrix for it) needs no rows.
+        constexpr float kOwn[2][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+        if (!std::equal(&base_rows[0][0], &base_rows[0][0] + 8, &kOwn[0][0])) {
+            block[3] |= kRtCoordBase;
+            std::memcpy(&block[16], base_rows, 2u * sizeof(base_rows[0]));
+        }
     }
     // Its colour map's warp (RtLook::warp_coord; rt_common.hlsli rt_warp_coordinate): its warp map's coordinate's two
     // rows as the draw moves them (words 24-31), and its warp matrix's as the draw gives it (words 32-39; the cooked
@@ -3803,8 +3807,10 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
     // means, as before).
     if (look.other_coord != 0u) {
         float other_rows[3][4]{};
-        const bool moved = !look.other_own && coordinate_rows(sources, constants.vertex_rows, rows, look.other_coord - 1u, 2u, other_rows);
-        if (look.other_own) {
+        // One with no matrix in the file has rows too: an animation may give it one.
+        const bool moved = coordinate_rows(sources, constants.vertex_rows, rows, look.other_coord - 1u, 2u, other_rows);
+        if (!moved && look.other_own) {
+            std::memset(other_rows, 0, sizeof(other_rows));
             other_rows[0][0] = other_rows[1][1] = 1.0f;
         }
         if (moved || look.other_own) {

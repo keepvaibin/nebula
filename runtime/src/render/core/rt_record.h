@@ -41,7 +41,7 @@ constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none),
 // Their low bits (the high bits a lamp's spot: rt_measure.rs spot_bits) and the spot's step in degrees (RTMT_SPOT_STEP).
 constexpr std::uint8_t kRtmtEnvCoordBits = 15u, kRtmtEnvSpaceBits = 7u;
 constexpr float kRtmtSpotStep = 3.0f;
-constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
+constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1; 0 no first coordinate of the mesh)
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
@@ -120,8 +120,8 @@ struct RtLook {
     // fifteenths of the outer), about the lamp's axis: its mesh's thinnest side, model +z (rt_glue.cpp).
     float spot_outer = 0.0f;
     float spot_inner = 0.0f;
-    // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
-    // scrolling fall's); 0 the mesh's own first.
+    // The coordinate its colour map is read through where it is the mesh's first (byte 118, from 1), moved by the rows
+    // the draw has for it (a scrolling fall's, an animation's); 0 where it is another.
     std::uint8_t base_coord = 0u;
     // Its colour map's warp (byte 119, rt_measure.rs warp: a fall's streaks moved by its warp map): the coordinate its
     // warp map is read through, from 1 (0 none), and the warp's matrix, 1 to 3. The warp's block follows its program's

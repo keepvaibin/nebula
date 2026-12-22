@@ -81,6 +81,29 @@ inline bool rt_program_head(const std::uint32_t* words, const std::uint32_t* liv
     return changed;
 }
 
+// Whether a stage of the program mixes one plain colour into another by the map numbered `env` alone: a ramp that is the
+// surface's whole look (the cook's art_split.rs Keeps::Ramp).
+inline bool rt_program_ramp(const std::uint32_t* words, std::size_t count, std::uint32_t env) {
+    if (words == nullptr || count < kRtProgramHeadWords || env > 7u) {
+        return false;
+    }
+    const std::uint32_t stages = std::min<std::uint32_t>(words[0] & 255u, kRtProgramStagesMost);
+    if (count < kRtProgramHeadWords + std::size_t{stages} * kRtProgramStageWords) {
+        return false;
+    }
+    bool written[4] = {};  // by a stage before: no longer a plain colour
+    for (std::uint32_t i = 0; i < stages; ++i) {
+        const std::uint32_t* s = words + kRtProgramHeadWords + std::size_t{i} * kRtProgramStageWords;
+        const auto plain = [&](std::uint32_t sel) { return sel == 14u || (sel < 8u && sel > 1u && !written[sel >> 1u]); };
+        const std::uint32_t a = s[1] & 15u, b = s[1] >> 8u & 15u, c = s[1] >> 16u & 15u;
+        if ((s[0] & 255u) == env && (s[2] & 255u) <= 1u && c == 8u && a != b && plain(a) && plain(b)) {
+            return true;
+        }
+        written[s[2] >> 20u & 3u] = true;
+    }
+    return false;
+}
+
 // The program at `words` (`count` words: its head and stages, rt_measure.rs program) evaluated as the cook does with
 // the map numbered `env` at `env_value` (white 1, black 0), every other map the grey `texel` (mid grey unless given) and
 // each colour channel as the rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs

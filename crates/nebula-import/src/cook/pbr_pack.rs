@@ -864,15 +864,15 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         })
         .collect();
     // A paint shows a picture's painted reflection over its colour at the reflection's own level, a metal at all of it
-    // (art_split::split_under).
+    // (art_split::at_level).
     let splits: Vec<Option<Split>> = splits
         .into_iter()
         .zip(&made)
         .zip(&ir.materials)
         .map(|((split, made), m)| match (split, made) {
-            (Some(x), Some((_, s))) if x.under_read && s.metalness == 0.0 => {
-                let again = reflection_level(laid, m, &x).and_then(|level| art_split::split_under(m, level).ok());
-                Some(again.unwrap_or(x))
+            (Some(x), Some((_, s))) if (x.under_read || x.ramp) && s.metalness == 0.0 => {
+                let level = reflection_level(laid, m, &x);
+                Some(if let Some(level) = level { art_split::at_level(m, x, level) } else { x })
             }
             (split, _) => split,
         })
@@ -928,8 +928,8 @@ impl Gathered {
             .map(|(i, m)| {
                 let split = art_split::split(m).ok()?;
                 let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
-                let again = (split.under_read && !metal).then(|| reflection_level(laid, m, &split).and_then(|level| art_split::split_under(m, level).ok()));
-                Some(again.flatten().unwrap_or(split))
+                let level = if (split.under_read || split.ramp) && !metal { reflection_level(laid, m, &split) } else { None };
+                Some(if let Some(level) = level { art_split::at_level(m, split, level) } else { split })
             })
             .collect();
         let substances: Vec<_> = made

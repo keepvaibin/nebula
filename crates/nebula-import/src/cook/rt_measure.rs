@@ -697,8 +697,8 @@ pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
 /// 103 u8 through (share of the sun x 255)
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
-/// 118 u8 base_coord (the coordinate the colour map is read through where a matrix moves the mesh's first, from 1; 0 the
-///        mesh's own first)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
+/// 118 u8 base_coord (the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
+///        another)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
 ///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5; bit 6 RTMT_ENV_ADDED)
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
@@ -810,14 +810,16 @@ pub fn env_coordinate(m: &MaterialIr, env_map: u8) -> [u8; 2] {
 }
 
 /// The coordinate the colour map (the first stage that reads a map's colour, programs.rs describe's base_slot) is read
-/// through, from 1, where it is the mesh's first coordinate moved by a matrix (two rows: a scrolling fall's, a lava's
-/// flow, a stretched tile): the tracer reads the map through the same rows the draw gives it (rt_glue.cpp
-/// rt_coordinates, rt_common.hlsli rt_base_coordinate). 0 where the mesh's own first coordinate is what it reads.
+/// through, from 1, where it is the mesh's first coordinate (two rows: a scrolling fall's, a lava's flow, a stretched
+/// tile): the tracer reads the map through the same rows the draw gives it (rt_glue.cpp rt_coordinates, rt_common.hlsli
+/// rt_base_coordinate). One with no matrix in the file is among them: an animation gives it one as it plays (the toy
+/// key's picture is four squares of colour, and the game slides it to the red one), and until then its rows are the
+/// identity. 0 where it is no first coordinate of the mesh.
 pub fn base_coordinate(m: &MaterialIr) -> u8 {
     let count = (m.pixel_stage_count as usize).min(m.stages.len());
     let Some(stage) = m.stages[..count].iter().find(|s| s.map != 0xFF && s.color_in.contains(&8)) else { return 0 };
     let Some(c) = m.coords.get(usize::from(stage.coord)) else { return 0 };
-    if c.source != 4 || c.kind != 1 || c.matrix == NONE || stage.coord == 0xFF {
+    if c.source != 4 || c.kind != 1 || stage.coord == 0xFF {
         return 0;
     }
     stage.coord + 1
@@ -1360,13 +1362,13 @@ mod tests {
         r.env_map = 1;
         let env = env_coordinate(&m, 1);
         let bytes = record(&r, [0, 0], 0, &m.swaps, [0.0; 4], 0, 0, [env[0], env[1], base_coordinate(&m), 0]);
-        assert_eq!(bytes[116..120], [2, ENV_EYE, 0, 0], "the colour map read through the mesh's own coordinate");
+        assert_eq!(bytes[116..120], [2, ENV_EYE, 1, 0], "the colour map read through the mesh's first coordinate, the material's 0, from 1");
         assert_eq!(bytes[100], 1, "env_map");
     }
 
-    /// The colour map's coordinate is in its record (byte 118) where a matrix moves the mesh's first coordinate (a
-    /// scrolling fall): its number from 1; 0 for the mesh's own coordinate, a three-row one, one from the normal, a
-    /// second coordinate set, a material whose stages read no map's colour.
+    /// The colour map's coordinate is in its record (byte 118) where it is the mesh's first (a scrolling fall's, or one an
+    /// animation gives a matrix): its number from 1; 0 for a three-row one, one from the normal, a second coordinate
+    /// set, a material whose stages read no map's colour.
     #[test]
     fn a_moved_colour_maps_coordinate_is_in_its_record() {
         use crate::cook::model_ir::{CoordIr, CoordMatrixIr};
@@ -1379,7 +1381,7 @@ mod tests {
         m.coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 4, matrix: 1 }];
         assert_eq!(base_coordinate(&m), 2, "the first colour stage's coordinate 1, from 1");
         m.coords[1].matrix = NONE;
-        assert_eq!(base_coordinate(&m), 0, "no matrix: the mesh's own coordinate");
+        assert_eq!(base_coordinate(&m), 2, "no matrix in the file: an animation gives it one");
         m.coords[1] = CoordIr { kind: 0, source: 4, matrix: 1 };
         assert_eq!(base_coordinate(&m), 0, "three rows");
         m.coords[1] = CoordIr { kind: 1, source: 5, matrix: 1 };
