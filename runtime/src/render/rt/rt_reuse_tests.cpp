@@ -1033,6 +1033,31 @@ static void a_thin_thing_keeps_its_lamp() {
     std::printf("a thin thing's lamp: tried in %.1f %% of the frames, %.1f %% off in one: %s\n", least * 100.0, stray * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
+// A lamp whose highlight the draw thinks little of (rt_lights.hlsl lamp_gloss): a quarter of what the pixel shows, for a chance of one frame in 625. Seldom
+// tried, it must stand for all of its light over time. Its place along the sum lies between two of the blue noise's 256 numbers. The fault: the tries
+// start at those numbers alone, and the lamp is tried in no frame.
+static void a_seldom_lamp_is_not_lost() {
+    constexpr float kWeighs[3] = {0.375375f, 0.0002f, 0.624425f}, kShows[3] = {0.28f, 0.25f, 0.47f};
+    constexpr uint kWithin = 4096u;
+    double got = 0.0;
+    for (uint b = 0u; b < 256u; ++b) {
+        for (uint k = 0u; k < kWithin; ++k) {
+            const float drawn = (static_cast<float>(b) + 0.5f) / 256.0f, first = g_blind ? drawn : lamp_first(drawn, (k << 20u) + (1u << 19u));
+            float so_far = 0.0f;
+            for (uint n = 0u, taken = 0u; n < 3u; ++n) {
+                so_far += kWeighs[n];
+                const uint tries = lamp_tried(so_far, 1.0f / 8.0f, first, 8u);
+                got += static_cast<double>(kShows[n] * static_cast<float>(tries - taken) / (8.0f * kWeighs[n]));
+                taken = tries;
+            }
+        }
+    }
+    got /= 256.0 * kWithin;
+    const bool good = g_blind ? got < 0.8 : std::abs(got - 1.0) < 0.002;
+    g_ok = g_ok && good;
+    std::printf("a lamp tried once in 625 frames: %.1f %% of the light over time: %s\n", got * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
 // What a draw goes by is what each lamp lays, not a guess by how near and how strong it is (rt_lights.hlsl lamp_weighs). A glowing body's face: its own
 // lamp, the nearest of all, lights nothing there; a beam from far off lays the most; 200 small ones lay a little. The fault: the guess. The own
 // lamp takes nearly every try and brings nothing, and the beam, a thousandth of what it lays by the guess, is a rare find.
@@ -1530,6 +1555,7 @@ int main() {
         a_crowded_tile_keeps_its_lamp();
         a_thin_thing_keeps_its_lamp();
         a_lamp_that_brings_nothing_takes_no_try();
+        a_seldom_lamp_is_not_lost();
         shadow_passes();
         light_gone();
         shadows();
