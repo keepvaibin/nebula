@@ -1352,12 +1352,20 @@ if(Python3_EXECUTABLE)
     execute_process(COMMAND "${Python3_EXECUTABLE}" -I -c "import numpy, PIL, pytest" RESULT_VARIABLE galaxy_judges_missing
         OUTPUT_QUIET ERROR_QUIET)
     if(NOT galaxy_judges_missing)
-        add_test(NAME galaxy_rt_judges_tests
+        # The judges' own tests take minutes in one process: tools/verify/v2_judges/groups.py shares them out into groups that
+        # run side by side, and its test_groups.py proves the groups together hold every test.
+        set(galaxy_judge_dir "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${galaxy_judge_dir}/groups.py")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -B -I -c
+                "import sys; sys.path.insert(0, sys.argv[1]); import groups; print(';'.join(groups.groups()), end='')" "${galaxy_judge_dir}"
+            OUTPUT_VARIABLE galaxy_judge_groups COMMAND_ERROR_IS_FATAL ANY)
+        foreach(group IN LISTS galaxy_judge_groups)
+            add_test(NAME galaxy_rt_judge_${group}_tests
+                COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/groups.py" ${group})
+        endforeach()
+        add_test(NAME galaxy_rt_judge_groups_tests
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I -m pytest -q -p no:cacheprovider
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_judges.py")
-        add_test(NAME galaxy_rt_judge_run_tests
-            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I -m pytest -q -p no:cacheprovider
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_gpu_verify.py")
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_groups.py")
         add_test(NAME galaxy_rt_verify_tests
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/rt_verify_test.py")
         add_test(NAME galaxy_rt_shimmer_judge_tests

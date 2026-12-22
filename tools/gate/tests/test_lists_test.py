@@ -11,6 +11,7 @@ The judges of traced pictures had tests that no gate ran: they ran when somebody
 import inspect
 import pathlib
 import re
+import runpy
 import sys
 
 TREE = pathlib.Path(__file__).resolve().parents[3]
@@ -34,6 +35,17 @@ def python_tests(tree):
 def ctest_scripts(texts):
     """The tools/... files that an add_test of these CMake texts names."""
     return {"tools/" + m for text in texts for block in ADD_TEST.findall(text) for m in re.findall(r"tools/([\w./-]+\.py)", block)}
+
+
+def grouped(tree, started):
+    """The test files an add_test starts through a groups.py: those its groups name (test_groups.py beside it proves them)."""
+    out = set()
+    for script in started:
+        if script.endswith("/groups.py"):
+            folder = (tree / script).parent
+            said = runpy.run_path(str(tree / script))["groups"]()
+            out |= {(folder / file).relative_to(tree).as_posix() for file, _, _ in said.values()}
+    return out
 
 
 def cmake_texts(tree):
@@ -64,7 +76,8 @@ def main():
     names = python_tests(TREE)
     if len(names) < 100:
         bad.append("only %d Python tests were found" % len(names))
-    bad += unstarted(names, gate_runs | ctest_scripts(cmake_texts(TREE)) | set(NOT_A_TEST))
+    started = ctest_scripts(cmake_texts(TREE))
+    bad += unstarted(names, gate_runs | started | grouped(TREE, started) | set(NOT_A_TEST))
     bad += ["%s is not there any more" % n for n in NOT_A_TEST if not (TREE / n).is_file()]
     cargo = inspect.getsource(gate.rust_tests)
     held = crates(TREE)
