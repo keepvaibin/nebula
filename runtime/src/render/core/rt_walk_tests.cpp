@@ -1367,7 +1367,10 @@ bool the_water_rings_are_traced_under_their_draw() {
                      "the table counts the placed rings");
         // rt_common.hlsli's layout: a head of four words, four a ring (its rows, their count, its body's words), then the sea's.
         constexpr std::size_t kHead = 4u, kRing = 4u, kSea = sizeof(water::SeaFieldC) / 4u, kBody = sizeof(water::SeaBodyC) / 4u;
-        bool rings_only = rings.size() > 4u, rows_inside = rings.size() > 4u, unit = true, bodies = rings.size() > 4u, along = true;
+        // A channel's normal is as long as its bank is far (water_waves.h ring_normal, read back by ring_bank_of): the golden ring is
+        // 1200 from its rail to its bank at every point. A bowl's is unit.
+        constexpr float kBank = 1200.0f;
+        bool rings_only = rings.size() > 4u, rows_inside = rings.size() > 4u, told = true, bodies = rings.size() > 4u, along = true;
         std::uint32_t flat = 0u, rails = 0u;
         for (std::uint32_t n = 0; rings_only && n < placed.size(); ++n) {
             rings_only = (placed[n].from == rt::kPlaceFromViewAt) == (n - rings[0] < rings[1]);
@@ -1387,11 +1390,13 @@ bool the_water_rings_are_traced_under_their_draw() {
                 const float here = std::bit_cast<float>(rings[at + r * 8u + 3u]);
                 along = along && here > before && (r != 0u || here == 0.0f);
                 before = here;
-                unit &= std::fabs(n3[0] * n3[0] + n3[1] * n3[1] + n3[2] * n3[2] - 1.0f) < 1e-3f;
+                const float far_ = std::sqrt(n3[0] * n3[0] + n3[1] * n3[1] + n3[2] * n3[2]) - 1.0f;
+                told &= std::fabs(far_ - (rows == 1u ? 0.0f : kBank * water::kRingBankShare)) < 1e-3f;
             }
         }
         ok &= expect(rings_only, "the instances the table names are the rings, every one and no other");
-        ok &= expect(rows_inside && unit, "each ring's rows lie in the table, each with a unit normal");
+        ok &= expect(rows_inside, "each ring's rows lie in the table");
+        ok &= expect(told, "a bowl's normal is unit, a channel's says how far its bank is");
         ok &= expect(along, "each row says how far along its rail it stands");
         ok &= expect(bodies, "each ring names its own body's words, and the head the sea's, once the waves are made");
         const auto item_ring = [&](std::uint32_t id) { return table_word(id, kRtItemRingWord); };
