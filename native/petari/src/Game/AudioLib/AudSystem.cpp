@@ -177,6 +177,7 @@ void AudSystem::frameWork() {
     mRhythmMeSystem->update();
     mRemixMgr->update();
     mAudience.beginFrame();
+    updateOutputMode();  // the player's speakers or the device may have changed; sent on a change only
     SoundManager::calc();
     mixOut();
     mSoundObjHolder->update();
