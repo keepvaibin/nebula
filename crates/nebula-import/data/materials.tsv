@@ -3085,7 +3085,7 @@ d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near 
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
-d68be37ac4bb5c6a		steel	rough=0.45	verified	the thorns are a dull grey steel in the game; polished, they mirrored black space and stood blue-black	flexiblesandplanet/TogeMat_v
+d68be37ac4bb5c6a		steel		verified		flexiblesandplanet/TogeMat_v
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		proposed	a jellyfish's body	jellyfish/JellyFish1_v
@@ -3431,15 +3431,15 @@ ec746bdf89f01305		rock		verified		iceringfireplanet/Stone_v +2
 ec763f1c3406bbc0		sand		verified		foresthomeplanet/sand_v
 ec7cfb84370b273c		gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
 ec7cfb84370b273c	assemblyblockplanet/CryB_v	paint-matte	albedo=0.03,0.03,0.035	verified	the dark bed under a crystal floor; the dark bed under a crystal floor; one plain colour on many models; on this one it is paint matte
-ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(2)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(3)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(4)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.35,0.7,0.8	verified	a crystal box: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(2)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(3)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(4)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	elementblockfire/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblockmetal/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblocksmash/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
