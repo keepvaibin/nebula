@@ -28,7 +28,14 @@ struct RtStageRecord {
     pbr::float3 sky;                                // its sky's mean light with its bodies left out, 1 = 100 cd/m2
     float white_low = 0.0f, white_high = 0.0f;      // the least and the most luminance the eye settles to as white, cd/m2
     float lighting = 0.0f;                          // the lighting sky's least mean, cd/m2 (celestial.tsv lighting)
+    // A room (no sun): its light falls from above. Where a portal of it comes from above (toward.y at least
+    // kRtPortalFromAbove) the brightest such is `key`, traced as a sun is, soft by the portal's width: what stands in the
+    // room casts a shadow. A room of level windows alone keeps its even light.
+    bool room = false;
 };
+inline constexpr float kRtPortalFromAbove = 0.25f;
+// The key of a room by its portals (none: unchanged).
+void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> portals) noexcept;
 
 // The luminance that is white on a stage with no record (a mod's): the sky picture's own unit.
 inline constexpr float kRtWhiteDefault = 100.0f;

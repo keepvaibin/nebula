@@ -14,6 +14,21 @@
 
 namespace galaxy::render::core {
 
+void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> portals) noexcept {
+    record.room = record.key.body == pbr::kNoSun;
+    if (!record.room) {
+        return;
+    }
+    float most = 0.0f;
+    for (const pbr::CelestialPortal& p : portals) {
+        const float light = 0.2126f * p.illuminance.x + 0.7152f * p.illuminance.y + 0.0722f * p.illuminance.z;
+        if (p.toward.y >= kRtPortalFromAbove && light > most) {
+            most = light;
+            record.key = {p.toward, p.angular_radius, p.illuminance, 0u, pbr::CelestialKind::AuthoredSkySun, false};
+        }
+    }
+}
+
 bool RtSurfaces::open(std::string_view bytes, std::string& why) {
     pak_.reset();
     stages_.clear();
@@ -37,6 +52,7 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
             return false;
         }
         RtStageRecord record{light->key(), {}, stage.celestial.exposure_low, stage.celestial.exposure_high, stage.sky.lighting};
+        rt_room_key(record, stage.celestial.portals());
         if (stage.celestial.sky_radiance < pak->skies().size()) {
             const pbr::float3 fill = pak->skies()[stage.celestial.sky_radiance].fill;
             const float scale = stage.celestial.sky_scale / 100.0f;

@@ -118,7 +118,7 @@ FactoryGalaxy	portal	0 -0.0249 -0.9997	10	105 112 120						the window in the -z 
 FactoryGalaxy	portal	0 -0.2995 0.9541	10	105 112 120						the window in the +z wall, as the room's picture has it
 FactoryGalaxy	portal	0.9865 -0.1622 -0.0228	10	105 112 120						the window in the +x wall, as the room's picture has it
 FactoryGalaxy	portal	-0.9865 -0.1622 -0.0228	10	105 112 120						the window in the -x wall, as the room's picture has it
-DarkRoomGalaxy	interior				darknessroomair		20 70			a dark room: lit by its own lamps and the light's edge
-DarkRoomGalaxy	portal	0 0.97 0.2431	20	4 14 4						the faint green of the room's haze, from above
-LibraryRoom	interior						35 100			a closed room: fire and lamps
+DarkRoomGalaxy	interior				darknessroomair		20 70		1.6	a dark room: lit by its own lamps and the light's edge
+DarkRoomGalaxy	portal	0 0.97 0.2431	20	14 15 14						the room's haze from above, near white: its main light, so what stands on the floor casts a soft shadow
+LibraryRoom	interior						35 100		2.8	a closed room: fire and lamps
 LibraryRoom	portal	0 0.5 -0.866	12	28 32 40						its window, on the bearing of the Observatory's sun and out of it

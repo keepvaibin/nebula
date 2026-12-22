@@ -19,4 +19,14 @@ float rt_lamp_falloff(float far2, float near2, float reach2) {
     return near2 > 0.0f ? near2 / (far2 + near2) * rt_reach_window(far2, reach2) : 0.0f;
 }
 
+// A hot body's three bytes on the plain route are its light, linear (rt_record.h rt_hot_emission_bytes): its strength is
+// the most of them, 0 where the game has faded its glow to black, and its hue them over rt_hot_over of it, never over 0.
+float rt_hot_peak(float r, float g, float b) {
+    const float most = max(r, max(g, b));
+    return most > 0.002f ? most : 0.0f;
+}
+float rt_hot_over(float peak) {
+    return max(peak, 1e-4f);
+}
+
 #endif

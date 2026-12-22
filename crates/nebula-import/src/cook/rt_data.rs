@@ -380,7 +380,7 @@ mod tests {
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
-        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.00003" && stages.cell(r, "air colour") == "1 0.8 0.55"));
+        assert!(stages.find("SandClockGalaxy").is_some_and(|r| stages.cell(r, "air") == "0.0000015" && stages.cell(r, "air colour") == "1 0.78 0.45"), "thin golden dust");
         assert!(stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "air") == "0"));
         assert!(stages.rows.iter().all(|r| !stages.cell(r, "air colour").is_empty()), "every stage's air colour given");
         assert!(stages.find("HeavenlyBeachGalaxy").is_some_and(|r| stages.cell(r, "wave scale") == "0.45"));
@@ -638,7 +638,7 @@ mod tests {
         let stages = merge(Table::Stages, STAGES, "stage\twater clear\nSurfingLv1Galaxy\t900\n", "p").unwrap();
         let parsed = parse(Table::Stages, &stages, "m", false).unwrap();
         let row = parsed.find("SurfingLv1Galaxy").unwrap();
-        assert_eq!((parsed.cell(row, "water clear"), parsed.cell(row, "air")), ("900", "0.00003"));
+        assert_eq!((parsed.cell(row, "water clear"), parsed.cell(row, "air")), ("900", "0.0000015"));
         assert_eq!(stages.lines().count(), STAGES.lines().count());
         let effects = merge(Table::Effects, EFFECTS, "effect\tluminance\n2PGlowActiveLoop00\t450\n", "p").unwrap();
         let parsed = parse(Table::Effects, &effects, "m", false).unwrap();

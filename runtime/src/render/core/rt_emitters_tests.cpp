@@ -18,11 +18,13 @@
 
 // The lamps' falloff, the shaders' own text (runtime/shaders/rt/rt_falloff.hlsli), run here.
 namespace shader_text {
+using std::max;
 inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
 #include "../../../shaders/rt/rt_falloff.hlsli"
 }  // namespace shader_text
 
 namespace {
+
 
 // Every allocation the test process makes, counted (the bin must make none once its scratch is warm).
 std::atomic<std::uint64_t> g_allocations{0};
@@ -1052,8 +1054,18 @@ void test_each_light_once() {
            "a sparkle whose owner's surface shines adds no lamp");
 }
 
+// A hot body whose glow the game has faded to black gives no light and no 0/0 (rt_falloff.hlsli, the shaders' text).
+void test_a_faded_glow() {
+    using shader_text::rt_hot_over;
+    using shader_text::rt_hot_peak;
+    const float faded = rt_hot_peak(0.0f, 0.0f, 0.0f);
+    expect(faded == 0.0f && 0.0f / rt_hot_over(faded) == 0.0f, "a glow faded to black: no light, and its hue a number");
+    expect(rt_hot_peak(3.0f, 1.0f, 0.5f) == 3.0f && rt_hot_over(3.0f) == 3.0f, "a lit one: its strength the most of its bytes");
+}
+
 int main() {
     test_each_light_once();
+    test_a_faded_glow();
     test_light_is_in_the_stages_white();
     test_beam_lists_all_it_lights();
     test_chain_turns_with_its_part();

@@ -5913,7 +5913,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     const float world_up[3] = {0.0f, 1.0f, 0.0f};
     float up_eye[3], bright[3]{};
     to_eye(world_up, up_eye);
-    if (record && record->key.body == pbr::kNoSun) {
+    if (record && record->room) {
         std::copy_n(up_eye, 3u, bright);
     } else if (rt_->sky_sun_stage == stage_hash && vector_length(rt_->sky_sun) > 1e-3f) {
         to_eye(rt_->sky_sun, bright);

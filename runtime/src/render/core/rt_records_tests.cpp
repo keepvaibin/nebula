@@ -193,6 +193,34 @@ void the_sky_glow() {
            "brighter toward its brightest part");
 }
 
+// A room has no sun: the brightest of its portals from above is its key, traced as a sun is, so what stands in it casts
+// a shadow. Level windows give none; a stage with a sun keeps it.
+void the_room_key() {
+    const auto portal = [](pbr::float3 toward, float radius, float lux) {
+        pbr::CelestialPortal p;
+        p.toward = toward;
+        p.angular_radius = radius;
+        p.illuminance = {lux, lux, lux};
+        return p;
+    };
+    const pbr::CelestialPortal ways[3] = {portal({0.0f, 0.0f, 1.0f}, 0.17f, 100.0f), portal({0.0f, 0.97f, 0.2431f}, 0.35f, 14.0f),
+                                          portal({0.0f, 0.5f, -0.866f}, 0.2f, 5.0f)};
+    RtStageRecord room;
+    room.key.body = pbr::kNoSun;
+    rt_room_key(room, std::span(ways));
+    expect(room.room && room.key.body != pbr::kNoSun && room.key.toward.y == 0.97f && room.key.angular_radius == 0.35f && room.key.illuminance.x == 14.0f,
+           "the brightest portal from above is the room's key, at its own width and light");
+    RtStageRecord level;
+    level.key.body = pbr::kNoSun;
+    rt_room_key(level, std::span(ways, 1u));
+    expect(level.room && level.key.body == pbr::kNoSun, "a room of level windows keeps its even light");
+    RtStageRecord lit;
+    lit.key.body = 0u;
+    lit.key.toward = {0.0f, 1.0f, 0.0f};
+    rt_room_key(lit, std::span(ways));
+    expect(!lit.room && lit.key.toward.y == 1.0f, "a stage with a sun is no room");
+}
+
 void the_live_colour() {
     pbr::SurfaceNumbers s;
     s.gain = {0.5f, 0.25f, 1.0f};
@@ -580,6 +608,7 @@ int main(int count, char** arguments) {
     the_pak(section_of(arguments[1]));
     the_stage_light();
     the_sky_glow();
+    the_room_key();
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();

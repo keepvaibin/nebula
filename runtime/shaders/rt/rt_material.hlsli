@@ -9,6 +9,7 @@
 
 #include "rt_frame.hlsli"
 #include "rt_offset.hlsli"
+#include "rt_falloff.hlsli"
 #include "shade_core.hlsli"
 #include "../pbr/surface_record.hlsli"
 
@@ -136,9 +137,9 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.art = rt_plain_art(shines ? float3(0.0f, 0.0f, 0.0f) : colour, vertex);
         // A hot body's three bytes are its light already linear (rt_glue rt_hot_emission_bytes), not the display's value:
         // its hue is encoded for the art's route, which decodes it, so it is converted once, as on the record's route.
-        const bool hot = (w0.y & kRtItemHot) != 0u && !dark;
-        const float peak = max(own.r, max(own.g, own.b));
-        m.light = rt_plain_art(dark ? colour : hot ? pbr_srgb_encode(own / peak) : own / strength, vertex);
+        const bool hot = (w0.y & kRtItemHot) != 0u;
+        const float peak = rt_hot_peak(own.r, own.g, own.b);  // faded to black: no light
+        m.light = rt_plain_art(hot ? pbr_srgb_encode(own / rt_hot_over(peak)) : dark ? colour : own / strength, vertex);
         m.s.albedo = pbr_srgb_decode(m.art.gain);
         m.s.roughness = float(w2.w >> 16u & 255u) / 255.0f;
         m.s.metalness = float(w2.w >> 24u) / 255.0f;
@@ -160,7 +161,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.s.scatter = float3(0.0f, 0.0f, 0.0f);
         m.s.film_nm = 0.0f;
         m.s.fibre = 0.0f;
-        const float lit = !glows || (dark && !shines) ? 0.0f : being ? 1.0f : hot ? peak : strength;
+        const float lit = !glows || (dark && !shines) ? 0.0f : hot && (peak == 0.0f || !being) ? peak : being ? 1.0f : strength;
         m.s.emission = float3(lit, lit, lit);
         const uint map = w2.x == 0xFFFFFFFFu ? kPbrNoTexture : (w2.x & kPbrNoTexture) | 1u << 23u | 1u << 25u;
         m.maps = uint4(map, kPbrNoTexture, kPbrNoTexture, map);
