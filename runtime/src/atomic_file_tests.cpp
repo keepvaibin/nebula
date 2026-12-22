@@ -20,7 +20,6 @@
 #include <chrono>
 #include <new>
 #include <string>
-#include <thread>
 
 namespace {
 
@@ -148,6 +147,7 @@ bool test_stale_temporaries(const std::filesystem::path& root) {
 struct RetryLog {
     unsigned retries = 0u;
     unsigned long last_error = 0u;
+    HANDLE let_go_at_second = INVALID_HANDLE_VALUE;
 };
 
 HANDLE hold_without_delete_sharing(const std::filesystem::path& path) {
@@ -155,36 +155,31 @@ HANDLE hold_without_delete_sharing(const std::filesystem::path& path) {
                        nullptr);
 }
 
-// SV1, planted: another program holds the destination open for 120 ms. The replace is refused (a sharing violation),
-// tried again 50 ms apart, and succeeds once the holder lets go; the old text is never half replaced.
+// SV1, planted: another program holds the destination open until the second retry begins (told by time, it let go before
+// the first try on a PC whose drive was busy). The replace is refused (a sharing violation), tried again 50 ms apart, and
+// succeeds once the holder lets go; the old text is never half replaced.
 bool test_transient_lock_retries(const std::filesystem::path& root) {
     const auto target = root / "transient.ini";
     bool passed = expect(galaxy::io::write_file_atomically(target, "generation=1\n"), "transient fixture written");
     HANDLE held = hold_without_delete_sharing(target);
     passed &= expect(held != INVALID_HANDLE_VALUE, "transient fixture is held open");
-    std::thread releaser([held] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
-        (void)CloseHandle(held);
-    });
     RetryLog log;
+    log.let_go_at_second = held;
     galaxy::io::detail::AtomicWriteHooks hooks;
     hooks.user = &log;
     hooks.on_replace_retry = [](void* user, unsigned retry, unsigned long error) {
         auto& entry = *static_cast<RetryLog*>(user);
         entry.retries = retry;
         entry.last_error = error;
+        if (retry == 2u) (void)CloseHandle(entry.let_go_at_second);
     };
-    const auto start = std::chrono::steady_clock::now();
     const bool replaced = galaxy::io::detail::write_file_atomically_with_hooks(target, "generation=2\n", hooks);
-    const auto took = std::chrono::steady_clock::now() - start;
-    releaser.join();
+    if (log.retries < 2u) (void)CloseHandle(held);
     passed &= expect(replaced && read_text(target) == "generation=2\n",
                      "a destination held open for a moment is replaced once it is let go");
-    passed &= expect(log.retries >= 1u && log.retries <= galaxy::io::kReplaceRetries,
-                     "the refused replace was tried again, within the bound");
+    passed &= expect(log.retries == 2u, "the refused replace was tried again until the holder let go, and no more");
     passed &= expect(log.last_error == ERROR_SHARING_VIOLATION || log.last_error == ERROR_ACCESS_DENIED,
                      "the refusal retried is a sharing violation or access denied");
-    passed &= expect(took < std::chrono::milliseconds(1000), "the retries end soon after the holder lets go");
     return passed;
 }
 

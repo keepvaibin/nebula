@@ -14,6 +14,8 @@ fails. No GitHub, no release key.
 import os
 import pathlib
 import re
+import shutil
+import tarfile
 import subprocess
 import sys
 import tempfile
@@ -101,6 +103,67 @@ with tempfile.TemporaryDirectory(prefix="sign-release-check-") as folder:
     check("unfinished=False" in said, "planted: notes the release check refuses stop the signing too: %r" % said[-400:])
     check(said.count("notsigned=True skipdefender=False noterms=False") == 3,
           "the whole check runs, with Defender and the private terms, told the packages are not signed yet: %r" % said[-400:])
+
+# The whole script, run on a release of one package: a throwaway key pair, a stand-in gh, the real release_verdict.py.
+# A package no test is of, or whose tests are of other programs, is signed by nothing; only a green verdict signs.
+GH = r"""@echo off
+python -X utf8 -I "%~dp0gh.py" %*
+"""
+GH_PY = r"""import json, pathlib, shutil, sys
+here = pathlib.Path(__file__).parent
+args = sys.argv[1:]
+with open(here / "asked.txt", "a", encoding="utf-8") as f:
+    f.write(" ".join(args) + "\n")
+assets = sorted(p.name for p in (here / "assets").iterdir())
+if args[0] == "api":
+    print("a" * 40)
+elif args[:2] == ["release", "view"]:
+    print("\n".join(assets) if "assets" in args else "finished notes")
+elif args[:2] == ["release", "download"]:
+    shutil.copy(here / "assets" / args[args.index("--pattern") + 1], args[args.index("--dir") + 1])
+"""
+
+
+def whole_script(green, script_text):
+    with tempfile.TemporaryDirectory(prefix="sign-release-run-") as folder:
+        root = pathlib.Path(folder)
+        for name in ("installer", "tools/fleet", "bin/assets", "evidence", "temp"):
+            (root / name).mkdir(parents=True)
+        (root / "installer" / "sign-release.ps1").write_text(script_text, encoding="utf-8")
+        shutil.copy(SCRIPT.parent / "authenticode.ps1", root / "installer")
+        shutil.copy(SCRIPT.parent.parent / "tools" / "fleet" / "verdict.py", root / "tools" / "fleet")
+        shutil.copy(SCRIPT.parent.parent / "tools" / "release_cases.json", root / "tools")
+        if green:
+            (root / "tools" / "release_verdict.py").write_text("print('GREEN')\n", encoding="utf-8")
+        else:
+            shutil.copy(SCRIPT.parent.parent / "tools" / "release_verdict.py", root / "tools")
+        (root / "tools" / "release_check.ps1").write_text("exit 0\n", encoding="utf-8")
+        (root / "bin" / "gh.cmd").write_text(GH, encoding="ascii")
+        (root / "bin" / "gh.py").write_text(GH_PY, encoding="utf-8")
+        with tarfile.open(root / "bin" / "assets" / "Nebula-Linux-x64.tar.gz", "w:gz") as t:
+            program = root / "temp" / "nebula"
+            program.write_bytes(b"a program")
+            t.add(program, "Nebula-2.0.0-linux-x64/files/nebula")
+        key = root / "temp" / "key.xml"
+        make = ("$r = New-Object Security.Cryptography.RSACryptoServiceProvider 2048; $r.PersistKeyInCsp = $false; "
+                "Set-Content -LiteralPath '%s' $r.ToXmlString($true); Set-Content -LiteralPath '%s' $r.ToXmlString($false)"
+                % (key, root / "installer" / "release-public-key.xml"))
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", make], check=True, capture_output=True)
+        env = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ.get("PATH", ""), TEMP=str(root / "temp"),
+                   TMP=str(root / "temp"))
+        done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / "installer" / "sign-release.ps1"),
+                               "-Tag", "v2.0.0", "-Evidence", str(root / "evidence"), "-SigningKey", str(key)],
+                              capture_output=True, text=True, env=env, cwd=folder)
+        asked = (root / "bin" / "asked.txt").read_text(encoding="utf-8") if (root / "bin" / "asked.txt").is_file() else ""
+        return done.stdout + done.stderr, asked
+
+
+source = SCRIPT.read_text(encoding="utf-8")
+said, asked = whole_script(False, source)
+check("Nothing was signed. Not tested as they are: Nebula-Linux-x64.tar.gz" in " ".join(said.split()) and "release upload" not in asked,
+      "a package no test is of is not signed and nothing is uploaded: %r / %r" % (said[-500:], asked))
+said, asked = whole_script(True, source)
+check("release upload" in asked and "SHA256SUMS" in asked, "a package tested as it is goes on to be signed: %r / %r" % (said[-500:], asked))
 
 text = SCRIPT.read_text(encoding="utf-8")
 check("'--json', 'body', '--jq', '.body'" in text, "the notes it checks are the draft release's own text")

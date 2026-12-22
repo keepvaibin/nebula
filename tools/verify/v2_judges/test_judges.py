@@ -10,6 +10,7 @@ mutation_check.py proves the other way round: each judge loosened or turned abou
 from __future__ import annotations
 
 import math
+import zlib
 import os
 import pathlib
 import re
@@ -35,11 +36,22 @@ from verdict import WHOLE, Finding, Region, Report  # noqa: E402
 REQUIRED = os.environ.get("NEBULA_V2_PICTURES") == "required"
 
 
+# "k/n": only the k'th of n shares of the cases is judged here (groups.py runs the shares side by side); "": all of them.
+SHARE = os.environ.get("NEBULA_JUDGE_SHARE", "")
+
+
+def mine(name: str) -> bool:
+    if not SHARE:
+        return True
+    k, n = map(int, SHARE.split("/"))
+    return zlib.crc32(name.encode()) % n == k
+
+
 @pytest.fixture(scope="session")
 def results(request):
     names = [item.callspec.params["name"] for item in request.session.items if "name" in getattr(getattr(item, "callspec", None), "params", {})]
     whole = any(item.name in ("test_judging_twice_gives_one_answer", "test_the_limit_shown_is_the_limit_judged") for item in request.session.items)
-    return calibration.judge_all(None if whole or not names else sorted(set(names)))
+    return calibration.judge_all(sorted(filter(mine, CASES)) if whole or not names else sorted(set(names)))
 
 
 def need(results, name):
@@ -53,7 +65,7 @@ def need(results, name):
 
 # ---- the table ------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", [n for n, c in CASES.items() if c.fails])
+@pytest.mark.parametrize("name", [n for n, c in CASES.items() if c.fails and mine(n)])
 def test_a_fault_is_caught(results, name):
     """Each defect fails its own check, clearly, and the finding says where."""
     by_check = {f.check: f for f in need(results, name)}
@@ -67,7 +79,7 @@ def test_a_fault_is_caught(results, name):
         assert f.line().startswith("FAIL " + check) and f.advice, f.line()
 
 
-@pytest.mark.parametrize("name", [n for n, c in CASES.items() if not c.fails])
+@pytest.mark.parametrize("name", [n for n, c in CASES.items() if not c.fails and mine(n)])
 def test_a_clean_picture_passes(results, name):
     for f in need(results, name):
         assert f.ok, f.line()
@@ -134,7 +146,7 @@ def test_the_limit_shown_is_the_limit_judged(results):
 
 
 def test_judging_twice_gives_one_answer(results):
-    names = [n for n, c in CASES.items() if c.source == "made"][::5]
+    names = [n for n in [n for n, c in CASES.items() if c.source == "made"][::5] if mine(n)]
     again = calibration.judge_all(names, workers=1)
     for name in names:
         first, second = [(f.check, f.value, f.box) for f in results[name][0]], [(f.check, f.value, f.box) for f in again[name][0]]

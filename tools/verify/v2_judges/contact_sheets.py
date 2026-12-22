@@ -211,7 +211,7 @@ def looks_sheet(path, title: str, original, enhanced, traced, reference, reports
         for (_, label, rgb), x in zip(names + (("reference", "Reference", reference),), columns):
             crop = None if rgb is None else _same_size(rgb, reference)[part]
             _frame(sheet, draw, crop, x, third, width, rest, f"{label}, 1:1 at {x0}, {y0}")
-    sheet.save(path)
+    sheet.save(path, compress_level=1)
     return measures
 
 
@@ -227,7 +227,7 @@ def milestone_sheet(path, title: str, looks: list, rows: list, reports: dict | N
     for r, (name, one) in enumerate(rows):
         for c, (key, label) in enumerate(looks):
             _frame(sheet, draw, one.get(key), GAP + c * (width + GAP), BAR + GAP + r * (tall + 46 + GAP), width, tall, f"{label}: {name}", report=reports.get(key))
-    sheet.save(path, compress_level=4)
+    sheet.save(path, compress_level=1)
 
 
 def before_after_sheet(path, title: str, before, after, report_before: Report | None = None, report_after: Report | None = None, about: str = "",
@@ -278,7 +278,7 @@ def before_after_sheet(path, title: str, before, after, report_before: Report | 
             draw.text((x + 12, HEIGHT - GAP - 34), f"and {len(rows) - room} more in the report", font=font(24), fill=SOFT)
         if not rows:
             draw.text((x + 12, low + 84), "not judged", font=font(26), fill=SOFT)
-    sheet.save(path)
+    sheet.save(path, compress_level=1)
     return found
 
 

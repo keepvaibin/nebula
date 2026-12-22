@@ -18,9 +18,11 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <thread>
 #include <variant>
@@ -566,13 +568,19 @@ std::string format_time(std::int64_t seconds) {
 }
 
 // update-check.json as it is on disk. Called with the service's lock released: a read never holds it (P-307).
-Kept read_kept(const std::filesystem::path& path) {
+// Nothing when the file is there and cannot be read now (another program holds it): what it says (the check turned off, a
+// version skipped) is neither taken for the defaults nor written over, and it is read again when next asked for.
+std::optional<Kept> read_kept(const std::filesystem::path& path) {
     Kept kept;
     if (path.empty()) return kept;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return kept;
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (text.size() > kMaxListingBytes) return kept;
+    std::string text;
+    const io::ReadResult result = io::read_file(path, text);
+    if (result == io::ReadResult::Held) {
+        io::hold_writes(path);
+        return std::nullopt;
+    }
+    io::allow_writes(path);
+    if (result != io::ReadResult::Found || text.size() > kMaxListingBytes) return kept;
     if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);  // a byte order mark
     Json root;
     if (!JsonReader(text).read(root) || !std::holds_alternative<JsonObject>(root.value)) return kept;
@@ -606,7 +614,7 @@ void load_kept(Service& s) {
         if (s.kept) return;
         path = cache_path(s);
     }
-    Kept read = read_kept(path);
+    std::optional<Kept> read = read_kept(path);
     std::lock_guard lock(s.mutex);
     if (!s.kept) s.kept = std::move(read);
 }
@@ -734,12 +742,12 @@ void begin(std::string_view installed_version) {
         if (s.check) return;
         path = cache_path(s);
     }
-    Kept read = read_kept(path);  // the disk, with the lock released
+    std::optional<Kept> read = read_kept(path);  // the disk, with the lock released
     std::lock_guard lock(s.mutex);
     if (s.check) return;
     s.installed = std::string(installed_version);
     s.asset = detail::platform_asset(is_beta(installed_version));
-    if (s.asset.empty()) return;
+    if (s.asset.empty() || !read) return;  // held: whether the player turned the check off is not known, so none is made
     s.kept = std::move(read);
     const Kept& kept = *s.kept;
     const std::int64_t now = now_seconds();
@@ -779,7 +787,8 @@ void skip(std::string_view version) {
     Service& s = service();
     load_kept(s);
     std::unique_lock lock(s.mutex);
-    Kept kept = s.kept ? *s.kept : Kept{};
+    if (!s.kept) return;  // held: nothing is known to add the skip to, and nothing is written
+    Kept kept = *s.kept;
     if (!kept.readable) kept.checked = 0;  // no answer yet: the next start checks
     if (!kept.skipped.empty() && compare_versions(kept.skipped, version) >= 0) return;
     kept.skipped = std::string(version);
@@ -792,14 +801,13 @@ bool check_enabled() {
     Service& s = service();
     load_kept(s);
     std::lock_guard lock(s.mutex);
-    return !s.kept || s.kept->enabled;
+    return s.kept && s.kept->enabled;  // held: Nebula does not check by itself
 }
 
 namespace {
 // With s.mutex held. False: that is the answer already.
 bool take_check_enabled(Service& s, bool on) {
-    if (!s.kept) s.kept = Kept{};
-    if (s.kept->enabled == on) return false;
+    if (!s.kept || s.kept->enabled == on) return false;  // held: the file's switch stays as the player left it
     s.kept->enabled = on;
     if (!s.kept->readable) s.kept->checked = 0;  // no answer yet: the next start checks
     return true;
@@ -852,7 +860,6 @@ bool check_now(std::string_view installed_version) {
         s.asset = detail::platform_asset(is_beta(installed_version));
     }
     if (s.asset.empty()) return false;
-    if (!s.kept) s.kept = Kept{};  // load_kept above read the file; set again meanwhile (reset): an empty answer
     start_check(s);
     return true;
 }
@@ -1146,18 +1153,82 @@ bool flush_tree(const std::filesystem::path& folder) {
 }
 
 // As installer/native/setup_engine.cpp snapshot::Take keeps them: the folder's name, what is in it and how many are kept.
+namespace {
+
+// The copies in update-backup, newest first: the folders named for a version (a number first). A half copy (.partial) and a
+// folder of another name are none.
+std::vector<std::filesystem::path> kept_copies(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    std::vector<std::pair<fs::file_time_type, fs::path>> found;
+    std::error_code failure;
+    for (const fs::directory_entry& entry : fs::directory_iterator(folder, failure)) {
+        const std::string name = galaxy::path_text(entry.path().filename());
+        if (name.empty() || name.front() < '0' || name.front() > '9' || entry.path().extension() == ".partial") continue;
+        if (entry.is_directory(failure)) found.emplace_back(entry.last_write_time(failure), entry.path());
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<fs::path> copies;
+    for (auto& [time, path] : found) copies.push_back(std::move(path));
+    return copies;
+}
+
+// Two folders hold the same files with the same bytes.
+bool same_files(const std::filesystem::path& a, const std::filesystem::path& b) {
+    namespace fs = std::filesystem;
+    const auto files = [](const fs::path& root) {
+        std::map<fs::path, fs::path> found;
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root)) {
+            if (!entry.is_directory()) found.emplace(entry.path().lexically_relative(root), entry.path());
+        }
+        return found;
+    };
+    const auto first = files(a), second = files(b);
+    if (first.size() != second.size()) return false;
+    for (const auto& [name, path] : first) {
+        const auto other = second.find(name);
+        if (other == second.end() || fs::is_symlink(path) != fs::is_symlink(other->second)) return false;
+        if (fs::is_symlink(path)) {
+            if (fs::read_symlink(path) != fs::read_symlink(other->second)) return false;
+            continue;
+        }
+        if (fs::file_size(path) != fs::file_size(other->second)) return false;
+        std::ifstream one(path, std::ios::binary), two(other->second, std::ios::binary);
+        if (!one || !two || !std::equal(std::istreambuf_iterator<char>(one), std::istreambuf_iterator<char>(),
+                                        std::istreambuf_iterator<char>(two), std::istreambuf_iterator<char>()))
+            return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 void keep_player_data(const std::filesystem::path& data, std::string_view version) {
     namespace fs = std::filesystem;
     constexpr std::uintmax_t kSmallFile = 1u << 20u, kModsBudget = 64u << 20u;
-    constexpr std::size_t kKeptCopies = 2u;
+    constexpr std::size_t kKeptCopies = 3u;
     std::string name(version);
     for (char& c : name) {
         if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < 32u) c = '_';
     }
     if (name.empty() || name.front() == '.' || data.empty()) return;
-    const fs::path folder = data / "update-backup", target = folder / name, partial = folder / (name + ".partial");
+    const fs::path folder = data / "update-backup";
     std::error_code failure;
-    if (!fs::is_directory(data, failure) || fs::exists(target, failure)) return;  // an update from this version was tried before: the first copy is the older play
+    if (!fs::is_directory(data, failure)) return;
+    // One copy for each update, not one for each version: the version that ran and when.
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char stamp[24] = {};
+    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
+    const std::string stamped = name + "_" + stamp;
+    fs::path target = folder / stamped;
+    for (int n = 2; fs::exists(target, failure); ++n) target = folder / (stamped + "-" + std::to_string(n));
+    fs::path partial = target;
+    partial += ".partial";
     const auto give_up = [&](const std::string& why) {
         std::fprintf(stderr, "[update] the saves and settings could not be copied aside (the update goes on; it does not touch them): %s\n", why.c_str());
         fs::remove_all(partial, failure);
@@ -1201,16 +1272,20 @@ void keep_player_data(const std::filesystem::path& data, std::string_view versio
             give_up("the disk did not take them");
             return;
         }
+        const std::vector<fs::path> older = kept_copies(folder);
         fs::rename(partial, target);
         (void)flush_path(folder);
         std::fprintf(stderr, "[update] the saves, settings and small mod files of %s are copied to %s (%zu larger files were left out)\n", name.c_str(),
                      galaxy::path_text(target).c_str(), skipped);
-        std::vector<std::pair<fs::file_time_type, fs::path>> older;
-        for (const fs::directory_entry& entry : fs::directory_iterator(folder)) {
-            if (entry.is_directory() && entry.path().extension() != ".partial" && entry.path() != target) older.emplace_back(entry.last_write_time(), entry.path());
+        // Nothing changed since the copy before: this one takes its place, so that copies of one state push no others out.
+        if (!older.empty() && same_files(older.front(), target)) fs::remove_all(older.front(), failure);
+        const std::vector<fs::path> copies = kept_copies(folder);
+        std::string kept;
+        for (std::size_t n = 0u; n < copies.size(); ++n) {
+            if (n >= kKeptCopies) fs::remove_all(copies[n], failure);
+            else kept += (kept.empty() ? "" : ", ") + galaxy::path_text(copies[n].filename());
         }
-        std::sort(older.begin(), older.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-        for (std::size_t n = kKeptCopies - 1u; n < older.size(); ++n) fs::remove_all(older[n].second, failure);
+        std::fprintf(stderr, "[update] the copies kept in %s: %s\n", galaxy::path_text(folder).c_str(), kept.c_str());
     } catch (const std::exception& error) {
         give_up(error.what());
     }
@@ -1226,6 +1301,56 @@ std::filesystem::path versioned_root(const std::filesystem::path& program) {
     }
     return root;
 }
+
+namespace {
+
+// A version folder's list of its files (nebula-files.txt, one path a line, inside the folder): what an update and uninstall.sh take
+// away. installer/linux/nebula-game.sh game_list writes the same.
+constexpr const char* kFileList = "nebula-files.txt";
+
+std::vector<std::string> read_list(const std::filesystem::path& list) {
+    std::ifstream file(list, std::ios::binary);
+    std::vector<std::string> names;
+    for (std::string name; std::getline(file, name);) {
+        if (!name.empty()) names.push_back(name);
+    }
+    return names;
+}
+
+// Takes from `folder` the files `names` names, then the folders that left empty and `folder` itself when empty. Nothing else is
+// touched: a name that leads out of the folder, or through a link, is left.
+void remove_listed(const std::filesystem::path& folder, const std::vector<std::string>& names) {
+    namespace fs = std::filesystem;
+    std::error_code failure;
+    std::set<fs::path, std::greater<>> inner;  // a folder sorts after its parent: the deepest first
+    for (const std::string& name : names) {
+        const fs::path relative = galaxy::text_path(name);
+        if (relative.empty() || relative.has_root_path() || std::find(relative.begin(), relative.end(), fs::path("..")) != relative.end()) continue;
+        bool linked = false;
+        for (fs::path parent = relative.parent_path(); !parent.empty(); parent = parent.parent_path()) {
+            linked = linked || fs::is_symlink(folder / parent, failure);
+        }
+        if (linked) continue;
+        for (fs::path parent = relative.parent_path(); !parent.empty(); parent = parent.parent_path()) inner.insert(parent);
+        const fs::path file = folder / relative;
+        if (!fs::is_directory(fs::symlink_status(file, failure))) fs::remove(file, failure);
+    }
+    for (const fs::path& sub : inner) fs::remove(folder / sub, failure);  // only when empty
+    fs::remove(folder, failure);
+}
+
+// A version folder taken away: by its own list, else (one installed before there were lists) by `other`, and only when the program
+// and the importer are in it. A folder that is neither stays as it is.
+void remove_version(const std::filesystem::path& folder, const std::vector<std::string>& other) {
+    std::error_code failure;
+    if (std::filesystem::is_regular_file(folder / kFileList, failure)) {
+        remove_listed(folder, read_list(folder / kFileList));
+    } else if (std::filesystem::is_regular_file(folder / "nebula", failure) && std::filesystem::is_regular_file(folder / "nebula-import", failure)) {
+        remove_listed(folder, other);
+    }
+}
+
+}  // namespace
 
 bool install_versioned(const std::filesystem::path& root, const std::filesystem::path& unpacked, std::string_view running,
                        std::string& error) {
@@ -1253,11 +1378,26 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
     const fs::path versions = root / "versions";
     const fs::path target = versions / version;
     const fs::path fresh = versions / (version + ".new");
-    fs::remove_all(fresh, failure);
+    const fs::path aside = versions / (version + ".old");
+    std::vector<std::string> names;
+    std::string list;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(files, failure)) {
+        if (entry.is_directory(failure) && !entry.is_symlink(failure)) continue;
+        names.push_back(galaxy::generic_path_text(entry.path().lexically_relative(files)));
+    }
+    names.push_back(kFileList);
+    for (const std::string& name : names) list += name + "\n";
+    remove_listed(fresh, names);
+    remove_listed(aside, names);
     fs::create_directories(fresh, failure);
-    fs::copy(unpacked / "files", fresh, fs::copy_options::recursive | fs::copy_options::copy_symlinks, failure);
+    // The list first: what a copy that ends half way leaves is named by it.
+    if (!galaxy::io::write_file_atomically(fresh / kFileList, list)) {
+        error = "could not copy the new version";
+        return false;
+    }
+    fs::copy(files, fresh, fs::copy_options::recursive | fs::copy_options::copy_symlinks, failure);
     if (failure) {
-        fs::remove_all(fresh, failure);
+        remove_listed(fresh, names);
         error = "could not copy the new version";
         return false;
     }
@@ -1268,15 +1408,28 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
     }
     // On the disk before current.json names it: a power cut after the switch finds every file whole.
     if (!flush_tree(fresh)) {
-        fs::remove_all(fresh, failure);
+        remove_listed(fresh, names);
         error = "could not write the new version to the disk";
         return false;
     }
-    fs::remove_all(target, failure);
-    fs::rename(fresh, target, failure);
+    // A folder of this version that is there already (gone back from it) is put aside until the new one is current.
+    const bool had = fs::exists(target, failure);
+    if (had) fs::rename(target, aside, failure);
+    if (!had || !failure) fs::rename(fresh, target, failure);
     if (!failure && !flush_path(versions)) failure = std::make_error_code(std::errc::io_error);
+    const auto undo = [&] {
+        std::error_code ignored;
+        remove_listed(target, names);
+        if (had) fs::rename(aside, target, ignored);
+    };
     if (failure) {
-        fs::remove_all(fresh, failure);
+        std::error_code ignored;
+        if (!fs::exists(fresh, ignored)) {
+            undo();  // the new one is in place and is not on the disk
+        } else {
+            remove_listed(fresh, names);
+            if (had && !fs::exists(target, ignored)) fs::rename(aside, target, ignored);
+        }
         error = "could not put the new version in place";
         return false;
     }
@@ -1288,22 +1441,43 @@ bool install_versioned(const std::filesystem::path& root, const std::filesystem:
         if (!failure) fs::rename(next, root / script, failure);
         if (failure) {
             fs::remove(next, failure);
-            fs::remove_all(target, failure);
+            undo();
             error = std::string("could not replace ") + script;
             return false;
         }
     }
     const std::string current = "{\n  \"version\": \"" + version + "\",\n  \"previous\": \"" + std::string(running) + "\"\n}\n";
     if (!galaxy::io::write_file_atomically(root / "current.json", current)) {
-        fs::remove_all(target, failure);
+        undo();
         error = "could not write current.json";
         return false;
     }
+    // What was put in the folder that stood there goes into the new one.
+    if (had) {
+        remove_version(aside, names);
+        std::vector<fs::path> left;
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(aside, failure)) {
+            if (!entry.is_directory(failure) || entry.is_symlink(failure)) left.push_back(entry.path().lexically_relative(aside));
+        }
+        for (const fs::path& file : left) {
+            fs::create_directories((target / file).parent_path(), failure);
+            if (!fs::exists(fs::symlink_status(target / file, failure))) fs::rename(aside / file, target / file, failure);
+        }
+        std::vector<fs::path> folders;
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(aside, failure)) {
+            if (entry.is_directory(failure) && !entry.is_symlink(failure)) folders.push_back(entry.path());
+        }
+        std::sort(folders.begin(), folders.end(), std::greater<>());  // a folder's folders before it
+        folders.push_back(aside);
+        for (const fs::path& folder : folders) fs::remove(folder, failure);  // only when empty
+    }
     // install.sh keeps only the new version; the running one stays too, for the game now running and for rollback.
+    std::vector<fs::path> others;
     for (const fs::directory_entry& entry : fs::directory_iterator(versions, failure)) {
         const std::string name = galaxy::path_text(entry.path().filename());
-        if (name != version && name != running) fs::remove_all(entry.path(), failure);
+        if (name != version && name != running && entry.is_directory(failure)) others.push_back(entry.path());
     }
+    for (const fs::path& other : others) remove_version(other, names);
     return true;
 }
 
