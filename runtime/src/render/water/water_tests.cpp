@@ -2095,6 +2095,12 @@ void test_shader_guard() {
         check(of.find("constfloatband=max(smoothstep(kFallRibbonFrom,kFallRibbonFrom+kFallRibbonRise,churn),impact);") != std::string::npos &&
                   of.find("w.white=lerp(w.white,1.0f,impact);") == std::string::npos,
               "shader guard: a fall's impact is white threads at full churn, not a solid white");
+        // Its air from the lip down, more the farther it has fallen: white over the drop, not near its foot alone (the falls of
+        // Beach Bowl, Honeyhive and the fountain read as clear as glass, 12-12 and 12-22).
+        check(of.find("constfloatair=f.aeration_length>0.0f?1.0f-exp(-max(s,0.0f)/f.aeration_length):broken;constfloatchurn=air*(ribbon+kClumpWhite*clump);") != std::string::npos &&
+                  of.find("max(fall_filaments(x,cells,band),kFallDeepWhite*air*air);") != std::string::npos &&
+                  waves.find("kFallDeepWhite=0.6f;") != std::string::npos,
+              "water: a fall is white down its whole drop, more the farther it has fallen");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
         // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
         check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=
