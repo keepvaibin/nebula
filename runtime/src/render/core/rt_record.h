@@ -293,8 +293,10 @@ inline bool rt_row_colour(const std::uint32_t* values, std::uint8_t code, float 
 
 // The glow a draw gives now: the cooked glow, its colour scaled channel by channel by how the game has changed its row
 // since cooking (`live`, that row's colour at the draw, or null: none given), the largest channel's change moved into
-// the strength. A channel cooked black takes the live value against a byte's step. Returns the strength (0: the game
-// turned it off, or no glow).
+// the strength. A channel the file's row has none of (under 8 of 255) is no share of anything: what the game puts there
+// is added, at the strength the row's own channels shine with (Rainbow Mario's red register turned green or blue: by a
+// share of a byte's step every such hue was the most there is, green and blue alike, and he lit the floor cyan). A row
+// cooked black takes the live value against that step. Returns the strength (0: the game turned it off, or no glow).
 inline float rt_live_glow(const RtLook& look, const float* live, float colour[3]) noexcept {
     for (unsigned c = 0; c < 3u; ++c) {
         colour[c] = look.glow[c];
@@ -302,10 +304,21 @@ inline float rt_live_glow(const RtLook& look, const float* live, float colour[3]
     if (live == nullptr || !look.glow_cooked_known || look.glow[3] == 0.0f) {
         return look.glow[3];
     }
+    constexpr float kDark = 8.0f / 255.0f;
+    float shine = 0.0f;  // the light a unit of the row gives, by its brightest channel; 0: a row cooked black
+    for (unsigned c = 0; c < 3u; ++c) {
+        if (look.glow_cooked[c] >= kDark) {
+            shine = std::max(shine, look.glow[c] / look.glow_cooked[c]);
+        }
+    }
     float scaled[3], largest = 0.0f;
     for (unsigned c = 0; c < 3u; ++c) {
-        const float ratio = std::clamp(std::isfinite(live[c]) ? live[c] : 0.0f, 0.0f, 8.0f) / std::max(look.glow_cooked[c], 1.0f / 255.0f);
-        scaled[c] = look.glow[c] * std::min(ratio, 8.0f);
+        const float now = std::clamp(std::isfinite(live[c]) ? live[c] : 0.0f, 0.0f, 8.0f);
+        if (shine > 0.0f && look.glow_cooked[c] < kDark) {
+            scaled[c] = std::max(look.glow[c] + shine * (now - look.glow_cooked[c]), 0.0f);
+        } else {
+            scaled[c] = look.glow[c] * std::min(now / std::max(look.glow_cooked[c], 1.0f / 255.0f), 8.0f);
+        }
         largest = std::max(largest, scaled[c]);
     }
     if (!(largest > 1.0e-4f)) {

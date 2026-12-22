@@ -496,6 +496,50 @@ void a_ramp_between_two_colours() {
            "a plate that pales goes by its first colour");
 }
 
+// Rainbow Mario (InvincibleMario Body1_v as cooked): C0 + C0 x his first map, + his second, both grey; the record his
+// register's red alone, no picture. InvincibleMario.brk turns C0 through the rainbow.
+void a_plain_colour_under_grey_maps() {
+    std::vector<std::uint32_t> program = {
+        0x50010002u, 0x03020100u, 0x03020100u, 0x03020100u, 0x03020100u, 0x000000A0u, 0x00FF0000u, 0u,          0x00FF0000u, 0u,
+        0x00FF0000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF6A6A6Au, 0xFF6A6A6Au, 0x32323232u, 0u,          0x102u,
+        0xFF000000u, 0xFF000000u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u,
+        0x0C000400u, 0x0202080Fu, 0x1C010000u, 0x07050407u, 0u,          0x0C000401u, 0x00080C0Fu, 0x1C010000u, 0x07050707u, 0x00010000u};
+    pbr::SurfaceNumbers s;
+    s.gain = {160.0f / 255.0f, 0.0f, 0.0f};
+    s.base = {0.0f, 0.0f, 0.0f};
+    s.pulse = true;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    constexpr int kHues[4][3] = {{0, 180, 0}, {150, 150, 0}, {10, 150, 150}, {20, 20, 200}};
+    for (const auto& hue : kHues) {
+        std::array<std::uint32_t, 15> live{};
+        live[0] = 1u;  // C0
+        live[1] = static_cast<std::uint32_t>(hue[0]) | static_cast<std::uint32_t>(hue[1]) << 16u;
+        live[2] = static_cast<std::uint32_t>(hue[2]) | 255u << 16u;
+        for (const std::uint32_t env : {0u, 1u, 255u}) {  // whichever of the two the cook named his reflection
+            const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(cooked, program.data(), program.size(), env, live.data()));
+            const float shown[3] = {turned.gain.x + turned.base.x, turned.gain.y + turned.base.y, turned.gain.z + turned.base.z};
+            for (int c = 0; c < 3; ++c) {
+                expect(std::fabs(shown[c] - static_cast<float>(hue[c]) / 255.0f) < 0.01f,
+                       "the record is his register as it is now, channel " + std::to_string(c) + ": " + std::to_string(shown[c]) + " for " +
+                           std::to_string(hue[c]) + " of 255, reflection " + std::to_string(env));
+            }
+        }
+    }
+    // A plain colour cooked at its map's mid grey is still measured there.
+    pbr::SurfaceNumbers mid = s;
+    float was[4], is[4];
+    std::array<std::uint32_t, 15> dim{};
+    dim[0] = 1u;
+    dim[1] = 80u;
+    dim[2] = 255u << 16u;
+    program[0] = 0x50010001u;  // the first stage alone: C0 + C0 x the map
+    expect(rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, nullptr, was) && rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, dim.data(), is),
+           "his first stage evaluates");
+    mid.gain = {was[0], was[1], was[2]};
+    const pbr::SurfaceRecord bright = pbr::pack_surface(mid);
+    expect(rt_record_program(bright, program.data(), program.size(), 255u, dim.data()) == rt_record_live(bright, was, is), "one share of the whole stays one");
+}
+
 // One surface, one roughness and metal, whichever word a pass reads.
 void the_look_of_a_record() {
     pbr::SurfaceNumbers s;
@@ -613,6 +657,7 @@ int main(int count, char** arguments) {
     the_live_colour();
     the_two_colour_blend();
     a_ramp_between_two_colours();
+    a_plain_colour_under_grey_maps();
     the_look_of_a_record();
     the_observatory_pipes();
     the_list();
