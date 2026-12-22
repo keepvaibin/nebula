@@ -96,6 +96,14 @@ astrodomecomet	own	0
 astrocore/coremat	own	-360
 astrocore/novamat_v_x	own	0
 astrocore/glowmat	own	0
+# The Observatory's pipes, one from each dome's star plate to its door: a neon tube in the colour the game gives it (dark
+# while the dome is shut), candela a metre of its length: its own 100 cd/m2 over the tube's 0.6 of a metre.
+astrostarplatebedroom/silver_v(3)	own	60
+astrostarplatekitchen/silver_v(3)	own	60
+astrostarplatemachine/silver_v(3)	own	60
+astrostarplateobservatory/silver_v(3)	own	60
+astrostarplatetower/silver_v(3)	own	60
+astrostarplatewell/silver_v(3)	own	60
 # The Observatory dome's underside: its painted bands show themselves (rt_materials.tsv, RTQA-018), no light.
 astrobasecentertop/pinkmetalmat_v	own	0
 astrobasecentertop/purplemetalmat_v	own	0

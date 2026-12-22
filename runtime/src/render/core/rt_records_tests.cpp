@@ -3,12 +3,14 @@
 // The pak's surfaces as the tracer takes them (core/rt_records.h), on the importer's own golden section: a material finds
 // its record and its maps, one whose colour's map is another has none, a damaged section gives nothing, a stage has the
 // one sun its record has, a colour the game changes changes the record and no other number of it, a blend of two colours
-// is fitted anew (the Toads' caps), and a frame writes each record once, on 64 bytes.
+// is fitted anew (the Toads' caps), the Observatory's pipes of an older pak are neon (rt_mends.h), and a frame writes each
+// record once, on 64 bytes.
 #include "render/core/rt_records.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -16,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "render/core/rt_mends.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_stages.h"
 
@@ -388,6 +391,79 @@ void the_list() {
 
 }  // namespace
 
+// The Observatory's pipes (rt_mends.h): the old row of a pak cooked before their mend becomes a tube with its own light,
+// which follows the game's colours; the row cooked now, and any other material, is left as it is.
+void the_observatory_pipes() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    const auto put = [](std::uint8_t* record, std::uint32_t at, float v) { std::memcpy(record + at, &v, sizeof(v)); };
+    // The kitchen's (astrostarplatekitchen silver_v(3)): 2 lerp(C0, C1, the vertices' grey), as the pak has it.
+    const int c0[3] = {97, 11, 2}, c1[3] = {254, 87, 87};
+    std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+    program[kRtProgramValuesWord] = halves(c0[0], c0[1]);
+    program[kRtProgramValuesWord + 1u] = halves(c0[2], 0);
+    program[kRtProgramValuesWord + 2u] = halves(c1[0], c1[1]);
+    program[kRtProgramValuesWord + 3u] = halves(c1[2], 0);
+    std::uint8_t old[kRtmtBytes]{};
+    old[0] = 1u;  // gloss
+    old[1] = 1u;  // one stage
+    put(old, 4u, 0.14f);
+    put(old, 8u, 1.0f);
+    put(old, kRtmtShineAt, -1.0f);
+    expect(rt_pipe_of_old("silver_v(3)", old), "the old row is known");
+    expect(!rt_pipe_of_old("silver_v(2)", old) && !rt_pipe_of_old("silver_v", old), "the plate's brackets and rim are not pipes");
+    std::uint8_t mended[kRtmtBytes];
+    std::memcpy(mended, old, sizeof(old));
+    rt_pipe_mend(mended, program.data() + kRtProgramValuesWord);
+    expect(!rt_pipe_of_old("silver_v(3)", mended), "a mended row, and the one cooked now, is not mended again");
+    std::uint8_t lit[kRtmtBytes];
+    std::memcpy(lit, old, sizeof(old));
+    put(lit, kRtmtGlowAt + 12u, 5.0f);
+    expect(!rt_pipe_of_old("silver_v(3)", lit), "a pack's own light is left alone");
+
+    RtLook look;
+    rt_look_of_record(mended, look);
+    expect((look.index & kRtLookShowsItself) != 0u && !look.painted_lit, "it shows the game's own colours");
+    expect(look.glow[3] == kRtPipeCandela && look.glow[0] == 1.0f && std::fabs(look.glow[1] - 87.0f / 254.0f) < 0.001f, "its lamp has its bright colour");
+    look.glow_cooked_known = rt_row_colour(program.data() + kRtProgramValuesWord, look.glow_source & 31u, look.glow_cooked);
+    float colour[3];
+    const float open[3] = {254.0f / 255.0f, 87.0f / 255.0f, 87.0f / 255.0f}, shut[3] = {30.0f / 255.0f, 12.0f / 255.0f, 12.0f / 255.0f}, black[3] = {};
+    expect(look.glow_cooked_known && std::fabs(rt_live_glow(look, open, colour) - kRtPipeCandela) < 0.1f, "an open dome's pipe lights whole");
+    expect(rt_live_glow(look, shut, colour) < 0.15f * kRtPipeCandela, "a shut dome's hardly");
+    expect(rt_live_glow(look, black, colour) == 0.0f, "a black one not at all");
+
+    // Its surface: from the silver cooked for it, at the cooked colours and at the draw's own.
+    pbr::SurfaceNumbers silver;
+    silver.metalness = 1.0f;
+    silver.f0 = {0.97f, 0.96f, 0.92f};
+    silver.roughness = 0.12f;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(silver);
+    const auto shown = [](const pbr::SurfaceRecord& record, float grey) {
+        const pbr::SurfaceNumbers n = pbr::unpack_surface(record);
+        return std::array<float, 3>{n.gain.x * grey + n.base.x, n.gain.y * grey + n.base.y, n.gain.z * grey + n.base.z};
+    };
+    const auto near_to = [](const std::array<float, 3>& v, float x, float y, float z) {
+        return std::fabs(v[0] - x) < 0.01f && std::fabs(v[1] - y) < 0.01f && std::fabs(v[2] - z) < 0.01f;
+    };
+    const pbr::SurfaceRecord neon = rt_pipe_record(cooked, program.data(), program.size(), nullptr);
+    const pbr::SurfaceNumbers n = pbr::unpack_surface(neon);
+    expect(near_to(shown(neon, 0.0f), 194.0f / 255.0f, 22.0f / 255.0f, 4.0f / 255.0f), "its dark end is twice C0");
+    expect(near_to(shown(neon, 1.0f), 1.0f, 174.0f / 255.0f, 174.0f / 255.0f), "its bright end twice C1, white at most");
+    expect(n.metalness == 0.0f && n.vertex_on_map && std::fabs(n.emission.x - kRtPipeLight) < 1.0f && n.texture[3] == n.texture[0],
+           "a tube of glass whose light takes its colour");
+    std::array<std::uint32_t, 15> live{};
+    live[0] = 3u;  // C0 and C1 are the draw's
+    live[1] = halves(5, 5);
+    live[2] = halves(5, 0);
+    live[3] = halves(30, 12);
+    live[4] = halves(12, 0);
+    const pbr::SurfaceRecord dark = rt_pipe_record(cooked, program.data(), program.size(), live.data());
+    expect(near_to(shown(dark, 1.0f), 60.0f / 255.0f, 24.0f / 255.0f, 24.0f / 255.0f), "a shut dome's pipe is dark in a mirror too");
+    const pbr::SurfaceRecord bare = rt_pipe_record(cooked, nullptr, 0u, nullptr);
+    expect(std::equal(std::begin(bare.words), std::end(bare.words), std::begin(cooked.words)), "with no program its cooked surface");
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -398,6 +474,7 @@ int main(int count, char** arguments) {
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();
+    the_observatory_pipes();
     the_list();
     if (g_failed == 0) {
         std::cout << "PASS\n";

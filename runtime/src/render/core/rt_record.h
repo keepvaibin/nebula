@@ -151,6 +151,7 @@ struct RtLook {
     // it whole on every side, its shade painted in; the tracer lights it again, as it lights a colour_unlit one.
     bool painted_lit = false;
     bool glow_cooked_known = false;
+    bool pipe = false;  // an Observatory pipe of a pak cooked with its old row (rt_mends.h)
     float glow_cooked[3]{};
 };
 

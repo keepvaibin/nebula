@@ -571,13 +571,23 @@ pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v
 /// class metal, which keeps none): the Observatory's star plates, a polished silver (a gloss of metal 1: the F0 the
 /// program's colour, dark with no Grand Star returned; as class metal a cooked white silver, 4.6x RT off at 0 stars);
 /// the warp pipe, its inside its baked dark.
-pub const LIVE_PROGRAMS: [(&str, &str); 5] = [
-    ("astrostarplate*", "silver_v*"),
+pub const LIVE_PROGRAMS: [(&str, &str); 6] = [
+    ("astrostarplate*", "silver_v"),
+    ("astrostarplate*", "silver_v(2)"),
     ("earthenpipe", "EarthenPipeMat_v*"),
     ("astrodomeobservatory", "Telescope_v"),
     ("astrodomeobservatory", "Pointer_v"),
     ("astrodomeobservatory", "Window_v"),
 ];
+/// Live neon (gold7): the Observatory's pipes, one from each dome's star plate to its door. The game draws them unlit, as
+/// twice a blend of two registers by their vertices' grey, dark while the dome is shut and bright in the dome's colour once
+/// a Grand Star opens it. Read as the star plate's silver by their name they were grey chrome and gave no light. Painted,
+/// shown as their art (kind art) under a clear coat, each a light of its own colour (rt_glow.tsv), its surface a panel
+/// (materials.tsv). runtime/src/render/core/rt_mends.h gives a pak cooked before the same rows.
+pub const LIVE_NEON: [(&str, &str); 1] = [("astrostarplate*", "silver_v(3)")];
+pub const LIVE_NEON_ROUGHNESS: f32 = 0.1;
+/// Their light, candela a metre of their length, and their own brightness, candela a square metre.
+pub const LIVE_NEON_LIGHT: (f32, f32) = (60.0, 100.0);
 /// Live brass (RTAAA-043): the Observatory's telescope, whose brass is its vertex colour times its map and a metal sphere
 /// map, unlit. Read as a base it is a flat 0.5 grey, so the cook filed it as clear glass and the tracer drew it black. As
 /// the star plates' silver: a gloss of metal 1 (LIVE_BRASS_ROUGHNESS: Tier A's polished finish, m15), the F0 its live
@@ -788,7 +798,8 @@ pub fn painted_metal_exempt(model: &str, material: &str, metal_kind: u8) -> bool
         || LIVE_PROGRAMS.iter().any(|(m, n)| super::hit_record::name_matches(m, model) && super::hit_record::name_matches(n, material))
 }
 
-pub const PAINTED_OVER_METAL: [(&str, &str, &str); 12] = [
+pub const PAINTED_OVER_METAL: [(&str, &str, &str); 13] = [
+    ("astrostarplate*", "silver_v(3)", "the Observatory's pipes: neon tubes, silver by name only (LIVE_NEON)"),
     ("astrodomeentrance*", "whitemetal_v", "the Observatory domes' shells: glossy white enamel over metal, a clearcoat (the owner 12-18: as bare mirror metal they were blotchy chrome, dark space and the seams in them)"),
     ("beamgoroundplanet", "whitemetal_v*", "yellow paint over brushed metal (its map yellowMetalBase): a clearcoat"),
     ("seabottomtriplepropeller*", "whitemetal_v*", "riveted cream paint over metal (its map): a clearcoat"),
