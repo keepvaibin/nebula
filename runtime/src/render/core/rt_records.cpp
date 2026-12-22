@@ -153,6 +153,9 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
     if (!lit && !(least > 0.0f)) {
         least = kRtRoomShare;
     }
+    if (record != nullptr && lit && !record->room) {
+        least = std::max(least, kRtOpenShare);
+    }
     least = std::max(least, kStarlight);
     float hue[3] = {1.0f, 1.0f, 1.0f};
     if (gives > 1e-5f) {
