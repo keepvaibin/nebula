@@ -252,7 +252,7 @@ public:
     // emitter's number in the low 16 bits, how many it stands for in the high 16. At most kRtGridMostEntries entries:
     // past it the lamps and glows are kept strongest first (their light at their source's radius, times its area) to
     // seven eighths of it, and the particles one in two, then four... in what is left; a lamp left out lights only what
-    // the screen's tiles show.
+    // the screen's tiles show. A cell's entries are a heap by the light each lays there: its strongest is the first.
     void grid(const float up[3]);
 
     [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
@@ -301,6 +301,7 @@ private:
     std::vector<float> places_before_;
     float grid_axis_[3][4]{};
     std::vector<std::uint32_t> grid_words_;
+    std::vector<float> grid_light_;  // each entry's light at its cell's middle
     std::uint32_t grid_entries_ = 0u;
 };
 
