@@ -36,6 +36,14 @@ bool rr_seen_before(float4 ray_before, float3 at, RT_OUT(float2) pixel) {
     return true;
 }
 
+// What the upscaler's jitter alone adds to a motion worked out through the two frames' eye rays (rt_eye_ray's terms, `ray` this
+// frame's): each frame's rays hold its own part of a pixel, so a thing at rest before an eye at rest seemed to move by the step
+// between the two. The pixel the eye looks straight along moves by just that step. The tracer's filters want it, for their
+// images are jittered; DLSS is told its motions are not (Constants::motionVectorsJittered), so the guide is given less it.
+float2 rr_jitter_step(float4 ray, float4 ray_before) {
+    return float2(ray.y / ray.x - ray_before.y / ray_before.x, ray.w / ray.z - ray_before.w / ray_before.z);
+}
+
 // The image across a mirror of what stands at `seen`; the mirror passes `on` and faces along the unit `normal`.
 float3 rr_image(float3 seen, float3 on, float3 normal) {
     return seen - normal * (2.0f * dot(seen - on, normal));

@@ -40,7 +40,8 @@
 //      on the ray to that point, so it moved as the surface did and never over it.) Where no ray was traced or it has no
 //      length, the surface's own motion, and toward that as the lobe widens. On a rough face the length is that of the rays
 //      about the pixel (rr_lobe_held), one ray's being chance. A ray that met something that moves (Mario) takes that thing's
-//      own motion in the mirror, which the reflections' pass worked out (rt_reflect.hlsl, t8 where g_pass.w bit 6);
+//      own motion in the mirror, which the reflections' pass worked out (rt_reflect.hlsl, t8 where g_pass.w bit 6). The
+//      upscaler's jitter is no part of it (rr_jitter_step), as in the picture's own motion;
 //   R4 under a clear layer the guides are the layer's that carries more of the light: the clear layer's where its
 //      mirror share (Fresnel at its index) is the larger, else the opaque surface's seen through it by the rest, with
 //      its own hit distance and motion;
@@ -262,7 +263,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_diffuse_hit[id.xy] = kNoOccluder;
         // The sky turns with the camera: no motion of 0 for what is not known.
         const float2 open = float2(id.xy) + 0.5f;
-        g_specular_motion[id.xy] = rt_finite(rr_camera_motion(normalize(rt_eye_ray(g_ray, open)) * kRrFarImage, open));
+        g_specular_motion[id.xy] = rt_finite(rr_camera_motion(normalize(rt_eye_ray(g_ray, open)) * kRrFarImage, open) -
+                                               rr_jitter_step(g_ray, g_ray_before));
 #endif
         return;
     }
@@ -364,6 +366,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 #if !RT_GUIDES_METALFX
     g_diffuse_hit[id.xy] = rt_finite(diffuse_hit);
     // What the mirror shows, not the mirror (rt_rr_motion.hlsli): worked out above with the surface that gives the other guides.
-    g_specular_motion[id.xy] = rt_finite(specular_motion);
+    // Less the jitter's step: every motion above was found through jittered rays.
+    g_specular_motion[id.xy] = rt_finite(specular_motion - rr_jitter_step(g_ray, g_ray_before));
 #endif
 }
