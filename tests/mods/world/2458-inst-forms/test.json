@@ -1,0 +1,212 @@
+{
+  "harness": 1,
+  "name": "2458-inst-forms",
+  "about": "fi-gold on the player through every power-up form: gold over every material, the joint HandR hidden, drawn 1.5 times, then MarioAccess::changeItemStatus to Bee, Ice, Fire, Rainbow, Boo, Spring and Flying and back, released at the end. Every frame told has the override on the model Mario is drawn with (drawn 1); pictures: each form gold, larger and without its right hand where it has one, and 'released' as 'plain'",
+  "proves": [
+    "draw.inst.of",
+    "draw.inst.set_colour",
+    "draw.inst.set_visible",
+    "draw.inst.set_scale",
+    "draw.inst.release"
+  ],
+  "mods": [
+    "../mods/fi-gold"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 50,
+      "picture": "plain"
+    },
+    {
+      "at": 60,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2450
+      ]
+    },
+    {
+      "at": 62,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2451
+      ]
+    },
+    {
+      "at": 64,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2452
+      ]
+    },
+    {
+      "at": 110,
+      "picture": "normal"
+    },
+    {
+      "at": 120,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        2
+      ]
+    },
+    {
+      "at": 290,
+      "picture": "bee"
+    },
+    {
+      "at": 300,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        4
+      ]
+    },
+    {
+      "at": 470,
+      "picture": "ice"
+    },
+    {
+      "at": 480,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        5
+      ]
+    },
+    {
+      "at": 650,
+      "picture": "fire"
+    },
+    {
+      "at": 660,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        7
+      ]
+    },
+    {
+      "at": 830,
+      "picture": "rainbow"
+    },
+    {
+      "at": 840,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        3
+      ]
+    },
+    {
+      "at": 1010,
+      "picture": "boo"
+    },
+    {
+      "at": 1020,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        1
+      ]
+    },
+    {
+      "at": 1190,
+      "picture": "spring"
+    },
+    {
+      "at": 1200,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        6
+      ]
+    },
+    {
+      "at": 1370,
+      "picture": "flying"
+    },
+    {
+      "at": 1380,
+      "call": "MarioAccess::changeItemStatus",
+      "signature": "void(s32)",
+      "args": [
+        0
+      ]
+    },
+    {
+      "at": 1550,
+      "picture": "back"
+    },
+    {
+      "at": 1560,
+      "call": "MR::getRandom",
+      "signature": "s32(s32, s32)",
+      "args": [
+        0,
+        2453
+      ]
+    },
+    {
+      "at": 1600,
+      "picture": "released"
+    },
+    {
+      "at": 1610,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.fi-gold.of",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-gold.colour",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-gold.hide",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-gold.scale",
+      "is": 0
+    },
+    {
+      "fact": "mod.fi-gold.release",
+      "is": 0
+    },
+    {
+      "fact": "draw.inst.1",
+      "field": "drawn",
+      "is": 1,
+      "when": "all"
+    },
+    {
+      "fact": "draw.inst.end.1",
+      "has": {
+        "why": "released"
+      },
+      "when": "any"
+    },
+    {
+      "fact": "modlog",
+      "matching": {
+        "mod": "fi-gold",
+        "code": 101
+      },
+      "absent": true
+    }
+  ]
+}

@@ -5,6 +5,13 @@
 // draw.inst.of, draw.inst and draw.inst.end.
 
 #include <luma_service_provider.h>
+#include <NebulaGpu.h>
+#include <nebula_frame_list.h>
+#include "Game/Render/FrameList.hpp"
+
+class LiveActor;
+class Model;
+struct ModelPose;
 
 namespace luma {
     namespace draw {
@@ -14,6 +21,32 @@ namespace luma {
             void frame();
             // NebulaArena::destroy: overrides of actors in [pStart, pEnd) end, never touched again.
             void released(const void* pStart, const void* pEnd);
+            // Mario and Luigi are drawn by more than the one model an override holds: the light gives their materials its
+            // own colour, and their hands and face are models of their own. MarioActor asks these as it draws.
+            // rColour, a colour of the light he takes, times the colour of the mods' overrides of pPlayer.
+            void playerColour(const LiveActor* pPlayer, NebulaColor8& rColour);
+            // Whether a mod hid the joint pJoint of pPlayer's body, which a model of its own hangs from.
+            bool playerPartHidden(const LiveActor* pPlayer, const char* pJoint);
+            // pPose, made this frame, drawn at the scale of the mods' overrides of pPlayer about pBase.
+            void playerScale(const LiveActor* pPlayer, ModelPose* pPose, const float (*pBase)[4]);
+            // While it lives, the lights draws take are in the colour of the mods' overrides of the player: his materials
+            // take their colour from their vertices, so the light is where a colour of him holds. By the player, around
+            // what he draws himself; by a model the draw buffers draw, around one mesh (Boo's skin), with the ambient.
+            class PlayerLight {
+            public:
+                explicit PlayerLight(const LiveActor* pPlayer);
+                explicit PlayerLight(const Model* pModel);
+                ~PlayerLight();
+                PlayerLight(const PlayerLight&) = delete;
+                PlayerLight& operator=(const PlayerLight&) = delete;
+
+            private:
+                NebulaFrameLight mSaved[Frame::cTintedLights];
+                unsigned mStamps[Frame::cTintedLights];
+                unsigned mCount;
+                float mAmbient[4];  // the ambient as it was, when mAmbientTinted
+                bool mAmbientTinted;
+            };
             // The service's provider, registered by luma::services::provideOwn.
             const LumaServiceProvider* provider();
         }

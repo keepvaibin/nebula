@@ -66,34 +66,25 @@ fs::path from_utf8(std::string_view s) {
     return fs::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
 }
 
-// A patch or settings file past this is not read: real ones are kilobytes.
-constexpr std::uintmax_t kTextFileLimit = 64u << 20u;
-
-// The whole of a text file; empty with no file there, nullopt when there is one and it could not be read in full.
+// The whole of a text file; empty with no file there, nullopt when there is one and it could not be read in full. One
+// another program holds (a backup, a virus scan) is waited for, and one still held is not written over until a later read.
 std::optional<std::string> whole_text(const fs::path& path) {
-    std::error_code error;
-    if (!fs::exists(path, error)) return error ? std::nullopt : std::optional<std::string>(std::in_place);
-    const std::uintmax_t size = fs::file_size(path, error);
-    if (error || size > kTextFileLimit) return std::nullopt;
-    std::ifstream in(path, std::ios::binary);
-    std::string text(static_cast<std::size_t>(size), '\0');
-    if (!in || (size != 0u && !in.read(text.data(), static_cast<std::streamsize>(size)))) return std::nullopt;
+    std::string text;
+    if (io::read_file(path, text) == io::ReadResult::Held) {
+        io::hold_writes(path);
+        return std::nullopt;
+    }
+    io::allow_writes(path);
     return text;
 }
 
 std::string read_text(const fs::path& path) { return whole_text(path).value_or(std::string()); }
 
-// mods.ini's: another program (a backup, a virus scan) may hold it for a moment, and read as empty it would make every
-// mod a new one, the player's order and choices lost at the next save.
+// mods.ini's: read as empty it would make every mod a new one, the player's order and choices lost at the next save.
 std::optional<std::string> settings_file_text(const fs::path& path) {
-    for (int attempt = 0;; ++attempt) {
-        if (std::optional<std::string> text = whole_text(path)) return text;
-        if (attempt == 10) {
-            std::fprintf(stderr, "[mods] %s could not be read\n", galaxy::path_text(path).c_str());
-            return std::nullopt;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    std::optional<std::string> text = whole_text(path);
+    if (!text) std::fprintf(stderr, "[mods] %s could not be read\n", galaxy::path_text(path).c_str());
+    return text;
 }
 
 // The entries of `dir`, empty when it cannot be read. A folder that changes or goes while it is read (the player
@@ -1325,7 +1316,7 @@ fs::path crashed_at_start_file() {
 
 std::set<std::string> read_crashed_at_start() {
     std::set<std::string> ids;
-    std::ifstream in(crashed_at_start_file(), std::ios::binary);
+    std::istringstream in(read_text(crashed_at_start_file()));
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -1448,11 +1439,7 @@ bool read_blocked_locked() {
     const fs::path file = blocked_file();
     if (file.empty()) return true;  // before set_mods_folder: read when there is a file to read
     const std::optional<std::string> text = settings_file_text(file);
-    if (!text) {
-        io::hold_writes(file);
-        return false;
-    }
-    io::allow_writes(file);
+    if (!text) return false;
     s_blocked_read = true;
     std::istringstream in(*text);
     std::string line;
@@ -2692,7 +2679,13 @@ bool take_profile(ModSettings& settings, unsigned n) {
         if (!text) return false;  // held: not an empty profile, which would turn every mod off
         profile = ini_sections(*text);
     }
-    if (!profile_of(settings)) settings.own_list = mod_profile_text(settings.list);
+    if (!profile_of(settings)) {
+        // A held profile reads as matching nothing: the list may be that profile, and the player's kept list stays.
+        for (const unsigned at : mod_profiles()) {
+            if (!settings_file_text(profile_file(at))) return false;
+        }
+        settings.own_list = mod_profile_text(settings.list);
+    }
     const std::vector<IniSection> current = ini_sections(mod_settings_text(settings.list));
     std::ostringstream out;
     out << "; Nebula mods: their place in the list (order 1 is the top and wins), on/off and choices.\n";
@@ -3911,18 +3904,13 @@ void write(const char* mod) noexcept {
 }
 
 std::optional<Record> take(const std::filesystem::path& file) {
-    std::error_code error;
-    if (file.empty() || !std::filesystem::is_regular_file(file, error)) return std::nullopt;
     std::string text;
-    {
-        std::ifstream in(file, std::ios::binary);
-        char buffer[256];
-        in.read(buffer, sizeof(buffer));
-        // A record is short: a longer file is not one.
-        if (in.gcount() < static_cast<std::streamsize>(sizeof(buffer))) text.assign(buffer, static_cast<std::size_t>(in.gcount()));
-    }
+    // One another program holds is waited for; one still held is left for the next start.
+    if (io::read_file(file, text) != io::ReadResult::Found) return std::nullopt;
+    std::error_code error;
     std::filesystem::remove(file, error);
-    return parse(text);
+    // A record is short: a longer file is not one.
+    return text.size() < 256u ? parse(text) : std::nullopt;
 }
 
 }  // namespace galaxy::mod_crash

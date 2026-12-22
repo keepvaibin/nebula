@@ -87,6 +87,8 @@ audio, loading, UI, particles, input and saves) with native ones while keeping t
 - macOS 12 or later, on Apple silicon or Intel
 - Android 8 or later, 64-bit ARM, with Vulkan 1.1. Tested on Qualcomm Adreno graphics; Arm Mali graphics (for example
   Mali-G57 and Mali-G720) are experimental, and the game can stop during the opening there (issues 82 and 83).
+- Not tested: AMD graphics cards, the Steam Deck, Windows 7, Intel Macs, ray tracing on Intel Arc, and HDR,
+  controllers, gyro and sound by hand on a Linux desktop.
 
 ## Install
 
