@@ -181,8 +181,8 @@ bool raw_signals_plan_no_filter() {
         for (std::uint32_t n = 0; n < plan.count; ++n) {
             const RtNode& node = kRtNodes[plan.nodes[n]];
             ok &= expect(node.shader != RtShader::SunTiles && node.shader != RtShader::SunTime && node.shader != RtShader::SunBlur &&
-                             node.shader != RtShader::LightsVariance && node.shader != RtShader::SpecSpace,
-                         "raw signals: no filter over the sun, the deviation or the highlights");
+                             !rt_denoises(node),
+                         "raw signals: no filter over the sun, and none of the denoiser's own");
             for (const RtRes read : node.reads) {
                 if (read != RtRes::None && rt_res_base(read) == read && !rt_optional_read(node, read)) {
                     ok &= expect(written[static_cast<std::size_t>(read)], "raw signals: every read was written before it");
@@ -200,14 +200,27 @@ bool raw_signals_plan_no_filter() {
         std::cout << "  raw signals: " << plan.count << " passes (" << filtered << " with the filters)\n";
         ok &= expect(plan.raw && composites == 1u && suns == 1u, "raw signals: one sun pass and one specular picture");
         ok &= expect(clear_times == (apart ? 1u : 0u), "the clear layer's own filter only where the denoiser leaves that layer alone");
-        // The guides' pass is one more, the clear layer's own filter another.
-        ok &= expect(plan.count - 1u - (apart ? 1u : 0u) + 15u <= filtered, "at least fifteen passes fewer than with the filters");
-        for (const RtRes made : {RtRes::SunOut, RtRes::LightsOut, RtRes::IndirectHalf, RtRes::Indirect, RtRes::Reflect, RtRes::Mirror}) {
+        // The guides' pass and the cache's clear (a new stage's alone) counted, the clear layer's own filter apart.
+        ok &= expect(plan.count - (apart ? 1u : 0u) <= 22u, "raw signals: at most 22 passes");
+        for (const RtRes made : {RtRes::SunOut, RtRes::LightsRaw, RtRes::LightsSpec, RtRes::IndirectRaw, RtRes::ReflectRaw, RtRes::ReflectHitInfo,
+                                 RtRes::Mirror}) {
             ok &= expect(written[static_cast<std::size_t>(made)], "raw signals: what the composite reads is made");
         }
     }
     in.signals = true;
-    ok &= expect(!rt_plan(in).raw && rt_plan(in).count > filtered, "measured signals keep their filters");
+    const RtPlan measured = rt_plan(in);
+    bool raw_alone = measured.raw;
+    for (std::uint32_t n = 0; n < measured.count; ++n) {
+        raw_alone = raw_alone && !rt_takes_denoised(kRtNodes[measured.nodes[n]]);
+    }
+    ok &= expect(raw_alone, "raw signals measured: only those that no filter makes");
+    // What the guides and the mask read outside their own reads keeps its memory to the frame's end (t8, t11).
+    in.signals = false;
+    bool kept = false;
+    for (const RtImageLife& life : rt_image_lives(rt_plan(in))) {
+        kept = kept || (life.res == RtRes::ReflectHitInfo && life.last == rt_schedule(rt_plan(in)).levels);
+    }
+    ok &= expect(kept, "what the reflections' rays met is kept for the guides and the mask");
     return ok;
 }
 

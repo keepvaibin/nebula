@@ -31,7 +31,7 @@
 // opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
-// bit 0 the opaque layer's I is there to read (t16), g_pass.w the shading frame's first byte in t4.
+// bit 0 the light on the opaque layer is there to read (t16), g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
 #define RT_SHARC_SMALL 1  // rt_sharc.hlsli: held to kRtStartPassBytesMost of DXIL, as a pass made at the start
 #define NEBULA_RT_FALLS 1  // the stage's falls at t8 (rt_waves.hlsli fall_place)
@@ -58,10 +58,10 @@ Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibili
 Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (rt_surface.hlsl g_base: a the game's alpha)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
-// The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_shade): its guide and its I,
-// as rt_reflect.hlsl reads them for its hits.
+// The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_light): its guide and the light on it, the lamps'
+// and the bounce's in one (DiffuseOut); I alone, as traced, where another denoiser follows (raw signals).
 Texture2D<float4> g_screen_guide : register(t15);
-Texture2D<float4> g_screen_indirect : register(t16);
+Texture2D<float4> g_screen_light : register(t16);
 Texture2D<float2> g_shape : register(t12);  // the second layer's smooth normal whole (rt_surface.hlsl g_shape)
 #endif
 #if RT_TRANSMIT_REFERENCE
@@ -454,21 +454,23 @@ float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, f
 // toward the bed as well); the open sky's mean, a dry surface's, holds none of it. Without it a steep face under water that the sun leaves (Beach Bowl's island skirt
 // where it drops to the sea floor) took the sky's dim blue alone and drew a dark ribbon along the shore.
 // `screen`: a thing met through glass, which the screen may show (the last hit of the walk, not a bed under water: the
-// screen's pixel there is the water's): it takes the screen's I there, as a mirror's hit does (rt_reflect.hlsl); else the
+// screen's pixel there is the water's): it takes the light the screen has there, as a mirror's hit does (rt_reflect.hlsl); else the
 // radiance cache's. With the cache alone the cabin behind Phantom's Starshroom porthole was lit as the open air around the
 // ship, 1.37 of the converged path tracer's light and Toad in it 2.53 (RTAAA-032); with the screen's I, 1.02 and 1.09.
-// Its lamps stay the world grid's: the screen's own D at such a pixel, taken too, gave half again the path tracer's light
-// there (Rosalina's floor ring under her bubble, 51 against 34; the Good Egg capsule's inner room, 1.20 of it).
+// The screen's light holds its lamps: none of the world grid's is added to it (`lit`). Both together gave half again the path tracer's
+// light there (Rosalina's floor ring under her bubble, 51 against 34; the Good Egg capsule's inner room, 1.20 of it).
 #if !RT_TRANSMIT_REFERENCE
-// What a thing met through the layer takes of the light around it: the screen's I where the screen shows it (`screen`,
-// and I ran this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind
-// the glass), else the open sky's mean.
-float3 transmit_light(RtHit h, bool screen) {
-    float3 o = rt_sky_about(h.ns);  // the open sky over the hit's upper share (rt_shade.hlsli)
-    if (!(screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_indirect, h, o))) {
-        o = rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
+// What a thing met through the layer takes of the light around it: the screen's where the screen shows it (`screen`, and it was made
+// this frame), else the radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
+// sky's mean. `lit`: the lamps' light on it is in that.
+float3 transmit_light(RtHit h, bool screen, out bool lit) {
+    float3 o;
+    lit = false;
+    if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, o)) {
+        lit = (g_more.z & 2048u) == 0u;
+        return max(o, 0.0f);
     }
-    return o;
+    return rt_sharc_find_smooth(h.at, h.ns, rt_sky_about(h.ns));
 }
 #endif
 float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed) {
@@ -484,7 +486,8 @@ float3 transmit_shade(TransmitLook k, float3 fill, bool screen, inout uint seed)
     // What the thing met takes of the light around it: the screen's I where the screen shows it (`screen`), else the
     // radiance cache's where it holds that place (an exit's floor, the bed, the room behind the glass), else the open
     // sky's mean; the lamps on it the grid's.
-    const float3 o = k.l.hit ? transmit_light(k.l.h, screen) : rt_sky_mean();
+    bool lit;  // (never here: `screen` is false for what a sheet or the sea from under it shows)
+    const float3 o = k.l.hit ? transmit_light(k.l.h, screen, lit) : rt_sky_mean();
     return rt_look_shaded(k.l, kRtShadeSunRay | kRtShadeLightRay | kRtShadeLightWhole, max(o, fill), seed);
 #endif
 }
@@ -1403,7 +1406,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 // inlined whole: the driver took a minute to make the pass from them, cold). The bed under water: its light
                 // as the water gives it (bed_light, under_fill), the sun along its way refracted into the water (water_sun,
                 // bed_sun), its depth the way along the refracted ray by its cosine to the surface's normal. Anything else
-                // met: transmit_shade's light (the screen's I where it shows the hit, else the radiance cache's, else the
+                // met: transmit_light's light (the screen's where it shows the hit, else the radiance cache's, else the
                 // sky's mean), the sun along its way in air with one ray's visibility where it faces it.
                 // The sun by one shadow ray whichever it is (each textual ray query is another copy in the pass): the bed's
                 // to the surface along the sun's way refracted (bed_sun_way), anything else's to the sun (rt_hit_sun's,
@@ -1412,7 +1415,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 float3 v = float3(1.0f, 1.0f, 1.0f), sun_from = float3(0.0f, 0.0f, 0.0f);
                 float sun_reach = kRtFarAway;
                 uint sun_self = 0xFFFFFFFFu;
-                bool sun_ray;
+                bool sun_ray, lit = false;  // `lit`: `o` holds its lamps
                 const float bed_depth = way * saturate(-dot(dir, n));
                 uint options = kRtShadeLightRay | kRtShadeLightWhole;
                 if (bed) {
@@ -1426,7 +1429,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     }
                     bed_sun_way(last.l.h, n, toward, bed_depth, sun_from, sun_reach);
                 } else {
-                    o = transmit_light(last.l.h, true);
+                    o = transmit_light(last.l.h, true, lit);
                     toward = rt_sun_about(last.l.h.ns);
                     sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
@@ -1437,7 +1440,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 // walk in the pass: RTQA-051).
                 RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, true);
                 const bool one_lamp = way_kind == kWayWater;
-                const uint turns = one_lamp ? 1u : lamps.run.y;
+                const uint turns = lit ? 0u : one_lamp ? 1u : lamps.run.y;
                 const uint lamp_self = last.l.h.glow_body ? last.l.h.slot : 0xFFFFFFFFu;
                 [loop] for (uint k = 0u; k <= turns; ++k) {
                     const bool sun_turn = k == turns;

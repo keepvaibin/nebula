@@ -13,13 +13,12 @@
 // (lamp_shows). Chosen by the light on the body alone, a smooth floor seldom drew the lamp whose highlight it shows.
 // The reservoirs are shared by what each of the two could have kept of a light, shadow and all (rt_lights_reuse.hlsli), so on
 // average a pixel gets the sum of every light with its shadow, at a cost that does not grow with the lights: a ray for this
-// frame's sample, one from each neighbour that sample might have come from, one more where the kept light is another's. The
-// filter after the pass (rt_lights_time, rt_lights_space) takes what noise is left. Not on itself.
+// frame's sample, one from each neighbour that sample might have come from, one more where the kept light is another's. What it
+// hands on is held to its group's (lamp_boil), and the denoiser (rt_denoise_preblur.hlsl) takes what noise is left. Not on itself.
 // The kept light also gives its highlight on every lit surface (the surface's own lobes, its coat's too, widened by the
-// source's size as it is seen, Karis 2013), by the same weight: LightsSpec, which the reflection's raw image takes, over
-// the pixel's specular albedo, before its filter.
-// The second layer (g_pass.x 1: the nearest blended surface a pixel) is done the same way, with its own reservoirs; its
-// filter is the lights' time pass and one step over space.
+// source's size as it is seen, Karis 2013), by the same weight: LightsSpec, over what the surface mirrors (pbr_mirrors), so it is
+// one signal with the reflections' R, and rt_reflect_out.hlsl multiplies both by that once.
+// The second layer (g_pass.x 1: the nearest blended surface a pixel) is done the same way, with its own reservoirs.
 #include "rt_common.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
 
@@ -30,18 +29,15 @@ Texture2D<float4> g_reservoirs_before : register(t12);  // the frame before's
 Texture2D<float4> g_guide_before : register(t13);       // and its guide: what surface each of those pixels was
 Texture2D<float4> g_material : register(t14);           // S.material: r roughness, g metal, b class and flags
 Texture2D<float4> g_base : register(t15);               // S.base: a metal's F0 colour
-// The opaque layer: red, green, blue in r, b, a (the channels the filter averages); the second layer: rgb as the
-// programs read them.
+// rgb the light on the body; a how wide the light's shadows are, units (twice the lamp's radius: the denoiser blurs no wider;
+// kNoOccluder where none reaches), -1 where no ray was cast this frame (Low's checkerboard).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights : register(u0);
 // The pixel's reservoir: r, g the kept light's number in this frame's list, from 1, in two parts (each whole in a half
 // float; 0: none), g the point of its disc too (kLampPoints, times 8); b its weight (what its unshadowed light is
 // multiplied by; 0 where it was found in shadow); a how many candidates stand behind it (no more than 20).
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_reservoirs : register(u1);
-// The kept light's highlight, rgb.
+// The kept light's highlight, rgb, over what the surface mirrors; a how far off the lamp is.
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_lights_spec : register(u2);
-
-// The candidates a reservoir carries at most, at 60 frames a second (times rt_history_scale).
-static const float kMostLightM = 20.0f;
 
 // ---- A sample: a light and one of kLampPoints points of its disc as a surface sees it (Roberts' R2 set over the disc).
 static const uint kLampPoints = 256u;
@@ -115,8 +111,11 @@ bool lamp_reaches(float3 from, float4 place, uint slot, uint point_) {
 
 #include "rt_lights_reuse.hlsli"
 
-// One pixel's lamps (main).
-void lights_at(uint3 id) {
+// One pixel's lamps (main): its light and highlight written, its reservoir `held` for main to write; `brings` what the reservoir's light
+// lays on the body (the boiling filter's measure: a highlight's own shape is none of its).
+void lights_at(uint3 id, out float4 held, out float brings) {
+    held = float4(0.0f, 0.0f, 0.0f, 0.0f);  // none, until the lights say otherwise
+    brings = 0.0f;
     uint width, height;
     g_lights.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) {
@@ -127,40 +126,40 @@ void lights_at(uint3 id) {
     if (second && g_item_map.Load(int3(pixel, 0)).x == 0u) {
         return;
     }
-    g_reservoirs[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);  // none, until the lights say otherwise
     g_lights_spec[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     const uint level = rt_part(kPartLights);  // off: none; low: four candidates, the frame before's and one beside it
     if (level == 0u) {
-        g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, kNoOccluder);
         return;
     }
     // Low (R-2): a checkerboard of rays on the opaque layer, the other half each frame. A pixel left out carries the frame
-    // before's reservoir at its point, its light renumbered into this frame's list, and marks its share (g -1): the
-    // lights' time pass takes its left or right neighbour's, whichever lies nearer its depth.
+    // before's reservoir at its point, its light renumbered into this frame's list, and marks its share (a -1): the
+    // denoiser's first pass takes its neighbours'.
     if (level == 1u && !second && ((id.x + id.y + g_more.y) & 1u) != 0u) {
         if (rt_history()) {
             const float4 motion = g_motion.Load(int3(pixel, 0));
-            uint wide, high;
-            g_reservoirs_before.GetDimensions(wide, high);
+            uint across, high;
+            g_reservoirs_before.GetDimensions(across, high);
             const int2 from = int2(floor(float2(id.xy) + 0.5f + motion.xy));
-            if (motion.z > 1.0f && from.x >= 0 && from.y >= 0 && from.x < int(wide) && from.y < int(high)) {
+            if (motion.z > 1.0f && from.x >= 0 && from.y >= 0 && from.x < int(across) && from.y < int(high)) {
                 const float4 theirs = g_reservoirs_before.Load(int3(from, 0));
                 uint was_index, point_;
                 lamp_read(theirs, was_index, point_);
                 if (was_index != 0u && was_index <= g_kept.y) {
                     const uint index = g_drops.Load(g_kept.x + (was_index - 1u) * 4u);
                     if (index < g_glow.w) {
-                        g_reservoirs[id.xy] = lamp_kept(index, point_, theirs.b, theirs.a);
+                        held = lamp_kept(index, point_, theirs.b, theirs.a);
                     }
                 }
             }
         }
-        g_lights[id.xy] = float4(0.0f, -1.0f, 0.0f, 0.0f);
+        g_lights[id.xy] = float4(0.0f, 0.0f, 0.0f, -1.0f);
         return;
     }
     const float4 guide = g_guide.Load(int3(pixel, 0));
     const uint2 tile = id.xy / max(g_grid.z, 1u);
     float3 added = float3(0.0f, 0.0f, 0.0f);
+    float wide = kNoOccluder;
     // A tile no light reaches (the host bins each light into every tile its reach covers) keeps no reservoir: nothing
     // the frame before kept could light it, and a reservoir with candidates but no light would only stand in Z below.
     const uint2 run = guide.a != 0.0f && g_glow.w != 0u && tile.x < g_grid.x && tile.y < g_grid.y
@@ -180,7 +179,9 @@ void lights_at(uint3 id) {
         LampSurface on;
         const float4 material = g_material.Load(int3(pixel, 0));
         on.s = mirror_surface(here, material, g_base.Load(int3(pixel, 0)).rgb);
-        on.look = pbr_look(on.s, dot(s.smooth_, -rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f))), 0.0f, kRtFlat);
+        // (Its shares as rt_reflect_out.hlsl finds them: the highlight is divided by what that multiplies it by.)
+        const float3 look = rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f));
+        on.look = pbr_look(on.s, -dot(dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal, look), 0.0f, kRtFlat);
         on.turn = mirror_turn(g_guide, g_normals, pixel, guide, s.smooth_);
         on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);  // (a hit in a mirror reads a metal's light too)
         on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
@@ -245,8 +246,8 @@ void lights_at(uint3 id) {
             others[k].own = false;
         }
         if (rt_history() && motion.z > 1.0f) {
-            uint wide, high;
-            g_reservoirs_before.GetDimensions(wide, high);
+            uint across, high;
+            g_reservoirs_before.GetDimensions(across, high);
             const float away_before = motion.z;
             const float2 was = float2(id.xy) + 0.5f + motion.xy;
             const float3 before = rt_eye_ray(g_ray_before, was) * away_before;
@@ -263,7 +264,7 @@ void lights_at(uint3 id) {
                     from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
                 }
                 const int2 from = int2(floor(from_at));
-                if (from.x < 0 || from.y < 0 || from.x >= int(wide) || from.y >= int(high)) {
+                if (from.x < 0 || from.y < 0 || from.x >= int(across) || from.y >= int(high)) {
                     continue;
                 }
                 const float4 there = g_guide_before.Load(int3(from, 0));
@@ -277,7 +278,7 @@ void lights_at(uint3 id) {
                     continue;
                 }
                 const float4 theirs = g_reservoirs_before.Load(int3(from, 0));
-                const float behind = min(theirs.a, kMostLightM * rt_history_scale());
+                const float behind = min(theirs.a, kMostLightM);
                 if (!(behind > 0.0f)) {
                     continue;
                 }
@@ -304,7 +305,7 @@ void lights_at(uint3 id) {
         }
         // (A light new this frame was none of the others' tries: its light a frame ago is 0.)
         const bool known = canon.index != 0xFFFFFFFFu && asfloat(g_drops.Load(g_kept.x + max(g_kept.y, 1u) * 4u + canon.index * 16u + 12u)) > 0.0f;
-        LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, kMostLightM * rt_history_scale(), seed);
+        LampSample kept = lamp_share(canon, known, others, count, s.at, s.smooth_, s.origin, kMostLightM, seed);
         kept.weight = min(kept.weight, 60000.0f);
         if (kept.weight > 0.0f) {
             // The camera under water (g_more.z bit 12): what it sees lies in the water, and a lamp's light reaches it
@@ -312,24 +313,50 @@ void lights_at(uint3 id) {
             if ((g_more.z & 4096u) != 0u) {
                 kept.light *= rt_water_absorb(length(kept.place.xyz - s.at));
             }
-            // Far over what a picture shows is cut: the filter's moments stay finite.
+            // Far over what a picture shows is cut.
             added = min(kept.light * kept.weight, float3(32.0f, 32.0f, 32.0f));
+            wide = clamp(2.0f * kept.place.w, 1.0f, kNoOccluder);
+            brings = dot(kept.light, kLuminance) * kept.weight;
             const float3 spec = lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight;
-            g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)), 0.0f));
+            g_lights_spec[id.xy] = rt_finite(float4(min(spec, float3(32.0f, 32.0f, 32.0f)) / max(pbr_mirrors(on.look), 1e-3f),
+                                                    clamp(length(kept.place.xyz - s.at), 1.0f, kNoOccluder)));
         }
-        g_reservoirs[id.xy] = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
+        held = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
     }
-    g_lights[id.xy] = rt_finite(float4(added.r, 0.0f, added.g, added.b));
+    g_lights[id.xy] = rt_finite(float4(added, wide));
 }
+
+// What each pixel of the group brings and its reservoir, for the boiling filter: a group's 8 x 8 threads, two pixels each at Low.
+static const uint kGroupPixels = 128u;
+groupshared float s_brings[kGroupPixels];
 
 // Low's checkerboard (R-2, lights_at) on the opaque layer: a thread a pair of pixels side by side in a row, the board's
 // two colours (one traced, one that carries its reservoir from the frame before), on a grid half the width (the walk's
 // dispatch), so every wave traces whole; a thread a pixel left half of each wave's lanes waiting on the others' rays.
 // Every other level, and the second layer, a thread a pixel. (One call of lights_at either way: the pass's code once.)
 [numthreads(8, 8, 1)]
-void main(uint3 thread : SV_DispatchThreadID) {
+void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     const bool pairs = rt_part(kPartLights) == 1u && !rt_second_layer();
+    float4 held[2];
+    held[0] = held[1] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    s_brings[flat * 2u] = s_brings[flat * 2u + 1u] = 0.0f;
     [loop] for (uint k = 0u; k < (pairs ? 2u : 1u); ++k) {
-        lights_at(pairs ? uint3(thread.x * 2u + k, thread.y, thread.z) : thread);
+        float brings;
+        lights_at(pairs ? uint3(thread.x * 2u + k, thread.y, thread.z) : thread, held[k], brings);
+        s_brings[flat * 2u + k] = brings;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float sum = 0.0f, count = 0.0f;
+    [loop] for (uint j = 0u; j < kGroupPixels; ++j) {
+        sum += s_brings[j];
+        count += s_brings[j] > 0.0f ? 1.0f : 0.0f;
+    }
+    uint width, height;
+    g_lights.GetDimensions(width, height);
+    [unroll] for (uint n = 0u; n < 2u; ++n) {
+        const uint2 at = pairs ? uint2(thread.x * 2u + n, thread.y) : thread.xy;
+        if ((n == 0u || pairs) && at.x < width && at.y < height) {
+            g_reservoirs[at] = float4(held[n].rg, held[n].b * lamp_boil(s_brings[flat * 2u + n], sum, count), held[n].a);
+        }
     }
 }

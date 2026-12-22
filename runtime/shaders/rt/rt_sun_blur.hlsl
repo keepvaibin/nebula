@@ -10,7 +10,9 @@
 // w = 2 * g_sun.w * d wide: sharp where the caster touches the ground, wide under a high branch (the method of
 // NVIDIA's SIGMA, from its public descriptions). Eight taps on a Poisson disc laid in the surface's own plane (so it
 // does not run off an edge at a grazing look), turned a pixel by the blue noise; a tap counts if it is the same
-// object, within the penumbra's width of the pixel's plane and facing its way. A pixel with few frames behind it takes a
+// object, within the penumbra's width of the pixel's plane, by how nearly it faces its way: round a glove or a cap the taps fall off
+// smoothly to none at kTurnedFacing. By a single limit a character's curve had taps on some pixels and none on the next, and its own
+// shadow there stayed each pixel's own few rays: a stipple that crawled as it moved. A pixel with few frames behind it takes a
 // wider disc, up to twice, by the noise they leave (one over the root of their number, against eight frames). No disc is
 // under a pixel wide, or every tap falls back on the pixel itself: the second run's, half the first's, did at every
 // contact, and left its noise whole (a walking Koopa's feet). Outside the penumbra tiles V is copied through.
@@ -19,7 +21,7 @@
 #include "rt_same_surface.hlsli"
 #include "rt_history.hlsli"
 
-Texture2D<float4> g_in : register(t9);         // rgb V, a frames / 16
+Texture2D<float4> g_in : register(t9);         // rgb V, a its age (rt_history.hlsli rt_age_with)
 Texture2D<float> g_distance : register(t10);   // the occluder's distance, averaged (0: none)
 Texture2D<float4> g_guide : register(t11);
 Texture2D<float4> g_normals : register(t12);   // S.normal: rg the smooth normal (rt_oct)
@@ -39,6 +41,7 @@ groupshared uint s_penumbra;
 // as often as not: from a frame's history the bound is 1 (every tap), narrowing to kHardStep over four frames (a Koopa's shadow
 // where it had just moved was each pixel's own toss, a speckle along its edge).
 static const float kHardRadius = 2.0f, kHardStep = 0.25f;
+static const float kTurnedFacing = 0.7f;  // 45 degrees
 
 // Whether a tile or one beside it has a penumbra.
 bool in_penumbra(int2 tile) {
@@ -108,11 +111,10 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     }
     const float penumbra = nl_sun > 0.0f ? 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(nl_sun, 0.35f) : 0.0f;
     float radius = clamp(penumbra / (4.0f * pixel_wide), 1.0f, 24.0f);
-    // a: the frames averaged over rt_sun_time.hlsl's most (16 at 60 a second, times rt_history_scale): the samples they are
-    // at any rate.
-    radius *= clamp(sqrt(8.0f / max(rt_age_of(centre.a) * 16.0f * rt_history_scale(), 1.0f)), 1.0f, 2.0f);
+    const float frames = rt_age_of(centre.a) * kRtSunFrames;
+    radius *= clamp(sqrt(8.0f / max(frames, 1.0f)), 1.0f, 2.0f);
     const bool second = g_pass.y != 0u, hard = radius <= kHardRadius;
-    const float settled = saturate((rt_age_of(centre.a) * 16.0f * rt_history_scale() - 1.0f) / 4.0f);
+    const float settled = saturate((frames - 1.0f) / 4.0f);
     const float step_limit = lerp(1.0f, kHardStep, settled);
     if (second) {
         radius = max(radius * 0.5f, 1.0f);
@@ -124,7 +126,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
     const float2 cs = float2(cos(turn), sin(turn));
     const float3 place = rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;
     const float3 normal = rt_unpack_normal(guide.a);
-    const float off_plane = 0.5f * penumbra + 1.5f * pixel_wide + 0.002f * away + 0.25f;
+    const float off_plane = 0.5f * penumbra + (1.5f + 0.25f * radius) * pixel_wide + 0.002f * away + 0.25f;
     float3 sum = centre.rgb;
     float weight = 1.0f;
     for (uint k = 0u; k < 8u; ++k) {
@@ -139,7 +141,8 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
             continue;
         }
         const float3 there = rt_eye_ray(g_ray, float2(at) + 0.5f) * near.r;
-        if (abs(dot(normal, there - place)) > off_plane || dot(normal, rt_unpack_normal(near.a)) < kRtSameFacing) {
+        const float facing = saturate((dot(normal, rt_unpack_normal(near.a)) - kTurnedFacing) / (kRtSameFacing - kTurnedFacing));
+        if (abs(dot(normal, there - place)) > off_plane || facing <= 0.0f) {
             continue;
         }
         const float4 theirs = g_in.Load(int3(at, 0));
@@ -149,7 +152,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint flat : 
         // Across a hard shadow's edge no light is spread: a fiftieth of the lit side's on skin in full shade shows (pbr_scattered_shadow).
         const float3 off = abs(theirs.rgb - centre.rgb);
         const float apart = max(off.r, max(off.g, off.b));  // in any colour: a tinted shade's edge is one
-        const float w = exp(-2.0f * dot(kDisc[k], kDisc[k])) * (hard ? saturate(1.0f - apart / step_limit) : 1.0f);
+        const float w = facing * exp(-2.0f * dot(kDisc[k], kDisc[k])) * (hard ? saturate(1.0f - apart / step_limit) : 1.0f);
         sum += theirs.rgb * w;
         weight += w;
     }

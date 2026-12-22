@@ -31,29 +31,24 @@ namespace galaxy::render {
 // the apply puts in place of the scene's (rt_clear.hlsl), ClearTime that colour over time (rt_clear_time.hlsl).
 // LightBoundary turns the scene's picture into light for an outside denoiser and back (rt_light_boundary.hlsl).
 // Pose places the frame's skinned meshes from the cook's joints and weights and the joint palette (rt_pose.hlsl,
-// render/rt/rt_pose_pass.h). SpecSpace smooths the lamps' highlights over space (rt_spec_space.hlsl). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
+// render/rt/rt_pose_pass.h). The Denoise passes are the built-in denoiser's five (rt_denoise_*.hlsl; rt_denoiser.h). Signals measures or shows one signal alone (rt_signals.hlsl, --diagnostics rt-signal*).
 // SurfaceClear and ApplyLens are Surface and Apply built with the parts few frames want, the waves and the black holes' bent rays
 // (core/rt_walk.h rt_node_shader says which a frame takes): in the one build they cost every pixel of every other frame.
 // SunSoft averages the sun's visibility on the clear layer over its penumbra (rt_sun_soft.hlsl).
 enum class RtShader : unsigned {
-    Probe, Skin, LightsTime, LightsSpace, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime,
-    SunBlur, Reactive,
-    Reference, ReferenceOut, Indirect, IndirectUp, Reflect, ReflectTime,
-    ReflectSpace, ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, NearRays, NearTime,
-    SharcClear, SharcUpdate, SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightsVariance, LightBoundary, Signals,
-    SpecSpace, SurfaceClear, ApplyLens, SunSoft, Count
+    Probe, Skin, Surface, Sun, Lights, NoiseFill, SunTiles, SunTime, SunBlur, Reactive, Reference, ReferenceOut, Indirect, Reflect,
+    ReflectOut, Volume, Scatter, RrGuides, Transmit, TransmitReference, TransmitUnder, TransmitGlass, Omm, SharcClear, SharcUpdate,
+    SharcResolve, Instances, PrimaryVis, Apply, Accumulate, Clear, VolumeReference, ClearTime, Pose, LightBoundary, Signals, SurfaceClear,
+    ApplyLens, SunSoft, DenoisePreblur, DenoiseTemporal, DenoiseHistoryFix, DenoiseBlur, DenoisePostblur, Count
 };
 
 // Each shader's name in runtime/shaders/rt/shaders.tsv (its table rows), in RtShader's order.
 inline constexpr const char* kRtShaderNames[] = {
-    "probe", "skin", "lights_time", "lights_space", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time",
-    "sun_blur", "reactive",
-    "reference", "reference_out", "indirect", "indirect_up", "reflect", "reflect_time",
-    "reflect_space", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under", "transmit_glass", "omm", "near",
-    "near_time",
-    "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear", "volume_ref",
-    "clear_time", "pose", "lights_variance", "light_boundary", "signals",
-    "spec_space", "surface_clear", "apply_lens", "sun_soft"};
+    "probe", "skin", "surface", "sun", "lights", "noise_fill", "sun_tiles", "sun_time", "sun_blur", "reactive", "reference",
+    "reference_out", "indirect", "reflect", "reflect_out", "volume", "scatter", "rr_guides", "transmit", "transmit_ref", "transmit_under",
+    "transmit_glass", "omm", "sharc_clear", "sharc_update", "sharc_resolve", "instances", "primary_vis", "apply", "accumulate", "clear",
+    "volume_ref", "clear_time", "pose", "light_boundary", "signals", "surface_clear", "apply_lens", "sun_soft", "denoise_preblur",
+    "denoise_temporal", "denoise_history_fix", "denoise_blur", "denoise_postblur"};
 static_assert(sizeof(kRtShaderNames) / sizeof(kRtShaderNames[0]) == static_cast<std::size_t>(RtShader::Count),
               "a name for each RtShader, in its order");
 

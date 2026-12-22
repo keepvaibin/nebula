@@ -17,6 +17,20 @@
 #include "rt_sampling.hlsli"
 
 static const uint kLampOthers = 3u;
+// The candidates a reservoir carries at most, at any frame rate: with more, a light drawn by a bad chance stayed for as long.
+static const float kMostLightM = 20.0f;
+
+// The boiling filter: a reservoir drawn by a small chance brings many times the light of those about it, and handed on from frame to frame it
+// lights a patch that grows and moves. One that brings over kLampBoil times the mean of its group's others is handed on at that much.
+// `mine` what the pixel's brings, `sum` and `count` of all in the group that bring any. The share its weight keeps.
+static const float kLampBoil = 2.0f;
+float lamp_boil(float mine, float sum, float count) {
+    if (!(mine > 0.0f) || count < 2.0f) {
+        return 1.0f;
+    }
+    const float most = kLampBoil * (sum - mine) / (count - 1.0f);
+    return mine > most ? most / mine : 1.0f;
+}
 
 struct LampSample {
     uint index, point_;  // the light's number in this frame's list (0xFFFFFFFF: none), the point of its disc
