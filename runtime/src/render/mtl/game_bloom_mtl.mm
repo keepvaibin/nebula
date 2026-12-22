@@ -311,6 +311,10 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
         pending_ = true;
         return true;
     }
+    // A traced frame's glow is light on light (game_bloom_shape.h light_glow): the composite reads the scene it writes over.
+    // Its target holds the display's own encoding in every output (RendererMtl::float_scene is false).
+    const float light = bloom::light_glow(in.traced, false);
+    const bool added = additive && light == 0.0f;
     const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale);
     // The images at the largest shape of every step the frame may take: a step change makes none again.
     const bloom::Capacity cap = bloom::largest_shape(in.whole_width(), in.whole_height(), kAuthoredLines,
@@ -349,6 +353,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
             c.size[0] = s.w1;
             c.size[1] = s.h1;
             c.size[2] = s.f;
+            c.sigma[0] = light;
             c.uv[0] = static_cast<float>(in.frame_width);
             c.uv[1] = static_cast<float>(in.frame_height);
             dispatch(encoder, kDown, c, {given ? glow_.get() : in.color, nullptr, nullptr}, {work_.get(), nullptr, nullptr},
@@ -370,7 +375,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
             c.size[1] = s.h1;
             c.size[3] = 1u;
             c.params[0] = s.box;
-            c.params[1] = bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);
+            c.params[1] = light != 0.0f ? -1.0f : bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);  // light: chosen above
             c.params[2] = static_cast<float>(normal ? 0u : std::min(p.channel, 3u));
             dispatch(encoder, kBox, c, {(across ? box_tmp_ : work_).get(), nullptr, nullptr}, {mask_.get(), nullptr, nullptr},
                      s.w1, s.h1);
@@ -387,8 +392,9 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
                      {blur_h_[0].get(), blurs1 > 1u ? blur_h_[1].get() : nullptr, nullptr}, s.w1, s.h1);
             c.size[3] = 1u;
             for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = w.y1[i];
-            c.params[0] = (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
-            c.params[1] = normal ? 1.0f : 0.0f;
+            c.params[0] = light != 0.0f ? 1.0f / static_cast<float>(blurs1)
+                                        : (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
+            c.params[1] = normal && light == 0.0f ? 1.0f : 0.0f;
             dispatch(encoder, kBlur, c, {blur_h_[0].get(), blurs1 > 1u ? blur_h_[1].get() : nullptr, nullptr},
                      {level1_.get(), nullptr, nullptr}, s.w1, s.h1);
         }
@@ -398,6 +404,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
             c.size[0] = s.w2;
             c.size[1] = s.h2;
             c.size[2] = s.n;
+            c.params[0] = bloom::source_ceiling(light != 0.0f);
             c.uv[0] = static_cast<float>(s.w1);
             c.uv[1] = static_cast<float>(s.h1);
             dispatch(encoder, kDown, c, {level1_.get(), nullptr, nullptr}, {level2_in_.get(), nullptr, nullptr}, s.w2, s.h2);
@@ -410,26 +417,30 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
                      {blur2_h_[0].get(), blur2_h_[1].get(), blur2_h_[2].get()}, s.w2, s.h2);
             c.size[3] = 1u;
             for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = w.y2[i];
-            c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
-            c.params[1] = 1.0f;
+            c.params[0] = light != 0.0f ? 1.0f / 3.0f : bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
+            c.params[1] = light != 0.0f ? 0.0f : 1.0f;
             dispatch(encoder, kBlur, c, {blur2_h_[0].get(), blur2_h_[1].get(), blur2_h_[2].get()},
                      {level2_.get(), nullptr, nullptr}, s.w2, s.h2);
         }
         [compute endEncoding];
     }
+    if (additive && !added && !copy_frame(commands, in, keep_, "bloom kept scene")) {
+        return false;
+    }
     Constants& c = composite_constants_;
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
-    c.params[1] = std::max(p.strength, 0.0f);
+    c.params[1] = std::max(p.strength, 0.0f) * (light != 0.0f ? bloom::kGlare : 1.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
+    c.params[3] = light != 0.0f ? 1.0f + light : 0.0f;
     // The simple bloom's second level is level 1 again.
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    composite_inputs_[0] = additive ? level1_.get() : keep_.get();
+    composite_inputs_[0] = added ? level1_.get() : keep_.get();
     composite_inputs_[1] = level1_.get();
     composite_inputs_[2] = normal ? level2_.get() : level1_.get();
     pending_ = true;
-    pending_additive_ = additive;
+    pending_additive_ = added;
     return true;
 }
 

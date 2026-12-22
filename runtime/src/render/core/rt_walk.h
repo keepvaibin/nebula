@@ -645,6 +645,7 @@ struct RtFrameConstants {
     float fall[4];          // g_fall: the kind's fall, sigma_a green and sigma_s a unit of its sheet (water_plan.h fall_absorb)
     float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
     float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
+    float room[4];  // g_room: the light a closed room's own air carries
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -660,7 +661,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 42u * 16u);
+static_assert(sizeof(RtFrameConstants) == 43u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -1067,6 +1068,7 @@ struct RtFrameInput {
     // and the sky's brightest part in the eye's space.
     float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
     float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
+    float room[4]{};  // a closed room's own light (rt_room.hlsli rt_room_light), light units
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
@@ -1633,6 +1635,9 @@ public:
     float sky_sun_weight = 0.0f;                   // its running weight (0: none seen)
     std::uint32_t sky_sun_stage = 0xFFFFFFFFu;     // the stage it is of
     std::uint32_t sky_sun_wait = 0u;               // frames on the stage before its counts are its own (rt_glue.cpp)
+    float room[3]{};                               // the closed rooms' light, eased (rt_glue.cpp rt_room)
+    std::uint32_t room_stage = 0u;                 // the stage it is of; 0 none yet
+    float room_told = -1.0f;                       // its luminance last logged
     float sun_told_world[3]{};                     // the traced sun's way last logged, in the world
     double sharc_anchor[3]{};
     bool sharc_anchored = false;

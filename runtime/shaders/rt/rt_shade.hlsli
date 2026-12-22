@@ -1374,16 +1374,16 @@ float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, fl
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread());
     const PbrLook wide = pbr_look_lit(lit, look);
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
-    const float3 lights = pbr_light_body(lit, look, l) * pbr_flesh_light(square, s.scatter) +
+    const float3 lights = pbr_light_body(lit, look, l) * square +
                           (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
     const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
-    const float3 light = pbr_flesh_light(d + o, s.scatter);
+    const float3 light = d + o;
     float3 rear = o;
     [branch] if (rt_has_rear(look)) {
         uint rear_seed = rt_hash(asuint(h.at.x) ^ rt_hash(asuint(h.at.y) ^ rt_hash(asuint(h.at.z))));
         rear = rt_rear_light(h.at, h.ns, o, rear_seed);
     }
-    return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);
+    return pbr_gather(s, look, light, rear, seen, seen, rear, lights);
 }
 
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {

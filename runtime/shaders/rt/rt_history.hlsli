@@ -138,13 +138,6 @@ float rt_outlier(float usual) {
     const float u = max(usual, 0.0f), headroom = clamp(kRtOutlierDark * u, kRtOutlierFloor, 1.0f);
     return (u + headroom) * exp(kRtOutlier) - headroom;
 }
-// The denoiser's first pass knows a pixel's light by a handful of rays alone: only what no light met by one ray in thirty brings is
-// cut there (kRtLoneTimes times the other rays' mean, that much more again up to a white), the rest by rt_remember, which knows more.
-static const float kRtLoneTimes = 32.0f;
-float rt_lone_most(float others) {
-    const float u = kRtLoneTimes * max(others, 0.0f);
-    return u + clamp(u, 0.002f, 1.0f);
-}
 
 // ---- Two lights fused into one signal: how far off what brings it stands, by how much of the light each is.
 float rt_fused_hit(float light_a, float hit_a, float light_b, float hit_b) {

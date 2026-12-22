@@ -335,12 +335,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 hot_at = place_at(pixel.xy);
             hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
         }
-        // Under water the glow comes to the eye through the water as every surface does (rt_eye_medium): its colour,
-        // the game's picture, first freed of the game's fog its draw laid (rt_unfog: the medium is the one fog under
-        // water), then by what the water lets through and its light added. Its picture went to the eye whole while
-        // everything about it took the water twice.
+        // The game's picture first freed of the fog its draw laid, which was painted over the end of the console's reach: what
+        // lies between the eye and a glow is the traced medium alone, the water's or the air's, as for every surface.
+        const float3 glow_at = place_at(pixel.xy);
+        const float4 fog = hot_item != 0u ? rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+        const float3 freed = hot / max(1.0f - fog.a, 0.05f), laid = -fog.rgb * fog.a * freed;
+        // Under water it comes to the eye through the water as every surface does (rt_eye_medium): its colour by what the
+        // water lets through, and the water's light added.
         if (rt_eye_under()) {
-            const float3 glow_at = place_at(pixel.xy);
             const bool air_traced = (g_pass.w & 16u) != 0u;
             const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -glow_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
             // The water takes the glow's light by its luminance and kUnderGlowHue of its hue: a lava lake seen through a few
@@ -349,19 +351,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
             const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue);
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
-            float4 fog = float4(0.0f, 0.0f, 0.0f, 0.0f);
-            if (hot_item != 0u) {
-                fog = rt_fog_of(g_at.x + (hot_item - 1u) * kItemBytes, glow_at);
-            }
-            const float3 factor = hot * through / max(1.0f - fog.a, 0.05f);
-            apply_put(id.xy, float4(factor, 1.0f), float4(medium - fog.rgb * fog.a * factor, 0.0f));
+            apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + laid * through, 0.0f));
         } else {
             // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
             // through, its own light added, exact for a glow as bright as white. Without it a far glow stood out of the
             // haze at full strength.
             float3 air_through = 1.0f.xxx, haze = 0.0f.xxx;
             if ((g_pass.w & 16u) != 0u) {
-                const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -place_at(pixel.xy).z);
+                const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -glow_at.z);
                 air_through = rt_enc(saturate(air.a).xxx);
                 haze = max(rt_enc(saturate(air.a) + max(air.rgb, 0.0f)) - air_through, 0.0f);
             }
@@ -370,10 +367,10 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
                 const float4 coat = g_mirror.Load(pixel);
                 const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
-                const float through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * hot;
-                apply_put(id.xy, float4(through * air_through, 1.0f), float4(rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
+                const float3 through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * air_through;
+                apply_put(id.xy, float4(freed * through, 1.0f), float4(laid * through + rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
             } else {
-                apply_put(id.xy, float4(hot * air_through, 1.0f), float4(haze, 0.0f));
+                apply_put(id.xy, float4(freed * air_through, 1.0f), float4(laid * air_through + haze, 0.0f));
             }
         }
         return;
@@ -412,7 +409,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const RawAbout about = denoise_raw_about(g_guide, pixel.xy, guide, int2(across, high));
         float4 raw;
         if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, about, pixel.xy, false, raw)) {
-            light = rt_indirect_held(raw.rgb);
+            light = max(raw.rgb, 0.0f);
         }
         if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, about, pixel.xy, false, raw)) {
             light += max(raw.rgb, 0.0f);
@@ -457,10 +454,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     // is shaded as the ground is, its colour by the traced sun, sky, bounce and lamps alone: the game's character rig
     // (a key that follows the camera, its program's lit channel doubled under it, up to 4.6 times in linear light)
     // made Mario a lit cut-out over the ground he stands on, in the Observatory and every stage (RTQA, Agent 7).
-    // Flesh gives a strong hue of the light's own back warm (pbr_flesh_light): a face is never grey, in any light. All of it by
-    // the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
+    // Skin takes the hue of the light that falls on it, as everything does. All of it by the closure's one sum (pbr_gather), as a ray's hit is lit (rt_shade.hlsli rt_hit_lit); what its faces mirror is the
     // specular picture's, or where none was made the light from every side.
-    const float3 around = pbr_flesh_light(light * cue, made.scatter);
+    const float3 around = light * cue;
     const float3 mirrored = (g_pass.w & 8u) != 0u ? max(mirror.rgb, 0.0f) * cue : pbr_mirrors(shares) * around;
     // A thin sheet's far side takes its own side's light (the radiance cache's), through it toward the eye by its `behind` and
     // `straight` shares; its near side's light here passed the face's own light through to itself (W5 thin-sheet
@@ -469,10 +465,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     // sheet seen first hand, all of it new each frame (12-18, the Observatory's ring: 11 levels of 255).
     float3 rear = around;
     [branch] if (rt_has_rear(shares)) {
-        rear = pbr_flesh_light(rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light), made.scatter);
+        rear = rt_sharc_find_smooth(place_at(pixel.xy), -smooth_, light);
     }
     float3 shaded = pbr_gather(made, shares, around, rear, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f), rear,
-                               sun_shown * pbr_flesh_light(square * cue, made.scatter)) + mirrored;
+                               sun_shown * (square * cue)) + mirrored;
     // (A furred skin shows no strands' highlight here: the shells drawn over it bring their own, fur.hlsl. With both it shone twice.)
     // Its own light over its lit face (a coin, a Power Star, an item block): read as a ray's hit reads it.
     shaded += own_light(pixel.xy, own_item, g_item_map.Load(pixel).y);
@@ -484,13 +480,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
     rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
-    // The game's fog over the draw's colour, as its program lays it (rt_fogged): the traced colour in its place. Not
-    // under water: there the traced medium (rt_eye_medium) is the fog, and the game's teal fog over it fogged every
-    // surface twice into a flat murk.
+    // The one fog is the traced medium (rt_eye_medium): the game's own, a flat colour laid over the finished picture, is not.
     float3 shown = rt_tone(shaded);
-    if (own_item != 0u && !rt_eye_under()) {
-        shown = rt_fogged(g_at.x + (own_item - 1u) * kItemBytes, shown, place_at(pixel.xy));
-    }
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
     rt_count_sum(52u, rt_is_finite(light) && rt_is_finite(shown) ? 0u : 1u);
     // Matter Splatter's glow along the paint's edge, on a map part the paint shows (kItemClipped): the game lays its

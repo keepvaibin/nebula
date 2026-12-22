@@ -5853,6 +5853,46 @@ void RenderCore::rt_set_fills(const NebulaFrameList& list, const Affine34& view_
     in.sets = fills;
 }
 
+// The light a closed room's own air carries (rt_room.hlsli rt_room_light): the game names it at every draw, the ambient
+// colour of the light area the thing stands in (LightDirector: an area's own row of the stage's light data, else the
+// zone's). The mean of the draws' in light, eased over half a second, so the way through a door has no step. How much of it
+// a place takes is the light cache's to say: outdoors, none.
+void RenderCore::rt_room(const NebulaFrameList& list, core::RtFrameInput& in) {
+    double sum[3]{};
+    std::uint32_t draws = 0u;
+    for (std::uint32_t i = 0; i < list.item_count; ++i) {
+        const std::uint32_t c = list.items[i].constants;
+        const std::uint32_t pair = c < list.constants_count ? list.constants[c].ambient : NEBULA_NONE32;
+        if (pair == NEBULA_NONE32 || pair >= list.ambient_count) {
+            continue;
+        }
+        const float* colour = list.ambients[std::size_t{pair} * 2u];
+        for (int k = 0; k < 3; ++k) {
+            const double v = std::isfinite(colour[k]) ? std::clamp(static_cast<double>(colour[k]), 0.0, 1.0) : 0.0;
+            sum[k] += v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        }
+        ++draws;
+    }
+    const std::uint32_t stage = core::rt_stage_now();
+    const bool begins = rt_->room_stage != stage;
+    if (draws != 0u) {
+        const float step = begins ? 1.0f : 1.0f - std::exp(-2.0f * std::clamp(rt_->frame_interval, 0.0f, 0.1f));
+        for (int k = 0; k < 3; ++k) {
+            rt_->room[k] += (static_cast<float>(sum[k] / draws) - rt_->room[k]) * step;
+        }
+        rt_->room_stage = stage;
+    } else if (begins) {
+        std::fill_n(rt_->room, 3u, 0.0f);
+    }
+    std::copy_n(rt_->room, 3u, in.room);
+    const float level = 0.2126f * rt_->room[0] + 0.7152f * rt_->room[1] + 0.0722f * rt_->room[2];
+    if (std::fabs(level - rt_->room_told) > 0.02f) {
+        rt_->room_told = level;
+        std::fprintf(stderr, "[rt] a closed room's own light here: %.3f %.3f %.3f of the stage's white (%u draws' ambient)\n",
+                     static_cast<double>(rt_->room[0]), static_cast<double>(rt_->room[1]), static_cast<double>(rt_->room[2]), draws);
+    }
+}
+
 // The sun the tracer traces, in the eye's space, its light and the sky's: the stage's own (the pak's record of it,
 // rt_records.h), one way and one brightness for as long as the stage is played. Nothing here counts what the frame
 // draws: chosen by its draws, Beach Bowl's light jumped threefold as the camera turned (RB-19). A stage the pak has no
@@ -5978,6 +6018,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
         in.sky_bright[c] = bright_length > 1e-6f ? bright[c] / bright_length : 0.0f;
     }
     rt_set_fills(list, view_now, in);
+    rt_room(list, in);
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
     in.water_hue = stage.water_hue;

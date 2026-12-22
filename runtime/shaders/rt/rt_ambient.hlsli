@@ -5,11 +5,12 @@
 // visibility and n.l, the lamps, and the sky's and the bounce's light as they were traced. There is nothing else. No
 // draw has a light set of its own, no colour is laid under the shade, and a face that no light reaches shows black: a
 // dark stage is lit by the bodies, the sky and the lamps its record gives it (data/celestial.tsv), where every other
-// surface is.
+// surface is; a closed room by the light its own air carries (rt_room.hlsli).
 #ifndef NEBULA_RT_AMBIENT_HLSLI
 #define NEBULA_RT_AMBIENT_HLSLI
 
 #include "rt_sky.hlsli"
+#include "rt_room.hlsli"
 
 // The sun's diffuse light on a face at `facing` (its n.l, or the share of the sun a thin sheet passes), before its
 // visibility.

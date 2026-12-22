@@ -11,13 +11,20 @@
 
 namespace galaxy::render::bloom {
 
-// The most a channel of the frame gives the bloom where its source is unclamped (HDR output: the float scene). The
-// tracer's frame keeps the sun's disc, the lamps and their mirrors at many times white, and the game's thresholds and
-// intensities (made for an 8-bit target) bloomed that into a white sheet over the scene; a raster frame's light past
-// white is the game's own and stays whole (half float's largest). 0: clamped to 1, as the 8-bit target keeps it.
-inline constexpr float kTracedCeiling = 4.0f;
-[[nodiscard]] constexpr float source_ceiling(bool unclamped, bool traced) noexcept {
-    return !unclamped ? 0.0f : traced ? kTracedCeiling : 65504.0f;
+// The most a channel of the frame gives the bloom where its source is unclamped (HDR output: the float scene): a frame's
+// light past white is its own and stays whole (half float's largest). 0: clamped to 1, as the 8-bit target keeps it.
+[[nodiscard]] constexpr float source_ceiling(bool unclamped) noexcept {
+    return unclamped ? 65504.0f : 0.0f;
+}
+
+// A traced frame's glow is light, not a picture laid on a picture (game_bloom.hlsl): 0 the game's own chain (every other
+// look), 1 light through a standard display's curve, 2 through an HDR target's. The game's weights and intensities, made
+// for sums of 8-bit colours, bring eight times the light they take; here kGlare of what a thing has past the stage's white
+// is spread about it, near what an eye scatters (0.24 % two degrees off a lamp of one degree, by the CIE's 10 E / angle^2),
+// times the game's own fade and the player's setting: black at the edge of a lamp of four whites stays under 8 of 255.
+inline constexpr float kGlare = 0.0015f;
+[[nodiscard]] constexpr float light_glow(bool traced, bool unclamped) noexcept {
+    return !traced ? 0.0f : unclamped ? 2.0f : 1.0f;
 }
 
 // BloomEffect's rings (sL1RadAndOfs, sL2RadAndOfs: radii in frame heights, taps per ring) and BloomEffectSimple's one

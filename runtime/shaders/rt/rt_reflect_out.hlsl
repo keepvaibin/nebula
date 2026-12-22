@@ -80,7 +80,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         float4 raw;
         if ((g_pass.w & 4u) != 0u && denoise_raw(g_bounce, about, pixel, false, raw)) {
-            i = rt_indirect_held(raw.rgb);
+            i = max(raw.rgb, 0.0f);
         }
         seen = i;
         if ((g_pass.w & 8u) != 0u && denoise_raw(g_reflect, seen_about, pixel, true, raw) && raw.a > 0.0f) {
