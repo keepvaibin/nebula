@@ -234,9 +234,10 @@ def compile_bound(dxc, work, name, path, entry, placed, spirv_val=None):
 
 # SPIRV-Cross's options for every shader: MSL 3.1, each register at the number dxc gave it, the unsized texture table as
 # a pointer to texture handles (tier 2), and the wave operations over the SIMD-group on iOS as on macOS.
-# Every variable is given a value: a SPIR-V phi that starts at OpUndef gets no assignment in the MSL, so the program read
-# variables nothing had written, which C++ and so MSL leave undefined (SPIR-V's OpUndef is only an unknown value). On
-# Apple's GPUs whole SIMD groups of the clear passes then came out black, in blocks of 8 by 4 pixels.
+# Every variable is given a value: a SPIR-V phi that starts at OpUndef gets no assignment in the MSL, so the program
+# copied variables nothing had written, which C++ and so MSL leave undefined (SPIR-V's OpUndef is only an unknown
+# value). With the values left out, whole SIMD groups of the clear passes came out black on Apple's GPUs, in blocks of 8
+# by 4 pixels (16 by 4 with the checkerboard).
 CROSS_OPTIONS = ["--msl", "--msl-version", MSL_VERSION, "--msl-decoration-binding", "--msl-argument-buffer-tier", "1",
                  "--msl-ios-use-simdgroup-functions", "--force-zero-initialized-variables", "--stage", "comp",
                  "--entry", "main"]
