@@ -30,7 +30,7 @@ struct RtStageRecord {
     float lighting = 0.0f;                          // the lighting sky's least mean, cd/m2 (celestial.tsv lighting)
     // A room (no sun): its light falls from above. Where a portal of it comes from above (toward.y at least
     // kRtPortalFromAbove) the brightest such is `key`, traced as a sun is, soft by the portal's width: what stands in the
-    // room casts a shadow. A room of level windows alone keeps its even light.
+    // room casts a shadow. Every other portal lights it evenly (rt_room_key); a room of level windows alone so.
     bool room = false;
     // The brightest of its wide bodies besides the key (a planet below, a sea of lava): it lights too, from where it
     // lies in the lighting sky (rt_sky.hlsli). Black: none.

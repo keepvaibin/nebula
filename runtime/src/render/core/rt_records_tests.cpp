@@ -198,7 +198,7 @@ void the_sky_glow() {
 }
 
 // A room has no sun: the brightest of its portals from above is its key, traced as a sun is, so what stands in it casts
-// a shadow. Level windows give none; a stage with a sun keeps it.
+// a shadow. Level windows give none, their light the room's even share; a stage with a sun keeps it.
 void the_room_key() {
     const auto portal = [](pbr::float3 toward, float radius, float lux) {
         pbr::CelestialPortal p;
@@ -217,7 +217,8 @@ void the_room_key() {
     RtStageRecord level;
     level.key.body = pbr::kNoSun;
     rt_room_key(level, std::span(ways, 1u));
-    expect(level.room && level.key.body == pbr::kNoSun, "a room of level windows keeps its even light");
+    expect(level.room && level.key.body == pbr::kNoSun && std::fabs(level.lighting - 100.0f / (4.0f * 3.14159265f)) < 0.001f,
+           "a room of level windows has no key, and their light is its even share");
     RtStageRecord lit;
     lit.key.body = 0u;
     lit.key.toward = {0.0f, 1.0f, 0.0f};
@@ -236,8 +237,9 @@ void the_room_key() {
     rt_room_key(dark, std::span(ways));
     const float portal_share = 14.0f / (3.14159265f * 20.0f);
     const RtStageLight keyed = rt_stage_light(&dark, RtStage{}, none);
-    expect(std::fabs(luma(keyed.sun) - portal_share) < 0.001f && luma(keyed.sky) <= 0.005f,
-           "with it: the portal's lux over white, and the room's even light is gone");
+    const float others_share = (100.0f + 5.0f) / (4.0f * 3.14159265f) / 20.0f;
+    expect(std::fabs(luma(keyed.sun) - portal_share) < 0.001f && std::fabs(luma(keyed.sky) - others_share) < 0.001f,
+           "with it: the portal's lux over white, and the other windows' light spread over the room, no more");
     dark.lighting = 1.6f;
     const RtStageLight even = rt_stage_light(&dark, RtStage{}, none);
     expect(std::fabs(luma(even.sun) + luma(even.sky) - (portal_share + 1.6f / 20.0f)) < 0.001f, "the even share is the row's lighting and nothing more");

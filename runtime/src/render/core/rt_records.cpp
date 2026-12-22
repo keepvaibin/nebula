@@ -19,14 +19,18 @@ void rt_room_key(RtStageRecord& record, std::span<const pbr::CelestialPortal> po
     if (!record.room) {
         return;
     }
-    float most = 0.0f;
+    float most = 0.0f, all = 0.0f;
     for (const pbr::CelestialPortal& p : portals) {
         const float light = 0.2126f * p.illuminance.x + 0.7152f * p.illuminance.y + 0.0722f * p.illuminance.z;
+        all += std::isfinite(light) ? std::max(light, 0.0f) : 0.0f;
         if (p.toward.y >= kRtPortalFromAbove && light > most) {
             most = light;
             record.key = {p.toward, p.angular_radius, p.illuminance, 0u, pbr::CelestialKind::AuthoredSkySun, false};
         }
     }
+    // The windows the key is not (level ones, a second from above): their light spread over the room, which a face takes
+    // in the mean over every way it may turn (lux / 4 pi as a luminance), where the row's lighting is not more.
+    record.lighting = std::max(record.lighting, (all - most) / (4.0f * 3.14159265f));
 }
 
 void rt_second_body(RtStageRecord& record, std::span<const pbr::CelestialBody> bodies) noexcept {
