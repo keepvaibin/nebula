@@ -871,7 +871,7 @@ float rt_water_cover(float way) {
 // That is the sea's (water_plan.h kWaterOptics); each stage's water kind gives its own (g_water_body: a lagoon's lighter and
 // bluer, a fresh stream's dark and near grey).
 float3 rt_water_body() {
-    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0300f, 0.2960f, 0.3560f);
+    return g_water_body.w > 0.0f ? g_water_body.rgb : float3(0.0600f, 0.3000f, 0.3000f);
 }
 // The light a body of water scatters at the place `at` of its surface, in light units: the lighting sky and the sun by
 // its visibility there `v`, with no facing (water scatters what enters it the same every way: by the surface's n.l a
