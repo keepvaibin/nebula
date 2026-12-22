@@ -705,19 +705,23 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
     return turn;
 }
 
-// The face water bends a look by: the pixel's own with its neighbours' of the same sheet, to kBendPixels each way. What lies under it
-// wavers as a whole. By each pixel's own face the finest ripples bent every pixel its own way, and a stone's outline under Sea Slide's
-// shore came apart into shreds a few pixels long (the ripples themselves show in the mirror and the glints, by each pixel's face).
-static const int kBendPixels = 6;
+// The face water bends a look by: the pixel's own with its neighbours' of the same sheet, to a 90th of the picture's height each
+// way (kBendPixelsLeast at least, so a smaller picture wavers no finer). What lies under it wavers as a whole. By each pixel's own
+// face the finest ripples bent every pixel its own way, and a stone's outline under Sea Slide's shore came apart into shreds a few
+// pixels long (the ripples themselves show in the mirror and the glints, by each pixel's face); by neighbours 6 pixels off, fish
+// under the surface were still torn into rings at 1440p.
+static const int kBendPixelsLeast = 8, kBendLinesEach = 90;
 float3 water_bend_face(int2 px, uint item, float3 n) {
     uint w_, h_;
     g_out.GetDimensions(w_, h_);
     const int2 last = int2(w_ - 1u, h_ - 1u);
+    const int whole = max(kBendPixelsLeast, int(h_) / kBendLinesEach);
     float3 sum = n;
-    [unroll] for (uint k = 0u; k < 8u; ++k) {
-        const int reach = k < 4u ? kBendPixels : kBendPixels / 2;  // four along the diagonals, four nearer along the axes
-        const int2 side = k < 4u ? int2((k & 1u) != 0u ? reach : -reach, (k & 2u) != 0u ? reach : -reach)
-                                 : (k & 1u) != 0u ? int2((k & 2u) != 0u ? reach : -reach, 0) : int2(0, (k & 2u) != 0u ? reach : -reach);
+    [unroll] for (uint k = 0u; k < 16u; ++k) {
+        const int reach = k < 8u ? whole : whole / 2;  // eight directions at the whole reach, eight at half
+        const uint way = k & 7u;
+        const int2 side = way < 4u ? int2((way & 1u) != 0u ? reach : -reach, (way & 2u) != 0u ? reach : -reach)
+                                   : (way & 1u) != 0u ? int2((way & 2u) != 0u ? reach : -reach, 0) : int2(0, (way & 2u) != 0u ? reach : -reach);
         const int2 q = clamp(px + side, int2(0, 0), last);
         if (g_item_map.Load(int3(q, 0)).x == item) {
             const float3 there = rt_unoct(g_normals.Load(int3(q, 0)).rg);
