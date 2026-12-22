@@ -319,7 +319,20 @@ NativeVaryings native_vs(NativeVertexIn input) {
 #endif
 
 
-NativeOut native_ps(NativeVaryings i) {
+// The visibility buffer's word (program.hlsli NATIVE_VIS). The triangle is an input of this stage alone, never a member of
+// NativeVaryings: the vertex stage writes that structure whole and cannot write SV_PrimitiveID. Without it no pixel of a
+// code-drawn surface named its item, and the tracer, which held the surface, left the raster's own colour on it (Snow
+// Cap's snow bright green, Beach Bowl's kelp orange in the dark).
+#if NATIVE_MOTION && NATIVE_VIS
+#define NATIVE_PS_VIS , uint vis_primitive : SV_PrimitiveID
+#undef NATIVE_VIS_WORD
+#define NATIVE_VIS_WORD(i) \
+    (draw_vis_item != 0u ? uint2(draw_vis_item + i.vis_instance, vis_primitive) : uint2(0u, kNativeVisNoPrimitive))
+#else
+#define NATIVE_PS_VIS
+#endif
+
+NativeOut native_ps(NativeVaryings i NATIVE_PS_VIS) {
     // The material's colour as it is (the target rounds it once), its light unclamped above 1 (W4): in the wide (FP16)
     // scene of the enhanced look and of ray tracing a sea's glint, a glow's core or a flash keeps its highlight for the HDR
     // picture and the bloom. Never below 0 (no light is negative; a NaN is 0, as saturate made it); the alpha stays 0-1, for

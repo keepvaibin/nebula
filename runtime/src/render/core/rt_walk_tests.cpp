@@ -4234,6 +4234,19 @@ bool the_raster_names_list_items() {
         ok &= expect(source.find("uint2 vis : SV_Target2;") != std::string::npos &&
                          source.find("uint2(draw_vis_item + i.vis_instance, i.vis_primitive)") != std::string::npos,
                      "the vis form writes (the draw's item plus its instance, the triangle) to the third target");
+        // A hand-written program's pixels name theirs too, or the raster's own colour stays on a surface the tracer holds
+        // (rows 651 and 334): the triangle its pixel stage's own input, never a member of the structure both stages share.
+        std::ifstream written_file(hlsli.parent_path() / "native_material.hlsli");
+        std::stringstream written_text;
+        written_text << written_file.rdbuf();
+        const std::string written = written_text.str();
+        const std::size_t shared = written.find("struct NativeVaryings {");
+        ok &= expect(written.find("NativeOut native_ps(NativeVaryings i NATIVE_PS_VIS) {") != std::string::npos &&
+                         written.find("#define NATIVE_PS_VIS , uint vis_primitive : SV_PrimitiveID") != std::string::npos &&
+                         written.find("uint2(draw_vis_item + i.vis_instance, vis_primitive)") != std::string::npos,
+                     "a hand-written program's pixel names its draw's item and its triangle");
+        ok &= expect(shared != std::string::npos && written.find("SV_PrimitiveID;", shared) == std::string::npos,
+                     "the structure both stages share holds no SV_PrimitiveID, which no vertex stage writes");
     }
     // The tracer's lookup through the list map.
     const std::uint32_t map[] = {0u, 5u, 1u, 9u};  // list item 0 holds no tracer item; 1 is item 4; 2 item 0; 3 item 8
@@ -4389,7 +4402,7 @@ bool the_code_drawn_props_are_lit_and_traced() {
 // native_material.hlsli does, and takes the light painted on their faces off.
 bool a_band_stands_where_the_raster_draws_it() {
     bool ok = true;
-    const auto near = [](const float (&a)[3], float x, float y, float z) {
+    const auto stands_at = [](const float (&a)[3], float x, float y, float z) {
         return std::fabs(a[0] - x) < 1e-4f && std::fabs(a[1] - y) < 1e-4f && std::fabs(a[2] - z) < 1e-4f;
     };
     // The view: right (0.6, 0, -0.8), up (0, 1, 0), its third axis (0.8, 0, 0.6).
@@ -4397,16 +4410,16 @@ bool a_band_stands_where_the_raster_draws_it() {
     float at[3];
     const float own[12] = {10.0f, 20.0f, 30.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 4.0f, -2.0f, 1.0f};
     rt_band_corner(own, view, at);
-    ok &= expect(near(at, 8.0f, 20.0f, 34.0f), "a rope's corner: its point, x along its side and y along its front");
+    ok &= expect(stands_at(at, 8.0f, 20.0f, 34.0f), "a rope's corner: its point, x along its side and y along its front");
     const float flat[12] = {10.0f, 20.0f, 30.0f, 9.0f, 9.0f, 9.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f};
     rt_band_corner(flat, view, at);
-    ok &= expect(near(at, 22.0f, 20.0f, 14.0f), "a water plant's corner: along the view's right, whatever its record's side");
+    ok &= expect(stands_at(at, 22.0f, 20.0f, 14.0f), "a water plant's corner: along the view's right, whatever its record's side");
     const float turned[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 5.0f, 2.0f};
     rt_band_corner(turned, view, at);
-    ok &= expect(near(at, -3.0f, 0.0f, 4.0f), "a trail's corner: a quarter turned about the view");
+    ok &= expect(stands_at(at, -3.0f, 0.0f, 4.0f), "a trail's corner: a quarter turned about the view");
     const float flake[12] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 3.0f, 3.0f};
     rt_band_corner(flake, view, at);
-    ok &= expect(near(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
+    ok &= expect(stands_at(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
     std::uint32_t colour = 0u;
     for (const std::uint32_t corner : {0xFF646464u, 0xFF969696u, 0xFFFFFFFFu}) {
         rt_band_colour(corner, colour);
