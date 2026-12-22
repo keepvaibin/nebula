@@ -13,6 +13,7 @@ write. A test that continues one which crashed starts from the crash record that
 Exit 0 when every test walks to its end and every fact check of its own holds.
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -20,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -31,20 +33,24 @@ MENU_FACTS = re.compile(r"(consent|crash|common|import|modscreen)\.|modlog\.page
 LOG_ENTRIES = {"jl-repeat": ["jl-repeat", "jl_repeat.lumi", "12", "1000"]}
 
 
+BUILDING = threading.Lock()
+
+
 def with_code(luma_test, folder, work, library_of):
     """The mod's folder, or where the mod is built from source (LumaLink builds it for the game's run), a copy with a
     stand-in for its library: nothing here starts a mod's code."""
     if not (folder / "source").is_dir() or (folder / "code").is_dir():
         return folder
     copy = work / "built" / folder.name
-    if not copy.exists():
-        shutil.copytree(folder, copy)
-        library = copy / "code" / luma_test.HOST["platform"] / ("mod" + luma_test.HOST["ending"])
-        library.parent.mkdir(parents=True)
-        shutil.copy2(library_of, library)  # a library of this system; never loaded
-        manifest = json.loads((copy / "luma.json").read_text(encoding="utf-8"))
-        manifest.setdefault("code", {})["platforms"] = [luma_test.HOST["platform"]]
-        (copy / "luma.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    with BUILDING:      # walks run side by side and may want the same mod
+        if not copy.exists():
+            shutil.copytree(folder, copy)
+            library = copy / "code" / luma_test.HOST["platform"] / ("mod" + luma_test.HOST["ending"])
+            library.parent.mkdir(parents=True)
+            shutil.copy2(library_of, library)  # a library of this system; never loaded
+            manifest = json.loads((copy / "luma.json").read_text(encoding="utf-8"))
+            manifest.setdefault("code", {})["platforms"] = [luma_test.HOST["platform"]]
+            (copy / "luma.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     return copy
 
 
@@ -132,7 +138,8 @@ def main():
     args.extension = args.extension.resolve()
     if args.importer:
         shutil.copy2(args.importer, work / "program" / args.importer.name)  # the game loads it from beside itself
-    done, failed, walked, judged, left, game = {}, [], 0, 0, 0, 0
+    failed, walked, judged, left, game = [], 0, 0, 0, 0
+    chains = {}     # by the test a chain begins with: its members continue from one another, so they walk one after another
     for file in sorted(args.tests.glob("*/*/test.json")):
         raw = json.loads(file.read_text(encoding="utf-8"))
         if not isinstance(raw.get("steps"), list) or not any(luma_test.is_menu_step(s) or s.get("settings") == "mods" for s in raw["steps"]):
@@ -146,9 +153,22 @@ def main():
             game += 1
             continue
         test = luma_test.read_test(file.parent)
-        run, code, mods = walk(luma_test, test, args, work, done)
+        first = test
+        while first["continue_from"]:
+            first = luma_test.read_test(first["folder"].parent / first["continue_from"])
+        chains.setdefault(first["folder"], []).append((name, test))
+
+    def walk_chain(chain):
+        done, out = {}, []
+        for name, test in chain:
+            run, code, mods = walk(luma_test, test, args, work, done)
+            out.append((name, test, code) + tuple(luma_test.evaluate(test, "d3d12", run, {"code": code, "seconds": 1.0, "mods": mods})[2:4]))
+        return out
+
+    with concurrent.futures.ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        results = sorted((r for chain in pool.map(walk_chain, chains.values()) for r in chain), key=lambda r: r[0])
+    for name, test, code, checks, facts in results:
         walked += 1
-        _, _, checks, facts = luma_test.evaluate(test, "d3d12", run, {"code": code, "seconds": 1.0, "mods": mods})
         problems = ["the walk ended with %s" % code] if code != 0 else []
         stop = [f["value"].get("reason") for f in facts if f["key"] == "harness.stop"]
         problems += stop

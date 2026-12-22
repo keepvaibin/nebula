@@ -29,6 +29,8 @@ struct InstallRequest {
     InstallMode Mode = InstallMode::Install;
     std::optional<wstring> GameInput;  // ISO, RVZ or other image, or an extracted folder; none keeps the packed game
     wstring InstallRoot;
+    // The player said yes to an older Nebula over a newer one.
+    bool Older = false;
     bool DesktopShortcut = false;
     // A portable copy: everything (saves and settings too) in InstallRoot, nothing registered with Windows.
     bool Portable = false;
@@ -74,6 +76,10 @@ public:
     std::optional<wstring> InstalledVersionDir;
 
     static std::vector<wstring> CheckRequirements(const wstring& installRoot, bool packs);
+    // The version the folder holds: current.json's, or with that unreadable the newest complete version folder's.
+    static std::optional<wstring> InstalledVersion(const InstallLayout& layout);
+    // That version when it is newer than this package's: Run refuses it unless the request says Older.
+    static std::optional<wstring> NewerInstalled(const InstallLayout& layout);
     // The packed game an install keeps is intact, kept aside, can be cooked from or packed again from where it came
     // from, so an update or repair needs no game.
     static bool RetainedGameValid(const InstallLayout& layout);
@@ -109,7 +115,10 @@ std::vector<wstring> Register(const InstallLayout& layout, const wstring& versio
 // Switches back to the kept previous version, with the game files it reads; returns it. A refusal changes nothing.
 // The previous version back in place; the shortcuts that could not be written again, each "<file>: <error>", in
 // `failures` (the restore stands without them).
-wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures = nullptr);
+// `copy` gets the folder the saves and settings were copied to before going back (empty: there was nothing to copy).
+wstring Rollback(const InstallLayout& layout, std::vector<wstring>* failures = nullptr, wstring* copy = nullptr);
+// Removes the Start menu's and the desktop's shortcuts that lead into `root`; any other file there stays.
+void RemoveShortcuts(const wstring& startMenu, const wstring& desktopLink, const wstring& root);
 // Removes the program; saves, settings and caches stay unless asked.
 void Uninstall(const InstallLayout& layout, bool removeUserData);
 // The temporary copy's part of an uninstall: once Setup (process `setupProcess`) has ended, its copy in the install

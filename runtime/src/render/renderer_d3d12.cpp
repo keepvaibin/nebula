@@ -2,6 +2,7 @@
 #include "galaxy/render/gpu_wait.h"
 #include "galaxy/render/dynamic_resolution_live.h"
 #include "galaxy/render/gpu_drains.h"
+#include "galaxy/render/display_wait.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/render/utility_shaders.h"
@@ -4330,7 +4331,7 @@ void RendererD3D12::present_to_swap_chain() {
     }
     if (fsr_swap_chain_) {
         fsr_generation_.configure(swap_chain_.Get(), generating && frame_generation_allowed(), fg_hudless_ready_ ? fg_hudless_target_.Get() : nullptr,
-                                  fsr_rect_[0], fsr_rect_[1], fsr_rect_[2], fsr_rect_[3]);
+                                  fg_hudless_common_, fsr_rect_[0], fsr_rect_[1], fsr_rect_[2], fsr_rect_[3]);
         fg_hudless_ready_ = false;
     }
     streamline::marker(streamline::Marker::kPresentStart);
@@ -4341,6 +4342,7 @@ void RendererD3D12::present_to_swap_chain() {
     DxgiPresent model_present{std::exchange(present_moment_, 0), galaxy::qpc_now(), 0};
     if (latency_wait_ != nullptr && vsync != 0u && !generating && !fsr_swap_chain_ && !present_skipped_) {
         const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Acquire);
+        const DisplayWait waits;
         if (timeline_present) {
             galaxy::timeline::record(galaxy::timeline::Event::AcquireBegin);
         }
@@ -4363,9 +4365,25 @@ void RendererD3D12::present_to_swap_chain() {
         if (!may_skip) {
             core::gPresentGate.begin_present();
         }
-        const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
-        present_hr = swap_chain_->Present(vsync, present_flags);
+        // A picture the test asked of this frame: the frame AMD makes between the last one and it, too.
+        CaptureReadback made{};
+        const UINT made_pitch = (host_window::backbuffer_width * 4u + 255u) & ~255u;
+        const std::string made_path = std::exchange(generated_capture_path_, {});
+        if (!made_path.empty() && fsr_swap_chain_ && generating) {
+            made = capture_readback(static_cast<UINT64>(made_pitch) * host_window::backbuffer_height, L"generated frame capture");
+            fsr_generation_.copy_next(made.buffer.Get(), made_pitch);
+        }
+        {
+            const galaxy::bench::RenderSpan span(galaxy::bench::RenderPart::Present);
+            const DisplayWait waits;
+            present_hr = swap_chain_->Present(vsync, present_flags);
+        }
         core::gPresentGate.end_present();
+        // Copied on this queue inside the Present: written with the next frame's fence.
+        if (made.buffer && fsr_generation_.copied()) {
+            captures_.recorded({std::move(made), 0u, made_path, host_window::backbuffer_width, host_window::backbuffer_height, made_pitch,
+                                hdr_active_ || ten_bit_active_ ? Captures::Form::TenBit : Captures::Form::Rgba8});
+        }
         galaxy::timeline::note_present(core::gPresentGate.in_play());
     }
     if (generating && collect_present_telemetry) {
@@ -5485,6 +5503,7 @@ bool RendererD3D12::record_temporal_upscale(ID3D12Resource* picture, const Frame
             prepare.camera_far = in.camera_far;
             prepare.fov_y = in.fov_y;
             prepare.common = common;
+            prepare.reset = in.reset;
             hand_generation();
             (void)fsr_generation_.prepare(prepare);
             if (common) {
@@ -5942,8 +5961,11 @@ void RendererD3D12::take_fg_hudless_scene() {
     if (!frame_generation_running()) {
         return;
     }
-    if (!fg_hudless_scene_target_.color || fg_hudless_scene_target_.map != live_->map) {
-        if (!create_scene_set(fg_hudless_scene_target_, fg_hudless_rtv_heap_, fg_hudless_dsv_heap_, live_->map)) {
+    // In the scene's own format (10-bit, or float with HDR output): CopyResource takes no other.
+    const bool wide = live_->color->GetDesc().Format == kSceneHdrColorFormat;
+    if (!fg_hudless_scene_target_.color || fg_hudless_scene_target_.map != live_->map || fg_hudless_scene_target_.hdr != wide) {
+        if (!create_scene_set(fg_hudless_scene_target_, fg_hudless_rtv_heap_, fg_hudless_dsv_heap_, live_->map, true, false, 1u,
+                              wide)) {
             return;
         }
     }
@@ -5965,7 +5987,7 @@ void RendererD3D12::copy_fg_hudless_display(const DisplayTexture& dest) {
     }
     const D3D12_RESOURCE_DESC desc = dest.texture->GetDesc();
     if (!fg_hudless_display_.texture || fg_hudless_display_.texture->GetDesc().Width != desc.Width ||
-        fg_hudless_display_.texture->GetDesc().Height != desc.Height) {
+        fg_hudless_display_.texture->GetDesc().Height != desc.Height || fg_hudless_display_.texture->GetDesc().Format != desc.Format) {
         if (fg_hudless_display_.texture) {
             retire_resource(std::move(fg_hudless_display_.texture));  // P-028: no GPU drain
         }
@@ -6046,11 +6068,20 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
             streamline::tag_hudless(command_list_.Get(), nullptr, 0u, 0u);
             return;
         }
+        fg_hudless_common_ = false;
         fg_hudless_target_->SetName(L"DLSS-G HUD-less");
         device_->CreateRenderTargetView(fg_hudless_target_.Get(), nullptr,
                                         fg_hudless_target_rtv_heap_->GetCPUDescriptorHandleForHeapStart());
     }
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = fg_hudless_target_rtv_heap_->GetCPUDescriptorHandleForHeapStart();
+    // The SDKs (FSR 3, Streamline) record legacy barriers on it: on the enhanced path it is handed to them in the common
+    // layout, as the depth and motion are (record_temporal_upscale), and taken back here.
+    BarriersD3D12 taken{command_list_.Get()};
+    if (fg_hudless_common_) {
+        taken.texture(fg_hudless_target_.Get(), gpu::Use::Common, gpu::Use::ColorWrite);
+        taken.issue();
+        fg_hudless_common_ = false;
+    }
     constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     command_list_->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
     command_list_->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
@@ -6080,7 +6111,14 @@ void RendererD3D12::present_fg_hudless(const DisplayTexture& source, const D3D12
         command_list_->DrawInstanced(3, 1, 0, 0);
     }
     invalidate_draw_bindings();
-    streamline::tag_hudless(command_list_.Get(), fg_hudless_target_.Get(), host_window::backbuffer_width, host_window::backbuffer_height);
+    if (BarrierPath::enhanced()) {
+        BarriersD3D12 handed{command_list_.Get()};
+        handed.texture(fg_hudless_target_.Get(), gpu::Use::ColorWrite, gpu::Use::Common);
+        handed.issue();
+        fg_hudless_common_ = true;
+    }
+    streamline::tag_hudless(command_list_.Get(), fg_hudless_target_.Get(), host_window::backbuffer_width, host_window::backbuffer_height,
+                            fg_hudless_common_);
     fg_hudless_ready_ = true;
     // Back to the backbuffer for the overlays.
     const UINT buf_idx = swap_chain_->GetCurrentBackBufferIndex();
@@ -7395,6 +7433,7 @@ bool RendererD3D12::present(
         capture.undo();
         // A resize after this copy is recorded leaves its own footprint with it.
         captures_.recorded({std::move(readback), 0u, next_backbuffer_capture_path_, w, h, row_pitch, Captures::Form::Rgba8});
+        generated_capture_path_ = next_backbuffer_capture_path_ + ".generated.ppm";
     }
 
     back.undo();

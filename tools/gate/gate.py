@@ -1318,6 +1318,9 @@ def rust_tests(g):
         env = {"CARGO_TARGET_DIR": str(pathlib.Path(g.args.build_root) / "cargo-test")}
         code = run(["cargo", "test", "--release", "--locked", "--offline", "-p", "nebula-import", "-p", "luma-validate"],
                    log, env=env, cwd=TREE)
+        # The mods' check without the game is a crate of its own, outside the workspace (tools/verify/mod_check).
+        code = code or run(["cargo", "test", "--release", "--locked", "--offline", "--manifest-path", "tools/verify/mod_check/Cargo.toml"],
+                           log, env=env, cwd=TREE)
         text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace")
         passed = sum(int(l.split()[3]) for l in text.splitlines() if l.startswith("test result:"))
         failed = sum(int(l.split()[5]) for l in text.splitlines() if l.startswith("test result:"))
@@ -1549,7 +1552,10 @@ HARNESS_SELF = sorted([*(TREE / "tools" / "lumacore").glob("harness_*_test.py"),
                        *(TREE / "tools" / "test_driver" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "gate" / "tests").glob("*_test.py"),
                        *(TREE / "tools" / "fleet" / "tests").glob("*_test.py"),
-                       *(TREE / "tools" / "measure" / "tests").glob("*_test.py")])
+                       *(TREE / "tools" / "fleet" / "tests" / "independent").glob("*_test.py"),
+                       *(TREE / "tools" / "measure" / "tests").glob("*_test.py"),
+                       *(TREE / "tools" / "perf" / "tests").glob("*_test.py"),
+                       *(TREE / "tools" / "telemetry").glob("test_*.py")])
 # The harness's own tests that play by themselves, after the others, in the machine's own temporary folder (scripts' `alone`):
 # each shares something of the machine with whatever runs beside it, or depends on that folder. By file stem, with why.
 HARNESS_ALONE = {
@@ -2035,9 +2041,9 @@ def test_apk(args):
     return pathlib.Path(args.build_root) / "android" / "Nebula.apk"
 
 
-# The speed measure of a landing (package B8, docs/plan/04-GATE-AND-MAIN.md): the play route once on Direct3D 12 (measure/step/pc,
-# last, with the machine alone) and once on the tablet (measure/step/tablet, in the Android lane after its build). The two run
-# names are the planner's to change.
+# The speed measure of a landing (package B8, docs/plan/04-GATE-AND-MAIN.md): the play route on Direct3D 12, without and with
+# ray tracing (measure/step/pc, last, with the machine alone) and once on the tablet (measure/step/tablet, in the Android lane
+# after its build). The two run names are the planner's to change.
 MEASURE_PC_RUN = "d3d12"
 MEASURE_TABLET_RUN = "tablet"
 MEASURE_PC_CHECK = "measure/step/pc"
@@ -2223,14 +2229,16 @@ PAIR_ROUNDS = 3
 PAIR_ROUND_SECONDS = 150      # a round took 121 s on this PC (measured 2026-11-21); the limit has room for a slower one
 PAIR_FIXED_SECONDS = 120
 PAIR_PROBE_SECONDS = 300
-# The renderers a pair judges: Direct3D 12 always; Direct3D 11 and Vulkan where the plan runs them (the engine or the tour group).
-PAIR_RENDERERS = ("d3d12", "d3d11", "vulkan")
+# The run kinds a pair judges: Direct3D 12 always, without and with ray tracing; Direct3D 11 and Vulkan where the plan runs them
+# (the engine or the tour group).
+PAIR_RENDERERS = ("d3d12", "d3d12-rt", "d3d11", "vulkan")      # d3d12-rt: the route with ray tracing on (measure.py RT_RUN)
 PAIR_REQUIRED = ("steps_over_18", "render_ms")     # what measure.py requires of a side (its REQUIRED): the probe shows them
 
 
 def pair_renderers(g):
-    """The renderers the landing's pair judges: d3d12, and each other one the landing's plan plays (a check `engine/R` or `tour/R`)."""
-    return [r for r in PAIR_RENDERERS if r == "d3d12" or g.selected is None or any(
+    """The renderers the landing's pair judges: d3d12 without and with ray tracing, and each other one the landing's plan plays (a
+    check `engine/R` or `tour/R`)."""
+    return [r for r in PAIR_RENDERERS if r in ("d3d12", "d3d12-rt") or g.selected is None or any(
         n in g.selected for n in ("engine/%s" % r, "tour/%s" % r))]
 
 

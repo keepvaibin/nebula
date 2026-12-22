@@ -81,6 +81,31 @@ void planted_faults(const std::filesystem::path& path) {
     expect(read(backup_of(path)) == "coins=500\njumps=905\nspins=2\n", "RC2: the damaged file never became the backup");
     st::set_path_for_tests(path);
     expect(st::get("jumps") == 905u && st::get("coins") == 600u, "RC2: the kept line is read back as kept, not as damage");
+    // The file left empty, or cut off between two lines (or inside a number): every line it has reads, and it holds less
+    // than its backup. It takes the backup's counts back, is kept aside and a clean file is written.
+    {
+        const std::string full = "coins=500\njumps=905\nspins=2\n";
+        std::filesystem::path aside = path;
+        aside += ".damaged";
+        for (const char* cut : {"", "coins=500\n", "coins=500\njumps=90"}) {
+            st::set_path_for_tests({});
+            write_text(path, full.c_str());
+            std::filesystem::remove(backup_of(path));
+            std::filesystem::remove(aside);
+            st::set_path_for_tests(path);
+            (void)st::get("jumps");  // a clean read: the backup is made
+            st::set_path_for_tests({});
+            write_text(path, cut);
+            st::set_path_for_tests(path);
+            expect(st::get("coins") == 500u && st::get("jumps") == 905u && st::get("spins") == 2u,
+                   "a file empty or cut between two lines takes its backup's counts back");
+            st::flush();
+            expect(read(path) == full, "and a clean file is written with them");
+            expect(std::filesystem::exists(aside) && read(aside) == cut, "the cut file is kept aside");
+            expect(read(backup_of(path)) == full, "and never becomes the backup");
+        }
+        std::filesystem::remove(aside);
+    }
     st::set_path_for_tests(path);
     std::filesystem::remove(path);
     std::filesystem::remove(backup_of(path));

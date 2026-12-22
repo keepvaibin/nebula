@@ -250,12 +250,21 @@ fn read_pe(d: &[u8]) -> Option<Library<'_>> {
     let mut maps = Vec::new();
     // The executable sections' address ranges: where the unwind tables may say code is.
     let mut code = Vec::new();
+    // Where the section before ends.
+    let mut mapped = 0u64;
     for s in 0..sections {
         let h = nth(table, s, 40)?;
         let vsize = u64::from(u32_at(d, h, 8)?);
         let va = u64::from(u32_at(d, h, 12)?);
         let raw_size = u64::from(u32_at(d, h, 16)?);
         let raw_at = u64::from(u32_at(d, h, 20)?);
+        // The system reads a section's bytes from the start of their 512 byte sector, and lays sections one after another
+        // (the PE format: PointerToRawData is a multiple of FileAlignment; VirtualAddresses ascend). Another layout is one
+        // this reader would not read as the system does.
+        if (raw_size != 0 && raw_at % 512 != 0) || va < mapped {
+            return None;
+        }
+        mapped = va.checked_add(vsize)?;
         maps.push((va, raw_size.min(vsize.max(raw_size)), raw_at));
         if u32_at(d, h, 36)? & 0x2000_0000 != 0 {
             code.push((va, va.checked_add(vsize)?));
@@ -323,8 +332,9 @@ fn read_pe(d: &[u8]) -> Option<Library<'_>> {
         if rva == 0 {
             continue;
         }
-        for n in 0..4096u64 {
-            let at = off(&lib, u64::from(rva).checked_add(n * entry_size)?, entry_size)?;
+        // To each table's end, however far: every entry costs of the library's budget, and one past the file ends the read.
+        for n in 0u64.. {
+            let at = off(&lib, u64::from(rva).checked_add(n.checked_mul(entry_size)?)?, entry_size)?;
             if bytes_at(d, at, 0, entry_size as usize)?.iter().all(|&b| b == 0) {
                 break;
             }
@@ -335,8 +345,8 @@ fn read_pe(d: &[u8]) -> Option<Library<'_>> {
             }
             lib.need(library.clone())?;
             let width: u64 = if is_64 { 8 } else { 4 };
-            for k in 0..65536u64 {
-                let t_at = off(&lib, u64::from(thunks).checked_add(k * width)?, width)?;
+            for k in 0u64.. {
+                let t_at = off(&lib, u64::from(thunks).checked_add(k.checked_mul(width)?)?, width)?;
                 let value = if is_64 { u64_at(d, t_at, 0)? } else { u64::from(u32_at(d, t_at, 0)?) };
                 if value == 0 {
                     break;
@@ -541,6 +551,8 @@ fn read_elf(d: &[u8]) -> Option<Library<'_>> {
     let sh_count = u16z(d, 60, 0)?;
     let mut maps = Vec::new();
     let mut dynamic = None;
+    // The loaded segment before: its address, where it ends in memory, and its file offset.
+    let mut before: Option<(u64, u64, u64)> = None;
     for i in 0..ph_count {
         let h = nth(ph_at, i, ph_size)?;
         let kind = u32_at(d, h, 0)?;
@@ -548,9 +560,21 @@ fn read_elf(d: &[u8]) -> Option<Library<'_>> {
         let vaddr = u64_at(d, h, 16)?;
         let filesz = u64_at(d, h, 32)?;
         if kind == 1 {
+            let memsz = u64_at(d, h, 40)?;
+            // In ascending order, none over another, and a page two share holds the same bytes of the file for both: the
+            // loader maps the later one over the earlier.
+            if filesz > memsz
+                || before.is_some_and(|(at, end, from)| vaddr < end || (vaddr & !0xfff) < end && offset.wrapping_sub(vaddr) != from.wrapping_sub(at))
+            {
+                return None;
+            }
+            before = Some((vaddr, vaddr.checked_add(memsz)?, offset));
             maps.push((vaddr, filesz, offset));
         } else if kind == 2 {
-            dynamic = Some((us(offset)?, us(filesz)?));
+            if dynamic.is_some() {
+                return None;
+            }
+            dynamic = Some((us(offset)?, vaddr));
         }
     }
     let mut lib = Library {
@@ -572,11 +596,15 @@ fn read_elf(d: &[u8]) -> Option<Library<'_>> {
         base: 0,
         is_64: true,
     };
-    let Some((dyn_at, dyn_size)) = dynamic else { return Some(lib) };
+    // The loader reads the dynamic table at its address, to DT_NULL, whatever size and file offset the header gives.
+    let Some((dyn_at, dyn_address)) = dynamic else { return Some(lib) };
+    if lib.offset_of(dyn_address, 16)? != dyn_at {
+        return None;
+    }
     let mut tags: HashMap<u64, u64> = HashMap::new();
     let mut needed_offsets = Vec::new();
-    for i in 0..dyn_size / 16 {
-        let at = nth(dyn_at, i, 16)?;
+    for i in 0u64.. {
+        let at = lib.offset_of(dyn_address.checked_add(i.checked_mul(16)?)?, 16)?;
         let tag = u64_at(d, at, 0)?;
         let value = u64_at(d, at, 8)?;
         if tag == 0 {
@@ -614,7 +642,9 @@ fn read_elf(d: &[u8]) -> Option<Library<'_>> {
     for o in needed_offsets {
         lib.need(string(o)?)?;
     }
-    // The dynamic symbols: the count from the section headers (.dynsym), else from DT_HASH.
+    // The dynamic symbols: the count from the section headers (.dynsym), else from DT_HASH. The loader takes neither: it
+    // takes the symbols the relocations name, which are read below whatever is counted (a mod is linked with
+    // --hash-style=gnu, so a file without section headers counts none).
     let symtab = tags.get(&6).copied();
     let mut count = 0usize;
     for i in 0..sh_count {
@@ -630,35 +660,45 @@ fn read_elf(d: &[u8]) -> Option<Library<'_>> {
             count = u32z(d, lib.offset_of(hash, 8)?, 4)?;
         }
     }
-    let mut symbols: Vec<(String, u64, bool)> = Vec::new();
-    if let Some(symtab) = symtab {
-        let base = lib.offset_of(symtab, 24)?;
+    // The `i`th symbol: its name, value, section and binding and visibility bytes.
+    let symbol = |lib: &Library, i: usize| -> Option<(String, u64, u16, u8, u8)> {
+        let s = lib.offset_of(symtab?.checked_add((i as u64).checked_mul(24)?)?, 24)?;
+        let name = string(u64::from(u32_at(d, s, 0)?))?;
+        Some((name, u64_at(d, s, 8)?, u16_at(d, s, 6)?, u8_at(d, s, 4)? >> 4, u8_at(d, s, 5)? & 3))
+    };
+    if symtab.is_some() {
         for i in 0..count {
-            let s = nth(base, i, 24)?;
-            let name = string(u64::from(u32_at(d, s, 0)?))?;
-            let info = u8_at(d, s, 4)?;
-            let other = u8_at(d, s, 5)?;
-            let shndx = u16_at(d, s, 6)?;
-            let value = u64_at(d, s, 8)?;
-            let bind = info >> 4;
+            let (name, value, shndx, bind, visibility) = symbol(&lib, i)?;
             charge(&name)?;
-            symbols.push((name.clone(), value, shndx != 0));
             if name.is_empty() || !(bind == 1 || bind == 2) {
                 continue;
             }
             if shndx == 0 {
                 lib.import(String::new(), name)?;
-            } else if other & 3 == 0 || other & 3 == 3 {
+            } else if visibility == 0 || visibility == 3 {
                 lib.export(name, value)?;
             }
         }
     }
-    // Relocations that write pointers: RELA (DT_RELA/DT_RELASZ and the PLT's DT_JMPREL/DT_PLTRELSZ) and RELR.
+    // Relocations: what 64-bit x86 and ARM loaders apply is RELA (DT_RELA and the PLT's DT_JMPREL) and RELR. DT_REL and
+    // Android's packed tables (0x6000000f to 0x60000012) are not read here, so a library with one is not taken.
+    if [17, 18, 0x6000_000f, 0x6000_0010, 0x6000_0011, 0x6000_0012].iter().any(|tag| tags.contains_key(tag))
+        || tags.get(&20).is_some_and(|&kind| kind != 7)
+        || tags.get(&9).is_some_and(|&size| size != 24)
+    {
+        return None;
+    }
     let relative = if machine == Machine::Arm64 { 1027 } else { 8 };
     let absolute = if machine == Machine::Arm64 { [257u32, 1025] } else { [1u32, 6] };
     for (at_tag, size_tag) in [(7u64, 8u64), (23, 2)] {
         let (Some(&at), Some(&size)) = (tags.get(&at_tag), tags.get(&size_tag)) else { continue };
-        let Some(start) = lib.offset_of(at, size) else { continue };
+        if size % 24 != 0 {
+            return None;
+        }
+        if size == 0 {
+            continue;
+        }
+        let start = lib.offset_of(at, size)?;
         for i in 0..us(size)? / 24 {
             let r = nth(start, i, 24)?;
             let offset = u64_at(d, r, 0)?;
@@ -667,15 +707,25 @@ fn read_elf(d: &[u8]) -> Option<Library<'_>> {
             let (kind, sym) = ((info & 0xffff_ffff) as u32, us(info >> 32)?);
             if kind == relative {
                 lib.fixups.insert(offset, addend);
-            } else if absolute.contains(&kind) {
-                if let Some((_, value, true)) = symbols.get(sym) {
+            } else if sym != 0 {
+                // A relocation that names a symbol past the count shows the count false.
+                if count != 0 && sym >= count {
+                    return None;
+                }
+                let (name, value, shndx, bind, _) = symbol(&lib, sym)?;
+                if shndx == 0 {
+                    if bind != 0 && !name.is_empty() {
+                        lib.import(String::new(), name)?;
+                    }
+                } else if absolute.contains(&kind) {
                     lib.fixups.insert(offset, value.wrapping_add(addend));
                 }
             }
         }
     }
     if let (Some(&at), Some(&size)) = (tags.get(&36), tags.get(&35)) {
-        if let Some(start) = lib.offset_of(at, size) {
+        {
+            let start = lib.offset_of(at, size)?;
             let mut next = 0u64;
             for i in 0..us(size)? / 8 {
                 let entry = u64_at(d, nth(start, i, 8)?, 0)?;
@@ -816,6 +866,8 @@ fn read_macho(d: &[u8]) -> Option<Library<'_>> {
     };
     let filetype = u32_at(d, 12, 0)?;
     let ncmds = u32z(d, 16, 0)?;
+    // Where the commands end (sizeofcmds).
+    let commands_end = ad(32, u32z(d, 20, 0)?)?;
     let mut lib = Library {
         format: Format::MachO,
         machine,
@@ -839,14 +891,29 @@ fn read_macho(d: &[u8]) -> Option<Library<'_>> {
     let mut symtab = None;
     let mut chained_at = None;
     let mut bind_tables = Vec::new();
+    // The tables a file gives once: LC_SYMTAB, LC_DYSYMTAB, LC_DYLD_INFO(_ONLY), LC_DYLD_CHAINED_FIXUPS.
+    let mut given = [false; 4];
     for _ in 0..ncmds {
         let cmd = u32_at(d, at, 0)?;
         let size = u32z(d, at, 4)?;
         if size < 8 {
             return None;
         }
-        // A command reaching past the file is not a readable library.
+        // A command reaching past the file, or past the commands' size, is not a readable library.
         bytes_at(d, at, 0, size)?;
+        if ad(at, size)? > commands_end {
+            return None;
+        }
+        let table = match cmd {
+            0x2 => Some(0),
+            0xb => Some(1),
+            0x22 | 0x8000_0022 => Some(2),
+            0x8000_0034 => Some(3),
+            _ => None,
+        };
+        if table.is_some_and(|t| std::mem::replace(&mut given[t], true)) || given[2] && given[3] {
+            return None;
+        }
         match cmd {
             0x19 => {
                 let segname = bytes_at(d, at, 8, 16)?;
@@ -901,6 +968,9 @@ fn read_macho(d: &[u8]) -> Option<Library<'_>> {
                 }
             }
             0x8000_0034 => chained_at = Some(u32z(d, at, 8)?),
+            // External relocations (nextrel, at +68) are the old way to take things from outside, which this reader does
+            // not read; ld64 writes none beside the tables above.
+            0xb if u32_at(d, at, 68)? != 0 => return None,
             _ => {}
         }
         at = ad(at, size)?;
@@ -1165,12 +1235,198 @@ mod tests {
         w32(&mut d, 4, 0x0100_000c);
         w32(&mut d, 12, 6);
         w32(&mut d, 16, 1);
+        w32(&mut d, 20, 48);
         w32(&mut d, 32, 0x8000_0022);
         w32(&mut d, 36, 48);
         w32(&mut d, 48, 80);
         w32(&mut d, 52, table.len() as u32);
         d.extend(table);
         d
+    }
+
+    fn refused(d: &[u8]) -> bool {
+        matches!(read(d), Err("Lib.BadPe" | "Lib.BadElf" | "Lib.BadMachO"))
+    }
+    fn takes(d: &[u8], symbol: &str) -> bool {
+        read(d).is_ok_and(|l| l.imports.iter().any(|i| i.symbol == symbol))
+    }
+
+    /// Row 607: a Windows import table is read to its end, however long; a section the system would read from another
+    /// place than the file says is no library.
+    #[test]
+    fn a_windows_table_is_read_whole() {
+        let mut wrong = Vec::new();
+        // The 4097th library.
+        let mut d = pe(4097, 1, 5);
+        let (desc, more) = (0x400, d.len());
+        d.extend(b"evil.dll\0\0\0\0\0\0\0\0");
+        let grown = (d.len() - 0x400) as u32;
+        w32(&mut d, 0x188 + 8, grown);
+        w32(&mut d, 0x188 + 16, grown);
+        w32(&mut d, desc + 4096 * 20 + 12, (more - 0x400 + 0x1000) as u32);
+        wrong.extend((!(read(&d).unwrap().needed.iter().any(|n| n == "evil.dll"))).then_some("the 4097th library is read"));
+        // The 65537th function of one library.
+        let mut d = pe(1, 65_537, 5);
+        let more = d.len();
+        d.extend(b"\0\0CreateProcessW\0\0\0\0");
+        let grown = (d.len() - 0x400) as u32;
+        w32(&mut d, 0x188 + 8, grown);
+        w32(&mut d, 0x188 + 16, grown);
+        w64(&mut d, 0x400 + 2 * 20 + 65_536 * 8, (more - 0x400 + 0x1000) as u64);
+        wrong.extend((!(takes(&d, "CreateProcessW"))).then_some("the 65537th function is read"));
+        // A table with no end inside the file.
+        let mut d = pe(2, 1, 5);
+        let near_the_end = (0x1000 + d.len() - 0x400 - 12) as u32;
+        w32(&mut d, 0x98 + 112 + 8, near_the_end);
+        wrong.extend((!(refused(&d))).then_some("a table that runs off the file"));
+        // A section whose bytes start between two sectors: Windows reads them from the sector's start.
+        let mut d = pe(1, 1, 5);
+        d.insert(0x400, 0);
+        w32(&mut d, 0x188 + 20, 0x401);
+        wrong.extend((!(refused(&d))).then_some("a section off its sector"));
+        // Two sections over the same addresses.
+        let mut d = pe(1, 1, 5);
+        let first: Vec<u8> = d[0x188..0x188 + 40].to_vec();
+        d[0x188 + 40..0x188 + 80].copy_from_slice(&first);
+        w16(&mut d, 0x86, 2);
+        wrong.extend((!(refused(&d))).then_some("two sections over the same addresses"));
+        assert!(wrong.is_empty(), "not so: {wrong:#?}");
+    }
+
+    /// A Linux library whose one relocation takes `system` from outside: the dynamic table at 0x300, two symbols at
+    /// 0x220, the relocation at 0x280, a section header that counts the symbols.
+    fn elf() -> Vec<u8> {
+        let mut d = vec![0u8; 0x500];
+        d[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1]);
+        w16(&mut d, 16, 3);
+        w16(&mut d, 18, 62);
+        w64(&mut d, 32, 64);
+        w64(&mut d, 40, 0x400);
+        w16(&mut d, 54, 56);
+        w16(&mut d, 56, 2);
+        w16(&mut d, 58, 64);
+        w16(&mut d, 60, 2);
+        segment(&mut d, 0, 1, 0, 0, 0x500);
+        segment(&mut d, 1, 2, 0x300, 0x300, 6 * 16);
+        d[0x200..0x208].copy_from_slice(b"\0system\0");
+        w32(&mut d, 0x220 + 24, 1);
+        d[0x220 + 24 + 4] = 0x12; // a global function, defined nowhere in the file
+        w64(&mut d, 0x280, 0x3f0);
+        w64(&mut d, 0x288, (1 << 32) | 6);
+        for (i, (tag, value)) in [(5u64, 0x200u64), (10, 8), (6, 0x220), (7, 0x280), (8, 24), (0, 0)].into_iter().enumerate() {
+            w64(&mut d, 0x300 + i * 16, tag);
+            w64(&mut d, 0x308 + i * 16, value);
+        }
+        w32(&mut d, 0x440 + 4, 11);
+        w64(&mut d, 0x440 + 32, 48);
+        w64(&mut d, 0x440 + 56, 24);
+        d
+    }
+    /// The `i`th program header.
+    fn segment(d: &mut [u8], i: usize, kind: u32, offset: u64, vaddr: u64, size: u64) {
+        let h = 64 + i * 56;
+        w32(d, h, kind);
+        w64(d, h + 8, offset);
+        w64(d, h + 16, vaddr);
+        w64(d, h + 32, size);
+        w64(d, h + 40, size);
+    }
+    /// The dynamic table with one more entry before its end.
+    fn elf_with(tag: u64, value: u64) -> Vec<u8> {
+        let mut d = elf();
+        w64(&mut d, 0x300 + 5 * 16, tag);
+        w64(&mut d, 0x308 + 5 * 16, value);
+        segment(&mut d, 1, 2, 0x300, 0x300, 7 * 16);
+        d
+    }
+
+    /// Row 607: what the Linux or Android loader would bind is read from what it reads (the relocations, the dynamic
+    /// table to its end), not from counts and sizes the file gives for others; a file whose tables do not agree is refused.
+    #[test]
+    fn a_linux_table_is_what_the_loader_reads() {
+        let mut wrong = Vec::new();
+        wrong.extend((!takes(&elf(), "system")).then_some("a plain file is read"));
+        // A section header that counts fewer symbols than the relocations name.
+        let mut d = elf();
+        w64(&mut d, 0x440 + 32, 24);
+        wrong.extend((!(refused(&d))).then_some("a false symbol count"));
+        // No section headers and no DT_HASH (a mod is linked with --hash-style=gnu): nothing counts the symbols.
+        let mut d = elf();
+        w16(&mut d, 60, 0);
+        wrong.extend((!(takes(&d, "system"))).then_some("no symbol count"));
+        // A segment size that ends the dynamic table early; the loader reads on to DT_NULL.
+        let mut d = elf();
+        segment(&mut d, 1, 2, 0x300, 0x300, 2 * 16);
+        wrong.extend((!(takes(&d, "system"))).then_some("a short dynamic table"));
+        // The dynamic table the file offset shows is not the one at the address.
+        let mut d = elf();
+        for (i, (tag, value)) in [(5u64, 0x200u64), (10, 8), (0, 0)].into_iter().enumerate() {
+            w64(&mut d, 0x380 + i * 16, tag);
+            w64(&mut d, 0x388 + i * 16, value);
+        }
+        segment(&mut d, 1, 2, 0x380, 0x300, 3 * 16);
+        wrong.extend((!(refused(&d))).then_some("a decoy dynamic table"));
+        // A second loaded segment over the first: the loader takes the later one.
+        let mut d = elf();
+        w16(&mut d, 56, 3);
+        segment(&mut d, 2, 1, 0x380, 0x280, 0x80);
+        wrong.extend((!(refused(&d))).then_some("segments over each other"));
+        // Relocations outside the file, of an odd size, or of forms this reader does not read.
+        let mut d = elf();
+        w64(&mut d, 0x308 + 3 * 16, 0x10_0000);
+        wrong.extend((!(refused(&d))).then_some("relocations outside the file"));
+        let mut d = elf();
+        w64(&mut d, 0x308 + 4 * 16, 25);
+        wrong.extend((!(refused(&d))).then_some("a relocation table of an odd size"));
+        wrong.extend((!(refused(&elf_with(17, 0x280)))).then_some("DT_REL"));
+        wrong.extend((!(refused(&elf_with(0x6000_0011, 0x280)))).then_some("Android's packed relocations"));
+        wrong.extend((!(refused(&elf_with(20, 17)))).then_some("a PLT of DT_REL"));
+        assert!(wrong.is_empty(), "not so: {wrong:#?}");
+    }
+
+    /// A Mach-O library of these load commands (each its number and its bytes after cmd and cmdsize).
+    fn macho_of(commands: &[(u32, Vec<u8>)]) -> Vec<u8> {
+        let mut d = vec![0u8; 32];
+        w32(&mut d, 0, 0xfeed_facf);
+        w32(&mut d, 4, 0x0100_000c);
+        w32(&mut d, 12, 6);
+        w32(&mut d, 16, commands.len() as u32);
+        for (cmd, rest) in commands {
+            d.extend(cmd.to_le_bytes());
+            d.extend((rest.len() as u32 + 8).to_le_bytes());
+            d.extend(rest);
+        }
+        let size = d.len() as u32 - 32;
+        w32(&mut d, 20, size);
+        d
+    }
+
+    /// Row 607: a Mach-O that gives a table twice, has commands outside the size it gives them, or takes things by the
+    /// old relocations this reader does not read, is refused.
+    #[test]
+    fn a_mach_o_table_is_given_once_and_read() {
+        let mut wrong = Vec::new();
+        let symtab = (0x2u32, vec![0u8; 16]);
+        let info = (0x8000_0022u32, vec![0u8; 40]);
+        let relocations = |n: u32| {
+            let mut rest = vec![0u8; 72];
+            rest[60..64].copy_from_slice(&n.to_le_bytes());
+            (0xbu32, rest)
+        };
+        wrong.extend((!(read(&macho_of(&[symtab.clone(), info.clone(), relocations(0)])).is_ok())).then_some("a plain file is read"));
+        wrong.extend((!(refused(&macho_of(&[symtab.clone(), symtab.clone()])))).then_some("two symbol tables"));
+        wrong.extend((!(refused(&macho_of(&[info.clone(), info.clone()])))).then_some("two bind tables"));
+        // Chained fixups that bind nothing (an empty header after the commands), beside bind tables.
+        let mut d = macho_of(&[info.clone(), (0x8000_0034, vec![0u8; 8])]);
+        let header = d.len() as u32;
+        d.extend([0u8; 32]);
+        w32(&mut d, 32 + 48 + 8, header);
+        wrong.extend((!(refused(&d))).then_some("bind tables and chained fixups"));
+        wrong.extend((!(refused(&macho_of(&[symtab.clone(), relocations(1)])))).then_some("classic relocations"));
+        let mut d = macho_of(&[symtab, info]);
+        w32(&mut d, 20, 24);
+        wrong.extend((!(refused(&d))).then_some("a command past the commands' size"));
+        assert!(wrong.is_empty(), "not so: {wrong:#?}");
     }
 
     /// C-42: names read again and again from one table cost each time, and an import is looked for, not searched for.

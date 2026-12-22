@@ -191,6 +191,56 @@ class Cases(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.w = World(self.tmp.name)
 
+    # --- a change that exists only in a merge -----------------------------------------------------------------------
+
+    def merge_with(self, name, other, files):
+        """Merges `other` into branch `name`, the merge commit itself holding `files` too."""
+        w = self.w
+        w.sh("checkout", "-q", name)
+        w.sh("merge", "-q", "--no-ff", "--no-commit", other)
+        w.write(w.src, files)
+        w.sh("add", "-A")
+        w.sh("commit", "-q", "-m", "%s merges %s" % (name, other))
+        w.sh("checkout", "-q", "main")
+
+    def on_main(self, path):
+        r = subprocess.run([GIT, "-C", str(self.w.origin), "show", "main:" + path], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+
+    def test_a_change_made_in_a_merge_lands(self):
+        w = self.w
+        w.branch("feat/side", {"docs/side.md": "side\n"})
+        w.branch("feat/m", {"docs/m.md": "m\n"})
+        self.merge_with("feat/m", "feat/side", {"docs/only-in-the-merge.md": "mended while merging\n"})
+        code, out, _ = land(w, ["feat/m"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.on_main("docs/m.md"), "m\n")
+        self.assertEqual(self.on_main("docs/side.md"), "side\n")
+        self.assertEqual(self.on_main("docs/only-in-the-merge.md"), "mended while merging\n", "what only the merge commit holds")
+        self.assertEqual(w.rows()["feat/m"]["commit"], w.main_sha(), "the branch's own last commit is the one that holds it")
+
+    def test_a_branch_that_is_only_a_merge_with_a_change_is_not_already_on_main(self):
+        w = self.w
+        w.branch("feat/old", {"docs/o.md": "o\n"})
+        w.sh("push", "-q", "origin", "feat/old:main")          # main holds the branch's commit
+        w.sh("fetch", "-q", "origin")
+        w.sh("branch", "-q", "feat/merged", "origin/main~1")
+        self.merge_with("feat/merged", "origin/main", {"docs/only-in-the-merge.md": "made in the merge\n"})
+        code, out, _ = land(w, ["feat/merged"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.on_main("docs/only-in-the-merge.md"), "made in the merge\n", out)
+
+    def test_a_merge_of_main_adds_no_commit(self):
+        w = self.w
+        w.branch("feat/a", {"docs/a2.md": "a\n"})
+        w.branch("feat/x", {"docs/x.md": "x\n"})
+        w.sh("push", "-q", "origin", "feat/x:main")
+        w.sh("fetch", "-q", "origin")
+        self.merge_with("feat/a", "origin/main", {})
+        code, out, _ = land(w, ["feat/a"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(w.history()[:3], ["feat/a commit 0", "feat/x commit 0", "start"], "the replayed commit and nothing else")
+
     # --- one batch -------------------------------------------------------------------------------------------------
 
     def test_a_batch_that_passes_is_one_run(self):

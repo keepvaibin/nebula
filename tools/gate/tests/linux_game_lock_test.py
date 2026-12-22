@@ -9,8 +9,10 @@ nebula-launch, AppRun and install.sh run in planted folders, with stand-ins for 
                       parts of one, and the game starts once (D-41); for install.sh, a start during an install is told the same
   after_a_kill        a first start that was killed holds nothing: the next one prepares the game
   half_a_swap         content.old alone (a power cut between the two moves): each script puts it back (D-07, D-41)
-  rollback            nebula-launch --rollback: the version before starts, and the same again goes forward; with none there it says so
-  kept_before         install.sh over an older version keeps that version and copies its saves and settings; a copy there is not written over
+  rollback            nebula-launch --rollback: to an older version only with a yes (or --yes), the version before starts, and the
+                      same again goes forward; with none there it says so
+  kept_before         install.sh over an older version keeps that version and copies its saves and settings; each update and going
+                      back makes a copy, and none writes over another
 The locks need flock(1): without one that works (Git for Windows) the first two are not played and the last line says so, which --need-lock
 makes a failure. The scripts with the lock taken out, and with the put-back taken out, are refused. Exit 0 when every case holds."""
 import os
@@ -151,8 +153,12 @@ def version_cases(tmp):
     wrong = []
     p = Place(tmp / "back", "launch", form=60)
     p.game()
+    before = (p.data / "current.json").read_bytes()
+    code, said = p.run("--rollback")  # nobody answers: nothing changes
+    if code != 0 or "may not be able to read" not in said or "Nothing was changed" not in said or (p.data / "current.json").read_bytes() != before:
+        wrong.append("rollback to an older version with no yes: exit %s: %r" % (code, said[-300:]))
     for now in ("2.0.0", "2.1.0"):
-        code, said = p.run("--rollback")
+        code, said = p.run("--rollback", "--yes") if now == "2.0.0" else p.run("--rollback")
         again, _ = p.run()
         if code != 0 or again != 0 or p.lines("game")[-1:] != ["game " + now] or "Nebula %s starts" % now not in said:
             wrong.append("rollback to %s: exit %s %s, %s: %r" % (now, code, again, p.lines("game"), said[-200:]))
@@ -163,9 +169,11 @@ def version_cases(tmp):
         wrong.append("rollback with nothing there: exit %s: %r" % (code, said[-200:]))
     p = Place(tmp / "kept", "install", form=60)
     p.game()
-    script(p.data / "versions" / "1.9.0" / "nebula", "#!/bin/sh\n")
+    for name in ("nebula", "nebula-import"):  # a version installed before there were lists of files
+        script(p.data / "versions" / "1.9.0" / name, "#!/bin/sh\n")
     code, said = p.run()
-    kept = p.data / "update-backup" / "2.0.0"
+    copies = sorted((p.data / "update-backup").glob("2.0.0_*"))
+    kept = copies[0] if copies else p.data / "update-backup" / "none"
     there = sorted(v.name for v in (p.data / "versions").iterdir())
     if code != 0 or there != ["2.0.0", "2.1.0"] or not (kept / "saves" / "GameData.bin").is_file() or not (kept / "stats.ini").is_file() or (kept / "content").exists():
         wrong.append("kept_before: exit %s, versions %s, copied %s: %r" % (code, there, kept.is_dir(), said[-300:]))
@@ -174,10 +182,16 @@ def version_cases(tmp):
         p.run("--yes", program=p.data / "nebula-launch")
         (p.data / "current.json").write_text('{"version": "2.0.0"}', encoding="utf-8")
         p.run()
-        if (kept / "saves" / "GameData.bin").read_bytes() != b"a save":
-            wrong.append("kept_before: the first copy was written over")
-        code, said = p.run("--rollback", program=p.data / "nebula-launch")
-        if code != 0 or "update-backup/2.0.0" not in said:
+        later = sorted((p.data / "update-backup").glob("2.0.0_*"))
+        if (kept / "saves" / "GameData.bin").read_bytes() != b"a save" or len(later) != 2 or later[1].name == kept.name or \
+                (later[1] / "saves" / "GameData.bin").read_bytes() != b"later":
+            wrong.append("kept_before: each update has its own copy of the saves as they were: %s" % [c.name for c in later])
+        (p.data / "saves" / "GameData.bin").write_bytes(b"of the newer one")
+        code, said = p.run("--rollback", "--yes", program=p.data / "nebula-launch")
+        newer = sorted((p.data / "update-backup").glob("2.1.0_*"))
+        if not newer or (newer[-1] / "saves" / "GameData.bin").read_bytes() != b"of the newer one" or newer[-1].name not in said:
+            wrong.append("kept_before: going back copies the saves of now first, and says where: %r" % said[-300:])
+        if code != 0 or "update-backup/2.0.0_" not in said:
             wrong.append("kept_before: going back does not say where the copy is: %s %r" % (code, said[-300:]))
     return wrong
 
@@ -185,7 +199,7 @@ def version_cases(tmp):
 def main():
     shared, works, failures = TEXT["nebula-game.sh"], lock_works(), []
     no_lock = shared.replace('    flock -n 9 2>/dev/null || held=$?\n', "")
-    no_back = shared.replace('    mv "$1/content.old" "$1/content"\n}', "    true\n}")
+    no_back = shared.replace('    game_clear "$1/content" && mv "$1/content.old" "$1/content"\n}', "    true\n}")
     if shared in (no_lock, no_back):
         failures.append("a planted fault's place is not in nebula-game.sh")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
