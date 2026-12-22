@@ -231,6 +231,33 @@ bool the_lobe_widens() {
     return ok;
 }
 
+// A rough floor's rays: every other one meets a wall 80 units on, the rest nothing (65504). By each ray's own length the picture's
+// motion jumps from pixel to pixel; taken together it does not, and a mirror's is left as it was.
+bool a_rough_face_does_not_flicker() {
+    const float eye = 600.0f, none = 65504.0f;
+    const auto motion = [&](float way) { return 12.0f * eye / (eye + way); };  // pixels, for a step across the look
+    const auto taken = [&](float own, float held) {
+        const float mean = 0.5f * (rr_parallax(eye, 80.0f, none) + rr_parallax(eye, none, none));
+        return rr_parallax_way(eye, lerp(rr_parallax(eye, own, none), mean, held), none);
+    };
+    const float rough = rr_lobe_held(0.5f), mirror = rr_lobe_held(0.05f);
+    bool ok = expect(rough == 1.0f && rr_lobe_held(0.35f) == 1.0f && mirror == 0.0f, "a rough face takes its rays together, a mirror its own");
+    const float before = std::fabs(motion(80.0f) - motion(none)), after = std::fabs(motion(taken(80.0f, rough)) - motion(taken(none, rough)));
+    ok &= expect(before > 10.0f && after < 0.01f, "a miss beside a hit: ten pixels apart by the rays' own lengths, none taken together");
+    const float middle = motion(taken(80.0f, rough));
+    ok &= expect(std::fabs(middle - 0.5f * (motion(80.0f) + motion(none))) < 0.1f, "and its motion is the middle of theirs");
+    // The mean of the lengths themselves is the misses' alone: refused.
+    ok &= expect(std::fabs(motion(0.5f * (80.0f + none)) - middle) > 4.0f, "a mean of lengths would be the miss's motion");
+    ok &= expect(std::fabs(taken(80.0f, mirror) - 80.0f) < 0.05f && taken(none, mirror) == none, "a mirror's lengths are its own");
+    float last = 0.0f;
+    for (int i = 0; i <= 100; ++i) {
+        const float held = rr_lobe_held(static_cast<float>(i) / 100.0f);
+        ok &= expect(held >= last && held - last < 0.2f, "no step in it as the face roughens");
+        last = held;
+    }
+    return ok;
+}
+
 bool what_cannot_be_seen() {
     float2 was = {7.0f, 7.0f};
     bool ok = expect(!rr_seen_before(ray_terms(), {0.0f, 0.0f, 5.0f}, was) && was.x == 0.0f && was.y == 0.0f, "nothing is seen behind the eye");
@@ -246,8 +273,8 @@ bool what_cannot_be_seen() {
 int main() {
     using namespace galaxy::pbr;
     const bool steps = an_eye_that_steps(), moves = a_mirror_that_moves(), sky = the_open_sky(), lobe = the_lobe_widens(),
-               unseen = what_cannot_be_seen();
-    const bool ok = steps && moves && sky && lobe && unseen;
+               unseen = what_cannot_be_seen(), rough = a_rough_face_does_not_flicker();
+    const bool ok = steps && moves && sky && lobe && unseen && rough;
     std::puts(ok ? "reflection motion tests passed" : "reflection motion tests FAILED");
     return ok ? 0 : 1;
 }

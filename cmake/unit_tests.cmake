@@ -375,6 +375,14 @@ galaxy_test(galaxy_streamline_teardown_tests SOURCES ${render_src}/streamline_te
 target_compile_definitions(galaxy_streamline_teardown_tests PRIVATE
     GALAXY_STREAMLINE_D3D12_CPP="${galaxy_root}/runtime/src/render/streamline_bridge.cpp"
     GALAXY_STREAMLINE_VK_CPP="${galaxy_root}/runtime/src/render/vk/streamline_vk.cpp")
+# What DLSS is told of the camera, frame to frame, and how long its images hold (render/streamline_common.h; Windows' headers).
+if(WIN32)
+    galaxy_test(galaxy_streamline_constants_tests SOURCES ${render_src}/streamline_constants_tests.cpp)
+    target_include_directories(galaxy_streamline_constants_tests PRIVATE "${galaxy_root}/third_party/streamline/include")
+    target_compile_definitions(galaxy_streamline_constants_tests PRIVATE
+        GALAXY_STREAMLINE_D3D12_CPP="${galaxy_root}/runtime/src/render/streamline_bridge.cpp"
+        GALAXY_STREAMLINE_VK_CPP="${galaxy_root}/runtime/src/render/vk/streamline_vk.cpp")
+endif()
 # Direct3D 12's present choices: the swap queue follows ALLOW_TEARING (PW2) and the presents' proof keeps the game's
 # steps (PW1), as Vulkan's do (renderer_d3d12.h and .cpp, read as text).
 galaxy_test(galaxy_present_choice_tests SOURCES ${render_src}/core/present_choice_tests.cpp)

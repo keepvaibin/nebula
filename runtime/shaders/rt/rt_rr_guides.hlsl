@@ -12,8 +12,8 @@
 //     mirror (pbr_mirrors_rough) in w (Streamline's packed mode);
 //   the reflection ray's length (R raw's a; 0 where nothing reflects or the reflections pass did not run: g_pass.w
 //     bit 0 says it ran; 65504 where it met nothing and where no surface is, the guide's sky value);
-//   the bounce ray's length (I raw's g at half size, rt_indirect.hlsl, where g_pass.w bit 2 says it ran and is bound at t14;
-//     65504 where none and at the sky): DLSS-RR's diffuse hit distance;
+//   the bounce ray's length (I raw's, rt_indirect.hlsl, where g_pass.w bit 2 says it ran and is bound at t14: its a at the
+//     picture's size, its g at half of it; 65504 where none and at the sky): DLSS-RR's diffuse hit distance;
 //   the reflection's motion (rg: where what the mirror shows stood in the picture before, less where it stands:
 //     rt_rr_motion.hlsli): DLSS-RR's specular motion vectors, so water and mirrors stay sharp.
 // Where the clear layer covers (water, glass, ice in front of the opaque surface: g_pass.w bit 3, its guide's a), the
@@ -38,12 +38,14 @@
 //   R3 the reflection's motion is that of the image behind the mirror: the camera's whole move, its step too, for a mirror at
 //      rest; across the plane the mirror's triangle lay in then, for one that moved. (It once stood past the surface's point
 //      on the ray to that point, so it moved as the surface did and never over it.) Where no ray was traced or it has no
-//      length, the surface's own motion, and toward that as the lobe widens;
+//      length, the surface's own motion, and toward that as the lobe widens. On a rough face the length is that of the rays
+//      about the pixel (rr_lobe_held), one ray's being chance. A ray that met something that moves (Mario) takes that thing's
+//      own motion in the mirror, which the reflections' pass worked out (rt_reflect.hlsl, t8 where g_pass.w bit 6);
 //   R4 under a clear layer the guides are the layer's that carries more of the light: the clear layer's where its
 //      mirror share (Fresnel at its index) is the larger, else the opaque surface's seen through it by the rest, with
 //      its own hit distance and motion;
-//   R5 the bounce's hit distance is upsampled from the half-size image (bilinear over the four nearest half pixels that
-//      met something);
+//   R5 the bounce's hit distance is the pixel's own where it was traced; a pixel its checkerboard left out takes the neighbour's
+//      nearest in depth, and a half-size image is upsampled (bilinear over the four nearest half pixels that met something);
 //   R6 the albedos are half floats (RGBA16F, linear: the DLSS-RR Integration Guide 3.4.1-3.4.2), so a dark metal's
 //      range is not eight bits' darkest levels;
 //   R7 no exposure is claimed (rt_denoiser_dlssd.h);
@@ -64,13 +66,16 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_normal_roughness : register(u2);
 RT_FORMAT(r16f) RWTexture2D<float> g_hit : register(u3);
-Texture2D<float4> g_indirect_raw : register(t14);  // I raw: g the bounce ray's length, where g_pass.w bit 2
+Texture2D<float4> g_indirect_raw : register(t14);  // I raw: the bounce ray's length (rr_diffuse_hit), where g_pass.w bit 2
 #if RT_GUIDES_METALFX
 RT_FORMAT(r16f) RWTexture2D<float> g_left_alone : register(u4);  // 1: the denoiser passes the pixel by
 RT_FORMAT(r16f) RWTexture2D<float> g_roughness : register(u6);   // and no u5: MetalFX does not take it
 #else
 RT_FORMAT(r16f) RWTexture2D<float> g_diffuse_hit : register(u4);
 RT_FORMAT(rg16f) RWTexture2D<float2> g_specular_motion : register(u5);
+// What the reflection ray met (rt_reflect.hlsl), where g_pass.w bit 6: xy its own motion as the mirror shows it, in pixels to the
+// frame before, z 1 where it moves (kItemDynamic). At t8, a texture of the renderer's to other passes: t9-t20 are all taken.
+Texture2D<float4> g_reflect_hit_info : register(t8);
 #endif
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of, as the composite has it
 Texture2D<float4> g_guide2 : register(t15);    // the clear layer's guide (a 0: none), where g_pass.w bit 3
@@ -110,8 +115,8 @@ bool rr_moved(float4 motion, float3 at, float2 pixel) {
 
 // The motion of what the opaque surface mirrors: `at` its point, `look` the unit eye ray, `n` its shading normal, `image_at` the
 // length of the ray it sent off. A mirror at rest shows an image at rest; one that moved (a platform, a saucer, a tilting or
-// skinned plate) shows it across the plane its own triangle lay in then. What the mirror shows may move itself: no pass
-// says what a reflection ray met, so that image counts as at rest, and the reactive mask carries the change (rt_reactive.hlsl).
+// skinned plate) shows it across the plane its own triangle lay in then. What the mirror shows counts as at rest here; what
+// moves itself has its motion from the reflections' pass (rr_lobe).
 float2 rr_mirror_motion(int2 pixel, float4 motion, float3 at, float3 look, float3 n, float image_at) {
     const float2 centre = float2(pixel) + 0.5f;
     const float3 image = at + look * image_at;
@@ -137,27 +142,102 @@ float2 rr_mirror_motion(int2 pixel, float4 motion, float3 at, float3 look, float
     return rr_camera_motion(image, centre);
 }
 
-// R5: the bounce ray's length at a full-size pixel from the half-size I raw (g): bilinear over the four nearest half
-// pixels, those that met something (a length over 0 and under kNoOccluder) alone; kNoOccluder where none of them did.
-float rr_diffuse_hit(uint2 pixel) {
-    uint half_w, half_h;
-    g_indirect_raw.GetDimensions(half_w, half_h);
-    const float2 at = (float2(pixel) + 0.5f) * 0.5f - 0.5f;
-    const int2 base = int2(floor(at));
-    const float2 f = at - float2(base);
-    float sum = 0.0f, weight = 0.0f;
-    [unroll] for (int k = 0; k < 4; ++k) {
-        const int2 o = int2(k & 1, k >> 1);
-        const int2 tap = clamp(base + o, int2(0, 0), int2(int(half_w), int(half_h)) - 1);
-        const float d = g_indirect_raw.Load(int3(tap, 0)).g;
-        const float w = (o.x == 1 ? f.x : 1.0f - f.x) * (o.y == 1 ? f.y : 1.0f - f.y);
-        if (d > 0.0f && d < kNoOccluder) {
-            sum += d * w;
-            weight += w;
+#if !RT_GUIDES_METALFX
+// What the reflection rays about a pixel met, taken together by `held` (rr_lobe_held; 0: the pixel's own ray alone).
+struct RrLobe {
+    float way;      // the length of what stands still
+    float moves;    // the share of the rays that met something that moves
+    float2 motion;  // and its motion
+};
+RrLobe rr_lobe(int2 pixel, int2 size, float4 guide, float held) {
+    const bool told = (g_pass.w & 64u) != 0u;
+    const float own = g_reflect_raw.Load(int3(pixel, 0)).a;
+    const float4 met = told ? g_reflect_hit_info.Load(int3(pixel, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    RrLobe lobe;
+    lobe.way = max(own, 0.0f);
+    lobe.moves = own > 0.0f && met.z > 0.5f ? 1.0f : 0.0f;
+    lobe.motion = met.xy;
+    held = own < 0.0f ? 1.0f : held;  // no ray of its own this frame: its neighbours'
+    // One exit: each early return of an inlined function is another OpSwitch in the SPIR-V.
+    [branch] if (held > 0.0f && own != 0.0f) {
+        const float3 facing = rt_unpack_normal(guide.a);
+        float parallax = 0.0f, still = 0.0f, moving = 0.0f;
+        float2 motion = float2(0.0f, 0.0f);
+        [loop] for (int k = 0; k < 9; ++k) {
+            const int2 at = clamp(pixel + int2(k % 3 - 1, k / 3 - 1), int2(0, 0), size - 1);
+            const float way = g_reflect_raw.Load(int3(at, 0)).a;
+            const float4 near_ = g_guide.Load(int3(at, 0));
+            const float4 there = told ? g_reflect_hit_info.Load(int3(at, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+            const bool same = way > 0.0f && near_.a != 0.0f && abs(near_.r - guide.r) <= 0.02f * guide.r &&
+                              dot(rt_unpack_normal(near_.a), facing) >= 0.9f;
+            if (same && there.z > 0.5f) {
+                motion += there.xy;
+                moving += 1.0f;
+            } else if (same) {
+                parallax += rr_parallax(guide.r, way, kNoOccluder);
+                still += 1.0f;
+            }
+        }
+        // The pixel's own ray and its neighbours' mean, each part of it that there is.
+        const bool own_still = own > 0.0f && lobe.moves == 0.0f;
+        if (still > 0.0f) {
+            const float mean = parallax / still;
+            const float taken = own_still ? lerp(rr_parallax(guide.r, own, kNoOccluder), mean, held) : mean;
+            lobe.way = rr_parallax_way(guide.r, taken, kNoOccluder);
+        }
+        if (moving > 0.0f) {
+            lobe.motion = lobe.moves > 0.0f ? lerp(lobe.motion, motion / moving, held) : motion / moving;
+        }
+        if (still + moving > 0.0f) {
+            lobe.moves = lerp(lobe.moves, moving / (still + moving), held);
         }
     }
-    return weight > 1e-4f ? min(sum / weight, kNoOccluder) : kNoOccluder;
+    return lobe;
 }
+
+// R5: the bounce ray's length at a pixel.
+float rr_diffuse_hit(int2 pixel, int2 size, float eye) {
+    uint wide, high;
+    g_indirect_raw.GetDimensions(wide, high);
+    float found = kNoOccluder;
+    [branch] if (int(wide) > (size.x + 1) / 2) {
+        // At the picture's size: rgb the light, a the length, below 0 where the checkerboard left the pixel out.
+        const float own = g_indirect_raw.Load(int3(pixel, 0)).a;
+        float nearest = own >= 0.0f ? -1.0f : 1e30f;
+        found = own >= 0.0f ? own : kNoOccluder;
+        [unroll] for (int k = 0; k < 4; ++k) {
+            const int2 step_ = k < 2 ? int2(k * 2 - 1, 0) : int2(0, k * 2 - 5);
+            const int2 tap = clamp(pixel + step_, int2(0, 0), size - 1);
+            const float d = g_indirect_raw.Load(int3(tap, 0)).a;
+            const float4 there = g_guide.Load(int3(tap, 0));
+            const float apart = abs(there.r - eye);
+            if (d >= 0.0f && there.a != 0.0f && apart < nearest) {
+                nearest = apart;
+                found = d;
+            }
+        }
+    } else {
+        // At half of it, the length in g: bilinear over the four nearest half pixels, those that met something (a length over 0
+        // and under kNoOccluder) alone; kNoOccluder where none of them did.
+        const float2 at = (float2(pixel) + 0.5f) * 0.5f - 0.5f;
+        const int2 base = int2(floor(at));
+        const float2 f = at - float2(base);
+        float sum = 0.0f, weight = 0.0f;
+        [unroll] for (int k = 0; k < 4; ++k) {
+            const int2 o = int2(k & 1, k >> 1);
+            const int2 tap = clamp(base + o, int2(0, 0), int2(int(wide), int(high)) - 1);
+            const float d = g_indirect_raw.Load(int3(tap, 0)).g;
+            const float w = (o.x == 1 ? f.x : 1.0f - f.x) * (o.y == 1 ? f.y : 1.0f - f.y);
+            if (d > 0.0f && d < kNoOccluder) {
+                sum += d * w;
+                weight += w;
+            }
+        }
+        found = weight > 1e-4f ? sum / weight : kNoOccluder;
+    }
+    return min(found, kNoOccluder);
+}
+#endif
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -212,6 +292,14 @@ void main(uint3 id : SV_DispatchThreadID) {
                                         dot(g_pass_value[2].xyz, eye_normal)));
         guide_roughness = pbr_mirrors_rough(made, shares);
 #if !RT_GUIDES_METALFX
+        RrLobe lobe;
+        lobe.way = hit;
+        lobe.moves = 0.0f;
+        lobe.motion = float2(0.0f, 0.0f);
+        if ((g_pass.w & 1u) != 0u) {
+            lobe = rr_lobe(int2(id.xy), int2(int(width), int(height)), guide, rr_lobe_held(guide_roughness));
+        }
+        hit = lobe.way;
         // R2: a ray that met nothing (kNoOccluder) has an image at infinity, moving with the camera's turn.
         // A ray of no length, or none traced, has no image: the surface's own motion stands alone. The wider the lobe the
         // more what it shows stays with the surface too.
@@ -221,9 +309,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         specular_motion = rr_surface_motion(motion, at, centre);
         const float share = image_at > 0.0f ? rr_mirror_share(guide_roughness) : 0.0f;
         if (share > 0.0f) {
-            specular_motion = lerp(specular_motion, rr_mirror_motion(int2(id.xy), motion, at, look, eye_normal, image_at), share);
+            const float2 still = rr_mirror_motion(int2(id.xy), motion, at, look, eye_normal, image_at);
+            specular_motion = lerp(specular_motion, lerp(still, lobe.motion, lobe.moves), share);
         }
-        diffuse_hit = (g_pass.w & 4u) != 0u ? rr_diffuse_hit(id.xy) : kNoOccluder;
+        diffuse_hit = (g_pass.w & 4u) != 0u ? rr_diffuse_hit(int2(id.xy), int2(int(width), int(height)), guide.r) : kNoOccluder;
 #endif
     }
     if (layer) {
@@ -273,7 +362,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     // A miss is kNoOccluder in R raw (rt_reflect.hlsl), FP16_MAX: the guide's own sky value (DLSS-RR 3.4.9).
     g_hit[id.xy] = rt_finite(min(hit, kNoOccluder));
 #if !RT_GUIDES_METALFX
-    // I raw is at half size (rt_indirect.hlsl): upsampled (R5).
     g_diffuse_hit[id.xy] = rt_finite(diffuse_hit);
     // What the mirror shows, not the mirror (rt_rr_motion.hlsli): worked out above with the surface that gives the other guides.
     g_specular_motion[id.xy] = rt_finite(specular_motion);

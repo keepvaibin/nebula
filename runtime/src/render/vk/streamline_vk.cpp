@@ -714,7 +714,7 @@ public:
             return failed("frame token");
         }
         sl::Constants constants{};
-        streamline_common::fill_constants(constants, in);
+        streamline_common::fill_constants(constants, in, camera_);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
         if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
@@ -731,9 +731,10 @@ public:
             options_.mode = mode_;
             options_.outputWidth = in.output_width;
             options_.outputHeight = in.output_height;
-            // The scene target is display values without an exposure value; past white with HDR output.
+            // The scene target is display values, past white with HDR output: exposed already, so DLSS works out no exposure
+            // of its own, which a flash or a lamp coming into view would pump.
             options_.colorBuffersHDR = wide_ ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-            options_.useAutoExposure = sl::Boolean::eTrue;
+            options_.useAutoExposure = sl::Boolean::eFalse;
             if (g_api.dlss_set_options(viewport_, options_) != sl::Result::eOk) {
                 options_.outputWidth = 0u;
                 return failed("options");
@@ -794,7 +795,6 @@ private:
         if (!streamline::dlss_rr_supported()) {
             return failed("ray reconstruction not supported");
         }
-        streamline_common::rr_projection(constants, in);
         if (g_api.set_constants(constants, token, viewport_) != sl::Result::eOk) {
             return failed("ray reconstruction constants");
         }
@@ -903,6 +903,7 @@ private:
     std::uint64_t recorded_count_ = 0u, refused_count_ = 0u;  // evaluations Streamline recorded, and refusals at any step
     sl::DLSSMode mode_;
     sl::DLSSOptions options_{};
+    streamline_common::CameraHistory camera_;
     const char* reported_[16] = {};
     bool rr_ = false;
     bool wide_ = false;  // the colour holds light past white (colorBuffersHDR)
