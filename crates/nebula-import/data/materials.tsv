@@ -768,7 +768,7 @@ signature	only	substance	set	state	reason	seen on
 378cfad5a4b3bb8f		glass-pane		verified		astrodomeentranceobservatory/glass_v_x
 37b8aaf706db7a4d		marble		verified	C-11: a floor or a wall of polished stone	astrodomedemoastrogalaxy/AstrodemA_v
 37ce9e8e3ff7d68b		paint-matte		verified		neostarmanfort/Brown_v
-37f6e073c8baf5c3		steel	f0=art	verified		lavabegomanplanet/SteelMat +1
+37f6e073c8baf5c3		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanet/SteelMat +1
 3802683d1c24085f		paper	through=0,0,0	verified		teresamansionplanetb/Book_A_v +1
 380b2c315904620c		panel	emission=45	verified		bossbegoman/BossBegomanHead_m4_v +1
 3823a93abb50d667		steel		verified		cannonstormspaceshipplanet/bolt_v +1
@@ -2076,7 +2076,10 @@ signature	only	substance	set	state	reason	seen on
 93139077d595e7c8		skin-smooth		verified		bossstinkbugcore/lambert18_v
 93352a122fca11cb		painted-metal		verified		minibattleshipgalaxy/Gun_v
 9344eeb8332f3814		wood		verified		forestappearstepa/wood02_v
-9347889ccb0387d9		steel	f0=art	verified		biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9		steel		verified	grey art, so bare steel with its own reflectance	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	biribiribegomanspikeplanet/maruwaku_v	painted-metal		verified	its art is teal: painted metal	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	ufobattlestaged/colormetal	painted-metal		verified	coloured metal panels: paint under a clear coat	biribiribegomanspikeplanet/maruwaku_v +8
+9347889ccb0387d9	ufobattlestagee/colormetal	painted-metal		verified	coloured metal panels: paint under a clear coat	biribiribegomanspikeplanet/maruwaku_v +8
 9349487c5993f299		earth		verified		minieggstargalaxy/LawnWallMat_v
 939476b834ee3eae		brick		verified		fruitpeelplanet/TochkaWallMat_v +2
 939e2f60f879bd33		sand		verified		sandgolem/SandBlockB
@@ -2407,7 +2410,7 @@ a9b2c7145c3ec9f7		painted-metal		verified		bigfan/FanMat1_v(2)
 a9ba4ba38f882e47		wood		verified		minicosmosgardengalaxy/WhiteWoodMat_v
 a9c1490212e217a6		wood		verified		oceanringplanet/nennrin_v
 a9f07ea1790e02e2		wood		verified		onimasuzoneobstaclepartsa/lambert7_v
-aa167f4918d623ef		steel	f0=art	verified		lavabegomanplanetlow/FloorMat
+aa167f4918d623ef		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanetlow/FloorMat
 aa2855cbf9317e55		painted-metal		verified		koopajrkillershipa/k_komono00_v +2
 aa4b83cbb7f8c9ab		wood		verified		spacedustwooda/WoodMat_v
 aa5701ea43bf51d2		gold		verified		coinblock/FireBarCore_Mat_v
@@ -2430,7 +2433,7 @@ abd1544a6aa64f5f		bone		verified		boneluigi/BoneMarioBody_v +1
 abd8c7e01a3a5f7e		rock		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	dinopackunbattlelv2planetlow/lambert3_v +1
 abd8c7e01a3a5f7e	dinopackunbattlelv2planetlow/lambert3_v	rock		verified	C-08 C-05: painted into near darkness on the disc; its colour is what the shade is taken out of
 abec4dd8ee9f1692		rock		verified		peanutplanetlow/GroundMat01_v +1
-abf715167412308b		steel	f0=art	verified		lavabegomanplanetlow/SteelMat
+abf715167412308b		steel		verified	grey art, so bare steel with its own reflectance	lavabegomanplanetlow/SteelMat
 abf7c2d6311a3b9f		painted-metal		verified		planetrocket/lambert3_v(3)
 ac380280285b0da6		paint-matte		verified		neostarmanfort/YellowWall2_v
 ac492238f1592d98		iron		verified		tetukuri/Face +1
