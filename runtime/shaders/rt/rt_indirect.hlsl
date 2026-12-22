@@ -6,17 +6,17 @@
 // grounding); a sunlit wall beside it lifts it in the wall's colour (bounce light); a lava sea below lifts it in orange.
 // What a hit sends is the shared model's (rt_hit_radiance: shade_core.hlsli), as on screen.
 //
-// Every pixel its own ray at High and Ultra; below, every other pixel of a checkerboard that turns each frame ((x ^ y ^ frame) & 1), the
-// ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. Modes (g_pass.y, from rt_quality):
+// Every pixel its own ray, or on the levels the walk halves (g_pass.z bit 3) every other pixel of a checkerboard that turns each frame
+// ((x ^ y ^ frame) & 1), the ones left out marked (a -1) and filled by the denoiser's first pass from the four beside them. Modes (g_pass.y, from rt_quality):
 //   0 Low: sky only: one ray within kSkyReach; a hit sends nothing, no texture read, no reservoir (traced ambient
 //     occlusion in the sky's light, no bounce);
 //   1 Medium: one ray within kIndirectReach, the hit shaded (rt_hit_radiance: the sun traced from it), ReSTIR GI
 //     (Ouyang et al. 2021, "ReSTIR GI: Path Resampling for Real-Time Path Tracing"): the frame before's reservoir of
 //     the same surface (M up to 20) and one neighbour's within 24 pixels, each sharing with this frame's ray by
 //     what the two could have drawn and can see (rt_indirect_reuse.hlsli: a ray from here to theirs, one from there to
-//     ours);
+//     ours); its own kept sample asked for again every fourth frame, by squares of 8 x 8;
 //   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time);
-//     Ultra two neighbours, M up to 30.
+//     Ultra two neighbours, its own sample asked for in every frame, M up to 30.
 // A reservoir's M is a count of frames' rays and never grows with the frame rate: stretched to four times at 240 pictures a second it
 // handed one sample on for half a second of moving light.
 // Writes I raw (rgb the light, a the kept sample's way from the surface, kNoOccluder where nothing stands there), and the reservoirs: the
@@ -74,6 +74,12 @@ GiReservoir gi_load(int2 at, float3x4 now_from_before) {
     return r;
 }
 
+// Where a pixel's receiver stands, as the reservoirs count it: by the guide's distance (a half float), in the frame that draws a sample and in the
+// one that reads it alike. Weighed from the depth's own place and read from the guide's, a quarter of a unit off, a sample a unit away was
+// given a little too much in every frame; that fed itself, and a beach's creases filled with a light sixty thousand times too strong.
+float3 gi_stands(int2 pixel, float away) {
+    return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;
+}
 // Where the receiver that drew the frame before's reservoir at `at` stood, moved into this frame.
 float3 gi_drawn_from(int2 at, float away, float3x4 now_from_before) {
     return mul(now_from_before, float4(rt_eye_ray(g_ray_before, float2(at) + 0.5f) * away, 1.0f));
@@ -112,8 +118,11 @@ void left_out(int2 pixel, int2 size) {
             const float4 was = g_guide_before.Load(int3(at, 0));
             const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
             if (was.a != 0.0f && was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.02f * motion.z + 1.0f) {
-                const GiReservoir r = gi_load(at, now_from_before);
-                if (r.m > 0.0f) {
+                GiReservoir r = gi_load(at, now_from_before);
+                // Its weight goes with it to where this pixel stands: the next frame takes it for this one's.
+                const float moved = gi_jacobian(r.at, r.n, gi_stands(pixel, guide.r), gi_drawn_from(at, was.r, now_from_before));
+                r.w *= moved;
+                if (r.m > 0.0f && moved > 0.0f) {
                     bits = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), r.m));
                     weights = float4(r.light, r.w);
                 }
@@ -137,7 +146,7 @@ void indirect_at(int2 pixel, int2 size) {
     const float4 motion = g_motion.Load(here);
     const RtSurface s = rt_surface(pixel, guide, g_normals.Load(here), motion.w);
     const float3 n = s.smooth_;
-    const float3 x = s.at;
+    const float3 x = gi_stands(pixel, guide.r);
     uint seed = rt_seed(id, g_more.y, 29u);
     const uint mode = g_pass.y;
     // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.
@@ -229,46 +238,23 @@ void indirect_at(int2 pixel, int2 size) {
         }
     }
 
-    // The frame before's: its reservoir of the same surface, then neighbours' around it (none in the developer's view
-    // 7: the new sample and the frame before's alone).
-    GiOther others[kGiOthers];
-    uint count = 0u;
-    {
-        GiOther none_;
-        none_.r = fresh;
-        none_.at = x;
-        none_.n = n;
-        none_.own = false;
-        for (uint k = 0u; k < kGiOthers; ++k) {
-            others[k] = none_;
-        }
-    }
+    // The frame before's: its reservoir of the same surface, then neighbours' around it, one below Ultra and two there (none in the developer's
+    // view 7: the new sample and the frame before's alone).
+    GiSum sums = gi_none();
     if ((g_pass.z & 1u) != 0u) {
         const float3x4 now_from_before = float3x4(g_pass_value[0], g_pass_value[1], g_pass_value[2]);
-        float2 stood = float2(-1.0f, -1.0f);
-        if (motion.z > 0.0f) {
-            stood = float2(pixel) + 0.5f + motion.xy;
-            const int2 at = int2(floor(stood));
-            if (all(at >= int2(0, 0)) && all(at < size)) {
-                const float4 was = g_guide_before.Load(int3(at, 0));
-                if (was.a != 0.0f && was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.05f * motion.z + 2.0f &&
-                    dot(n, normalize(mul((float3x3)now_from_before, rt_unpack_normal(was.a)))) >= 0.906f) {
-                    // Drawn from a pixel's middle up to half a pixel off: it is moved as a neighbour's is.
-                    others[0].r = gi_load(at, now_from_before);
-                    others[0].at = gi_drawn_from(at, was.r, now_from_before);
-                    others[0].n = normalize(mul((float3x3)now_from_before, rt_unpack_normal(was.a)));
-                    others[0].own = true;
-                    count = others[0].r.m > 0.0f ? 1u : 0u;
-                }
-            } else {
-                stood = float2(-1.0f, -1.0f);
+        const bool ultra = mode == kModeHigh && rt_part_ultra(kPartIndirect);
+        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;
+        const float2 stood = float2(pixel) + 0.5f + motion.xy;
+        const bool stands = motion.z > 0.0f && all(stood >= 0.0f) && all(stood < float2(size));
+        const float2 centre = stands ? stood : float2(id) + 0.5f;
+        [loop] for (uint k = stands ? 0u : 1u; k <= neighbours; ++k) {
+            const bool own = k == 0u;
+            float2 offset = float2(0.0f, 0.0f);
+            if (!own) {
+                const float2 u = rt_random2(seed);
+                offset = sqrt(u.x) * kReuseRadius * float2(cos(2.0f * kRtPi * u.y), sin(2.0f * kRtPi * u.y));
             }
-        }
-        const uint neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : mode == kModeHigh && rt_part_ultra(kPartIndirect) ? 2u : 1u;
-        const float2 centre = stood.x >= 0.0f ? stood : float2(id) + 0.5f;
-        for (uint k = 0u; k < neighbours; ++k) {
-            const float2 u = rt_random2(seed);
-            const float2 offset = sqrt(u.x) * kReuseRadius * float2(cos(2.0f * kRtPi * u.y), sin(2.0f * kRtPi * u.y));
             const int2 at = int2(floor(centre + offset));
             if (any(at < int2(0, 0)) || any(at >= size)) {
                 continue;
@@ -277,30 +263,34 @@ void indirect_at(int2 pixel, int2 size) {
             if (was.a == 0.0f) {
                 continue;
             }
-            // The neighbour's receiver, moved into this frame: in the receiver's plane and facing as it does.
-            const float3 q = gi_drawn_from(at, was.r, now_from_before);
-            const float3 nq = normalize(mul((float3x3)now_from_before, rt_unpack_normal(was.a)));
-            if (dot(n, nq) < 0.906f || abs(dot(n, q - x)) > 0.05f * s.away + 2.0f) {
+            // The receiver that drew it, moved into this frame, facing as this one does: the pixel's own surface where the point stood, else
+            // in the receiver's plane. (Its own was drawn from a pixel's middle up to half a pixel off: it is moved as a neighbour's is.)
+            GiOther o;
+            o.at = gi_drawn_from(at, was.r, now_from_before);
+            o.n = normalize(mul((float3x3)now_from_before, rt_unpack_normal(was.a)));
+            const bool same = own ? was.g == guide.g && was.b == guide.b && abs(was.r - motion.z) < 0.05f * motion.z + 2.0f
+                                  : abs(dot(n, o.at - x)) <= 0.05f * s.away + 2.0f;
+            if (!same || dot(n, o.n) < 0.906f) {
                 continue;
             }
-            others[count].r = gi_load(at, now_from_before);
-            others[count].at = q;
-            others[count].n = nq;
-            others[count].own = false;
-            count += others[count].r.m > 0.0f ? 1u : 0u;
+            o.r = gi_load(at, now_from_before);
+            o.own = own;
+            o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y);  // at Ultra a ray asks every frame
+            if (o.r.m > 0.0f) {
+                gi_add(sums, fresh, o, x, n, seed);
+            }
         }
     }
 
-    // The estimate f W, f = L cos / pi and W = sum / (lum(L) cos): (L / lum(L)) sum / pi, the cosine cancelled rather than
+    // The estimate f W of each, f = L cos / pi and W = share / (lum(L) cos): (L / lum(L)) share / pi, the cosine cancelled rather than
     // divided out (a grazing sample's W alone can pass a float's range). Whole, a half float's range only: the denoiser
     // holds the mean of the pixels about it (rt_indirect_held).
-    float sum;
-    const GiReservoir r = gi_share(fresh, others, count, x, n, gi_most(), sum, seed);
-    const float bright = rt_lum(r.light);
-    const float3 ratio = bright > 0.0f ? min(r.light * (sum / (bright * kRtPi)), kMostWeight) : float3(0.0f, 0.0f, 0.0f);
+    float3 shown;
+    const GiReservoir r = gi_end(sums, fresh, x, n, gi_most(), shown, seed);
+    const bool lit = rt_lum(shown) > 0.0f;
     g_reservoirs[id] = uint4(asuint(rt_finite(r.at)), gi_pack(rt_safe_normalize(r.n, float3(0.0f, 0.0f, 1.0f)), rt_finite(r.m)));
     g_weights[id] = rt_finite(float4(r.light, min(r.w, kMostWeight)));
-    g_raw[id] = rt_finite(float4(ratio, bright > 0.0f ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
+    g_raw[id] = rt_finite(float4(min(shown, kMostWeight), lit ? min(length(r.at - x), kNoOccluder) : kNoOccluder));
 }
 
 // The checkerboard: a thread a pair of pixels side by side, one of them traced, on a grid half the width (the walk's dispatch), so every wave

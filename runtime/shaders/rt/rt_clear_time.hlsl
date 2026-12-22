@@ -189,7 +189,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         taps += 1.0f;
     }
     const float3 mean = first / taps;
-    const float3 room = 1.25f * sqrt(max(square / taps - mean * mean, 0.0f)) + 0.01f;
+    // The room beside the spread is a hundredth of white in the light, and on glass a fortieth of the light itself in the dark: a hundredth there is
+    // all a dark mirror floor shows, and a running body's old image stayed in it. Water keeps its own (its waves' light moves by more).
+    const uint in_item = g_item_map.Load(int3(pixel, 0)).x;
+    const uint klass = in_item != 0u ? g_items.Load(g_at.x + (in_item - 1u) * kItemBytes + 44u) & 255u : 0u;
+    const float3 least = klass == kClassWater || klass == kClassWaterFoam ? float3(0.01f, 0.01f, 0.01f) : min(0.025f * mean + 1e-4f, 0.01f);
+    const float3 room = 1.25f * sqrt(max(square / taps - mean * mean, 0.0f)) + least;
     // A pixel with no cover this frame holds the history's only where the history covers it there (sum_cover > 0): an
     // uncovered history holds nothing, and the pixel falls to the case of none (counted where it is a hole).
     if (!known || (raw.a <= 0.0f && !(sum_cover > 0.0f))) {

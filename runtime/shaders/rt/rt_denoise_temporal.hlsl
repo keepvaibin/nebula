@@ -27,7 +27,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_slow : register(u0);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_diffuse_fast : register(u1);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_slow : register(u2);
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular_fast : register(u3);
-// x, y the diffuse's and the specular's spread, perceived; z the diffuse's change; a -1 where the diffuse changed (rt_reactive.hlsl)
+// x, y how much noise is left in the diffuse and the specular, perceived; z their ages (rt_ages); a -1 where the diffuse changed (rt_reactive.hlsl)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_noise : register(u4);
 RT_FORMAT(r16f) RWTexture2D<float> g_specular_changed : register(u5);  // 1 where the specular changed (rt_reactive.hlsl)
 
@@ -176,10 +176,12 @@ void remember_pixel(uint2 id, int2 size) {
     g_specular_slow[id] = rt_finite(float4(s.slow, s.frames));
     g_specular_fast[id] = rt_finite(float4(s.fast, s.spread));
     // Over space and over time at once, never the one for the other.
-    const float stray_d = sqrt(about_d.room.x * about_d.room.x + d.spread * d.spread), stray_s = sqrt(about_s.room.x * about_s.room.x + s.spread * s.spread);
-    const bool lit_d = was_d.frames >= 1.0f && changed_d > 0.5f && rt_apart(rt_perceive(d.slow), rt_perceive(was_d.slow)) > 0.2f;
-    const bool lit_s = was_s.frames >= 1.0f && changed_s > 0.5f && rt_apart(rt_perceive(s.slow), rt_perceive(was_s.slow)) > 0.2f;
-    g_noise[id] = rt_finite(float4(stray_d, stray_s, changed_d, lit_d ? -1.0f : 1.0f));
+    const float stray_d = rt_stray(about_d.room, d.spread), stray_s = rt_stray(about_s.room, s.spread);
+    const float moved_d = was_d.frames >= 1.0f ? rt_apart(rt_perceive(d.slow), rt_perceive(was_d.slow)) : 0.0f;
+    const float moved_s = was_s.frames >= 1.0f ? rt_apart(rt_perceive(s.slow), rt_perceive(was_s.slow)) : 0.0f;
+    const bool lit_d = changed_d > 0.5f && moved_d > 0.2f, lit_s = changed_s > 0.5f && moved_s > 0.2f;
+    g_noise[id] = rt_finite(float4(rt_noise_moved(rt_noise_left(stray_d, d.frames, kRtHeldDiffuse), moved_d, changed_d),
+                                   rt_noise_moved(rt_noise_left(stray_s, s.frames, kRtHeldSpecular), moved_s, changed_s), rt_ages(d.frames, s.frames), lit_d ? -1.0f : 1.0f));
     g_specular_changed[id] = lit_s ? 1.0f : 0.0f;
 }
 

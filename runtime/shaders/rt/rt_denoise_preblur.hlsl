@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
 // The unified denoiser's first pass: this frame's rays made two clean signals before any history sees them.
-//   Each signal over a small turned disc of the pixel's own surface: 3 pixels for the diffuse, up to 4 for the specular by its
-//   roughness, none on a mirror. The pixels a checkerboard left out (Low and Medium) take the four beside them first, so they are
+//   Both signals over one small turned disc of the pixel's own surface, 3.5 pixels wide: the specular as much of it as its roughness
+//   allows, none on a mirror. The pixels a checkerboard left out (the levels the walk halves) take the four beside them first, so they are
 //   whole here. A ray that brings far more than all the others about it is held to them (rt_lone_most).
 //   The lamps' light and the bounce's become one (D + I), the lobe's and the lamps' highlights one (R + S), each with where it comes from
 //   by how much of it each is (rt_fused_hit). A face whose lobe is not traced (too rough, too dim) takes the bounce light as its lobe's:
@@ -32,33 +32,33 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_specular : register(u1);  // rgb R + S,
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the image's move, pixels; z the lobe's roughness; w the frames it may hold
 
 static const uint kTaps = 7u;  // the pixel and six about it
-static const float kDiffuseReach = 3.0f, kSpecularReach = 4.0f;
+static const float kReach = 3.5f;  // pixels
 static const float kFar = 60000.0f;
 
-struct Taps {
-    float3 light[kTaps];
-    float hit[kTaps];
-    float weight[kTaps];  // 0: no ray there
+// A signal's taps, summed as they come. Only the brightest of them can bring far more than all the others do.
+struct Sum {
+    float3 light, bright;       // `bright` the brightest tap's
+    float weight, near;         // `near` by nearness: how far off what brings the light stands
+    float bright_luma, bright_weight;
 };
-
-// The taps' mean, each held to what the others bring (rt_lone_most); a how far off, by nearness.
-float4 gathered(Taps t, out bool any_) {
-    float3 sum = float3(0.0f, 0.0f, 0.0f);
-    float weight = 0.0f, luma = 0.0f, near = 0.0f, near_weight = 0.0f;
-    [unroll] for (uint k = 0u; k < kTaps; ++k) {
-        luma += rt_ycocg_luma(t.light[k]) * t.weight[k];
-        weight += t.weight[k];
+void sum_add(inout Sum t, float3 light, float hit, float w) {
+    const float luma = rt_ycocg_luma(light);
+    t.light += light * w;
+    t.weight += w;
+    t.near += w / max(hit, 1.0f);
+    if (luma >= t.bright_luma) {
+        t.bright = light;
+        t.bright_luma = luma;
+        t.bright_weight = w;
     }
-    any_ = weight > 0.0f;
-    [unroll] for (uint j = 0u; j < kTaps; ++j) {
-        const float own = rt_ycocg_luma(t.light[j]);
-        const float rest = weight - t.weight[j];
-        const float most = rt_lone_most(rest > 0.0f ? max(luma - own * t.weight[j], 0.0f) / rest : own);
-        sum += t.light[j] * (t.weight[j] * min(1.0f, most / max(own, 1e-6f)));
-        near += t.weight[j] / max(t.hit[j], 1.0f);
-        near_weight += t.weight[j];
-    }
-    return any_ ? float4(sum / weight, min(near_weight / max(near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
+}
+// The taps' mean, the brightest held to what the others bring (rt_lone_most); a how far off. a -1: no ray.
+float4 sum_mean(Sum t) {
+    const float rest = t.weight - t.bright_weight;
+    const float others = rest > 0.0f ? max(rt_ycocg_luma(t.light) - t.bright_luma * t.bright_weight, 0.0f) / rest : t.bright_luma;
+    const float held = min(1.0f, rt_lone_most(others) / max(t.bright_luma, 1e-6f));
+    const float3 light = t.light - t.bright * (t.bright_weight * (1.0f - held));
+    return t.weight > 0.0f ? float4(light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
 }
 
 // A pixel of a surface: its two signals made.
@@ -79,74 +79,73 @@ void gather_pixel(uint2 id, int2 size) {
     const bool fill_diffuse = own_d.a < 0.0f || own_i.a < 0.0f;
     const bool traced = own_r.a != 0.0f;  // its lobe is a traced one
     const bool fill_specular = own_r.a < 0.0f || (!traced && own_i.a < 0.0f);
-    const float reach = kSpecularReach * smoothstep(0.03f, 0.3f, rough);
-    Taps d, i, r, s;
+    const float reach = kReach * smoothstep(0.03f, 0.3f, rough);
+    Sum d = (Sum)0, i = (Sum)0, r = (Sum)0, s = (Sum)0;
+    if (own_d.a >= 0.0f) {
+        sum_add(d, own_d.rgb, own_d.a, 1.0f);
+    }
+    if (own_i.a >= 0.0f) {
+        sum_add(i, own_i.rgb, own_i.a, 1.0f);
+    }
+    float2 bodies = float2(0.0f, 0.0f);
+    float met = 0.0f, asked = 0.0f;
+    // One disc for both signals: the specular takes the taps its lobe reaches. (k 0: the pixel's own, the diffuse's taken above.)
+    const bool fill = fill_diffuse || fill_specular;
     [loop] for (uint k = 0u; k < kTaps; ++k) {
-        d.light[k] = i.light[k] = r.light[k] = s.light[k] = float3(0.0f, 0.0f, 0.0f);
-        d.hit[k] = i.hit[k] = r.hit[k] = s.hit[k] = kFar;
-        d.weight[k] = i.weight[k] = r.weight[k] = s.weight[k] = 0.0f;
-        const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn);
+        const float2 disc = k == 0u ? float2(0.0f, 0.0f) : denoise_tap(k - 1u, kTaps - 1u, turn) * kReach;
         const int2 beside = k == 1u ? int2(-1, 0) : k == 2u ? int2(1, 0) : k == 3u ? int2(0, -1) : int2(0, 1);
-        const bool direct = k >= 1u && k <= 4u;
-        {
-            const int2 at = fill_diffuse && direct ? pixel + beside : pixel + int2(floor(disc * kDiffuseReach + 0.5f));
-            if (all(at >= 0) && all(at < size) && (k == 0u || any(at != pixel))) {
-                const float4 there = g_guide.Load(int3(at, 0));
-                const float w = k == 0u ? 1.0f
-                                : rt_same_surface_now(guide, there) ? denoise_plane(denoise_place(at, there.r), place, normal, room) : 0.0f;
-                if (w > 0.0f) {
-                    const float4 theirs_d = k == 0u ? own_d : lamps ? g_lamps.Load(int3(at, 0)) : own_d;
-                    const float4 theirs_i = k == 0u ? own_i : bounce ? g_bounce.Load(int3(at, 0)) : own_i;
-                    if (theirs_d.a >= 0.0f) {
-                        d.light[k] = theirs_d.rgb;
-                        d.hit[k] = theirs_d.a;
-                        d.weight[k] = w;
-                    }
-                    if (theirs_i.a >= 0.0f) {
-                        i.light[k] = theirs_i.rgb;
-                        i.hit[k] = theirs_i.a;
-                        i.weight[k] = w;
-                    }
+        const bool direct = fill && k >= 1u && k <= 4u;
+        const int2 at = direct ? pixel + beside : pixel + int2(floor(disc + 0.5f));
+        if (any(at < 0) || any(at >= size) || (k != 0u && all(at == pixel))) {
+            continue;
+        }
+        const int3 there = int3(at, 0);
+        float w = 1.0f, lobe = 1.0f;
+        [branch] if (k != 0u) {
+            const float4 theirs = g_guide.Load(there);
+            if (!denoise_same_item(guide, theirs)) {
+                continue;
+            }
+            const float facing = dot(rt_unpack_normal(theirs.a), normal);
+            w = denoise_plane(denoise_place(at, theirs.r), place, normal, room);
+            lobe = w * (direct && fill_specular ? rt_specular_facing(facing, max(rough, 0.1f)) : length(disc) <= reach + 0.25f ? rt_specular_facing(facing, rough) : 0.0f);
+            w *= facing >= kRtSameFacing ? 1.0f : 0.0f;
+        }
+        const float4 around = bounce && k != 0u && (w > 0.0f || (!traced && lobe > 0.0f)) ? g_bounce.Load(there) : own_i;
+        [branch] if (w > 0.0f && k != 0u) {
+            if (lamps) {
+                const float4 lamp = g_lamps.Load(there);
+                if (lamp.a >= 0.0f) {
+                    sum_add(d, lamp.rgb, lamp.a, w);
                 }
             }
+            if (around.a >= 0.0f) {
+                sum_add(i, around.rgb, around.a, w);
+            }
         }
-        {
-            const int2 at = fill_specular && direct ? pixel + beside : pixel + int2(floor(disc * reach + 0.5f));
-            if (all(at >= 0) && all(at < size) && (k == 0u || any(at != pixel))) {
-                const float4 there = g_guide.Load(int3(at, 0));
-                const float w = k == 0u ? 1.0f
-                                : denoise_same_item(guide, there)
-                                    ? denoise_plane(denoise_place(at, there.r), place, normal, room) *
-                                          rt_specular_facing(dot(rt_unpack_normal(there.a), normal), max(rough, fill_specular ? 0.1f : 0.0f))
-                                    : 0.0f;
-                if (w > 0.0f) {
-                    const float4 mirror = k == 0u ? own_r : mirrors ? g_mirror.Load(int3(at, 0)) : own_r;
-                    if (traced && mirror.a > 0.0f) {
-                        r.light[k] = mirror.rgb;
-                        r.hit[k] = mirror.a;
-                        r.weight[k] = w;
-                    } else if (!traced && mirror.a == 0.0f) {
-                        const float4 around = bounce ? g_bounce.Load(int3(at, 0)) : own_i;
-                        if (around.a >= 0.0f) {
-                            r.light[k] = around.rgb;
-                            r.hit[k] = around.a;
-                            r.weight[k] = w;
-                        }
-                    }
-                    const float4 lamp = lamps ? g_lamps.Load(int3(at, 0)) : float4(0.0f, 0.0f, 0.0f, 0.0f);
-                    if (lamps && lamp.a >= 0.0f) {
-                        const float4 shine = g_shine.Load(int3(at, 0));
-                        s.light[k] = shine.rgb;
-                        s.hit[k] = shine.a > 0.0f ? shine.a : kFar;
-                        s.weight[k] = w;
-                    }
-                }
+        [branch] if (lobe > 0.0f) {
+            const float4 mirror = k == 0u || !mirrors ? own_r : g_mirror.Load(there);
+            if (traced && mirror.a > 0.0f) {
+                sum_add(r, mirror.rgb, mirror.a, lobe);
+                // How many of the rays about the pixel met a body that moves by itself, and how those bodies move.
+                const float4 info = g_hit_info.Load(there);
+                const float body = info.z > 0.5f && info.w > 0.0f ? lobe : 0.0f;
+                bodies += info.xy * body;
+                met += body;
+                asked += lobe;
+            } else if (!traced && mirror.a == 0.0f && around.a >= 0.0f) {
+                sum_add(r, around.rgb, around.a, lobe);
+            }
+            // (The lamps give highlights from Medium up alone, where every pixel has its ray.)
+            if (lamps) {
+                const float4 shine = g_shine.Load(there);
+                sum_add(s, shine.rgb, shine.a > 0.0f ? shine.a : kFar, lobe);
             }
         }
     }
-    bool have_d, have_i, have_r, have_s;
-    const float4 all_d = gathered(d, have_d), all_r = gathered(r, have_r), all_s = gathered(s, have_s);
-    float4 all_i = gathered(i, have_i);
+    const bool have_d = d.weight > 0.0f, have_i = i.weight > 0.0f, have_r = r.weight > 0.0f, have_s = s.weight > 0.0f;
+    const float4 all_d = sum_mean(d), all_r = sum_mean(r), all_s = sum_mean(s);
+    float4 all_i = sum_mean(i);
     all_i.rgb = rt_indirect_held(all_i.rgb);
     {
         const bool any_ = have_i && (have_d || !lamps);
@@ -199,26 +198,8 @@ void gather_pixel(uint2 id, int2 size) {
         }
         // A body that moves by itself, where the rays met one: its own move, by how many of the rays about the pixel did (a mirror's one ray
         // is all there is to it).
-        if (mirrors && traced) {
-            float2 bodies = float2(0.0f, 0.0f);
-            float met = 0.0f, asked = 0.0f;
-            const int about = rough < 0.03f && own_r.a > 0.0f ? 0 : 1;
-            [loop] for (int y = -about; y <= about; ++y) {
-                [loop] for (int x = -about; x <= about; ++x) {
-                    const int2 at = clamp(pixel + int2(x, y), int2(0, 0), size - 1);
-                    if (!(g_mirror.Load(int3(at, 0)).a > 0.0f) || !denoise_same_item(guide, g_guide.Load(int3(at, 0)))) {
-                        continue;
-                    }
-                    const float4 info = g_hit_info.Load(int3(at, 0));
-                    const float body = info.z > 0.5f && info.w > 0.0f ? 1.0f : 0.0f;
-                    bodies += info.xy * body;
-                    met += body;
-                    asked += 1.0f;
-                }
-            }
-            if (met > 0.0f) {
-                whole = lerp(whole, bodies / met, met / asked);
-            }
+        if (met > 0.0f) {
+            whole = lerp(whole, bodies / met, met / asked);
         }
         move = lerp(motion.xy, whole, share);
         // What the widened lobe leaves unfollowed drags behind: the frames held fall with it.

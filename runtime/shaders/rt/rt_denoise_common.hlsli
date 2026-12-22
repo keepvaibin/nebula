@@ -27,6 +27,12 @@ float denoise_turn(uint2 pixel, uint frame) {
     return 6.2831853f * frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
 
+// The wide discs' turn: one a frame, and a quarter more for each of a square of four pixels. A turn of its own at every pixel sent each to
+// other memory than the one beside it, and the blur took two and a half times as long.
+float denoise_turn_wide(uint2 pixel, uint frame) {
+    return 6.2831853f * (frac(0.61803399f * float(frame & 1023u)) + 0.25f * float((pixel.x & 1u) + (pixel.y & 1u) * 2u));
+}
+
 bool denoise_same_item(float4 a, float4 b) {
     return b.a != 0.0f && a.g == b.g && a.b == b.b;
 }

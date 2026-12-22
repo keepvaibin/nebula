@@ -237,7 +237,7 @@ inline constexpr RtNode kRtNodes[] = {
       RtRes::DiffuseFastBefore, RtRes::SpecularSlowBefore, RtRes::SpecularFastBefore},
      {RtRes::DiffuseSlow, RtRes::DiffuseFast, RtRes::SpecularSlow, RtRes::SpecularFast, RtRes::DenoiseNoise, RtRes::SpecularMoved}, RtCache::None,
      RtGrid::Pixels, 0u, 0u},
-    {RtShader::DenoiseHistoryFix, "denoise-history-fix", {RtRes::DiffuseSlow, RtRes::SpecularSlow, RtRes::Guide, RtRes::DenoiseMove},
+    {RtShader::DenoiseHistoryFix, "denoise-history-fix", {RtRes::DiffuseSlow, RtRes::SpecularSlow, RtRes::Guide, RtRes::DenoiseMove, RtRes::DenoiseNoise},
      {RtRes::DiffuseFix, RtRes::SpecularFix}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoiseBlur, "denoise-blur",
      {RtRes::DiffuseFix, RtRes::SpecularFix, RtRes::Guide, RtRes::Normals, RtRes::DenoiseMove, RtRes::DenoiseNoise, RtRes::DiffusePre,

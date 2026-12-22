@@ -1608,8 +1608,9 @@ bool a_tints_other_way_is_asked() {
 bool one_light_stands_for_all() {
     const std::string lights = shader("rt_lights.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl");
     bool ok = expect(holds(lights, "if (!on.shines || facing <= 1e-3f) {") && !holds(lights, "on.broad") && !holds(lights, "kLampBroad") &&
-                         holds(lights, "return lays > 0.0f ? lays * g_lamp_on.body + dot(lamp_highlight(g_lamp_on, index, light, place, at, n, false), kLuminance) : 0.0f;") &&
-                         holds(lights, "lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true) * kept.weight"),
+                         holds(lights, "g_lamp_shine = lays > 0.0f ? lamp_highlight(g_lamp_on, index, light, place, at, n, false) : float3(0.0f, 0.0f, 0.0f);") &&
+                         holds(lights, "return lays > 0.0f ? lays * g_lamp_on.body + dot(g_lamp_shine, kLuminance) : 0.0f;") &&
+                         holds(lights, "const float3 whole = lamp_highlight(on, kept.index, kept.light, kept.place, s.at, s.smooth_, true);"),
                      "rt_lights.hlsl: every highlight is in the draw and in the light shown");
     ok &= expect(holds(body(shade, "bool rt_grid_one("), "light *= sum / rt_lum(light) * rt_lamp_water(place.xyz - at);") && holds(transmit, "lit = rt_grid_one(last.l.h.at,") &&
                      holds(transmit, "lit = rt_grid_whole_light(lamps, k, lamp_self,") && holds(transmit, "rt_grid_whole_took(lamps, light, through);"),
@@ -1747,7 +1748,38 @@ bool the_hot_passes_ask_for_less() {
     ok &= expect(keeps_colour(shade) && !keeps_colour(changed(shade, "(g_more.z & kRtHasWater) == 0u ? kRtShadeSunSolid : 0u", "kRtShadeSunSolid")), "a scene with water keeps its colour in the mirrored sun");
     ok &= expect(whole_in_glass(transmit) && !whole_in_glass(changed(transmit, "one_lamp = way_kind == kWayWater", "one_lamp = true")) && holds(clear, "(water ? kRtShadeLightOne : kRtShadeLightWhole)"),
                  "one lamp stands for all in water alone");
-    ok &= expect(holds(indirect, "mode == kModeHigh && rt_part_ultra(kPartIndirect) ? 2u : 1u;") && holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"), "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
+    // One neighbour below Ultra and two there, and the pixel's own sample asked again every fourth frame below it. Planted: no neighbour; never asked.
+    const auto asks = [](const std::string& text) {
+        return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y);") &&
+               holds(text, "gi_add(sums, fresh, o, x, n, seed);");
+    };
+    ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, g_more.y)", "own")) &&
+                     holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
+                 "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
+    // A reservoir's sample is weighed from the place it is read from in the next frame, the guide's: by the depth's own the weights fed themselves. Planted: that.
+    const auto one_place = [](const std::string& text) {
+        return holds(text, "const float3 x = gi_stands(pixel, guide.r);") && holds(text, "o.at = gi_drawn_from(at, was.r, now_from_before);") &&
+               holds(text, "return rt_eye_ray(g_ray, float2(pixel) + 0.5f) * away;") && holds(text, "r.w *= moved;");
+    };
+    ok &= expect(one_place(indirect) && !one_place(changed(indirect, "gi_stands(pixel, guide.r);\n", "s.at;\n")), "rt_indirect.hlsl: a sample is weighed and read from one place");
+    // A lamp's light is shown whole where all of them arrive, by the share that arrives; the kept one's where one is hidden (lamp_all_shown). Planted: the kept one's alone.
+    const auto all_shown = [](const std::string& text) {
+        return holds(text, "lerp(kept.light * kept.weight, all_light * arrives, all_shown)") && holds(text, "lerp(whole * kept.weight, all_shine * (arrives * good), all_shown)") &&
+               holds(text, "all_shown = lamp_all_shown(arrives);");
+    };
+    ok &= expect(all_shown(lights) && !all_shown(changed(lights, "lamp_all_shown(arrives);", "0.0f;")), "rt_lights.hlsl: all the lamps shown where they all arrive");
+    // The wide discs turn once a frame for a square of four (denoise_turn_wide). Planted: a turn a pixel, which reads other memory for each.
+    for (const char* file : {"rt_denoise_blur.hlsl", "rt_denoise_history_fix.hlsl"}) {
+        const std::string text = shader(file);
+        const auto as_one = [](const std::string& of) { return holds(of, "turn = denoise_turn_wide(id, g_more.y") && !holds(of, "denoise_turn(id"); };
+        ok &= expect(as_one(text) && !as_one(changed(text, "denoise_turn_wide(id", "denoise_turn(id")), (std::string(file) + ": its disc turns as one for the pixels beside it").c_str());
+    }
+    // Where every hit stood is found for another denoiser, and for the built-in one where the thing moves by itself. Planted: never for the still.
+    const auto told = [](const std::string& text) { return holds(text, "if (look_.met && ((g_pass.z & 16u) != 0u || (look_.h.item_flags & kItemDynamic) != 0u)) {"); };
+    const std::string walk = shader("../../src/render/core/rt_walk.cpp");
+    ok &= expect(told(mirror) && !told(changed(mirror, "(g_pass.z & 16u) != 0u || ", "")) && holds(walk, "(reflect_halved ? 8u : 0u) | (plan.guides ? 16u : 0u);"),
+                 "rt_reflect.hlsl: every hit's place told where another denoiser reads it");
+    ok &= expect(holds(mirror, "if (fine && look_.faces == 0u && rt_metal_in_metal(look_.h)) {"), "rt_reflect.hlsl: a metal's own mirror ray in the lobes that show it");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
     ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "own_met = sheet;") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
