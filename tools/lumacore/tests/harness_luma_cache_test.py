@@ -5,8 +5,8 @@ python -X utf8 -I tools/lumacore/tests/harness_luma_cache_test.py [--work DIR] [
 Two small trees, each with its own copy of the tool (from --tool, else from this tree) and its own build folder, in
 folders of different names. No game, no game source. Whether a run parsed is read from what Python imported: gen_types
 is imported only for a parse. Held: the same bytes with no cache, an empty one and a full one, and in the other tree;
-only a header's date changed: no parse; a changed source, header, header outside the trees, flag, tool, a damaged
-entry, a new header earlier on the search path or one that answers __has_include: a parse, and its bytes (a new header
+only a header's date changed: no parse; a changed source, header, header outside the trees, flag, tool, a damaged or
+torn entry, a new header earlier on the search path or one that answers __has_include: a parse, and its bytes (a new header
 no include can mean: no parse). And the
 cache stays under its limit, oldest first. Exit 0 when every case holds.
 """
@@ -156,9 +156,16 @@ def cases(work, tool, compiler):
         entry.write_bytes(bytes(data))
     held_and_parsed(a, one, "a damaged entry", True)
     held_and_parsed(a, one, "the entry put right", False)
-    for entry in one.rglob("*.entry"):
-        entry.write_bytes(entry.read_bytes()[:20])
-    held_and_parsed(a, one, "a cut entry", True)
+    # Torn entries, as a machine that stops leaves them: cut short, its full length with zeros at the end, all zeros;
+    # and one longer than it says. Each is refused, and the run that refuses it writes a whole one.
+    torn = (("a cut entry", lambda d: d[:len(d) // 2]), ("an entry whose end is zeros", lambda d: d[:-64] + bytes(64)),
+            ("an entry of zeros", lambda d: bytes(len(d))), ("an entry longer than it says", lambda d: d + b"\0"))
+    for what, tear in torn:
+        for entry in one.rglob("*.entry"):
+            entry.write_bytes(tear(entry.read_bytes()))
+        held_and_parsed(a, one, what, True)
+        held_and_parsed(a, one, what + ", put right", False)
+    check(not list(one.rglob("*.part")), "a half-written file is left")
 
     a.write("first/helper.hpp", b"#pragma once\nstatic const int kFactor = 5;\n")
     got = held_and_parsed(a, one, "a new header earlier on the search path", True)
@@ -171,9 +178,22 @@ def cases(work, tool, compiler):
     held_and_parsed(a, one, "a new header that answers __has_include", True)
 
 
+def seal(instrument):
+    """The entry's own seal: whole or nothing, by its size and by its hash, each alone."""
+    body = bytes(range(256)) * 4
+    data = instrument.sealed(body)
+    check(instrument.unsealed(data) == body, "a whole entry is refused")
+    check(instrument.unsealed(data + b"x") is None, "an entry longer than it says is taken (the size)")
+    check(instrument.unsealed(data[:-1] + bytes([data[-1] ^ 1])) is None, "an entry with a changed byte is taken (the hash)")
+    check(instrument.unsealed(data[:-64] + bytes(64)) is None, "an entry whose end is zeros is taken")
+    for cut in (0, 5, 20, len(data) // 2, len(data) - 1):
+        check(instrument.unsealed(data[:cut]) is None, "an entry cut to %d bytes is taken" % cut)
+
+
 def trim(work, tool):
     sys.path.insert(0, str(tool))
     import instrument
+    seal(instrument)
     root = work / "trimmed-cache"
     for i in range(5):
         path = root / "ab" / ("key%d" % i) / "x.entry"

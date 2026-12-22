@@ -2806,6 +2806,25 @@ class Places:
         return any(spellings[0].lower().replace(b'//', b'/') in plain for spellings in self.spellings)
 
 
+ENTRY_MARK = b'luma-entry 1\n'
+
+
+def sealed(body):
+    """An entry's bytes: its mark, the body's size and hash, the body."""
+    return ENTRY_MARK + len(body).to_bytes(8, 'little') + hashlib.sha256(body).digest() + body
+
+
+def unsealed(data):
+    """The body of an entry that is whole: as long as it says, with the hash it says; else None. A machine that stops
+    in the middle leaves a file cut short, or one of its full length with zeros where nothing reached the disk."""
+    head = len(ENTRY_MARK) + 40
+    size = int.from_bytes(data[len(ENTRY_MARK):head - 32], 'little')
+    if not data.startswith(ENTRY_MARK) or len(data) != head + size:
+        return None
+    body = data[head:head + size]
+    return body if hashlib.sha256(body).digest() == data[head - 32:head] else None
+
+
 def file_hash(path):
     with open(path, 'rb') as f:
         return hashlib.sha256(f.read()).hexdigest()
@@ -2853,10 +2872,10 @@ class Cache:
             return False
         for entry in entries:
             try:
-                data = entry.read_bytes()
-                if hashlib.sha256(data[32:]).digest() != data[:32]:
+                sound = unsealed(entry.read_bytes())
+                if sound is None:
                     continue
-                body = zlib.decompress(data[32:])
+                body = zlib.decompress(sound)
                 head_end = body.index(b'\n')
                 head = json.loads(body[:head_end])
                 if not self.holds(head):
@@ -2937,11 +2956,14 @@ class Cache:
             blobs.append(blob)
         head = {'files': files, 'folders': [self.places.word(f) for f in folders], 'names': names,
                 'there': names_there(folders, names), 'outputs': outputs}
-        body = zlib.compress(json.dumps(head).encode('utf-8') + b'\n' + b''.join(blobs), 1)
-        data = hashlib.sha256(body).digest() + body
+        data = sealed(zlib.compress(json.dumps(head).encode('utf-8') + b'\n' + b''.join(blobs), 1))
         self.folder.mkdir(parents=True, exist_ok=True)
+        # Under another name, on the disk, then renamed: no stop leaves a half-written file under an entry's name.
         part = self.folder / f'{os.getpid()}.part'
-        part.write_bytes(data)
+        with open(part, 'wb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
         try:
             os.replace(part, self.folder / (hashlib.sha256(data).hexdigest()[:32] + '.entry'))
         except OSError:  # another run is putting or reading the same entry
