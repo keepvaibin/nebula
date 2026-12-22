@@ -5343,7 +5343,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         });
                     }
                 } else if (lamp_strength != 0.0f && (!lamp_fits || long_shape) && !hot_rock && !coned && !rowed_spot && mesh.site_stride == 0u &&
-                           mesh.spine.size() >= 3u && !surface_glow && core::glow_lights_as_chain(sides, mesh.area, second) &&
+                           mesh.spine.points.size() >= 3u && !surface_glow && core::glow_lights_as_chain(sides, mesh.area, second) &&
                            block.calc_mode == 0u && block.camera != NEBULA_NONE32 &&
                            (block.flags & NEBULA_BLOCK_AT_CAMERA) == 0u && block.joints != nullptr) {
                     // A model's long glowing part (an electric rail's model, RTQA-022): the chain along its spine
@@ -5358,9 +5358,22 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
                         joint = model->draw_matrices[item.matrix].index;
                     }
-                    if (joint < block.joint_count) {
-                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(mesh.spine.data()),
-                                              static_cast<std::uint32_t>(mesh.spine.size() / 3u), 12u, block.joints + 3u * joint);
+                    // A part drawn through several joints (the RingBeamer's ring: three) stands each point under its own.
+                    std::vector<float> posed;
+                    float posed_rows[3][4];
+                    const auto joint_of = [&](std::uint32_t matrix) {
+                        return model != nullptr && matrix < model->draw_matrix_count && model->draw_matrices[matrix].weighted == 0u
+                                   ? std::uint32_t{model->draw_matrices[matrix].index}
+                                   : 0u;
+                    };
+                    if ((item.flags & NEBULA_ITEM_ONE_MATRIX) == 0u && model != nullptr &&
+                        core::rt_spine_posed(mesh.spine, block.joints, block.joint_count, joint_of, posed, posed_rows)) {
+                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(posed.data()),
+                                                    static_cast<std::uint32_t>(posed.size() / 3u), 12u, posed_rows);
+                    } else if (joint < block.joint_count) {
+                        chain = core::rt_glow_chain(reinterpret_cast<const std::byte*>(mesh.spine.points.data()),
+                                                    static_cast<std::uint32_t>(mesh.spine.points.size() / 3u), 12u,
+                                                    block.joints + 3u * joint);
                     }
                 }
                 if (census && lamp_strength != 0.0f && glow_shapes_told < 24u) {

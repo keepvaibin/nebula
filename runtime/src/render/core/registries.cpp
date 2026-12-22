@@ -10,6 +10,7 @@
 #include "render/core/rt_mends.h"
 #if defined(NEBULA_RT_HOST)
 #include "render/core/rt_records.h"
+#include "render/core/rt_spine.h"
 #endif
 #include "nebula_cooked_texture.h"
 
@@ -128,56 +129,20 @@ float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, cons
 
 // A model mesh's spine (GpuMesh::spine): where its box is long (its longest side over kMeshSpineLong times the next) or its
 // surface thin (under kMeshSpineThin of its longest side squared: a rail bent about a cube's corners), its vertices
-// gathered by cubic cell, a cell a 32nd of the longest side, grown until at most kMeshSpineMost cells hold them;
-// each cell's mean. Which meshes take one: frame_core.h mesh_wants_spine (a glowing room's too: its lamp fixtures), and
+// gathered by cell (core::rt_mesh_spine), each matrix's apart. Which meshes take one: frame_core.h mesh_wants_spine (a glowing room's too: its lamp fixtures), and
 // every glowing mesh besides: the game scales some past what one lamp holds as they play (the RingBeamer's red ring,
 // "beam", 26 x 89 x 89 in its own units, grown to some 1200 across), and a blended one has no light but its chain
 // (rt_glue.cpp rt_scene_items: an area light is an opaque part's). The ring lit nothing (RTAAA-049).
-constexpr std::size_t kMeshSpineMost = 64u;
-std::vector<float> mesh_spine_of(const NebulaModelMesh& mesh, const std::byte* positions, float area, bool glows) {
+core::RtSpine mesh_spine_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* matrices, float area,
+                            bool glows) {
     float sides[3] = {mesh.max[0] - mesh.min[0], mesh.max[1] - mesh.min[1], mesh.max[2] - mesh.min[2]};
     std::sort(sides, sides + 3);
     if (positions == nullptr || mesh.vertex_count == 0u || !std::isfinite(sides[2]) || !(sides[2] > 0.0f) ||
         !(glows || mesh_wants_spine(sides, area, glows))) {
         return {};
     }
-    struct Cell {
-        double sum[3];
-        std::uint32_t count;
-    };
-    std::map<std::array<std::int32_t, 3>, Cell> cells;
-    for (float cell = sides[2] / 32.0f;; cell *= 2.0f) {
-        cells.clear();
-        bool fits = true;
-        for (std::uint32_t v = 0; v < mesh.vertex_count && fits; ++v) {
-            float p[3];
-            std::memcpy(p, positions + std::size_t{v} * 12u, sizeof(p));
-            if (!std::isfinite(p[0] + p[1] + p[2])) {
-                return {};
-            }
-            std::array<std::int32_t, 3> key{};
-            for (unsigned r = 0; r < 3u; ++r) {
-                key[r] = static_cast<std::int32_t>(std::floor((p[r] - mesh.min[r]) / cell));
-            }
-            Cell& c = cells[key];
-            for (unsigned r = 0; r < 3u; ++r) {
-                c.sum[r] += p[r];
-            }
-            ++c.count;
-            fits = cells.size() <= kMeshSpineMost;
-        }
-        if (fits) {
-            break;
-        }
-    }
-    std::vector<float> spine;
-    spine.reserve(cells.size() * 3u);
-    for (const auto& [key, c] : cells) {
-        for (unsigned r = 0; r < 3u; ++r) {
-            spine.push_back(static_cast<float>(c.sum[r] / c.count));
-        }
-    }
-    return spine;
+    return core::rt_mesh_spine(positions, mesh.single_matrix == NEBULA_MODEL_NONE ? matrices : nullptr, mesh.vertex_count,
+                               mesh.min, sides[2]);
 }
 
 // A mesh's bounds under each of its draw matrices, for the occluders.
@@ -934,7 +899,8 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
         std::copy_n(mesh.max, 3u, gpu_mesh.max);
         gpu_mesh.area = mesh_area_of(mesh, at<std::byte>(file, mesh.positions_at),
                                      mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr);
-        gpu_mesh.spine = mesh_spine_of(mesh, at<std::byte>(file, mesh.positions_at), gpu_mesh.area,
+        gpu_mesh.spine = mesh_spine_of(mesh, at<std::byte>(file, mesh.positions_at),
+                                       mesh.matrices_at != 0u ? at<std::byte>(file, mesh.matrices_at) : nullptr, gpu_mesh.area,
                                        mesh.material < looks.size() && looks[mesh.material].glow[3] != 0.0f);
         // Its shape as a cone of light (a spotlight's flat cone: Kingfin's eyes, Megaleg's beam), from the file's
         // positions (three floats a vertex, as mesh_area_of reads them); the tracer places it by its draw's matrix.
