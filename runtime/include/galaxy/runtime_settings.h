@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -326,6 +327,9 @@ bool read_held_runtime_settings();
 // Returns false on an invalid explicit path or a failed write; a bad override never redirects the save to
 // the normal settings file.
 [[nodiscard]] bool save_runtime_settings_to_file();
+// While an input mode waits to be kept (the settings menu's question), every save writes `before`, the one that worked:
+// a game ended meanwhile starts with it. nullopt: nothing waits.
+void hold_unconfirmed_input_mode(std::optional<RuntimeInputMode> before);
 // The folder of the settings file (--settings, else Nebula's data folder); empty when unknown.
 [[nodiscard]] std::filesystem::path runtime_settings_folder() noexcept;
 
