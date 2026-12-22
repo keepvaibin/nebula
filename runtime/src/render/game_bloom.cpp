@@ -113,7 +113,7 @@ void GameBloom::shutdown() noexcept {
     for (auto& pipeline : composite_) pipeline.Reset();
     for (auto& pipeline : composite_add_) pipeline.Reset();
     root_signature_.Reset();
-    for (Target* target : {&keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (Target* target : {&keep_, &glow_, &lit_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         *target = {};
     }
     for (Target& target : blur_h_) target = {};
@@ -282,10 +282,16 @@ Microsoft::WRL::ComPtr<ID3D12Resource> GameBloom::take_kept_image(ID3D12Graphics
         slot = {};
         return image;
     };
-    if (Microsoft::WRL::ComPtr<ID3D12Resource> image = take(glow_)) {
-        return image;
+    Microsoft::WRL::ComPtr<ID3D12Resource> image = take(glow_);
+    if (!image) {
+        return take(keep_);
     }
-    return take(keep_);
+    // keep_picture takes keep_'s place next: a picture still there may be read by a frame the card has not finished.
+    if (keep_.resource) {
+        retired_.push_back({std::move(keep_.resource), frame_index + frames_in_flight});
+        keep_ = {};
+    }
+    return image;
 }
 
 void GameBloom::keep_picture(Microsoft::WRL::ComPtr<ID3D12Resource> picture, const Inputs& in) {
@@ -342,7 +348,7 @@ void GameBloom::trim_idle(std::uint64_t frame_index, unsigned frames_in_flight) 
             target = {};
         }
     };
-    for (Target* target : {&keep_, &glow_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
+    for (Target* target : {&keep_, &glow_, &lit_, &work_, &box_tmp_, &mask_, &level1_, &level2_in_, &level2_}) {
         trim(*target);
     }
     for (Target& target : blur_h_) trim(target);
@@ -588,7 +594,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     }
 
     // Add bloom directly over the live scene (additive) or write kept scene + bloom (MSAA fallback, light).
-    if (additive && !added && !copy_frame(list, in, keep_, L"bloom kept scene", frame_index, frames_in_flight)) {
+    if (additive && !added && !copy_frame(list, in, lit_, L"bloom lit scene", frame_index, frames_in_flight)) {
         return false;
     }
     Constants c{};
@@ -599,7 +605,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    draw_composite(list, ring, in, composite, added ? level1_ : keep_, level1_, normal ? level2_ : level1_, c);
+    draw_composite(list, ring, in, composite, added ? level1_ : additive ? lit_ : keep_, level1_, normal ? level2_ : level1_, c);
     return true;
 }
 

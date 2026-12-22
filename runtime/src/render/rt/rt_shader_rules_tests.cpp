@@ -310,6 +310,8 @@ bool a_traced_glow_is_light() {
         const std::string host = shader((std::string("../../src/render/") + file).c_str());
         ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "(light != 0.0f ? bloom::kGlare : 1.0f)"),
                      "each renderer hands the glow its way");
+        // The scene the glow is added to is a picture of its own: left in keep_, the next frame's trade freed it while the card read it.
+        ok &= expect(holds(host, ", in, lit_, ") && holds(host, "additive ? lit_"), "the lit scene is no picture the trade frees");
     }
     // Beside a lamp of four whites, at its very edge (half of its glow), black stays under 8 of 255; beside the sun it is a veil one sees.
     // The game's sum, a clamped copy laid on the picture at its own weights, stands at more than ten times that.
