@@ -471,7 +471,7 @@ constexpr std::uint32_t kRtClipBoxVertices = 36u;
 constexpr std::size_t kRtGlowLampsMost = 256u;
 // A landmark lamp's score past the list's cap (RtLamp::macro): above any lamp's, under rt_keep_strongest's bar for no room.
 constexpr float kRtLandmarkScore = 1e30f;
-constexpr float kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;
+constexpr float kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;  // the share of a chain's or a cone's size that shows
 // The star core's lamp at scale 1: its body's radius (units) and its intensity (candela): at a day's exposure it adds
 // a fiftieth of a lit surface some 11,500 units off, across the Observatory's plaza and terraces.
 constexpr float kRtStarCoreRadius = 400.0f, kRtStarCoreCandela = 40000.0f;
@@ -544,6 +544,19 @@ constexpr std::uint32_t kRtGlowNoItem = 0xFFFFFFFFu;
 // The glowing parts' lamps the game stopped drawing as they left the view, as candidates where they were last drawn
 // (rt_emitters.h rt_hold_unseen_lamps). A new stage, or the stage begun again (its world's steps back), drops them all.
 void rt_hold_unseen_glows(core::RtWalk& rt, const core::RtFrameInput& in) {
+    // A thing of several parts gives its row's candela once.
+    std::vector<core::RtLamp*> parts;
+    std::vector<float> row;
+    for (core::RtWalk::GlowCandidate& c : rt.frame_glow_candidates) {
+        if (c.row_candela > 0.0f) {
+            parts.push_back(&c.lamp);
+            row.push_back(c.row_candela);
+        }
+    }
+    core::rt_share_candela(parts, row);
+    for (core::RtWalk::GlowCandidate& c : rt.frame_glow_candidates) {
+        c.score = c.row_candela > 0.0f ? core::rt_lamp_score(c.lamp, in.world_from_eye) : c.score;
+    }
     const std::uint32_t stage = core::rt_stage_now(), now = rt.frame_world_steps;
     if (stage != rt.held_glow_stage || now < rt.held_glow_steps) {
         rt.held_glow_stage = stage;
@@ -1675,15 +1688,14 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             }
         }
         // The game's lamps this walk read (rt_takes_lamps), as emitters in the eye's space, finished at the stage's
-        // exposure, binned to the picture's tiles and linked to the frame before's.
+        // white, binned to the picture's tiles and linked to the frame before's.
         // The glowing parts first (each listed in its item's word 14, so each must be in the list: at most
         // kRtGlowLampsMost of them), then the lamp beams' spots (a few, the stage's hero lights), then the game's lamps,
         // a landmark lamp (RtLamp::macro: the Observatory's star core) ahead of every other, then the particle effects'
         // while the list has room. Each kind's room is counted before it is cut, so none is dropped by the order drawn.
-        const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
-        const core::RtStage& stage = core::rt_stage_row(core::rt_stage_now());
-        const float exposure = core::rt_stage_exposure(luma(in.sky_light), luma(in.sun_light), stage.exposure_low, stage.exposure_high);
-        rt_->hot_exposure = exposure;
+        // The stage's white (rt_sun put it with the sky's light): what every lamp and glow is measured against.
+        const float white = in.sky_light[3];
+        rt_->hot_white = white;
         rt_->frame_lamps.begin();
         rt_->frame_lamps_game = rt_->frame_lamps_glows = rt_->frame_lamps_effects = rt_->frame_lamps_beams = 0u;
         // Past the list's room the game's lamps and the effects' that light the view most are kept, never the first
@@ -1744,7 +1756,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         for (const core::RtLamp& lamp : rt_->frame_effect_lamps) {
             rt_->frame_lamps_effects += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
-        rt_->frame_lamps.finish(exposure);
+        rt_->frame_lamps.finish(white);
         rt_->frame_lamps.bin(width, height, in.ray);
         rt_->frame_lamps.link(!in.cut && !in.no_history);
         rt_->frame_lamps.grid(in.up);
@@ -2143,12 +2155,13 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          counts ? counted[30] : 0u, static_cast<unsigned long long>(drawn), counts ? counted[36] : 0u,
                          counts ? counted[37] : 0u, counts ? counted[38] : 0u, counts ? counted[35] : 0u, counts ? counted[46] : 0u,
                          counts ? counted[47] : 0u, counts ? counted[51] : 0u);
-            std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws)\n",
+            std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws), white %.1f cd/m2\n",
                          static_cast<unsigned long long>(frame_index_), static_cast<double>(in.sun_light[0]),
                          static_cast<double>(in.sun_light[1]), static_cast<double>(in.sun_light[2]),
                          static_cast<double>(in.sky_light[0]), static_cast<double>(in.sky_light[1]),
                          static_cast<double>(in.sky_light[2]), static_cast<double>(rt_->dome_mean), static_cast<double>(rt_->dome_colour[0]),
-                         static_cast<double>(rt_->dome_colour[1]), static_cast<double>(rt_->dome_colour[2]), rt_->frame_domes);
+                         static_cast<double>(rt_->dome_colour[1]), static_cast<double>(rt_->dome_colour[2]), rt_->frame_domes,
+                         static_cast<double>(in.sky_light[3]));
             // The eye in the stage's world (its turn's columns: the eye looks along its -z), for a stage's sun chosen
             // against the view the game opens on (rt_stages.tsv).
             const float* turn = &in.world_from_eye[0][0];
@@ -3432,6 +3445,7 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
             lamp.radius = static_cast<float>(std::max(std::sqrt(spread / faces), size / faces));
             lamp.candela = static_cast<float>(effect->luminance * faces * most);
             lamp.kind = 2u;
+            lamp.owned = effect->owned;
             rt_->frame_effect_lamps.push_back(lamp);
         }
     }
@@ -3839,6 +3853,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_domes = 0u;
     rt_->frame_glow_lamps.clear();
     rt_->frame_glow_candidates.clear();
+    rt_->frame_glow_bodies.clear();
     rt_->frame_effect_lamps.clear();
     rt_->frame_glow_unshadowed = rt_->frame_effect_sprites = rt_->frame_glow_cones = 0u;
     rt_->frame_glow_draws = rt_->frame_glow_chains = rt_->frame_glow_skinned = rt_->frame_effect_draws = rt_->frame_effect_particles = 0u;
@@ -4141,10 +4156,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     core::RtLamp lamp;
                     lamp.id = core::rt_lamp_id(list.blocks[item.block].slot, list.blocks[item.block].generation, item.mesh, 0x200u);
                     std::copy_n(glare_bound.data(), 3u, lamp.position);
-                    lamp.radius = std::min(glare_bound[3], core::kRtGlowMostRadius);
+                    lamp.radius = std::min(glare_bound[3] / 3.0f, core::kRtGlowMostRadius);  // a ball's radius from its bound
                     std::copy_n(glare_colour, 3u, lamp.colour);
-                    const float metres = lamp.radius / core::kRtUnitsPerMetre;
-                    lamp.candela = glare_strength > 0.0f ? glare_strength : -glare_strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    lamp.candela = glare_strength > 0.0f ? glare_strength : core::rt_round_candela(-glare_strength, lamp.radius);
                     lamp.kind = 1u;
                     lamp.slot = item.block;
                     if (lamp.candela > 0.0f && std::isfinite(lamp.candela)) {
@@ -5025,7 +5039,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // rail, lava) lights what is near it as an emitter of the frame's list (RtEmitter kind 1): a sphere about its
             // bound in the world (the walk's R5.7 bound, a rigid draw's), of its glow's colour as the game has it now
             // (rt_record.h rt_live_glow: a lamp the game dims, tints or turns off) and its glow's strength: candela, or
-            // a luminance by the part's size (I = L pi r^2 over the share of its bound's disc it fills, kRtGlowShare).
+            // a luminance by the part's true size (I = L pi r^2, core::rt_round_radius; a chain's and a cone's by their own
+            // measure times kRtGlowShare).
             // Listed and a glowing body (word 14 bits 24, 25): a ray that lights something takes its light through the
             // list alone, and it never lights its own object. A part with no bound (skinned) or wider than an emitter
             // may be (a lava sea) is an area light (kRtItemArea): it lights by the rays that meet it; one the game draws
@@ -5047,6 +5062,22 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     joint_bound_of(bound, mesh_diagonal);
                     rt_->frame_glow_skinned += bound[3] > 0.0f ? 1u : 0u;
                 }
+                if (bound[3] > 0.0f && std::isfinite(bound[0] + bound[1] + bound[2] + bound[3])) {
+                    rt_->frame_glow_bodies.push_back(bound);
+                }
+                // Its true size as a round glow (core::rt_round_radius): the bound is some three times a ball's radius.
+                float round_radius = 0.0f;
+                if (block.calc_mode == 0u && block.joints != nullptr) {
+                    const core::ModelTables* model = compose_models_.size() > item.block ? compose_models_[item.block] : nullptr;
+                    std::uint32_t joint = model == nullptr ? item.matrix : 0u;
+                    if (model != nullptr && item.matrix < model->draw_matrix_count && model->draw_matrices[item.matrix].weighted == 0u) {
+                        joint = model->draw_matrices[item.matrix].index;
+                    }
+                    if (joint < block.joint_count) {
+                        round_radius = core::rt_round_radius(mesh.min, mesh.max, block.joints + 3u * joint);
+                    }
+                }
+                round_radius = round_radius > 0.0f ? round_radius : bound[3] / 3.0f;
                 // Its row's colour at this draw, where the game gives the program's values (rt_program_live: mask, then
                 // the values) and that row among them.
                 float live_row[3];
@@ -5083,8 +5114,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 if (star_core) {
-                    const float metres = bound[3] / core::kRtUnitsPerMetre;
-                    const float candela = -strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    const float candela = core::rt_round_candela(-strength, round_radius);
                     if (!rt_->frame_core_found || candela > rt_->frame_core_candela) {
                         rt_->frame_core_found = true;
                         std::copy_n(colour, 3u, rt_->frame_core_colour);
@@ -5272,11 +5302,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     std::copy_n(bound.data(), 3u, lamp.position);
                     std::copy_n(spot_way, 3u, lamp.direction);
                     std::copy_n(colour, 3u, lamp.colour);
-                    lamp.radius = bound[3];
+                    lamp.radius = round_radius;
                     lamp.outer_degrees = look.spot_outer;
                     lamp.inner_degrees = look.spot_inner;
-                    const float metres = bound[3] / core::kRtUnitsPerMetre;
-                    lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    lamp.candela = strength > 0.0f ? strength : core::rt_round_candela(-strength, round_radius);
                     lamp.kind = core::kRtEmitterSpot;
                     lamp.slot = item.block;
                     rt_->frame_beam_lamps.push_back(lamp);
@@ -5289,10 +5318,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     core::RtLamp lamp;
                     lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0u);
                     std::copy_n(bound.data(), 3u, lamp.position);
-                    lamp.radius = bound[3];
+                    lamp.radius = round_radius;
                     std::copy_n(colour, 3u, lamp.colour);
-                    const float metres = bound[3] / core::kRtUnitsPerMetre;
-                    lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * metres * metres * kRtGlowShare;
+                    lamp.candela = strength > 0.0f ? strength : core::rt_round_candela(-strength, round_radius);
                     lamp.kind = 1u;
                     lamp.slot = item.block;
                     // A being's glow (skinned, or a character's: Fire Mario, Boo Mario, a Luma) stands at its body's
@@ -5301,7 +5329,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // A lamp or an area light once the frame has seen every candidate (rt_keep_glow_lamps): word 14's
                     // listed bits, or kRtItemArea, set on this item then.
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
-                                                          core::rt_lamp_score(lamp, in.world_from_eye)});
+                                                          core::rt_lamp_score(lamp, in.world_from_eye), std::max(strength, 0.0f)});
                 } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
                     // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)
                     words[1] |= kRtItemArea;
@@ -5322,14 +5350,14 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
             }
             // A hot body by its name (lava, a sun: hit_record.rs GLOW_NAME) shows its own colour whatever light reaches it,
-            // at the luminance it lights with (its glow's, rt_glow.tsv class:lava 500 cd/m2, at the frame before's exposure):
+            // at the luminance it lights with (its glow's, rt_glow.tsv class:lava 500 cd/m2, at the frame before's white):
             // what the eye sees of it and what it sends every ray that meets it are one number. At its art's colour alone
-            // (the emission bytes of a record with none: a white surface's at the exposure) Melty Molten's lava sea stood
+            // (the emission bytes of a record with none: the stage's white) Melty Molten's lava sea stood
             // as bright as its sunlit sand, and as an area light lit its rock no more than the sand did (owner 12-17).
             if (look.glow_source >> 5u == core::kRtmtGlowName) {
                 words[1] |= kRtItemHot;
                 if (look.glow[3] < 0.0f && std::isfinite(look.glow[3])) {
-                    words[14] = (words[14] & ~0xFFFFFFu) | core::rt_hot_emission_bytes(look.glow, rt_->hot_exposure);
+                    words[14] = (words[14] & ~0xFFFFFFu) | core::rt_hot_emission_bytes(look.glow, rt_->hot_white);
                 }
             }
             items.insert(items.end(), std::begin(words), std::end(words));
@@ -5654,6 +5682,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     }
     rt_hold_unseen_glows(*rt_, in);
     rt_keep_glow_lamps(*rt_, items);
+    // A sparkle on a thing that shines already (a Power Star, a lava sea) is its picture, not a second light.
+    core::rt_drop_owned(rt_->frame_effect_lamps, rt_->frame_glow_bodies);
     rt_steady_effect_lamps(*rt_);
     const std::size_t item_count = items.size() / core::kRtItemWords;  // before the blocks join them
     if (rt_->frame_clip_active) {
@@ -5874,6 +5904,29 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sky, 3u, in.sky_light);
+    in.sky_light[3] = light.white;  // rt_frame.hlsli g_sky_light.w
+    // The lighting sky past the drawn one (rt_sky.hlsli): its glow brighter above and toward the sky's brightest part, as
+    // the dome shows it, else the stage's key. A room's light falls from above (its portals, celestial.tsv): a soft wide
+    // light that grounds what stands in it (row 565).
+    std::copy_n(light.glow, 3u, in.sky_glow);
+    in.sky_glow[3] = light.drawn;
+    const float world_up[3] = {0.0f, 1.0f, 0.0f};
+    float up_eye[3], bright[3]{};
+    to_eye(world_up, up_eye);
+    if (record && record->key.body == pbr::kNoSun) {
+        std::copy_n(up_eye, 3u, bright);
+    } else if (rt_->sky_sun_stage == stage_hash && vector_length(rt_->sky_sun) > 1e-3f) {
+        to_eye(rt_->sky_sun, bright);
+    } else if (traced_sun) {
+        std::copy_n(in.sun, 3u, bright);
+    } else {
+        std::copy_n(up_eye, 3u, bright);
+    }
+    const float bright_length = vector_length(bright), up_length = vector_length(up_eye);
+    for (int c = 0; c < 3; ++c) {
+        in.sky_up[c] = up_length > 1e-6f ? up_eye[c] / up_length : 0.0f;
+        in.sky_bright[c] = bright_length > 1e-6f ? bright[c] / bright_length : 0.0f;
+    }
     rt_set_fills(list, view_now, in);
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
@@ -5881,10 +5934,10 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     in.water_kind = stage.water_kind;
     if (stage_hash != rt_->stage_told) {
         rt_->stage_told = stage_hash;
-        std::fprintf(stderr, "[rt] the stage %08x: %s (sun %u, gains %.2f %.2f, exposure %.0f to %.0f lux, water %u clear %.0f)\n",
+        std::fprintf(stderr, "[rt] the stage %08x: %s (sun %u, gains %.2f %.2f, white %.1f cd/m2, water %u clear %.0f)\n",
                      static_cast<unsigned>(stage_hash), &stage != &core::kRtStageDefaults ? "its row" : "the defaults",
                      static_cast<unsigned>(stage.sun), static_cast<double>(stage.sun_gain), static_cast<double>(stage.ambient_gain),
-                     static_cast<double>(stage.exposure_low), static_cast<double>(stage.exposure_high),
+                     static_cast<double>(light.white),
                      static_cast<unsigned>(stage.water_kind), static_cast<double>(stage.water_clear));
     }
     // Its way in the stage's world and its height over the player's ground (after the lift), for a stage row: logged

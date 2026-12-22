@@ -103,6 +103,8 @@ pub struct Stage {
     pub turn: V3,
     /// cd/m2 a unit of the sky's art.
     pub scale: f64,
+    /// The lighting sky's least mean, cd/m2: the light every ray leaving the scene meets; 0: the drawn sky as it is.
+    pub lighting: f64,
     /// The least and the most luminance the eye settles to as white, cd/m2.
     pub exposure: [f64; 2],
     /// No body and no sky light comes in but through its portals.
@@ -140,7 +142,7 @@ fn degrees_between(a: V3, b: V3) -> f64 {
 /// Reads the table: a `stage` or `interior` row opens a stage, the rows after it with its name are its bodies, portals
 /// and phases.
 pub fn parse(text: &str) -> Result<Vec<Stage>, TableError> {
-    let table = Table::read(FILE, text, &["stage", "row", "toward", "radius", "light", "of", "turn", "exposure", "sky", "note"])?;
+    let table = Table::read(FILE, text, &["stage", "row", "toward", "radius", "light", "of", "turn", "exposure", "sky", "lighting", "note"])?;
     let mut out: Vec<Stage> = Vec::new();
     let mut seen = BTreeSet::new();
     for c in table.rows() {
@@ -159,6 +161,7 @@ pub fn parse(text: &str) -> Result<Vec<Stage>, TableError> {
                 sky: c.text("of").split_ascii_whitespace().map(str::to_string).collect(),
                 turn: c.numbers::<3>("turn")?.map_or([0.0; 3], wide),
                 scale: f64::from(c.number("sky", 100.0, 0.0, 10000.0)?),
+                lighting: f64::from(c.number("lighting", 0.0, 0.0, 10000.0)?),
                 exposure: exposure.ok_or_else(|| c.fault("a stage needs its exposure"))?,
                 interior: row == "interior",
                 bodies: Vec::new(),
@@ -540,7 +543,7 @@ pub const STAGE_BYTES: usize = BODIES_MOST * 48 + PORTALS_MOST * 32 + PHASES_MOS
 mod tests {
     use super::*;
 
-    const HEAD: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tnote\n";
+    const HEAD: &str = "stage\trow\ttoward\tradius\tlight\tof\tturn\texposure\tsky\tlighting\tnote\n";
 
     fn read(rows: &str) -> Result<Vec<Stage>, TableError> {
         parse(&format!("{HEAD}{rows}"))

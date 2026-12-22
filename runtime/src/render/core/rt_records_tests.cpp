@@ -23,6 +23,11 @@
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_stages.h"
 
+namespace shader_text {
+using std::max;
+#include "../../../shaders/rt/rt_sky_glow.hlsli"
+}  // namespace shader_text
+
 namespace {
 
 using namespace galaxy::render::core;
@@ -107,12 +112,13 @@ void the_pak(const std::string& bytes) {
     expect(!held.open({}, why) && !held.stage(rt_stage_hash(pak->stages()[0].name)).has_value(), "a pak with none");
 }
 
-// A stage's light: white where the sun and the open sky meet, the record's hue, nothing of the frame in it.
+// A stage's light: the sun white where the open sky's even share meets it, the lighting sky the drawn sky as it is, with a
+// soft glow of its hue up to the stage's least where the drawn sky is too dim to light by.
 void the_stage_light() {
     const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
     const auto near = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
     const RtStage plain;
-    const auto record_of = [](pbr::CelestialKind kind, pbr::float3 lux, pbr::float3 sky, float low, float high) {
+    const auto record_of = [](pbr::CelestialKind kind, pbr::float3 lux, pbr::float3 sky, float low, float high, float lighting = 0.0f) {
         RtStageRecord r;
         r.key.body = 0u;
         r.key.kind = kind;
@@ -120,38 +126,71 @@ void the_stage_light() {
         r.sky = sky;
         r.white_low = low;
         r.white_high = high;
+        r.lighting = lighting;
         return r;
     };
     using Kind = pbr::CelestialKind;
     const RtStageRecord beach = record_of(Kind::AuthoredSkySun, {314.0f, 300.0f, 275.0f}, {0.397f, 0.532f, 0.796f}, 80.0f, 160.0f);
     const RtStageLight day = rt_stage_light(&beach, plain, nullptr);
-    expect(near(luma(day.sun) + luma(day.sky), 1.0f) && near(luma(day.sky), kRtSkyShare), "a white face in the day's sun shows white");
+    expect(near(luma(day.sun), 1.0f - kRtSkyShare), "a white face in the day's sun shows white with the sky's even share");
+    expect(day.white >= 80.0f && day.white <= 160.0f, "the day's white lies between its record's limits");
     expect(near(day.sun[0] / day.sun[2], 314.0f / 275.0f), "the sun has its record's colour");
-    expect(day.sky[2] > day.sky[1] && day.sky[1] > day.sky[0] && day.sky[2] / day.sky[0] < 2.21f, "the sky its own, held");
-    const float other[3] = {5.0f, 0.1f, 0.1f};
-    const RtStageLight again = rt_stage_light(&beach, plain, other);
-    expect(std::equal(day.sun, day.sun + 3, again.sun) && std::equal(day.sky, day.sky + 3, again.sky),
-           "planted: what a frame measures of the dome changes nothing");
-    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f);
-    const RtStageLight night = rt_stage_light(&moon, plain, nullptr);
-    expect(near(luma(night.sun) + luma(night.sky), 1.0f) && night.sun[2] > night.sun[0], "the eye settles to a moon, and it is blue");
-    const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), nullptr);
+    expect(near(day.sky[0], 0.397f) && near(day.sky[1], 0.532f) && near(day.sky[2], 0.796f) && luma(day.glow) == 0.0f && day.drawn == 1.0f,
+           "a day's sky lights as it is drawn, its own colour, with no glow (not measured: the record's mean of it)");
+    const float seen[3] = {0.05f, 0.06f, 0.09f};
+    const RtStageLight measured = rt_stage_light(&beach, plain, seen);
+    expect(near(measured.sky[0], 0.05f) && near(measured.sky[2], 0.09f) && std::equal(day.sun, day.sun + 3, measured.sun),
+           "the dome as measured is the sky's light; the sun is the record's alone");
+    // A night: the drawn sky too dim, a glow of its hue up to the least the row gives (celestial.tsv lighting), in cd/m2.
+    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 9.0f);
+    const float black[3] = {0.0002f, 0.0013f, 0.0021f};
+    const RtStageLight night = rt_stage_light(&moon, plain, black);
+    expect(near(luma(night.sky), 9.0f / night.white) && night.sun[2] > night.sun[0], "a night's sky is raised to its row's least; its moon blue");
+    expect(night.sky[2] / night.sky[0] < 1.1f && near(luma(night.glow), luma(night.sky) - luma(black)), "a starfield colours no shade");
+    const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);
     expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
+    const RtStageLight less = rt_stage_light(&moon, [] { RtStage r; r.sky_gain = 0.55f; return r; }(), black);
+    expect(near(less.drawn, 0.55f) && near(luma(less.sky), 0.55f * luma(night.sky)), "a row's sky gain is the whole lighting sky's");
     const RtStageRecord lava = record_of(Kind::LavaSun, {262.0f, 82.6f, 162.0f}, {0.023f, 0.004f, 0.003f}, 70.0f, 160.0f);
     const RtStageLight hot = rt_stage_light(&lava, plain, nullptr);
     expect(luma(hot.sun) < 0.8f && luma(hot.sun) > 0.4f && hot.sun[0] > hot.sun[1], "darker than the eye settles to: darker than white");
     RtStageRecord room = beach;
     room.key.body = pbr::kNoSun;
+    room.sky = {0.0f, 0.0f, 0.0f};
     const RtStageLight closed = rt_stage_light(&room, plain, nullptr);
     expect(luma(closed.sun) == 0.0f && near(luma(closed.sky), kRtRoomShare), "a room has no sun, its own light the middle of the display's scale");
-    const RtStageRecord space = record_of(Kind::Sun, {314.0f, 305.0f, 290.0f}, {0.0f, 0.0001f, 0.0003f}, 50.0f, 120.0f);
-    const RtStageLight dark = rt_stage_light(&space, plain, nullptr);
-    expect(dark.sky[2] / dark.sky[0] < 1.05f, "a starfield colours no shade");
+    expect(closed.white == 80.0f && rt_stage_light(nullptr, plain, nullptr).white == kRtWhiteDefault,
+           "a room's white is the least its eye settles to; a stage with no record has the sky picture's unit");
     const RtStageLight mod = rt_stage_light(nullptr, plain, nullptr);
     expect(near(mod.sun[0], 1.0f - kRtSkyShare) && near(mod.sun[2], mod.sun[0]) && near(mod.sky[0], kRtSkyShare), "a mod's stage: an even white sun");
     RtStage lifted;
     lifted.ambient_gain = 2.0f;
     expect(near(luma(rt_stage_light(nullptr, lifted, nullptr).sky), 0.5755f), "an ambient gain is on the display's encoding");
+}
+
+// The lighting sky's glow (rt_sky_glow.hlsli, the shaders' own text): its mean over every direction is 1, so the sky's
+// mean stays the stage's number; brighter above and toward the sky's brightest part, never black anywhere.
+void the_sky_glow() {
+    using shader_text::rt_sky_glow_shape;
+    double sum = 0.0;
+    float least = 10.0f;
+    constexpr int kRings = 400, kTurns = 64;
+    for (int i = 0; i < kRings; ++i) {  // rings of equal area about the up axis; the bright part 40 degrees off it
+        const float above = -1.0f + (2.0f * static_cast<float>(i) + 1.0f) / static_cast<float>(kRings);
+        const float level = std::sqrt(1.0f - above * above);
+        for (int k = 0; k < kTurns; ++k) {
+            const float turn = 6.2831853f * (static_cast<float>(k) + 0.5f) / static_cast<float>(kTurns);
+            const float toward = 0.766f * above + 0.643f * level * std::cos(turn);
+            const float shape = rt_sky_glow_shape(above, toward);
+            sum += shape;
+            least = std::min(least, shape);
+        }
+    }
+    expect(std::fabs(sum / (kRings * kTurns) - 1.0) < 0.002, "the glow's mean over the sky is 1");
+    expect(least > 0.2f, "no part of the lighting sky is black");
+    expect(rt_sky_glow_shape(1.0f, 0.0f) > 2.0f * rt_sky_glow_shape(-1.0f, 0.0f), "brighter above than below");
+    expect(rt_sky_glow_shape(0.0f, 1.0f) > rt_sky_glow_shape(0.0f, 0.0f) && rt_sky_glow_shape(0.0f, -1.0f) == rt_sky_glow_shape(0.0f, 0.0f),
+           "brighter toward its brightest part");
 }
 
 void the_live_colour() {
@@ -540,6 +579,7 @@ int main(int count, char** arguments) {
     }
     the_pak(section_of(arguments[1]));
     the_stage_light();
+    the_sky_glow();
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();

@@ -36,7 +36,7 @@ bool RtSurfaces::open(std::string_view bytes, std::string& why) {
             why = std::string(name) + ": " + why;
             return false;
         }
-        RtStageRecord record{light->key(), {}, stage.celestial.exposure_low, stage.celestial.exposure_high};
+        RtStageRecord record{light->key(), {}, stage.celestial.exposure_low, stage.celestial.exposure_high, stage.sky.lighting};
         if (stage.celestial.sky_radiance < pak->skies().size()) {
             const pbr::float3 fill = pak->skies()[stage.celestial.sky_radiance].fill;
             const float scale = stage.celestial.sky_scale / 100.0f;
@@ -82,13 +82,13 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
     constexpr float kLuma[3] = {0.2126f, 0.7152f, 0.0722f};
     // The least light of the lighting sky: open space's starlight, so a silhouette under a black sky is never quite black.
     constexpr float kStarlight = 0.004f;
-    // How much of a painted sky's saturation its light keeps and its bluest channel against its reddest, at most: a painted
-    // sky's pure blue over every shade turned sand mint and stone violet. The sky's light at which its hue is the shade's
-    // whole, as a share of the lighting sky's: the rest is no sky's light, and even (Battlerock's dim green nebula turned its
-    // brown rock blue).
-    constexpr float kHue = 0.55f, kRatio = 2.2f, kLitShare = 1.0f;
+    // How much of a painted sky's saturation its glow keeps and its bluest channel against its reddest, at most: a painted
+    // sky's pure blue over every shade turned sand mint and stone violet.
+    constexpr float kHue = 0.55f, kRatio = 2.2f;
     float sun[3] = {1.0f, 1.0f, 1.0f}, level = 1.0f;
     const bool lit = record == nullptr || record->key.body != pbr::kNoSun;
+    // White is the least the eye settles to where no sun lights the stage (a room).
+    float white = record != nullptr ? std::max(record->white_low, 1.0f) : kRtWhiteDefault;
     if (record != nullptr && lit) {
         const pbr::float3 light = record->key.illuminance;
         const float lux = kLuma[0] * light.x + kLuma[1] * light.y + kLuma[2] * light.z;
@@ -102,33 +102,43 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
                 rt_body_tint(light.x, light.y, light.z, sun);
             }
             const float shown = lux / 3.14159265f / (1.0f - kRtSkyShare);  // cd/m2, a white face under both
-            const float white = std::clamp(shown, std::max(record->white_low, 1.0f), std::max(record->white_high, 1.0f));
+            white = std::clamp(shown, std::max(record->white_low, 1.0f), std::max(record->white_high, 1.0f));
             level = shown / white;
         }
     }
+    // The drawn sky: as measured, else its record's mean of it, else (a mod's stage) the sky's even share.
+    float drawn[3] = {kRtSkyShare, kRtSkyShare, kRtSkyShare};
+    for (int c = 0; c < 3; ++c) {
+        const float shows = dome != nullptr ? dome[c] : record != nullptr ? (c == 0 ? record->sky.x : c == 1 ? record->sky.y : record->sky.z) : drawn[c];
+        drawn[c] = std::isfinite(shows) ? std::max(shows, 0.0f) : 0.0f;
+    }
+    const float gives = kLuma[0] * drawn[0] + kLuma[1] * drawn[1] + kLuma[2] * drawn[2];
+    float least = record != nullptr ? std::max(record->lighting, 0.0f) / white : kRtSkyShare;
+    if (!lit && !(least > 0.0f)) {
+        least = kRtRoomShare;
+    }
+    least = std::max(least, kStarlight);
     float hue[3] = {1.0f, 1.0f, 1.0f};
-    const float share_of_white = lit ? kRtSkyShare : kRtRoomShare;
-    const float sky_level = share_of_white * level * std::max(row.sky_gain, 0.0f);
-    const float recorded[3] = {record != nullptr ? record->sky.x : 0.0f, record != nullptr ? record->sky.y : 0.0f, record != nullptr ? record->sky.z : 0.0f};
-    const float* shows = record != nullptr ? recorded : dome;
-    if (shows != nullptr) {
-        const float gives = kLuma[0] * shows[0] + kLuma[1] * shows[1] + kLuma[2] * shows[2];
-        if (gives > 1e-5f && std::isfinite(gives)) {
-            rt_sky_hue(shows, kHue, kRatio, hue);
-            const float share = std::clamp(gives / (kLitShare * std::max(sky_level, 1e-6f)), 0.0f, 1.0f) * std::clamp(row.sky_hue, 0.0f, 1.0f);
-            for (float& c : hue) {
-                c = 1.0f + (c - 1.0f) * share;
-            }
+    if (gives > 1e-5f) {
+        rt_sky_hue(drawn, kHue, kRatio, hue);
+        const float share = std::clamp(gives / least, 0.0f, 1.0f) * std::clamp(row.sky_hue, 0.0f, 1.0f);
+        for (float& c : hue) {
+            c = 1.0f + (c - 1.0f) * share;
         }
     }
-    // The row's ambient gain is on the display's encoding of the share, as the art names an ambient: a doubling there is more
-    // than fourfold the light.
-    const float encoded = (1.055f * std::pow(share_of_white, 1.0f / 2.4f) - 0.055f) * std::max(row.ambient_gain, 0.0f);
+    // The row's gains on the lighting sky: the ambient gain on the display's encoding of the sky's share, as the art names
+    // an ambient (a doubling there is more than fourfold the light).
+    const float encoded = (1.055f * std::pow(kRtSkyShare, 1.0f / 2.4f) - 0.055f) * std::max(row.ambient_gain, 0.0f);
     const float gained = encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+    const float gain = gained / kRtSkyShare * std::max(row.sky_gain, 0.0f);
+    const float add = std::max(least - gives, 0.0f);
     RtStageLight out{};
+    out.white = white;
+    out.drawn = gain;
     for (int c = 0; c < 3; ++c) {
         out.sun[c] = lit ? sun[c] * (1.0f - kRtSkyShare) * level * std::max(row.sun_gain, 0.0f) : 0.0f;
-        out.sky[c] = std::max(hue[c] * gained / share_of_white * sky_level, kStarlight);
+        out.glow[c] = add * hue[c] * gain;
+        out.sky[c] = drawn[c] * gain + out.glow[c];
     }
     return out;
 }

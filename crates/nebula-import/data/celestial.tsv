@@ -13,110 +13,112 @@
 # turn      degrees the sky is turned by about x, then y, then z, its sun and stars with it
 # exposure  the least and the most luminance the eye settles to as white, cd/m2
 # sky       cd/m2 of the sky's white (empty: 100); a phase's is what the sky's light is times
-stage	row	toward	radius	light	of	turn	exposure	sky	note
-AstroGalaxy	stage				vrorbit	30 0 0	50 120		the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
+# lighting  stage: the least mean the lighting sky has, cd/m2: what every ray that leaves the scene meets is the drawn sky,
+#           plus a soft glow of its hue up to this where the drawn sky alone is dimmer (night, space, rooms); empty: as drawn
+stage	row	toward	radius	light	of	turn	exposure	sky	lighting	note
+AstroGalaxy	stage				vrorbit	30 0 0	50 120			the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
 AstroGalaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-AstroDome	stage				vrorbit astrodomeskya astrodomeskyb astrodomeskyc	30 0 0	40 110		the dome rooms: their walls keep the sun out, and it comes in by their windows
+AstroDome	stage				vrorbit astrodomeskya astrodomeskyb astrodomeskyc	30 0 0	40 110			the dome rooms: their walls keep the sun out, and it comes in by their windows
 AstroDome	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-HeavensDoorGalaxy	stage				vrorbit	30 0 0	50 120		the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
+HeavensDoorGalaxy	stage				vrorbit	30 0 0	50 120			the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
 HeavensDoorGalaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-BreakDownPlanetGalaxy	stage				vrorbit	30 0 0	50 120		the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
+BreakDownPlanetGalaxy	stage				vrorbit	30 0 0	50 120			the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
 BreakDownPlanetGalaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-CannonFleetGalaxy	stage				vrorbit	30 0 0	50 120		the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
+CannonFleetGalaxy	stage				vrorbit	30 0 0	50 120			the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
 CannonFleetGalaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-TransformationExGalaxy	stage				vrorbit	30 0 0	50 120		the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
+TransformationExGalaxy	stage				vrorbit	30 0 0	50 120			the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
 TransformationExGalaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-OceanPhantomCaveGalaxy	stage				vrorbit	30 0 0	50 120		the orbit sky, turned 30 degrees; its cave is lit through the real openings
+OceanPhantomCaveGalaxy	stage				vrorbit	30 0 0	50 120			the orbit sky, turned 30 degrees; its cave is lit through the real openings
 OceanPhantomCaveGalaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-CubeBubbleExLv2Galaxy	stage				vrorbit	30 45 0	50 120		turned 30 45 0 by the game itself: the one the others follow
+CubeBubbleExLv2Galaxy	stage				vrorbit	30 45 0	50 120			turned 30 45 0 by the game itself: the one the others follow
 CubeBubbleExLv2Galaxy	sun	-0.6148 0.4898 -0.6182	1	314 305 290	vrorbit/Sun_Mat_v
-EggStarGalaxy	stage				vrorbit	30 43.3123 0	50 120		the game's own bearing, 43.3 degrees, and the 30 about the horizon
+EggStarGalaxy	stage				vrorbit	30 43.3123 0	50 120			the game's own bearing, 43.3 degrees, and the 30 about the horizon
 EggStarGalaxy	sun	-0.5963 0.4898 -0.636	1	314 305 290	vrorbit/Sun_Mat_v
-KoopaJrShipLv1Galaxy	stage				vrorbit	30 -10 0	50 120		the game's own bearing, -10 degrees, and the 30 about the horizon
+KoopaJrShipLv1Galaxy	stage				vrorbit	30 -10 0	50 120			the game's own bearing, -10 degrees, and the 30 about the horizon
 KoopaJrShipLv1Galaxy	sun	0.1538 0.4898 -0.8582	1	314 305 290	vrorbit/Sun_Mat_v
-TriLegLv1Galaxy	stage				vrorbit	30 0 0	50 120		the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
+TriLegLv1Galaxy	stage				vrorbit	30 0 0	50 120			the orbit sky's sun lies on its horizon: the sky is turned 30 degrees, as the game itself turns it in Bubble Blast, and the sun with it
 TriLegLv1Galaxy	sun	0.0024 0.4898 -0.8718	1	314 305 290	vrorbit/Sun_Mat_v
-CocoonExGalaxy	stage				vrdarkspace	30 0 0	50 120		the dark space sky's sun lies on its horizon as well
-CocoonExGalaxy	sun	mesh	1	314 305 290	vrdarkspace/SunMat				its place is read from the sky model's own sun
-FloaterOtaKingGalaxy	stage				vrdarkspace	30 0 0	40 110		over a sea of lava
-FloaterOtaKingGalaxy	lava-sun	0 -1 0	80	220 70 12					the lava sea itself, from under everything
-FloaterOtaKingGalaxy	sun	mesh	1	150 140 130	vrdarkspace/SunMat				the sky's own small sun, dim beside the lava
-BattleShipGalaxy	stage				rockplanetorbitsky		40 110	600	no sun: the lit planet that fills the sky is the light, wide and soft and warm
+CocoonExGalaxy	stage				vrdarkspace	30 0 0	50 120			the dark space sky's sun lies on its horizon as well
+CocoonExGalaxy	sun	mesh	1	314 305 290	vrdarkspace/SunMat					its place is read from the sky model's own sun
+FloaterOtaKingGalaxy	stage				vrdarkspace	30 0 0	40 110			over a sea of lava
+FloaterOtaKingGalaxy	lava-sun	0 -1 0	80	220 70 12						the lava sea itself, from under everything
+FloaterOtaKingGalaxy	sun	mesh	1	150 140 130	vrdarkspace/SunMat					the sky's own small sun, dim beside the lava
+BattleShipGalaxy	stage				rockplanetorbitsky		40 110	600		no sun: the lit planet that fills the sky is the light, wide and soft and warm
 BattleShipGalaxy	planet-shine	0.4926 0.7256 0.4805	58.2	201 127 27.4	rockplanetorbitsky/GreenPlanetMat_v
-StarDustGalaxy	stage				milkywaysky		45 120		the galaxy's core is in the sky's picture
-StarDustGalaxy	sun	-0.7244 0.4227 -0.5446	1	314 305 290					the bearing of the game's own sun, 25 degrees up
-HellProminenceGalaxy	stage				vrsandwichsun		70 160	300	between two suns
-HellProminenceGalaxy	lava-sun	0.0021 0.9999 -0.0109	72.5	262 82.6 162	vrsandwichsun/SunFaceMat_v(2)				the sun overhead
-HellProminenceGalaxy	lava-sun	-0.0164 -0.9998 0.0099	89	303 47.7 1.13	vrsandwichsun/SunFaceMat_v				the sun below
-SandClockGalaxy	stage				desertsky		80 160		desert
-SandClockGalaxy	sky-sun	-0.611 0.671 -0.42	1	330 305 260					where the game places its sun
-HeavenlyBeachGalaxy	stage				summersky		80 160		beach by day
-HeavenlyBeachGalaxy	sky-sun	0 0.6429 0.7659	1	314 300 275					the game's sun lies on the horizon of this bearing: here 40 degrees up
-OceanRingGalaxy	stage				summersky		80 160		sea by day
-OceanRingGalaxy	sky-sun	0 0.6429 0.7659	1	314 300 275					the game's sun lies on the horizon of this bearing: here 40 degrees up
-SurfingLv2Galaxy	stage				summersky		80 160		sea by day
-SurfingLv2Galaxy	sky-sun	0 0.6429 0.7659	1	314 300 275					the game's sun lies on the horizon of this bearing: here 40 degrees up
-SurfingLv1Galaxy	stage				summersky		80 160		sea by day
-SurfingLv1Galaxy	sky-sun	0 0.6429 0.7659	1	314 300 275					the game's sun lies on the horizon of this bearing: here 40 degrees up
-OceanFloaterLandGalaxy	stage				galaxysky homeair		50 120		a sea under the stars
-OceanFloaterLandGalaxy	sky-sun	0 0.208 0.9781	1	314 285 240					the bearing of the game's own sun, 12 degrees up
-PhantomGalaxy	stage				phantomsky	-123 76 -158	25 90		night
-PhantomGalaxy	moon	0.9865 0.1391 0.086	1.5	110 125 150					where the game places its light, behind the mansion
-TeresaMario2DGalaxy	stage				phantomsky		25 90		night
-TeresaMario2DGalaxy	moon	sky	1.5	110 125 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-SkullSharkGalaxy	stage				phantomsky		25 90		night, over a ball of sea
-SkullSharkGalaxy	moon	sky	1.5	110 125 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-PeachCastleGardenGalaxy	stage				galaxysky	0 37 135	25 90		the castle at night
-PeachCastleGardenGalaxy	moon	sky	1.5	120 130 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-PeachCastleFinalGalaxy	stage				galaxysky	0 37 135	25 90		the castle at night
-PeachCastleFinalGalaxy	moon	sky	1.5	120 130 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+StarDustGalaxy	stage				milkywaysky		45 120			the galaxy's core is in the sky's picture
+StarDustGalaxy	sun	-0.7244 0.4227 -0.5446	1	314 305 290						the bearing of the game's own sun, 25 degrees up
+HellProminenceGalaxy	stage				vrsandwichsun		70 160	300		between two suns
+HellProminenceGalaxy	lava-sun	0.0021 0.9999 -0.0109	72.5	262 82.6 162	vrsandwichsun/SunFaceMat_v(2)					the sun overhead
+HellProminenceGalaxy	lava-sun	-0.0164 -0.9998 0.0099	89	303 47.7 1.13	vrsandwichsun/SunFaceMat_v					the sun below
+SandClockGalaxy	stage				desertsky		80 160			desert
+SandClockGalaxy	sky-sun	-0.611 0.671 -0.42	1	330 305 260						where the game places its sun
+HeavenlyBeachGalaxy	stage				summersky		80 160			beach by day
+HeavenlyBeachGalaxy	sky-sun	0 0.6429 0.7659	1	314 300 275						the game's sun lies on the horizon of this bearing: here 40 degrees up
+OceanRingGalaxy	stage				summersky		80 160			sea by day
+OceanRingGalaxy	sky-sun	0 0.6429 0.7659	1	314 300 275						the game's sun lies on the horizon of this bearing: here 40 degrees up
+SurfingLv2Galaxy	stage				summersky		80 160			sea by day
+SurfingLv2Galaxy	sky-sun	0 0.6429 0.7659	1	314 300 275						the game's sun lies on the horizon of this bearing: here 40 degrees up
+SurfingLv1Galaxy	stage				summersky		80 160			sea by day
+SurfingLv1Galaxy	sky-sun	0 0.6429 0.7659	1	314 300 275						the game's sun lies on the horizon of this bearing: here 40 degrees up
+OceanFloaterLandGalaxy	stage				galaxysky homeair		50 120			a sea under the stars
+OceanFloaterLandGalaxy	sky-sun	0 0.208 0.9781	1	314 285 240						the bearing of the game's own sun, 12 degrees up
+PhantomGalaxy	stage				phantomsky	-123 76 -158	25 90			night
+PhantomGalaxy	moon	0.9865 0.1391 0.086	1.5	110 125 150						where the game places its light, behind the mansion
+TeresaMario2DGalaxy	stage				phantomsky		25 90			night
+TeresaMario2DGalaxy	moon	sky	1.5	110 125 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+SkullSharkGalaxy	stage				phantomsky		25 90			night, over a ball of sea
+SkullSharkGalaxy	moon	sky	1.5	110 125 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+PeachCastleGardenGalaxy	stage				galaxysky	0 37 135	25 90			the castle at night
+PeachCastleGardenGalaxy	moon	sky	1.5	120 130 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+PeachCastleFinalGalaxy	stage				galaxysky	0 37 135	25 90			the castle at night
+PeachCastleFinalGalaxy	moon	sky	1.5	120 130 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 TearDropGalaxy	stage				galaxysky sphereair		50 120
-TearDropGalaxy	sky-sun	sky	1	314 305 290					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+TearDropGalaxy	sky-sun	sky	1	314 305 290						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs3Galaxy	stage				galaxysky		35 110
-KoopaBattleVs3Galaxy	sky-sun	sky	1	250 235 215					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-KoopaBattleVs2Galaxy	stage				koopavs2sky	0 90 0	30 100		lit for the most part by what stands in it
-KoopaBattleVs2Galaxy	sky-sun	sky	1	140 135 150					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+KoopaBattleVs3Galaxy	sky-sun	sky	1	250 235 215						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+KoopaBattleVs2Galaxy	stage				koopavs2sky	0 90 0	30 100			lit for the most part by what stands in it
+KoopaBattleVs2Galaxy	sky-sun	sky	1	140 135 150						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs1Galaxy	stage				koopavs1sky		35 110
-KoopaBattleVs1Galaxy	sky-sun	sky	1	250 225 205					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+KoopaBattleVs1Galaxy	sky-sun	sky	1	250 225 205						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs1Galaxy	planet-shine	0.0051 -1 0.0036	89	31.6 2.61 4.33	koopavs1sky/GreenPlanetMat_v
-CosmosGardenGalaxy	stage				greenplanetorbitsky		70 150		gardens over a pale green planet
-CosmosGardenGalaxy	sky-sun	sky	1	314 300 275					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+CosmosGardenGalaxy	stage				greenplanetorbitsky		70 150			gardens over a pale green planet
+CosmosGardenGalaxy	sky-sun	sky	1	314 300 275						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 CosmosGardenGalaxy	planet-shine	0.005 -1 0.0035	89	126 154 138	greenplanetorbitsky/GreenPlanetMat_v
-IceVolcanoGalaxy	stage				aurorasky		50 130		ice under an aurora, over an ice planet
-IceVolcanoGalaxy	sky-sun	sky-mean	1	290 300 314					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
+IceVolcanoGalaxy	stage				aurorasky		50 130			ice under an aurora, over an ice planet
+IceVolcanoGalaxy	sky-sun	sky-mean	1	290 300 314						where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 IceVolcanoGalaxy	planet-shine	-0.0429 -0.9991 0.0073	75.2	21.7 51.8 73.1	aurorasky/GreenPlanetMat_v
-SnowCapsuleGalaxy	stage				aurorasky		50 130		ice under an aurora, over an ice planet
-SnowCapsuleGalaxy	sky-sun	sky-mean	1	290 300 314					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
+SnowCapsuleGalaxy	stage				aurorasky		50 130			ice under an aurora, over an ice planet
+SnowCapsuleGalaxy	sky-sun	sky-mean	1	290 300 314						where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
 SnowCapsuleGalaxy	planet-shine	-0.0429 -0.9991 0.0073	75.2	21.7 51.8 73.1	aurorasky/GreenPlanetMat_v
-HoneyBeeKingdomGalaxy	stage				halfgalaxysky		80 160		day above, night below
-HoneyBeeKingdomGalaxy	sky-sun	0.2666 0.766 0.5849	1	314 300 275					its sky's mean light lies straight overhead (a haze along the horizon all the way round), which leaves every upright face at grazing while the game's own key, which follows the camera, lights them: here 50 degrees up on the bearing the Queen Bee faces (HoneyQueenZone turned 24.5 degrees, she faces its +z), so her face and the hive's walls take it as the game shows them
-ReverseKingdomGalaxy	stage				halfgalaxysky		80 160		autumn: the same sky, a warmer sun
-ReverseKingdomGalaxy	sky-sun	sky-mean	1	314 280 225					where its sky's light comes from in the mean, over its horizon: its day half is brightest in a haze along the horizon all the way round, no glow of a sun, and every key the game names for it follows the camera
-HoneyBeeExGalaxy	stage				cloudsky		80 160		above the clouds
-HoneyBeeExGalaxy	sky-sun	0.4545 0.766 0.4545	1	314 300 275					its sky's mean light lies straight overhead, which leaves the climbing walls at grazing while the game's own key follows the camera: here 50 degrees up between the bearings the first two walls face (WallClimbEXAZone +z, WallClimbEXBZone +x; the summit's wall faces away)
-BeltConveyerExGalaxy	stage				cloudsky		80 160		above the clouds
-BeltConveyerExGalaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
-TamakoroExLv1Galaxy	stage				cloudsky		80 160		above the clouds
-TamakoroExLv1Galaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
-TamakoroExLv2Galaxy	stage				cloudsky		80 160		above the clouds
-TamakoroExLv2Galaxy	sky-sun	sky-mean	1	314 300 275					where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
-CubeBubbleExLv1Galaxy	stage				twilightair	90 0 0	40 120		dusk; the sky lies as the game turns it
+HoneyBeeKingdomGalaxy	stage				halfgalaxysky		80 160			day above, night below
+HoneyBeeKingdomGalaxy	sky-sun	0.2666 0.766 0.5849	1	314 300 275						its sky's mean light lies straight overhead (a haze along the horizon all the way round), which leaves every upright face at grazing while the game's own key, which follows the camera, lights them: here 50 degrees up on the bearing the Queen Bee faces (HoneyQueenZone turned 24.5 degrees, she faces its +z), so her face and the hive's walls take it as the game shows them
+ReverseKingdomGalaxy	stage				halfgalaxysky		80 160			autumn: the same sky, a warmer sun
+ReverseKingdomGalaxy	sky-sun	sky-mean	1	314 280 225						where its sky's light comes from in the mean, over its horizon: its day half is brightest in a haze along the horizon all the way round, no glow of a sun, and every key the game names for it follows the camera
+HoneyBeeExGalaxy	stage				cloudsky		80 160			above the clouds
+HoneyBeeExGalaxy	sky-sun	0.4545 0.766 0.4545	1	314 300 275						its sky's mean light lies straight overhead, which leaves the climbing walls at grazing while the game's own key follows the camera: here 50 degrees up between the bearings the first two walls face (WallClimbEXAZone +z, WallClimbEXBZone +x; the summit's wall faces away)
+BeltConveyerExGalaxy	stage				cloudsky		80 160			above the clouds
+BeltConveyerExGalaxy	sky-sun	sky-mean	1	314 300 275						where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
+TamakoroExLv1Galaxy	stage				cloudsky		80 160			above the clouds
+TamakoroExLv1Galaxy	sky-sun	sky-mean	1	314 300 275						where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
+TamakoroExLv2Galaxy	stage				cloudsky		80 160			above the clouds
+TamakoroExLv2Galaxy	sky-sun	sky-mean	1	314 300 275						where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera
+CubeBubbleExLv1Galaxy	stage				twilightair	90 0 0	40 120			dusk; the sky lies as the game turns it
 CubeBubbleExLv1Galaxy	sky-sun	0.6963 0.1741 0.6963	1.2	260 150 80
-FlipPanelExGalaxy	stage				famicommariosky	30 12 36	50 120		a picture of an old game for a sky, as the game turns it
-FlipPanelExGalaxy	sky-sun	sky	1	314 305 290					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-FishTunnelGalaxy	stage				astrodomeskya		35 110		tunnels of water under the stars
-FishTunnelGalaxy	sky-sun	sky	1	170 175 185					where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
-FileSelect	stage						50 120		one light for the six planets
-FileSelect	sky-sun	0.5119 0.6826 0.5215	1	314 305 290					the game's key for the six planets, where it stands from the menu's camera (its light data: 75000 100000 76400 in the eye's space, the camera on +z)
-EpilogueDemoStage	stage						40 120		the ending's stage
-EpilogueDemoStage	sky-sun	-0.2381 0.1713 0.956	1	314 305 290					the game's key of the ending, which stays in the world (its light data: -24902 17920 100000)
-EpilogueDemoStage	phase			0.55 0.45 0.38	1		25 90	0.6	the story is read: evening
-FactoryGalaxy	interior				childroomsky	8 0 0	45 120		a child's room about the toys
-FactoryGalaxy	portal	0 -0.0249 -0.9997	10	105 112 120					the window in the -z wall, as the room's picture has it
-FactoryGalaxy	portal	0 -0.2995 0.9541	10	105 112 120					the window in the +z wall, as the room's picture has it
-FactoryGalaxy	portal	0.9865 -0.1622 -0.0228	10	105 112 120					the window in the +x wall, as the room's picture has it
-FactoryGalaxy	portal	-0.9865 -0.1622 -0.0228	10	105 112 120					the window in the -x wall, as the room's picture has it
-DarkRoomGalaxy	interior				darknessroomair		20 70		a dark room: lit by its own lamps and the light's edge
-DarkRoomGalaxy	portal	0 0.97 0.2431	20	4 14 4					the faint green of the room's haze, from above
-LibraryRoom	interior						35 100		a closed room: fire and lamps
-LibraryRoom	portal	0 0.5 -0.866	12	28 32 40					its window, on the bearing of the Observatory's sun and out of it
+FlipPanelExGalaxy	stage				famicommariosky	30 12 36	50 120			a picture of an old game for a sky, as the game turns it
+FlipPanelExGalaxy	sky-sun	sky	1	314 305 290						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+FishTunnelGalaxy	stage				astrodomeskya		35 110			tunnels of water under the stars
+FishTunnelGalaxy	sky-sun	sky	1	170 175 185						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+FileSelect	stage						50 120			one light for the six planets
+FileSelect	sky-sun	0.5119 0.6826 0.5215	1	314 305 290						the game's key for the six planets, where it stands from the menu's camera (its light data: 75000 100000 76400 in the eye's space, the camera on +z)
+EpilogueDemoStage	stage						40 120			the ending's stage
+EpilogueDemoStage	sky-sun	-0.2381 0.1713 0.956	1	314 305 290						the game's key of the ending, which stays in the world (its light data: -24902 17920 100000)
+EpilogueDemoStage	phase			0.55 0.45 0.38	1		25 90	0.6		the story is read: evening
+FactoryGalaxy	interior				childroomsky	8 0 0	45 120			a child's room about the toys
+FactoryGalaxy	portal	0 -0.0249 -0.9997	10	105 112 120						the window in the -z wall, as the room's picture has it
+FactoryGalaxy	portal	0 -0.2995 0.9541	10	105 112 120						the window in the +z wall, as the room's picture has it
+FactoryGalaxy	portal	0.9865 -0.1622 -0.0228	10	105 112 120						the window in the +x wall, as the room's picture has it
+FactoryGalaxy	portal	-0.9865 -0.1622 -0.0228	10	105 112 120						the window in the -x wall, as the room's picture has it
+DarkRoomGalaxy	interior				darknessroomair		20 70			a dark room: lit by its own lamps and the light's edge
+DarkRoomGalaxy	portal	0 0.97 0.2431	20	4 14 4						the faint green of the room's haze, from above
+LibraryRoom	interior						35 100			a closed room: fire and lamps
+LibraryRoom	portal	0 0.5 -0.866	12	28 32 40						its window, on the bearing of the Observatory's sun and out of it

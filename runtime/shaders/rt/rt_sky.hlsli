@@ -9,10 +9,13 @@
 // The picture is the sky about the eye on six faces side by side: the stage's HDR cube, its moons and planets, and its
 // stars (pbr/celestial_sky.hlsl and pbr/sky_stars.hlsl draw it), linear light, 1 = 100 cd/m2. Its own sun is not in it:
 // a ray that reaches the sun's place takes its light from the highlight (rt_shade.hlsli), once at every roughness.
+// What a ray that leaves the scene meets is the lighting sky: that picture, plus the stage's soft glow (rt_sky_glow)
+// where the picture alone is too dim to light by. Only the eye sees the picture as it is.
 #ifndef NEBULA_RT_SKY_HLSLI
 #define NEBULA_RT_SKY_HLSLI
 
 #include "rt_frame.hlsli"
+#include "rt_sky_glow.hlsli"
 #include "../pbr/sky_core.hlsli"
 
 Texture2D<float4> g_sky_picture : register(t7);
@@ -34,8 +37,14 @@ bool rt_sun_traced() {
 }
 
 // ---- The sky's light.
-// What a white surface open to the whole sky shows: the sky's mean with its bodies left out (SkyCube::fill, by the
-// stage's sky scale).
+// The lighting sky's glow along `dir`, and the lighting sky where the drawn one shows `drawn` there.
+float3 rt_sky_glow(float3 dir) {
+    return max(g_sky_glow.rgb, 0.0f) * rt_sky_glow_shape(dot(dir, g_sky_up.xyz), dot(dir, g_sky_bright.xyz));
+}
+float3 rt_sky_lit(float3 drawn, float3 dir) {
+    return drawn * g_sky_glow.w + rt_sky_glow(dir);
+}
+// What a white surface open to the whole sky shows: the lighting sky's mean (the host's, rt_records.h rt_stage_light).
 float3 rt_sky_mean() {
     return max(g_sky_light.rgb, 0.0f);
 }

@@ -27,17 +27,28 @@ struct RtStageRecord {
     pbr::StageLight::Sun key;
     pbr::float3 sky;                                // its sky's mean light with its bodies left out, 1 = 100 cd/m2
     float white_low = 0.0f, white_high = 0.0f;      // the least and the most luminance the eye settles to as white, cd/m2
+    float lighting = 0.0f;                          // the lighting sky's least mean, cd/m2 (celestial.tsv lighting)
 };
 
-// A stage's light as every pass takes it: the sun's on a white face square to it, the lighting sky's mean.
+// The luminance that is white on a stage with no record (a mod's): the sky picture's own unit.
+inline constexpr float kRtWhiteDefault = 100.0f;
+
+// A stage's light as every pass takes it: the sun's on a white face square to it, the lighting sky's mean, both in the
+// scene's units (1 is white), and `white`, the luminance that is white (cd/m2). One number a stage, for every source of
+// light: a luminance L shows as L / white, and a lamp's E lux on a white face as E / (pi white).
 struct RtStageLight {
-    float sun[3], sky[3];
+    float sun[3], sky[3];      // sky: the lighting sky's mean
+    float glow[3];             // the part of that mean the soft glow gives (rt_sky.hlsli), past the drawn sky
+    float drawn = 1.0f;        // the share of the drawn picture in the lighting sky (the row's gains)
+    float white = kRtWhiteDefault;
 };
-// The stage's light, the eye settled to it: a white face square to the sun under the open sky shows white, the sun giving
-// the light's hue and the sky kRtSkyShare of it (as the game's own ambient stands to its key on most stages, and as a clear
-// day's sky does to its sun), each by the stage's gains (rt_stages.tsv); darker than white only where the stage is darker than
-// the eye settles to. The sky's hue is its record's, held by rt_sky_hue, less of it the less light the sky gives: a starfield
-// colours no shade. No `record` (a mod's stage): an even white sun and the hue of its dome as measured (`dome`; null: none yet).
+// The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
+// sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
+// is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none
+// yet, the record's mean of it), and where that alone is dimmer than the stage's least (celestial.tsv lighting; a room with
+// none: kRtRoomShare) a soft glow of its hue up to it, less of the hue the less light the drawn sky gives (a starfield
+// colours no shade); by the row's sky and ambient gains. No `record` (a mod's stage): an even white sun, the least
+// kRtSkyShare.
 [[nodiscard]] RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, const float* dome) noexcept;
 inline constexpr float kRtSkyShare = 0.127f;
 // A room with no sun in it: its even light on a white face, the middle of the display's scale (0.5 encoded).

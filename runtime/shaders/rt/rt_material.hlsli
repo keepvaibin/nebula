@@ -35,7 +35,6 @@ float3 rt_bytes3(uint w) {
 // material's record, its tint and its light as the game animates them this step). A draw nothing cooked a record for (a
 // mod's mesh, code-drawn water) has none, and is what its item's own words say: a colour, a roughness, a metalness, an
 // index and an emission. Both give one RtMaterial; nothing after this asks which it was.
-static const float kRtSceneNits = 100.0f;  // the scene's 1.0, cd/m2
 
 struct RtMaterial {
     PbrSurface s;         // its emission in the scene's light
@@ -101,8 +100,8 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         if (pbr_light_is_art(r)) {
             m.light = m.art;
         }
-        m.s.emission /= kRtSceneNits;
-        // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance at the stage's exposure (word 14:
+        m.s.emission /= rt_white();  // the record's cd/m2, in the scene's units
+        // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance over the stage's white (word 14:
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
         // cd/m2 or at 500, and the rock at its shore took none (owner 12-17, lava a genuine light).
@@ -135,7 +134,11 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         const bool glows = shines || body || area;
         const float vertex = (w2.w >> 8u & kRtHitVertexColour) != 0u ? 1.0f : 0.0f;
         m.art = rt_plain_art(shines ? float3(0.0f, 0.0f, 0.0f) : colour, vertex);
-        m.light = rt_plain_art(dark ? colour : own / strength, vertex);
+        // A hot body's three bytes are its light already linear (rt_glue rt_hot_emission_bytes), not the display's value:
+        // its hue is encoded for the art's route, which decodes it, so it is converted once, as on the record's route.
+        const bool hot = (w0.y & kRtItemHot) != 0u && !dark;
+        const float peak = max(own.r, max(own.g, own.b));
+        m.light = rt_plain_art(dark ? colour : hot ? pbr_srgb_encode(own / peak) : own / strength, vertex);
         m.s.albedo = pbr_srgb_decode(m.art.gain);
         m.s.roughness = float(w2.w >> 16u & 255u) / 255.0f;
         m.s.metalness = float(w2.w >> 24u) / 255.0f;
@@ -157,7 +160,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         m.s.scatter = float3(0.0f, 0.0f, 0.0f);
         m.s.film_nm = 0.0f;
         m.s.fibre = 0.0f;
-        const float lit = !glows || (dark && !shines) ? 0.0f : being ? 1.0f : strength;
+        const float lit = !glows || (dark && !shines) ? 0.0f : being ? 1.0f : hot ? peak : strength;
         m.s.emission = float3(lit, lit, lit);
         const uint map = w2.x == 0xFFFFFFFFu ? kPbrNoTexture : (w2.x & kPbrNoTexture) | 1u << 23u | 1u << 25u;
         m.maps = uint4(map, kPbrNoTexture, kPbrNoTexture, map);

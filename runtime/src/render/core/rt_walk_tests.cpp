@@ -458,7 +458,7 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
     far_lamp.id = 2u;
     far_lamp.position[0] = 100000.0f;
     ok &= expect(list.add_lamp(near_lamp, eye) && list.add_lamp(far_lamp, eye), "two lamps");
-    list.finish(100.0f);
+    list.finish(100.0f / 3.14159265f);
     const float up[3] = {0.0f, 1.0f, 0.0f};
     list.grid(up);
     const auto& axis = list.grid_axis();
@@ -507,7 +507,7 @@ bool the_light_grid_lists_each_emitter_where_it_reaches() {
         landmark.kind = n % 4u == 3u ? 2u : 0u;
         full.add_lamp(landmark, eye);
     }
-    full.finish(100.0f);
+    full.finish(100.0f / 3.14159265f);
     full.grid(up);
     const std::span<const std::uint32_t> held = full.grid_words();
     std::size_t held_total = 0u, strongest = 0u, standing_for = 0u, particle_entries = 0u;
@@ -555,7 +555,7 @@ bool a_beam_keeps_its_way_share_and_reach() {
     ok &= expect(!list.add_lamp(dark, eye), "a beam with no share is none");
     ok &= expect(list.emitters().size() == 1u, "one emitter");
     const float shared_before = list.emitters()[0].colour[2];
-    list.finish(rt_stage_exposure(0.2f, 0.5f));
+    list.finish(100.0f / 3.14159265f);
     const RtEmitter& e = list.emitters()[0];
     ok &= expect(e.kind == kRtEmitterBeam && (e.shape & 7u) == kRtShapeBeam, "its kind and shape");
     ok &= expect(e.reach == 1600.0f && e.radius == 150.0f, "finish keeps its reach and radius");
@@ -700,8 +700,8 @@ bool a_cone_of_light_is_measured_and_spreads() {
     spot.candela = 400.0f;
     spot.colour[0] = spot.colour[1] = spot.colour[2] = 1.0f;
     ok &= expect(list.add_lamp(spot, eye), "a spotlight is a light");
-    const float exposure = 100.0f;
-    list.finish(exposure);
+    const float exposure = 100.0f;  // pi W
+    list.finish(exposure / 3.14159265f);
     const RtEmitter& e = list.emitters()[0];
     ok &= expect((e.kind & 0xFFFFu) == kRtEmitterBeam && (e.kind >> 16u) == static_cast<std::uint32_t>(std::lround(cone.spread * 4096.0f)),
                  "its spread in its kind word");
@@ -727,7 +727,7 @@ bool a_cone_of_light_is_measured_and_spreads() {
     std::fill_n(wayless.direction, 3u, 0.0f);
     ok &= expect(!spots.add_lamp(wayless, eye) && spots.emitters().empty(), "a spot with no way is none, and leaves no emitter");
     ok &= expect(spots.add_lamp(lamp, eye), "a spot is a light");
-    spots.finish(exposure);
+    spots.finish(exposure / 3.14159265f);
     const RtEmitter& s = spots.emitters()[0];
     const auto degrees = [](std::uint32_t step) { return static_cast<float>(step) * kRtSpotAngleStep; };
     ok &= expect((s.kind & 0xFFFFu) == kRtEmitterSpot && (s.shape & 7u) == kRtShapeBeam, "its kind and shape");
@@ -758,7 +758,7 @@ bool a_landmark_lamp_reaches_past_the_small_caps() {
     core.id = 0x78;
     core.macro = true;
     ok &= expect(list.add_lamp(big, eye) && list.add_lamp(core, eye), "both are lights");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     const RtEmitter& capped = list.emitters()[0];
     const RtEmitter& landmark = list.emitters()[1];
     ok &= expect(capped.radius == kRtLampMostRadius && capped.reach == kRtLampMostReach, "unmarked: held to a small lamp's caps");
@@ -766,7 +766,7 @@ bool a_landmark_lamp_reaches_past_the_small_caps() {
                  "a landmark keeps its size and reaches past 10,000 units");
     list.begin();
     ok &= expect(list.add_lamp(core, eye) && list.add_lamp(big, eye), "listed again, the other way round");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     ok &= expect(list.emitters()[0].reach > 10000.0f && list.emitters()[1].reach == kRtLampMostReach,
                  "the mark follows its own lamp after a new frame's begin");
     return ok;
@@ -790,9 +790,6 @@ bool the_emitters_are_finished_binned_and_linked() {
     ok &= expect(list.emitters().size() == 1u, "one emitter");
     const RtEmitter& e = list.emitters()[0];
     ok &= expect(e.centre[2] == -1000.0f && e.radius == 25.0f && e.slot == 0xFFFFFFFFu && e.kind == 0u, "its place, size and kind");
-    const float exposure = rt_stage_exposure(0.39f, 1.0f);
-    ok &= expect(exposure > 40.0f && exposure <= 150.0f && rt_stage_exposure(0.0f, 0.0f) == 40.0f &&
-                     rt_stage_exposure(1.0f, 1.0f) == 150.0f, "the exposure lies between space's and a bright day's");
     const auto luma = [](const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
     float overhead[3]{}, low_sun[3]{};
     rt_sun_through_air(1.0f, overhead);
@@ -863,10 +860,10 @@ bool the_emitters_are_finished_binned_and_linked() {
     rt_sky_hue(grey_dome, 0.55f, 2.2f, grey);
     rt_sky_hue(black, 0.55f, 2.2f, none);
     ok &= expect(std::fabs(grey[0] - 1.0f) < 1e-4f && std::fabs(grey[2] - 1.0f) < 1e-4f && none[1] == 1.0f, "a grey or black dome lights grey");
-    list.finish(150.0f);
-    // 150 cd over (150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
+    list.finish(150.0f / 3.14159265f);
+    // 150 cd over (pi W = 150 lux x (0.25 m)^2): 16 times a lit surface's colour at d = 0, so a quarter of it at 2 m, where the
     // game's falloff halves (r^2 / (d^2 + r^2)); reach sqrt(150 / 3) m.
-    ok &= expect(std::fabs(list.emitters()[0].colour[1] - 16.0f) < 1e-3f, "its colour is its light at the source over the exposure");
+    ok &= expect(std::fabs(list.emitters()[0].colour[1] - 16.0f) < 1e-3f, "its colour is its light at the source over pi W");
     ok &= expect(std::fabs(list.emitters()[0].reach - 100.0f * std::sqrt(50.0f)) < 0.1f, "its reach is where it falls under a fiftieth");
     const float ray[4] = {2.0f / 64.0f * 0.5f, -0.5f, -2.0f / 64.0f * 0.5f, 0.5f};  // 64 x 64 pixels, 90 degrees
     list.bin(64u, 64u, ray);
@@ -883,14 +880,14 @@ bool the_emitters_are_finished_binned_and_linked() {
     RtLamp other = lamp;
     other.id = 0x99;
     ok &= expect(list.add_lamp(other, eye) && list.add_lamp(lamp, eye), "two lamps the next frame");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(true);
     ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the frame before's lamp is found at its new place in the list");
     ok &= expect(list.places_before()[3] == 0.0f && list.places_before()[4 + 2] == -1000.0f && list.places_before()[4 + 0] == 0.0f &&
                      list.places_before()[4 + 3] > 0.0f, "where it was before, with its reach; the new one was not there");
     list.begin();
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(false);
     ok &= expect(list.count_before() == 0u && list.emitters().empty(), "a cut links none");
@@ -901,13 +898,13 @@ bool the_emitters_are_finished_binned_and_linked() {
     crossed_b.position[0] = 500.0f;
     list.begin();
     ok &= expect(list.add_lamp(crossed_a, eye), "the first lamp");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(true);
     list.begin();
     ok &= expect(list.add_lamp(crossed_b, eye) && list.add_lamp(crossed_a, eye), "a lamp of the same folded id before it");
     ok &= expect(list.emitters()[0].id == list.emitters()[1].id, "the two fold to one 32-bit id");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     list.link(true);
     ok &= expect(list.count_before() == 1u && list.remap()[0] == 1u, "the lamp before is found as itself, not the other");
@@ -3362,16 +3359,16 @@ bool a_skinned_draw_is_posed_by_its_palette() {
 }  // namespace
 
 // The pak's stage table: each row's numbers by the stage's name in any case, a cell out of its range held to it, an
-// empty cell the default, a stage without a row the defaults; the exposure between a row's limits.
+// empty cell the default, a stage without a row the defaults.
 bool the_stage_rows_are_read() {
     bool ok = true;
     RtStageTable table;
     const std::size_t rows = table.read(
-        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\texposure low\texposure high\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\twater\r\n"
-        "LibraryRoom\tnone\t\t\t\t\t\t\t\t\ta closed room\r\n"
-        "TestA\t0 2 0\t9\t0.01\t0.5\t60\t30\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\tLagoon\r\n"
+        "# notes\r\nstage\tsun\tsun gain\tsun_size\tambient gain\twater clear\tair\tshadow sets\twave scale\tair colour\tnote\twater hue\tsky hue\twater\r\n"
+        "LibraryRoom\tnone\t\t\t\t\t\t\ta closed room\r\n"
+        "TestA\t0 2 0\t9\t0.01\t0.5\t250\t0.000001\tKEEP\t2\t2 0.8 -1\t\t-0.5\t0.25\tLagoon\r\n"
         "TestB\tkey\r\n"
-        "TestC\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tstill\r\n"
+        "TestC\t\t\t\t\t\t\t\t\t\t\t\t\tstill\r\n"
         "\tobject\r\n");
     ok &= expect(rows == 4u && table.size() == 4u, "three named rows are read (a row without a name is not)");
     const RtStage* library = table.find(rt_stage_hash("libraryroom"));
@@ -3381,11 +3378,10 @@ bool the_stage_rows_are_read() {
     const RtStage* a = table.find(rt_stage_hash("TestA"));
     ok &= expect(a != nullptr && a->sun == RtStage::Sun::Fixed && a->direction[1] == 1.0f && a->direction[0] == 0.0f,
                  "a direction toward the sun is a fixed sun, unit length");
-    ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->exposure_low == 60.0f &&
-                     a->exposure_high == 60.0f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
+    ok &= expect(a != nullptr && a->sun_gain == 4.0f && a->sun_size == 0.01f && a->ambient_gain == 0.5f && a->water_clear == 250.0f && a->air == 0.000001f && a->shadow_sets_kept &&
                      a->wave_scale == 1.0f && a->air_colour[0] == 1.0f && a->air_colour[1] == 0.8f && a->air_colour[2] == 0.0f &&
                      a->water_hue == 0.0f && a->sky_hue == 0.25f && a->water_kind == water::WaterKind::Lagoon,
-                 "a cell out of range is held to it; exposure high is never under low; every column is read");
+                 "a cell out of range is held to it; every column is read");
     const RtStage* b = table.find(rt_stage_hash("TestB"));
     ok &= expect(b != nullptr && b->sun == RtStage::Sun::Key && b->wave_scale == kRtStageDefaults.wave_scale && b->water_hue == 1.0f && b->sky_hue == 1.0f && b->water_kind == water::WaterKind::Sea &&
                      b->air_colour[0] == 1.0f &&
@@ -3396,25 +3392,7 @@ bool the_stage_rows_are_read() {
                  "a ball of still water takes its kind's grey loss without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
-    // The owner's night over Star Festival's cooked row (kRtStageLooks): ambient 1.0, the sky's light 0.55 and the moon (sun gain) 0.42
-    // whatever the row says, every other cell the row's; another stage keeps its own gains. Planted: the look not laid over the row.
-    // The ambient a third of what it was: 1.6 on the display's encoding was 1.6^2.4 = 3.1 times the light (rt_records.cpp).
-    RtStageTable night;
-    ok &= expect(night.read("stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\texposure low\n"
-                            "PeachCastleGardenGalaxy\t-0.299 0.906 -0.299\t1.15\t0.0175\t1.6\t3\t40\n"
-                            "OtherGalaxy\t\t1.15\t\t1.6\t3\n") == 2u,
-                 "Star Festival's row and another are read");
-    const RtStage* garden = night.find(rt_stage_hash("PeachCastleGardenGalaxy"));
-    const RtStage* other = night.find(rt_stage_hash("OtherGalaxy"));
-    ok &= expect(garden != nullptr && garden->ambient_gain == 1.0f && garden->sky_gain == 0.55f && garden->sun_gain == 0.42f &&
-                     garden->sun_size == 0.0175f && garden->exposure_low == 40.0f && garden->sun == RtStage::Sun::Fixed,
-                 "Star Festival's night: ambient 1.0, sky 0.55, moon 0.42; the rest as cooked");
-    ok &= expect(std::pow(1.6, 2.4) > 3.0 && std::pow(1.0, 2.4) == 1.0, "the ambient's gain on the display's encoding: 1.6 was 3.1 times the light");
-    ok &= expect(other != nullptr && other->sky_gain == 3.0f && other->sun_gain == 1.15f && other->ambient_gain == 1.6f,
-                 "another stage keeps its row's gains");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
-    ok &= expect(rt_stage_exposure(0.0f, 0.0f, 60.0f, 90.0f) == 60.0f && rt_stage_exposure(1.0f, 1.0f, 60.0f, 90.0f) == 90.0f,
-                 "a stage's exposure lies between its row's limits");
     return ok;
 }
 
@@ -3551,15 +3529,19 @@ bool a_record_reads_back_whole() {
     };
     ok &= expect(std::fabs(channel(0) - 2.0f) < 0.02f && std::fabs(channel(1) - 0.25f) < 0.01f && channel(2) == kRtEmissionMost,
                  "its emission: a channel's square root over the most, held to it");
-    // A hot body at its luminance over a white surface's at the exposure: lava's 500 cd/m2 at 150 lux 10.5, at 40 lux held.
+    // A hot body at its luminance over the stage's white, its colour converted once: lava's 500 cd/m2 at a white of 100
+    // is a luminance of 5, its orange linear (green 0.171 of red, not the encoded 0.45); past what a channel holds (a white
+    // of 20: red 74 of 16) it keeps its hue.
     const float lava[4] = {1.0f, 0.45f, 0.12f, -500.0f};
-    const auto hot = [&](float exposure, unsigned c) {
-        const float root = static_cast<float>(rt_hot_emission_bytes(lava, exposure) >> (8u * c) & 255u) / 255.0f;
+    const auto hot = [&](float white, unsigned c) {
+        const float root = static_cast<float>(rt_hot_emission_bytes(lava, white) >> (8u * c) & 255u) / 255.0f;
         return root * root * kRtEmissionMost;
     };
-    ok &= expect(std::fabs(hot(150.0f, 0) - 10.47f) < 0.15f && std::fabs(hot(150.0f, 1) / hot(150.0f, 0) - 0.45f) < 0.02f &&
-                     hot(40.0f, 0) == kRtEmissionMost,
-                 "a hot body shows the luminance it lights with, over the exposure's white");
+    const auto shows = [&](float white) { return 0.2126f * hot(white, 0) + 0.7152f * hot(white, 1) + 0.0722f * hot(white, 2); };
+    ok &= expect(std::fabs(shows(100.0f) - 5.0f) < 0.15f && std::fabs(hot(100.0f, 1) / hot(100.0f, 0) - 0.171f) < 0.01f,
+                 "a hot body shows the luminance it lights with, over the stage's white, in its own linear hue");
+    ok &= expect(hot(20.0f, 0) == kRtEmissionMost && std::fabs(hot(20.0f, 1) / hot(20.0f, 0) - 0.171f) < 0.01f,
+                 "past a channel's most its hue stays");
     ok &= expect(look.glow[0] == 1.0f && look.glow[1] == 0.5f && look.glow[2] == 0.25f && look.glow[3] == -300.0f,
                  "its glow: colour, then a luminance");
     ok &= expect((look.glow_source & 31u) == 2u && look.glow_source >> 5u == kRtmtGlowName, "its glow's row and rule");

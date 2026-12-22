@@ -125,7 +125,9 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         float3 behind = float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < kLensDraws; ++k) {
             uint seed = rt_seed(uint2(0u, 0u), k, 71u);
+            g_look_eye = true;  // the eye's own view, bent: the drawn sky
             behind += rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
+            g_look_eye = false;
         }
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);

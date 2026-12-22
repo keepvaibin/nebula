@@ -16,6 +16,12 @@
 #include <string_view>
 #include <vector>
 
+// The lamps' falloff, the shaders' own text (runtime/shaders/rt/rt_falloff.hlsli), run here.
+namespace shader_text {
+inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
+#include "../../../shaders/rt/rt_falloff.hlsli"
+}  // namespace shader_text
+
 namespace {
 
 // Every allocation the test process makes, counted (the bin must make none once its scratch is warm).
@@ -342,7 +348,7 @@ void random_scene(Random& random, RtEmitterList& list, std::size_t lamps) {
         lamp.macro = random.next() % 31u == 0u;
         list.add_lamp(lamp, kIdentityEye);
     }
-    list.finish(random.between(40.0f, 150.0f));
+    list.finish(random.between(40.0f, 150.0f) / 3.14159265f);
 }
 
 bool test_same_as_the_sort() {
@@ -397,7 +403,7 @@ bool test_edges() {
     ok &= expect(list.add_lamp(lamp_at(2u, left, top, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp at the first pixel");
     ok &= expect(list.add_lamp(lamp_at(3u, right * 1.6f, 0.0f, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp past the right edge");
     ok &= expect(list.add_lamp(lamp_at(4u, 0.0f, bottom * 1.8f, z, 2.0f, 5.0f, 1u), kIdentityEye), "a lamp past the bottom edge");
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(100u, 50u, ray);
     reference_bin(list.emitters(), 100u, 50u, ray, ref);
     const char* why = "";
@@ -430,7 +436,7 @@ bool test_not_a_number_and_black() {
     ok &= expect(list.add_lamp(black, kIdentityEye), "a black lamp is still a lamp the list keeps");
     const float nan_eye[12] = {std::nanf(""), 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     list.add_lamp(lamp_at(3u, 10.0f, 0.0f, -500.0f, 300.0f, 20.0f, 0u), nan_eye);  // its centre not a number
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     bool black_listed = false, nan_listed = false;
     for (const std::uint32_t n : list.entries()) {
@@ -457,7 +463,7 @@ bool test_not_a_number_and_black() {
     list.bin(0u, 0u, ray);
     ok &= expect(list.tiles().size() == 2u && list.entries().size() == 1u, "a picture of no pixels has no tiles");
     list.begin();
-    list.finish(150.0f);
+    list.finish(150.0f / 3.14159265f);
     list.bin(64u, 64u, ray);
     ok &= expect(list.entries().size() == 1u && list.tiles()[1] == 0u, "no emitters: every tile empty");
     return ok;
@@ -478,7 +484,7 @@ bool test_ties_at_nothing() {
     for (unsigned n = 0; n < 10u; ++n) {
         list.add_lamp(lamp_at(2u + n, -720.0f, 0.0f, -900.0f, 40.0f, 20.0f, 0u), kIdentityEye);
     }
-    list.finish(40.0f);
+    list.finish(40.0f / 3.14159265f);
     list.bin(kWidth, kHeight, ray);
     const auto emitters = list.emitters();
     ok &= expect(emitters.size() == 11u && emitters[0].id == 1u, "eleven lamps, lamp 1 the first");
@@ -542,7 +548,7 @@ void observatory(RtEmitterList& list, float glow_most, float effect_most) {
                               random.between(15.0f, effect_most), random.between(4.0f, 60.0f), 2u);
         list.add_lamp(lamp, kIdentityEye);
     }
-    list.finish(40.0f);
+    list.finish(40.0f / 3.14159265f);
 }
 
 double median_microseconds(std::vector<double> samples) {
@@ -670,7 +676,7 @@ void test_lamps_keep_their_names() {
                 const std::uint64_t id = by_place ? std::uint64_t{place} << 32u | 7u : galaxy::render::core::rt_lamp_id(slot, 3u, 7u, 0u);
                 list.add_lamp(lamp_at(id, 300.0f * static_cast<float>(n) - 1200.0f, 0.0f, -2000.0f, 50.0f, 20.0f, 0u), kIdentityEye);
             }
-            list.finish(100.0f);
+            list.finish(100.0f / 3.14159265f);
             list.link(true);
             if (frame == 0u) {
                 for (const RtEmitter& e : list.emitters()) {
@@ -719,7 +725,7 @@ void test_lamps_keep_their_names() {
         for (const float x : {-400.0f, 400.0f}) {
             twins.add_lamp(lamp_at(5u, x, 0.0f, -2000.0f, 50.0f, 20.0f, 0u), kIdentityEye);
         }
-        twins.finish(100.0f);
+        twins.finish(100.0f / 3.14159265f);
         twins.link(true);
     }
     expect(twins.remap().size() == 2u && twins.remap()[0] == 0u && twins.remap()[1] == 1u, "lamps: two of one name are told apart by their order");
@@ -955,7 +961,7 @@ void test_beam_lists_all_it_lights() {
         if (!expect(list.add_lamp(lamp, kIdentityEye), "a cone of light is a lamp")) {
             return;
         }
-        list.finish(100.0f);
+        list.finish(100.0f / 3.14159265f);
         list.bin(1280u, 720u, ray);
         const RtEmitter& e = list.emitters()[0];
         for (unsigned n = 0; n < 4000u; ++n) {
@@ -981,7 +987,74 @@ void test_beam_lists_all_it_lights() {
     std::printf("cones: %u lit points, %u in no list; %u past the reach from the middle\n", lit, unlisted, past_reach);
 }
 
+// One scale of light: the stage's white W (cd/m2) is 1 in the scene, so a lamp of I candela d metres from a white wall
+// turned to it shows I / (pi W d^2), whatever the lamp's colour, in the lamp list and in the shader that reads it (the
+// same emitter_light lights a pixel, a ray's hit and a mirror's).
+void test_light_is_in_the_stages_white() {
+    const float colours[4][3] = {{1.0f, 1.0f, 1.0f}, {0.1f, 1.0f, 0.1f}, {0.1f, 0.1f, 1.0f}, {1.0f, 0.3f, 0.05f}};
+    for (const float white : {45.0f, 100.0f, 112.0f, 160.0f}) {
+        for (const auto& colour : colours) {
+            RtEmitterList list;
+            list.begin();
+            RtLamp lamp = lamp_at(1u, 0.0f, 0.0f, -1000.0f, 1000.0f, 5.0f, 0u);
+            std::copy_n(colour, 3u, lamp.colour);
+            if (!expect(list.add_lamp(lamp, kIdentityEye), "a lamp of 1,000 candela is a lamp")) {
+                return;
+            }
+            list.finish(white);
+            const RtEmitter& e = list.emitters()[0];
+            const float share = shader_text::rt_lamp_falloff(100.0f * 100.0f, e.radius * e.radius, e.reach * e.reach);
+            const float shows = (0.2126f * e.colour[0] + 0.7152f * e.colour[1] + 0.0722f * e.colour[2]) * share;
+            const float want = 1000.0f / (3.14159265f * white);
+            expect(std::fabs(shows - want) < 0.01f * want, "a lamp of 1,000 candela 1 m from a white wall shows 1000 / (pi W), in any colour");
+        }
+    }
+    // The soft end (Karis 2013): 88 % of the true light at half the reach, none at it, never more than the true light.
+    const float reach = 1000.0f, size = 5.0f;
+    const float true_share = size * size / (500.0f * 500.0f + size * size);
+    expect(std::fabs(shader_text::rt_lamp_falloff(500.0f * 500.0f, size * size, reach * reach) / true_share - 0.879f) < 0.002f,
+           "at half its reach a lamp keeps 88 % of its true light");
+    expect(shader_text::rt_lamp_falloff(reach * reach, size * size, reach * reach) == 0.0f &&
+               shader_text::rt_lamp_falloff(4.0f * reach * reach, size * size, reach * reach) == 0.0f,
+           "no light past the reach");
+    expect(shader_text::rt_lamp_falloff(0.0f, 0.0f, reach * reach) == 0.0f, "a light of no size is none");
+}
+
+// A round glow takes its mesh's true size (a ball of radius 50 is 50, not its bound's 150), a thing of several parts
+// shares its row's candela over them, and a sparkle on a glowing thing adds no lamp of its own.
+void test_each_light_once() {
+    const float ball_lo[3] = {-50.0f, -50.0f, -50.0f}, ball_hi[3] = {50.0f, 50.0f, 50.0f};
+    const float twice[3][4] = {{2.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 2.0f, 0.0f}};
+    const float once[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    expect(std::fabs(galaxy::render::core::rt_round_radius(ball_lo, ball_hi, once) - 50.0f) < 1e-3f &&
+               std::fabs(galaxy::render::core::rt_round_radius(ball_lo, ball_hi, twice) - 100.0f) < 1e-3f,
+           "a ball's radius is its own, under its joint's scale");
+    expect(std::fabs(galaxy::render::core::rt_round_candela(1000.0f, 100.0f) - 3141.59f) < 0.1f,
+           "a ball of 1,000 cd/m2 and 1 m radius gives 1000 pi candela");
+    RtLamp a = lamp_at(1u, 0.0f, 0.0f, 0.0f, 300.0f, 30.0f, 1u), b = lamp_at(2u, 0.0f, 0.0f, 0.0f, 300.0f, 60.0f, 1u),
+           c = lamp_at(3u, 0.0f, 0.0f, 0.0f, 300.0f, 40.0f, 1u), d = lamp_at(4u, 0.0f, 0.0f, 0.0f, 300.0f, 40.0f, 1u);
+    a.slot = b.slot = 7u;
+    c.slot = 8u;
+    d.slot = 9u;
+    RtLamp* lamps[4] = {&a, &b, &c, &d};
+    const float row[4] = {300.0f, 300.0f, 300.0f, 120.0f};
+    galaxy::render::core::rt_share_candela(lamps, row);
+    expect(std::fabs(a.candela - 60.0f) < 1e-3f && std::fabs(b.candela - 240.0f) < 1e-3f, "two parts of one thing share its candela by size");
+    expect(std::fabs(c.candela - 300.0f) < 1e-3f && std::fabs(d.candela - 120.0f) < 1e-3f, "a thing of one part keeps its row's");
+    std::vector<RtLamp> sparks(3u);
+    sparks[0].owned = true;                        // on the glowing body: dropped
+    sparks[0].position[0] = 100.0f;
+    sparks[1].owned = true;                        // far from it: kept
+    sparks[1].position[0] = 900.0f;
+    sparks[2].position[0] = 100.0f;                // not owned: kept
+    const std::array<float, 4> body[1] = {{0.0f, 0.0f, 0.0f, 150.0f}};
+    expect(galaxy::render::core::rt_drop_owned(sparks, body) == 1u && sparks.size() == 2u && sparks[0].position[0] == 900.0f,
+           "a sparkle whose owner's surface shines adds no lamp");
+}
+
 int main() {
+    test_each_light_once();
+    test_light_is_in_the_stages_white();
     test_beam_lists_all_it_lights();
     test_chain_turns_with_its_part();
     test_core_keeps_its_light();

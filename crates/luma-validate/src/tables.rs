@@ -112,7 +112,7 @@ const WATER: [Column; 6] = [
     here("waves", SHARE),
     here("note", Form::Text),
 ];
-const CELESTIAL: [Column; 10] = [
+const CELESTIAL: [Column; 11] = [
     here("stage", Form::Text),
     here("row", Form::Words(&["stage", "interior", "sun", "moon", "lava-sun", "planet-shine", "galaxy-core", "sky-sun", "portal", "phase"])),
     here("toward", Form::Text),
@@ -122,6 +122,7 @@ const CELESTIAL: [Column; 10] = [
     here("turn", Form::Numbers(3, f32::MIN, f32::MAX)),
     here("exposure", Form::Numbers(2, 1.0, 10000.0)),
     here("sky", Form::Numbers(1, 0.0, 10000.0)),
+    here("lighting", Form::Numbers(1, 0.0, 10000.0)),
     here("note", Form::Text),
 ];
 const OLD_MATERIALS: [Column; 17] = [

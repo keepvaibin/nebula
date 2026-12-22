@@ -1,5 +1,5 @@
 //! Ray tracing's two tables of text, cooked into the pak and read by the renderer: `NebulaData/RtStages.tsv` (each
-//! stage's numbers: sun, light gains, exposure, air, how clear its water is) and `NebulaData/RtEffects.tsv` (the
+//! stage's numbers: sun, light gains, air, how clear its water is) and `NebulaData/RtEffects.tsv` (the
 //! particle effects that are lights). The cooker ships data/rt_stages.tsv and data/rt_effects.tsv; a mod pack's
 //! `merge/NebulaData/RtStages.tsv` and `RtEffects.tsv` layer over them (merge).
 //!
@@ -27,12 +27,15 @@ pub enum Table {
 }
 
 /// The columns of a stage table (the `note` says what a picture showed; the renderer does not read it).
-const STAGE_COLUMNS: [&str; 17] = [
-    "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "exposure low", "exposure high", "air", "air colour", "water clear",
+const STAGE_COLUMNS: [&str; 15] = [
+    "stage", "sun", "sun gain", "sun size", "ambient gain", "sky gain", "air", "air colour", "water clear",
     "wave scale", "shadow sets", "note", "water hue", "sky hue", "water",
 ];
+/// Columns a pack's stage table may still carry that no longer do anything, and are left out as it is read: the stage's
+/// white is celestial.tsv's (its exposure).
+const RETIRED_STAGE_COLUMNS: [&str; 2] = ["exposure low", "exposure high"];
 /// The columns of an effect table.
-const EFFECT_COLUMNS: [&str; 5] = ["effect", "class", "luminance", "behaviour", "shape"];
+const EFFECT_COLUMNS: [&str; 6] = ["effect", "class", "luminance", "behaviour", "shape", "owner"];
 
 /// The words of an effect's `class`: what kind of light it is, as the table says it.
 pub const EFFECT_CLASSES: [&str; 23] = [
@@ -174,8 +177,6 @@ fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
         ("sun size", 0.0, 0.2),
         ("ambient gain", 0.0, 4.0),
         ("sky gain", 0.0, 4.0),
-        ("exposure low", 1.0, 10000.0),
-        ("exposure high", 1.0, 10000.0),
         ("air", 0.0, 0.01),
         ("water clear", 1.0, 100000.0),
         ("wave scale", 0.01, 1.0),
@@ -193,10 +194,6 @@ fn check_stage(parsed: &Parsed, row: &Row, at: &str) -> Result<()> {
         if parts.len() != 3 || parts.iter().any(Option::is_none) {
             bail!("{at}: air_colour {air_colour:?} is not three numbers from 0 to 1 (the share of red, green and blue the air scatters)");
         }
-    }
-    let (exposure_low, exposure_high) = (cell("exposure low"), cell("exposure high"));
-    if !exposure_low.is_empty() && !exposure_high.is_empty() && exposure_high.parse::<f32>()? < exposure_low.parse::<f32>()? {
-        bail!("{at}: exposure_high {exposure_high:?} is below exposure_low {exposure_low:?}");
     }
     if !cell("water").is_empty() && !WATER_WORDS.iter().any(|w| cell("water").eq_ignore_ascii_case(w)) {
         bail!("{at}: water {:?} is not one of {}", cell("water"), WATER_WORDS.join(", "));
@@ -241,6 +238,7 @@ pub fn parse(table: Table, text: &str, label: &str, partial: bool) -> Result<Par
     let text = text.trim_start_matches('\u{feff}');
     let mut parsed = Parsed { table, head: Vec::new(), rows: Vec::new() };
     let mut has_head = false;
+    let mut retired: Vec<usize> = Vec::new();  // cells of a pack's retired columns
     for (number, line) in text.lines().enumerate() {
         let (number, line) = (number + 1, line.trim_end_matches('\r'));
         if line.trim().is_empty() || line.starts_with('#') {
@@ -248,7 +246,11 @@ pub fn parse(table: Table, text: &str, label: &str, partial: bool) -> Result<Par
         }
         let cells: Vec<&str> = line.split('\t').collect();
         if !has_head {
-            let names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
+            let mut names: Vec<String> = cells.iter().map(|c| c.trim().to_ascii_lowercase().replace('_', " ")).collect();
+            if partial && table == Table::Stages {
+                retired = (0..names.len()).filter(|&i| RETIRED_STAGE_COLUMNS.contains(&names[i].as_str())).collect();
+                names = names.into_iter().filter(|n| !RETIRED_STAGE_COLUMNS.contains(&n.as_str())).collect();
+            }
             if let Some(unknown) = names.iter().find(|n| !table.columns().contains(&n.as_str())) {
                 let known: Vec<String> = table.columns().iter().map(|c| c.replace(' ', "_")).collect();
                 bail!("{label} line {number}: the column {unknown:?} is not one of {}", known.join(", "));
@@ -265,9 +267,10 @@ pub fn parse(table: Table, text: &str, label: &str, partial: bool) -> Result<Par
             has_head = true;
             continue;
         }
-        if cells.len() > parsed.head.len() {
-            bail!("{label} line {number}: the row has {} cells, the header {} columns", cells.len(), parsed.head.len());
+        if cells.len() > parsed.head.len() + retired.len() {
+            bail!("{label} line {number}: the row has {} cells, the header {} columns", cells.len(), parsed.head.len() + retired.len());
         }
+        let cells: Vec<&str> = cells.iter().enumerate().filter(|(i, _)| !retired.contains(i)).map(|(_, c)| *c).collect();
         let mut row = Row { line: number, cells: cells.iter().map(|c| c.trim().to_string()).collect() };
         row.cells.resize(parsed.head.len(), String::new());
         let key = parsed.cell(&row, table.key()).to_string();
@@ -352,7 +355,7 @@ mod tests {
     use std::io::Write;
 
     const STAGE_HEAD: &str =
-        "stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\texposure low\texposure high\tair\twater clear\twave scale\tshadow sets\tnote\n";
+        "stage\tsun\tsun gain\tsun size\tambient gain\tsky gain\tair\twater clear\twave scale\tshadow sets\tnote\n";
 
     /// What a table is refused for, as its words say it.
     fn refused(table: Table, text: &str, partial: bool) -> String {
@@ -365,9 +368,15 @@ mod tests {
         let stages = parse(Table::Stages, STAGES, "rt_stages.tsv", false).unwrap();
         assert_eq!(stages.rows.len(), 48, "the stages of data/rt_stages.tsv: every stage the game loads");
         assert!(
-            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sun") == "auto" && stages.cell(r, "sky gain") == "1" && stages.cell(r, "ambient gain") == "1.25"),
-            "Ghostly lit by the moon its sky shows, its shade lifted by a balanced fill (owner 12-09; 1.25 over the shade floor)"
+            stages.find("PhantomGalaxy").is_some_and(|r| stages.cell(r, "sun") == "auto"),
+            "Ghostly lit by the moon its sky shows (owner 12-09)"
         );
+        for row in &stages.rows {
+            let gains = [stages.cell(row, "sun gain"), stages.cell(row, "ambient gain"), stages.cell(row, "sky gain")];
+            let night = stages.find("PeachCastleGardenGalaxy").is_some_and(|r| std::ptr::eq(r, row));
+            let want = if night { ["0.42", "1", "0.55"] } else { ["1", "1", "1"] };
+            assert_eq!(gains, want, "one sky and one sun for every stage but Star Festival, whose night is the owner's");
+        }
         assert!(stages.find("EggStarGalaxy").is_some_and(|r| stages.cell(r, "sky gain") == "1" && stages.cell(r, "air") == "0"));
         assert!(stages.find("libraryroom").is_some_and(|r| stages.cell(r, "sun") == "none"));
         assert!(stages.find("OceanRingGalaxy").is_some_and(|r| stages.cell(r, "sun") == "0.002 0.819 0.574"));
@@ -388,6 +397,23 @@ mod tests {
         }
         let flash = effects.find("2pglowactiveloop00").unwrap();
         assert_eq!((effects.cell(flash, "class"), effects.cell(flash, "luminance"), effects.cell(flash, "behaviour")), ("glow or lamp", "300", "steady"));
+    }
+
+    /// Each effect whose light its owner gives (particles_substances.tsv, the surface census's C-12) says so in the
+    /// renderer's table too, the same owners: the renderer adds no lamp for it on them.
+    #[test]
+    fn an_owned_effect_says_its_owner_to_the_renderer() {
+        let substances = crate::cook::materials_table::shipped().unwrap().particles;
+        let effects = parse(Table::Effects, EFFECTS, "rt_effects.tsv", false).unwrap();
+        for p in substances.iter() {
+            if let Some(row) = effects.find(&p.effect) {
+                assert_eq!(effects.cell(row, "owner"), p.owners.join(" "), "{}", p.effect);
+            } else {
+                assert!(p.owners.is_empty(), "{}: owned, and no row of RtEffects.tsv", p.effect);
+            }
+        }
+        let owned = effects.rows.iter().filter(|r| !effects.cell(r, "owner").is_empty()).count();
+        assert_eq!(owned, substances.iter().filter(|p| !p.owners.is_empty()).count());
     }
 
     /// The pak's copy is the shipped table byte for byte, its lines ended by `\n` whatever the checkout's were.
@@ -457,20 +483,15 @@ mod tests {
             (row("A\t\t\t-0.1"), "sun_size \"-0.1\" is not a number from 0 to 0.2"),
             (row("A\t\t\t\t-1"), "ambient_gain \"-1\" is not a number from 0 to 4"),
             (row("A\t\t\t\t\t4.5"), "sky_gain \"4.5\" is not a number from 0 to 4"),
-            (row("A\t\t\t\t\t\t20000"), "exposure_low \"20000\" is not a number from 1 to 10000"),
-            (row("A\t\t\t\t\t\t\t0"), "exposure_high \"0\" is not a number from 1 to 10000"),
-            (row("A\t\t\t\t\t\t\t\t-0.001"), "air \"-0.001\" is not a number from 0 to 0.01"),
-            (row("A\t\t\t\t\t\t\t\t\t200000"), "water_clear \"200000\" is not a number from 1 to 100000"),
+            (row("A\t\t\t\t\t\t-0.001"), "air \"-0.001\" is not a number from 0 to 0.01"),
+            (row("A\t\t\t\t\t\t\t200000"), "water_clear \"200000\" is not a number from 1 to 100000"),
             (row("A\t\t\t\t\t-0.5"), "NebulaData/Rt.tsv line 3 (A): sky_gain \"-0.5\" is not a number from 0 to 4"),
-            (row("A\t\t\t\t\t\t0"), "NebulaData/Rt.tsv line 3 (A): exposure_low \"0\" is not a number from 1 to 10000"),
-            (row("A\t\t\t\t\t\t\t20000"), "NebulaData/Rt.tsv line 3 (A): exposure_high \"20000\" is not a number from 1 to 10000"),
-            (row("A\t\t\t\t\t\t\t\t0.02"), "NebulaData/Rt.tsv line 3 (A): air \"0.02\" is not a number from 0 to 0.01"),
-            (row("A\t\t\t\t\t\t\t\t\t0.5"), "NebulaData/Rt.tsv line 3 (A): water_clear \"0.5\" is not a number from 1 to 100000"),
-            (row("A\t\t\t\t\t\t\t\t\tclear"), "NebulaData/Rt.tsv line 3 (A): water_clear \"clear\" is not a number"),
-            (row("A\t\t\t\t\t\t\t\t\tNaN"), "water_clear \"NaN\" is not a number"),
-            (row("A\t\t\t\t\t\t200\t100"), "NebulaData/Rt.tsv line 3 (A): exposure_high \"100\" is below exposure_low \"200\""),
-            (row("A\t\t\t\t\t\t\t\t\t\t0"), "NebulaData/Rt.tsv line 3 (A): wave_scale \"0\" is not a number from 0.01 to 1"),
-            (row("A\t\t\t\t\t\t\t\t\t\t\tyes"), "NebulaData/Rt.tsv line 3 (A): shadow_sets \"yes\" is not keep or empty"),
+            (row("A\t\t\t\t\t\t0.02"), "NebulaData/Rt.tsv line 3 (A): air \"0.02\" is not a number from 0 to 0.01"),
+            (row("A\t\t\t\t\t\t\t0.5"), "NebulaData/Rt.tsv line 3 (A): water_clear \"0.5\" is not a number from 1 to 100000"),
+            (row("A\t\t\t\t\t\t\tclear"), "NebulaData/Rt.tsv line 3 (A): water_clear \"clear\" is not a number"),
+            (row("A\t\t\t\t\t\t\tNaN"), "water_clear \"NaN\" is not a number"),
+            (row("A\t\t\t\t\t\t\t\t0"), "NebulaData/Rt.tsv line 3 (A): wave_scale \"0\" is not a number from 0.01 to 1"),
+            (row("A\t\t\t\t\t\t\t\t\tyes"), "NebulaData/Rt.tsv line 3 (A): shadow_sets \"yes\" is not keep or empty"),
             ("stage\twater hue\tsky hue\nA\t1.5\t\n".into(), "NebulaData/Rt.tsv line 2 (A): water_hue \"1.5\" is not a number from 0 to 1"),
             ("stage\twater hue\tsky hue\nA\t\t-1\n".into(), "NebulaData/Rt.tsv line 2 (A): sky_hue \"-1\" is not a number from 0 to 1"),
             ("# only a note\n".into(), "NebulaData/Rt.tsv: no header row"),
@@ -579,13 +600,12 @@ mod tests {
         assert!(got.contains("NebulaData/RtStages.tsv line 1: the column \"dust\" is not one of"), "{got}");
         let got = said(Table::Stages, "stage\tair\nA\t0.001\n", "stage\twater clear\nA\t5\n");
         assert!(got.contains("NebulaData/RtStages.tsv: the column \"water_clear\" is not one of the game's table"), "{got}");
-        // The row as it comes to be with the game's cells: a new effect without a luminance is no light; a pack's
-        // exposure_low above the game's exposure_high.
+        // A pack made before the exposure columns went still merges: they are left out.
+        let stages = merged(Table::Stages, "stage\tair\nA\t0\n", &["stage\texposure low\tair\texposure_high\nA\t40\t0.001\t150\n"]);
+        assert_eq!(stages, "stage\tair\nA\t0.001\n");
+        // The row as it comes to be with the game's cells: a new effect without a luminance is no light.
         let got = said(Table::Effects, GAME_EFFECTS, "effect\tclass\nMySpark\twater\n");
         assert!(got.starts_with("NebulaData/RtStages.tsv line 2 (MySpark): a row needs a luminance"), "{got}");
-        let game = "stage\texposure low\texposure high\nA\t40\t150\n";
-        let got = said(Table::Stages, game, "stage\texposure low\nA\t300\n");
-        assert!(got.starts_with("NebulaData/RtStages.tsv line 2 (A): exposure_high \"150\" is below exposure_low \"300\""), "{got}");
         // The game's own table is read as the shipped one is.
         let got = said(Table::Stages, "stage\tair\nA\t7\n", "stage\tair\nA\t0.001\n");
         assert!(got.contains("the game's NebulaData/RtStages.tsv line 2 (A): air \"7\""), "{got}");

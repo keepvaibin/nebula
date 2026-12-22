@@ -236,7 +236,9 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
         // river behind it is seen, its surface mirroring the sky. Past no clear face at all, the look met the river's
         // bed under it as if dry, a navy band along the top of Beach Bowl's fall where the game paints it bright.
         g_look_no_glass = g_look_bare;
+        g_look_eye = true;  // seen through: the drawn sky
         k.l = rt_look(at_, dir, max(whole - run, 1.0f), cone, solid && !waters ? 0u : kClearFaces, !solid);
+        g_look_eye = false;
         g_look_no_glass = false;
         if (!g_past_copy || !k.l.hit || (g_items.Load(g_at.x + k.l.h.item * kItemBytes + 92u) & kRtOpticsPastCopy) == 0u ||
             again + 1u == kPastCopyLooks) {
@@ -609,7 +611,9 @@ static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
 // face, kGemWrap of it held on the side turned away (light enters every facet and scatters through the stone), and
 // forward through the stone toward the eye, kGemForward of it, sharpening as the eye looks into the sun
 // (Henyey-Greenstein's forward lobe, its cube: g near 0.6); the stage's lamps (the light grid: coins, Mario's spin,
-// Star Bits) and the sky's light, the sky's mean at least (a stone in deep space by its nebula, never black). Every
+// Star Bits) and the light about the face: the radiance cache's where it holds it (a crystal in a cave takes the
+// cave's light, each facet what it faces, not an open sky it cannot see), else the lighting sky's mean (a stone in
+// deep space by its sky's glow, never black). Every
 // gem, whatever its program sums: the game marks its crystals unlit (item word 1 without kItemLit) because it fakes
 // their shading with a painted sphere map the tracer does not draw; taken whole as their light, Space Junk's
 // octagonal tube read a flat matte teal with no facet lit apart from the next.
@@ -618,7 +622,12 @@ float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;
     const float wrap = kGemWrap + (1.0f - kGemWrap) * saturate(dot(n, rt_sun_about(n)));
     const float forward = kGemForward * pow(saturate(dot(look, rt_sun_about(look))), 3.0f);
-    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + max(max(g_sky_light.rgb, 0.0f), rt_sky_mean());
+#if RT_TRANSMIT_REFERENCE
+    const float3 about = rt_sky_mean();
+#else
+    const float3 about = max(rt_sharc_find_smooth(at, n, rt_sky_mean()), 0.0f);
+#endif
+    return sun * (wrap + forward) + rt_grid_light_whole(at, n, 0xFFFFFFFFu, true) + about;
 }
 // The share of its waves' turn water gives what lies under it (the turn its rippled face gives past its facet's). Whole,
 // Fish Tunnel's fish broke into scattered fragments and Sea Slide's rock into strips, where the game's water draw
@@ -832,7 +841,7 @@ void transmit_pixel(uint3 id, bool lone) {
         // its way out; the mirror's: the deep water's own light), never nothing. A branch neither estimate can see (a
         // dark sky over lit things) is traced.
         const bool window = mirror_share < 1.0f;
-        const float3 window_pre = rt_sky_light(out_dir);
+        const float3 window_pre = rt_sky_picture(out_dir);
         const float3 mirror_pre = under_fill(1.0e30f, under_sun.xxx);
         InterfacePaths paths;
         paths.fresnel = mirror_share;
@@ -1426,7 +1435,7 @@ void transmit_pixel(uint3 id, bool lone) {
         if (trapped) {
             shade = false;
         } else if (!shade && traced) {
-            seen = under_glass ? rt_under_scattered(1.0e30f, sun_v) : rt_sky_light(dir);
+            seen = under_glass ? rt_under_scattered(1.0e30f, sun_v) : rt_sky_picture(dir);
         }
         // Water: how far its way goes to the open water's own colour (bottomless).
         // Out through its own far face onto no solid or cut-out thing: a body of water in the open (a ring of it, a
@@ -1451,7 +1460,7 @@ void transmit_pixel(uint3 id, bool lone) {
             rt_hit_read(last.l.read_item, last.l.read_triangle, last.l.read_where, last.l.read_t, last.l.read_origin,
                         last.l.read_dir, last.l.read_cone, h);
             if (last.l.pending_dome) {
-                last.l.shown = rt_dome_light(h);
+                last.l.shown = last.l.eye ? rt_dome_drawn(h) : rt_dome_light(h);
             } else {
                 last.l.h = h;
             }
