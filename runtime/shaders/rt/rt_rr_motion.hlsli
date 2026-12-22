@@ -69,4 +69,21 @@ float rr_mirror_share(float roughness) {
     return smooth_ * (sqrt(smooth_) + saturate(roughness));
 }
 
+// A rough face sends one ray of its lobe a frame, and beside a ray that met a wall at 80 stands one that met nothing: by each
+// ray's own length the picture's motion jumped from pixel to pixel. So what the rays near a pixel met is taken together, the
+// more the wider the lobe: not at all under kRrLobeLeast, whole from kRrLobeWhole.
+static const float kRrLobeLeast = 0.25f, kRrLobeWhole = 0.35f;
+float rr_lobe_held(float roughness) {
+    return smoothstep(kRrLobeLeast, kRrLobeWhole, roughness);
+}
+// Lengths are taken together by how far the eye's step moves an image: one over its distance from the eye, `eye` to the face and
+// `way` on from it (`none` or more: it met nothing, and its image does not move). A mean of the lengths would be the misses' alone.
+float rr_parallax(float eye, float way, float none) {
+    return way >= none ? 0.0f : 1.0f / max(eye + way, 1e-3f);
+}
+// The length that moves as `parallax` says, at most `none`.
+float rr_parallax_way(float eye, float parallax, float none) {
+    return parallax * (eye + none) <= 1.0f ? none : max(1.0f / parallax - eye, 0.0f);
+}
+
 #endif

@@ -647,7 +647,7 @@ public:
             return failed("frame token");
         }
         sl::Constants constants{};
-        streamline_common::fill_constants(constants, in);
+        streamline_common::fill_constants(constants, in, camera_);
         // Ray Reconstruction where the tracer left this frame's guides; a frame without them (the title, a menu: the
         // tracer did not run) takes DLSS alone.
         if (rr_ && std::exchange(guides_.valid, false) && guides_.light != nullptr && guides_.light_out != nullptr) {
@@ -664,9 +664,10 @@ public:
             options_.mode = mode_;
             options_.outputWidth = in.output_width;
             options_.outputHeight = in.output_height;
-            // The scene target is display values without an exposure value; past white with HDR output.
+            // The scene target is display values, past white with HDR output: exposed already, so DLSS works out no exposure
+            // of its own, which a flash or a lamp coming into view would pump.
             options_.colorBuffersHDR = wide_ ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-            options_.useAutoExposure = sl::Boolean::eTrue;
+            options_.useAutoExposure = sl::Boolean::eFalse;
             if (g_api.dlss_set_options(viewport_, options_) != sl::Result::eOk) {
                 options_.outputWidth = 0u;
                 return failed("options");
@@ -683,11 +684,12 @@ public:
         sl::Extent upscaled{};
         upscaled.width = in.output_width;
         upscaled.height = in.output_height;
+        // Evaluated right below, on the same list, with nothing written between: no copy of them is needed.
         const sl::ResourceTag tags[] = {
-            sl::ResourceTag(&color, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&output, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eOnlyValidNow, &upscaled),
-            sl::ResourceTag(&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eOnlyValidNow, &render)};
+            sl::ResourceTag(&color, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&output, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &upscaled),
+            sl::ResourceTag(&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
         if (g_api.set_tag_for_frame(*token, viewport_, tags, 4u, in.list) != sl::Result::eOk) {
             return failed("tags");
         }
@@ -722,7 +724,6 @@ private:
         if (!streamline::dlss_rr_supported()) {
             return failed("ray reconstruction not supported");
         }
-        streamline_common::rr_projection(constants, in);
         if (g_api.set_constants(constants, token, viewport_) != sl::Result::eOk) {
             return failed("ray reconstruction constants");
         }
@@ -764,8 +765,7 @@ private:
         sl::Resource hit(sl::ResourceType::eTex2d, guides.hit_distance, kRead);
         sl::Resource diffuse_hit(sl::ResourceType::eTex2d, guides.diffuse_hit_distance, kRead);
         sl::Resource specular_motion(sl::ResourceType::eTex2d, guides.specular_motion, kRead);
-        // The reactive mask (rt_reactive.hlsl: a changed lamp or reflection, foam, the blended draws' alpha) as the
-        // bias toward this frame's colour, so a flash or the scrolling foam leaves no trail.
+        // The reactive mask as the bias toward this frame's colour: what moves with no motion to give (rt_reactive.hlsl).
         sl::Resource bias(sl::ResourceType::eTex2d, in.reactive, target);
         sl::Extent render{};
         render.width = in.render_width;
@@ -774,17 +774,17 @@ private:
         upscaled.width = in.output_width;
         upscaled.height = in.output_height;
         const sl::ResourceTag tags[] = {
-            sl::ResourceTag(&color, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&output, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eOnlyValidNow, &upscaled),
-            sl::ResourceTag(&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&diffuse, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&specular, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&normal, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&diffuse_hit, sl::kBufferTypeDiffuseHitDistance, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eOnlyValidNow, &render),
-            sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eOnlyValidNow, &render)};
+            sl::ResourceTag(&color, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&output, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &upscaled),
+            sl::ResourceTag(&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&diffuse, sl::kBufferTypeAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&specular, sl::kBufferTypeSpecularAlbedo, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&normal, sl::kBufferTypeNormalRoughness, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&hit, sl::kBufferTypeSpecularHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&diffuse_hit, sl::kBufferTypeDiffuseHitDistance, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&specular_motion, sl::kBufferTypeSpecularMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &render),
+            sl::ResourceTag(&bias, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &render)};
         const std::uint32_t tag_count = in.reactive != nullptr ? 11u : 10u;
         if (g_api.set_tag_for_frame(token, viewport_, tags, tag_count, in.list) != sl::Result::eOk) {
             return failed("ray reconstruction tags");
@@ -818,6 +818,7 @@ private:
     std::uint64_t recorded_count_ = 0u, refused_count_ = 0u;  // evaluations Streamline recorded, and refusals at any step
     sl::DLSSMode mode_;
     sl::DLSSOptions options_{};
+    streamline_common::CameraHistory camera_;
     const char* reported_[16] = {};
     bool rr_ = false;
     bool wide_ = false;  // the colour holds light past white (colorBuffersHDR)

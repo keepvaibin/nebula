@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <utility>
 
 namespace galaxy::render::streamline_common {
@@ -106,50 +107,6 @@ inline void identity(sl::float4x4& m) {
     }
 }
 
-// Motion vectors are dense (camera motion included): the matrices only describe the projection.
-template <typename Inputs>
-void fill_constants(sl::Constants& constants, const Inputs& in) {
-    const float aspect = static_cast<float>(in.output_width) / static_cast<float>(std::max(in.output_height, 1u));
-    const float y_scale = 1.0f / std::tan(0.5f * in.fov_y);
-    identity(constants.cameraViewToClip);
-    constants.cameraViewToClip[0].x = y_scale / aspect;
-    constants.cameraViewToClip[1].y = y_scale;
-    identity(constants.clipToCameraView);
-    constants.clipToCameraView[0].x = aspect / y_scale;
-    constants.clipToCameraView[1].y = 1.0f / y_scale;
-    identity(constants.clipToLensClip);
-    identity(constants.clipToPrevClip);
-    identity(constants.prevClipToClip);
-    constants.jitterOffset = sl::float2(in.jitter_x, in.jitter_y);
-    constants.mvecScale = sl::float2(1.0f / static_cast<float>(in.render_width), 1.0f / static_cast<float>(in.render_height));
-    constants.cameraPinholeOffset = sl::float2(0.0f, 0.0f);
-    constants.cameraPos = sl::float3(0.0f, 0.0f, 0.0f);
-    constants.cameraUp = sl::float3(0.0f, 1.0f, 0.0f);
-    constants.cameraRight = sl::float3(1.0f, 0.0f, 0.0f);
-    constants.cameraFwd = sl::float3(0.0f, 0.0f, 1.0f);
-    if (in.view_known) {
-        // The view's rows are the camera's right, up and back in world space (orthonormal for the game's cameras); its
-        // position is -R^T t. Frame generation's scene change detection reads them.
-        const auto& v = in.view;
-        constants.cameraRight = sl::float3(v[0], v[1], v[2]);
-        constants.cameraUp = sl::float3(v[4], v[5], v[6]);
-        constants.cameraFwd = sl::float3(-v[8], -v[9], -v[10]);
-        constants.cameraPos = sl::float3(-(v[0] * v[3] + v[4] * v[7] + v[8] * v[11]), -(v[1] * v[3] + v[5] * v[7] + v[9] * v[11]),
-                                         -(v[2] * v[3] + v[6] * v[7] + v[10] * v[11]));
-    }
-    constants.cameraNear = in.camera_near;
-    constants.cameraFar = in.camera_far;
-    constants.cameraFOV = in.fov_y;
-    constants.cameraAspectRatio = aspect;
-    constants.depthInverted = sl::Boolean::eTrue;
-    constants.cameraMotionIncluded = sl::Boolean::eTrue;
-    constants.motionVectors3D = sl::Boolean::eFalse;
-    constants.reset = in.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-    constants.orthographicProjection = sl::Boolean::eFalse;
-    constants.motionVectorsDilated = sl::Boolean::eFalse;
-    constants.motionVectorsJittered = sl::Boolean::eFalse;
-}
-
 // A world-to-eye matrix (rows 3x4, the eye looking down -z) as Streamline's camera space (+z ahead), for row
 // vectors (v' = v M), and its inverse.
 inline void camera_matrices(const float (&view)[12], sl::float4x4& world_to_view, sl::float4x4& view_to_world) {
@@ -179,22 +136,125 @@ inline void camera_matrices(const float (&view)[12], sl::float4x4& world_to_view
     }
 }
 
-// The eye's projection for DLSS Ray Reconstruction, which reads the specular hit distance through it: Streamline's
-// camera space (+z ahead), reversed depth.
+// The eye's projection, without the jitter: Streamline's camera space (+z ahead) to clip space, reversed depth, and back.
 template <typename Inputs>
-void rr_projection(sl::Constants& constants, const Inputs& in) {
+void projection(sl::float4x4& view_to_clip, sl::float4x4& clip_to_view, const Inputs& in) {
     const float aspect = static_cast<float>(in.output_width) / static_cast<float>(std::max(in.output_height, 1u));
     const float y_scale = 1.0f / std::tan(0.5f * in.fov_y);
     const float n = in.camera_near, f = in.camera_far;
     const float b = n * f / std::max(f - n, 1e-6f), a = -n / std::max(f - n, 1e-6f);
-    constants.cameraViewToClip[0] = sl::float4(y_scale / aspect, 0.0f, 0.0f, 0.0f);
-    constants.cameraViewToClip[1] = sl::float4(0.0f, y_scale, 0.0f, 0.0f);
-    constants.cameraViewToClip[2] = sl::float4(0.0f, 0.0f, a, 1.0f);
-    constants.cameraViewToClip[3] = sl::float4(0.0f, 0.0f, b, 0.0f);
-    constants.clipToCameraView[0] = sl::float4(aspect / y_scale, 0.0f, 0.0f, 0.0f);
-    constants.clipToCameraView[1] = sl::float4(0.0f, 1.0f / y_scale, 0.0f, 0.0f);
-    constants.clipToCameraView[2] = sl::float4(0.0f, 0.0f, 0.0f, 1.0f / b);
-    constants.clipToCameraView[3] = sl::float4(0.0f, 0.0f, 1.0f, -a / b);
+    view_to_clip[0] = sl::float4(y_scale / aspect, 0.0f, 0.0f, 0.0f);
+    view_to_clip[1] = sl::float4(0.0f, y_scale, 0.0f, 0.0f);
+    view_to_clip[2] = sl::float4(0.0f, 0.0f, a, 1.0f);
+    view_to_clip[3] = sl::float4(0.0f, 0.0f, b, 0.0f);
+    clip_to_view[0] = sl::float4(aspect / y_scale, 0.0f, 0.0f, 0.0f);
+    clip_to_view[1] = sl::float4(0.0f, 1.0f / y_scale, 0.0f, 0.0f);
+    clip_to_view[2] = sl::float4(0.0f, 0.0f, 0.0f, 1.0f / b);
+    clip_to_view[3] = sl::float4(0.0f, 0.0f, 1.0f, -a / b);
+}
+
+// a then b, for row vectors (v' = v a b), in doubles: a world position is tens of thousands of units, a frame's step one.
+struct Matrix {
+    double m[4][4] = {};
+};
+inline Matrix matrix(const sl::float4x4& from) {
+    Matrix to;
+    for (unsigned r = 0u; r < 4u; ++r) {
+        const sl::float4& row = from[r];
+        const double cells[4] = {row.x, row.y, row.z, row.w};
+        std::copy(cells, cells + 4, to.m[r]);
+    }
+    return to;
+}
+inline Matrix operator*(const Matrix& a, const Matrix& b) {
+    Matrix to;
+    for (unsigned r = 0u; r < 4u; ++r) {
+        for (unsigned c = 0u; c < 4u; ++c) {
+            for (unsigned k = 0u; k < 4u; ++k) {
+                to.m[r][c] += a.m[r][k] * b.m[k][c];
+            }
+        }
+    }
+    return to;
+}
+inline void store(sl::float4x4& to, const Matrix& from) {
+    for (unsigned r = 0u; r < 4u; ++r) {
+        to[r] = sl::float4(static_cast<float>(from.m[r][0]), static_cast<float>(from.m[r][1]), static_cast<float>(from.m[r][2]),
+                           static_cast<float>(from.m[r][3]));
+    }
+}
+
+// The camera of an upscaler's last evaluation, for Constants::clipToPrevClip and its inverse (sl_consts.h: clipToView *
+// viewToViewPrev * viewToClipPrev, no jitter in any). One an upscaler: each has a history of its own. Identity where there
+// is no frame before (the first, a cut, a scene whose camera is not known).
+class CameraHistory {
+public:
+    template <typename Inputs>
+    void step(sl::Constants& constants, const Inputs& in) {
+        identity(constants.clipToPrevClip);
+        identity(constants.prevClipToClip);
+        if (!in.view_known) {
+            prev_valid_ = false;
+            return;
+        }
+        float view[12];
+        std::copy(std::begin(in.view), std::end(in.view), view);
+        sl::float4x4 world_to_view, view_to_world;
+        camera_matrices(view, world_to_view, view_to_world);
+        if (prev_valid_ && !in.reset) {
+            store(constants.clipToPrevClip, matrix(constants.clipToCameraView) * matrix(view_to_world) * matrix(prev_world_to_view_) *
+                                                matrix(prev_view_to_clip_));
+            store(constants.prevClipToClip, matrix(prev_clip_to_view_) * matrix(prev_view_to_world_) * matrix(world_to_view) *
+                                                matrix(constants.cameraViewToClip));
+        }
+        prev_world_to_view_ = world_to_view;
+        prev_view_to_world_ = view_to_world;
+        prev_view_to_clip_ = constants.cameraViewToClip;
+        prev_clip_to_view_ = constants.clipToCameraView;
+        prev_valid_ = true;
+    }
+
+private:
+    sl::float4x4 prev_world_to_view_, prev_view_to_world_;  // the two of camera_matrices
+    sl::float4x4 prev_view_to_clip_, prev_clip_to_view_;    // the two of projection
+    bool prev_valid_ = false;
+};
+
+// Motion vectors are dense (camera motion included). `camera` is the upscaler's own: what its last evaluation was given.
+template <typename Inputs>
+void fill_constants(sl::Constants& constants, const Inputs& in, CameraHistory& camera) {
+    const float aspect = static_cast<float>(in.output_width) / static_cast<float>(std::max(in.output_height, 1u));
+    projection(constants.cameraViewToClip, constants.clipToCameraView, in);
+    identity(constants.clipToLensClip);
+    camera.step(constants, in);
+    constants.jitterOffset = sl::float2(in.jitter_x, in.jitter_y);
+    constants.mvecScale = sl::float2(1.0f / static_cast<float>(in.render_width), 1.0f / static_cast<float>(in.render_height));
+    constants.cameraPinholeOffset = sl::float2(0.0f, 0.0f);
+    constants.cameraPos = sl::float3(0.0f, 0.0f, 0.0f);
+    constants.cameraUp = sl::float3(0.0f, 1.0f, 0.0f);
+    constants.cameraRight = sl::float3(1.0f, 0.0f, 0.0f);
+    constants.cameraFwd = sl::float3(0.0f, 0.0f, 1.0f);
+    if (in.view_known) {
+        // The view's rows are the camera's right, up and back in world space (orthonormal for the game's cameras); its
+        // position is -R^T t. Frame generation's scene change detection reads them.
+        const auto& v = in.view;
+        constants.cameraRight = sl::float3(v[0], v[1], v[2]);
+        constants.cameraUp = sl::float3(v[4], v[5], v[6]);
+        constants.cameraFwd = sl::float3(-v[8], -v[9], -v[10]);
+        constants.cameraPos = sl::float3(-(v[0] * v[3] + v[4] * v[7] + v[8] * v[11]), -(v[1] * v[3] + v[5] * v[7] + v[9] * v[11]),
+                                         -(v[2] * v[3] + v[6] * v[7] + v[10] * v[11]));
+    }
+    constants.cameraNear = in.camera_near;
+    constants.cameraFar = in.camera_far;
+    constants.cameraFOV = in.fov_y;
+    constants.cameraAspectRatio = aspect;
+    constants.depthInverted = sl::Boolean::eTrue;
+    constants.cameraMotionIncluded = sl::Boolean::eTrue;
+    constants.motionVectors3D = sl::Boolean::eFalse;
+    constants.reset = in.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    constants.orthographicProjection = sl::Boolean::eFalse;
+    constants.motionVectorsDilated = sl::Boolean::eFalse;
+    constants.motionVectorsJittered = sl::Boolean::eFalse;
 }
 
 }  // namespace galaxy::render::streamline_common
