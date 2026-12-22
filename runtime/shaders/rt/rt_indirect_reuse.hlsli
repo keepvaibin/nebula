@@ -38,11 +38,13 @@ struct GiOther {
     bool sure;  // its sample was found in sight from here lately: no ray asks again this frame
 };
 
-// Whether a pixel takes its own kept sample for one still in sight this frame: three frames in four (below Ultra). A quarter of the squares of
+// Whether a pixel takes its own kept sample for one still in sight this frame: three of its rays in four (below Ultra). A quarter of the squares of
 // eight ask in each, every one once in four: what comes to stand before a sample is found within as many. A whole square at once, for the
-// card walks its pixels together: one ray among them costs near what all of theirs do.
-bool gi_sure(uint x, uint y, uint frame) {
-    return (((x >> 3u) + (y >> 3u) * 2u + frame) & 3u) != 0u;
+// card walks its pixels together: one ray among them costs near what all of theirs do. `halved`: the checkerboard, where a pixel has its ray every other
+// frame; the squares' turn goes by pairs of frames there. By the frame alone a square's turn fell on the same half of its pixels every time, and the
+// other half never asked: light from behind what had come between stood on them for as long as the sample was kept.
+bool gi_sure(uint x, uint y, uint frame, bool halved) {
+    return (((x >> 3u) + (y >> 3u) * 2u + (halved ? frame >> 1u : frame)) & 3u) != 0u;
 }
 
 // The target at a receiver: the sample's light by the receiver's facing to it.
