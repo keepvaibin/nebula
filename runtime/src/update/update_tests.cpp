@@ -526,24 +526,47 @@ int main(int argc, char** argv) {
         write(root / "content" / "game.pak", "the game");
         write(root / "mods" / "one" / "options.json", "{}");
         write(root / "mods" / "one" / "big.bin", std::string((1u << 20u) + 1u, 'x'));
+        // The copies, newest first; `age` makes one look `hours` old.
+        const auto copies = [&] {
+            std::vector<std::pair<fs::file_time_type, fs::path>> found;
+            for (const fs::directory_entry& entry : fs::directory_iterator(root / "update-backup")) found.emplace_back(entry.last_write_time(), entry.path());
+            std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            std::vector<fs::path> paths;
+            for (const auto& [time, path] : found) paths.push_back(path);
+            return paths;
+        };
+        const auto age = [&](const fs::path& copy, int hours) {
+            fs::last_write_time(copy, fs::file_time_type::clock::now() - std::chrono::hours(hours), missing);
+        };
         detail::keep_player_data(root, "2.0.0");
-        const fs::path aside = root / "update-backup" / "2.0.0";
+        check(copies().size() == 1u && copies()[0].filename().string().rfind("2.0.0_", 0) == 0, "a copy named for the running version and the time");
+        const fs::path aside = copies().empty() ? root / "none" : copies()[0];
         check(read_file(aside / "saves" / "GameData.bin") == "a save" && read_file(aside / "settings" / "config.ini") == "look=original" &&
                   read_file(aside / "stats.ini") == "time=1" && read_file(aside / "mods" / "one" / "options.json") == "{}",
-              "the saves, the settings and the mods' small files are copied under the running version's name");
-        check(!fs::exists(aside / "content", missing) && !fs::exists(aside / "mods" / "one" / "big.bin", missing) &&
-                  !fs::exists(root / "update-backup" / "2.0.0.partial", missing),
+              "the saves, the settings and the mods' small files are copied");
+        check(!fs::exists(aside / "content", missing) && !fs::exists(aside / "mods" / "one" / "big.bin", missing) && copies().size() == 1u,
               "the prepared game and large files are not, and no half copy is left");
         write(root / "saves" / "GameData.bin", "a later save");
+        age(aside, 48);
         detail::keep_player_data(root, "2.0.0");
-        check(read_file(aside / "saves" / "GameData.bin") == "a save", "a second try of the update keeps the first copy");
-        fs::last_write_time(aside, fs::last_write_time(aside, missing) - std::chrono::hours(48), missing);
+        check(copies().size() == 2u && read_file(copies()[0] / "saves" / "GameData.bin") == "a later save" &&
+                  read_file(aside / "saves" / "GameData.bin") == "a save",
+              "a second update from the same version keeps a copy of the later saves too, and the first");
+        const fs::path second = copies()[0];
+        age(second, 47);
+        detail::keep_player_data(root, "2.0.0");
+        check(copies().size() == 2u && !fs::exists(second, missing) && fs::exists(aside, missing),
+              "with nothing changed the new copy takes the place of the one before, not of an older one");
+        age(copies()[0], 46);
+        write(root / "update-backup" / "my copy" / "GameData.bin", "the player's own");
+        write(root / "update-backup" / "1.9.0" / "saves" / "GameData.bin", "from before the times in the names");
+        age(root / "update-backup" / "1.9.0", 100);
+        age(root / "update-backup" / "my copy", 200);
+        write(root / "saves" / "GameData.bin", "a third save");
         detail::keep_player_data(root, "2.1.0");
-        fs::last_write_time(root / "update-backup" / "2.1.0", fs::last_write_time(aside, missing) + std::chrono::hours(24), missing);
-        detail::keep_player_data(root, "2.2.0");
-        check(!fs::exists(aside, missing) && fs::exists(root / "update-backup" / "2.1.0", missing) &&
-                  read_file(root / "update-backup" / "2.2.0" / "saves" / "GameData.bin") == "a later save",
-              "the two newest copies stay");
+        check(!fs::exists(root / "update-backup" / "1.9.0", missing) && fs::exists(aside, missing) && copies().size() == 4u &&
+                  fs::exists(root / "update-backup" / "my copy", missing),
+              "the three newest copies stay; a folder of the player's own is left");
         detail::keep_player_data(root, "../out");
         check(!fs::exists(root / "out", missing), "a version is never a path");
         detail::keep_player_data(data / "nothing-here", "2.0.0");
@@ -581,6 +604,12 @@ int main(int argc, char** argv) {
         check(detail::versioned_root(data / "elsewhere").empty(), "a program in no such folder is not one");
         std::string why;
         check(restart_launcher(root / "versions" / "2.0.0").empty(), "no update: a restart is the same program again");
+        // What the player put under versions/: a folder of their own, and a file beside an old version's program.
+        write(root / "versions" / "1.9.0" / "nebula-import", "older importer");
+        write(root / "versions" / "1.9.0" / "my notes.txt", "the player's");
+        write(root / "versions" / "screenshots" / "star.png", "a picture");
+        write(package / "files" / "README.md", "read me");
+        write(package / "files" / "nebula-import", "new importer");
         const bool took = detail::install_versioned(root, package, "2.0.0", why);
         check(took, "the folder install takes the package (" + why + ")");
         check(restart_launcher(root / "versions" / "2.0.0") == root / "nebula-launch",
@@ -593,11 +622,24 @@ int main(int argc, char** argv) {
         check(read_file(root / "current.json") == "{\n  \"version\": \"2.1.0\",\n  \"previous\": \"2.0.0\"\n}\n",
               "current.json names the new version, the running one as previous (nebula-launch starts the new one)");
         check(read_file(root / "versions" / "2.0.0" / "nebula") == "old program", "the running version stays");
-        check(!fs::exists(root / "versions" / "1.9.0", ignored), "an older version goes, as install.sh's update removes it");
+        check(!fs::exists(root / "versions" / "1.9.0" / "nebula", ignored) && !fs::exists(root / "versions" / "1.9.0" / "nebula-import", ignored),
+              "an older version's files go, as install.sh's update removes them");
+        check(read_file(root / "versions" / "1.9.0" / "my notes.txt") == "the player's" &&
+                  read_file(root / "versions" / "screenshots" / "star.png") == "a picture",
+              "what the player put under versions/ stays");
+        check(read_file(root / "versions" / "2.1.0" / "nebula-files.txt").find("luma/mods/kit.luma\n") != std::string::npos,
+              "the new version has the list of its files");
         check(read_file(root / "nebula-launch") == "new launcher" && read_file(root / "uninstall.sh") == "new uninstaller",
               "the launcher and the uninstaller are the new package's");
         check(read_file(root / "content" / "game.pak") == "the game", "the game is kept");
         check(!fs::exists(root / "versions" / "2.1.0.new", ignored), "no half-made version is left");
+
+        // The same folder install updated again from the older version, the newer one's folder still there with a file of the player's.
+        write(root / "versions" / "2.1.0" / "mine" / "kept.txt", "kept");
+        write(root / "current.json", "{\n  \"version\": \"2.0.0\",\n  \"previous\": \"2.1.0\"\n}\n");
+        check(detail::install_versioned(root, package, "2.0.0", why) && read_file(root / "versions" / "2.1.0" / "mine" / "kept.txt") == "kept" &&
+                  read_file(root / "versions" / "2.1.0" / "nebula") == "new program" && !fs::exists(root / "versions" / "2.1.0.old", ignored),
+              "a version put in again keeps what else lay in its folder (" + why + ")");
 
         // A package without its program: nothing changes, the running version still the one started.
         make_install();

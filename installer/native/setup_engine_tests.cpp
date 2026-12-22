@@ -9,7 +9,11 @@
 #include "build_info.h"
 #include "ownership.h"
 #include "setup_engine.h"
+#include "ui_fit.h"
 
+#include <shlobj.h>
+
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -38,16 +42,17 @@ public:
     std::string log;
 };
 
-// install ROOT [GAME], check ROOT [GAME], rollback ROOT, uninstall ROOT: 0 done, 1 refused (the reason is printed).
+// install ROOT [GAME], install-older ROOT [GAME] (the player's yes), check ROOT [GAME], rollback ROOT, uninstall ROOT: 0 done, 1 refused (the reason is printed).
 int Act(const wstring& command, const wstring& root, const wstring& game) {
     const InstallLayout layout(root);
     Quiet progress;
     try {
-        if (command == L"install") {
+        if (command == L"install" || command == L"install-older") {
             CancelToken cancel;
             InstallRequest request;
             const auto current = InstalledInfo::Read(layout);
             request.InstallRoot = root;
+            request.Older = command == L"install-older";
             request.Mode = ForPackage(current ? std::optional<wstring>(current->Version) : std::nullopt, build::kVersion);
             if (!game.empty()) request.GameInput = game;
             InstallEngine engine(request, progress, cancel);
@@ -163,10 +168,23 @@ void PlayersFilesStay(const World& w) {
     all("after a repair");
     expect(w.Run(w.other, L"install", root, true) == 0 && Version(root) == "2.1.0", "updated");
     all("after an update");
+    // And in the folders the update made: the new version's, and the packed game kept for a restore.
+    std::vector<fs::path> more = {root / "versions/2.1.0/mine.txt", root / "versions/2.1.0/luma/mine.txt", root / "logs/mine.txt"};
+    for (const auto& entry : fs::directory_iterator(root))
+        if (entry.path().filename().string().starts_with("content-format")) more.push_back(entry.path() / "mine.txt");
+    expect(more.size() == 4, "the other store's packed game is kept in a folder of its own");
+    for (const fs::path& file : more) Put(file, "mine too");
+    const auto those = [&](const char* when) {
+        int left = 0;
+        for (const auto& [name, text] : Files(root)) left += text == "mine too" ? 1 : 0;
+        expect(left == static_cast<int>(more.size()), std::string("the files in the folders the update made are still there ") + when);
+    };
     expect(w.Run(w.other, L"rollback", root) == 0 && Version(root) == "2.0.0", "restored");
     all("after a restore");
+    those("after a restore");
     expect(w.Run(L"", L"uninstall", root) == 0, "uninstalled");
     all("after the uninstall");
+    those("after the uninstall");
     bool program = false;
     for (const auto& [name, text] : Files(root)) program = program || name.ends_with(".exe") || name.ends_with(".dll") || name.ends_with(".pak");
     expect(!program, "every file of Nebula's is gone");
@@ -321,6 +339,114 @@ void Room(const World& w) {
     expect(w.Run(w.other, L"check", root, true) == 1, "its repair from a disc does: too little room");
 }
 
+// The copies of the saves and settings, by folder name: what the save in each holds.
+std::vector<std::string> Copies(const fs::path& data) {
+    std::vector<std::string> held;
+    if (!fs::exists(data / "update-backup")) return held;
+    for (const auto& entry : fs::directory_iterator(data / "update-backup")) held.push_back(Get(entry.path() / "saves/GameData.bin"));
+    std::sort(held.begin(), held.end());
+    return held;
+}
+std::string Listed(const std::vector<std::string>& values) {
+    std::string text;
+    for (const std::string& value : values) text += "[" + value + "]";
+    return text;
+}
+
+// A copy before every update or repair, not once for a version; the last three stay.
+void CopiesKept(const World& w) {
+    at = "the copies of the saves before updates";
+    const fs::path data = w.base / "local" / "Nebula", root = w.Root("copies");
+    fs::remove_all(data / "update-backup");
+    fs::remove(data / "saves/GameData.bin");
+    expect(w.Run(L"", L"install", root, true) == 0, "installed");
+    const std::pair<const char*, std::vector<std::string>> steps[] = {
+        {"one", {"one"}}, {"two", {"one", "two"}}, {"two", {"one", "two"}}, {"three", {"one", "three", "two"}}, {"four", {"four", "three", "two"}}};
+    for (const auto& [save, kept] : steps) {
+        Put(data / "saves/GameData.bin", save);
+        Sleep(1100);    // a copy's name has its second
+        expect(w.Run(L"", L"install", root) == 0, "repaired");
+        expect(Copies(data) == kept, std::string("after the repair with the save ") + save + " the copies hold " + Listed(Copies(data)));
+    }
+}
+
+// An older Setup over a newer Nebula changes nothing unless the player said yes; going back copies the saves first.
+void OlderOverNewer(const World& w) {
+    at = "an older Setup over a newer Nebula";
+    const fs::path data = w.base / "local" / "Nebula", root = w.Root("older");
+    fs::remove_all(data / "update-backup");
+    expect(w.Run(w.other, L"install", root, true) == 0 && Version(root) == "2.1.0", "2.1.0 installed");
+    Put(data / "saves/GameData.bin", "saved by 2.1.0");
+    auto before = Files(root);
+    expect(w.Run(L"", L"install", root, true) == 1 && Files(root) == before, "2.0.0 does not go over it unasked, and nothing is changed");
+    const std::string record = Get(root / "current.json");
+    Put(root / "current.json", "not a record");
+    before = Files(root);
+    expect(w.Run(L"", L"install", root, true) == 1 && Files(root) == before, "nor with a damaged current.json: the version folders say what is there");
+    Put(root / "current.json", record);
+    expect(Copies(data).empty(), "a refusal makes no copy");
+    expect(w.Run(L"", L"install-older", root, true) == 0 && Version(root) == "2.0.0", "with the player's yes it goes in");
+    expect(Copies(data) == std::vector<std::string>{"saved by 2.1.0"}, "and the saves were copied first: " + Listed(Copies(data)));
+
+    at = "going back a version";
+    fs::remove_all(data / "update-backup");
+    Put(data / "saves/GameData.bin", "saved before going back");
+    expect(w.Run(w.other, L"rollback", root) == 0 && Version(root) == "2.1.0", "gone to the other version");
+    expect(Copies(data) == std::vector<std::string>{"saved before going back"}, "the saves were copied first: " + Listed(Copies(data)));
+    fs::remove_all(data / "update-backup");
+    fs::remove(data / "saves/GameData.bin");
+}
+
+// Only a shortcut that leads into this install is taken away; one of the same name that leads elsewhere is the player's.
+void Shortcuts(const World& w) {
+    at = "the shortcuts of this install and of others";
+    expect(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "COM starts");
+    const fs::path base = w.Root("links"), root = base / "install", menu = base / "menu", desktop = base / "desktop" / "Nebula.lnk";
+    for (const fs::path& program : {root / "Nebula.exe", base / "other/Nebula.exe", base / "install-2/Nebula.exe"}) Put(program, "program");
+    const auto shortcut = [&](const fs::path& at_, const fs::path& target) {
+        fs::create_directories(at_.parent_path());
+        IShellLinkW* link = nullptr;
+        IPersistFile* file = nullptr;
+        bool saved = SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) &&
+                     SUCCEEDED(link->SetPath(fs::path(target).make_preferred().c_str())) && SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))) &&
+                     SUCCEEDED(file->Save(fs::path(at_).make_preferred().c_str(), TRUE));
+        if (file != nullptr) file->Release();
+        if (link != nullptr) link->Release();
+        expect(saved, "the shortcut " + at_.filename().string() + " is made");
+    };
+    const auto remove = [&] { integration::RemoveShortcuts(menu.wstring(), desktop.wstring(), root.wstring()); };
+    shortcut(menu / "Nebula.lnk", root / "Nebula.exe");
+    shortcut(menu / "LumaLink.lnk", base / "install-2/Nebula.exe");
+    shortcut(menu / "mine.lnk", root / "Nebula.exe");
+    Put(menu / "Nebula Setup.lnk", "not a shortcut");
+    shortcut(desktop, base / "other/Nebula.exe");
+    remove();
+    expect(!fs::exists(menu / "Nebula.lnk"), "the Start menu's own shortcut goes");
+    expect(fs::exists(menu / "LumaLink.lnk"), "one of that name that leads to another folder stays");
+    expect(fs::exists(menu / "mine.lnk") && fs::exists(menu / "Nebula Setup.lnk"), "another name, and a file that is no shortcut, stay");
+    expect(fs::exists(desktop), "a desktop shortcut of that name that leads elsewhere stays");
+    shortcut(desktop, root / "Nebula.exe");
+    remove();
+    expect(!fs::exists(desktop), "the desktop shortcut of this install goes");
+    CoUninitialize();
+}
+
+// Setup's window, 760 by 520 units, is on the screen with all its buttons: at the monitor's DPI where that fits, else smaller.
+void WindowFits(const World&) {
+    at = "Setup's window on small screens";
+    const auto laid = [](unsigned monitorDpi, long width, long height) {
+        const long taskbar = 48 * monitorDpi / 96, caption = 39 * monitorDpi / 96, border = 16;
+        const auto frame = [&](unsigned dpi) { return std::pair<long, long>(760L * dpi / 96 + border, 520L * dpi / 96 + caption); };
+        return ui::FitDpi(monitorDpi, width, height - taskbar, frame);
+    };
+    expect(laid(96, 1366, 768) == 96, "100 % is as it was");
+    expect(laid(120, 1366, 768) == 120, "125 % on 768 lines needs no smaller layout");
+    expect(laid(168, 1920, 1080) == 168, "175 % on 1080 lines needs none");
+    const unsigned small = laid(168, 1366, 768);
+    expect(small < 168 && small >= 96 && 520L * small / 96 + 68 <= 768 - 84, "175 % on 768 lines is laid out smaller and fits");
+    expect(laid(144, 640, 480) == 96, "never smaller than 100 %");
+}
+
 }  // namespace
 
 int wmain(int count, wchar_t** arguments) {
@@ -346,7 +472,8 @@ int wmain(int count, wchar_t** arguments) {
         std::puts("setup engine tests FAILED: %LOCALAPPDATA% is the player's own");
         return 1;
     }
-    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls, Room}) {
+    for (const auto test : {FreshAndGone, ForeignFolder, PlayersFilesStay, OwnedNames, Restores, HalfSwitched, OldInstalls, Room,
+                            CopiesKept, OlderOverNewer, Shortcuts, WindowFits}) {
         try {
             test(w);
         } catch (const std::exception& thrown) {

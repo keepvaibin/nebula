@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ui_fit.h"
 
 #include <shellscalingapi.h>
 #include <shobjidl.h>
@@ -194,21 +195,32 @@ void NumberBox::Enable(bool enabled) {
 
 // ---- Form --------------------------------------------------------------------------------------------------------
 
-Form::Form(const wstring& title, int width, int height, HFONT font, Form* owner, bool minimizeBox) : font_(font), owner_(owner) {
+namespace {
+// The outer size of a window of `width` by `height` units laid out at `dpi`; its caption and border are the monitor's.
+std::pair<long, long> FrameSize(int width, int height, DWORD style, DWORD exStyle, UINT dpi, UINT monitorDpi) {
+    RECT border{0, 0, 0, 0};
+    AdjustForDpi(&border, style, exStyle, monitorDpi);
+    return {Px(width, dpi) + (border.right - border.left), Px(height, dpi) + (border.bottom - border.top)};
+}
+}  // namespace
+
+Form::Form(const wstring& title, int width, int height, HFONT font, Form* owner, bool minimizeBox)
+    : font_(font), width_(width), height_(height), owner_(owner) {
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | (minimizeBox ? WS_MINIMIZEBOX : 0);
     DWORD exStyle = WS_EX_CONTROLPARENT | (owner ? WS_EX_DLGMODALFRAME : 0);
     // The form opens on the monitor under the cursor, at that monitor's DPI (per-monitor awareness: Windows scales nothing).
     POINT cursor;
     GetCursorPos(&cursor);
     HMONITOR onMonitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
-    const UINT monitorDpi = MonitorDpi(onMonitor);
-    dpi_ = monitorDpi ? monitorDpi : g_dpi;
-    font_ = FontAt(font_, dpi_);
-    RECT rect{0, 0, Px(width, dpi_), Px(height, dpi_)};
-    AdjustForDpi(&rect, style, exStyle, dpi_);
-    int w = rect.right - rect.left, h = rect.bottom - rect.top;
+    const UINT reported = MonitorDpi(onMonitor);
+    const UINT monitorDpi = reported ? reported : g_dpi;
     MONITORINFO monitor{sizeof(monitor)};
     GetMonitorInfoW(onMonitor, &monitor);
+    // The whole window on the screen, its buttons with it: laid out smaller where the monitor's DPI would not leave room.
+    const auto frame = [&](UINT dpi) { return FrameSize(width, height, style, exStyle, dpi, monitorDpi); };
+    dpi_ = FitDpi(monitorDpi, monitor.rcWork.right - monitor.rcWork.left, monitor.rcWork.bottom - monitor.rcWork.top, frame);
+    font_ = FontAt(font_, dpi_);
+    const auto [w, h] = frame(dpi_);
     int x = monitor.rcWork.left + (monitor.rcWork.right - monitor.rcWork.left - w) / 2;
     int y = monitor.rcWork.top + (monitor.rcWork.bottom - monitor.rcWork.top - h) / 2;
     hwnd_ = CreateWindowExW(exStyle, kFormClass, title.c_str(), style, x, std::max<int>(monitor.rcWork.top, y), w, h,
@@ -245,11 +257,21 @@ void Form::PlacePages(TabSet& set) {
     for (HWND page : set.pages) MoveWindow(page, area.left, area.top, area.right - area.left, area.bottom - area.top, FALSE);
 }
 
-void Form::ApplyDpi(UINT dpi, const RECT& suggested) {
+void Form::ApplyDpi(UINT monitorDpi, const RECT& suggested) {
+    MONITORINFO monitor{sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST), &monitor);
+    const DWORD style = DWORD(GetWindowLongPtrW(hwnd_, GWL_STYLE)), exStyle = DWORD(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE));
+    const auto frame = [&](UINT dpi) { return FrameSize(width_, height_, style, exStyle, dpi, monitorDpi); };
+    const UINT dpi = FitDpi(monitorDpi, monitor.rcWork.right - monitor.rcWork.left, monitor.rcWork.bottom - monitor.rcWork.top, frame);
+    RECT place = suggested;
+    if (dpi != monitorDpi) {
+        const auto [w, h] = frame(dpi);
+        place.right = place.left + w;
+        place.bottom = place.top + h;
+    }
     dpi_ = dpi;
     font_ = FontAt(font_, dpi);
-    SetWindowPos(hwnd_, nullptr, suggested.left, suggested.top, suggested.right - suggested.left, suggested.bottom - suggested.top,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(hwnd_, nullptr, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER | SWP_NOACTIVATE);
     for (HWND control : made_) {
         if (!IsWindow(control)) continue;
         HFONT font = reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0));

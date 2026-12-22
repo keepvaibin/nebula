@@ -104,6 +104,7 @@ private:
     HWND hwnd_ = nullptr;
     HFONT font_ = nullptr;
     UINT dpi_ = 96;
+    int width_ = 0, height_ = 0;                     // the window's own size, in units
     std::vector<HWND> made_;                         // the controls Make made, placed again at a new DPI
     Form* owner_ = nullptr;
     bool closed_ = false;
