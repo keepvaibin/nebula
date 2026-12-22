@@ -440,7 +440,7 @@ signature	only	substance	set	state	reason	seen on
 1f55e45296920715		rock		verified		lavahomeplanet/Start01_v +1
 1f6a5d4151d395fe		brick		verified		glassytwinsplanetb/CutStone_v +5
 1fbbd504a18c671a		sand		verified		peachcastlegardenplanet/mc_sand_v
-1fd64989974e89af		painted-metal	albedo=0.6,0.42,0.1	verified	its only map was a painted reflection	marbleplanet/RingMat_v
+1fd64989974e89af		gold	f0=art rough=0.2	verified	the frame is the gold of its painted stripes times its corners' colours, its cap's ring red; one flat brown lost both	marbleplanet/RingMat_v
 1fd64989974e89af	lavatransparentplanetlow/RingMat_v	painted-metal	albedo=0.5,0.25,0.04	verified	its only map was a painted reflection; one plain colour on many models; this one's numbers are its own
 1fe7b50ac96432bd		cotton		verified		mariotornado/Body1_v +1
 1ff1abac4e1343eb		sky		verified		astrodomeskyc/UnderUniverseMat_v
@@ -1843,7 +1843,7 @@ signature	only	substance	set	state	reason	seen on
 82b2a38337689cbf		wood		verified		foresthomepartstreetower/nennrin_v +2
 82b700c4c327d72a		painted-metal		verified		heavensdoormiddleplanet/graymetal_v +1
 82b74b6cf829044f		snow		verified		twinfalllakeplanetlow/yuki_v
-82dc2e47b98bf063		painted-metal		verified		floaterlandplanetlow/meisaiwall_lod_v
+82dc2e47b98bf063		paint-matte		verified	camouflage is matt paint: a clear coat over it mirrored the blue sky and greyed its browns	floaterlandplanetlow/meisaiwall_lod_v
 82e9ee371e18c070		rock		verified		submarinevolcanoinside/LavaUnderGorund_v +1
 82eeb346f99d7e62		grass	through=0,0,0	verified		floaterlandplanetlow/grass_lod_v
 82ef2d08667f673d		lacquer		verified	C-08: the game sets its colour as it runs; the disc's own is black	flippanel/Flip00_v +2
@@ -1942,7 +1942,7 @@ signature	only	substance	set	state	reason	seen on
 885d4364ced70b7a		glow-card	emission=400	verified		torpedolight/lambert27_v_x
 885f74471200066a		painted-metal		verified		cannonfortressplanet/RocketExteriorMat_v
 88825ed16405e8fa		rock		verified		astrodometower/RockMat_v
-8899cc3b9e8d1107		painted-metal		verified		floaterlandplanet/meisaiwall_v
+8899cc3b9e8d1107		paint-matte		verified	camouflage is matt paint: a clear coat over it mirrored the blue sky and greyed its browns	floaterlandplanet/meisaiwall_v
 889e94c0f3572e0d		painted-metal		verified		hugebattleshipplanet/partsLine_v
 88a089256013fa13		painted-metal		verified	its art is painted in colours no bare metal has	biribiribegomanspikeplanet/Net_v +3
 88b3d315e279ab2e		sky		verified		halfgalaxysky/BlueSkyMat_v
@@ -3085,7 +3085,7 @@ d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near 
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
-d68be37ac4bb5c6a		steel		verified		flexiblesandplanet/TogeMat_v
+d68be37ac4bb5c6a		steel	rough=0.45	verified	the thorns are a dull grey steel in the game; polished, they mirrored black space and stood blue-black	flexiblesandplanet/TogeMat_v
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		proposed	a jellyfish's body	jellyfish/JellyFish1_v
