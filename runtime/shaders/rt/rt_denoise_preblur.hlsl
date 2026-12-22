@@ -33,33 +33,6 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_move : register(u2);      // xy the ima
 
 static const uint kTaps = 7u;  // the pixel and six about it
 static const float kReach = 3.5f;  // pixels
-static const float kFar = 60000.0f;
-
-// A signal's taps, summed as they come. Only the brightest of them can bring far more than all the others do.
-struct Sum {
-    float3 light, bright;       // `bright` the brightest tap's
-    float weight, near;         // `near` by nearness: how far off what brings the light stands
-    float bright_luma, bright_weight;
-};
-void sum_add(inout Sum t, float3 light, float hit, float w) {
-    const float luma = rt_ycocg_luma(light);
-    t.light += light * w;
-    t.weight += w;
-    t.near += w / max(hit, 1.0f);
-    if (luma >= t.bright_luma) {
-        t.bright = light;
-        t.bright_luma = luma;
-        t.bright_weight = w;
-    }
-}
-// The taps' mean, the brightest held to what the others bring (rt_lone_most); a how far off. a -1: no ray.
-float4 sum_mean(Sum t) {
-    const float rest = t.weight - t.bright_weight;
-    const float others = rest > 0.0f ? max(rt_ycocg_luma(t.light) - t.bright_luma * t.bright_weight, 0.0f) / rest : t.bright_luma;
-    const float held = min(1.0f, rt_lone_most(others) / max(t.bright_luma, 1e-6f));
-    const float3 light = t.light - t.bright * (t.bright_weight * (1.0f - held));
-    return t.weight > 0.0f ? float4(light / t.weight, min(t.weight / max(t.near, 1e-6f), kFar)) : float4(0.0f, 0.0f, 0.0f, -1.0f);
-}
 
 // A pixel of a surface: its two signals made.
 void gather_pixel(uint2 id, int2 size) {
@@ -67,7 +40,10 @@ void gather_pixel(uint2 id, int2 size) {
     const int3 here = int3(pixel, 0);
     const float4 guide = g_guide.Load(here);
     const bool lamps = (g_pass.w & 1u) != 0u, bounce = (g_pass.w & 2u) != 0u, mirrors = (g_pass.w & 4u) != 0u;
-    const float rough = rt_lobe_rough(pixel, g_material.Load(here).r);
+    const float smooth_as = rt_lobe_rough(pixel, g_material.Load(here).r);
+    float surface_turn;
+    const float bulge = denoise_bends(g_guide, g_normals, pixel, guide, size, surface_turn);
+    const float rough = rt_curved_rough(smooth_as, surface_turn);  // what the filters go by
     const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
     const float turn = denoise_turn(id, g_more.y);
     const float room = 0.003f * guide.r + 1.0f;
@@ -181,7 +157,7 @@ void gather_pixel(uint2 id, int2 size) {
     float2 move = motion.xy;
     float most = kRtSlowFrames;
     if (motion.z > 0.0f) {
-        const float bulge = denoise_bulge(g_guide, g_normals, pixel, guide, size), share = rr_mirror_share(rough);
+        const float share = rr_mirror_share(smooth_as);
         const float3 look = normalize(place);
         const float3 smooth_ = rt_unoct(g_normals.Load(here).rg);
         const float3 facing = dot(smooth_, look) < 0.0f ? smooth_ : normal;
@@ -203,7 +179,7 @@ void gather_pixel(uint2 id, int2 size) {
         }
         move = lerp(motion.xy, whole, share);
         // What the widened lobe leaves unfollowed drags behind: the frames held fall with it.
-        const float hides = rt_lobe_hides(rough, guide.r, image, abs(g_ray.x));
+        const float hides = rt_lobe_hides(smooth_as, guide.r, image, abs(g_ray.x));
         most = rt_frames_drifting(lerp(10.0f, kRtSlowFrames, smoothstep(0.0f, 0.12f, rough)), distance(move, whole), hides, 4.0f);
     } else {
         most = 0.0f;

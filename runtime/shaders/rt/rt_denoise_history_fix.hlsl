@@ -27,11 +27,19 @@ void fix_pixel(uint2 id, int2 size) {
         const float4 guide = g_guide.Load(here);
         if (guide.a != 0.0f) {
             const float3 normal = rt_unpack_normal(guide.a), place = denoise_place(pixel, guide.r);
-            const float rough = g_move.Load(here).z, turn = denoise_turn_wide(id, g_more.y);
+            const float rough = g_move.Load(here).z, turn = denoise_turn_wide(g_more.y);
             // The step between taps, pixels: eight for a pixel with nothing behind it, four for one that is nearly done.
             const float reach_d = 2.0f * lerp(8.0f, 4.0f, saturate(diffuse.a / kYoung));
             const float reach_s = 2.0f * lerp(8.0f, 4.0f, saturate(specular.a / kYoung)) * smoothstep(0.0f, 0.25f, rough);
-            const float room = 0.004f * guide.r + 1.0f;
+            const float room = 0.004f * guide.r + 1.0f, wide = abs(g_ray.x) * guide.r;
+            // Along a bend, and across it as far as the lobe goes (denoise_lay); on a flat round, in the picture.
+            float3 side = float3(0.0f, 0.0f, 0.0f), up = side;
+            const float curve = denoise_lay(g_guide, pixel, guide, size, normal, wide, side, up);
+            const float2 centre = float2(pixel) + 0.5f;
+            const float2 step_x = curve > 0.0f ? denoise_seen(place + side * wide) - centre : float2(1.0f, 0.0f);
+            const float2 step_y = curve > 0.0f ? denoise_seen(place + up * wide) - centre : float2(0.0f, 1.0f);
+            const float across_d = rt_across_bend(reach_d * wide, curve, 0.4f, wide) / wide;
+            const float across_s = rt_across_bend(reach_s * wide, curve, 0.02f + 0.75f * rough * rough, wide) / wide;
             // Its own light counts for the frames behind it, a neighbour's for a share of its.
             float weight_d = 0.25f + diffuse.a, weight_s = 0.25f + specular.a;
             float3 sum_d = diffuse.rgb * weight_d, sum_s = specular.rgb * weight_s;
@@ -41,7 +49,8 @@ void fix_pixel(uint2 id, int2 size) {
                     if (signal == 0u ? !young_d : !young_s) {
                         continue;
                     }
-                    const int2 at = pixel + int2(floor(disc * (signal == 0u ? reach_d : reach_s) + 0.5f));
+                    const float2 tap = step_x * (disc.x * (signal == 0u ? reach_d : reach_s)) + step_y * (disc.y * (signal == 0u ? across_d : across_s));
+                    const int2 at = pixel + int2(floor(tap + 0.5f));
                     if (any(at < 0) || any(at >= size) || all(at == pixel)) {
                         continue;
                     }

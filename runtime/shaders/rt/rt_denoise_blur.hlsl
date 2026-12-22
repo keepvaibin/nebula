@@ -36,7 +36,10 @@ void blur_pixel(uint2 id, int2 size) {
     const float radius_s = rt_specular_radius(rough, guide.r, max(g_specular_hit.Load(here).a, 0.0f), abs(g_ray.x), 25.0f * left_s / (own_s.x + 0.002f));
     float3 side, up;
     denoise_sides(rt_unoct(g_normals.Load(here).rg), side, up);
-    const float turn = denoise_turn_wide(id, g_more.y + 2u);
+    const float curve = denoise_lay(g_guide, pixel, guide, size, normal, pixel_wide, side, up);
+    const float across_d = rt_across_bend(radius_d * pixel_wide, curve, 0.4f, pixel_wide);
+    const float across_s = rt_across_bend(radius_s * pixel_wide, curve, 0.02f + 0.75f * rough * rough, pixel_wide);
+    const float turn = denoise_turn_wide(g_more.y + 2u);
     float3 sum_d = diffuse.rgb, sum_s = specular.rgb;
     float weight_d = 1.0f, weight_s = 1.0f;
     [loop] for (uint k = 0u; k < kTaps; ++k) {
@@ -47,7 +50,7 @@ void blur_pixel(uint2 id, int2 size) {
             if (radius < 0.5f) {
                 continue;
             }
-            const float3 aim = place + (side * disc.x + up * disc.y) * (radius * pixel_wide);
+            const float3 aim = place + side * (disc.x * radius * pixel_wide) + up * (disc.y * (signal == 0u ? across_d : across_s));
             const int2 at = int2(floor(denoise_seen(aim)));
             if (any(at < 0) || any(at >= size) || all(at == pixel)) {
                 continue;

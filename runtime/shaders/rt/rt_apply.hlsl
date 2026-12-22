@@ -40,7 +40,7 @@
 #include "rt_fur.hlsli"
 #include "rt_mirror.hlsli"  // mirror_surface: what the pixel is made of
 #include "../pbr/exact_hit.hlsli"
-#include "rt_denoise_common.hlsli"  // denoise_filled
+#include "rt_denoise_common.hlsli"  // denoise_raw
 
 Texture2D<float4> g_guide : register(t9);
 Texture2D<float4> g_normals : register(t10);
@@ -394,11 +394,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     if ((g_pass.w & 2u) != 0u) {
         light = max(g_diffuse.Load(pixel).rgb, 0.0f);
     } else {
+        uint across, high;
+        g_guide.GetDimensions(across, high);
+        const RawAbout about = denoise_raw_about(g_guide, pixel.xy, guide, int2(across, high));
         float4 raw;
-        if ((g_pass.w & 4u) != 0u && denoise_filled(g_indirect, g_guide, pixel.xy, guide, raw)) {
+        if ((g_pass.w & 4u) != 0u && denoise_raw(g_indirect, about, pixel.xy, false, raw)) {
             light = rt_indirect_held(raw.rgb);
         }
-        if ((g_pass.w & 1u) != 0u && denoise_filled(g_lamps, g_guide, pixel.xy, guide, raw)) {
+        if ((g_pass.w & 1u) != 0u && denoise_raw(g_lamps, about, pixel.xy, false, raw)) {
             light += max(raw.rgb, 0.0f);
         }
     }

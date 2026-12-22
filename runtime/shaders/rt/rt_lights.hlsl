@@ -114,6 +114,7 @@ bool lamp_reaches(float3 from, float4 place, uint slot, uint point_) {
 }
 
 #include "rt_lights_reuse.hlsli"
+#include "rt_history.hlsli"  // rt_shuffled
 
 // One pixel's lamps (main): its light and highlight written, its reservoir `held` for main to write; `brings` what the reservoir's light
 // lays on the body (the boiling filter's measure: a highlight's own shape is none of its).
@@ -274,17 +275,30 @@ void lights_at(uint3 id, out float4 held, out float brings) {
             // candidates (four a frame, half the pixels) reached a street of lamps one by one, and every stone flickered.
             const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;
             for (uint j = 0u; j < asked; ++j) {
+                // High's own memory is enough once it is long; the one beside it is for what has just come into sight. (Ultra asks both always.)
+                if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= kLampsSure) {
+                    break;
+                }
                 float2 from_at = was;
                 if (j != 0u) {
                     const float2 near_ = rt_sample(id.xy, g_more.y, kSampleLightNear + (j == 2u ? kSampleSecond : 0u));
                     const float turn = near_.x * 6.2831853f;
                     from_at += float2(cos(turn), sin(turn)) * (sqrt(near_.y) * 12.0f);
                 }
-                const int2 from = int2(floor(from_at));
+                int2 from = int2(floor(from_at));
                 if (from.x < 0 || from.y < 0 || from.x >= int(across) || from.y >= int(high)) {
                     continue;
                 }
-                const float4 there = g_guide_before.Load(int3(from, 0));
+                float4 there = g_guide_before.Load(int3(from, 0));
+                [branch] if (j == 0u && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled
+                    const int2 beside = clamp(rt_shuffled(from, rt_hash(g_more.y)), int2(0, 0), int2(int(across), int(high)) - 1);
+                    const float4 other = g_guide_before.Load(int3(beside, 0));
+                    if (other.a != 0.0f && other.g == there.g && other.b == there.b &&
+                        rt_same_piece(dot(rt_unpack_normal(other.a), rt_unpack_normal(there.a)), there.r, other.r)) {
+                        from = beside;
+                        there = other;
+                    }
+                }
                 if (there.a == 0.0f) {
                     continue;
                 }

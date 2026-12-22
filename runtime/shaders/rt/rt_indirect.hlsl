@@ -49,6 +49,7 @@ static const float kMostWeight = 60000.0f;  // W in a half float
 
 bool gi_sees(float3 at, float3 n, float3 sample_at);
 #include "rt_indirect_reuse.hlsli"
+#include "rt_history.hlsli"  // rt_shuffled
 
 uint gi_pack(float3 n, float m) {
     const float2 o = saturate(rt_oct(n) * 0.5f + 0.5f);
@@ -255,11 +256,20 @@ void indirect_at(int2 pixel, int2 size) {
                 const float2 u = rt_random2(seed);
                 offset = sqrt(u.x) * kReuseRadius * float2(cos(2.0f * kRtPi * u.y), sin(2.0f * kRtPi * u.y));
             }
-            const int2 at = int2(floor(centre + offset));
+            int2 at = int2(floor(centre + offset));
             if (any(at < int2(0, 0)) || any(at >= size)) {
                 continue;
             }
-            const float4 was = g_guide_before.Load(int3(at, 0));
+            float4 was = g_guide_before.Load(int3(at, 0));
+            [branch] if (own && (g_more.z & 2048u) != 0u) {  // raw signals: rt_shuffled
+                const int2 beside = clamp(rt_shuffled(at, rt_hash(g_more.y)), int2(0, 0), size - 1);
+                const float4 other = g_guide_before.Load(int3(beside, 0));
+                if (other.a != 0.0f && other.g == was.g && other.b == was.b &&
+                    rt_same_piece(dot(rt_unpack_normal(other.a), rt_unpack_normal(was.a)), was.r, other.r)) {
+                    at = beside;
+                    was = other;
+                }
+            }
             if (was.a == 0.0f) {
                 continue;
             }
