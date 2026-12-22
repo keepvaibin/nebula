@@ -4416,7 +4416,7 @@ bool a_band_stands_where_the_raster_draws_it() {
     rt_band_corner(flake, view, at);
     ok &= expect(stands_at(at, 1.2f, 3.0f, -1.6f), "a flake's corner: the view's right and up");
     std::uint32_t colour = 0u;
-    for (const std::uint32_t corner : {0xFF646464u, 0xFF969696u, 0xFFFFFFFFu}) {
+    for (const std::uint32_t corner : {0xFF646464u, 0xFFFFFFFFu, 0xFF969696u}) {
         rt_band_colour(corner, colour);
     }
     ok &= expect(colour == 0xFFFFFFFFu, "a stalk's painted sides are one white");
