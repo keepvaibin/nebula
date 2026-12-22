@@ -16,6 +16,7 @@
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
 #include "render/core/rt_cone.h"
+#include "render/core/rt_pictures.h"
 #include "render/core/rt_record.h"
 #include "render/core/walk_plan.h"
 
@@ -173,6 +174,7 @@ struct GpuMesh {
     std::uint32_t form_maps_first = 0u, form_maps_count = 0u;  // in its model's form_maps
     RtLook look{};
     RtRecordUse surface{};  // what a hit on it is (registries.cpp surface_of); none: the look's own words
+    RtMadeUse made{};       // the finished picture that record reads, if it reads one (rt_pictures.h)
     std::uint32_t wrap = 0u;  // its material's, above NEBULA_MATL_WRAP_SHIFT (gpu::DrawRoot::wrap)
     std::uint32_t arena = 0u;
     std::uint32_t model = 0u;
@@ -408,6 +410,9 @@ private:
 class Registries {
 public:
     void initialize(gpu::Device* device, DeviceGate& gate);
+    // The store the finished pictures of surfaces are loaded into (rt_pictures.h); before the first model.
+    void set_textures(TextureStore& textures) noexcept { pictures_.set_textures(&textures); }
+    [[nodiscard]] const RtPictures& pictures() const noexcept { return pictures_; }
     void shutdown() noexcept;
     // A lost card: its memory goes, then everything live is queued again under its id, read from the game's files.
     void lose_device() noexcept;
@@ -622,7 +627,18 @@ private:
     const std::uint64_t serial_ = make_serial();
     std::atomic<std::uint64_t> tables_dropped_{0u};
     gpu::Device* device_ = nullptr;
+    // A material's finished picture, loaded: what its meshes' records read in place of the pak's plain answer.
+    struct MadeSurface {
+        std::uint32_t material = 0u;
+        RtRecordUse surface{};
+        RtMadeUse made{};
+    };
+    [[nodiscard]] std::vector<MadeSurface> acquire_pictures(const void* file);
+    static void give_pictures(const std::vector<MadeSurface>& made, std::vector<GpuMesh>& meshes);
+
     DeviceGate* gate_ = nullptr;
+    RtPictures pictures_;
+    std::unordered_map<std::uint32_t, std::vector<MadeSurface>> model_pictures_;  // by model id; under lock_
     std::mutex lock_;
     std::vector<Arena> arenas_;
     std::unordered_map<std::uint32_t, LiveModel> live_models_;

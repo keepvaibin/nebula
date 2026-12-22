@@ -289,6 +289,7 @@ bool RenderCore::initialize(int w, int h) {
     boot_step("frame reads and texture cache");
 
     registries_.initialize(renderer_.device(), device_gate_);
+    registries_.set_textures(texture_store_);
     instance_blocks_.initialize(renderer_.device());
     pipelines_.initialize(renderer_.device(), renderer_.pipeline_root(), renderer_.pipeline_backend());
     boot_step("pipelines");

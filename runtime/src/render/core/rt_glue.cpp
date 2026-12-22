@@ -966,9 +966,11 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
 // A draw's surface record (rt_records.h): its material's, with its maps where the draw's table has them (its form's
 // entry for each of the material's maps) and its colour as the game has it at this draw. Nothing: the pak has none for
 // it, or the draw does not bind the map of its colour or of its light (a material table's, drawn by other programs).
+// `made`: the heap slot of the record's finished picture (rt_pictures.h), kNoTexture where it is not to be read: the
+// draw then takes the record as it was before the picture.
 std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, const NebulaFrameItem& item, const core::GpuMesh& material,
-                                               const DrawMap& draw, const std::uint32_t* live) {
-    const core::RtRecordUse& use = material.surface;
+                                               const DrawMap& draw, const std::uint32_t* live, std::uint32_t made) {
+    const core::RtRecordUse& use = material.made.picture != 0u && made == pbr::kNoTexture ? material.made.plain : material.surface;
     if (use.record == core::RtRecordUse::kNoRecord) {
         return std::nullopt;
     }
@@ -977,6 +979,10 @@ std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, con
     for (int k = 0; k < 5; ++k) {
         maps[k] = pbr::kNoTexture;
         if (use.maps[k] == core::RtRecordUse::kNoMap) {
+            continue;
+        }
+        if (use.maps[k] == core::kRtMadeMap) {
+            maps[k] = made;
             continue;
         }
         const std::uint32_t entry = draw.entries_known && use.maps[k] < 8u ? draw.entries[use.maps[k]] : 0xFFu;
@@ -5016,7 +5022,20 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             }
             if (slot != kRtMeshNone && !dome) {
                 const std::uint32_t* const given = live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : nullptr;
-                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given)) {
+                // Its finished picture, unless a texture pack puts another in the place of one that went into it.
+                std::uint32_t made = pbr::kNoTexture;
+                if (material.made.picture != 0u) {
+                    bool packed = rt_->micromap_pack_key != 0u && material.made.source_count > core::kRtMadeSources;
+                    for (std::uint32_t n = 0u; rt_->micromap_pack_key != 0u && n < std::min(material.made.source_count, core::kRtMadeSources); ++n) {
+                        packed = packed || texture_store_.texture_pack_replaces(material.made.sources[n]);
+                    }
+                    const std::uint32_t id = packed ? 0u : registries_.pictures().texture(material.made.picture);
+                    if (const TextureHandle handle = id != 0u ? texture_store_.handle(id) : TextureHandle{}; handle.resource != nullptr) {
+                        texture_store_.touch(id);  // named: the budget keeps its levels
+                        made = renderer_.texture_slot(handle) & pbr::kNoTexture;
+                    }
+                }
+                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     words[18] = kRtRecordFlag | rt_->frame_records.add(*record);  // its place, set after the items
                     words[11] = core::rt_look_of_record(words[11], *record);
                 }

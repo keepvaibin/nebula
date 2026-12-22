@@ -23,7 +23,7 @@ use super::art_split::{self, Cover, Split};
 use super::celestial::{self, Painted, SkyBodies, Stage, STAGE_BYTES};
 use super::census_invariants::{albedo_range, each_model, pulses, stage_of, stem, walk, Tables};
 use super::debake::{luma, srgb_to_linear, V3};
-use super::debake_map::{clean_model, vertex_stops, Art, Laid};
+use super::debake_map::{clean_model, vertex_stops, Art, Laid, Picture};
 use super::hit_record::{self, Class, Reading};
 use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, Family, SurfaceRecord, Transport, ART_MOST, NO_TEXTURE};
 use super::model_ir::{self, ModelIr};
@@ -565,15 +565,32 @@ fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Fa
 /// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
 /// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
 fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool) -> Colour {
+    colour_over(art, material, level, over, based, lit, pictured, None)
+}
+
+/// A finished picture in the model's maps' place (finished.rs).
+struct FinishedMap<'a> {
+    plan: &'a finished::Plan,
+    picture: &'a Picture,
+    /// The map whose painted light is out of the picture, and so out of what it is held to (Art::shown_with).
+    swap: Option<(u32, &'a Picture)>,
+}
+
+/// The place of a finished picture among a material's (map, coordinate) pairs.
+const MADE_PAIR: (u8, u8) = (u8::MAX, u8::MAX);
+
+/// `colour_of`; with `made` the one map is that picture.
+#[allow(clippy::too_many_arguments)]
+fn colour_over(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
     let (points, _) = art.points(material, FIT_POINTS);
     let first = |c: [f64; 4]| [c[0], c[1], c[2]];
     let mut maps = BTreeSet::new();
     art.split.art[..3].iter().for_each(|&id| art.split.full.maps(id, &mut maps));
-    let maps: BTreeSet<(u8, u8)> = maps.into_iter().map(|f| (f.map, f.coord)).collect();
+    let maps: BTreeSet<(u8, u8)> = if made.is_some() { BTreeSet::from([MADE_PAIR]) } else { maps.into_iter().map(|f| (f.map, f.coord)).collect() };
     let both: Vec<(V3, V3)> = points
         .iter()
         .map(|(shape, at)| {
-            let (held, open) = art.shown(*shape, at, false);
+            let (held, open) = art.shown_with(*shape, at, false, made.and_then(|m| m.swap));
             let held = first(held);
             if lit { (art_split::hue_kept(held, open), open.map(|v| v.max(0.0))) } else { (held, held) }
         })
@@ -598,11 +615,17 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
         .collect();
     let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
     let texels_of = |(map, coord): (u8, u8)| -> Vec<V3> {
+        if let Some(m) = made {
+            return points.iter().map(|(shape, at)| first(m.picture.at(m.plan.place(art.laid, *shape, at), m.plan.wrap))).collect();
+        }
         let picture = art.laid.picture(art.m, map);
         let read = |(shape, at): &(usize, super::debake_map::At)| picture.map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)));
         points.iter().map(read).collect()
     };
     let slot_of = |(map, coord): (u8, u8)| {
+        if let Some(m) = made {
+            return texture_slot(0, 0, m.plan.wrap);
+        }
         let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
         texture_slot(u32::from(map), source.saturating_sub(4).min(7), art.laid.picture(art.m, map).map_or([1, 1], |p| p.1))
     };
@@ -650,7 +673,7 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
         });
     }
     let best = best.expect("one choice at least").1;
-    let drawn: Vec<(u8, u8)> = maps.into_iter().filter(|&(map, coord)| pictures(art.laid, art.m, map, coord)).collect();
+    let drawn: Vec<(u8, u8)> = maps.into_iter().filter(|&(map, coord)| made.map_or_else(|| pictures(art.laid, art.m, map, coord), |m| m.picture.varies())).collect();
     if best.fit.map || !pictured || drawn.is_empty() {
         return best;
     }
@@ -680,7 +703,17 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
     Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
 
+/// The finished colour pictures (finished.rs), here so that no line of another lane's module list is needed.
+#[path = "finished.rs"]
+pub mod finished;
+
+/// Where the game file keeps a finished picture: by its record's image id (rt_records.cpp rt_picture_path).
+pub fn picture_path(hash: u64) -> String {
+    format!("NebulaData/Surfaces/{hash:016x}.ntex")
+}
+
 /// A cooked surface, its maps still the model's own.
+#[derive(Clone)]
 struct Made {
     material: u32,
     signature: u64,
@@ -813,6 +846,129 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
 
+impl Gathered {
+    /// Gives each material of a model that needs one its finished picture (finished.rs): where a record's one map is far
+    /// from the art, or the art with its map's painted light out is far from what is drawn. The record as it was goes
+    /// with the model under `key ^ PLAIN_KEY`, for a run whose packs change one of the pictures that went in. Returns
+    /// the materials whose map's painted light is out of their picture.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(&mut self, file: &str, model: &str, key: u64, laid: &Laid, tables: &Tables, written: &Written, made: &mut [Made]) -> BTreeSet<u32> {
+        let ir = laid.ir;
+        let splits: Vec<Option<Split>> = ir
+            .materials
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let split = art_split::split(m).ok()?;
+                let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
+                let again = (split.under_read && !metal).then(|| reflection_level(laid, m, &split).and_then(|level| art_split::split_under(m, level).ok()));
+                Some(again.flatten().unwrap_or(split))
+            })
+            .collect();
+        let substances: Vec<_> = made
+            .iter()
+            .map(|one| {
+                let row = tables.materials.row(one.signature, model, &ir.materials[one.material as usize].name)?;
+                tables.substances.get(&row.substance)
+            })
+            .collect();
+        let kept = super::debake_map::kept();
+        let mut done = BTreeSet::new();
+        let mut plain = Vec::new();
+        for (one, substance) in made.iter_mut().zip(&substances) {
+            let i = one.material as usize;
+            let (Some(split), Some(substance)) = (&splits[i], substance) else { continue };
+            let m = &ir.materials[i];
+            let art = Art { laid, m, split };
+            let Some((cleaned_map, level, over)) = kept.get(i) else { continue };
+            let (level, over) = (*level, *over);
+            let cleaned = cleaned_map.as_ref().and_then(|(texture, texels)| {
+                let drawn = laid.pictures.get(*texture as usize)?.as_ref()?;
+                Some((*texture, Picture::new(drawn.width, drawn.height, texels.clone())))
+            });
+            let swap = cleaned.as_ref().map(|(t, p)| (*t, p));
+            let apart = swap.map_or(0.0, |s| finished::cleaned_apart(&art, i, s));
+            if one.fit.off <= FINISH_OFF && apart <= FINISH_APART {
+                continue;
+            }
+            let based = one.surface.metalness == 0.0 || one.surface.f0_from_art;
+            let lit = albedo_range(substance).is_some();
+            let pictured = shows_pictures(substance.family);
+            let mut skip = |why: Option<finished::Why>| self.unfinished.push((model.to_string(), one.material, one.fit.off, apart, why));
+            // A surface whose colour a row gives keeps it.
+            let was = colour_of(&art, i, level, over, based, lit, pictured);
+            if one.surface.art != was.art {
+                skip(None);
+                continue;
+            }
+            let plan = match finished::plan(laid, i, split, rt_measure::base_coordinate(m), written.moves(file, &m.name)) {
+                Ok(plan) => plan,
+                Err(why) => {
+                    skip(Some(why));
+                    continue;
+                }
+            };
+            let cut = one.surface.texture[0] & NO_TEXTURE;
+            let texels = plan.draw(&art, i, over, lit, swap, (cut != NO_TEXTURE).then_some(cut as u8));
+            let picture = Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels);
+            let source = FinishedMap { plan: &plan, picture: &picture, swap };
+            let colour = colour_over(&art, i, level, over, based, lit, pictured, Some(&source));
+            let better = colour.fit.off < one.fit.off - FINISH_GAIN || (apart > FINISH_APART && colour.fit.off <= one.fit.off + FINISH_GAIN);
+            let record = if better && colour.fit.map { super::texture::made_record(plan.size[0], plan.size[1], picture.texels.clone()).ok() } else { None };
+            let Some(record) = record else {
+                skip(None);
+                continue;
+            };
+            let hash = long(&record, 32);
+            self.pictures.entry(hash).or_insert(record);
+            plain.push(one.clone());
+            one.surface.art = colour.art;
+            one.surface.texture[0] = colour.slot;
+            one.surface.texture[3] = colour.slot;
+            one.maps[0] = Some([hash, finished::MADE_MARK | u64::from(plan.sources)]);
+            one.maps[3] = one.maps[0];
+            one.fit = colour.fit;
+            if swap.is_some() {
+                done.insert(one.material);
+            }
+        }
+        if !plain.is_empty() {
+            self.models.push((String::new(), key ^ PLAIN_KEY, plain));
+        }
+        done
+    }
+}
+
+/// A record off its art by more than this is given a finished picture; so is one whose art, its map's painted light
+/// out, is this far from what is drawn; a picture has to bring the record this much nearer to be worth its place.
+const FINISH_OFF: f64 = 0.10;
+const FINISH_APART: f64 = 0.10;
+const FINISH_GAIN: f64 = 0.02;
+
+/// What a finished surface's record is told from, in the section's uses: the same model, this set apart
+/// (rt_records.cpp kRtPlainModel).
+pub const PLAIN_KEY: u64 = 0x706C_6169_6E5F_7761;
+
+/// Takes away the corner gains of a material whose record does not hold the paint they were worked out from: the
+/// tracer multiplies a surface's colour by its corners' gains wherever they stand (rt_shade.hlsli rt_paint_at). Paint
+/// on the corners is in the record only where the record reads the vertex colour; paint in a map wherever the record
+/// reads a map, save where the paint is already out of its finished picture (`done`).
+fn held_stops(ir: &ModelIr, made: &[Made], done: &BTreeSet<u32>, stops: &mut [Vec<f64>]) {
+    for one in made {
+        let s = &one.surface;
+        let held = s.art.vertex_on_map
+            || s.art.vertex_on_base
+            || (!super::debake::debakes(&ir.materials[one.material as usize]) && s.texture[0] & NO_TEXTURE != NO_TEXTURE && !done.contains(&one.material));
+        if !held {
+            for (shape, of) in stops.iter_mut().enumerate() {
+                if ir.shapes[shape].material == one.material {
+                    of.clear();
+                }
+            }
+        }
+    }
+}
+
 /// A material's painted reflection at its own level: the mean of the maps it reads by the view, as a stage reads them.
 fn reflection_level(laid: &Laid, m: &super::model_ir::MaterialIr, split: &Split) -> Option<f64> {
     let means: Vec<f64> = split
@@ -881,6 +1037,10 @@ pub struct Gathered {
     skies: BTreeMap<String, Vec<u8>>,
     /// The first model the tables do not know, and why: there is no section without it.
     unknown: Option<String>,
+    /// The finished pictures' records by their hash (finished.rs), and the materials that needed one and have none:
+    /// model, material, its record's and its cleaned art's distance, and why (None: the picture did not help).
+    pictures: BTreeMap<u64, Vec<u8>>,
+    unfinished: Vec<(String, u32, f64, f64, Option<finished::Why>)>,
 }
 
 impl std::fmt::Debug for Gathered {
@@ -910,8 +1070,13 @@ impl Gathered {
             .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
             .with_context(|| file.to_string());
         match made {
-            Ok((made, stops, wraps)) => {
+            Ok((mut made, mut stops, wraps)) => {
                 let key = model_key(&model, hash);
+                let done = match Laid::new(ir) {
+                    Ok(laid) => self.finish(file, &model, key, &laid, tables, written, &mut made),
+                    Err(_) => BTreeSet::new(),
+                };
+                held_stops(ir, &made, &done, &mut stops);
                 self.models.push((model, key, made));
                 Some((stops, wraps))
             }
@@ -922,6 +1087,21 @@ impl Gathered {
         }
     }
 
+    /// Every material gathered: its model's name, its number in the model and its record.
+    pub fn materials(&self) -> impl Iterator<Item = (&str, u32, &materials_table::Surface)> {
+        self.models.iter().filter(|x| !x.0.is_empty()).flat_map(|(model, _, made)| made.iter().map(move |m| (model.as_str(), m.material, &m.surface)))
+    }
+
+    /// The finished pictures the section's records name, taken for the store: `picture_path` each.
+    pub fn take_pictures(&mut self) -> BTreeMap<u64, Vec<u8>> {
+        std::mem::take(&mut self.pictures)
+    }
+
+    /// The materials that needed a finished picture and have none.
+    pub fn unfinished(&self) -> &[(String, u32, f64, f64, Option<finished::Why>)] {
+        &self.unfinished
+    }
+
     /// Adds what was gathered of the files after these.
     pub fn merge(&mut self, after: Gathered) {
         self.models.extend(after.models);
@@ -930,6 +1110,8 @@ impl Gathered {
             self.skies.entry(name).or_insert(bytes);
         });
         self.unknown = self.unknown.take().or(after.unknown);
+        self.pictures.extend(after.pictures);
+        self.unfinished.extend(after.unfinished);
     }
 
     /// The section, each sky's texels to `take`.
@@ -957,8 +1139,11 @@ pub fn gather(disc: &Path, tables: &Tables) -> Result<Gathered> {
     walk(disc, &mut |file, bytes| {
         gathered.file(file, &bytes, tables);
         // C-13: the file's kind, by its ending.
-        if file.to_ascii_lowercase().ends_with(".brk") {
+        let lower = file.to_ascii_lowercase();
+        if lower.ends_with(".brk") {
             written.add(&super::clip::read(&bytes).with_context(|| file.to_string())?);
+        } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
+            written.add_moves(file, &super::clip::read(&bytes).with_context(|| file.to_string())?);
         }
         Ok(())
     })?;
@@ -998,7 +1183,7 @@ fn surfaces(pack: &mut Pack, made: &[(String, u64, Vec<Made>)], report: &mut Rep
     let uses: BTreeSet<Use> = each().map(|(_, model, m)| Use { model, material: m.material, record: table[&(m.signature, record(m).words)] }).collect();
     pack.records = table.keys().map(|k| SurfaceRecord { words: k.1 }).collect();
     pack.uses = uses.into_iter().collect();
-    report.fits = each().map(|(model, _, m)| (model.clone(), m.material, m.fit)).collect();
+    report.fits = each().filter(|x| !x.0.is_empty()).map(|(model, _, m)| (model.clone(), m.material, m.fit)).collect();
 }
 
 /// What makes two stages' skies one: the models, and the painted bodies that are drawn by the record or marked.
