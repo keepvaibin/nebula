@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1063,7 +1064,27 @@ void test_a_faded_glow() {
     expect(rt_hot_peak(3.0f, 1.0f, 0.5f) == 3.0f && rt_hot_over(3.0f) == 3.0f, "a lit one: its strength the most of its bytes");
 }
 
+void test_player_shadow() {
+    const auto at = [](float degrees) { return galaxy::render::core::rt_player_shadow(std::sin(degrees * 0.0174532925f)); };
+    const float most = galaxy::render::core::kRtPlayerShadow;
+    expect(at(-90.0f) == most && at(-38.0f) == most && at(0.0f) == most && at(1.9f) == most,
+           "the player's shadow: whole with no sun over his ground");
+    expect(at(12.1f) == 0.0f && at(43.0f) == 0.0f && at(90.0f) == 0.0f, "the player's shadow: none under a sun that gives its own");
+    expect(at(7.0f) > 0.3f * most && at(7.0f) < 0.7f * most, "the player's shadow: between, part of it");
+    float last = at(-5.0f), step = 0.0f;
+    bool falls = true;
+    for (float degrees = -5.0f; degrees <= 20.0f; degrees += 0.1f) {
+        const float now = at(degrees);
+        falls = falls && now <= last;
+        step = std::max(step, last - now);
+        last = now;
+    }
+    expect(falls && step < 0.02f, "the player's shadow: no step as the sun rises over his ground");
+    expect(galaxy::render::core::rt_player_shadow(std::numeric_limits<float>::quiet_NaN()) == 0.0f, "the player's shadow: none for no number");
+}
+
 int main() {
+    test_player_shadow();
     test_each_light_once();
     test_a_faded_glow();
     test_light_is_in_the_stages_white();

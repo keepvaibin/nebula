@@ -190,6 +190,12 @@ void rt_sun_through_air(float rise, float out[3]) noexcept;
 // height, no lower than sin 4 (its shadows long, never endless). The bearing keeps the shadows pointing away from
 // the sun in the sky. A sun straight up or down, or not finite, is left as it is.
 void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept;
+// The player's own shadow where the traced sun does not reach the ground under him (rt_apply.hlsl landing_cue): the
+// share of the light it takes at its middle. `rise`: the sine of the sun's height over HIS ground (its way against his
+// gravity; -1: no sun is traced). Whole (kRtPlayerShadow) under 2 degrees, none from 12, smooth between, so a walk
+// round a small planet passes from this shadow to the sun's without a step. 0 for a rise that is not finite.
+inline constexpr float kRtPlayerShadow = 0.45f;
+[[nodiscard]] float rt_player_shadow(float rise) noexcept;
 // Whether the traced sun is the one the player sees (rt_sun_lift's `visible`). A sun taken from the sky's picture
 // (`painted`) is. The game's sun object (`object_sun`) is where the sky shows its sun (`sky_shows`) along the same
 // way, within 20 degrees: `sun` a unit direction toward it, `sky` toward the sky's brightest part (any length).
