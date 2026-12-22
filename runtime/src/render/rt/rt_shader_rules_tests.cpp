@@ -329,8 +329,8 @@ bool the_air_lies_before_a_glow() {
     const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
     bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
     const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
-    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "float4(through * air_through, 1.0f)") &&
-                     holds(branch, "float4(hot * air_through, 1.0f), float4(haze"),
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "1.0f / 2.2f) * air_through;") &&
+                     holds(branch, "float4(freed * air_through, 1.0f), float4(laid * air_through + haze"),
                  "a glow's picture is dimmed by the air and takes the air's light");
     return ok;
 }
