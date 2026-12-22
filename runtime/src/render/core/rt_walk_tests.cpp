@@ -319,7 +319,7 @@ bool the_indirect_light_plans_its_passes() {
                                  (node.shader == RtShader::Surface && !node.clear && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
                                  ((node.shader == RtShader::Reflect || node.shader == RtShader::ReflectOut) &&
                                   (res == RtRes::Indirect || res == RtRes::LightsSpec)) ||
-                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecOut));
+                                 (node.shader == RtShader::ReflectOut && (res == RtRes::Reflect || res == RtRes::LightsSpecOut || (node.guides && res == RtRes::LightsSpecAverage)));
             ok &= expect(!rt_optional_read(node, res) || allowed, "only the reads that may be missing are optional");
         }
     }
@@ -340,7 +340,8 @@ bool the_indirect_light_plans_its_passes() {
                          "lights-time filters the highlights: t16 to t19, u2 and u3");
         }
         if (node.shader == RtShader::ReflectOut) {
-            ok &= expect(node.reads[8] == RtRes::LightsSpecOut, "the specular picture reads the highlights over time and space at t17");
+            ok &= expect(node.reads[8] == (node.guides ? RtRes::LightsSpecAverage : RtRes::LightsSpecOut),
+                         "the specular picture reads the highlights over time and space at t17, raw signals before any filter over space");
         }
         ok &= expect(!writes_average || (node.shader == RtShader::LightsTime && !node.indirect), "only lights-time writes the highlights over time");
     }
@@ -1001,7 +1002,7 @@ bool active_runs_the_graph() {
     RtWalk walk;
     ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
     const rt::fake::Log& log = rt::fake::log();
-    ok &= expect(log.buffers == 2u && walk.sharc_hash() != rt::kNoBuffer && walk.sharc_data() != rt::kNoBuffer,
+    ok &= expect(log.buffers == 4u && walk.sharc_hash() != rt::kNoBuffer && walk.sharc_data() != rt::kNoBuffer,
                  "the cache's two buffers are made at the start");
     ok &= expect(log.images == 0u && log.passes == 0u, "and no image or pass until a frame has something to trace");
     walk.want(1u, triangle_mesh(0x10000u));
@@ -2716,12 +2717,12 @@ bool the_guides_are_made_when_asked() {
         std::uint32_t at_guides = ~0u, at_out = ~0u, guides_count = 0u;
         for (std::uint32_t n = 0; n < with.count; ++n) {
             const RtNode& node = kRtNodes[with.nodes[n]];
-            at_guides = node.guides ? n : at_guides;
+            at_guides = node.shader == RtShader::RrGuides ? n : at_guides;
             at_out = node.shader == RtShader::ReflectOut ? n : at_out;
-            guides_count += node.guides ? 1u : 0u;
+            guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.count == without.count + 1u && at_out < at_guides,
-                     "asked: one guides pass, after the specular picture");
+        ok &= expect(with.guides && with.raw && guides_count == 1u && with.count < without.count && at_out < at_guides,
+                     "asked: one guides pass, after the specular picture, and none of the filters' passes");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }
@@ -2894,7 +2895,11 @@ bool the_signals_go_raw_only_with_the_guides() {
         return false;
     };
     ok &= expect(!raw_to(RtShader::ClearTime, false, false), "no denoiser: the water's filter runs");
-    ok &= expect(raw_to(RtShader::ClearTime, true, false), "one that takes every pixel: the water goes raw");
+    // One that takes every pixel: the water's filter is not planned at all.
+    const std::uint32_t water_filters = rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::ClearTime)];
+    ok &= expect(raw_to(RtShader::ReflectTime, true, false) &&
+                     rt::fake::log().shader_passes[static_cast<unsigned>(RtShader::ClearTime)] == water_filters,
+                 "one that takes every pixel: the water goes raw");
     ok &= expect(!raw_to(RtShader::ClearTime, true, true), "one that leaves the water alone: its filter runs");
     ok &= expect(raw_to(RtShader::ReflectTime, true, true), "and the opaque picture's signals still go raw");
     // The sun both ways (rt_frame.hlsli rt_sun_about): the frame says so only of a sun it traces.
