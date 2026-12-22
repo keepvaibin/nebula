@@ -238,6 +238,10 @@ void the_room_key() {
     dark.lighting = 1.6f;
     const RtStageLight even = rt_stage_light(&dark, RtStage{}, none);
     expect(std::fabs(luma(even.sun) + luma(even.sky) - (portal_share + 1.6f / 20.0f)) < 0.001f, "the even share is the row's lighting and nothing more");
+    const float green[3] = {0.1f, 0.5f, 0.1f};  // a bright picture outside the room
+    const RtStageLight painted = rt_stage_light(&dark, RtStage{}, green);
+    expect(painted.drawn == 0.0f && std::fabs(luma(painted.sky) - 1.6f / 20.0f) < 0.001f && luma(painted.sky) < luma(painted.sun),
+           "a room is not lit by the picture outside it: the portal stays its main light");
 }
 
 // A stage with a sun and a planet below: the planet lights too, from below, by its own lux.

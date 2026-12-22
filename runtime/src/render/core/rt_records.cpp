@@ -167,14 +167,17 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
     const float encoded = (1.055f * std::pow(kRtSkyShare, 1.0f / 2.4f) - 0.055f) * std::max(row.ambient_gain, 0.0f);
     const float gained = encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
     const float gain = gained / kRtSkyShare * std::max(row.sky_gain, 0.0f);
-    const float add = std::max(least - gives, 0.0f);
+    // A room's light comes by its portals and its even share alone: a picture outside it (Matter Splatter's green void)
+    // lights nothing by itself, or it outweighs the light from above and dyes the floor.
+    const bool room = record != nullptr && record->room;
+    const float add = std::max(least - (room ? 0.0f : gives), 0.0f);
     RtStageLight out{};
     out.white = white;
-    out.drawn = gain;
+    out.drawn = room ? 0.0f : gain;
     for (int c = 0; c < 3; ++c) {
         out.sun[c] = lit ? sun[c] * (1.0f - kRtSkyShare) * level * std::max(row.sun_gain, 0.0f) : 0.0f;
         out.glow[c] = add * hue[c] * gain;
-        out.sky[c] = drawn[c] * gain + out.glow[c];
+        out.sky[c] = drawn[c] * out.drawn + out.glow[c];
     }
     // The second body where it lies: its lux over pi, as a lamp's on a white face, and in the mean what it gives past the
     // sky already there, over its share of every direction.
