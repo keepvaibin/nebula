@@ -2887,6 +2887,23 @@ gpu::Pipeline* RenderCore::rt_fill_pipeline(std::uint32_t id, const core::Pipeli
     return forms[0];
 }
 
+RenderCore::RtFurForm RenderCore::rt_fur_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
+                                                  std::uint8_t aux) {
+    if ((entry.desc.vertex & NEBULA_PROGRAM_SITE) == 0u || rt_site_shader(entry.desc.vertex) != NEBULA_SHADER_FUR) {
+        return {};
+    }
+    auto [it, added] = rt_fur_ids_.try_emplace(id, NEBULA_NONE32);
+    if (added) {
+        NebulaPipelineDesc desc = entry.desc;
+        desc.state = core::rt_fur_over_state(desc.state & ~core::kStateRendererBits);
+        it->second = registries_.pipeline_register(desc, entry.inputs.data());
+    }
+    if (it->second >= registries_.pipeline_count()) {
+        return {true, nullptr};  // registered this list: the next takes it
+    }
+    return {true, pipelines_.get(it->second, registries_.pipeline(it->second), variant, aux)};
+}
+
 bool RenderCore::rt_holds_overlay(std::uint32_t draw) const noexcept {
     return rt_ != nullptr && !rt_->frame_held_overlays.empty() &&
            std::binary_search(rt_->frame_held_overlays.begin(), rt_->frame_held_overlays.end(), draw);

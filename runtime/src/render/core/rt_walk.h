@@ -919,6 +919,16 @@ enum class RtSiteProp : unsigned { None, Shadow, Lit };
     return modulated && !depth_written ? RtSiteProp::None : RtSiteProp::Shadow;
 }
 
+// The state of a fur shell held over the traced picture: it multiplies what is under it, twice the shader's number
+// (materials/fur.hlsl fur_over_traced), and leaves the target's alpha. Its depth, culling and stencil stand. One word
+// for every renderer: each reads the factors from these bits.
+[[nodiscard]] constexpr std::uint32_t rt_fur_over_state(std::uint32_t state) noexcept {
+    constexpr std::uint32_t kBlend = 0x3FFu;
+    return (state & ~(kBlend | static_cast<std::uint32_t>(NEBULA_STATE_ALPHA_WRITE | NEBULA_STATE_ALPHA_PASS))) |
+           static_cast<std::uint32_t>(NEBULA_BLEND_ADD) | static_cast<std::uint32_t>(NEBULA_FACTOR_DST_COLOR) << 2u |
+           static_cast<std::uint32_t>(NEBULA_FACTOR_SRC_COLOR) << 6u;
+}
+
 // A normal-mapped object's maps as the tracer reads them (NormalMapBase, normal_map.hlsl), from its draw's table
 // (`pairs`: two words a map, its texture first, `target_bit` set for a target's; `count` maps) and its constants' rows:
 //   colour: texture 2 (the shape's colour map), read through coordinate matrix 2 (MaterialConstants::coord rows 16 and

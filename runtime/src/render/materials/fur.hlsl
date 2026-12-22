@@ -129,6 +129,17 @@ void material_vertex(NativeVertex v, inout NativeVaryings o) {
 }
 
 
+// A shell held over the traced picture (view_flags bit 4: draw_walker.cpp rt_draw_held_overlays). The picture under it
+// is the skin the tracer lit, shaded and coloured, so the shell brings no light and no colour of its own: it multiplies
+// what is there by the fur's pattern over that pattern's mean (the fur map's last level), as far as it covers. The
+// blend is twice source times destination (rt_walk.h rt_fur_over_state), so half the factor is written.
+float4 fur_over_traced(NativeVaryings i, float4 t0, float4 t1, float a) {
+    const float3 body = saturate(t0.rgb + material.kshell.r);
+    const float3 mean = lerp(material.color.rgb, body, TEX(1).SampleLevel(SAMP(1), i.uv[0].zw, 16.0).rgb);
+    const float3 ratio = clamp(lerp(material.color.rgb, body, t1.rgb) / max(mean, 1.0 / 255.0), 0.0, 2.0);
+    return float4(lerp(float3(1.0, 1.0, 1.0), ratio, saturate(a)) * 0.5, a);
+}
+
 float4 material_color(NativeVaryings i) {
     const float4 t0 = TEX(0).Sample(SAMP(0), i.uv[0].xy);
     const float4 t1 = TEX(1).Sample(SAMP(1), i.uv[0].zw);
@@ -142,6 +153,9 @@ float4 material_color(NativeVaryings i) {
     const float a = material.kshell.b + t1.a * material.kshell.g;
     if (a <= material.shell.y / 255.0) {
         discard;
+    }
+    [branch] if ((view_flags & 16u) != 0u) {
+        return fur_over_traced(i, t0, t1, a);
     }
     return float4(native_fog(c, i.pos, i.fog_eye, material.fog, material.fog_color), a);
 }

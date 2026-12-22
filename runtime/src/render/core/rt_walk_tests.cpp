@@ -4369,6 +4369,15 @@ bool the_fur_shells_name_their_skin() {
     // The shells are drawn before the tracer's point: not held, the traced picture covers them. The skin itself and any other
     // blended draw before the point is as it was.
     ok &= expect(rt_held_over(NEBULA_SHADER_FUR, true, true, true, false), "fur: its shells are laid over the traced picture");
+    // Held, a shell multiplies the lit skin under it (materials/fur.hlsl writes half the factor): its own blend laid the
+    // game's light over the tracer's, and Bee Mario's collar glowed in the dark.
+    constexpr std::uint32_t kLaid = static_cast<std::uint32_t>(NEBULA_BLEND_ADD) | static_cast<std::uint32_t>(NEBULA_FACTOR_SRC_ALPHA) << 2u |
+                                    static_cast<std::uint32_t>(NEBULA_FACTOR_INV_SRC_ALPHA) << 6u | 1u << 10u | 3u << 11u |
+                                    static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE | NEBULA_STATE_ALPHA_WRITE);
+    constexpr std::uint32_t kOver = rt_fur_over_state(kLaid);
+    ok &= expect((kOver & 3u) == NEBULA_BLEND_ADD && (kOver >> 2u & 15u) == NEBULA_FACTOR_DST_COLOR && (kOver >> 6u & 15u) == NEBULA_FACTOR_SRC_COLOR,
+                 "fur: a held shell multiplies what is under it");
+    ok &= expect((kOver & ~0x3FFu) == (kLaid & ~(0x3FFu | static_cast<std::uint32_t>(NEBULA_STATE_ALPHA_WRITE))), "fur: its depth test and colour write stand");
     ok &= expect(!rt_held_over(NEBULA_SHADER_FUR, false, true, true, false) && !rt_held_over(NEBULA_SHADER_FUR, true, true, false, false) &&
                      !rt_held_over(NEBULA_SHADER_WATER_PLANT, true, true, true, false) && !rt_held_over(0u, true, true, true, false) &&
                      rt_held_over(0u, true, true, true, true),

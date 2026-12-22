@@ -528,6 +528,14 @@ private:
     [[nodiscard]] gpu::Pipeline* rt_fill_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                   std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_fill_ids_;
+    // A held fur shell's form (core::rt_fur_over_state). Null where the draw is no fur shell; `made` false until the
+    // form is there (the shell is left out, the lit skin shows alone).
+    struct RtFurForm {
+        bool shell = false;
+        gpu::Pipeline* pipeline = nullptr;
+    };
+    [[nodiscard]] RtFurForm rt_fur_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux);
+    std::unordered_map<std::uint32_t, std::uint32_t> rt_fur_ids_;
     // The held overlays once a walk (none, or drawn already: null); marks them drawn.
     [[nodiscard]] const std::vector<std::uint32_t>* rt_take_held_overlays() noexcept;
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass& pass) const noexcept;
@@ -564,6 +572,13 @@ private:
         return nullptr;
     }
     void rt_draw_held_overlays() noexcept {}
+    struct RtFurForm {
+        bool shell = false;
+        gpu::Pipeline* pipeline = nullptr;
+    };
+    [[nodiscard]] RtFurForm rt_fur_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
+        return {};
+    }
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
     void rt_mark_first_draw() noexcept {}
