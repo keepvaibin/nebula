@@ -248,6 +248,25 @@ with tempfile.TemporaryDirectory(prefix="linux-appimage-") as folder:
     run(updated, up_home, display=True, tools=tools)
     check(read(updated / "imports.log").count("import ") == 3, "an image without STORE_VERSION prepares nothing again")
 
+    # ---- The game starting itself again after an update inside an AppImage: it hands back what this script gave it, with the
+    # new image in place. That start checks the game files like any other, and passes --pak and --saves once.
+    (updated / "STORE_VERSION").write_text("61\n", encoding="utf-8")
+    (up_data / "content" / "game.pak").write_bytes(store(60))
+    (up_data / "game-source.txt").write_text("%s\n4\n" % disc.as_posix(), encoding="utf-8")
+    pak, saves = (up_data / "content" / "game.pak").as_posix(), (up_data / "saves").as_posix()
+    before = read(up_data / "logs" / "game.previous.log")
+    done = run(updated, up_home, "--pak", pak, "--saves", saves, "--started-again", "1", display=True, tools=tools)
+    check(done.returncode == 0 and read(updated / "imports.log").count("import ") == 4 and
+          (up_data / "content" / "game.pak").read_bytes()[8:12] == (61).to_bytes(4, "little"),
+          "a restart after an update prepares a game of the old form again before it starts: %r %r" % (done.returncode, read(updated / "imports.log")))
+    check(done.stdout.splitlines()[:1] == ["out: --pak %s --saves %s --started-again 1" % (pak, saves)] and
+          read(up_data / "logs" / "game.previous.log") == before,
+          "the restart names the game and the saves once, and writes where the start before it sent it: %r" % done.stdout)
+    # A second restart, and a restart that names another game (a tool's): the first is checked, the second passed on.
+    done = run(updated, up_home, "--pak", pak, "--saves", saves, "--started-again", "1", "--started-again", "2", display=True, tools=tools)
+    check(done.stdout.splitlines()[:1] == ["out: --pak %s --saves %s --started-again 1 --started-again 2" % (pak, saves)],
+          "a second restart: %r" % done.stdout)
+
 if failures:
     print("linux_appimage_test.py: FAILED:\n  " + "\n  ".join(f for f in failures if f))
     sys.exit(1)

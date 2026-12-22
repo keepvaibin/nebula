@@ -580,8 +580,13 @@ int main(int argc, char** argv) {
         check(detail::versioned_root(root / "versions" / "2.0.0") == root, "a program in versions/<version> beside current.json is a folder install");
         check(detail::versioned_root(data / "elsewhere").empty(), "a program in no such folder is not one");
         std::string why;
+        check(restart_launcher(root / "versions" / "2.0.0").empty(), "no update: a restart is the same program again");
         const bool took = detail::install_versioned(root, package, "2.0.0", why);
         check(took, "the folder install takes the package (" + why + ")");
+        check(restart_launcher(root / "versions" / "2.0.0") == root / "nebula-launch",
+              "after the update a restart of the running program goes through nebula-launch, which starts the new version");
+        check(restart_launcher(root / "versions" / "2.1.0").empty() && restart_launcher(data / "elsewhere").empty(),
+              "the new version itself, and a program in no folder install, restart as they are");
         check(read_file(root / "versions" / "2.1.0" / "nebula") == "new program" &&
                   read_file(root / "versions" / "2.1.0" / "luma" / "mods" / "kit.luma") == "a mod",
               "the new version's files are in versions/2.1.0");

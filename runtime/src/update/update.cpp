@@ -1333,4 +1333,18 @@ void reset_for_tests() {
 
 }  // namespace detail
 
+std::filesystem::path restart_launcher(const std::filesystem::path& program_folder) {
+    const std::filesystem::path root = detail::versioned_root(program_folder);
+    if (root.empty()) return {};
+    std::ifstream file(root / "current.json", std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    const std::string json = text.str();
+    Json current;
+    if (!JsonReader(json).read(current)) return {};
+    const std::string version = current.text("version");
+    if (version.empty() || version == galaxy::path_text(program_folder.filename())) return {};
+    return root / "nebula-launch";
+}
+
 }  // namespace galaxy::update
