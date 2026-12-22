@@ -75,6 +75,7 @@ void SnowFloorTile::init(const TableIter& rIter) {
     }
 
     initLocalPoint(rIter);
+    MR::initLightCtrlNoDrawMapObj(this);  // drawField's lights, as SnowFloor's
     mTextures[0] = new GameTexture(mTextureSize, mTextureSize, NEBULA_TEXTURE_LINEAR_LA8);
     mTextures[1] = new GameTexture(mTextureSize, mTextureSize, NEBULA_TEXTURE_LINEAR_LA8);
     mTexture = mTextures[0];
@@ -478,6 +479,8 @@ void SnowFloorTile::draw() const {
 // sStripCount blends came to in the original look.
 void SnowFloorTile::drawField() const {
     mField.press(mTexture);
+    // snow_surface.hlsl is lit by lights 0 and 1: without this, by whatever the last draw left in them.
+    MR::loadActorLight(this);
     SiteMaterial material;
     TDDraw::setupNative(&material, 1, 1, false);
     material.setShader(NEBULA_SHADER_SNOW_SURFACE);
