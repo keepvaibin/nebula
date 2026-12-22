@@ -34,6 +34,7 @@
 #include "galaxy/platform_time.h"
 #include "galaxy/playstation_controller.h"
 #include "galaxy/power_policy.h"
+#include "galaxy/render/desktop_display.h"
 #include "galaxy/render/display_modes.h"
 #include "galaxy/render/host_window.h"
 #include "galaxy/render/present_clock.h"
@@ -118,6 +119,16 @@ bool g_mouse_look_held = false;
 unsigned g_applied_mode = ~0u;
 // The system refused the last change to full screen (the main thread's).
 bool g_full_screen_owed = false;
+// What the window was last placed for (the screen, and in a window the size), and whether it is on its way out of full
+// screen to go to another screen (the main thread's).
+std::optional<galaxy::render::desktop_display::Choice> g_placed;
+bool g_moving_screens = false;
+bool g_placing = false;  // the window is being placed by the settings: what it reports then is not the player's doing
+std::pair<unsigned, unsigned> g_placed_client;  // the picture's size as placed, in pixels
+// A size the player gives the window: taken once it has held a moment, as on Linux (desktop_display HandSize).
+galaxy::render::desktop_display::HandSize g_hand_size;
+void place_window_as_chosen();
+void keep_hand_size();
 double g_wheel_carry = 0.0;  // the wheel's turn short of a 120th of a notch (pump_events, the main thread)
 // A GCMouse gives the look its motion in the device's own counts, unaccelerated, as Windows' raw input does (P-076).
 // While one is connected the window's accelerated motion (NSEvent deltaX) is not the look's.
@@ -768,6 +779,8 @@ void run_requests() {
         }
         g_motors_sent = motors;
     }
+    place_window_as_chosen();
+    keep_hand_size();
     // DISPLAY MODE: windowed, or the window on a space of its own (the system's full screen) for the other two.
     if (g_window != nil) {
         const unsigned mode = galaxy::render::get_render_config().display_mode;
@@ -896,6 +909,131 @@ void note_display_mode(bool full) {
                                                                   : galaxy::render::kDisplayWindowed);
     }
     g_applied_mode = galaxy::render::get_render_config().display_mode;
+}
+
+// The window's picture in pixels as it is now.
+std::pair<unsigned, unsigned> picture_pixels() {
+    update_window_size();
+    const std::lock_guard<std::mutex> lock(g_input_mutex);
+    return {static_cast<unsigned>(std::max(g_input.window_width, 0)), static_cast<unsigned>(std::max(g_input.window_height, 0))};
+}
+
+// The screen the settings name, else the main one.
+NSScreen* chosen_screen(const std::string& wanted) {
+    NSScreen* named = nil;
+    for (NSScreen* candidate in NSScreen.screens) {
+        if (wanted.empty()) {
+            break;
+        }
+        if (wanted == screen_id(candidate)) {
+            return candidate;
+        }
+        // A setting written before screens had ids names the screen.
+        if (named == nil && candidate.localizedName.UTF8String != nullptr && wanted == candidate.localizedName.UTF8String) {
+            named = candidate;
+        }
+    }
+    return named != nil ? named : NSScreen.mainScreen;
+}
+
+constexpr NSWindowStyleMask kWindowStyle = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                           NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+
+// The window's content, in points, for a picture of `width` x `height` pixels on `screen`: the settings' sizes are pixels,
+// as on Windows, and a Retina screen has two to the point. A window someone sees fits the screen; a hidden test window is
+// made as large as the test asks, a pixel to the point (pixels_per_point).
+NSSize content_points(NSScreen* screen, int width, int height) {
+    if (galaxy::render::host_window::hidden_window_mode_enabled()) {
+        return NSMakeSize(std::max(width, 320), std::max(height, 240));
+    }
+    const CGFloat scale = screen.backingScaleFactor > 0.0 ? screen.backingScaleFactor : 1.0;
+    const NSSize usable = screen.visibleFrame.size;
+    const CGFloat title = [NSWindow frameRectForContentRect:NSZeroRect styleMask:kWindowStyle].size.height;
+    const auto [w, h] = galaxy::render::windowed_client_size(
+        std::lround(usable.width * scale), std::lround(usable.height * scale), 0, std::lround(title * scale),
+        static_cast<unsigned>(std::max(width, 0)), static_cast<unsigned>(std::max(height, 0)));
+    return NSMakeSize(static_cast<CGFloat>(w) / scale, static_cast<CGFloat>(h) / scale);
+}
+
+void centre_on(NSWindow* window, NSScreen* screen) {
+    const NSRect visible = screen.visibleFrame;
+    const NSRect frame = window.frame;
+    [window setFrameOrigin:NSMakePoint(NSMidX(visible) - frame.size.width / 2.0, NSMidY(visible) - frame.size.height / 2.0)];
+}
+
+// A resolution or a screen chosen while the game runs acts at once, as on Windows (display_modes: reconcile). A window
+// goes to the screen at the size; in full screen only the screen counts, and the window comes out, goes there and goes in
+// again. Main thread, before the display mode is put in.
+void place_window_as_chosen() {
+    namespace desktop = galaxy::render::desktop_display;
+    if (g_window == nil || g_moving_screens || g_window.inLiveResize) {
+        return;
+    }
+    const bool hidden = galaxy::render::host_window::hidden_window_mode_enabled();
+    if (!hidden && !g_window.visible) {
+        return;
+    }
+    const desktop::Choice wanted = desktop::choice_of(galaxy::render::get_render_config(), hidden);
+    if (!desktop::must_place(g_placed, wanted, false)) {
+        return;
+    }
+    if ((g_window.styleMask & NSWindowStyleMaskFullScreen) != 0u) {
+        if (g_placed && g_placed->monitor != wanted.monitor && chosen_screen(wanted.monitor) != g_window.screen) {
+            std::fprintf(stderr, "[window] the chosen screen: out of full screen to go there\n");
+            g_moving_screens = true;
+            [g_window toggleFullScreen:nil];
+        } else {
+            g_placed = wanted;
+        }
+        return;
+    }
+    NSScreen* const screen = chosen_screen(wanted.monitor);
+    const bool moved = !g_placed || g_placed->monitor != wanted.monitor;
+    g_placing = true;
+    [g_window setContentSize:content_points(screen, static_cast<int>(wanted.window_width), static_cast<int>(wanted.window_height))];
+    if (moved || g_window.screen == screen) {
+        centre_on(g_window, screen);
+    }
+    g_placing = false;
+    g_placed = wanted;
+    g_placed_client = picture_pixels();
+    std::fprintf(stderr, "[window] placed: %u x %u on %s\n", wanted.window_width, wanted.window_height,
+                 screen.localizedName.UTF8String ?: "display");
+}
+
+// A size the player gave the window and kept (dragged, or tiled by the system) becomes the windowed size, saved, as on
+// Windows and Linux (P-111, P-356). Main thread, at each pass of the pump.
+void keep_hand_size() {
+    namespace desktop = galaxy::render::desktop_display;
+    if (g_window == nil || !g_placed || g_placed->mode != galaxy::render::kDisplayWindowed || g_moving_screens ||
+        galaxy::render::host_window::hidden_window_mode_enabled()) {
+        return;
+    }
+    const auto [width, height] = picture_pixels();
+    const bool free = (g_window.styleMask & NSWindowStyleMaskFullScreen) == 0u && !g_window.zoomed && !g_window.miniaturized &&
+                      !g_window.inLiveResize;
+    if (const auto kept = g_hand_size.step(galaxy::steady_ms(), width, height, g_placed_client.first, g_placed_client.second, free)) {
+        galaxy::render::native_settings_window_resized(kept->first, kept->second, "");
+        g_placed->window_width = kept->first;
+        g_placed->window_height = kept->second;
+        g_placed_client = *kept;
+        std::fprintf(stderr, "[window] the player's window size %u x %u pixels kept\n", kept->first, kept->second);
+    }
+}
+
+// The player dragged the window to another screen: that one is the DISPLAY setting's now.
+void keep_hand_screen() {
+    if (g_window == nil || g_placing || g_moving_screens || g_window.screen == nil ||
+        (g_window.styleMask & NSWindowStyleMaskFullScreen) != 0u || galaxy::render::host_window::hidden_window_mode_enabled()) {
+        return;
+    }
+    const auto [width, height] = picture_pixels();
+    if (width == 0u || height == 0u) {
+        return;
+    }
+    galaxy::render::native_settings_window_resized(width, height, screen_id(g_window.screen).c_str());
+    g_placed = galaxy::render::desktop_display::choice_of(galaxy::render::get_render_config(), false);
+    g_placed_client = {width, height};
 }
 
 // What `block` does to the window, on the main thread: now when this is it, else queued for its next pump.
@@ -1169,6 +1307,9 @@ bool text_wanted() {
 }
 - (void)windowDidChangeScreen:(NSNotification*)notification {
     [self sizeChanged];
+    if ((NSEvent.pressedMouseButtons & 1u) != 0u) {
+        galaxy::sdl::keep_hand_screen();  // dragged there by the player
+    }
 }
 - (void)windowWillStartLiveResize:(NSNotification*)notification {
     galaxy::render::host_window::move_size_active.store(true, std::memory_order_release);
@@ -1187,7 +1328,13 @@ bool text_wanted() {
 - (void)windowDidExitFullScreen:(NSNotification*)notification {
     galaxy::render::host_window::borderless_active.store(false, std::memory_order_relaxed);
     std::fprintf(stderr, "[window] left full screen\n");
-    galaxy::sdl::note_display_mode(false);
+    if (std::exchange(galaxy::sdl::g_moving_screens, false)) {
+        // Out only to change screens: the setting stands, and the next pump places the window and goes in again.
+        galaxy::sdl::g_applied_mode = ~0u;
+        galaxy::sdl::g_placed.reset();
+    } else {
+        galaxy::sdl::note_display_mode(false);
+    }
     galaxy::render::g_display_recheck.store(true, std::memory_order_release);  // G2.3.5 point 5 (a)
     [self sizeChanged];
 }
@@ -1832,32 +1979,10 @@ namespace {
 // The window, `width` x `height` points of picture, on the screen the settings name (else the main one). Main thread.
 void make_window(int width, int height) {
     using namespace galaxy::sdl;
-    NSScreen* screen = NSScreen.mainScreen;
-    const std::string wanted = get_render_config().monitor.data();
-    NSScreen* named = nil;
-    for (NSScreen* candidate in NSScreen.screens) {
-        if (wanted.empty()) {
-            break;
-        }
-        if (wanted == screen_id(candidate)) {
-            named = candidate;
-            break;
-        }
-        // A setting written before screens had ids names the screen.
-        if (named == nil && candidate.localizedName.UTF8String != nullptr && wanted == candidate.localizedName.UTF8String) {
-            named = candidate;
-        }
-    }
-    if (named != nil) {
-        screen = named;
-    }
-    const NSRect visible = screen.visibleFrame;
-    // A window someone sees fits the screen; a hidden test window is made as large as the test asks.
-    const bool hidden = hidden_window_mode_enabled();
-    const NSRect content = NSMakeRect(0, 0, std::min<double>(std::max(width, 320), hidden ? width : visible.size.width),
-                                      std::min<double>(std::max(height, 240), hidden ? height : visible.size.height));
-    const NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
-                                    NSWindowStyleMaskResizable;
+    NSScreen* const screen = chosen_screen(get_render_config().monitor.data());
+    const NSSize size = content_points(screen, width, height);
+    const NSRect content = NSMakeRect(0, 0, size.width, size.height);
+    const NSWindowStyleMask style = kWindowStyle;
     NSWindow* const window = [[NSWindow alloc] initWithContentRect:content styleMask:style backing:NSBackingStoreBuffered defer:NO
                                                             screen:screen];
     window.releasedWhenClosed = NO;
@@ -1872,14 +1997,14 @@ void make_window(int width, int height) {
     window.contentView = (NSView*)view;
     window.delegate = (id<NSWindowDelegate>)g_delegate;
     [window makeFirstResponder:(NSView*)view];
-    // In the middle of the screen's free area.
-    const NSRect frame = window.frame;
-    [window setFrameOrigin:NSMakePoint(NSMidX(visible) - frame.size.width / 2.0, NSMidY(visible) - frame.size.height / 2.0)];
+    centre_on(window, screen);  // in the middle of the screen's free area
+    g_placed = galaxy::render::desktop_display::choice_of(get_render_config(), hidden_window_mode_enabled());
     ((NSView*)view).layer.contentsScale = pixels_per_point(window);
     g_window = window;
     g_view = view;
     g_layer.store((__bridge void*)((NSView*)view).layer, std::memory_order_release);
     update_window_size();
+    g_placed_client = picture_pixels();
     // LumaCore's text requests: this window takes typed text (NebulaView, NSTextInputClient).
     {
         const std::lock_guard<std::mutex> lock(g_input_mutex);
