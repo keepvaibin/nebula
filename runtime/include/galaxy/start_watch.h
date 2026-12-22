@@ -53,4 +53,24 @@ private:
     bool told_ = false;
 };
 
+// The hang report's gap (host_main.cpp ST1, NEB-N05): the seconds since the game last moved. A frame starts it again, so
+// does a pipeline of a preparation a frame waits for (`prepared`: a first start's takes longer than the report's limit on a
+// slow PC, and is no hang while its count goes on), and so does a tick `excused` (minimised, asleep, a debugger attached).
+class StallGap {
+public:
+    [[nodiscard]] double tick(double now_s, std::uint32_t frames, std::uint64_t prepared, bool excused) noexcept {
+        if (excused || frames == 0u || frames != frames_ || prepared != prepared_) {
+            frames_ = frames;
+            prepared_ = prepared;
+            since_s_ = now_s;
+        }
+        return now_s - since_s_;
+    }
+
+private:
+    std::uint32_t frames_ = 0;
+    std::uint64_t prepared_ = 0;
+    double since_s_ = 0.0;
+};
+
 }  // namespace galaxy

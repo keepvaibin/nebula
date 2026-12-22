@@ -234,7 +234,7 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::DiffusePre, RtRes::SpecularPre, RtRes::DenoiseMove}, RtCache::None, RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoiseTemporal, "denoise-temporal",
      {RtRes::DiffusePre, RtRes::SpecularPre, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::DenoiseMove, RtRes::DiffuseSlowBefore,
-      RtRes::DiffuseFastBefore, RtRes::SpecularSlowBefore, RtRes::SpecularFastBefore},
+      RtRes::DiffuseFastBefore, RtRes::SpecularSlowBefore, RtRes::SpecularFastBefore, RtRes::DiffuseOutBefore, RtRes::SpecularOutBefore},
      {RtRes::DiffuseSlow, RtRes::DiffuseFast, RtRes::SpecularSlow, RtRes::SpecularFast, RtRes::DenoiseNoise, RtRes::SpecularMoved}, RtCache::None,
      RtGrid::Pixels, 0u, 0u},
     {RtShader::DenoiseHistoryFix, "denoise-history-fix", {RtRes::DiffuseSlow, RtRes::SpecularSlow, RtRes::Guide, RtRes::DenoiseMove, RtRes::DenoiseNoise},
@@ -645,6 +645,7 @@ struct RtFrameConstants {
     float fall[4];          // g_fall: the kind's fall, sigma_a green and sigma_s a unit of its sheet (water_plan.h fall_absorb)
     float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
     float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
+    float room[4];  // g_room: the light a closed room's own air carries
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -660,7 +661,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 42u * 16u);
+static_assert(sizeof(RtFrameConstants) == 43u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -891,7 +892,8 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
 }
 
 // A code-drawn prop while tracing (the eight the game builds itself: Flag, Creeper, PlantStalk, SpaceCocoon, SwingRope and
-// Trapeze, NEBULA_SHADER_TEX_MODULATE; WaterPlant, WATER_PLANT; SpiderThread, SPIDER_THREAD), by how the game draws it
+// Trapeze, NEBULA_SHADER_TEX_MODULATE; WaterPlant, WATER_PLANT; SpiderThread, SPIDER_THREAD; and a snow floor's layers,
+// SNOW_SURFACE, each a sheet there where the snow stands above it: rt_snow_layer), by how the game draws it
 // (`depth_written`: its state writes the depth; `before_point`: its pass is before the tracer's, so its depth is in the
 // depth the tracer reads):
 //   Lit:     written into that depth: a surface of the traced scene to every ray, the eye's too (rt::kMaskOpaque and
@@ -911,7 +913,7 @@ enum class RtSiteProp : unsigned { None, Shadow, Lit };
     return blended && depth_tested && coloured && (left_to_raster || site_shader == NEBULA_SHADER_FUR);
 }
 [[nodiscard]] constexpr RtSiteProp rt_site_prop(std::uint32_t shader, bool depth_written, bool before_point) noexcept {
-    const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT;
+    const bool modulated = shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SNOW_SURFACE;
     if (!modulated && shader != NEBULA_SHADER_SPIDER_THREAD) {
         return RtSiteProp::None;
     }
@@ -919,6 +921,89 @@ enum class RtSiteProp : unsigned { None, Shadow, Lit };
         return RtSiteProp::Lit;
     }
     return modulated && !depth_written ? RtSiteProp::None : RtSiteProp::Shadow;
+}
+
+// The programs whose bands (NEBULA_ITEM_BAND: ropes, trapezes, vines, stalks, the web, the cocoon, water plants) the tracer
+// takes, blended or not. Their corners stand in no mesh, so before this every one of them was left out and its raster
+// pixels, lit by nothing, lay on the traced picture (Beach Bowl's kelp shone orange in the dark by the eel, row 334).
+[[nodiscard]] constexpr bool rt_site_band(std::uint32_t shader) noexcept {
+    return shader == NEBULA_SHADER_TEX_MODULATE || shader == NEBULA_SHADER_WATER_PLANT || shader == NEBULA_SHADER_SPIDER_THREAD;
+}
+
+// A band's corner as the raster's vertex stage places it (native_material.hlsli, draw flag 4): `record` the point, its side,
+// its front and the corner's numbers x, y and z (VertexBand's first twelve floats); `eye_from_draw` the view's three axes,
+// in the draw's own space, for the bands that turn to the view.
+inline void rt_band_corner(const float (&record)[12], const float (&eye_from_draw)[3][3], float (&out)[3]) noexcept {
+    const auto unit = [](const float (&v)[3], float (&to)[3]) {
+        const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        for (unsigned c = 0; c < 3u; ++c) {
+            to[c] = n > 0.0f ? v[c] / n : 0.0f;
+        }
+    };
+    float side[3] = {record[3], record[4], record[5]}, front[3] = {record[6], record[7], record[8]};
+    if (record[11] == 0.0f) {  // the view's right, laid flat
+        side[0] = eye_from_draw[0][0];
+        side[1] = 0.0f;
+        side[2] = eye_from_draw[0][2];
+    } else if (record[11] == 3.0f) {  // the view's right and up
+        unit(eye_from_draw[0], side);
+        unit(eye_from_draw[1], front);
+    } else if (record[11] == 2.0f) {  // along the band, the view's depth taken out, a quarter turned
+        float z[3], across[3];
+        unit(eye_from_draw[2], z);
+        const float deep = -(front[0] * z[0] + front[1] * z[1] + front[2] * z[2]);
+        for (unsigned c = 0; c < 3u; ++c) {
+            z[c] = -z[c];
+            across[c] = front[c] - z[c] * deep;
+        }
+        unit(across, across);
+        front[0] = across[1] * z[2] - across[2] * z[1];
+        front[1] = across[2] * z[0] - across[0] * z[2];
+        front[2] = across[0] * z[1] - across[1] * z[0];
+    }
+    for (unsigned c = 0; c < 3u; ++c) {
+        out[c] = record[c] + side[c] * record[9] + front[c] * record[10] + 0.0f;  // + 0: one zero, corners are matched bit for bit
+    }
+}
+
+// The one colour of a band's corners (0xAABBGGRR), each channel's brightest: what is under it is light the game painted on
+// the faces (a stalk's sides 100, 150 and 255 of 255), which the traced light gives.
+inline void rt_band_colour(std::uint32_t corner, std::uint32_t& brightest) noexcept {
+    std::uint32_t out = 0u;
+    for (unsigned shift = 0; shift < 32u; shift += 8u) {
+        out |= std::max(corner >> shift & 255u, brightest >> shift & 255u) << shift;
+    }
+    brightest = out;
+}
+
+// A snow floor's layer as the tracer reads it (SnowFloor, SnowFloorTile, snow_surface.hlsl), from its draw's table and its
+// constants' rows as rt_normal_map_maps takes them: the layer's colour (row 0) on the floor's heights (texture 1: white,
+// the height its alpha), cut where the height is not above the layer's threshold (row 1, 0 to 255). The raster cuts by the
+// GPU's finer field, texture 0, a target no ray reads. Before this no ray met the snow, and Snow Cap's small planet was bare
+// earth while tracing (row 651). `there` false: a map or a row is missing, and the layer is left out rather than traced whole.
+struct RtSnowLayer {
+    bool there = false;
+    std::uint32_t map = 0xFFFFFFFFu;     // item words 8 and 20
+    float cutoff = 0.0f;                 // item word 9
+    std::uint32_t colour = 0x00FFFFFFu;  // item word 12
+};
+// Its class and roughness, item word 11: a plain dielectric as rough as snow.
+inline constexpr std::uint32_t kRtSnowLook = 230u << 16u;
+[[nodiscard]] inline RtSnowLayer rt_snow_layer(std::span<const std::uint32_t> pairs, std::uint32_t count, const float (*rows)[4], std::uint32_t row_count,
+                                               bool coordinate, std::uint32_t target_bit) noexcept {
+    RtSnowLayer out;
+    if (!coordinate || count < 2u || pairs.size() < 4u || (pairs[2] & target_bit) != 0u || rows == nullptr || row_count < 2u) {
+        return out;
+    }
+    out.there = true;
+    out.map = pairs[2];
+    out.cutoff = (rows[1][0] + 0.5f) / 255.0f;
+    out.colour = 0u;
+    for (unsigned c = 0; c < 3u; ++c) {
+        const float v = rows[0][c] > 0.0f ? (rows[0][c] < 1.0f ? rows[0][c] : 1.0f) : 0.0f;
+        out.colour |= static_cast<std::uint32_t>(v * 255.0f + 0.5f) << (c * 8u);
+    }
+    return out;
 }
 
 // A normal-mapped object's maps as the tracer reads them (NormalMapBase, normal_map.hlsl), from its draw's table
@@ -1030,6 +1115,9 @@ struct RtFrameInput {
     // The size the scene's targets are made at, the picture in their corner where dynamic resolution draws less (0: the
     // picture's own). The walk's images are made at it, so a step of the resolution makes none and drops no history.
     unsigned image_width = 0u, image_height = 0u;
+    // Added to a map's level (g_fall.z): the raster's frame bias, negative under an upscaler that shows more pixels
+    // than are traced.
+    float texture_level = 0.0f;
     rt::TextureView depth{};           // the renderer's scene depth (t5)
     rt::TextureView sky{};             // the sky picture (t7, RenderCore::rt_sky_capture); texture null: none this frame
     // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
@@ -1067,6 +1155,7 @@ struct RtFrameInput {
     // and the sky's brightest part in the eye's space.
     float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
     float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
+    float room[4]{};  // a closed room's own light (rt_room.hlsli rt_room_light), light units
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
@@ -1111,7 +1200,7 @@ struct RtFrameInput {
     float dome_colour[3]{};
     // The landing cue under the player (rt_apply.hlsl landing_cue), in the eye's space: the feet and the body's radius
     // across the drop; the drop's way (unit) and how far it falls from the feet; where the cue starts (from the feet
-    // along the drop: less than 0, above them). Read where landing_cue.
+    // along the drop: less than 0, above them); the player's own shadow's strength (core::rt_player_shadow). Read where landing_cue.
     float cue[3][4]{};
     bool landing_cue = false;
     // A developer's view of the composite (rt_apply.hlsl; NEBULA_RT_VIEW): 0 the picture, 1 what each pixel is shaded
@@ -1633,6 +1722,9 @@ public:
     float sky_sun_weight = 0.0f;                   // its running weight (0: none seen)
     std::uint32_t sky_sun_stage = 0xFFFFFFFFu;     // the stage it is of
     std::uint32_t sky_sun_wait = 0u;               // frames on the stage before its counts are its own (rt_glue.cpp)
+    float room[3]{};                               // the closed rooms' light, eased (rt_glue.cpp rt_room)
+    std::uint32_t room_stage = 0u;                 // the stage it is of; 0 none yet
+    float room_told = -1.0f;                       // its luminance last logged
     float sun_told_world[3]{};                     // the traced sun's way last logged, in the world
     double sharc_anchor[3]{};
     bool sharc_anchored = false;
@@ -1774,6 +1866,7 @@ private:
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights pass: its reservoirs are there
+    bool guides_before_ = false;      // the frame before's signals went to an outside denoiser (RtPlan::guides)
     bool denoised_before_ = false;    // the frame before ran the built-in denoiser: its histories and pictures are there
     bool sun_before_ = false;         // the frame before ran the sun's filter: its average is the sun pass's to read
     bool clear_before_ = false;       // the frame before ran the clear layer's filter: its average and guide are its

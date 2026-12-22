@@ -1,0 +1,47 @@
+{
+  "harness": 1,
+  "name": "landing-heading-steep",
+  "about": "Mario stands after his arrival flight at Good Egg as he does on the console (its front, read from the original at rest): the flight dives at 78 degrees there, so his side is kept: his front laid level instead turns him 11 degrees off.",
+  "disc": "RMGE01",
+  "save": {
+    "spin": true,
+    "power_stars": {
+      "EggStarGalaxy": [
+        1,
+        2
+      ],
+      "HoneyBeeKingdomGalaxy": [
+        1
+      ]
+    }
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    {
+      "at": 181,
+      "read": "MarioActor.mCameraFrontVec",
+      "of": "player",
+      "type": "Vec3f",
+      "fact": "landed.front"
+    },
+    {
+      "at": 185,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "landed.front",
+      "near": [
+        -0.616,
+        0.073,
+        -0.784
+      ],
+      "within": 0.15
+    }
+  ]
+}

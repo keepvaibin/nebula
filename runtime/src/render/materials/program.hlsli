@@ -325,8 +325,8 @@ float fog_rev_exp2(float f) { const float g = 1.0 - f; return exp2(-8.0 * g * g)
 // SV_PrimitiveID (counted within each instance), the structure's own triangle number; (0, kNativeVisNoPrimitive) where
 // the draw names no item. The tracer takes the list item to its own (RtWalk::frame_vis_items, rt_primary_vis.hlsl). A
 // generated pixel program declares NATIVE_VIS_INPUT and puts VARYINGS_VIS in its inputs (tools/dev/build_programs.py
-// vis_inputs); a written shader, whose vertex stage writes the same structure its pixel stage reads, cannot read
-// SV_PrimitiveID and writes the no-surface word.
+// vis_inputs); a written shader, whose vertex stage writes the same structure its pixel stage reads, takes it as its pixel
+// stage's own input (native_material.hlsli NATIVE_PS_VIS).
 static const uint kNativeVisNoPrimitive = 0xFFFFFFFFu;  // vis_buffer.h kVisNoPrimitive
 #if NATIVE_VIS && NATIVE_VIS_INPUT
 #define VARYINGS_VIS uint vis_primitive : SV_PrimitiveID;

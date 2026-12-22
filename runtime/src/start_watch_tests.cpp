@@ -3,6 +3,7 @@
 // The start's watch (start_watch.h): a game thread that stops, a window that stays empty.
 #include "galaxy/start_watch.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace {
@@ -68,6 +69,34 @@ int main() {
             told = told || notice.show_no_picture;
         }
         expect(!log && told, "frames without a picture: the player is told, the game thread is not accused");
+    }
+    // The hang report's gap. A first start on a slow PC: no frame for 60 s while the start's pipelines are made, one every
+    // few seconds: no report (the report's limit is 10 s).
+    {
+        galaxy::StallGap gap;
+        double most = 0.0;
+        for (int second = 1; second <= 60; ++second) {
+            most = std::max(most, gap.tick(second, 10u, static_cast<std::uint64_t>(second / 4), false));
+        }
+        expect(most < 10.0, "a preparation that goes on is no hang");
+    }
+    // The planted fault: the preparation's count stands still from 12 s on, so the report's limit is reached 10 s later.
+    {
+        galaxy::StallGap gap;
+        double reported = 0.0;
+        for (int second = 1; second <= 60 && reported == 0.0; ++second) {
+            if (gap.tick(second, 10u, static_cast<std::uint64_t>(std::min(second, 12)), false) >= 10.0) {
+                reported = second;
+            }
+        }
+        expect(reported == 22.0, "a preparation that stands still is reported after the limit");
+    }
+    // Frames and an excused tick start the gap again.
+    {
+        galaxy::StallGap gap;
+        (void)gap.tick(1.0, 5u, 0u, false);
+        expect(gap.tick(9.0, 6u, 0u, false) == 0.0 && gap.tick(30.0, 6u, 0u, true) == 0.0 && gap.tick(41.0, 6u, 0u, false) == 11.0,
+               "a frame and an excused tick start the gap again");
     }
     if (failures != 0) {
         std::printf("start watch tests FAILED\n");

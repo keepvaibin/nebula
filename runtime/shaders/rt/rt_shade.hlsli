@@ -16,6 +16,7 @@
 #include "shade_core.hlsli"
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
+#include "rt_grid_draw.hlsli"
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 
@@ -501,7 +502,9 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
         const float longer = sqrt(max(max(a2, b2), 1e-12f));
         const float shorter = abs(a.x * b.y - a.y * b.x) / longer;
         const float ratio = clamp(longer / max(shorter, 1e-6f), 1.0f, float(taps));
-        const float level = max(log2(longer / ratio) + bias, 0.0f);
+        // g_fall.z: under an upscaler the picture is shown larger than traced, so the level is the shown pixel's (its
+        // makers' guides; the raster's programs take the same step, draw_walker.cpp).
+        const float level = max(log2(longer / ratio) + bias + g_fall.z, 0.0f);
         const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
         // A footprint within a texel is one read, however long it is.
         const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;
@@ -552,8 +555,9 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float4 mask = rt_map(m.maps.y, uv, steps, 0.0f, one, taps);
     const float4 relief = rt_map(m.maps.z, uv, steps, 0.0f, float4(0.5f, 0.5f, 1.0f, 1.0f), taps);
     const float4 glow = rt_map(m.maps.w, uv, steps, 0.0f, one, taps);
-    const float3 clean = max(m.art.vertex_on_map, m.art.vertex_on_base) > 0.0f ? face.clean : one.rgb;
-    const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * clean;
+    // The corners' gains stand only where the record holds the paint they take out (pbr_pack.rs held_stops): paint in a
+    // map comes out of a surface that reads no vertex colour too.
+    const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;
     const float wetness = m.wet ? mask.g : 0.0f;
     p.alpha = art.a;
     p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
@@ -762,9 +766,15 @@ float rt_dome_mean_lum() {
 // sky's painted sun is the traced sun's light, and a patch a hundred times the mean is a sample the reservoirs spread as
 // discs).
 static const float kSkyPatchMost = 8.0f;
-float3 rt_sky_lighting(float3 sky) {
+float3 rt_sky_patch(float3 sky) {
     const float most = kSkyPatchMost * rt_lum(rt_sky_mean()), lum = rt_lum(sky);
     return lum > most && most > 0.0f ? sky * (most / lum) : sky;
+}
+// The same as it lights a body: less the colour the stage's sky light has given up (g_sky_up.w, core::rt_sky_held),
+// as the mean already is (rt_sky_mean).
+float3 rt_sky_lighting(float3 sky) {
+    const float3 patch = rt_sky_patch(sky);
+    return lerp(patch, rt_lum(patch).xxx, saturate(g_sky_up.w));
 }
 
 // The dome's luminance into the counters (fixed point, kDomeUnit a unit, each direction held to 8: the 4096 directions
@@ -913,8 +923,9 @@ float rt_hit_facing(RtHit h) {
 // ---- The world light grid: for hits off the screen, the lights whose reach touches the hit's cell.
 // kGridDrawn of the cell's lights by resampled importance sampling, by what each lays at the point (its light, its distance, the
 // face's turn: rt_emitter_light), one kept; one shadow ray to it when `shadowed`. Each of them from its own stretch of the cell's
-// list, so a cell of no more lights than that has every one looked at once: with two drawn anywhere in it, a lamp mirrored off
-// the screen was found on some frames and not on others. Lights outside the grid (over 60 m away) are not seen by bounce rays.
+// list (rt_grid_draw.hlsli: the strongest first), so a cell of no more lights than that has every one looked at once: with two drawn
+// anywhere in it, a lamp mirrored off the screen was found on some frames and not on others. Lights outside the grid (over 60 m away)
+// are not seen by bounce rays.
 static const uint kGridDrawn = 8u;
 // For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
 static const uint kGridDrawnBounce = 4u;
@@ -942,13 +953,13 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint kept_slot = 0u;
     const uint drawn = min(run.y, most);
-    const float stretch = float(run.y) / float(drawn);  // of the list, each draw's
     [loop] for (uint k = 0u; k < drawn; ++k) {
-        const float along = run.y > drawn ? rt_random(seed) : 0.5f;
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint((float(k) + along) * stretch), run.y - 1u)) * 4u);
+        const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
+        const uint nth = stretch > 1u ? min(uint(rt_random(seed) * float(stretch)), stretch - 1u) : 0u;
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u);
         float4 place;
         uint slot;
-        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
+        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u) * stretch);
         light *= rt_lamp_water(place.xyz - at);
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
@@ -965,7 +976,7 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     if (!(kept_target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float3 estimate = kept * (sum * stretch / kept_target);
+    float3 estimate = kept * (sum / kept_target);
     if (shadowed) {
         const float3 from = rt_off(at, n);
         float reach;
@@ -1364,6 +1375,10 @@ bool rt_has_rear(PbrLook look) {
 // No ray is traced for what it mirrors: the lamps, and the sky along its mirror's way as far as the hit is open to it. A
 // ray that lights something takes `o` there, the mean over its half of the world. Given: a ray went along its mirror's way and `o`
 // is what it brought, taken as it is: what it met stands in front of the sky, and the lamps it met are in it (kRtShadeMirrorGiven).
+// To a ray that lights something the sun in a hit's mirror is a light from every side too, as the lamps are there and as the radiance cache takes it
+// (rt_sharc.hlsl sharc_vertex). By its highlight a chrome pipe or a brass ring gave one ray in thousands a light a hundred times the wall's; the
+// reservoirs kept that ray and handed it on as if its light went every way alike (Ouyang et al. 2021 take what a ray meets for matt): a white or yellow
+// speck stood on the dark wall beside for as long as it was kept, under both denoisers. As much light in all, none of it in one place.
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
@@ -1373,16 +1388,20 @@ float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, fl
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread());
     const PbrLook wide = pbr_look_lit(lit, look);
     const float3 square = kPbrPi * rt_hit_sun_soft(h, toward) * sun;  // its irradiance on a face square to it
-    const float3 lights = pbr_light_body(lit, look, l) * pbr_flesh_light(square, s.scatter) +
-                          (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
+    float3 lights = pbr_light_body(lit, look, l) * square;
+    [branch] if (lighting && (options & kRtShadeLampsShown) == 0u) {
+        lights += pbr_mirrors(look) * square * (max(l.z, 0.0f) / kPbrPi);
+    } else {
+        lights += (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
+    }
     const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
-    const float3 light = pbr_flesh_light(d + o, s.scatter);
+    const float3 light = d + o;
     float3 rear = o;
     [branch] if (rt_has_rear(look)) {
         uint rear_seed = rt_hash(asuint(h.at.x) ^ rt_hash(asuint(h.at.y) ^ rt_hash(asuint(h.at.z))));
         rear = rt_rear_light(h.at, h.ns, o, rear_seed);
     }
-    return pbr_gather(s, look, light, pbr_flesh_light(rear, s.scatter), seen, seen, rear, lights);
+    return pbr_gather(s, look, light, rear, seen, seen, rear, lights);
 }
 
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {

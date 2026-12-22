@@ -33,6 +33,10 @@ void set_rt_pak_reader(RtPakRead read);
 void note_rt_fluid_stage(const char* name) noexcept;
 #endif
 
+// Reads an entry of the game's pak through that reader, on the caller's thread; false: none, or no reader. The
+// surfaces' finished pictures are read so (core/rt_pictures.h).
+[[nodiscard]] bool rt_pak_read(std::string_view path, std::vector<std::byte>& out);
+
 // The render thread's view: the number of stage changes so far (a new one: load the stage's water) and the stage's name.
 [[nodiscard]] std::uint64_t rt_fluid_stage(std::string& name);
 // The stage's fluid pak, its bytes (empty: the stage has no water, no stage, or no reader). Reads now, on the caller's

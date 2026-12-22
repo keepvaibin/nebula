@@ -54,6 +54,20 @@ static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWate
 // The glint's roughness: water's own film is smooth, and the waves below a pixel's size are in its material already
 // (rt_surface.hlsl, Toksvig): a floor of 0.15 over them spread the sun into one milky sheet on the near sea. Polished glass and
 // crystal carry a trace of scratches (0.02: the sun's disc mirrored crisp, not a blur).
+// Glass in an empty sky mirrors nothing and reads as no glass at all (Space Junk's, in open space: its share of a black
+// sky is black). Where a polished face's mirror ray meets nothing it sees at least the stage's own key light as a studio
+// shows it: a bright soft box about the sun (kGlassKey of the sun's light), a fill brighter from above (kGlassFill) and
+// one crisp strip just over the horizon (kGlassStrip), all laid by the face's Fresnel share, so they grow toward the rim.
+// A brighter sky stands; nothing of the game's paint.
+static const float kGlassKey = 8.0f, kGlassKeySharp = 24.0f, kGlassFill = 0.7f, kGlassStrip = 2.0f;
+float3 glass_surround(float3 dir, float3 n) {
+    const float3 sun_way = rt_sun_about(n);
+    const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
+    const float high = dot(dir, up);
+    const float light = kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) + kGlassFill * smoothstep(-0.4f, 0.9f, high) +
+                        kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f);
+    return max(g_sun_light.rgb, 0.0f) * light;
+}
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
@@ -387,6 +401,10 @@ void clear_pixel(uint3 id, bool lone) {
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
+    if ((crystal || mode == kOpticGlass) && !under_look && !l.hit) {
+        // First the sky the player sees there, as the opaque mirrors take it; the studio light only where that is darker.
+        r = max(r, max(rt_environment_sky(g_wrap, dir, kGlassGlint), glass_surround(dir, n)));
+    }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
     // Crystal and glass (not ice) are polished dielectric skins: kCrystalGlint or kGlassGlint to kPolishedMost whatever
@@ -540,7 +558,8 @@ void clear_pixel(uint3 id, bool lone) {
     const float sheet_a = 1.0f - frame_share;
     const bool as_light = (g_pass.z & 8u) != 0u;
     const float3 shown = as_light ? max(colour, 0.0f) : rt_tone(colour);
-    // A colour not finite counted before rt_finite shows it black (rt_transmit.hlsl's count, RTAAA-042).
+    // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
+    // shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);
     g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : cover));
 }

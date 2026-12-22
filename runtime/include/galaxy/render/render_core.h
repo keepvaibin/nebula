@@ -394,6 +394,7 @@ private:
         {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},  {{0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
         {{0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},  {{0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f}}};
     bool rt_sky_drawn_ = false;  // the picture was drawn at this walk's scene begin
+    bool sky_tilt_told_ = false;  // the sky's up, as drawn and as tabled, said once (rt_sky_tilt)
     int rt_sky_face_ = -1;       // walk_view: the face being drawn, -1 none
     bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
     std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
@@ -453,6 +454,7 @@ private:
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
+    void rt_room(const NebulaFrameList& list, core::RtFrameInput& in);
     // Once a walk, before its light rows: whether the tracer lights the scene by the game's lamps this walk (then the
     // raster's point lights are put out, so each lamp lights once). Reads the lamps the glue makes emitters of.
     bool rt_takes_lamps();

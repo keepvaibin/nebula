@@ -87,7 +87,7 @@ void MarioActor::initDrawAndModel() {
     }
 
     PlayerModel* baseModel = static_cast< PlayerModel* >(MR::getModel(this));
-    baseModel->initExtraPoses(8);
+    baseModel->initExtraPoses(2 * PlayerModel::cPoseViews);
 
     MR::initMaterialFog(this, true);
     MR::prepareMaterials(this);
@@ -414,13 +414,13 @@ void MarioActor::calcViewAndEntry() {
 
     PlayerModel* model = getModel();
     model->mDrawPasses &= ~PlayerModel::Pass_BehindMark;
-    model->swapDrawBuffer(4);
-    getSimpleModel()->swapDrawBuffer(4);
+    model->swapDrawBuffer(PlayerModel::cPoseViews);
+    getSimpleModel()->swapDrawBuffer(PlayerModel::cPoseViews);
 
     calcViewMainModel();
     calcViewSilhouetteModel();
     calcViewWallShadowModel();
-    model->setDrawView(0);
+    model->setDrawView(PlayerModel::View_Body);
     calcViewBlurModel();
 
     if (mFootPrint != nullptr) {
@@ -574,7 +574,7 @@ void MarioActor::drawMarioModel() const {
             Frame::setPassStencil(NEBULA_STENCIL_ALWAYS, NEBULA_STENCIL_ZERO);
         }
 
-        model->setDrawView(0);
+        model->setDrawView(PlayerModel::View_Body);
         model->directDraw();
         model->mDrawPasses = 0;
     }
@@ -757,7 +757,7 @@ void MarioActor::calcViewMainModel() {
         return;
     }
 
-    model->viewCalc3(0, nullptr);
+    model->viewCalc3(PlayerModel::View_Body, nullptr);
 
     Mtx invView;
     Mtx invBase;
@@ -850,7 +850,7 @@ void MarioActor::drawIndirectModel() const {
         }
 
         MR::showJoint(model, "Face0");
-        model->setDrawView(0);
+        model->setDrawView(PlayerModel::View_Body);
         model->directDraw();
         model->mDrawPasses = 0;
     }
@@ -913,7 +913,7 @@ void MarioActor::drawReflectModel() const {
         farther.depth(1.0f, 0.00001f);
         Frame::useView(farther);
         model->mDrawPasses |= PlayerModel::Pass_DepthOnly;
-        model->setDrawView(3);
+        model->setDrawView(PlayerModel::View_Mirror);
         model->directDraw();
         Frame::useViewId(plain);
         model->mDrawPasses &= ~PlayerModel::Pass_DepthOnly;
@@ -927,7 +927,7 @@ void MarioActor::drawReflectModel() const {
         model->mDrawPasses |= PlayerModel::Pass_Reflection;
     }
 
-    model->setDrawView(3);
+    model->setDrawView(PlayerModel::View_Mirror);
     model->directDraw();
     model->mDrawPasses = 0;
 

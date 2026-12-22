@@ -190,6 +190,12 @@ void rt_sun_through_air(float rise, float out[3]) noexcept;
 // height, no lower than sin 4 (its shadows long, never endless). The bearing keeps the shadows pointing away from
 // the sun in the sky. A sun straight up or down, or not finite, is left as it is.
 void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept;
+// The player's own shadow where the traced sun does not reach the ground under him (rt_apply.hlsl landing_cue): the
+// share of the light it takes at its middle. `rise`: the sine of the sun's height over HIS ground (its way against his
+// gravity; -1: no sun is traced). Whole (kRtPlayerShadow) under 2 degrees, none from 12, smooth between, so a walk
+// round a small planet passes from this shadow to the sun's without a step. 0 for a rise that is not finite.
+inline constexpr float kRtPlayerShadow = 0.45f;
+[[nodiscard]] float rt_player_shadow(float rise) noexcept;
 // Whether the traced sun is the one the player sees (rt_sun_lift's `visible`). A sun taken from the sky's picture
 // (`painted`) is. The game's sun object (`object_sun`) is where the sky shows its sun (`sky_shows`) along the same
 // way, within 20 degrees: `sun` a unit direction toward it, `sky` toward the sky's brightest part (any length).
@@ -252,7 +258,7 @@ public:
     // emitter's number in the low 16 bits, how many it stands for in the high 16. At most kRtGridMostEntries entries:
     // past it the lamps and glows are kept strongest first (their light at their source's radius, times its area) to
     // seven eighths of it, and the particles one in two, then four... in what is left; a lamp left out lights only what
-    // the screen's tiles show.
+    // the screen's tiles show. A cell's entries are a heap by the light each lays there: its strongest is the first.
     void grid(const float up[3]);
 
     [[nodiscard]] std::span<const RtEmitter> emitters() const noexcept { return emitters_; }
@@ -301,6 +307,7 @@ private:
     std::vector<float> places_before_;
     float grid_axis_[3][4]{};
     std::vector<std::uint32_t> grid_words_;
+    std::vector<float> grid_light_;  // each entry's light at its cell's middle
     std::uint32_t grid_entries_ = 0u;
 };
 

@@ -87,6 +87,15 @@ bool rt_sun_seen(bool object_sun, bool painted, bool sky_shows, const float sun[
     return along >= kSeenCos;
 }
 
+float rt_player_shadow(float rise) noexcept {
+    constexpr float kWhole = 0.0349f, kNone = 0.2079f;  // sin 2, sin 12 degrees
+    if (!std::isfinite(rise)) {
+        return 0.0f;
+    }
+    const float t = std::clamp((rise - kWhole) / (kNone - kWhole), 0.0f, 1.0f);
+    return kRtPlayerShadow * (1.0f - t * t * (3.0f - 2.0f * t));
+}
+
 void rt_sun_lift(float sun[3], const float up[3], bool visible) noexcept {
     // A sun no one sees under 18 degrees lifted to 22 (a key light's way laid flat over the ground the game lights
     // square); a sun the player sees stays at its own height, no lower than 4 degrees (its shadows long, never endless).
@@ -1163,7 +1172,7 @@ void RtEmitterList::grid(const float up_in[3]) {
         for (int z = r.low[2]; z <= r.high[2]; ++z) {
             for (int y = r.low[1]; y <= r.high[1]; ++y) {
                 for (int x = r.low[0]; x <= r.high[0]; ++x) {
-                    with((static_cast<std::uint32_t>(z) * kRtGridUp + static_cast<std::uint32_t>(y)) * kRtGridAcross + static_cast<std::uint32_t>(x));
+                    with((static_cast<std::uint32_t>(z) * kRtGridUp + static_cast<std::uint32_t>(y)) * kRtGridAcross + static_cast<std::uint32_t>(x), x, y, z);
                 }
             }
         }
@@ -1172,7 +1181,7 @@ void RtEmitterList::grid(const float up_in[3]) {
     grid_words_.assign(std::size_t{kRtGridCells} * 2u, 0u);
     for (std::size_t e = 0; e < count; ++e) {
         if (kept(e)) {
-            each_cell(ranges[e], [&](std::uint32_t cell) { ++grid_words_[cell * 2u + 1u]; });
+            each_cell(ranges[e], [&](std::uint32_t cell, int, int, int) { ++grid_words_[cell * 2u + 1u]; });
         }
     }
     std::uint32_t first = 0u;
@@ -1183,13 +1192,36 @@ void RtEmitterList::grid(const float up_in[3]) {
     }
     grid_words_.resize(grid_words_.size() + std::max<std::size_t>(first, 1u), 0u);
     std::uint32_t* const entry = grid_words_.data() + std::size_t{kRtGridCells} * 2u;
+    // A cell's strongest first, by the light each lays at the cell's middle: a binary heap, each entry pushed as it is placed (rt_grid_draw.hlsli
+    // asks no more order of it, and a sort of every cell took the render thread as long as the rest of the grid).
+    grid_light_.resize(std::max<std::size_t>(first, 1u));
     for (std::size_t e = 0; e < count; ++e) {
         if (!kept(e)) {
             continue;
         }
         const std::uint32_t stands_for = emitters_[e].kind == 2u ? keep_every : 1u;
-        each_cell(ranges[e], [&](std::uint32_t cell) {
-            entry[grid_words_[cell * 2u] + grid_words_[cell * 2u + 1u]++] = static_cast<std::uint32_t>(e) | stands_for << 16u;
+        const RtEmitter& emitter = emitters_[e];
+        float at[3];  // in cells
+        for (unsigned a = 0; a < 3u; ++a) {
+            at[a] = emitter.centre[0] * grid_axis_[a][0] + emitter.centre[1] * grid_axis_[a][1] + emitter.centre[2] * grid_axis_[a][2] + grid_axis_[a][3] - 0.5f;
+        }
+        const float across = emitter.radius / kRtGridCell;
+        const float strength = std::max({emitter.colour[0], emitter.colour[1], emitter.colour[2], 0.0f}) * across * across * static_cast<float>(stands_for);
+        const float covers = std::max(rt_emitter_covers(emitter) / kRtGridCell, 1e-3f);
+        each_cell(ranges[e], [&](std::uint32_t cell, int x, int y, int z) {
+            const float to[3] = {at[0] - static_cast<float>(x), at[1] - static_cast<float>(y), at[2] - static_cast<float>(z)};
+            // Its falloff there (rt_falloff.hlsli), no nearer than half a cell: within it any may be the point's nearest.
+            const float far2 = std::max(to[0] * to[0] + to[1] * to[1] + to[2] * to[2], 0.25f), out = far2 / (covers * covers), inside = std::max(1.0f - out * out, 0.0f);
+            const float light = strength / (far2 + across * across) * inside * inside;
+            std::uint32_t* const of = entry + grid_words_[cell * 2u];
+            float* const lights = grid_light_.data() + grid_words_[cell * 2u];
+            std::uint32_t k = grid_words_[cell * 2u + 1u]++;
+            for (; k != 0u && lights[(k - 1u) / 2u] < light; k = (k - 1u) / 2u) {
+                of[k] = of[(k - 1u) / 2u];
+                lights[k] = lights[(k - 1u) / 2u];
+            }
+            of[k] = static_cast<std::uint32_t>(e) | stands_for << 16u;
+            lights[k] = light;
         });
     }
     grid_entries_ = first;

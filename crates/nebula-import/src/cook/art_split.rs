@@ -422,6 +422,9 @@ pub struct Split {
     /// Whether `art` holds a painted reflection where a picture lays it over a plain colour, read as `split_under` was
     /// given (1 by `split`): there the picture is the art, and the reflection's level how bright.
     pub under_read: bool,
+    /// Whether a painted reflection leads from one plain colour to another (`Keeps::Ramp`); `art` has the first
+    /// (`at_level` says when a paint has not).
+    pub ramp: bool,
     /// Every tag the colour (and, where used, the alpha) holds.
     pub tags: u8,
     /// The maps read by the view (removed), and those of the surface (kept).
@@ -464,6 +467,9 @@ struct Splitter<'a> {
     /// What a painted reflection is read as in `art` where a picture lays it over a plain colour (Keeps::MixToOne).
     under: f64,
     under_read: bool,
+    /// Whether a ramp is read at `under` too, and not at its first colour; and whether there is one.
+    climb: bool,
+    ramp: bool,
 }
 
 /// What a stage's mix keeps of its two sides once the painted reflection is out.
@@ -474,6 +480,9 @@ enum Keeps {
     Mix,
     /// `lerp(a, 1, c)`: a reflection laid over a plain colour by a picture, the reflection taken as white.
     MixToOne,
+    /// `lerp(a, b, c)`, both sides plain colours and `c` a painted reflection alone: a ramp from one colour to the other
+    /// that is the surface's whole look (a warp pipe, from its near black to its bright green).
+    Ramp,
 }
 
 /// The texture matrix modes that project from the camera (view projection, with and without the effect matrix).
@@ -634,7 +643,9 @@ impl Splitter<'_> {
                 return Ok((b.kept.clone(), Keeps::Second));
             }
         }
-        Ok((self.lerp(&a.kept, &b.kept, &c.kept)?, Keeps::Mix))
+        let plain = |s: &Self, v: &Value| !v.kept.is_empty() && !s.has_map(&v.kept);
+        let ramp = only_seen(c) && tags_of(&c.whole) & VIEW != 0 && a.kept != b.kept && plain(self, a) && plain(self, b);
+        Ok((self.lerp(&a.kept, &b.kept, &c.kept)?, if ramp { Keeps::Ramp } else { Keeps::Mix }))
     }
     fn has_map(&self, sum: &Sum) -> bool {
         let mut maps = BTreeSet::new();
@@ -671,6 +682,15 @@ impl Splitter<'_> {
                 self.under_read = true;
                 let under = self.full.number(self.under);
                 self.full.lerp(a.art, under, c.art)
+            }
+            Keeps::Ramp => {
+                self.ramp = true;
+                if self.climb {
+                    let at = self.full.number(self.under);
+                    self.full.lerp(a.art, b.art, at)
+                } else {
+                    a.art
+                }
             }
         };
         let sign = if op == 1 { -1.0 } else { 1.0 };
@@ -808,6 +828,33 @@ pub fn split(m: &MaterialIr) -> Result<Split, String> {
 /// brown plate to white, where the game shows it dark (Battlerock's dark metal, a saucer's brown hull). The sums, and so
 /// the signature, are the same whatever `under` is.
 pub fn split_under(m: &MaterialIr, under: f64) -> Result<Split, String> {
+    split_with(m, under, false)
+}
+
+/// How much of a ramp's brightness at its reflection's level the first colour must have to be the paint's own.
+const RAMP_DARK: f64 = 0.5;
+
+/// A paint's split `x` read again with its painted reflections at `level`. A ramp's first colour is the paint's own under
+/// a sheen (an orange plate that pales toward its edge), but where it is under half as bright as the ramp is at that
+/// level it is the ramp's dark end, a shade the artists painted and no colour of the thing (a warp pipe's near black):
+/// then the paint has the colour at the level. rt_records.cpp rt_record_program does the same to a colour the game sets.
+pub fn at_level(m: &MaterialIr, x: Split, level: f64) -> Split {
+    let bright = |s: &Split| {
+        let inputs = Numbers { m, maps: &|_| [1.0; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 };
+        (0..3).map(|c: usize| s.full.run(s.art[c], &inputs).max(0.0)).sum::<f64>()
+    };
+    let again = split_under(m, level).unwrap_or(x);
+    if again.ramp {
+        if let Ok(climbed) = split_with(m, level, true) {
+            if bright(&again) < RAMP_DARK * bright(&climbed) {
+                return climbed;
+            }
+        }
+    }
+    again
+}
+
+fn split_with(m: &MaterialIr, under: f64, climb: bool) -> Result<Split, String> {
     let mut s = Splitter {
         m,
         arena: Arena::default(),
@@ -820,6 +867,8 @@ pub fn split_under(m: &MaterialIr, under: f64) -> Result<Split, String> {
         seen: BTreeSet::new(),
         under,
         under_read: false,
+        climb,
+        ramp: false,
     };
     // Node 0, the empty value's.
     s.full.number(0.0);
@@ -1061,6 +1110,7 @@ fn finish(mut s: Splitter, out: [Value; 4], cover: Cover) -> Result<Split, Strin
         mixed: s.mixed,
         shade: s.shade,
         under_read: s.under_read,
+        ramp: s.ramp,
         tags: used | if surface_maps.is_empty() { 0 } else { SURFACE },
         view_maps,
         surface_maps,
@@ -1071,7 +1121,31 @@ fn finish(mut s: Splitter, out: [Value; 4], cover: Cover) -> Result<Split, Strin
     })
 }
 
+/// The mean of the game's own light on the side of a character that is seen, its lights and ambient together (0 to 1): 0.499,
+/// 0.521 and 0.514 over the 200 entries of LightData.bcsv for the three kinds of character. Full light is rare there.
+const SEEN_LIGHT: f64 = 0.52;
+
 impl Split {
+    /// What the stages take off a lit colour whatever its light (`art * light + register`, the register under 0), as the
+    /// surface's own colour loses it: [red, green, blue], 0 or less, beside what `art` holds of it already. The game shows
+    /// such a thing at SEEN_LIGHT, where the same number is a larger share of the colour: a penguin's grey picture less
+    /// (50, 42, 0) is navy there, and pale at the full light `art` is read at. A register added on top is a floor of light
+    /// and no paint, and stays as it is.
+    pub fn taken(&self, inputs: &dyn Inputs) -> [f64; 3] {
+        if !self.lit {
+            return [0.0; 3];
+        }
+        [0, 1, 2].map(|c: usize| {
+            let Some(&f) = self.glow[c].get(&Product::new()) else { return 0.0 };
+            let mut maps = BTreeSet::new();
+            self.arena.maps(f, &mut maps);
+            if !maps.is_empty() {
+                return 0.0;
+            }
+            self.arena.run(f, inputs).min(0.0) * (1.0 / SEEN_LIGHT - 1.0)
+        })
+    }
+
     /// A sum's value.
     pub fn run(&self, sum: &Sum, inputs: &dyn Inputs) -> f64 {
         sum.iter()
@@ -1729,6 +1803,51 @@ mod tests {
         let s = split(&m).unwrap();
         assert!((at(&s, &m, &s.glow[0], &|_| [0.5; 4]) - 20.0 / 255.0).abs() < 1e-9);
         assert!((at(&s, &m, &s.base[0], &|_| [0.5; 4]) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_ramp_between_two_plain_colours_is_read_at_the_reflections_own_level() {
+        // A warp pipe: lerp(register 0, register 1, a map read by the normal), then the vertex colour.
+        let mut m = material(vec![stage(1, 1, [2, 4, 8, 15], [7, 7, 7, 7])]);
+        m.registers[0] = [20, 40, 10, 255];
+        m.registers[1] = [120, 220, 60, 255];
+        let read = |m: &MaterialIr, s: &Split| {
+            let inputs = Numbers { m, maps: &|_| [0.9; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 };
+            [0, 1, 2].map(|c: usize| (s.full.run(s.art[c], &inputs) * 255.0).round())
+        };
+        let (dim, white) = (at_level(&m, split(&m).unwrap(), 0.5), split(&m).unwrap());
+        assert!(dim.ramp && white.ramp && !white.under_read);
+        assert_eq!(read(&m, &dim), [70.0, 130.0, 35.0], "a paint: half way at a reflection of one half");
+        assert_eq!(read(&m, &white), [20.0, 40.0, 10.0], "a metal keeps the end its real reflection lies over");
+        assert_eq!((&dim.base, &dim.glow, &dim.whole), (&white.base, &white.glow, &white.whole), "the sums, and so the signature, stay");
+        // A plate that pales toward its edge: its own colour is the first, the other is its sheen.
+        let mut plate = m.clone();
+        plate.registers[0] = [161, 64, 8, 255];
+        plate.registers[1] = [194, 137, 145, 255];
+        assert_eq!(read(&plate, &at_level(&plate, split(&plate).unwrap(), 0.5)), [161.0, 64.0, 8.0]);
+        // An added reflection (its first side nothing) is no ramp.
+        let added = material(vec![stage(0, 0, ART, [7, 7, 7, 4]), stage(1, 1, [15, 14, 8, 0], [7, 7, 7, 0])]);
+        assert!(!split_under(&added, 0.5).unwrap().ramp);
+    }
+
+    #[test]
+    fn what_is_taken_off_a_lit_colour_is_read_at_the_light_it_is_seen_in() {
+        // A penguin's body: map * light + register, the register (-50, -42, 2).
+        let mut m = material(vec![stage(0, 0, [15, 8, 10, 2], [7, 7, 7, 7])]);
+        m.registers = [[-50, -42, 2, 0]; 4];
+        let s = split(&m).unwrap();
+        let inputs = Numbers { m: &m, maps: &|_| [0.55; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 };
+        let taken = s.taken(&inputs);
+        let seen = [0, 1, 2].map(|c: usize| s.full.run(s.art[c], &inputs) + taken[c]);
+        // The colour at 0.52 of full light, brought back to full light.
+        for (c, register) in [-50.0, -42.0].into_iter().enumerate() {
+            assert!((seen[c] - (0.55 * SEEN_LIGHT + register / 255.0) / SEEN_LIGHT).abs() < 1e-9, "channel {c}: {}", seen[c]);
+        }
+        assert_eq!(taken[2], 0.0, "a register added on top is no paint");
+        // A thing no light falls on is shown as it is.
+        let mut shown = m.clone();
+        shown.channels[0].enable = 0;
+        assert_eq!(split(&shown).unwrap().taken(&inputs), [0.0; 3]);
     }
 
     #[test]

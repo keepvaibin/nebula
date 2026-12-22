@@ -298,7 +298,7 @@ signature	only	substance	set	state	reason	seen on
 1463c2c704d69c6f		wood		verified		phantomshipalow/tesuri_parts_mat_low_v +1
 1469a0895aba22a8		earth		verified		questionflowergardenplanet/jimen00_v
 1483a17c6e33b1bf		cream		verified		choconveyorplanetblow/Choco00_v
-14bc9315f06a3e21		painted-metal		verified		floaterlandplanet/akasabiwall_v
+14bc9315f06a3e21		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	floaterlandplanet/akasabiwall_v
 14c9012eb7047745		chitin		verified		bigflybody/lambert6
 14e70950dad966a3		wood		verified		dangersignboard/lambert2_v
 14ec93fe2e49bcdf		plastic		verified		floaterlandpartsframe/___e___A__5_
@@ -942,7 +942,7 @@ signature	only	substance	set	state	reason	seen on
 44b74d7c879f06e6		painted-metal		verified		minikoopajrshiplv1galaxy/lambert2_v +2
 44c07bca4424ce9b		painted-metal		verified		quarterrollgravityroomarrow/sanakakutekkotu_v
 44db954110b6e2b1		sand		verified		sandcolumn/Dummy01(3)
-44ebbb2fce09435c		plastic		verified		jointballsplaneta/JointBall1_v +7
+44ebbb2fce09435c		plastic	rough=0.12	verified	the joined balls are glossy, as pool balls	jointballsplaneta/JointBall1_v +7
 44f0c1f7f8362642		painted-metal		verified		koopavs2parts2dmovestepbara/iron_v +5
 44fdda9b4ff612e4		steel		verified		floaterlandplanet/whiteneji_v +1
 450d66ef52313c2c		chitin		verified		stinkbugsmall/Body_Mat_v +4
@@ -1278,7 +1278,7 @@ signature	only	substance	set	state	reason	seen on
 5b8d0ebe00ae9957		rock		verified		teardropplanet/lambert3_v
 5b90c014aa927867		paint-matte		verified		astrodomekitchen/WoodbaseGreen_v
 5b9624dcdc4af1cc		skin-smooth		verified		syati/tooth_v
-5b9e0ac3a011acd9		rock		verified		fullmoonplanet/moon_v
+5b9e0ac3a011acd9		glow-card	emission=300	verified	the moon shines: a body seen as the light it gives (rt_glow.tsv), its seas on it	fullmoonplanet/moon_v
 5ba2696f2e80980c		earth		verified		twinfalllakeplanetlow/tsuchi_Low_01_v
 5bb1c0a285c0606b		skin-smooth		verified		otajack/lambert101_v
 5bbb466ddb4a47a4		painted-metal		verified		cannonstormgcaptureplanet/Frame02_v
@@ -1315,6 +1315,9 @@ signature	only	substance	set	state	reason	seen on
 5e2bcd89fdac1b94		steel		verified		biribiribegomanspikepistona/MetalMat_v +15
 5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
 5e2bcd89fdac1b94	lavabegomanufoplanet/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
+5e2bcd89fdac1b94	ufobattlestagec/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
+5e2bcd89fdac1b94	ufobattlestaged/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
+5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
 5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
@@ -2075,7 +2078,7 @@ signature	only	substance	set	state	reason	seen on
 92b11ae15bdfe741		water		verified		heavenlybeachplanetwater/HxCupFallMat_v_x
 92d1b599d3b81d33		painted-metal		verified		cannonfortressplanet/InsideFrame_v
 92de0f77fb434ab7		lacquer		verified		deathpromenade2dplanetlow/Pink_v
-92f146a7f14564c5		rock		verified		fullmoonplanetlow/moon_low_v
+92f146a7f14564c5		glow-card	emission=300	verified	the moon shines: a body seen as the light it gives (rt_glow.tsv), its seas on it	fullmoonplanetlow/moon_low_v
 92f1b629cb6e237b		wood		verified		raygunplanet/GS_Wood_v +4
 92f6471dd1e2d68c		painted-metal		verified		biribiribegomanspikepistona/tenmen_v +1
 9309d027d8e8eb10		steel		verified		koopaplate/MetalMat_v +1
@@ -2152,6 +2155,15 @@ signature	only	substance	set	state	reason	seen on
 97493823f421e40b		brick		verified		teresamansionplaneta/soto_07_v +1
 974ab20425984bb3		iron		verified		tripodbosscorebreak/ori02:lambert11_v(2)
 9767cbff44ba543e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinoko/wawa:lambert7_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinoko/wawa:lambert8_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokolow/wawa:lambert7_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokolow/wawa:lambert8_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokolanding/wawa:lambert7_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokolanding/wawa:lambert8_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokolandingastro/wawa:lambert7_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokolandingastro/wawa:lambert8_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
+9767cbff44ba543e	ufokinokounderconstruction/wawa:lambert8_v	steel-brushed		verified	scratched metal with a mirror map in the game: the capsule's silver rims	battleshipmovepartsa/moveA_metal_v +20
 97682c6792f97fd1		lacquer		verified		bossstinkbugbomb/BossStinkBugBombB
 976e4ec8fc37f998		brass		verified		tamakoro/RingMat_v
 97789628a25eea97		eye		verified		straytico/Eye
@@ -2893,7 +2905,7 @@ cc9e44bd499dcbc6		painted-metal		verified		begomanspringhead/BegomanSpring_m3_v
 cca59b655ff6b9fa		bone		verified		phantomfirewood/lambert4_v
 ccb60e07e2339bc0		panel	emission=45	verified		tripod2bosslow/Core_v_x +1
 ccd8a89a501d958d		brick		verified	its art is masonry, not glazed tile	holediskdeathsandplanet/SandTileMat_v
-ccda8f633c941fb2		painted-metal		verified		floaterlandplanetlow/akasabiwall_lod_v
+ccda8f633c941fb2		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	floaterlandplanetlow/akasabiwall_lod_v
 ccdbb1ae5e2422d1		painted-metal		verified	its map paints the crown's blue jewel and the brooch's pink gem: painted under a clear coat (as gold, metal of gold's own colour, both mirrored the sky as chrome)	honeyqueenlow/HoneyQueenCrownMat_v
 cce0a2a2f212596b		rock		verified		brokenholeplanet/rock08_v
 cce5c0a2774ddcc5		eye		verified		ticocomet/Eye_Mat_v +2

@@ -41,7 +41,7 @@ constexpr std::uint32_t kRtmtEnvCoordAt = 116u;   // env_coord (from 1, 0 none),
 // Their low bits (the high bits a lamp's spot: rt_measure.rs spot_bits) and the spot's step in degrees (RTMT_SPOT_STEP).
 constexpr std::uint8_t kRtmtEnvCoordBits = 15u, kRtmtEnvSpaceBits = 7u;
 constexpr float kRtmtSpotStep = 3.0f;
-constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1, 0 the mesh's own first)
+constexpr std::uint32_t kRtmtBaseCoordAt = 118u;  // base_coord (from 1; 0 no first coordinate of the mesh)
 constexpr std::uint32_t kRtmtWarpAt = 119u;       // warp: its warp map's coordinate (from 1, bits 0-3), its matrix (1-3, bits 4-5)
 constexpr std::uint8_t kRtmtDrawnShadow = 1u << 5u;  // HIT_DRAWN_SHADOW
 constexpr std::uint8_t kRtmtEnvironment = 1u << 4u;  // HIT_ENVIRONMENT
@@ -120,8 +120,8 @@ struct RtLook {
     // fifteenths of the outer), about the lamp's axis: its mesh's thinnest side, model +z (rt_glue.cpp).
     float spot_outer = 0.0f;
     float spot_inner = 0.0f;
-    // The coordinate its colour map is read through where a matrix moves the mesh's first (byte 118, from 1: a
-    // scrolling fall's); 0 the mesh's own first.
+    // The coordinate its colour map is read through where it is the mesh's first (byte 118, from 1), moved by the rows
+    // the draw has for it (a scrolling fall's, an animation's); 0 where it is another.
     std::uint8_t base_coord = 0u;
     // Its colour map's warp (byte 119, rt_measure.rs warp: a fall's streaks moved by its warp map): the coordinate its
     // warp map is read through, from 1 (0 none), and the warp's matrix, 1 to 3. The warp's block follows its program's
@@ -320,8 +320,10 @@ inline bool rt_row_colour(const std::uint32_t* values, std::uint8_t code, float 
 
 // The glow a draw gives now: the cooked glow, its colour scaled channel by channel by how the game has changed its row
 // since cooking (`live`, that row's colour at the draw, or null: none given), the largest channel's change moved into
-// the strength. A channel cooked black takes the live value against a byte's step. Returns the strength (0: the game
-// turned it off, or no glow).
+// the strength. A channel the file's row has none of (under 8 of 255) is no share of anything: what the game puts there
+// is added, at the strength the row's own channels shine with (Rainbow Mario's red register turned green or blue: by a
+// share of a byte's step every such hue was the most there is, green and blue alike, and he lit the floor cyan). A row
+// cooked black takes the live value against that step. Returns the strength (0: the game turned it off, or no glow).
 inline float rt_live_glow(const RtLook& look, const float* live, float colour[3]) noexcept {
     for (unsigned c = 0; c < 3u; ++c) {
         colour[c] = look.glow[c];
@@ -329,10 +331,21 @@ inline float rt_live_glow(const RtLook& look, const float* live, float colour[3]
     if (live == nullptr || !look.glow_cooked_known || look.glow[3] == 0.0f) {
         return look.glow[3];
     }
+    constexpr float kDark = 8.0f / 255.0f;
+    float shine = 0.0f;  // the light a unit of the row gives, by its brightest channel; 0: a row cooked black
+    for (unsigned c = 0; c < 3u; ++c) {
+        if (look.glow_cooked[c] >= kDark) {
+            shine = std::max(shine, look.glow[c] / look.glow_cooked[c]);
+        }
+    }
     float scaled[3], largest = 0.0f;
     for (unsigned c = 0; c < 3u; ++c) {
-        const float ratio = std::clamp(std::isfinite(live[c]) ? live[c] : 0.0f, 0.0f, 8.0f) / std::max(look.glow_cooked[c], 1.0f / 255.0f);
-        scaled[c] = look.glow[c] * std::min(ratio, 8.0f);
+        const float now = std::clamp(std::isfinite(live[c]) ? live[c] : 0.0f, 0.0f, 8.0f);
+        if (shine > 0.0f && look.glow_cooked[c] < kDark) {
+            scaled[c] = std::max(look.glow[c] + shine * (now - look.glow_cooked[c]), 0.0f);
+        } else {
+            scaled[c] = look.glow[c] * std::min(now / std::max(look.glow_cooked[c], 1.0f / 255.0f), 8.0f);
+        }
         largest = std::max(largest, scaled[c]);
     }
     if (!(largest > 1.0e-4f)) {

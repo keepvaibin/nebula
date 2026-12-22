@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -136,18 +137,22 @@ void the_stage_light() {
     expect(near(luma(day.sun), 1.0f - kRtSkyShare), "a white face in the day's sun shows white with the sky's even share");
     expect(day.white >= 80.0f && day.white <= 160.0f, "the day's white lies between its record's limits");
     expect(near(day.sun[0] / day.sun[2], 314.0f / 275.0f), "the sun has its record's colour");
-    expect(near(day.sky[0], 0.397f) && near(day.sky[1], 0.532f) && near(day.sky[2], 0.796f) && luma(day.glow) == 0.0f && day.drawn == 1.0f,
-           "a day's sky lights as it is drawn, its own colour, with no glow (not measured: the record's mean of it)");
-    const float seen[3] = {0.05f, 0.06f, 0.09f};
+    const float painted_sky[3] = {0.397f, 0.532f, 0.796f};
+    expect(near(luma(day.sky), luma(painted_sky)) && luma(day.glow) == 0.0f && day.drawn == 1.0f && day.sky[2] >= day.sky[0],
+           "a day's sky lights as bright as it is drawn, with no glow (not measured: the record's mean of it)");
+    const float seen[3] = {0.25f, 0.3f, 0.45f};
     const RtStageLight measured = rt_stage_light(&beach, plain, seen);
-    expect(near(measured.sky[0], 0.05f) && near(measured.sky[2], 0.09f) && std::equal(day.sun, day.sun + 3, measured.sun),
+    expect(near(luma(measured.sky), luma(seen)) && std::equal(day.sun, day.sun + 3, measured.sun),
            "the dome as measured is the sky's light; the sun is the record's alone");
     // A night: the drawn sky too dim, a glow of its hue up to the least the row gives (celestial.tsv lighting), in cd/m2.
-    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 9.0f);
+    const RtStageRecord moon = record_of(Kind::Moon, {110.0f, 125.0f, 150.0f}, {0.023f, 0.081f, 0.157f}, 25.0f, 90.0f, 12.0f);
     const float black[3] = {0.0002f, 0.0013f, 0.0021f};
     const RtStageLight night = rt_stage_light(&moon, plain, black);
-    expect(near(luma(night.sky), 9.0f / night.white) && night.sun[2] > night.sun[0], "a night's sky is raised to its row's least; its moon blue");
+    expect(near(luma(night.sky), 12.0f / night.white) && night.sun[2] > night.sun[0], "a night's sky is raised to its row's least; its moon blue");
     expect(night.sky[2] / night.sky[0] < 1.1f && near(luma(night.glow), luma(night.sky) - luma(black)), "a starfield colours no shade");
+    RtStageRecord space = moon;
+    space.lighting = 0.0f;
+    expect(near(luma(rt_stage_light(&space, plain, black).sky), kRtOpenShare), "a black sky in the open is raised to the one least share");
     const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);
     expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
     const RtStageLight less = rt_stage_light(&moon, [] { RtStage r; r.sky_gain = 0.55f; return r; }(), black);
@@ -194,8 +199,77 @@ void the_sky_glow() {
            "brighter toward its brightest part");
 }
 
+// White stays white: under every sun colour (every hue, pale to strong, and none) and every sky colour (every hue, pale
+// to full, dim to bright), so under every stage's, the sky alone tints a white face by kRtShadeTint at the most, and a
+// level face in the sun and the sky by kRtWhiteTint in a white day's sun (kRtShadeTint in a night's or a coloured one),
+// red the most under any warm sun. Dusty Dune's measured sky made its sand mint (the colours below).
+void white_stays_white() {
+    const auto most_over_least = [](const float (&c)[3]) { return std::max({c[0], c[1], c[2]}) / std::min({c[0], c[1], c[2]}); };
+    const auto light_of = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    const auto colour = [](int hue, float full, float bright, float (&out)[3]) {
+        for (int c = 0; c < 3; ++c) {
+            const float turn = std::fmod(hue / 6.0f + 6.0f - 2.0f * c + 3.0f, 6.0f) - 3.0f;
+            out[c] = bright * (1.0f - full + full * std::clamp(2.0f - std::fabs(turn), 0.0f, 1.0f)) + 0.001f;
+        }
+    };
+    bool shade_held = true, floor_held = true, lum_kept = true;
+    for (int sun_hue = 0; sun_hue < 12; ++sun_hue) {
+        for (float sun_full : {0.0f, 0.15f, 0.25f, 0.6f, -1.0f}) {
+            float sun[3] = {0.0f, 0.0f, 0.0f};
+            if (sun_full >= 0.0f) {
+                colour(sun_hue * 3, sun_full, 0.9f, sun);
+            }
+            for (int hue = 0; hue < 36; hue += 2) {
+                for (float full : {0.1f, 0.4f, 1.0f}) {
+                    for (float bright : {0.02f, 0.2f, 0.9f}) {
+                        float sky[3];
+                        colour(hue, full, bright, sky);
+                        const RtWhiteHeld held = rt_white_held(sun, sky);
+                        const bool lit = sun_full >= 0.0f, warm = lit && sun[0] >= sun[2];
+                        const float bound = warm && most_over_least(sun) <= kRtShadeTint ? kRtWhiteTint : kRtShadeTint;
+                        float shade[3], floor[3];
+                        for (int c = 0; c < 3; ++c) {
+                            shade[c] = sky[c] + (light_of(sky) - sky[c]) * held.sky;
+                            floor[c] = kRtFullSun * (lit ? sun[c] + (light_of(sun) - sun[c]) * held.sun : 0.0f) + shade[c];
+                        }
+                        lum_kept = lum_kept && std::fabs(light_of(shade) - light_of(sky)) < 1e-4f;
+                        shade_held = shade_held && most_over_least(shade) <= kRtShadeTint + 0.001f;
+                        floor_held = floor_held && (!lit || (most_over_least(floor) <= bound + 0.001f &&
+                                                             (!warm || std::max(floor[1], floor[2]) <= floor[0] * 1.011f)));
+                    }
+                }
+            }
+        }
+    }
+    expect(lum_kept, "held colour keeps the sky's luminance");
+    expect(shade_held, "open shade under any sky keeps white within the shade's bound");
+    expect(floor_held, "a level white face in any sun and sky stays near white, red the most under a warm sun");
+    const float dune_sun[3] = {0.938f, 0.867f, 0.739f}, dune_sky[3] = {0.091f, 0.609f, 0.938f};
+    const RtWhiteHeld dune = rt_white_held(dune_sun, dune_sky);
+    expect(dune.sun == 0.0f && dune.sky > 0.7f, "Dusty Dune keeps its warm sun; its sky's light gives up its cyan");
+    const float soft[3] = {0.21f, 0.22f, 0.23f};
+    const RtWhiteHeld kept = rt_white_held(dune_sun, soft);
+    const float white_sun[3] = {0.88f, 0.86f, 0.84f};
+    expect(rt_white_held(white_sun, soft).sun == 0.0f && rt_white_held(white_sun, soft).sky == 0.0f && kept.sky == 0.0f,
+           "a sun and sky that tint nothing keep all their colour");
+    // As the stage takes it.
+    RtStageRecord sands{};
+    sands.key.body = 0;
+    sands.key.kind = pbr::CelestialKind::Sun;
+    sands.key.illuminance = {330.0f, 305.0f, 260.0f};
+    sands.white_low = 50.0f;
+    sands.white_high = 200.0f;
+    const RtStageLight light = rt_stage_light(&sands, RtStage{}, dune_sky);
+    float floor[3];
+    for (int c = 0; c < 3; ++c) {
+        floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
+    }
+    expect(most_over_least(floor) <= kRtWhiteTint + 0.001f && floor[1] <= floor[0] * 1.011f && most_over_least(light.sky) <= kRtShadeTint + 0.001f,
+           "a stage's sunlit sand under a cyan painted sky is not mint");
+}
+
 // A room has no sun: the brightest of its portals from above is its key, traced as a sun is, so what stands in it casts
-// a shadow. Level windows give none; a stage with a sun keeps it.
+// a shadow. Level windows give none, their light the room's even share; a stage with a sun keeps it.
 void the_room_key() {
     const auto portal = [](pbr::float3 toward, float radius, float lux) {
         pbr::CelestialPortal p;
@@ -214,7 +288,8 @@ void the_room_key() {
     RtStageRecord level;
     level.key.body = pbr::kNoSun;
     rt_room_key(level, std::span(ways, 1u));
-    expect(level.room && level.key.body == pbr::kNoSun, "a room of level windows keeps its even light");
+    expect(level.room && level.key.body == pbr::kNoSun && std::fabs(level.lighting - 100.0f / (4.0f * 3.14159265f)) < 0.001f,
+           "a room of level windows has no key, and their light is its even share");
     RtStageRecord lit;
     lit.key.body = 0u;
     lit.key.toward = {0.0f, 1.0f, 0.0f};
@@ -233,8 +308,9 @@ void the_room_key() {
     rt_room_key(dark, std::span(ways));
     const float portal_share = 14.0f / (3.14159265f * 20.0f);
     const RtStageLight keyed = rt_stage_light(&dark, RtStage{}, none);
-    expect(std::fabs(luma(keyed.sun) - portal_share) < 0.001f && luma(keyed.sky) <= 0.005f,
-           "with it: the portal's lux over white, and the room's even light is gone");
+    const float others_share = (100.0f + 5.0f) / (4.0f * 3.14159265f) / 20.0f;
+    expect(std::fabs(luma(keyed.sun) - portal_share) < 0.001f && std::fabs(luma(keyed.sky) - others_share) < 0.001f,
+           "with it: the portal's lux over white, and the other windows' light spread over the room, no more");
     dark.lighting = 1.6f;
     const RtStageLight even = rt_stage_light(&dark, RtStage{}, none);
     expect(std::fabs(luma(even.sun) + luma(even.sky) - (portal_share + 1.6f / 20.0f)) < 0.001f, "the even share is the row's lighting and nothing more");
@@ -549,6 +625,120 @@ void the_two_colour_blend() {
            "planted: words that are no program change nothing");
 }
 
+// A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
+// tracer has the colour at the reflection's own level, as the cook has the file's, and not the dark end's.
+void a_ramp_between_two_colours() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    const auto program_of = [&](const int (&c0)[3], const int (&c1)[3], std::uint32_t operands) {
+        std::vector<std::uint32_t> program(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+        program[0] = 1u;  // one stage, no colour channel
+        for (int t = 1; t <= 4; ++t) {
+            program[t] = 0x03020100u;
+        }
+        program[5] = halves(c0[0], c0[1]);
+        program[6] = halves(c0[2], 0);
+        program[7] = halves(c1[0], c1[1]);
+        program[8] = halves(c1[2], 0);
+        std::uint32_t* const stage = program.data() + kRtProgramHeadWords;
+        stage[1] = operands;
+        stage[2] = 1u << 12u | 1u << 16u;  // added, doubled, clamped
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+        return program;
+    };
+    constexpr std::uint32_t kRampOperands = 2u | 4u << 8u | 8u << 16u | 15u << 24u;  // C0, C1, the map, zero
+    constexpr int kFile[2][3] = {{30, 0, 5}, {104, 53, 0}};
+    const auto pipe = program_of(kFile[0], kFile[1], kRampOperands);
+    expect(rt_program_ramp(pipe.data(), pipe.size(), 0u) && !rt_program_ramp(pipe.data(), pipe.size(), 1u), "the pipe's stage is a ramp by its own map");
+    const auto added = program_of(kFile[0], kFile[1], 15u | 8u << 8u | 8u << 16u | 2u << 24u);
+    expect(!rt_program_ramp(added.data(), added.size(), 0u), "a map added to a colour is no ramp");
+    const auto held = program_of(kFile[0], kFile[1], 2u | 0u << 8u | 8u << 16u | 15u << 24u);
+    expect(rt_program_ramp(held.data(), held.size(), 0u) == false, "a mix with an earlier stage's colour is no ramp");
+
+    // The game's green pipe: both registers.
+    std::array<std::uint32_t, 15> green{};
+    green[0] = 3u;
+    green[1] = halves(0, 30);
+    green[2] = halves(5, 0);
+    green[3] = halves(20, 104);
+    green[4] = halves(30, 0);
+    float file[4], live[4], dark_file[4], dark_live[4];
+    expect(rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.5f, nullptr, file) && rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.5f, green.data(), live) &&
+               rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.0f, nullptr, dark_file) &&
+               rt_program_evaluate(pipe.data(), pipe.size(), 0u, 0.0f, green.data(), dark_live),
+           "the ramp evaluates");
+    pbr::SurfaceNumbers s;
+    s.gain = {file[0], file[1], file[2]};
+    s.roughness = 0.18f;
+    const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), pipe.data(), pipe.size(), 0u, green.data()));
+    const float shown[3] = {turned.gain.x + turned.base.x, turned.gain.y + turned.base.y, turned.gain.z + turned.base.z};
+    for (int c = 0; c < 3; ++c) {
+        expect(std::fabs(shown[c] - live[c]) < 0.02f, "the green pipe has the ramp's middle, channel " + std::to_string(c) + ": " + std::to_string(shown[c]) +
+                                                          " for " + std::to_string(live[c]) + ", its dark end " + std::to_string(dark_live[c]));
+    }
+    // A metal keeps the end its real reflection lies over, and so does a plate that only pales toward its edge.
+    pbr::SurfaceNumbers metal = s;
+    metal.metalness = 1.0f;
+    metal.f0_from_art = true;
+    const pbr::SurfaceRecord iron = pbr::pack_surface(metal);
+    expect(rt_record_program(iron, pipe.data(), pipe.size(), 0u, green.data()) == rt_record_live(iron, dark_file, dark_live), "a metal goes by the first colour");
+    constexpr int kPlate[2][3] = {{80, 32, 4}, {97, 68, 72}};
+    const auto plate = program_of(kPlate[0], kPlate[1], kRampOperands);
+    float plate_file[4], plate_live[4];
+    expect(rt_program_evaluate(plate.data(), plate.size(), 0u, 0.0f, nullptr, plate_file) &&
+               rt_program_evaluate(plate.data(), plate.size(), 0u, 0.0f, green.data(), plate_live),
+           "the plate evaluates");
+    const pbr::SurfaceRecord orange = pbr::pack_surface(s);
+    expect(rt_record_program(orange, plate.data(), plate.size(), 0u, green.data()) == rt_record_live(orange, plate_file, plate_live),
+           "a plate that pales goes by its first colour");
+}
+
+// Rainbow Mario (InvincibleMario Body1_v as cooked): C0 + C0 x his first map, + his second, both grey; the record his
+// register's red alone, no picture. InvincibleMario.brk turns C0 through the rainbow.
+void a_plain_colour_under_grey_maps() {
+    std::vector<std::uint32_t> program = {
+        0x50010002u, 0x03020100u, 0x03020100u, 0x03020100u, 0x03020100u, 0x000000A0u, 0x00FF0000u, 0u,          0x00FF0000u, 0u,
+        0x00FF0000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF6A6A6Au, 0xFF6A6A6Au, 0x32323232u, 0u,          0x102u,
+        0xFF000000u, 0xFF000000u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u,
+        0x0C000400u, 0x0202080Fu, 0x1C010000u, 0x07050407u, 0u,          0x0C000401u, 0x00080C0Fu, 0x1C010000u, 0x07050707u, 0x00010000u};
+    pbr::SurfaceNumbers s;
+    s.gain = {160.0f / 255.0f, 0.0f, 0.0f};
+    s.base = {0.0f, 0.0f, 0.0f};
+    s.pulse = true;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    constexpr int kHues[4][3] = {{0, 180, 0}, {150, 150, 0}, {10, 150, 150}, {20, 20, 200}};
+    for (const auto& hue : kHues) {
+        std::array<std::uint32_t, 15> live{};
+        live[0] = 1u;  // C0
+        live[1] = static_cast<std::uint32_t>(hue[0]) | static_cast<std::uint32_t>(hue[1]) << 16u;
+        live[2] = static_cast<std::uint32_t>(hue[2]) | 255u << 16u;
+        for (const std::uint32_t env : {0u, 1u, 255u}) {  // whichever of the two the cook named his reflection
+            const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(cooked, program.data(), program.size(), env, live.data()));
+            const float shown[3] = {turned.gain.x + turned.base.x, turned.gain.y + turned.base.y, turned.gain.z + turned.base.z};
+            for (int c = 0; c < 3; ++c) {
+                expect(std::fabs(shown[c] - static_cast<float>(hue[c]) / 255.0f) < 0.01f,
+                       "the record is his register as it is now, channel " + std::to_string(c) + ": " + std::to_string(shown[c]) + " for " +
+                           std::to_string(hue[c]) + " of 255, reflection " + std::to_string(env));
+            }
+        }
+    }
+    // A plain colour cooked at its map's mid grey is still measured there.
+    pbr::SurfaceNumbers mid = s;
+    float was[4], is[4];
+    std::array<std::uint32_t, 15> dim{};
+    dim[0] = 1u;
+    dim[1] = 80u;
+    dim[2] = 255u << 16u;
+    program[0] = 0x50010001u;  // the first stage alone: C0 + C0 x the map
+    expect(rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, nullptr, was) && rt_program_evaluate(program.data(), program.size(), 255u, 0.0f, dim.data(), is),
+           "his first stage evaluates");
+    mid.gain = {was[0], was[1], was[2]};
+    const pbr::SurfaceRecord bright = pbr::pack_surface(mid);
+    expect(rt_record_program(bright, program.data(), program.size(), 255u, dim.data()) == rt_record_live(bright, was, is), "one share of the whole stays one");
+}
+
 // One surface, one roughness and metal, whichever word a pass reads.
 void the_look_of_a_record() {
     pbr::SurfaceNumbers s;
@@ -656,6 +846,108 @@ void the_observatory_pipes() {
     expect(std::equal(std::begin(bare.words), std::end(bare.words), std::begin(cooked.words)), "with no program its cooked surface");
 }
 
+// The 12 stages whose table turns the sky model 30 degrees about its x, where the game draws it upright (by its bearing
+// alone): the drawn sky, brought to the table (rt_sky_tilt), shows its sun within a degree of where the stage's light
+// comes from. `golden` lies in runtime/src/render/pbr; the table in crates/nebula-import/data.
+void the_sky_tilt(const std::string& golden) {
+    const std::string at = golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/celestial.tsv";
+    std::ifstream table(at);
+    expect(static_cast<bool>(table), "the celestial table opens");
+    using Turn = std::array<float, 9>;
+    const auto turned = [](const float* rows, const std::array<float, 3>& v) {
+        return std::array<float, 3>{rows[0] * v[0] + rows[1] * v[1] + rows[2] * v[2], rows[3] * v[0] + rows[4] * v[1] + rows[5] * v[2],
+                                    rows[6] * v[0] + rows[7] * v[1] + rows[8] * v[2]};
+    };
+    const auto degrees = [](const std::array<float, 3>& a, const std::array<float, 3>& b) {
+        const float along = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) /
+                            std::sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
+        return std::acos(std::clamp(along, -1.0f, 1.0f)) * 57.29578f;
+    };
+    // vrorbit's painted sun in its model: on the horizon, straight behind.
+    const std::array<float, 3> painted{0.0024f, -0.0117f, -1.0f};
+    const float radian = 0.017453293f;
+    int stages = 0, suns = 0;
+    float bearing = 0.0f;
+    std::string stage, line;
+    bool of_twelve = false;
+    while (std::getline(table, line)) {
+        std::vector<std::string> cells;
+        std::istringstream in(line);
+        for (std::string cell; std::getline(in, cell, '\t');) {
+            cells.push_back(cell);
+        }
+        cells.resize(std::max<std::size_t>(cells.size(), 7u));
+        const float cx = std::cos(30.0f * radian), sx = std::sin(30.0f * radian);
+        const float cy = std::cos(bearing * radian), sy = std::sin(bearing * radian);
+        if (cells[1] == "stage" || cells[1] == "interior") {
+            float turn[3] = {0.0f, 0.0f, 0.0f};
+            std::istringstream(cells[6]) >> turn[0] >> turn[1] >> turn[2];
+            stage = cells[0];
+            bearing = turn[1];
+            of_twelve = turn[0] == 30.0f && turn[2] == 0.0f && (cells[5].rfind("vrorbit", 0) == 0 || cells[5].rfind("vrdarkspace", 0) == 0) &&
+                        stage != "CubeBubbleExLv2Galaxy";  // the game turns this one so itself
+            if (!of_twelve) {
+                continue;
+            }
+            ++stages;
+            const float c = std::cos(bearing * radian), s = std::sin(bearing * radian);
+            const Turn game{c, 0.0f, s, 0.0f, 1.0f, 0.0f, -s, 0.0f, c};
+            const Turn whole{c, sx * s, cx * s, 0.0f, cx, -sx, -s, sx * c, cx * c};  // celestial.rs turn_rows: Ry Rx
+            const float drawn_up[3] = {0.0f, 1.0f, 0.0f}, table_up[3] = {whole[1], whole[4], whole[7]};
+            float tilt[9];
+            rt_sky_tilt(drawn_up, table_up, tilt);
+            for (const std::array<float, 3>& way : {painted, std::array<float, 3>{1.0f, 0.0f, 0.0f}, std::array<float, 3>{0.3f, 0.8f, 0.5f}}) {
+                const std::array<float, 3> shown = turned(tilt, turned(game.data(), way));
+                expect(degrees(shown, turned(whole.data(), way)) < 1.0f, ("the drawn sky stands as the table holds it: " + stage).c_str());
+            }
+        } else if (of_twelve && cells[1] == "sun" && cells[2] != "mesh" && cells[2] != "sky") {
+            std::array<float, 3> light{};
+            std::istringstream(cells[2]) >> light[0] >> light[1] >> light[2];
+            const Turn game{cy, 0.0f, sy, 0.0f, 1.0f, 0.0f, -sy, 0.0f, cy};
+            const float drawn_up[3] = {0.0f, 1.0f, 0.0f}, table_up[3] = {sx * sy, cx, sx * cy};
+            float tilt[9];
+            rt_sky_tilt(drawn_up, table_up, tilt);
+            ++suns;
+            expect(degrees(turned(tilt, turned(game.data(), painted)), light) < 1.0f,
+                   ("the drawn sun stands within a degree of the light's: " + stage).c_str());
+        }
+    }
+    expect(stages == 12 && suns == 10, "the table's twelve such stages, ten with a sun in numbers");
+    // The game turns it so itself, or holds it upright as the table does: nothing is added.
+    const float tabled[3] = {0.3536f, 0.8660f, 0.3536f}, upright[3] = {0.0f, 1.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f};
+    for (const auto& [drawn, held] : {std::pair{tabled, tabled}, std::pair{upright, upright}, std::pair{side, upright}}) {
+        float tilt[9];
+        rt_sky_tilt(drawn, held, tilt);
+        expect(tilt[0] == 1.0f && tilt[4] == 1.0f && tilt[8] == 1.0f && tilt[1] == 0.0f && tilt[3] == 0.0f,
+               "a sky drawn as the table holds it, or held another way altogether, is left alone");
+    }
+}
+
+// Haze is our air alone, as thin as the real world's (rt_stages.tsv `air`, per unit): 0 in space and rooms, 5e-7 a clear
+// day, 1.5e-6 over a sea, a desert or lava. Thirty to a hundred times that greyed whatever stood far off (Dusty Dune's
+// cacti and platforms one flat grey-brown).
+void the_air_is_thin(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    expect(static_cast<bool>(table), "the stages' table opens");
+    std::string line, thick;
+    int rows = 0;
+    while (std::getline(table, line)) {
+        std::vector<std::string> cells;
+        std::istringstream in(line);
+        for (std::string cell; std::getline(in, cell, '\t');) {
+            cells.push_back(cell);
+        }
+        if (cells.size() < 8u || cells[0][0] == '#' || cells[0] == "stage") {
+            continue;
+        }
+        ++rows;
+        if (std::strtof(cells[6].c_str(), nullptr) > 1.5e-6f * 1.001f) {
+            thick += cells[0] + " ";
+        }
+    }
+    expect(rows >= 45 && thick.empty(), "no stage's air is thicker than the thickest of the real world's: " + thick);
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -665,9 +957,14 @@ int main(int count, char** arguments) {
     the_stage_light();
     the_sky_glow();
     the_room_key();
+    white_stays_white();
     the_second_body();
+    the_sky_tilt(arguments[1]);
+    the_air_is_thin(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
+    a_ramp_between_two_colours();
+    a_plain_colour_under_grey_maps();
     the_look_of_a_record();
     the_observatory_pipes();
     the_list();

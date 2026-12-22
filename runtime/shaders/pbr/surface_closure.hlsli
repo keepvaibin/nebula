@@ -129,18 +129,6 @@ inline float3 pbr_scattered_shadow(float3 seen, float3 scatter) {
     const float3 one = float3(1.0f, 1.0f, 1.0f);
     return pow(saturate(seen), one / (one + scatter));
 }
-// Light on flesh, by how much farther red wanders in it than blue (skin 0.81, a damp smooth skin 0.5, snow none): what
-// comes out has passed through blood and fat, which give a strong hue of the light's own back as their own warmth. The
-// light's luminance stays, that share of its hue goes: a blue nebula's light leaves a face warm and dim, never grey. A
-// white light is untouched, and none is none.
-inline float pbr_flesh_share(float3 scatter) {
-    const float strongest = max(scatter.x, max(scatter.y, scatter.z));
-    return strongest > 0.0f ? saturate((scatter.x - scatter.z) / strongest) : 0.0f;
-}
-inline float3 pbr_flesh_light(float3 light, float3 scatter) {
-    const float even = pbr_luminance(light);
-    return lerp(light, float3(even, even, even), pbr_flesh_share(scatter));
-}
 
 inline float pbr_pow5(float x) {
     const float x2 = x * x;
@@ -377,9 +365,11 @@ inline float3 pbr_light_body(PbrSurface s, PbrLook o, float3 l) {
     if (l.z < 0.0f) {
         return sum + o.behind * (-l.z) / kPbrPi;
     }
-    // The sheen leans to grazing lights too: (1 - n.l)^m over the half-sphere sums to 2 / ((m + 1)(m + 2)).
+    // The sheen leans to grazing lights too: (1 - n.l)^m over the half-sphere sums to 2 / ((m + 1)(m + 2)). A light straight over
+    // the face comes in a hair over 1, and the root of what is then under 0 is no number: every level floor went black for the
+    // frame the sun stood square over it, sheen or none.
     const float m = lerp(3.0f, 1.0f, saturate(s.sheen_roughness));
-    return sum + o.sheen * (pow(1.0f - l.z, m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
+    return sum + o.sheen * (pow(saturate(1.0f - l.z), m) * (m + 1.0f) * (m + 2.0f) * 0.5f * l.z / kPbrPi);
 }
 inline float3 pbr_light_coat(PbrSurface s, PbrLook o, float3 v, float3 l) {
     if (!(s.coat > 0.0f) || l.z < 0.0f) {

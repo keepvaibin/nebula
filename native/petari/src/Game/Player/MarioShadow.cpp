@@ -429,14 +429,14 @@ void CollisionShadow::drawAndCaptureTex(PlayerModel* pModel, const Vec3f& rPosit
         if (mCaptureOn) {
             light.viewport(-0.2f, -0.2f, 1.4f, 1.4f, 0.0f, 1.0f);
             Frame::useView(light);
-            pModel->setDrawView(2);
+            pModel->setDrawView(PlayerModel::View_Shadow);
             pModel->mDrawPasses = PlayerModel::Pass_ShadowLight | PlayerModel::Pass_ShadowCapture;
             pModel->directDraw();
         }
 
         light.viewport(0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f);
         Frame::useView(light);
-        pModel->setDrawView(2);
+        pModel->setDrawView(PlayerModel::View_Shadow);
         pModel->mDrawPasses = PlayerModel::Pass_ShadowCapture;
         pModel->directDraw();
         pModel->mDrawPasses &= ~PlayerModel::Pass_ShadowCapture;

@@ -2333,9 +2333,18 @@ void Mario::doLanding() {
         const u32 landingType = mMovementStates.launchKind;
         if (landingType == 2) {
             getPlayer()->mMovementStates.launchKind = 0;
-            // The scenario starter leaves the rail's pitch in the pose. The landing animation starts upright.
+            // The scenario starter leaves the flight's pitch and bank in the pose. The landing animation starts upright and
+            // faces where the flight faced: his front is laid level. (His side kept instead turned him where the flight ends
+            // banked: 51 degrees at Sea Slide, 40 at Melty Molten.) A dive steeper than 60 degrees has no front to keep on
+            // the ground: there his side stays (Good Egg's first landing).
             if (!MR::isNearZero(mAirGravityVec)) {
+                Vec3f level;
+                MR::vecKillElement(mFrontVec, mAirGravityVec, &level);
                 forceSetHeadVecKeepSide(-mAirGravityVec);
+                if (level.length() > 0.5f) {
+                    setFrontVecKeepUp(level);
+                    mPrevFrontVec = mFrontVec;
+                }
             }
             stopWalk();
             playSound("重い着地");
