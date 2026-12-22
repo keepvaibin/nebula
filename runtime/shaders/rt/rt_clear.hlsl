@@ -118,9 +118,13 @@ static const float kMirrorLift = 0.02f;
 // With the pixel's spread alone a wave's mirror read the sky's and the shore's maps at their finest level where the
 // waves turn it by many pixels' worth: the far sea's reflections sparkled and crawled as the waves moved.
 static const float kMirrorConeTurns = 8.0f;
-// Ice: the least share of its frost body (light scattered by the ice's own crystals and bubbles) over the view
-// through, where its record gives less. Clear, with none, Freezeflame's ice read a sheet of window glass.
-static const float kIceFrost = 0.06f;
+// Ice: the share of its frost body (light scattered by the ice's own crystals and bubbles) over the view through, where
+// its record gives less. Its art says where it is rough: dark ice stays clear over what lies under it (kIceFrost), white
+// ice is frosted through (kIcePaintedFrost), between kIceArtFrom and kIceArtWhite of the art's linear luminance. At one
+// share of 0.06 Freezeflame's ice slide and Toy Time's floor read as a sheet of window glass: nothing to stand on.
+static const float kIceFrost = 0.2f, kIcePaintedFrost = 0.7f;
+static const float kIceArtFrom = 0.15f, kIceArtWhite = 0.6f;
+static const float kIceBodyOwn = 0.45f;
 // A glaze or a frost lit softly: light comes through it from every side, so a face turned from the sun keeps
 // kGlazeWrap of the sun's light and the sun held off keeps kGlazeShade of it. Lit as an opaque face, a Starshroom's
 // window on its shaded side was a black void under its mirror (RTAAA-005).
@@ -131,19 +135,14 @@ static const float kSilver = 0.92f;
 // (kGlazeShade), where its program sums the lights (item word 1 kItemLit); whole where it takes none.
 // White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
 static const float kPlungeAlbedo = 0.85f;
+// Of what a wave's turn from the eye adds to the still water's mirror, how much is laid: whole, the backs of Beach Bowl's waves were
+// sheets of white cloud over the bed they are meant to show. What the still water mirrors, near and far, stays whole.
+static const float kWaveMirror = 0.5f;
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
 // a little greener for the short way through (red and blue are lost first).
-// What a ring of water along a rail (Sea Slide, the surfing courses) mirrors is seen in its own turquoise. Its sheet is met at a
-// graze nearly everywhere, by an eye that stands on its bank, and the sky about it is white cloud: mirrored white, a fifth of the
-// picture's light was grey and the ring read as mist. A look, not optics: the glints of the sun stay white.
-static const float3 kRailMirror = float3(0.45f, 0.82f, 1.0f);
 static const float kCrestWrap = 0.25f;
 static const float3 kCrestHue = float3(1.0f, 1.25f, 1.10f);
-// Whether a ring of the water's table is one along a rail (rt_common.hlsli's table: its rows, one for a level sheet).
-bool clear_on_rail(uint ring) {
-    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (ring & ~kRingHit) * 16u) > 1u;
-}
 float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) {
     if ((g_items.Load(at + 4u) & kItemLit) == 0u) {
         return float3(1.0f, 1.0f, 1.0f);
@@ -328,8 +327,10 @@ void clear_pixel(uint3 id, bool lone) {
     // One the sea's own level still lies over meets the next wave and comes up off it: turned back over the still surface. Left
     // to go on (a ray does not meet the water it leaves), the far sides of the waves mirrored the bed.
     const uint ring = water ? rt_item_ring(at) : 0u;
+    float c_still = c;
     if (ring != 0u) {
         const float3 still = rt_ring_normal(ring, s.at);
+        c_still = abs(dot(still, look));
         const float down = dot(dir, dot(still, look) < 0.0f ? still : -still);
         dir = down < 0.0f ? normalize(dir - (2.0f * down) * (dot(still, look) < 0.0f ? still : -still)) : dir;
     }
@@ -349,6 +350,10 @@ void clear_pixel(uint3 id, bool lone) {
     // shows through, T, by the rest); under that the sky's light along it, prefiltered, never nothing. Glass's always.
     InterfacePaths paths;
     paths.fresnel = water || foam ? meniscus_fresnel(c, seen_ior, water ? waterline_seen(int2(id.xy), guide.r) : 1.0e4f) : f;
+    if (ring != 0u && !rt_eye_under()) {
+        const float level = meniscus_fresnel(c_still, seen_ior, 1.0e4f);
+        paths.fresnel = min(paths.fresnel, lerp(level, paths.fresnel, kWaveMirror));
+    }
     // Water that mirrors little (kShellsLeast: seen steeply) shows no shells: what is left of one is under a twelfth.
     g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);
     paths.transmittance = 1.0f;
@@ -382,7 +387,6 @@ void clear_pixel(uint3 id, bool lone) {
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
-    r *= clear_on_rail(ring) ? kRailMirror : float3(1.0f, 1.0f, 1.0f);
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
     // Crystal and glass (not ice) are polished dielectric skins: kCrystalGlint or kGlassGlint to kPolishedMost whatever
@@ -477,8 +481,16 @@ void clear_pixel(uint3 id, bool lone) {
         // face: laid there it read as matte clay over every crystal with a body in its row (Space Junk's, Gusty
         // Garden's, the breakable ones), the mirror and the stone inside under it.
         if (mode == kOpticIce) {
-            const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, kIceFrost)));
-            under = lerp(rt_clear_body_art(at, g_layer_base.Load(here)) * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
+            // A white row says how clear, not the colour, and a black one nothing: the colour of the blue ice blocks and of
+            // the slides is their art's.
+            const float4 layer = g_layer_base.Load(here);
+            const uint row_colour = g_items.Load(at + 48u);
+            const float3 art = clear_blank_row(row_colour) && layer.a > 0.5f * kRtLayerOwn ? min(rt_lin(layer.rgb), 0.9f) : rt_clear_body_art(at, layer);
+            const float painted = lerp(kIceFrost, kIcePaintedFrost, smoothstep(kIceArtFrom, kIceArtWhite, luminance(art)));
+            // A row of half a body or more says itself how milky its ice is (Ice Mario, the ice creatures): no frost on it.
+            const float frost = optics.body < kIceBodyOwn ? painted : 0.0f;
+            const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, frost)));
+            under = lerp(art * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
@@ -510,24 +522,27 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;
     const float3 below = keep_rgb * under + froth;
     float3 colour = view == 2u ? below : view == 5u ? mirrored + glint : mirrored + glint + below;
+    // Over the opaque layer by its share (a shore's edge, thin water over ground); white water lies whole over it.
+    float cover = saturate(through.a);
+    if (water && view == 0u) {
+        const float share = cover;
+        cover = plunge + (1.0f - plunge) * share;
+        colour = (froth + share * (colour - froth)) / max(cover, 1e-3f);
+    }
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         colour = rt_eye_medium(colour, air, air_traced, length(s.at));
     }
     // A fall over the opaque layer's picture by its alpha, 1 less the frame's share under it (what its sheets and the
-    // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha, the
-    // game's fog over that (the fall's draw fogs its own colour, the frame under it holds its own fog).
+    // mirror's share leave of it), as the game blends the fall's draw over the frame: its colour over that alpha.
     // A fall's sheet whole over its foot's share: the frame under it where it fades into what it falls on.
     const float sheet_a = 1.0f - frame_share;
     const bool as_light = (g_pass.z & 8u) != 0u;
-    const float3 toned = as_light ? max(colour, 0.0f) : rt_tone(colour);
-    // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
-    const float3 shown = view == 0u && !as_light && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
-    // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
-    // shows it black (rt_transmit.hlsl's count, RTAAA-042).
+    const float3 shown = as_light ? max(colour, 0.0f) : rt_tone(colour);
+    // A colour not finite counted before rt_finite shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);
-    g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : saturate(through.a)));
+    g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : cover));
 }
 
 [numthreads(8, 8, 1)]

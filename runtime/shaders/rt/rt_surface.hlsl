@@ -77,11 +77,6 @@ float3 surface_before(RtCorners c, float3 weight, uint first_row) {
 
 #if NEBULA_RT_SURFACE_CLEAR
 // ---- Water's shape. Its waves are its normal: the light, the mirror and the way through it come of them.
-static const float kShoreCalm = 60.0f;
-// A pool no deeper than that all over (Honeyhive's fountain, Queen Bee's) is no shore: past kPoolBed.x units of water its ripples
-// keep kPoolKept of their height, whole by kPoolBed.y, so it lives; a lagoon or a sea (kPoolWaves.y and up) laps as before.
-static const float kPoolKept = 0.75f;
-static const float2 kPoolBed = float2(4.0f, 14.0f), kPoolWaves = float2(0.36f, 0.44f);
 // Where the shore's probe starts over the surface (the water's own sheets are not in its mask): a bed just under the
 // surface, or sand standing out of it, is in front of it.
 static const float kShoreLift = 2.0f;
@@ -224,8 +219,7 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
         SeaMeta meta;
         gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance, meta);
         // The waves die down where the bed is near under the surface: the water laps onto a beach and does not break over it.
-        const float pool = kPoolKept * smoothstep(kPoolBed.x, kPoolBed.y, bed) * (1.0f - smoothstep(kPoolWaves.x, kPoolWaves.y, water.waves));
-        kept = over >= 0.0f ? 0.0f : none ? 1.0f : max(smoothstep(0.0f, kShoreCalm, bed), pool);
+        kept = over >= 0.0f ? 0.0f : none ? 1.0f : sea_kept(water.waves, bed);
         own = water_own(meta, kept, over >= 0.0f ? 0.0f : water_foam(meta, water_plane(at_world, n_world), pixel));
     }
     variance *= kept * kept;
