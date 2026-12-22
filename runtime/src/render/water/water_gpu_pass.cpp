@@ -64,6 +64,9 @@ namespace {
 constexpr std::uint32_t kFftSize = WaveSpectrum::kSize;   // 256
 constexpr std::uint32_t kCascades = static_cast<std::uint32_t>(WaveSpectrum::kTiles.size());
 constexpr float kChoppiness = 0.8f;                       // water_common.hlsli kChoppiness
+// How far the crests draw the water together, over the cook's 0.8: 1.28 on an open sea, peaked crests and broad troughs. Past
+// kChoppinessMost the sea would fold over itself (water_tests.cpp test_choppiness).
+constexpr float kChoppinessGain = 1.6f, kChoppinessMost = 1.45f;
 
 }  // namespace
 
@@ -78,7 +81,13 @@ WaterWaves stage_waves(const WaterStageData& data, std::uint32_t seed) {
     }
     const WaveSpectrum spectrum = data.bodies().empty() ? WaveSpectrum{} : data.spectrum(spectral);
     WaterWaves out;
-    out.choppiness = spectrum.choppiness > 0.0f ? spectrum.choppiness : kChoppiness;
+    // The cook gives the open sea's choppiness by the body's share of its waves; every shader takes the shift by that share again
+    // (sea_heights), so it comes out here: twice, a lagoon at 0.45 kept a fifth of the open sea's and its crests stayed round.
+    const float share = spectral < data.bodies().size() ? data.body_desc(spectral).waves : 1.0f;
+    const float cooked = spectrum.choppiness > 0.0f ? spectrum.choppiness / (share > 0.0f ? share : 1.0f) : kChoppiness;
+    // Less than nothing: the transform's shift is -i k/|k| h~(k) under e^{+i k x} (water_fft_batched.hlsl), which runs away from a
+    // crest. By a positive share the crests spread out, round, and the troughs were drawn to peaks.
+    out.choppiness = -std::min(cooked * kChoppinessGain, kChoppinessMost);
     out.texels.resize(static_cast<std::size_t>(kFftSize) * kFftSize * kCascades * 4u);
     for (std::uint32_t c = 0; c < kCascades; ++c) {
         const std::vector<std::complex<float>> h0 = initial_spectrum(spectrum, c, seed);
@@ -873,10 +882,13 @@ bool WaterGpuPass::upload_streams(WaterGpuDevice& device, const WaterComputePlan
             const SurfaceMesh& m = *g.surface;
             count = static_cast<std::uint32_t>(m.positions.size());
             vertices.resize(static_cast<std::size_t>(count) * 32u);
+            // A channel's rows run from bank to bank (build_channel): the first place across a row is how far off its bank is.
+            const bool ring = stage_->data().body_desc(d.body).kind == FluidBodyKind::Ring && m.coords.size() == m.positions.size();
             for (std::uint32_t i = 0; i < count; ++i) {
+                const Vec3 still = i < m.normals.size() ? m.normals[i] : Vec3{0.0f, 1.0f, 0.0f};
+                const Vec3 n = ring ? ring_normal(still, std::fabs(m.coords[i - i % (kChannelAcross + 1u)].x)) : still;
                 const float row[8] = {m.positions[i].x, m.positions[i].y, m.positions[i].z, i < m.coords.size() ? m.coords[i].x : 0.0f,
-                                      i < m.normals.size() ? m.normals[i].x : 0.0f, i < m.normals.size() ? m.normals[i].y : 1.0f,
-                                      i < m.normals.size() ? m.normals[i].z : 0.0f, i < m.coords.size() ? m.coords[i].y : 0.0f};
+                                      n.x, n.y, n.z, i < m.coords.size() ? m.coords[i].y : 0.0f};
                 std::memcpy(vertices.data() + static_cast<std::size_t>(i) * 32u, row, 32u);
             }
         }

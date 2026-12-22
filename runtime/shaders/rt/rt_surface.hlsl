@@ -78,6 +78,10 @@ float3 surface_before(RtCorners c, float3 weight, uint first_row) {
 #if NEBULA_RT_SURFACE_CLEAR
 // ---- Water's shape. Its waves are its normal: the light, the mirror and the way through it come of them.
 static const float kShoreCalm = 60.0f;
+// A pool no deeper than that all over (Honeyhive's fountain, Queen Bee's) is no shore: past kPoolBed.x units of water its ripples
+// keep kPoolKept of their height, whole by kPoolBed.y, so it lives; a lagoon or a sea (kPoolWaves.y and up) laps as before.
+static const float kPoolKept = 0.75f;
+static const float2 kPoolBed = float2(4.0f, 14.0f), kPoolWaves = float2(0.36f, 0.44f);
 // Where the shore's probe starts over the surface (the water's own sheets are not in its mask): a bed just under the
 // surface, or sand standing out of it, is in front of it.
 static const float kShoreLift = 2.0f;
@@ -102,10 +106,94 @@ float water_bed(float3 from, float3 dir, float reach) {
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0f;
 }
 
+// What the waves give rt_clear.hlsl besides their normal, in the two channels of the clear layer's material that water leaves
+// empty: g the sun's way through a raised crest, a the white water on the surface. A crest starts to let the light through
+// kCrestSssStart units over the still surface, whole kCrestSssSpan higher; a trough and a still pool never do.
+static const float kCrestSssStart = 1.0f, kCrestSssSpan = 14.0f;
+float2 water_own(SeaMeta m, float kept, float foam) {
+    const float crest = saturate((m.crest_height - kCrestSssStart) / kCrestSssSpan) * kept * saturate(m.waves_scale * 1.4f);
+    return float2(crest, foam);
+}
+// White water: the open sea's steepest crests, broken into lace, and the swash along a shore. Its patterns drift along a slow
+// circle, and its pulse and its circle both close in g_stage.z's hour, so neither jumps where that starts over.
+// A bay that opens on the sea (Beach Bowl's, whose waves are the open sea's by half) whitens on the steepest of its crests alone,
+// kBayCrest sooner than the open sea does, and over deep water only: none on its lagoon, a pool or a spring.
+static const float2 kBayDeep = float2(250.0f, 900.0f), kBayWaves = float2(0.38f, 0.45f);
+static const float kBayCrest = 0.09f;
+static const float kShoreFoamDepth = 28.0f;                        // units of water over the bed where the swash foams
+static const float kShorePulseTime = 7.2f;                         // seconds a lap: 500 to the hour
+static const float kFoamDriftTime = 240.0f, kFoamDrift = 160.0f;   // seconds round, units out: 4 units a second
+// Two octaves of noise about `at`, `cell` units a cell, 0 to 1; its mean where a pixel (`pixel` units) spans the cells.
+float foam_noise(float2 at, float cell, float pixel) {
+    const float n = 0.62f * sea_noise(at / cell) + 0.38f * sea_noise(at * (2.71f / cell) + float2(43.0f, 19.0f));
+    return lerp(0.5f, n, saturate(1.6f - 1.2f * pixel / cell));
+}
+// How far `p` lies from the walls between the cells of a net, one cell to the unit, a point thrown at random in each.
+float foam_net(float2 p) {
+    const int2 cell = int2(floor(p));
+    float nearest = 9.0f, next = 9.0f;
+    [unroll] for (int k = 0; k < 9; ++k) {
+        const int2 c = cell + int2(k % 3 - 1, k / 3 - 1);
+        uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u;
+        h ^= h >> 15u;
+        h *= 0x2C1B3C6Du;
+        h ^= h >> 12u;
+        const float2 at = float2(c) + float2(float(h & 0xFFFFu), float(h >> 16u)) / 65536.0f;
+        const float d = length(at - p);
+        next = min(next, max(nearest, d));
+        nearest = min(nearest, d);
+    }
+    return next - nearest;
+}
+// Foam as it lies: a sheet with holes that opens to a net of threads as it thins (`cover`, 1 to 0), a finer net in the
+// holes while there is enough of it, bubbles along the edges; where a pixel (`pixel` units) spans the net, its cover evenly.
+// Thin foam is a film of bubbles the water shows through, kFoamThin of a thick one's white: laid whole, crests wore grey flakes.
+static const float kFoamThin = 0.4f;
+static const float kFoamCell = 22.0f;
+float foam_lace(float2 at, float cover, float pixel) {
+    const float2 p = at / kFoamCell;
+    const float2 drawn = float2(sea_noise(1.3f * p + float2(7.3f, -3.1f)), sea_noise(1.3f * p + float2(-11.9f, 5.7f))) - 0.5f;
+    const float2 finer = 2.7f * float2(0.6f * p.x - 0.8f * p.y, 0.6f * p.y + 0.8f * p.x) + 1.1f * float2(drawn.y, -drawn.x) + float2(17.0f, 5.0f);
+    const float bubbles = sea_noise(at / 1.7f);
+    const float wall = 0.75f * cover * (0.45f + 1.1f * sea_noise(0.6f * p + float2(31.0f, -8.0f)));
+    const float2 off = float2(foam_net(p + 0.9f * drawn), foam_net(finer)) + float2(0.10f, 0.14f) * (bubbles - 0.5f);
+    const float2 net = 1.0f - smoothstep(0.35f * wall, wall + 0.05f, off);
+    const float white = max(net.x, 0.75f * net.y * smoothstep(0.12f, 0.5f, cover)) * smoothstep(0.0f, 0.10f, cover) * lerp(kFoamThin, 1.0f, smoothstep(0.10f, 0.60f, cover)) *
+                        (0.75f + 0.25f * bubbles);
+    return lerp(0.8f * cover, white, saturate(1.5f - 5.0f * pixel / kFoamCell));
+}
+// A place on the plane of the world's three that the surface lies nearest.
+float2 water_plane(float3 at, float3 n) {
+    const float3 a = abs(n);
+    return a.y >= a.x && a.y >= a.z ? at.xz : a.x >= a.z ? at.zy : at.xy;
+}
+// `at` the place on the surface's plane, `pixel` a pixel's width there.
+float water_foam(SeaMeta m, float2 at, float pixel) {
+    const float turn = 2.0f * kWaterPi * frac(g_stage.z / kFoamDriftTime);
+    const float2 on = at + kFoamDrift * float2(cos(turn), sin(turn));
+    // The crests': more of it the farther the crest has drawn together.
+    float cover = jacobian_foam(m.jacobian) * smoothstep(0.55f, 0.90f, m.waves_scale);
+    const float bay = smoothstep(kBayDeep.x, kBayDeep.y, m.depth) * smoothstep(kBayWaves.x, kBayWaves.y, m.waves_scale);
+    cover = max(cover, jacobian_foam(m.jacobian - kBayCrest) * bay * (1.0f - smoothstep(0.55f, 0.90f, m.waves_scale)));
+    // The shore's: laps that run in over the last of the depth, each place in its own time, thinned to nothing seaward.
+    // None on a spring or a fountain (0.25): the whole of its basin is no deeper than a shore, and nothing breaks there.
+    if (m.depth >= 0.0f && m.depth < kShoreFoamDepth) {
+        const float near_ = 1.0f - m.depth / kShoreFoamDepth;
+        const float own = foam_noise(at, 310.0f, pixel);
+        const float lap = 0.55f + 0.45f * sin(2.0f * kWaterPi * (frac(g_stage.z / kShorePulseTime) + 2.0f * own) + 0.12f * m.depth);
+        const float swash = near_ * near_ * lap + near_ * saturate(40.0f * abs(m.ripple_curv));
+        cover = max(cover, saturate(swash) * smoothstep(0.30f, 0.45f, m.waves_scale));
+    }
+    [branch] if (cover > 0.0f) {
+        cover = foam_lace(on, cover, pixel);
+    }
+    return cover;
+}
+
 // The pixel's normal on water (`falls`: a sheet of falling water, WaterFoam) and the slope variance its footprint took
-// away. One sea across every body of water: the field is in the world's space (rt_wave_world). A sheet that lies level (a
+// away; `own` its light and white water (water_own). One sea across every body of water: the field is in the world's space (rt_wave_world). A sheet that lies level (a
 // splash's foot) has no way down it and stays smooth.
-float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out float variance) {
+float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out float variance, out float2 own) {
     // The pixel's footprint on the surface: `across` wide, stretched along the look by 1 / cos to kWaterStretch times.
     // The sea's waves take it as it lies (rt_sea.hlsli sea_slopes_seen); a fall's ribs by its longer axis. By the stretch alone, a
     // hundred times at grazing and taken every way, every wave of the far sea fell under the filter at once: flat water past
@@ -117,6 +205,7 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
     const float pixel = across * stretch;
     float3 gradient;
     float kept;
+    own = float2(0.0f, 0.0f);
     [branch] if (falls) {
         const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : rt_eye_dir(float3(0.0f, 1.0f, 0.0f));
         const float3 way = smooth_ * dot(up, smooth_) - up;
@@ -132,9 +221,12 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
         const float3 look_world = rt_world_dir(eye_way);
         SeaWater water = sea_water(0u, word15, none ? kDeepDepth : max(bed, 0.0f));
         water.waves = lerp(water.waves, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea);
-        gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance);
+        SeaMeta meta;
+        gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance, meta);
         // The waves die down where the bed is near under the surface: the water laps onto a beach and does not break over it.
-        kept = over >= 0.0f ? 0.0f : none ? 1.0f : smoothstep(0.0f, kShoreCalm, bed);
+        const float pool = kPoolKept * smoothstep(kPoolBed.x, kPoolBed.y, bed) * (1.0f - smoothstep(kPoolWaves.x, kPoolWaves.y, water.waves));
+        kept = over >= 0.0f ? 0.0f : none ? 1.0f : max(smoothstep(0.0f, kShoreCalm, bed), pool);
+        own = water_own(meta, kept, over >= 0.0f ? 0.0f : water_foam(meta, water_plane(at_world, n_world), pixel));
     }
     variance *= kept * kept;
     return water_tilted(smooth_, gradient * kept);
@@ -144,11 +236,12 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
 // waves and the ripples, as one normal off the still surface. `body_` the surface without the waves too short to turn it as
 // a whole (kRingBody units across): the filters' guide and the side a ray leaves by; never turned from the eye.
 static const float kRingBody = 24.0f;
+static const float kRailWhite = 0.55f;  // how much of a ring's drawing together counts for its white water
 float3 ring_toward(float3 n, float3 view) {
     const float facing = dot(n, view);
     return facing >= 0.02f ? n : normalize(n + view * (0.02f - facing));
 }
-float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out float variance) {
+float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out float variance, out float2 own) {
     const float3 eye_way = normalize(place);
     const float3 still = rt_ring_normal(ring, place);
     const float3 at_world = rt_wave_world(place), n_world = rt_world_dir(still);
@@ -158,8 +251,14 @@ float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out f
     const SeaWater water = sea_water(ring, word15, kDeepDepth);
     const float3 swell = sea_swell(water, ring, at_world);
     float3 whole;
+    SeaMeta meta;
     const float3 rise = sea_rise_pair(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch,
-                                      max(across, kRingBody), whole, variance);
+                                      max(across, kRingBody), whole, variance, meta);
+    // A ring of water is a sheltered course, not an open sea: its crests whiten a little at their sharpest alone.
+    if (sea_on_rail(ring)) {
+        meta.jacobian = lerp(1.0f, meta.jacobian, kRailWhite);
+    }
+    own = water_own(meta, 1.0f, water_foam(meta, water_plane(at_world, n_world), across * stretch));
     const float3 turned = water_tilted(still, swell + whole);
     // Seen from under the surface both look down at the eye.
     const float side = dot(turned, eye_way) > 0.0f && dot(still, eye_way) > 0.0f ? -1.0f : 1.0f;
@@ -277,9 +376,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         float3 shading = dot(paint.ns, ray) < 0.0f ? paint.ns : f.ns;
         float rough = paint.rough;
 #if NEBULA_RT_SURFACE_CLEAR
+        float2 waves_own = float2(0.0f, 0.0f);
         if (class_ == kClassWater || falls) {
             float variance;
-            shading = water_normal(place, f.ns, w3.w, falls, variance);
+            shading = water_normal(place, f.ns, w3.w, falls, variance, waves_own);
             const float own = falls ? fall_sheet_roughness(fall_water_at(rt_wave_world(place), rt_world_dir(f.ns))) : 0.0f;
             rough = sqrt(sqrt(saturate(own * own * own * own + variance)));
         }
@@ -319,6 +419,11 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                            (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);
         // a: the share of the sun its own relief keeps from it (a height map's horizon: 0 for a surface with none).
         p.material = float4(rough, paint.metal, float((class_ & 15u) | flags) / 255.0f, 1.0f - relief_shade);
+#if NEBULA_RT_SURFACE_CLEAR
+        if (second && class_ == kClassWater) {
+            p.material.ga = waves_own;  // the crest's light and the white water (rt_clear.hlsl)
+        }
+#endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the
         // share of it that is white water (rt_clear.hlsl rt_fall_cover).
         const float sheet = falls ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha) : kRtLayerOwn;
@@ -345,8 +450,9 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     const float3 view = -normalize(ray);
     float3 facet;
     float variance;
+    float2 waves_own;
     // Where the ray met it whole: the guide's half float stands units off, far out, and its steps would show in the waves.
-    const float3 shading = ring_normal(ray * t, rt_item_ring(at), w3.w, facet, variance);
+    const float3 shading = ring_normal(ray * t, rt_item_ring(at), w3.w, facet, variance, waves_own);
     // The later passes take its place from the word, whole (rt_common.hlsli rt_surface): over it by the floats' own steps.
     const float lift = t * (1.0f / 65536.0f) + 1.0f / 128.0f;
 
@@ -363,7 +469,7 @@ SurfacePixel surface_ring_pixel(int2 pixel, uint item, float t) {
     p.normals = float4(rt_oct(shading), rt_oct(facet));
     const uint class_ = w2.w & 255u;
     const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u);
-    p.material = float4(sqrt(sqrt(saturate(variance))), 0.0f, float((class_ & 15u) | flags) / 255.0f, 0.0f);
+    p.material = float4(sqrt(sqrt(saturate(variance))), waves_own.x, float((class_ & 15u) | flags) / 255.0f, waves_own.y);
     p.base = float4(rt_enc(saturate(m.s.albedo)), 0.0f);  // the record's colour alone (rt_common.hlsli kRtLayerOwn)
     rt_count_sum(51u, 1u);
     return p;

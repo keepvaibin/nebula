@@ -67,7 +67,7 @@ static const float kMorphEnd = 30.0f;
 struct SurfaceVertex {
     float3 position;
     float across;         // OceanRing: across the channel; sphere: unused
-    float3 normal;
+    float3 normal;        // OceanRing: how far off its bank is as well (ring_bank_of)
     float along;          // OceanRing: arc length along the rail
 };
 
@@ -200,12 +200,15 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
     if (id.x >= g_displace.vertex_count) {
         return;
     }
-    const SurfaceVertex v = g_surface[id.x];
-    float h0 = 0.0f;
+    SurfaceVertex v = g_surface[id.x];
+    float h0 = 0.0f, bank = 1.0f;
     if (g_displace.kind == kKindRing) {
-        // WaterPoint::calcHeight at the point's (across, along); the game moves the point along its up (the normal).
-        h0 = ring_height(g_displace.ring_wave.x, g_displace.ring_wave.y, g_displace.ring_wave.z, g_displace.ring_wave.w,
-                         v.across, v.along, g_displace.ring_rate);
+        float slope;
+        bank = ring_bank(v.across, ring_bank_of(v.normal), slope);
+        v.normal = normalize(v.normal);
+        // WaterPoint::calcHeight at the point's own place (ring_across, along); the game moves the point along its up (the normal).
+        h0 = bank * ring_height(g_displace.ring_wave.x, g_displace.ring_wave.y, g_displace.ring_wave.z, g_displace.ring_wave.w,
+                                ring_across(v.across), v.along, g_displace.ring_rate);
     }
     const float3 surface = v.position + v.normal * h0;
     // The sea on the world's three planes (water_common.hlsli sea_plane), heights only: a curved surface takes no sideways shift.
@@ -222,7 +225,10 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
             up_by += weight * sea_plane_back(d.slopes, plane);
         }
     }
-    const float4 ripple = g_displace.kind == kKindSphere ? float4(0.0f, 0.0f, 0.0f, 0.0f) : ripples_at(surface);
+    height *= bank;
+    jac = 1.0f + bank * (jac - 1.0f);
+    up_by *= bank;
+    const float4 ripple = bank * (g_displace.kind == kKindSphere ? float4(0.0f, 0.0f, 0.0f, 0.0f) : ripples_at(surface));
     const float cap = detail_cap(anchor_distance(surface), kDeepDepth, g_displace.open_cap);
     const float lifted = capped_detail(float3(0.0f, height, 0.0f), ripple.w, cap, 0.0f).y;
 

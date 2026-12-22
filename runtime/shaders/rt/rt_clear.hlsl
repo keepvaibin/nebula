@@ -51,9 +51,10 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 static const float kShellsLeast = 0.08f;  // the Fresnel share from which water mirrors the shells on its mirror ray's way
 
 static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWaterIor (1.333)
-// The glint's roughness: water's surface carries waves below a pixel's size; polished glass and crystal a trace of
-// scratches (0.02: the sun's disc mirrored crisp, not a blur).
-static const float kWaterGlint = 0.15f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
+// The glint's roughness: water's own film is smooth, and the waves below a pixel's size are in its material already
+// (rt_surface.hlsl, Toksvig): a floor of 0.15 over them spread the sun into one milky sheet on the near sea. Polished glass and
+// crystal carry a trace of scratches (0.02: the sun's disc mirrored crisp, not a blur).
+static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
 static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
@@ -130,6 +131,11 @@ static const float kSilver = 0.92f;
 // (kGlazeShade), where its program sums the lights (item word 1 kItemLit); whole where it takes none.
 // White water where a fall strikes the pool (fall_plunge): a dense froth's albedo, near white (foam's 0.8 to 0.9).
 static const float kPlungeAlbedo = 0.85f;
+// The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
+// looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
+// a little greener for the short way through (red and blue are lost first).
+static const float kCrestWrap = 0.25f;
+static const float3 kCrestHue = float3(1.0f, 1.25f, 1.10f);
 float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) {
     if ((g_items.Load(at + 4u) & kItemLit) == 0u) {
         return float3(1.0f, 1.0f, 1.0f);
@@ -380,7 +386,12 @@ void clear_pixel(uint3 id, bool lone) {
     // scatters the light reaching it from every side, kPlungeAlbedo of it (the fall's own white water, rt_transmit.hlsl
     // fall_light: the sun whole, as it reaches the surface, and the sky), no mirror. Laid here, not in T: a second walk
     // of the falls in the transmit pass put it over a start pass's DXIL bound (rt_caps_tests).
-    const float plunge = water ? fall_plunge(rt_wave_world(s.at)) : 0.0f;
+    // The waves' own white water (rt_surface.hlsl water_foam: the crests' lace, the shore's swash) lies on the rest of the pixel, lit
+    // and mirrorless alike: `plunge` is the share of both.
+    const float struck = water ? fall_plunge(rt_wave_world(s.at)) : 0.0f;
+    const float2 waves_own = water ? g_material.Load(here).ga : float2(0.0f, 0.0f);
+    const float crest_sss = waves_own.x, wave_foam = waves_own.y;
+    const float plunge = saturate(struck + wave_foam * (1.0f - struck));
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
     }
@@ -463,6 +474,10 @@ void clear_pixel(uint3 id, bool lone) {
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
         // mirror floor showed what is under it at (1 - s)^2, a fifth of what it lets through.
+    } else if (water) {
+        // Under the mirror and beside the white water, as all the water's own light is (keep_rgb): by the sun that reaches it.
+        const float toward = saturate(dot(look, rt_sun_about(n)));
+        under += rt_water_body() * kCrestHue * sun * v * (crest_sss * (toward * toward * toward + kCrestWrap * saturate(1.0f - c)));
     }
     // White water over a share of a pool's pixel: that share of it whole, beside the liquid, whose mirror takes from the
     // liquid's own light alone (below). Mixed into what shows under the mirror, the froth was dimmed by it too.

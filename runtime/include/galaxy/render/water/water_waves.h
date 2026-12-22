@@ -34,16 +34,18 @@ struct SwellWave {
     float turns = 0.0f;           // in kWaveLoopSeconds, whole
 };
 inline constexpr std::array<SwellWave, 6> kSwell{{
-    {0.0014271f, 0.0012517f, 2.9f, 56.0f},
-    {-0.0014709f, 0.0018826f, 2.5f, 62.0f},
-    {0.0026786f, -0.0013648f, 2.2f, 70.0f},
-    {-0.0036385f, -0.0010433f, 1.7f, 79.0f},
-    {0.0013220f, 0.0046105f, 1.2f, 88.0f},
-    {0.0017664f, -0.0057776f, 0.9f, 99.0f},
+    {0.0031396f, 0.0027537f, 2.9f, 82.0f},
+    {-0.0032360f, 0.0041417f, 2.5f, 93.0f},
+    {0.0058929f, -0.0030026f, 2.2f, 104.0f},
+    {-0.0080047f, -0.0022953f, 1.7f, 116.0f},
+    {0.0029084f, 0.0101431f, 1.2f, 131.0f},
+    {0.0038861f, -0.0127107f, 0.9f, 147.0f},
 }};
-// Every height above by kSwellScale (gold6 playtest: the owner asked for slightly taller, broader rolling waves in Beach Bowl;
-// the swell is the broad part). water_common.hlsli has the same.
-inline constexpr float kSwellScale = 1.0f;
+// Every height above by kSwellScale (gold7: at 1 the swell rose 1 to 3 cm over 10 to 33 m and was not seen). What the eye takes
+// for a hill of water is its slope: at this scale the six together stand up to 24 units, and over 470 to 1500 units each (gold6's
+// were 1040 to 3310) they slope 5 % on the mean, hills and hollows that a player on the shore sees roll in under the wind's
+// waves. water_common.hlsli has the same.
+inline constexpr float kSwellScale = 2.1f;
 inline constexpr float kSwellMost = 11.4f * kSwellScale;   // every wave's crest at one place
 // Its rise at the world's x and z, at the waves' clock (wave_clock), times `share`.
 [[nodiscard]] float bowl_height(float clock, float share, float x, float z) noexcept;
@@ -54,6 +56,13 @@ inline constexpr float kSwellMost = 11.4f * kSwellScale;   // every wave's crest
 inline constexpr float kBowlRimFade = 500.0f;
 [[nodiscard]] float bowl_rate(float off, float radius) noexcept;
 // WaterPoint::calcHeight (WaterPoint.cpp): rate * (h1 sin(t1 + 0.003 across + 0.0003 along) + h2 sin(t2 + 0.0025 along)).
+// OceanRing's banks: what they leave of its waves `across` from the rail, `bank` from the rail to its bank (0: no bank): none on
+// it, the whole a third of the way in (water_common.hlsli ring_bank).
+inline constexpr float kRingEdge = 2.0f / 7.0f;
+[[nodiscard]] float ring_bank(float across, float bank) noexcept;
+// How far off its bank is goes to the shaders with the still surface's normal, as its length (water_common.hlsli ring_bank_of).
+inline constexpr float kRingBankShare = 1e-4f;
+[[nodiscard]] Vec3 ring_normal(Vec3 normal, float bank) noexcept;
 [[nodiscard]] float ring_height(float theta1, float theta2, float height1, float height2, float across, float along,
                                 float rate) noexcept;
 
@@ -68,22 +77,28 @@ inline constexpr float kBowlRimFade = 500.0f;
 // kSpreadOwn of the energy at a spreading of at most kSpreadMost (cos^2s(theta / 2)), a cross sea kSpreadCross (half each side,
 // kSpreadCrossTurn off the wind) and a soft sea from behind kSpreadBehind, each lobe normalised, so their sum is too. The
 // cooked spreading (8: cos^16, 0.4 % of the peak at a right angle, none from behind) made the cascades rows of parallel bars
-// that marched one way (to 12-20); the pak keeps it, the runtime softens it.
-inline constexpr float kSpreadMost = 1.5f;
-inline constexpr float kSpreadOwn = 0.65f, kSpreadCross = 0.25f, kSpreadBehind = 0.10f;
+// that marched one way (to 12-20); the pak keeps it, the runtime softens it. At 2.4 and 0.76 / 0.18 / 0.06 the crests still ran long
+// and side by side: from a shore Beach Bowl's bay was ruled with parallel lines. A lobe this wide makes crests about as long as
+// the waves are apart. (An even waffle, as gold6 had of it, comes of two equal copies at one size: water_common.hlsli kSeaShare.)
+inline constexpr float kSpreadMost = 1.35f;
+inline constexpr float kSpreadOwn = 0.62f, kSpreadCross = 0.28f, kSpreadBehind = 0.10f;
 inline constexpr float kSpreadCrossTurn = 1.30899694f;   // 75 degrees
 [[nodiscard]] float directional_spread(const WaveSpectrum& spectrum, float theta) noexcept;
 // One lobe: cos^2s(d / 2) normalised over [-pi, pi], d wrapped there.
 [[nodiscard]] float spread_lobe(float spread, float d) noexcept;
 // The spectrum's shape over its wind's (gold6 playtest: the owner asked for fewer waves on Beach Bowl, larger ones with a few
-// smaller between). What is seen of a sea is its slope, and the slope sits in its short waves: on a bowl's wind (900, fetch
-// 300000, peak 546 units) the waves under 200 units carry most of it. Waves longer than kLongWaveFrom units, the peak's,
-// stand kLongWaveGain of their height; waves shorter than kShortWaveFrom keep kShortWaveShare of theirs, and so of their
-// slope; between, the scale eases from one to the other (smoothstep in the wave number's log). Every stage's spectrum.
-inline constexpr float kLongWaveGain = 1.8f;
-inline constexpr float kLongWaveFrom = 400.0f;    // units of wavelength
-inline constexpr float kShortWaveShare = 0.2f;
-inline constexpr float kShortWaveFrom = 120.0f;   // units of wavelength
+// smaller between). What is seen of a sea is its slope, and the slope sits in its short waves. Three sizes of wave:
+//   longer than kLongWaveFrom: the peak's own, kLongWaveGain of their height. Both cooked winds have theirs there (900 over
+//     300000 units: 546; a lagoon's 600 over 150000: 263, which gold6's 400 left out, so Beach Bowl lay flat);
+//   kMidWaveFrom to kMidWaveTo: the busy chop between, kMidWaveShare of it;
+//   shorter than kShortWaveFrom: the wind's fine ripples, kShortWaveShare. At gold6's 0.2 the water read as gel.
+// Between two sizes the scale eases from one to the other (smoothstep in the wave number's log). Every stage's spectrum.
+inline constexpr float kLongWaveGain = 2.1f;
+inline constexpr float kLongWaveFrom = 262.0f;    // units of wavelength
+inline constexpr float kMidWaveShare = 0.4f;
+inline constexpr float kMidWaveFrom = 165.0f, kMidWaveTo = 110.0f;   // units of wavelength
+inline constexpr float kShortWaveShare = 0.5f;
+inline constexpr float kShortWaveFrom = 70.0f;    // units of wavelength
 [[nodiscard]] float wave_shape(float k) noexcept;
 
 // The band of wave numbers a cascade carries, so no energy is counted twice: cascade 0 from its tile's fundamental up
@@ -157,7 +172,7 @@ inline constexpr float kWaterlineReserve = 0.995f;
 [[nodiscard]] Vec3 capped_detail(Vec3 displacement, float ripple, float cap, float h0_slope) noexcept;
 // The bowl's slope bound for the cap: |grad h0| plus half its curvature bound times the cap, so the
 // waterline error stays within the cap to second order for any sideways shift up to the cap.
-inline constexpr float kBowlCurvature = 1.4e-4f;   // kSwell: each height by its wave number squared, summed (at kSwellScale 1.12 it needs 1.5e-4)
+inline constexpr float kBowlCurvature = 1.42e-3f;  // kSwell: each height by its wave number squared, summed (1.32e-3 at kSwellScale 2.1)
 [[nodiscard]] float bowl_slope_bound(float clock, float share, float x, float z, float cap) noexcept;
 
 // ---------------------------------------------------------------------------------------------------------------
