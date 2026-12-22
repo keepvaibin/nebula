@@ -920,6 +920,9 @@ struct Made {
     fit: Fit,
 }
 
+/// What white paper gives under the game's light, cd/m2 (substances.tsv): a review row's emission of 1.
+const WHITE_CD: f32 = 100.0;
+
 /// A surface with what was decided of it by name laid over what its signature's substance gives (hit_record.rs `Decided`).
 /// The order a number is settled in, each over the one before: the substance (substances.tsv), the signature's row
 /// (materials.tsv), the material's own review row (rt_materials.tsv, the packs' after), the painted-metal law
@@ -940,6 +943,11 @@ fn by_review(s: &mut materials_table::Surface, r: &Reading, metal: &dyn Fn(&str)
     }
     if let Some(colour) = d.colour {
         s.art = ArtColour { gain: colour, ..ArtColour::MAP };
+    }
+    // A row's glow, where its substance gives none of its own (a coin, an item block, two lavas): the record was what
+    // the eye and every ray read, and they were dark in it.
+    if d.emission && s.emission == [0.0; 3] {
+        s.emission = r.emission.map(|v| v * WHITE_CD);
     }
     if !d.metal {
         return;
@@ -1608,6 +1616,22 @@ mod tests {
         assert_eq!((gem.metalness, gem.f0, gem.f0_from_art), (0.0, [0.0; 3], false));
         let red = laid("plastic", Class::Gloss, 0.2, 0.0, Decided { colour: Some([0.8, 0.1, 0.1]), ..both });
         assert_eq!(red.art, ArtColour { gain: [0.8, 0.1, 0.1], ..ArtColour::MAP });
+        // A row's glow reaches the record; a guess's does not, and a substance that glows keeps its own.
+        let glow = |name: &str, emission: bool| {
+            let mut r = read(&Default::default());
+            (r.class, r.emission, r.decided) = (Class::Gloss, [0.5, 0.25, 0.0], Decided { emission, ..Default::default() });
+            let mut s = of(name);
+            by_review(&mut s, &r, &metal);
+            s.emission
+        };
+        assert_eq!(glow("gold", true), [50.0, 25.0, 0.0], "a coin's row");
+        assert_eq!(glow("gold", false), [0.0; 3]);
+        let mut ember = of("ember");
+        ember.emission = [270.0; 3];
+        let mut r = read(&Default::default());
+        (r.class, r.emission, r.decided) = (Class::Emissive, [0.5; 3], Decided { emission: true, ..Default::default() });
+        by_review(&mut ember, &r, &metal);
+        assert_eq!(ember.emission, [270.0; 3], "what glows of itself keeps its own");
     }
 
     #[test]
