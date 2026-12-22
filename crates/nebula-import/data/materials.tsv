@@ -834,7 +834,7 @@ signature	only	substance	set	state	reason	seen on
 3c68c1b3357e42b3		chitin		verified		submarinevolcanoplanetlow/BigCalamOp_defaultMat1_v +1
 3c70646fbe3f287f		grass	through=0,0,0	verified		holeplanetlow/lambert153_v
 3c819058ecf35205		painted-metal		proposed	its art is purple over iron: paint	lavafloatingstepd/SteelMat_v +2
-3ca2e43f53291311		plastic		verified		stareggroadplanet/blinn1_v
+3ca2e43f53291311		sand		verified	the star-shaped planet of sand: matt grains, not smooth plastic	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
 3ccc09120e126f1c		rock		verified		phantomdecoratepartshole/lambert3_v
@@ -1160,7 +1160,7 @@ signature	only	substance	set	state	reason	seen on
 52f07f9d7ca77f53		lava-crust	emission=75	verified		meteorstrike/rock_m_v
 52f63ea797433bd5		tile		verified		astrobasea/syokudai_v +7
 531705522966533a		rock		verified		underseatunnelplanet/MRock1_v +7
-532b7de6478bcb82		plastic		verified		stareggroadplanetlow/StarEgg_a_v
+532b7de6478bcb82		sand		verified	the star-shaped planet of sand: matt grains, not smooth plastic	stareggroadplanetlow/StarEgg_a_v
 53389a8dc8c795b2		grass	through=0,0,0	verified		pukupukugambolplanet/meisaigrass_v
 533910a0773b3cba		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	breakabletrash/neji1_v +10
 533910a0773b3cba	breakabletrash/neji1_v	steel		verified	C-05: one side is painted darker than the four stops a gain may lift
