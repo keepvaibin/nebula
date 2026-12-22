@@ -2273,22 +2273,22 @@ void test_water_kinds() {
                 lagoon.z, sea.x, sea.y, sea.z, fresh.x, fresh.y, fresh.z);
     check(blue_over_green(lagoon) > blue_over_green(sea) && blue_over_green(lagoon) > 1.0f && blue_over_green(fresh) < 1.0f,
           "water kinds: a lagoon's blue grows with the way, a fresh stream's never passes its green");
-    // Deep water by its own numbers (water_plan.h water_deep): dim, cyan and never blue (the owner). Planted: the sea's
-    // blue left to its own absorption sends back more blue than green.
+    // Deep water with nothing behind it (water_plan.h kClearDeep): light, cyan and never blue (the owner). Planted: the
+    // water's own backscatter alone (TearDrop's black ball) and a bluer deep.
     const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
+    const auto light_cyan = [&](Vec3 d) { return never_blue(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
     for (const WaterKind k : {WaterKind::Sea, WaterKind::Cave, WaterKind::Still}) {
-        const Vec3 d = water_optics(k).deep;
-        check(never_blue(d) && d.y > 4.0f * d.x && d.y < 0.1f, "water kinds: deep water is dim, cyan and never blue");
+        check(light_cyan(water_optics(k).deep), "water kinds: deep water is light, cyan and never blue, never black");
     }
+    check(!light_cyan({0.0048f, 0.029f, 0.029f}), "water kinds: planted: a black ball of water is refused");
     const Vec3 sand = water_optics(WaterKind::Lagoon).deep;
     check(never_blue(sand) && std::fabs(sand.y - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.0565f)) < 2e-3f &&
               std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
           "water kinds: a lagoon over no floor is water over its white sand");
-    check(!never_blue({kSeaAbsorb.x, 0.029f, 0.029f / kSeaAbsorb.z}), "water kinds: planted: a bluer deep is refused");
-    const Vec3 lagoon_deep = water_optics(WaterKind::Lagoon).deep, fresh_deep = water_optics(WaterKind::Fresh).deep;
-    check(lagoon_deep.y > 4.0f * water_optics(WaterKind::Sea).deep.y &&
-              std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}),
-          "water kinds: a lagoon over its sand brighter than the open sea's deep water, a fresh stream's near grey");
+    check(!never_blue({0.03f, 0.296f, 0.356f}), "water kinds: planted: a bluer deep is refused");
+    const Vec3 fresh_deep = water_optics(WaterKind::Fresh).deep;
+    check(std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}),
+          "water kinds: a fresh stream's deep water near grey");
     check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
 }

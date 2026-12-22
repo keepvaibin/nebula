@@ -148,28 +148,22 @@ struct WaterOptics {
     float fall_scatter = 0.02f;  // and by its bubbles' scattering, every colour alike
 };
 inline constexpr float kFallStrandWay = 18.0f;  // rt_waves.hlsli kFallStrand
-// What deep water sends back of the light it takes in: R = 0.33 b_b / a a colour (Morel and Prieur 1977; 0.33 the factor
-// Morel and Maritorena 2001 take), b_b the backscatter a metre of the water and its particles (`backscatter`, a choice
-// within what clear coastal water holds), a its absorption a metre (`absorb`, to green's 0.0565). Its blue is taken
-// by green's absorption at the least, so deep water is cyan and never blue (the owner, 12-08 and 12-21). Its own numbers
-// give a dim water: a bright turquoise painted for all stages stood here to match the game's picture.
+// What deep water sends back where nothing stands behind it: the light that wanders in it, cyan (green and blue alike,
+// never blue) and light: a ball of water in space is never black (the owner). Water's own backscatter would give a
+// twentieth of it, and TearDrop's sea read black; it is a chosen colour, no brighter than the turquoise it replaces.
 // A lagoon is no deep water: it lies shallow over white sand, and where the game draws no floor under it (Beach Bowl's
 // bay past its island) it is seen as water over sand kLagoonDepth down: kSandAlbedo x exp(-2 depth a), down and back.
-[[nodiscard]] constexpr Vec3 water_deep(Vec3 absorb, float backscatter) noexcept {
-    const float green = 0.33f * backscatter / 0.0565f;
-    return {green / absorb.x, green / absorb.y, green / (absorb.z > absorb.y ? absorb.z : absorb.y)};
-}
 inline constexpr Vec3 kSeaAbsorb{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f};
 inline constexpr Vec3 kLagoonAbsorb{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f};
-inline constexpr float kSeaBackscatter = 0.005f;  // a metre
+inline constexpr Vec3 kClearDeep{0.06f, 0.30f, 0.30f};
 inline constexpr float kSandAlbedo = 0.4f, kLagoonDepth = 5.0f;  // metres
 inline constexpr Vec3 kLagoonDeep{0.01335f, 0.2273f, 0.2273f};
 inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
-    {kSeaAbsorb, 1.0f, water_deep(kSeaAbsorb, kSeaBackscatter), 8.0f, 0.070f, 0.020f},
+    {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
     {kLagoonAbsorb, 1.0f, kLagoonDeep, 8.0f, 0.090f, 0.020f},
     {{0.300f / 0.0565f, 1.0f, 0.062f / 0.0565f}, 1.0f, {0.0400f, 0.0600f, 0.0550f}, 8.0f, 0.012f, 0.012f},
-    {kSeaAbsorb, 1.0f, water_deep(kSeaAbsorb, kSeaBackscatter), 8.0f, 0.070f, 0.020f},
-    {kSeaAbsorb, 0.0f, water_deep(kSeaAbsorb, kSeaBackscatter), 8.0f, 0.050f, 0.020f},
+    {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
+    {kSeaAbsorb, 0.0f, kClearDeep, 8.0f, 0.050f, 0.020f},
 }};
 [[nodiscard]] constexpr const WaterOptics& water_optics(WaterKind kind) noexcept {
     return kWaterOptics[static_cast<std::size_t>(kind) < kWaterOptics.size() ? static_cast<std::size_t>(kind) : 0u];

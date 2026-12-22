@@ -249,7 +249,7 @@ static const float kFallFlowSpeed = 1800.0f;
 // kind's from its frame (rt_frame.hlsli g_water_absorb, g_water_body).
 static const float3 kClearAbsorbRatio = float3(0.340f, 0.0565f, 0.038f) / 0.0565f;
 static const float kClearParticleWays = 8.0f;
-static const float3 kWaterDeepBody = float3(0.0048529f, 0.0292035f, 0.0292035f);  // water_plan.h water_deep, the sea's
+static const float3 kWaterDeepBody = float3(0.06f, 0.30f, 0.30f);  // water_plan.h kClearDeep, the sea's
 
 struct ClearMedium {
     float3 sigma_a;
