@@ -4592,7 +4592,14 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 std::memcpy(attributes, from + normal_at, 12u);
                             }
                             if (colour_at != NEBULA_NONE32) {
-                                std::memcpy(attributes + 3, band ? reinterpret_cast<const std::byte*>(&band_colour) : from + colour_at, 4u);
+                                std::uint32_t colour = band_colour;
+                                if (!band) {
+                                    std::memcpy(&colour, from + colour_at, 4u);
+                                }
+                                if (site_prop && !site_snow) {
+                                    colour = core::rt_prop_colour(colour);
+                                }
+                                std::memcpy(attributes + 3, &colour, 4u);
                             }
                             if (coordinate_at != NEBULA_NONE32) {
                                 std::memcpy(attributes + 4, from + coordinate_at, 8u);
@@ -4695,6 +4702,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     words[11] = core::kRtSnowLook;
                     words[12] = snow.colour;
                 } else if (site_prop) {
+                    words[11] |= colour_at != NEBULA_NONE32 ? core::kRtLookVertexColour : 0u;
                     // A lit prop takes the traced lights as a lit program's surface does (its raster program, unlit, laid
                     // the game's vertex light on it).
                     words[1] |= (words[8] != kRtNoMap ? kRtItemAlphaTested : 0u) | (prop_lit ? kRtItemLit : 0u);

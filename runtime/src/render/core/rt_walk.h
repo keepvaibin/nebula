@@ -976,6 +976,17 @@ inline void rt_band_colour(std::uint32_t corner, std::uint32_t& brightest) noexc
     brightest = out;
 }
 
+// A code-drawn prop's corner colour as its traced surface takes it (item word 11's kRtLookVertexColour, read against the
+// mid grey of rt_material.hlsli kVertexGrey, so halved). A grey corner is light the game painted (a flag's cloth by the
+// wind), which the traced light gives: white. A coloured one is the prop's paint, which its map does not hold: a flag
+// pole is one texel of its cloth's map times green corners, and drawn without them it was the cloth's blue.
+inline constexpr std::uint32_t kRtLookVertexColour = 8u << 8u;  // rt_material.hlsli kRtHitVertexColour
+[[nodiscard]] constexpr std::uint32_t rt_prop_colour(std::uint32_t corner) noexcept {
+    const std::uint32_t r = corner & 255u, g = corner >> 8u & 255u, b = corner >> 16u & 255u;
+    const std::uint32_t paint = r == g && g == b ? 0x808080u : (r + 1u) / 2u | (g + 1u) / 2u << 8u | (b + 1u) / 2u << 16u;
+    return (corner & 0xFF000000u) | paint;
+}
+
 // A snow floor's layer as the tracer reads it (SnowFloor, SnowFloorTile, snow_surface.hlsl), from its draw's table and its
 // constants' rows as rt_normal_map_maps takes them: the layer's colour (row 0) on the floor's heights (texture 1: white,
 // the height its alpha), cut where the height is not above the layer's threshold (row 1, 0 to 255). The raster cuts by the
