@@ -4988,7 +4988,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // Its mesh as the surface pass and a ray's hit read it: a skinned draw's vertices each through the matrix
             // its stream names (rt_common.hlsli vertex_rows), as the skin pass poses them, so its pixels take its
             // colour, map and normals as a standing mesh's do.
-            std::uint32_t slot = mesh.attributes != 0u ? slot_of(mesh.arena, arena) : kRtMeshNone;
+            const gpu::Address attributes = mesh.made_attributes != 0u ? mesh.made_attributes : mesh.attributes;
+            std::uint32_t slot = attributes != 0u ? slot_of(mesh.arena, arena) : kRtMeshNone;
             const auto offset = [&](gpu::Address at) -> std::uint32_t { return static_cast<std::uint32_t>(at - arena); };
             const bool streamed = skinned && !one_matrix;
             // The form the draw shows, and its structure's key: the mesh's own, or its plain form's beside a curved one.
@@ -4997,7 +4998,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             const rt::TriangleInput form = rt_form(mesh, curved);
             const std::uint64_t mesh_key = plain_beside ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh};
             if (slot != kRtMeshNone &&
-                (mesh.attributes < arena || form.indices < arena || mesh.positions < arena || (streamed && mesh.matrices < arena))) {
+                (attributes < arena || form.indices < arena || mesh.positions < arena || (streamed && mesh.matrices < arena))) {
                 slot = kRtMeshNone;
             }
             std::uint32_t words[core::kRtItemWords]{};
@@ -5036,7 +5037,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                        (dome ? kRtItemSky : 0u);
             words[2] = slot;
             if (slot != kRtMeshNone) {
-                words[3] = offset(mesh.attributes);
+                words[3] = offset(attributes);
                 words[4] = offset(form.indices);
                 words[6] = offset(mesh.positions);
             }
