@@ -10,6 +10,8 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -22,10 +24,14 @@ namespace shader_text {
 using std::max;
 using std::min;
 using std::pow;
+using std::atan;
+using std::log;
+using std::sqrt;
 using uint = std::uint32_t;
 inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
 #include "../../../shaders/rt/rt_falloff.hlsli"
 #include "../../../shaders/rt/rt_grid_draw.hlsli"
+#include "../../../shaders/rt/rt_tube.hlsli"
 }  // namespace shader_text
 
 namespace {
@@ -902,6 +908,260 @@ void test_chain_turns_with_its_part() {
     expect(own >= 0.0f && own < 0.1f && (planted < 0.0f || planted > 50.0f), "a turning part's chain: every link stays at its place on the part; cells by the world's axes (planted) refused");
 }
 
+// The tube's numbers are the shader's (rt_tube.hlsli, compiled above): its kind and its half length's step.
+static_assert(shader_text::kRtEmitterTube == galaxy::render::core::kRtEmitterTube);
+
+// A glowing ring's light on a floor (SH4: the red ring round a mine lit the battleship's deck as pools). The chain's links
+// as emitter_light lights them (rt_common.hlsli): a tube by rt_tube.hlsli's text, a sphere by rt_falloff.hlsli's.
+struct Point3 {
+    double x, y, z;
+};
+double floor_light(const std::vector<galaxy::render::core::RtEmitter>& list, Point3 at) {
+    double sum = 0.0;
+    for (const galaxy::render::core::RtEmitter& e : list) {
+        const float m[3] = {e.centre[0] - static_cast<float>(at.x), e.centre[1] - static_cast<float>(at.y), e.centre[2] - static_cast<float>(at.z)};
+        const float r2 = e.radius * e.radius;
+        if ((e.kind & 0xFFFFu) == galaxy::render::core::kRtEmitterTube) {
+            // emitter_way's decoding.
+            float n[3] = {static_cast<float>(e.shape >> 4u & 0x3FFFu) * (2.0f / 16383.0f) - 1.0f,
+                          static_cast<float>(e.shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f};
+            n[2] = 1.0f - std::fabs(n[0]) - std::fabs(n[1]);
+            const float fold = std::clamp(-n[2], 0.0f, 1.0f);
+            n[0] += n[0] >= 0.0f ? -fold : fold;
+            n[1] += n[1] >= 0.0f ? -fold : fold;
+            const float size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            float s = 0.0f, p2 = 0.0f;
+            for (unsigned r = 0; r < 3u; ++r) {
+                n[r] /= size;
+                s += m[r] * n[r];
+            }
+            for (unsigned r = 0; r < 3u; ++r) {
+                p2 += (m[r] - s * n[r]) * (m[r] - s * n[r]);
+            }
+            const float half = static_cast<float>(e.kind >> 16u) * shader_text::kRtTubeHalfStep;
+            const float reach = std::max(e.reach - half, 0.0f);
+            sum += e.colour[0] * shader_text::rt_tube_light(p2, m[1] - s * n[1], n[1], s, half, r2, reach * reach).share;
+        } else {
+            const float far2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+            sum += e.colour[0] * shader_text::rt_lamp_falloff(far2, r2, e.reach * e.reach) * std::max(m[1] / std::sqrt(std::max(far2, 1e-4f)), 0.0f);
+        }
+    }
+    return sum;
+}
+
+// A ring of `radius` at height 60, `count` vertices round from the angle `turn`.
+std::vector<float> ring_of(float radius, int count, float turn) {
+    std::vector<float> ring;
+    for (int n = 0; n < count; ++n) {
+        const float a = turn + 6.2831853f * static_cast<float>(n) / static_cast<float>(count);
+        ring.insert(ring.end(), {radius * std::cos(a), 60.0f, radius * std::sin(a)});
+    }
+    return ring;
+}
+// The list's emitters of a chain's links, `per_metre` candela a metre of the part (rt_glue.cpp's chain loops).
+std::vector<galaxy::render::core::RtEmitter> lit_chain(const std::vector<galaxy::render::core::RtGlowLink>& chain, float per_metre,
+                                                       double* candela = nullptr) {
+    using namespace galaxy::render::core;
+    const std::vector<float> lengths = rt_glow_chain_lengths(chain);
+    RtEmitterList list;
+    list.begin();
+    const float eye[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    double given = 0.0;
+    for (std::size_t c = 0; c < chain.size(); ++c) {
+        RtLamp lamp;
+        lamp.id = c + 1u;
+        rt_place_link(lamp, chain[c]);
+        lamp.colour[0] = lamp.colour[1] = lamp.colour[2] = 1.0f;
+        lamp.candela = per_metre * (lengths[c] / kRtUnitsPerMetre);
+        given += lamp.candela;
+        list.add_lamp(lamp, eye);
+    }
+    list.finish(100.0f);
+    if (candela != nullptr) {
+        *candela = given;
+    }
+    return std::vector<RtEmitter>(list.emitters().begin(), list.emitters().end());
+}
+constexpr float kRingEye[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+std::vector<galaxy::render::core::RtGlowLink> chain_of(const std::vector<float>& vertices) {
+    return galaxy::render::core::rt_glow_chain(reinterpret_cast<const std::byte*>(vertices.data()),
+                                               static_cast<std::uint32_t>(vertices.size() / 3u), 12u, kRingEye);
+}
+// The chain as it was (planted): a sphere at the mean of each cell of 300 units, as wide as its farthest vertex.
+std::vector<galaxy::render::core::RtGlowLink> chain_of_points(const std::vector<float>& vertices) {
+    std::map<std::tuple<int, int, int>, std::vector<std::size_t>> cells;
+    float lo[3] = {1e9f, 1e9f, 1e9f};
+    for (std::size_t n = 0; n < vertices.size(); ++n) {
+        lo[n % 3u] = std::min(lo[n % 3u], vertices[n]);
+    }
+    for (std::size_t v = 0; v < vertices.size() / 3u; ++v) {
+        const auto key = [&](unsigned r) { return static_cast<int>(std::floor((vertices[v * 3u + r] - lo[r]) / 300.15f)); };
+        cells[{key(0u), key(1u), key(2u)}].push_back(v);
+    }
+    std::vector<galaxy::render::core::RtGlowLink> links;
+    for (const auto& [key, in] : cells) {
+        galaxy::render::core::RtGlowLink link{};
+        for (const std::size_t v : in) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                link.at[r] += vertices[v * 3u + r] / static_cast<float>(in.size());
+            }
+        }
+        link.radius = 25.0f;
+        for (const std::size_t v : in) {
+            const float d[3] = {vertices[v * 3u] - link.at[0], vertices[v * 3u + 1u] - link.at[1], vertices[v * 3u + 2u] - link.at[2]};
+            link.radius = std::max(link.radius, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+        }
+        link.way[0] = 1.0f;
+        links.push_back(link);
+    }
+    return links;
+}
+// (largest - smallest) / mean of the floor's light round the circle of `radius`.
+double round_the_circle(const std::vector<galaxy::render::core::RtEmitter>& list, double radius) {
+    double low = 1e30, high = 0.0, mean = 0.0;
+    for (int n = 0; n < 720; ++n) {
+        const double a = 6.283185307179586 * n / 720.0;
+        const double light = floor_light(list, {radius * std::cos(a), 0.0, radius * std::sin(a)});
+        low = std::min(low, light);
+        high = std::max(high, light);
+        mean += light / 720.0;
+    }
+    return mean > 0.0 ? (high - low) / mean : 1e9;
+}
+
+void test_ring_lights_evenly() {
+    double worst[3] = {}, planted[3] = {}, candela_off = 0.0;
+    std::size_t links = 0u;
+    for (const int count : {48, 64, 96}) {
+        for (const float turn : {0.0f, 0.013f, 0.4f, 1.1f, 2.5f}) {
+            const std::vector<float> ring = ring_of(600.0f, count, turn);
+            double candela = 0.0;
+            const auto chain = chain_of(ring);
+            const auto list = lit_chain(chain, 800.0f, &candela);
+            const auto points = lit_chain(chain_of_points(ring), 800.0f);
+            links = std::max(links, chain.size());
+            candela_off = std::max(candela_off, std::fabs(candela / (800.0 * 37.699) - 1.0));
+            for (unsigned c = 0; c < 3u; ++c) {
+                const double here = round_the_circle(list, 500.0 + 100.0 * c);
+                worst[c] = std::max(worst[c], here);
+                planted[c] = std::max(planted[c], round_the_circle(points, 500.0 + 100.0 * c));
+            }
+        }
+    }
+    std::printf("a ring of 1200 units 60 over a floor, %zu links: (most - least) / mean round the circles of 500, 600, 700 units: %.3f %.3f %.3f; "
+                "as points (planted): %.3f %.3f %.3f; its candela off its length's by %.3f\n",
+                links, worst[0], worst[1], worst[2], planted[0], planted[1], planted[2], candela_off);
+    expect(worst[0] < 0.05 && worst[1] < 0.05 && worst[2] < 0.05, "a glowing ring lights the floor evenly round each circle: within 5 %");
+    expect(planted[1] > 0.3, "the same ring as points (planted) lights it as pools");
+    expect(candela_off < 0.02, "a ring's links give its candela a metre over its length once");
+}
+
+// The closed form against the integral it stands for, summed: tilted lines, points under, beside and on the line, the
+// horizon cutting through; and a line of no length is the lamp.
+void test_tube_is_the_integral() {
+    std::uint32_t seed = 7u;
+    const auto any = [&](float from, float to) {
+        seed = seed * 1664525u + 1013904223u;
+        return from + (to - from) * static_cast<float>(seed >> 8u) / 16777216.0f;
+    };
+    double worst = 0.0, lamp_off = 0.0;
+    for (int trial = 0; trial < 4000; ++trial) {
+        const double r = any(25.0f, 300.0f), half = any(1.0f, 2000.0f), reach = 4000.0;
+        double way[3] = {any(-1.0f, 1.0f), any(-1.0f, 1.0f), any(-1.0f, 1.0f)}, m[3] = {any(-900.0f, 900.0f), any(-900.0f, 900.0f), any(-900.0f, 900.0f)};
+        if (trial % 8 == 0) {  // on the line's own axis
+            const double t = any(-1500.0f, 1500.0f);
+            for (unsigned c = 0; c < 3u; ++c) {
+                m[c] = way[c] * t;
+            }
+        }
+        const double size = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        double s = 0.0, p2 = 0.0, foot_y;
+        for (unsigned c = 0; c < 3u; ++c) {
+            way[c] /= size;
+            s += m[c] * way[c];
+        }
+        for (unsigned c = 0; c < 3u; ++c) {
+            p2 += (m[c] - s * way[c]) * (m[c] - s * way[c]);
+        }
+        foot_y = m[1] - s * way[1];
+        double sum = 0.0;
+        constexpr int kSteps = 20000;
+        for (int n = 0; n < kSteps; ++n) {
+            const double t = -half + 2.0 * half * (n + 0.5) / kSteps;
+            const double p[3] = {m[0] + t * way[0], m[1] + t * way[1], m[2] + t * way[2]};
+            const double d2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+            sum += r * r / (d2 + r * r) * std::max(p[1], 0.0) / std::sqrt(std::max(d2, 1e-12)) / kSteps;
+        }
+        const double u = std::clamp(0.0, s - half, s + half), near2 = u * u + p2, x = near2 / (reach * reach);
+        sum *= std::pow(std::max(1.0 - x * x, 0.0), 2.0);
+        const float got = shader_text::rt_tube_light(static_cast<float>(p2), static_cast<float>(foot_y), static_cast<float>(way[1]), static_cast<float>(s),
+                                                     static_cast<float>(half), static_cast<float>(r * r), static_cast<float>(reach * reach))
+                              .share;
+        // Within 1 % of the integral, or of a ten-thousandth of the light at the source where it is next to nothing.
+        worst = std::max(worst, std::fabs(got - sum) / std::max(sum, 1e-2));
+        const double d2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+        if (d2 > r * r) {
+            const float short_ = shader_text::rt_tube_light(static_cast<float>(p2), static_cast<float>(foot_y), static_cast<float>(way[1]),
+                                                            static_cast<float>(s), 1.0f, static_cast<float>(r * r), 16.0e6f)
+                                     .share;
+            const double lamp = shader_text::rt_lamp_falloff(static_cast<float>(d2), static_cast<float>(r * r), 16.0e6f) *
+                                std::max(m[1] / std::sqrt(d2), 0.0);
+            lamp_off = std::max(lamp_off, std::fabs(short_ - lamp) / std::max(lamp, 1e-2));
+        }
+    }
+    std::printf("a tube against its integral, 4000 lines: off %.4f at most; a line of 2 units against the lamp: %.4f\n", worst, lamp_off);
+    expect(worst < 0.01, "a tube's light is its line's integral to 1 %");
+    expect(shader_text::kRtTubeHalfStep == galaxy::render::core::kRtTubeHalfStep, "the shader reads a tube's half length by the host's step");
+    expect(lamp_off < 0.01, "a tube of no length is the lamp");
+}
+
+// A straight rail lights the floor beside it evenly along it, and a ring that grows keeps its links, their places on it
+// and its light.
+void test_rail_and_growing_ring() {
+    std::vector<float> rail;
+    for (int n = 0; n <= 80; ++n) {
+        rail.insert(rail.end(), {50.0f * static_cast<float>(n) - 2000.0f, 60.0f, 0.0f});
+    }
+    double candela = 0.0;
+    const auto chain = chain_of(rail);
+    const auto list = lit_chain(chain, 200.0f, &candela);
+    double low = 1e30, high = 0.0, covered = 0.0;
+    for (int x = -1600; x <= 1600; x += 5) {
+        const double light = floor_light(list, {static_cast<double>(x), 0.0, 80.0});
+        low = std::min(low, light);
+        high = std::max(high, light);
+    }
+    for (const auto& link : chain) {
+        covered += 2.0 * link.half;
+    }
+    std::printf("a straight rail of 4000 units, %zu links covering %.1f: (most - least) / most beside it %.4f, its candela %.1f of 8000\n", chain.size(), covered,
+                (high - low) / high, candela);
+    expect((high - low) / high < 0.03 && std::fabs(covered - 4000.0) < 8.0 && std::fabs(candela - 8000.0) < 80.0,
+           "a straight rail: its links cover it once, its light even along it, its candela kept");
+    const auto first = chain_of(ring_of(100.0f, 64, 0.2f));
+    double moved = 0.0, step = 0.0, before[3] = {};
+    bool kept = true;
+    for (int n = 0; n <= 250; ++n) {
+        const float radius = 100.0f * std::pow(12.0f, static_cast<float>(n) / 250.0f);
+        const auto grown = chain_of(ring_of(radius, 64, 0.2f));
+        kept = kept && grown.size() == first.size();
+        for (std::size_t c = 0; kept && c < grown.size(); ++c) {
+            for (const unsigned r : {0u, 2u}) {
+                moved = std::max(moved, std::fabs(double{grown[c].at[r]} / radius - double{first[c].at[r]} / 100.0));
+            }
+        }
+        const auto lamps = lit_chain(grown, 800.0f);
+        for (unsigned k = 0; k < 3u; ++k) {
+            const double a = 0.7 + 2.1 * k, light = floor_light(lamps, {radius * std::cos(a), 0.0, radius * std::sin(a)});
+            step = n > 0 ? std::max(step, std::fabs(light / before[k] - 1.0)) : 0.0;
+            before[k] = light;
+        }
+    }
+    std::printf("a ring grown from 200 to 2400 units: %zu links, %s, their places on it move %.4f of its radius, the light under it changes %.4f a step at most\n",
+                first.size(), kept ? "kept" : "their number changes", moved, step);
+    expect(kept && moved < 0.01 && step < 0.05, "a growing ring keeps its links and their places, and its light has no jump");
+}
+
 // The star core's lamp while its own draw is left out: as last drawn, at once and for as long as the stage has it; forgotten with the stage. The
 // fault: the stand-in in every frame that does not draw it (planted: the last light forgotten each frame).
 bool core_keeps_its_light(bool forgets) {
@@ -1194,6 +1454,9 @@ int main() {
     test_light_is_in_the_stages_white();
     test_beam_lists_all_it_lights();
     test_chain_turns_with_its_part();
+    test_ring_lights_evenly();
+    test_tube_is_the_integral();
+    test_rail_and_growing_ring();
     test_core_keeps_its_light();
     test_same_as_the_sort();
     test_edges();

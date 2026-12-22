@@ -67,7 +67,7 @@ RefLit ref_lamp(PbrSurface s, PbrLook o, float3 at, float3 from, float3 n, float
     const float far_ = max(length(to), 1e-3f);
     const float facing = dot(n, to) / far_;
     if (facing > 1e-3f) {
-        const bool body = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;
+        const bool body = (g_drops.Load(g_glow.x + index * 48u + 36u) & 0xFFFBu) == 1u;  // RtEmitter kind 1 or 5 (a tube)
         const PbrSurface lit = pbr_lit_by(s, place.w / far_);
         float3 v, l;
         rt_in_frame(n, to_eye, to / far_, v, l);

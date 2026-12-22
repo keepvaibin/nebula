@@ -76,7 +76,7 @@ float3 lamp_highlight(LampSurface on, uint index, float3 light, float4 place, fl
     if (!on.shines || facing <= 1e-3f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    const bool body = g_drops.Load(g_glow.x + index * 48u + 36u) == 1u;  // RtEmitter kind 1, a glowing mesh
+    const bool body = (g_drops.Load(g_glow.x + index * 48u + 36u) & 0xFFFBu) == 1u;  // RtEmitter kind 1 or 5 (a tube): a glowing mesh
     const PbrSurface lit = pbr_lit_on(on.s, place.w / far_, on.turn.by);
     float3 v, l;
     rt_in_frame(n, -rt_safe_normalize(at, float3(0.0f, 0.0f, -1.0f)), to / far_, v, l);
@@ -172,7 +172,7 @@ float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, fl
     [branch] if (faces.x + faces.z > 0.0f && lays > 0.0f) {
         const float3 to = place.xyz - at;
         const float far_ = max(length(to), 1e-3f);
-        const float2 share = min(faces.y, faces.w) < 1.0f && g_drops.Load(record + 36u) == 1u ? faces.yw : float2(1.0f, 1.0f);
+        const float2 share = min(faces.y, faces.w) < 1.0f && (g_drops.Load(record + 36u) & 0xFFFBu) == 1u ? faces.yw : float2(1.0f, 1.0f);
         shows += faces.x * share.x * lamp_gloss(on.s.roughness, n, v, to / far_, place.w / far_);
         // (A coat is the sharper of the two: by the body's lobe its small bright highlight was a rare find.)
         [branch] if (faces.z > 0.0f) {
