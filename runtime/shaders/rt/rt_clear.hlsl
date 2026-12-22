@@ -481,7 +481,10 @@ void clear_pixel(uint3 id, bool lone) {
         // face: laid there it read as matte clay over every crystal with a body in its row (Space Junk's, Gusty
         // Garden's, the breakable ones), the mirror and the stone inside under it.
         if (mode == kOpticIce) {
-            const float3 art = rt_clear_body_art(at, g_layer_base.Load(here));
+            // A white row says how clear, not the colour: the blue ice blocks' colour is their art's.
+            const float4 layer = g_layer_base.Load(here);
+            const bool white_row = (g_items.Load(at + 48u) & 0xF0F0F0u) == 0xF0F0F0u;
+            const float3 art = white_row && layer.a > 0.5f * kRtLayerOwn ? min(rt_lin(layer.rgb), 0.9f) : rt_clear_body_art(at, layer);
             const float painted = lerp(kIceFrost, kIcePaintedFrost, smoothstep(kIceArtFrom, kIceArtWhite, luminance(art)));
             // A row of half a body or more says itself how milky its ice is (Ice Mario, the ice creatures): no frost on it.
             const float frost = optics.body < kIceBodyOwn ? painted : 0.0f;

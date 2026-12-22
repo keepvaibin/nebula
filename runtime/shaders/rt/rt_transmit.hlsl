@@ -145,12 +145,13 @@ float3 transmit_filter(uint at, float4 layer, bool crystal) {
                                       : float3(1.0f, 1.0f, 1.0f);
         return clamp(art / max(max(art.r, max(art.g, art.b)), 0.002f), 1e-4f, 1.0f);
     }
-    const float3 cast = own ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
     const float ior = rt_clear_ior(at);
     const uint colour = g_items.Load(at + 48u);
     // A row's cast is its colour; a white one says only how clear, and the art keeps the colour (the Observatory's pink
-    // walkway, whose row is a pane's).
+    // walkway, whose row is a pane's; the blue ice blocks).
     const bool cast_given = configured && (colour & 0xF0F0F0u) != 0xF0F0F0u;
+    const bool painted = own || (!cast_given && layer.a > 0.5f * kRtLayerOwn);
+    const float3 cast = painted ? rt_clear_through_art(at, rt_lin(layer.rgb)) : rt_clear_through(at);
     if (cast_given || ior < kRtAirMost || (ior >= 1.295f && ior <= 1.325f)) {
         return max(cast, 1e-4f);  // a row's cast, an air body, ice (rt_clear.hlsl frosts it)
     }
