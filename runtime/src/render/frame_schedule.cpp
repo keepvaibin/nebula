@@ -231,7 +231,7 @@ void FrameSchedule::shift_moments(std::int64_t by) noexcept {
     for (std::int64_t* moment :
          {&slot_due_, &last_slot_, &frames_anchor_, &display_from_, &display_least_rose_, &start_slot_, &start_from_,
           &locked_reference_, &locked_step_, &arrival_, &arbiter_.window, &arbiter_.settle_until, &arbiter_.trial_until,
-          &arbiter_.next_try, &arbiter_.pressure_try, &arbiter_.missed_since, &arbiter_.kept_since, &gpu_warm_until_,
+          &arbiter_.next_try, &arbiter_.pressure_try, &arbiter_.missed_since, &arbiter_.kept_since, &arbiter_.alone_last, &gpu_warm_until_,
           &cadence_window_, &cadence_last_, &cadence_change_, &cadence_try_, &cadence_grace_until_,
           &cadence_probe_after_}) {
         move(*moment);
@@ -725,14 +725,25 @@ unsigned FrameSchedule::arbiter_most(unsigned configured) const {
     return configured;
 }
 
+std::int64_t FrameSchedule::judged_slot() const noexcept {
+    if (frames_ == 0u && arbiter_.alone_period > 0) {
+        return arbiter_.alone_period;
+    }
+    return slot_period_ > 0 ? slot_period_ : frequency_ / kGameStepsPerSecond;
+}
+
 void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
     Arbiter& a = arbiter_;
     const std::int64_t frequency = frequency_;
     const bool trace = display_.tracing();
-    const double late_share =
-        a.slots + a.late != 0u ? static_cast<double>(a.late) / static_cast<double>(a.slots + a.late) : 0.0;
-    const double slot_ms = static_cast<double>(slot_period_ > 0 ? slot_period_ : frequency / kGameStepsPerSecond) *
-                           1000.0 / static_cast<double>(frequency);
+    // Pictures alone: the slots their time between them missed. More than one, or a hitch (a pipeline made, a scene's first picture) would be
+    // the load that a lower resolution answers.
+    double late_pictures = static_cast<double>(a.late);
+    if (a.alone_over > a.alone_period) {
+        late_pictures += static_cast<double>(a.alone_over) / static_cast<double>(a.alone_period);
+    }
+    const double late_share = late_pictures > 0.0 ? late_pictures / (static_cast<double>(a.slots) + late_pictures) : 0.0;
+    const double slot_ms = static_cast<double>(judged_slot()) * 1000.0 / static_cast<double>(frequency);
     const double wall_ms =
         a.drawn != 0u ? static_cast<double>(a.spent) * 1000.0 / static_cast<double>(frequency) / static_cast<double>(a.drawn)
                       : 0.0;
@@ -750,6 +761,7 @@ void FrameSchedule::judge_window(unsigned most, std::int64_t now) {
     const bool tight = early_inputs && tight_share > kTightPictures;
     a.window = now;
     a.slots = a.late = a.drawn = a.spent = a.tight = 0u;
+    a.alone_over = 0;
     // The arbiter's own limit (above `most` it limits nothing: the cadence guard's or the display's is lower).
     const unsigned running = std::min(a.cap, most);
     unsigned sixteenths = 16u;
@@ -1262,19 +1274,26 @@ void FrameSchedule::generated_drawn(std::uint64_t spent, bool presented) noexcep
     ++sequence_.next;
 }
 
-void FrameSchedule::frame_alone(std::int64_t now, std::uint64_t spent, double rate) {
+void FrameSchedule::frame_alone(std::int64_t now, std::uint64_t spent, std::uint64_t game_waited, double rate) {
     Arbiter& a = arbiter_;
     ++a.slots;
     a.spent += spent;
     ++a.drawn;
-    const std::int64_t period = frequency_ / kGameStepsPerSecond;
-    if (static_cast<double>(spent) > PresentDepth::kTightShare * static_cast<double>(period)) {
+    // No rate shows more pictures than the game makes steps.
+    const double pictures = std::isfinite(rate) && rate > 0.0 ? std::min(rate, kGameStepRate) : kGameStepRate;
+    a.alone_period = std::max<std::int64_t>(1, std::llround(static_cast<double>(frequency_) / pictures));
+    if (static_cast<double>(spent) > PresentDepth::kTightShare * static_cast<double>(a.alone_period)) {
         ++a.tight;
     }
     unsigned late = 0u;
     if (display_.late_presents(late)) {
         a.late += late;
+    } else if (a.alone_last != 0 && now > a.alone_last && game_waited >= a.alone_waited) {
+        const std::int64_t busy = now - a.alone_last - static_cast<std::int64_t>(game_waited - a.alone_waited);
+        a.alone_over += std::min(busy - a.alone_period, a.alone_period);
     }
+    a.alone_last = now;
+    a.alone_waited = game_waited;
     old_path_ = display_.old_governors();
     if (old_path_) {
         return;

@@ -4,6 +4,7 @@
 // that keeps breaking, a cancel while a read waits, a wrong file, a full disk, a refused request, the queue, each feature's
 // own answer, and the pinned files of the two releases.
 #include "galaxy/vendor_download.h"
+#include "galaxy/render/xess_library.h"
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -257,7 +258,53 @@ void pinned_files() {
 
 }  // namespace
 
-int main() {
+// XeSS's libraries come from a folder any program can write (xess_library.h): only the pinned file of that name loads,
+// signed by someone else or not, and what it imports is never taken from that folder. `probe` imports `dependency`
+// (windows_paths_probe.cpp).
+void loads_only_the_pinned_file(const std::filesystem::path& root, const std::filesystem::path& probe,
+                                const std::filesystem::path& dependency) {
+    const auto folder = root / "xess-load";
+    std::filesystem::create_directories(folder);
+    const auto load = [&](const wchar_t* name) { return galaxy::render::xess_library::load_pinned(folder.wstring(), name); };
+    const auto pin = [](std::initializer_list<std::pair<const wchar_t*, std::filesystem::path>> files) {
+        vd::detail::TestRelease release;
+        for (const auto& [name, from] : files) {
+            const std::string bytes = file_text(from);
+            release.parts.push_back({"bin/x", name, sha256(bytes), bytes.size(), 0u, Feature::Xess});
+        }
+        vd::detail::use_for_test(Package::Xess, std::move(release), [] { return std::unique_ptr<vd::detail::Source>{}; });
+    };
+
+    // Another maker's signed library under Intel's name.
+    wchar_t system[MAX_PATH]{};
+    GetSystemDirectoryW(system, MAX_PATH);
+    std::filesystem::copy_file(std::filesystem::path(system) / "vcruntime140.dll", folder / "libxess.dll");
+    pin({{L"libxess.dll", probe}});
+    const HMODULE strange = load(L"libxess.dll");
+    check(strange == nullptr, "a signed library that is not the pinned one is not loaded");
+    if (strange != nullptr) FreeLibrary(strange);
+
+    // The pinned library, with something of its own planted beside it under the name it imports.
+    std::filesystem::copy_file(probe, folder / "libxess.dll", std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::copy_file(dependency, folder / dependency.filename());
+    const HMODULE pinned = load(L"libxess.dll");
+    const HMODULE beside = GetModuleHandleW(dependency.filename().c_str());
+    wchar_t taken[1024]{};
+    if (beside != nullptr) GetModuleFileNameW(beside, taken, 1024);
+    check(beside == nullptr || !std::filesystem::equivalent(std::filesystem::path(taken).parent_path(), folder),
+          "what the pinned library imports is not taken from the XeSS folder");
+    if (pinned != nullptr) FreeLibrary(pinned);
+
+    // The pinned library loads when what it imports is met (here: already in the process).
+    const HMODULE first = LoadLibraryW(dependency.c_str());
+    const HMODULE whole = load(L"libxess.dll");
+    check(first != nullptr && whole != nullptr && GetProcAddress(whole, "galaxy_paths_probe_value") != nullptr,
+          "the pinned library loads");
+    if (whole != nullptr) FreeLibrary(whole);
+    if (first != nullptr) FreeLibrary(first);
+}
+
+int wmain(int argc, wchar_t** argv) {
     pinned_files();  // before the packages are replaced
 
     const std::filesystem::path root =
@@ -470,6 +517,8 @@ int main() {
         }
         check(license.ready && license.text == "The maker's terms.\n", "the license is read whole");
     }
+    check(argc == 3, "the probe library and its import are given (CMakeLists.txt)");
+    if (argc == 3) loads_only_the_pinned_file(root, argv[1], argv[2]);
     std::error_code error;
     std::filesystem::remove_all(root, error);
     if (passed) std::cout << "vendor download tests passed\n";

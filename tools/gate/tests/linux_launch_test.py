@@ -202,6 +202,23 @@ with tempfile.TemporaryDirectory(prefix="linux-launch-") as folder:
     check(done.returncode == 2 and "code 2" in read(nowindow / "nebula-message.txt") and "game.log" in read(nowindow / "nebula-message.txt"),
           "an error with no terminal and no window: the file beside the script names the log: %r" % read(nowindow / "nebula-message.txt"))
 
+    # ---- The game starting itself again, through this script after an update (current.json names another version now): that
+    # version starts, --pak and --saves are passed once, and no second log is begun.
+    again = tmp / "again"
+    plant(again)
+    newer = again / "versions" / "2.0.1"
+    write_script(newer / "nebula", '#!/bin/sh\necho "new: $*"\n')
+    write_script(newer / "nebula-game.sh", (TREE / "installer" / "linux" / "nebula-game.sh").read_text(encoding="utf-8"))
+    run(again)
+    first = read(again / "logs" / "game.log")
+    (again / "current.json").write_text('{\n  "version": "2.0.1",\n  "previous": "2.0.0-beta.1"\n}\n', encoding="utf-8")
+    words = first.split("out: ", 1)[1].splitlines()[0].split()
+    pak, saves = words[1], words[3]
+    done = run(again, "--pak", pak, "--saves", saves, "--started-again", "1", terminal=True)
+    check(done.returncode == 0 and done.stdout.splitlines()[:1] == ["new: --pak %s --saves %s --started-again 1" % (pak, saves)] and
+          read(again / "logs" / "game.log") == first and not (again / "logs" / "game.previous.log").exists(),
+          "a restart starts the version current.json names, names the game once and begins no new log: %r %r" % (done.returncode, done.stdout))
+
 if failures:
     print("linux_launch_test.py: FAILED:\n  " + "\n  ".join(f for f in failures if f))
     sys.exit(1)

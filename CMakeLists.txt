@@ -142,8 +142,8 @@ function(nebula_host_guard_link target)
     endif()
 endfunction()
 
-# Libraries only a movie (Media Foundation, D3D11 for its decoder), a download (WinHTTP) and the XeSS library's signature
-# check (WinTrust) call: loaded at that first call instead of before main. A library a back end does not import is
+# Libraries only a movie (Media Foundation, D3D11 for its decoder) and a download (WinHTTP) call: loaded at that first
+# call instead of before main. A library a back end does not import is
 # skipped by the linker (LNK4199). Direct3D 12 and the Windows Runtime (Bluetooth LE controllers, switch2_ble_win.cpp) are
 # delay-loaded so that the programs start on Windows 7, which has neither: renderer_d3d12.cpp says no card runs Direct3D 12
 # there before its first call (the start goes on with the next renderer), and switch2_ble_win.cpp calls the Windows
@@ -154,7 +154,7 @@ function(nebula_host_delay_loads target)
         # CreateDXGIFactory2).
         target_sources(${target} PRIVATE native/host/windows7_imports_win32.cpp)
         target_link_options(${target} PRIVATE /DELAYLOAD:MFPlat.dll /DELAYLOAD:MFReadWrite.dll /DELAYLOAD:d3d11.dll
-            /DELAYLOAD:winhttp.dll /DELAYLOAD:wintrust.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
+            /DELAYLOAD:winhttp.dll /DELAYLOAD:d3d12.dll /DELAYLOAD:dxgi.dll /DELAYLOAD:api-ms-win-core-winrt-l1-1-0.dll
             /DELAYLOAD:api-ms-win-core-winrt-error-l1-1-1.dll /IGNORE:4199)
         target_link_libraries(${target} PRIVATE delayimp)
     endif()
@@ -892,7 +892,9 @@ galaxy_test(galaxy_vendor_latency_tests SOURCES ${rt}/render/vendor_latency_test
 # The HDR calibration's steps, with the renderer library's levels and patterns.
 galaxy_test(galaxy_hdr_calibration_tests SOURCES ${rt}/ui/hdr_calibration_tests.cpp LIBS galaxy_render)
 # The DLSS and XeSS downloader over a zip served from memory.
-galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render)
+galaxy_test(galaxy_vendor_download_tests SOURCES ${rt}/vendor_download_tests.cpp LIBS galaxy_render
+    ARGS "$<TARGET_FILE:galaxy_paths_probe>" "$<TARGET_FILE:galaxy_paths_probe_dep>")
+add_dependencies(galaxy_vendor_download_tests galaxy_paths_probe)
 galaxy_test(galaxy_os_hdr_tests SOURCES ${rt}/render/os_hdr_tests.cpp LIBS galaxy_render)
 galaxy_test(galaxy_window_owner_tests SOURCES ${render_src}/window_owner_tests.cpp ${render_src}/window_owner.cpp)
 target_link_libraries(galaxy_window_owner_tests PRIVATE dwmapi)
@@ -923,6 +925,9 @@ endforeach()
 foreach(name render_config gpu_sampler texture_pack movie_playback frame_pass post_process render_core_host compose_rows)
     galaxy_test(galaxy_${name}_tests SOURCES ${render_src}/${name}_tests.cpp LIBS galaxy_render)
 endforeach()
+# Where the frame generation report goes with its frame is read from the render core's source.
+target_compile_definitions(galaxy_render_config_tests PRIVATE
+    GALAXY_RENDER_CORE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/runtime/src/render/render_core.cpp")
 # The CPU compose the walk made until R5.8: the reference the compose pass is held to (render/core/compose_reference.h).
 target_sources(galaxy_render_core_host_tests PRIVATE ${render_src}/core/compose_reference.cpp)
 target_sources(galaxy_compose_rows_tests PRIVATE ${render_src}/core/compose_reference.cpp)
@@ -1342,6 +1347,40 @@ if(Python3_EXECUTABLE)
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_aaa_invariants.py" --quiet
                     --tree "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
+endif()
+
+# The programs that judge ray traced pictures, and their own tests (tools/verify/v2_judges, tools/rt_verify, tools/verify/
+# w7_visual_audit.py): a judge that passes a wrong picture is found here, not by the fault it let through. They need numpy,
+# Pillow and pytest; where those are missing they are not registered, and the gate, whose list names them, calls that a
+# fault of the tool (tools/gate/unit-tests.tsv), never a pass.
+if(Python3_EXECUTABLE)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -I -c "import numpy, PIL, pytest" RESULT_VARIABLE galaxy_judges_missing
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT galaxy_judges_missing)
+        add_test(NAME galaxy_rt_judges_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I -m pytest -q -p no:cacheprovider
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_judges.py")
+        add_test(NAME galaxy_rt_judge_run_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I -m pytest -q -p no:cacheprovider
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/v2_judges/test_gpu_verify.py")
+        add_test(NAME galaxy_rt_verify_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/rt_verify_test.py")
+        add_test(NAME galaxy_rt_shimmer_judge_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/shimmer_judge_test.py")
+        add_test(NAME galaxy_rt_visual_loop_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/visual_loop_test.py")
+        add_test(NAME galaxy_rt_visual_audit_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/verify/tests/w7_visual_audit_test.py")
+    endif()
+endif()
+
+# Every test this build registers is named by tools/gate/unit-tests.tsv, the list the gate counts a run of unit/windows
+# against (tools/gate/unit_list.py). A test added without its line there would make that check a fault of the tool at the
+# next landing, and nowhere sooner.
+if(WIN32 AND Python3_EXECUTABLE)
+    add_test(NAME galaxy_unit_list_check
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/gate/unit_list.py" --check unit/windows
+                --build "${CMAKE_BINARY_DIR}" --ctest "${CMAKE_CTEST_COMMAND}")
 endif()
 
 # AV1 movies (a mod's movie, NMOV codec 1): dav1d 1.5.1 built in-tree with its kernels (cmake/dav1d.cmake), for every

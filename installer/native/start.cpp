@@ -71,7 +71,7 @@ int Main() {
     const InstallLayout layout(ModuleDirectory());
     const bool portable = paths::IsPortableRoot(layout.root);
     if (portable) paths::UsePortableRoot(layout.root);
-    std::vector<wstring> passed = CommandLineArgs();
+    std::vector<wstring> passed = StarterArguments(CommandLineArgs());
 
     auto versionDir = CurrentVersionDir(layout);
     if (!versionDir) {

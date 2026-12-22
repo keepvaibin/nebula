@@ -20,6 +20,7 @@ struct SwapchainCalls {
     PFN_vkGetSwapchainImagesKHR get_images = nullptr;
     PFN_vkAcquireNextImageKHR acquire = nullptr;
     PFN_vkQueuePresentKHR present = nullptr;
+    PFN_vkSetHdrMetadataEXT set_hdr_metadata = nullptr;  // null: the device has no VK_EXT_hdr_metadata
 };
 
 class FsrFrameGenerationVk {

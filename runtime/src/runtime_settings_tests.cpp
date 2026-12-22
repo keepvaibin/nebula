@@ -612,21 +612,30 @@ int main() {
     }
 #endif
     if (fixture) {
-        bool read_rejected = false;
+        // A file another program holds: the game goes on with what it has, and writes nothing over the file.
+        bool load_threw = false;
         try {
             galaxy::load_runtime_settings_from_file();
         } catch (const std::exception&) {
-            read_rejected = true;
+            load_threw = true;
         }
+        const bool saved_while_held = galaxy::save_runtime_settings_to_file();
 #if defined(_WIN32)
         (void)CloseHandle(unreadable);
 #else
         (void)chmod(settings_path.string().c_str(), 0644);
 #endif
         passed &= expect(
-            read_rejected &&
+            !load_threw && !saved_while_held && read_text(settings_path) == "input_mode=real_wiimote\n" &&
                 galaxy::get_runtime_input_mode_state().generation == after_unreadable.generation,
-            "file access error preserves the prior published settings generation");
+            "a held settings file does not stop the game, keeps the prior settings and is not written");
+        // Once it can be read, the player's settings are taken and saves work again.
+        passed &= expect(
+            galaxy::save_runtime_settings_to_file() &&
+                galaxy::get_runtime_input_mode_state().mode == galaxy::RuntimeInputMode::RealWiimote &&
+                read_text(settings_path).find("input_mode=real_wiimote") != std::string::npos,
+            "a settings file let go is read before the next save, and keeps the player's choice");
+        galaxy::load_runtime_settings_from_file();
     }
 
     const auto before_invalid = galaxy::get_runtime_input_mode_state();

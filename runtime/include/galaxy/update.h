@@ -92,6 +92,11 @@ bool start_install(const Release& release);
 [[nodiscard]] InstallProgress install_progress();
 void cancel_install();
 
+// Linux, after an update: what a restart runs in place of the program it came from. A folder install (install.sh's, P-125) whose
+// current.json names another version than `program_folder` holds: its nebula-launch, which starts that version and first prepares a
+// game of the version's form. Empty: the same program again.
+[[nodiscard]] std::filesystem::path restart_launcher(const std::filesystem::path& program_folder);
+
 // Waits for a running check so its answer is kept for the next start; at once when none runs.
 void finish();
 

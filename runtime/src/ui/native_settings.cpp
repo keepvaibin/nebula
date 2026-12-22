@@ -1075,6 +1075,9 @@ public:
         return now;
     }
     void settle(ui::SettingsValues& next) const override {
+        // A settings file that was held when the game loaded it is read before the Apply writes over it.
+        static_cast<void>(read_held_render_config());
+        static_cast<void>(galaxy::read_held_runtime_settings());
         RenderConfig& render = next.config.render;
         sanitize_settings_draft(render);
         (void)ui::normalize(render, graphics_capabilities());
@@ -2359,6 +2362,7 @@ const char* saves_import_text(const galaxy::save_transfer::ImportPlan& plan) {
     if (plan.kind == galaxy::save_transfer::Kind::kDatelSave) return "ACTION REPLAY SAVES CANNOT BE READ";
     switch (plan.error) {
     case Error::kNewerVersion: return "THIS SAVE IS FROM A NEWER VERSION OF NEBULA";
+    case Error::kNewerHere: return "YOUR SAVE IS FROM A NEWER VERSION OF NEBULA. UPDATE NEBULA TO IMPORT A SAVE";
     case Error::kDamaged: return "THIS SAVE IS DAMAGED";
     case Error::kWrongGame: return "THIS SAVE IS FROM ANOTHER GAME";
     case Error::kWrongRegion: return "THIS FILE HAS NO SAVE FOR THIS VERSION OF THE GAME";
@@ -2418,8 +2422,18 @@ void finish_saves_import(const galaxy::save_transfer::ImportResult& result) {
 // still end after main returns.
 galaxy::ui::BackgroundWriters& s_writers = *new galaxy::ui::BackgroundWriters;
 
+// The archive's unlocks and counters (P-119), merged once its saves are in place.
+void merge_imported_progress(const galaxy::save_transfer::ImportPlan& plan) {
+    const unsigned unlocks = galaxy::achievements::merge(plan.achievements);
+    const unsigned counters = galaxy::stats::merge(plan.stats);
+    std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
+}
+
 // Off the game thread: the chosen files put together with the save as the game read it at the write, then placed.
-void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice, std::shared_ptr<galaxy::ui::BackgroundWriters::Run> run) {
+// `picked`: the plan of the file they came from, whose achievements and statistics come with them.
+void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice,
+                         std::shared_ptr<const galaxy::save_transfer::ImportPlan> picked,
+                         std::shared_ptr<galaxy::ui::BackgroundWriters::Run> run) {
     galaxy::save_transfer::ImportResult result;
     std::vector<std::byte> merged;
     result.error = galaxy::save_transfer::merge_saves(current, choice.imported, choice.targets, &merged);
@@ -2430,6 +2444,7 @@ void write_saves_by_file(std::vector<std::byte> current, SavesByFile choice, std
                      ? galaxy::save_transfer::commit_import(plan, galaxy::save_transfer::game_save_root())
                      : galaxy::save_transfer::ImportResult{plan.error, {}, 0};
     }
+    if (result.error == galaxy::save_transfer::Error::kNone && picked) merge_imported_progress(*picked);
     run->end();
     finish_saves_import(result);
 }
@@ -2486,7 +2501,7 @@ void saves_read_done(void* context, std::int32_t status, const std::uint8_t* imp
             }
         }
         std::thread(write_saves_by_file, saves_bytes(current, current_length), std::move(*s_saves_by_file),
-                    s_writers.begin())
+                    std::move(s_saves_plan), s_writers.begin())
             .detach();
         s_saves_by_file.reset();
         s_saves_plan.reset();
@@ -2519,6 +2534,11 @@ void begin_saves_import(const std::filesystem::path& file, galaxy::save_transfer
     const std::lock_guard<std::mutex> lock(s_saves_mutex);
     ++s_saves_generation;
     if (plan->error != galaxy::save_transfer::Error::kNone) {
+        end_saves_import_locked(saves_import_text(*plan));
+        return;
+    }
+    if (galaxy::save_transfer::newer_save_in_place(*plan, root)) {
+        plan->error = galaxy::save_transfer::Error::kNewerHere;
         end_saves_import_locked(saves_import_text(*plan));
         return;
     }
@@ -2604,10 +2624,7 @@ void confirm_saves_import(bool whole) {
             "the save import", [&] { result = galaxy::save_transfer::commit_import(*plan, galaxy::save_transfer::game_save_root()); },
             [&] {
                 if (result.error != galaxy::save_transfer::Error::kNone) return;
-                // The archive's unlocks and counters (P-119), merged once its saves are in place.
-                const unsigned unlocks = galaxy::achievements::merge(plan->achievements);
-                const unsigned counters = galaxy::stats::merge(plan->stats);
-                std::cerr << "[settings] save import: " << unlocks << " achievements and " << counters << " stats merged\n";
+                merge_imported_progress(*plan);
             },
             [&] { run->end(); }, [&] { finish_saves_import(result); });
     }).detach();
@@ -6136,6 +6153,7 @@ public:
         state.choosing_miis = s_mii_dialog_open.load(std::memory_order_acquire);
         state.folders_open = host_window::folders_open();
         state.saves_offered = !galaxy::save_transfer::game_save_root().empty() && !galaxy::save_transfer::game_code().empty();
+        state.saves_of_mod = galaxy::save_transfer::game_saves_of_mod();
         state.saves_step = s_saves_step.load(std::memory_order_acquire);
         {
             const std::lock_guard<std::mutex> lock(s_saves_mutex);
@@ -7600,6 +7618,9 @@ namespace {
 void look_at_render_config_file() {
     // A save asked for since would read as a change made outside the game.
     if (s_settings_save.pending() || s_transaction.step() != ui::SettingsTransaction::Step::Idle) return;
+    // A settings file held at the game's start is read as soon as it can be: what it holds is the player's.
+    static_cast<void>(read_held_render_config());
+    static_cast<void>(galaxy::read_held_runtime_settings());
     const bool changed = render_config_changed_outside();
     if (changed && !s_config_changed_outside.exchange(changed, std::memory_order_acq_rel)) {
         std::cerr << "[settings] config.ini was changed outside the game: the settings ask whether to load it\n";
