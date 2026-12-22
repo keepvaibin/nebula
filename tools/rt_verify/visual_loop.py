@@ -79,17 +79,15 @@ FLEET = pathlib.Path(os.environ.get("NEBULA_FLEET", "D:/NebulaWork/v2-overhaul/b
 # to one of these alone keeps a reference. Everything else that is built counts as a reference's input, so a file nobody
 # thought of makes a new reference. reference_inputs() refuses an entry that a reference pass includes.
 CANDIDATE_ONLY = (
-    "runtime/shaders/rt/rt_accumulate.hlsl", "runtime/shaders/rt/rt_clear_time.hlsl", "runtime/shaders/rt/rt_indirect.hlsl",
-    "runtime/shaders/rt/rt_indirect_up.hlsl", "runtime/shaders/rt/rt_lights.hlsl", "runtime/shaders/rt/rt_lights_space.hlsl",
-    "runtime/shaders/rt/rt_lights_time.hlsl", "runtime/shaders/rt/rt_lights_variance.hlsl", "runtime/shaders/rt/rt_metalfx_guides.hlsl",
-    "runtime/shaders/rt/rt_near.hlsl", "runtime/shaders/rt/rt_near_time.hlsl", "runtime/shaders/rt/rt_reactive.hlsl",
-    "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_reflect_space.hlsl", "runtime/shaders/rt/rt_reflect_time.hlsl",
-    "runtime/shaders/rt/rt_rr_guides.hlsl", "runtime/shaders/rt/rt_signals.hlsl", "runtime/shaders/rt/rt_spec_space.hlsl",
-    "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
+    "runtime/shaders/rt/rt_accumulate.hlsl", "runtime/shaders/rt/rt_clear_time.hlsl", "runtime/shaders/rt/rt_denoise_blur.hlsl",
+    "runtime/shaders/rt/rt_denoise_history_fix.hlsl", "runtime/shaders/rt/rt_denoise_postblur.hlsl",
+    "runtime/shaders/rt/rt_denoise_preblur.hlsl", "runtime/shaders/rt/rt_denoise_temporal.hlsl",
+    "runtime/shaders/rt/rt_indirect.hlsl", "runtime/shaders/rt/rt_lights.hlsl", "runtime/shaders/rt/rt_metalfx_guides.hlsl",
+    "runtime/shaders/rt/rt_reactive.hlsl", "runtime/shaders/rt/rt_reflect.hlsl", "runtime/shaders/rt/rt_rr_guides.hlsl",
+    "runtime/shaders/rt/rt_signals.hlsl", "runtime/shaders/rt/rt_sun_blur.hlsl", "runtime/shaders/rt/rt_sun_tiles.hlsl",
     "runtime/shaders/rt/rt_sun_time.hlsl", "runtime/shaders/rt/rt_tile.hlsli", "runtime/shaders/rt/rt_transmit_glass.hlsl",
-    "runtime/shaders/rt/rt_transmit_under.hlsl",
-    "runtime/shaders/water/water_displace_clipmap.hlsl", "runtime/shaders/water/water_fft_batched.hlsl",
-    "runtime/shaders/water/water_ripple_fused.hlsl",
+    "runtime/shaders/rt/rt_transmit_under.hlsl", "runtime/shaders/water/water_displace_clipmap.hlsl",
+    "runtime/shaders/water/water_fft_batched.hlsl", "runtime/shaders/water/water_ripple_fused.hlsl",
 )
 REFERENCE_ENTRIES = (
     "runtime/shaders/rt/rt_primary_vis.hlsl", "runtime/shaders/rt/rt_surface.hlsl", "runtime/shaders/rt/rt_reference.hlsl",
