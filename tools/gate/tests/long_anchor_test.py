@@ -169,7 +169,7 @@ class Nightly(unittest.TestCase):
             self.addCleanup(patch.stop)
         g, w, calls, _ = self.play(setup=setup)
         self.assertEqual(waited, [(0, False)], "it waited before the first pair, holding no lock")
-        self.assertEqual((self.row(g)["state"], len(calls)), ("pass", 3))
+        self.assertEqual((self.row(g)["state"], len(calls)), ("pass", len(RENDERERS)))
 
     def test_a_run_that_did_not_ask_for_it_plays_none(self):
         g, w, calls, _ = self.play(selected={"soak"})
