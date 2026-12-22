@@ -5,12 +5,13 @@
 // F4: each Star Bit's own phase. Pieces made together (a group, a burst) used to start their spin at the same angle and
 // their gettable sparkle at the same step, so a field of them strobed in lockstep. The phase is a hash of where the piece
 // comes from (the scene, its placement, its index there), with no clock in it: the same piece has the same phase on
-// every run and in a replay. It seeds the spin's starting angle and speed, the sparkle counter's start (0..89) and the
-// sparkle's period (90 steps, give or take 10%).
+// every run and in a replay. It seeds the spin's starting angle and speed, the sparkle counter's start (0..149)
+// and the sparkle's period (150 steps, give or take 14%).
 namespace StarPiecePhase {
-    // The sparkle's period in steps and its spread either way (10% of 90).
-    constexpr s32 cSparklePeriod = 90;
-    constexpr s32 cSparkleSpread = 9;
+    // The sparkle's period in steps and its spread either way: each piece twinkles every 2.2 to 2.9 seconds. It was every 90
+    // steps, give or take 9: a field of pieces never rested.
+    constexpr s32 cSparklePeriod = 150;
+    constexpr s32 cSparkleSpread = 21;
     // The placement of a piece that has none (the director's pool, a bubble's pieces): its index is its turn in the scene.
     constexpr u32 cNoPlacement = 0x504f4f4cu;
 
@@ -44,12 +45,12 @@ namespace StarPiecePhase {
         return combine(combine(mix(scene ^ 0x53504843u), placement), index);
     }
 
-    // 81..99 steps.
+    // 129..171 steps.
     constexpr s32 sparklePeriod(u32 phase) {
         return cSparklePeriod + static_cast< s32 >((phase >> 16) % static_cast< u32 >(2 * cSparkleSpread + 1)) - cSparkleSpread;
     }
 
-    // 0..89: the sparkle counter's value at its first step (taken inside the period).
+    // 0..149: the sparkle counter's value at its first step (taken inside the period).
     constexpr s32 sparkleStart(u32 phase) {
         return static_cast< s32 >(phase % static_cast< u32 >(cSparklePeriod));
     }

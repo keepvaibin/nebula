@@ -70,6 +70,22 @@ struct HidPadState {
     std::uint32_t slot = 0;
 };
 
+// One report into the state the game reads: what is down now, and every press and trigger pull since the last consuming read
+// (P-075, CT7: one made and let go between two reads is there for the next; the reader's own threshold sees a trigger's
+// deepest pull). A pad that reports 1000 times a second loses none of them to a game that reads 60 times.
+inline void keep_hid_report(HidPadState& state, const input::switch_hid::DecodedState& decoded) noexcept {
+    state.decoded = decoded;
+    state.pressed |= decoded.buttons;
+    state.trigger_pulled[0] = state.trigger_pulled[0] || decoded.left_trigger;
+    state.trigger_pulled[1] = state.trigger_pulled[1] || decoded.right_trigger;
+    if (decoded.normalized) {
+        const float left = decoded.axes[static_cast<std::size_t>(input::PadAxis::LeftTrigger)];
+        const float right = decoded.axes[static_cast<std::size_t>(input::PadAxis::RightTrigger)];
+        state.trigger_peak[0] = state.trigger_peak[0] > left ? state.trigger_peak[0] : left;
+        state.trigger_peak[1] = state.trigger_peak[1] > right ? state.trigger_peak[1] : right;
+    }
+}
+
 // CT7: a pad's latched triggers into its decoded state: a digital trigger pulled since the last read is pulled, a
 // normalised trigger reads at least its deepest pull since then (a tap shorter than a step is not lost).
 inline void apply_trigger_latch(HidPadState& state) noexcept {
@@ -182,5 +198,13 @@ void set_joycon_pairing(bool on) noexcept;
                                                            std::span<const std::uint16_t> products);
 // A hidden start (launch_args.h started_hidden, a test): it drives no motor and takes no Wii Remote.
 [[nodiscard]] bool hidden_test_session() noexcept;
+
+#if defined(_WIN32)
+namespace detail {
+// Tests: before the worker starts, the one controller it is to have: `reader` (a HANDLE opened for overlapped reads and writes,
+// taken over) gives a DualSense's USB reports. No controller of the computer's is listed, opened or written to.
+void set_only_hid_pad_for_tests(void* reader) noexcept;
+}  // namespace detail
+#endif
 
 }  // namespace galaxy::host

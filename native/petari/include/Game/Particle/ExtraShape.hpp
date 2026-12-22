@@ -123,6 +123,8 @@ void ParticleCalcAlphaAnm(EmitterWork*, ParticleCore*);
 void ParticleCalcScaleX(EmitterWork*, ParticleCore*);
 void ParticleCalcScaleY(EmitterWork*, ParticleCore*);
 void ParticleCalcScaleCopy(EmitterWork*, ParticleCore*);
+void ParticleCalcEaseIn(EmitterWork*, ParticleCore*);
+void ParticleCalcAlpha(EmitterWork*, ParticleCore*);
 void ParticleCalcScaleAnmNormal(EmitterWork*, ParticleCore*);
 void ParticleCalcScaleAnmRepeatX(EmitterWork*, ParticleCore*);
 void ParticleCalcScaleAnmReverseX(EmitterWork*, ParticleCore*);

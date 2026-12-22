@@ -2,6 +2,7 @@
 #include "galaxy/windows_power.h"
 #include "galaxy/windows_later.h"
 #include "galaxy/launch_args.h"
+#include "galaxy/input/report_burst.h"
 #include "galaxy/input/rumble_route.h"
 #include "galaxy/input/co_star.h"
 #include "galaxy/input/device_presence.h"
@@ -361,6 +362,8 @@ struct Hub {
     // Joy-Con halves and pairs (under `lock`) and the Pair Joy-Con screen.
     JoyConStatus joycon{};
     std::atomic<bool> joycon_pairing{false};
+    // A test's one controller (detail::set_only_hid_pad_for_tests), null in the game: the setup thread takes it in place of a scan.
+    std::atomic<HANDLE> only_pad{nullptr};
 };
 
 // Never destroyed: the worker may still be blocked when the process exits.
@@ -1549,13 +1552,18 @@ public:
     // holds back another controller's input.
     void run(HANDLE stop, HANDLE rescan, HANDLE port) {
         port_ = port;
-        setup_ = std::thread([this, stop, rescan] {
+        const HANDLE only_pad = hub().only_pad.load(std::memory_order_acquire);
+        setup_ = std::thread([this, stop, rescan, only_pad] {
             (void)::galaxy::host::set_thread_stack_guarantee();  // ST4: room left for a stack overflow's report
             ::galaxy::win::set_thread_description(GetCurrentThread(), L"nebula-controller-setup");
-            setup_main(stop, rescan);
+            if (only_pad) {
+                give_only_pad(only_pad);
+            } else {
+                setup_main(stop, rescan);
+            }
         });
         // A test session (a hidden window) never takes the player's controllers over Bluetooth LE.
-        const bool ble_wanted = !hidden_test_session();
+        const bool ble_wanted = !hidden_test_session() && !only_pad;
         if (ble_wanted) ble::start(rescan);
         service_device_timers();
         std::array<OVERLAPPED_ENTRY, 64> entries{};
@@ -1617,6 +1625,24 @@ private:
             config_ = input::get_controls_config();
             config_generation_ = generation;
         }
+    }
+
+    // The setup thread of a test (detail::set_only_hid_pad_for_tests): a DualSense on a cable that reads from `reader`.
+    void give_only_pad(HANDLE reader) {
+        auto device = std::make_unique<Device>();
+        device->path = L"test";
+        device->scheme = ControlScheme::PlayStation;
+        device->model_name = "test";
+        device->ps_model = ps::Model::DualSense;
+        device->link = ControllerLink::Usb;
+        device->handle.reset(reader);
+        device->buffer.resize(64);
+        device->read_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        device->write_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        AcquireSRWLockExclusive(&setup_lock_);
+        setup_ready_.push_back(std::move(device));
+        ReleaseSRWLockExclusive(&setup_lock_);
+        PostQueuedCompletionStatus(port_, 0, kKeySetup, nullptr);
     }
 
     // The setup thread: at each device change (and every kGripProbeMs while a charging grip has an empty rail), the
@@ -1867,6 +1893,9 @@ private:
             }
         }
         device->buffer.resize(std::max<USHORT>(caps.InputReportByteLength, 64));
+        // The system keeps 32 reports for a reader by default, 32 ms of a 1000 Hz pad's, and drops the oldest past them: a
+        // press among those would be lost. The most it keeps covers half a second.
+        (void)HidD_SetNumInputBuffers(device->handle.get(), kInputReportsKept);
         device->output_length = std::max<USHORT>(caps.OutputReportByteLength, 2);
         device->bluetooth = device->link == ControllerLink::Bluetooth;
         device->read_event.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
@@ -2100,41 +2129,41 @@ private:
     }
 
     void issue_read(Device& device) {
+        // The reports waiting are handled here, a burst of them at most (report_burst.h).
+        device.read_pending = true;
         if (device.ble) {
-            device.read_pending = true;
             std::array<std::uint8_t, sw::kSwitch2ReportBytes> report{};
-            while (device.ble->next_report(report)) {
+            const bool more = input::take_report_burst([&] {
+                if (!device.ble->next_report(report)) return false;
                 std::copy(report.begin(), report.end(), device.buffer.begin());
                 handle_report(device, static_cast<DWORD>(report.size()));
-            }
+                return true;
+            });
             if (device.ble->lost()) {
                 device.read_pending = false;
                 device.failed = true;
-            }
-            return;  // the next report wakes it (wake_ble_device)
-        }
-        // A synchronous completion is processed inline; bound the loop so
-        // a device flooding reports cannot starve the other waits.
-        for (int burst = 0; burst < 8; ++burst) {
-            device.read_ov = OVERLAPPED{};
-            device.read_ov.hEvent = device.read_event.get();
-            ResetEvent(device.read_event.get());
-            DWORD got = 0;
-            if (ReadFile(device.handle.get(), device.buffer.data(), static_cast<DWORD>(device.buffer.size()), &got,
-                         &device.read_ov)) {
-                handle_report(device, got);
-                continue;
-            }
-            if (GetLastError() == ERROR_IO_PENDING) {
-                device.read_pending = true;
                 return;
             }
-            device.read_pending = false;
-            device.failed = true;
+            if (!more) return;  // the next report wakes it (wake_ble_device)
+        } else if (!input::take_report_burst([&] {
+                       device.read_ov = OVERLAPPED{};
+                       device.read_ov.hEvent = device.read_event.get();
+                       ResetEvent(device.read_event.get());
+                       DWORD got = 0;
+                       if (ReadFile(device.handle.get(), device.buffer.data(), static_cast<DWORD>(device.buffer.size()), &got,
+                                    &device.read_ov)) {
+                           handle_report(device, got);
+                           return true;
+                       }
+                       if (GetLastError() != ERROR_IO_PENDING) {
+                           device.read_pending = false;
+                           device.failed = true;
+                       }
+                       return false;
+                   })) {
             return;
         }
         device.resume = true;
-        device.read_pending = true;
         PostQueuedCompletionStatus(port_, 0, kKeyIo, &device.read_ov);  // continue after the other completions waiting
     }
 
@@ -2154,12 +2183,7 @@ private:
 
     void complete_read(Device& device) {
         device.read_pending = false;
-        if (device.ble) {
-            issue_read(device);
-            return;
-        }
-        if (device.resume) {
-            device.resume = false;
+        if (std::exchange(device.resume, false) || device.ble) {
             issue_read(device);
             return;
         }
@@ -2406,18 +2430,7 @@ private:
         state.connected = true;
         state.reported = true;
         state.scheme = target->scheme;
-        state.decoded = decoded;
-        state.pressed |= decoded.buttons;
-        // CT7: a trigger pulled and let go between two reads is pulled for the next: its digital bit and its deepest
-        // pull since the last consuming read are kept (the reader's own threshold then sees it).
-        state.trigger_pulled[0] = state.trigger_pulled[0] || decoded.left_trigger;
-        state.trigger_pulled[1] = state.trigger_pulled[1] || decoded.right_trigger;
-        if (decoded.normalized) {
-            const auto lt = static_cast<std::size_t>(input::PadAxis::LeftTrigger);
-            const auto rt = static_cast<std::size_t>(input::PadAxis::RightTrigger);
-            state.trigger_peak[0] = std::max(state.trigger_peak[0], decoded.axes[lt]);
-            state.trigger_peak[1] = std::max(state.trigger_peak[1], decoded.axes[rt]);
-        }
+        keep_hid_report(state, decoded);
         state.left = target->partner != nullptr ? target->partner->left : target->left;
         state.right = target->right;
         if (shake_started) state.shake_until_us = now + sw::SwitchMotion::kShakeHoldUs;
@@ -2792,6 +2805,7 @@ private:
     static constexpr std::array<std::uint64_t, 3> kReopenPausesUs{100'000, 1'000'000, 5'000'000};
     static constexpr std::uint64_t kReadWellUs = 5'000'000;
     static constexpr std::uint64_t kExitDrainUs = 100'000;
+    static constexpr ULONG kInputReportsKept = 512;
 
     std::vector<std::unique_ptr<Device>> devices_;
     std::vector<std::unique_ptr<Device>> closing_;  // leaving: open until their writes are out (begin_close)
@@ -2864,12 +2878,17 @@ std::size_t read_hid_pads(std::vector<HidPadState>& out, HidRead how) noexcept {
     out.clear();
     if (!h.started.load(std::memory_order_acquire)) return 0;
     const bool looks = how == HidRead::Look;
+    out.reserve(kMaxHidPads);  // nothing is allocated under the lock the worker takes for every report
     if (looks) AcquireSRWLockShared(&h.lock); else AcquireSRWLockExclusive(&h.lock);
     for (Published& published : h.pads) {
         if (published.connected && published.state.reported) out.push_back(read_hid_pad(published.state, how));
     }
     if (looks) ReleaseSRWLockShared(&h.lock); else ReleaseSRWLockExclusive(&h.lock);
     return out.size();
+}
+
+void detail::set_only_hid_pad_for_tests(void* reader) noexcept {
+    hub().only_pad.store(reader, std::memory_order_release);
 }
 
 std::uint64_t controller_hid_now_us() noexcept {

@@ -46,7 +46,7 @@ To select a renderer persistently on Windows, open **Settings** > **System** > *
 
 ### About ray tracing presets
 
-With the **Ray Traced** look, **Settings** > **Graphics** > **Ray tracing preset** chooses how much light is traced. The six parts of the tracer are listed right below it, each with its own level: **Sun shadows**, **Local and emissive lights**, **Sky and indirect lighting**, **Reflections**, **Water, glass and crystals** and **Volumetrics**. Each part can be Off, Low, Medium, High or Ultra.
+The **Ray Traced** look needs a GPU that supports ray tracing, with Direct3D 12 or Vulkan on Windows, Vulkan on Linux, or Metal on macOS 14 or later. It is not available with Direct3D 11 or on Android. With it, **Settings** > **Graphics** > **Ray tracing preset** chooses how much light is traced. The six parts of the tracer are listed right below it, each with its own level: **Sun shadows**, **Local and emissive lights**, **Sky and indirect lighting**, **Reflections**, **Water, glass and crystals** and **Volumetrics**. Each part can be Off, Low, Medium, High or Ultra.
 
 In `config.ini`, `rt_preset=` takes a name, or a number for the four named presets:
 

@@ -144,7 +144,15 @@ galaxy_test(galaxy_wiimote_hid_tests SOURCES ${rt}/wiimote_hid_tests.cpp LIBS ga
 galaxy_test(galaxy_switch_controller_tests SOURCES ${rt}/switch_controller_tests.cpp LIBS galaxy_native_input)
 # What waits to be written to a HID controller: refused, replaced, lost and sent again (hid_output_queue.h, GH/101).
 galaxy_test(galaxy_hid_output_queue_tests SOURCES ${rt}/hid_output_queue_tests.cpp LIBS galaxy_native_input)
-galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp LIBS galaxy_native_input)
+# A controller that sends 1000 reports a second: none of its presses lost, and on Windows the worker that reads it leaves the sound
+# device alone (the real worker, over a pipe, beside the real output, silent).
+if(WIN32)
+    galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp ${rt}/controller_hid.cpp ${rt}/switch2_ble_win.cpp
+        ${rt}/input/rumble_route.cpp ${rt}/audio_device_wasapi.cpp
+        LIBS galaxy_runtime_settings galaxy_native_input galaxy_audio_mixer cfgmgr32 hid ole32 setupapi windowsapp winusb Xinput9_1_0)
+else()
+    galaxy_test(galaxy_controller_hid_tests SOURCES ${rt}/controller_hid_tests.cpp LIBS galaxy_native_input)
+endif()
 galaxy_test(galaxy_co_star_tests SOURCES ${rt}/input/co_star_tests.cpp ${rt}/input/co_star.cpp
     LIBS galaxy_runtime_settings galaxy_native_input)
 galaxy_test(galaxy_host_pointer_events_tests SOURCES ${rt}/host_pointer_events_tests.cpp

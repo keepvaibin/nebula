@@ -7,6 +7,7 @@
 #include "Game/MapObj/PowerStar.hpp"
 #include "Game/MapObj/StarPieceDirector.hpp"
 #include "Game/MapObj/StarPiecePhase.hpp"
+#include "Game/MapObj/StarPieceTwinkle.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/Util.hpp"
 #include "Game/Util/ActorMovementUtil.hpp"
@@ -87,10 +88,8 @@ namespace {
     const f32 cPointRadius = 30.0f;
     const f32 cNearCameraScreenRadius = 30.0f;
     const f32 cGettableDistance = 15000.0f;
-    const s32 cGettableEffectPeriod = 90;
     const s32 cGettableEffectStep = 20;
     const f32 cGettableEffectSize = 4.0f;
-    const f32 cGettableEffectScale = 0.8f;
     const f32 cTouchEffectScale = 1.0f;
     // The piece color plus 255 always clamped to white.
     const u8 cGettablePrimary = 0xFF;
@@ -116,13 +115,14 @@ namespace {
         return bits;
     }
 
-    // F4, checked as the game builds: a group of 32 pieces from one placement no longer moves as one. Over 600 steps no
-    // more than 8 of them sparkle on the same step (all 32 did), their first counts and periods spread, and their spins
-    // start apart and run at their own speeds, 50% to 70% of the console's (E2E P1-10); another placement or another
-    // scene gives other phases.
+    // F4, checked as the game builds: a group of 32 pieces from one placement no longer moves as one. Over 1000 steps, more
+    // than six periods, no more than 4 of them start a twinkle on the same step (all 32 did) and no more than 12 are lit
+    // together, their first counts and periods spread, and their spins start apart and run at their own speeds, 50% to 70%
+    // of the console's (E2E P1-10); another placement or another scene gives other phases.
     constexpr s32 cSpreadPieces = 32;
-    constexpr s32 cSpreadSteps = 600;
-    constexpr s32 cSpreadMostTogether = 8;
+    constexpr s32 cSpreadSteps = 1000;
+    constexpr s32 cSpreadMostTogether = 4;
+    constexpr s32 cSpreadMostLit = 12;
 
     constexpr bool phasesSpread(u32 scene, u32 placement) {
         s32 starts[cSpreadPieces] = {};
@@ -142,7 +142,8 @@ namespace {
                 return false;
             }
             if (periods[i] < StarPiecePhase::cSparklePeriod - StarPiecePhase::cSparkleSpread ||
-                periods[i] > StarPiecePhase::cSparklePeriod + StarPiecePhase::cSparkleSpread || StarPiecePhase::sparkleStart(phase) > 89) {
+                periods[i] > StarPiecePhase::cSparklePeriod + StarPiecePhase::cSparkleSpread || StarPiecePhase::sparkleStart(phase) < 0 ||
+                StarPiecePhase::sparkleStart(phase) >= StarPiecePhase::cSparklePeriod) {
                 return false;
             }
         }
@@ -177,10 +178,13 @@ namespace {
         }
         for (s32 step = 0; step < cSpreadSteps; step++) {
             s32 together = 0;
+            s32 lit = 0;
             for (s32 i = 0; i < cSpreadPieces; i++) {
-                together += (starts[i] + step) % periods[i] == cGettableEffectStep ? 1 : 0;
+                const s32 count = (starts[i] + step) % periods[i];
+                together += count == cGettableEffectStep ? 1 : 0;
+                lit += count >= cGettableEffectStep && count < cGettableEffectStep + StarPieceTwinkle::cLife ? 1 : 0;
             }
-            if (together > cSpreadMostTogether) {
+            if (together > cSpreadMostTogether || lit > cSpreadMostLit) {
                 return false;
             }
         }
@@ -212,7 +216,7 @@ namespace NrvStarPiece {
 
 StarPiece::StarPiece(const char* pName)
     : LiveActor(pName), mFront(0, 0, 1), mTurnRate(cTurnRateStart), mChaseRate(), mThrowStart(0, 0, 0), mThrowEnd(0, 0, 0), mDelegator(nullptr), mTargetSensor(),
-      mGettableEffectStep(-1), mGettableDelayCounter(-1), mPhase(0), mSparklePeriod(cGettableEffectPeriod), mSparkleStart(0),
+      mGettableEffectStep(-1), mGettableDelayCounter(-1), mPhase(0), mSparklePeriod(StarPiecePhase::cSparklePeriod), mSparkleStart(0),
       mSpinSpeed(StarPiecePhase::spinSpeed(0, cSpinSpeed)), mPhasePlacement(0),
       mPhaseIndex(0), mPhaseKeySet(false), mFallKillTimer(), mColor(NebulaColor8{0, 0, 0, 255}), mGroupType(groupType_noGroup), mHostInfo(nullptr),
       mReceiverInfo(nullptr), mNumGift(1) {
@@ -1064,10 +1068,8 @@ void StarPiece::emitTouchEffect(s32 port, f32 screenSize) {
 }
 
 void StarPiece::emitGettableEffect(f32 screenSize) {
-    f32 effectScale = calcEffectScale(screenSize, cGettableEffectScale, true);
-
     if (isAwayFromCamera()) {
-        MR::emitEffectWithScale(this, "GetAble", effectScale, -1);
+        StarPieceTwinkle::emit(this, calcEffectScale(screenSize, StarPieceTwinkle::cScaleMost, true));
     }
 
     MR::setEffectColor(this, "GetAble", cGettablePrimary, cGettablePrimary, cGettablePrimary, ::lighten(mColor.r), ::lighten(mColor.g),

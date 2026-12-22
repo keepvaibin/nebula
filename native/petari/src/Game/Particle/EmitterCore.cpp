@@ -104,6 +104,8 @@ void EmitterCore::init(EmitterManager* pManager, ParticleResource* pResource, u3
     mGlobalScl.set(1.0f, 1.0f, 1.0f);
     mGlobalTrs.zero();
     mGlobalPScl.set(1.0f, 1.0f);
+    mEmitScale = 1.0f;
+    mEaseIn = 0.0f;
     mGlobalPrmClr.r = mGlobalPrmClr.g = mGlobalPrmClr.b = mGlobalPrmClr.a = mGlobalEnvClr.r = mGlobalEnvClr.g = mGlobalEnvClr.b = mGlobalEnvClr.a =
         255;
     pResource->getBsp()->getPrmClr(&mPrmClr);

@@ -4,6 +4,8 @@ check	name
 unit/windows	dav1d_checkasm
 unit/windows	galaxy_achievement_hook_tests
 unit/windows	galaxy_achievements_tests
+unit/windows	galaxy_ahead_output_tests
+unit/windows	galaxy_ao_misses_tests
 unit/windows	galaxy_apple_gpu_features_check
 unit/windows	galaxy_apple_gpu_features_check_tests
 unit/windows	galaxy_apple_gpu_features_tests
@@ -23,12 +25,14 @@ unit/windows	galaxy_benchmark_recommend_tests
 unit/windows	galaxy_benchmark_stats_tests
 unit/windows	galaxy_benchmark_tests
 unit/windows	galaxy_bounded_call_tests
+unit/windows	galaxy_buffer_guard_tests
 unit/windows	galaxy_busy_window_tests
 unit/windows	galaxy_capture_handover_tests
 unit/windows	galaxy_capture_removals_tests
 unit/windows	galaxy_co_star_tests
 unit/windows	galaxy_colour_assist_tests
 unit/windows	galaxy_compose_rows_tests
+unit/windows	galaxy_connectivity_tests
 unit/windows	galaxy_constants_standin_tests
 unit/windows	galaxy_controller_hid_tests
 unit/windows	galaxy_controls_tests
@@ -42,7 +46,6 @@ unit/windows	galaxy_desktop_display_tests
 unit/windows	galaxy_dev_session_tests
 unit/windows	galaxy_dev_tools_tests
 unit/windows	galaxy_device_presence_tests
-unit/windows	galaxy_connectivity_tests
 unit/windows	galaxy_diag_report_tests
 unit/windows	galaxy_discord_presence_tests
 unit/windows	galaxy_fast_build_tests
@@ -65,6 +68,7 @@ unit/windows	galaxy_haptics_bus_tests
 unit/windows	galaxy_harness_menu_tests
 unit/windows	galaxy_hdr_calibration_tests
 unit/windows	galaxy_hdr_frame_generation_tests
+unit/windows	galaxy_hid_output_queue_tests
 unit/windows	galaxy_home_menu_model_tests
 unit/windows	galaxy_host_pointer_events_tests
 unit/windows	galaxy_host_wait_tests
@@ -81,6 +85,7 @@ unit/windows	galaxy_launcher_model_tests
 unit/windows	galaxy_line_writer_tests
 unit/windows	galaxy_live_controls_engine_tests
 unit/windows	galaxy_live_pause_tests
+unit/windows	galaxy_log_groups_tests
 unit/windows	galaxy_luma_capture_tests
 unit/windows	galaxy_luma_fs_tests
 unit/windows	galaxy_luma_guard_walk_tests
@@ -106,10 +111,9 @@ unit/windows	galaxy_mods_tests
 unit/windows	galaxy_mouse_look_hold_tests
 unit/windows	galaxy_mouse_projection_tests
 unit/windows	galaxy_movie_playback_tests
-unit/windows	galaxy_movie_upscale_shader_dxil
-unit/windows	galaxy_movie_upscale_shader_spirv
 unit/windows	galaxy_movie_upscale_tests
 unit/windows	galaxy_movie_video_tests
+unit/windows	galaxy_native_audio_tests
 unit/windows	galaxy_native_calendar_tests
 unit/windows	galaxy_native_call_pass_tests
 unit/windows	galaxy_native_input_tests
@@ -125,6 +129,7 @@ unit/windows	galaxy_pbr_tests
 unit/windows	galaxy_perf_hint_tests
 unit/windows	galaxy_picked_files_tests
 unit/windows	galaxy_pipeline_cache_file_tests
+unit/windows	galaxy_pipeline_crew_tests
 unit/windows	galaxy_pipeline_part_state_tests
 unit/windows	galaxy_player_input_tests
 unit/windows	galaxy_post_process_tests
@@ -159,16 +164,21 @@ unit/windows	galaxy_rt_denoiser_tests
 unit/windows	galaxy_rt_emitters_tests
 unit/windows	galaxy_rt_game_bridge_tests
 unit/windows	galaxy_rt_geometry_tests
+unit/windows	galaxy_rt_light_wide_tests
 unit/windows	galaxy_rt_particles_tests
 unit/windows	galaxy_rt_pass_times_tests
 unit/windows	galaxy_rt_raster_rows_tests
 unit/windows	galaxy_rt_records_tests
+unit/windows	galaxy_rt_reference_tests
+unit/windows	galaxy_rt_reuse_tests
+unit/windows	galaxy_rt_rr_motion_tests
 unit/windows	galaxy_rt_shader_rules_tests
 unit/windows	galaxy_rt_transient_heap_tests
+unit/windows	galaxy_rt_vk_context_elsewhere_tests
 unit/windows	galaxy_rt_vk_context_tests
 unit/windows	galaxy_rt_walk_tests
+unit/windows	galaxy_rt_warming_tests
 unit/windows	galaxy_rumble_route_tests
-unit/windows	galaxy_buffer_guard_tests
 unit/windows	galaxy_run_sibling_tests
 unit/windows	galaxy_runtime_settings_tests
 unit/windows	galaxy_safe_area_tests
@@ -203,7 +213,9 @@ unit/windows	galaxy_start_watch_tests
 unit/windows	galaxy_stats_tests
 unit/windows	galaxy_stick_feel_tests
 unit/windows	galaxy_stick_shape_tests
+unit/windows	galaxy_streamline_constants_tests
 unit/windows	galaxy_streamline_plugins_tests
+unit/windows	galaxy_streamline_teardown_tests
 unit/windows	galaxy_switch_controller_tests
 unit/windows	galaxy_temporal_continuity_tests
 unit/windows	galaxy_temporal_hold_tests
@@ -216,6 +228,7 @@ unit/windows	galaxy_texture_pack_tests
 unit/windows	galaxy_touch_overlay_tests
 unit/windows	galaxy_unicode_paths_tests
 unit/windows	galaxy_update_tests
+unit/windows	galaxy_upscaler_status_tests
 unit/windows	galaxy_vendor_download_tests
 unit/windows	galaxy_vendor_latency_tests
 unit/windows	galaxy_video_memory_reading_tests
@@ -253,6 +266,7 @@ unit/game	native_collision_index_tests
 unit/game	native_cpu_level_tests
 unit/game	native_cutscene_skip_bound_tests
 unit/game	native_display_shape_tests
+unit/game	native_effect_scale_tests
 unit/game	native_font_code_points_tests
 unit/game	native_formatted_name_tests
 unit/game	native_frame_chunks_tests
@@ -263,6 +277,7 @@ unit/game	native_fur_map_tests
 unit/game	native_gravity_bound_tests
 unit/game	native_grow_table_tests
 unit/game	native_hud_frame_tests
+unit/game	native_icon_colour_map_tests
 unit/game	native_icon_shapes_tests
 unit/game	native_index_pattern_tests
 unit/game	native_layout_pick_tests
@@ -278,6 +293,7 @@ unit/game	native_math_tests
 unit/game	native_menu_focus_tests
 unit/game	native_message_runs_tests
 unit/game	native_mii_face_levels_tests
+unit/game	native_mod_log_store_tests
 unit/game	native_mods_page_tests
 unit/game	native_movie_cue_tests
 unit/game	native_name_index_tests

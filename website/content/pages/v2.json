@@ -74,16 +74,16 @@
       "item_13": "Discord status with your current galaxy and mission.",
       "item_14": "Save import and export in the game, from a Wii, Dolphin or the Switch release.",
       "item_15": "Menus in the game’s language, and error codes with a saved report.",
-      "item_16": "Ray tracing (beta) on Direct3D 12 and Vulkan, off by default."
+      "item_16": "Ray tracing (beta) on Direct3D 12, Vulkan and Metal, off by default."
     },
     "raytracing": {
       "div_1": "RAY TRACING (BETA)",
       "heading_1": "Ray tracing (beta)",
-      "paragraph_1": "Nebula v2 can trace light through the whole scene in real time: sun shadows, local and emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and volumetrics. It is off by default and runs on GPUs with hardware ray tracing, on Windows with Direct3D 12 and on Windows and Linux with Vulkan.",
+      "paragraph_1": "Nebula v2 can trace light through the whole scene in real time: sun shadows, local and emissive lights, sky and indirect lighting, reflections, water, glass and crystals, and volumetrics. It is off by default and runs on GPUs that support ray tracing: on Windows with Direct3D 12, on Windows and Linux with Vulkan, and on macOS 14 or newer with Metal.",
       "paragraph_2": "Turn it on with LOOK on the GRAPHICS page: choose Ray Traced, then a RAY TRACING PRESET. While it is on, MSAA and ambient occlusion are not offered.",
       "item_1": "Presets: Low, Medium, High, Ultra and Custom. Higher presets trace more light and lower the frame rate.",
       "item_2": "Custom: set Sun shadows, Local and emissive lights, Sky and indirect lighting, Reflections, Water, glass and crystals, and Volumetrics each from Off to Ultra. Changing one of them switches the preset to Custom, which keeps your levels.",
-      "item_3": "Denoiser: Auto, Ray Reconstruction or Built-in. Auto uses DLSS Ray Reconstruction with DLSS upscaling, and the game’s built-in filters otherwise. Ray Reconstruction is offered on NVIDIA RTX GPUs once DLSS is installed.",
+      "item_3": "Denoiser: Auto, Ray Reconstruction or Built-in. Auto uses DLSS Ray Reconstruction with DLSS upscaling, and the game’s built-in denoiser otherwise. Ray Reconstruction is offered on NVIDIA RTX GPUs once DLSS is installed.",
       "item_4": "Landing shadow: a soft mark under the player to judge a landing. Off, Airborne (only in the air, the default) or Classic (always, like the original game).",
       "subheading_1": "Performance and hardware",
       "paragraph_3": "Measured with Benchmark on the home screen, on an RTX 5090 with a Ryzen 9 9950X3D, Direct3D 12 and NVIDIA driver 610.88. Every run outputs 3840 x 2160: DLSS upscales to it, and with Upscaling off the render resolution is scaled up with a plain filter. Frame generation, dynamic resolution and HDR were off.",

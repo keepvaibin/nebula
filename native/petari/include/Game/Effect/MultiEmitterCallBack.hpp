@@ -42,6 +42,8 @@ public:
     void setHostSRT(const Vec3f* pTranslation, const Vec3f* pRotation, const Vec3f* pScale);
     void setHostMtx(MtxPtr);
     void setBaseScale(f32);
+    // One emitter's own scale for the emission under way, on top of the host's and the base scale: kept while it follows them.
+    void setEmitScale(EmitterCore*, f32);
     void forceFollowOn();
     void forceFollowOff();
     void forceScaleOn();

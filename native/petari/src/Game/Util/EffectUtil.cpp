@@ -60,7 +60,7 @@ namespace MR {
         MultiEmitter* pEmitter;
 
         pEmitter = emitEffect(pActor, pEffectName);
-        pEmitter->setGlobalScale(Vec3f(scale, scale, scale), emitterIndex);
+        pEmitter->setEmitScale(scale, emitterIndex);
 
         return pEmitter;
     }

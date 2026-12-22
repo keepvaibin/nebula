@@ -34,6 +34,7 @@ each, at kBufferTextureArray: SPIRV-Cross writes that form of an unsized array w
 translate_rt_shaders_msl.py selftest: the rules above against stand-in tools (no SPIRV-Cross needed), each with its
 planted fault, and the header's form.
 """
+import concurrent.futures
 import os
 import re
 import subprocess
@@ -204,6 +205,11 @@ def rows_of(path):
     return rows
 
 
+def wanted_rows(rows):
+    """The rows Metal's tier has its MSL of: the table's and the water's programs (the denoisers' and MetalFX's packers stay out)."""
+    return [r for r in rows if r[3] == "table" or r[0].startswith(WATER_PREFIX)]
+
+
 def compile_bound(dxc, work, name, path, entry, placed, spirv_val=None):
     """The SPIR-V of one shader with every register at its Metal index (set 0), validated where spirv-val is given."""
     spv = os.path.join(work, name + ".spv")
@@ -291,7 +297,8 @@ def placed_of(text):
 
 def bound(dxc, work, spirv_val=None, tsv=None):
     """translate_rt_shaders_msl.py bound DXC WORK [SPIRV_VAL]: the first half alone, where no SPIRV-Cross is at hand: every
-    table shader and water program compiled by the real dxc with each register at its Metal index, validated."""
+    table shader and water program compiled by the real dxc with each register at its Metal index, validated. One dxc on each
+    processor; the list and the messages stay in shaders.tsv's order."""
     rows = rows_of(tsv or os.path.join(SOURCES, "shaders.tsv"))
     places, probe_out = table_places()
     os.makedirs(work, exist_ok=True)
@@ -299,9 +306,10 @@ def bound(dxc, work, spirv_val=None, tsv=None):
     manifest_path = os.path.join(work, "bound.tsv")
     if os.path.exists(manifest_path):
         os.remove(manifest_path)
-    for name, file, entry, use in rows:
-        if use != "table" and not name.startswith(WATER_PREFIX):
-            continue
+
+    def one(row):
+        """(the shader's line of bound.tsv, None) or (None, what is wrong with it)."""
+        name, file, entry, use = row
         path = os.path.join(SOURCES, file)
         try:
             text = read_source(path)
@@ -310,10 +318,17 @@ def bound(dxc, work, spirv_val=None, tsv=None):
             check_unique(placed, name)
             threads = threads_of(text, entry)
             compile_bound(dxc, work, name, path, entry, placed, spirv_val)
-            manifest.append("%s\t%s\t%d,%d,%d\t%s" % (name, "table" if use == "table" else "water", *threads, placed_text(placed)))
-            done += 1
+            return "%s\t%s\t%d,%d,%d\t%s" % (name, "table" if use == "table" else "water", *threads, placed_text(placed)), None
         except (OSError, ValueError) as error:
-            problems.append("%s (%s %s): %s" % (name, file, entry, error))
+            return None, "%s (%s %s): %s" % (name, file, entry, error)
+
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+        for line, problem in pool.map(one, wanted_rows(rows)):
+            if problem is not None:
+                problems.append(problem)
+                continue
+            manifest.append(line)
+            done += 1
     for p in problems:
         sys.stderr.write(p + "\n")
     if not problems:
@@ -365,7 +380,7 @@ def cross(spirv_cross, work, out, metal=None, tsv=None):
         sys.stderr.write("%s: %s\n1 problem(s): no header written\n" % (manifest_path, error))
         return 1
     by_name = {entry[0]: entry for entry in listed}
-    wanted = [r for r in rows if r[3] == "table" or r[0].startswith(WATER_PREFIX)]
+    wanted = wanted_rows(rows)
     for missing in WATER_PROGRAMS:
         if missing not in {r[0] for r in rows}:
             problems.append("%s: no row in shaders.tsv (every water program needs its MSL)" % missing)

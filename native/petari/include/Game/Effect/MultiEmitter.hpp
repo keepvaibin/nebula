@@ -73,6 +73,9 @@ public:
     void setGlobalRotation(const Vec3s&, s32);
     void setGlobalTranslation(const Vec3f&, s32);
     void setGlobalScale(const Vec3f&, s32);
+    void setEmitScale(f32, s32);
+    void setLifeTime(s16, s32);
+    void setEaseIn(f32, s32);
     void setGlobalSRTMatrix(const Mtx, s32);
     void setGlobalPrmColor(u8, u8, u8, s32);
     void setGlobalEnvColor(u8, u8, u8, s32);
