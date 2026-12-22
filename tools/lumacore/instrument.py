@@ -2900,7 +2900,7 @@ class Cache:
             for flag in SEARCH_FLAGS:
                 if word == flag and i + 1 < len(self.args):
                     folders.append(self.args[i + 1])
-                elif word.startswith(flag) and len(word) > len(flag) and not (flag == '-I' and word.startswith('-include')):
+                elif word.startswith(flag) and len(word) > len(flag):
                     folders.append(word[len(flag):])
         return [os.path.join(self.directory, f) for f in folders], forced
 
