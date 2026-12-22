@@ -1118,6 +1118,45 @@ void test_hidden_saves(const fs::path& base) {
 
 // An import cut off, and a file that cannot be put back: the half changed saves are not exported and no other import
 // goes over them; the undoing is tried again, and once it can the save is whole.
+// Back on an older Nebula (row 794): a newer save is never moved aside, neither by a Nebula.sav nor by a console save,
+// and a good newer save is called newer, whatever older copy lies beside it.
+void test_newer_save_stays(const fs::path& base) {
+    const fs::path root = base / "back" / "saves";
+    write_all(root / "RMGE" / "Nebula.sav", make_native_save(6, 3));
+    write_all(root / "RMGE" / "Nebula.sav.1", make_native_save(5, 2));
+    const auto before = listing(root);
+    for (const st::ImportPlan& plan : {st::plan_import(make_native_save(5, 9), "RMGE"),
+                                       st::plan_import(make_game_data(true, 2, 3), "RMGE")}) {
+        CHECK(plan.error == Error::kNone);
+        CHECK(st::commit_import(plan, root).error != Error::kNone);
+        CHECK(listing(root) == before && siblings(root).empty());
+        CHECK(st::newer_save_in_place(plan, root));
+        CHECK(st::commit_import(plan, root).error == Error::kNewerHere);
+    }
+    Bytes zip;
+    CHECK(st::make_export(root, "2.0.0", &zip, {}) == Error::kNewerVersion);  // never the older copy in its place
+    CHECK(st::plan_import(root, "RMGE").error == Error::kNewerVersion);
+    const fs::path mine = base / "back" / "mine";
+    write_all(mine / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    const st::ImportPlan plan = st::plan_import(make_native_save(5, 9), "RMGE");
+    CHECK(!st::newer_save_in_place(plan, mine) && st::commit_import(plan, mine).error == Error::kNone);
+}
+
+// A mod out of a modpack runs as "<pack>+<mod>" (row 972): what it keeps goes with the save, there and back.
+void test_pack_member_files(const fs::path& base) {
+    const fs::path one = base / "pack" / "one", two = base / "pack" / "two", three = base / "pack" / "three";
+    write_all(one / "RMGE" / "Nebula.sav", make_native_save(5, 1));
+    write_all(one / "RMGE" / "luma" / "big.pack+extra.bin", bytes_of("the member's values"));
+    write_all(one / "RMGE" / "luma" / "replaced" / "big.pack+extra.bin", bytes_of("older"));
+    for (const auto& [from, to] : {std::pair{one, two}, std::pair{two, three}}) {
+        Bytes zip;
+        CHECK(st::make_export(from, "2.0.0", &zip, {}) == Error::kNone);
+        const st::ImportPlan plan = st::plan_import(zip, "RMGE");
+        CHECK(plan.error == Error::kNone && st::commit_import(plan, to).error == Error::kNone);
+        CHECK(listing(to) == listing(one));
+    }
+}
+
 void test_unfinished_import(const fs::path& base) {
     const fs::path both = base / "half" / "both";
     write_all(both / "RMGE" / "Nebula.sav", make_native_save(5, 11));
@@ -1206,6 +1245,8 @@ int main() {
     test_own_save_bad(base);
     test_hidden_saves(base);
     test_unfinished_import(base);
+    test_newer_save_stays(base);
+    test_pack_member_files(base);
     fs::remove_all(base, error);
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";

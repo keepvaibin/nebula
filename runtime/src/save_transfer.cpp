@@ -202,13 +202,14 @@ std::string code_of_hex(std::string_view hex) {
     return code;
 }
 
-// A mod's file name in <code>/luma: letters, digits, '.', '_', '-', not starting with '.', at most 128 bytes.
+// A mod's file name in <code>/luma: letters, digits, '.', '_', '-' and '+' (a mod out of a modpack runs as
+// "<pack>+<mod>", mods.cpp pack_member_key), not starting with '.', at most 128 bytes.
 bool is_mod_file_name(std::string_view name) noexcept {
     if (name.empty() || name.size() > 128 || name.front() == '.') {
         return false;
     }
     return std::all_of(name.begin(), name.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '+';
     });
 }
 
@@ -635,7 +636,11 @@ ImportPlan plan_tree(Tree tree, Kind kind, std::string_view target) {
                         saves[std::string(code)].first = it->second;
                         break;
                     }
-                    newer = newer || check == Error::kNewerVersion;
+                    // A newer Nebula's save: an older copy beside it is older progress and never stands in for it.
+                    if (check == Error::kNewerVersion) {
+                        newer = true;
+                        break;
+                    }
                 } else if (const GameDataCheck check = check_game_data(it->second); check.error == Error::kNone) {
                     saves[std::string(code)].second = it->second;
                     formats[std::string(code)] = check.format;
@@ -1618,6 +1623,22 @@ std::vector<std::string> replaced_paths(const ImportPlan& plan, const fs::path& 
     return present;
 }
 
+// Whether one of `paths` under `root` is a Nebula.sav (or a copy of one) that a newer Nebula wrote.
+bool any_newer_save(const fs::path& root, const std::vector<std::string>& paths) {
+    for (const std::string& path : paths) {
+        const std::size_t name = path.rfind('/');
+        if (name == std::string::npos || !std::string_view(path).substr(name + 1).starts_with("Nebula.sav")) {
+            continue;
+        }
+        Bytes bytes;
+        if (read_file(root / text_path(path), kMaxFileBytes, &bytes) == Error::kNone &&
+            check_native_save(bytes) == Error::kNewerVersion) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 // ---- public ----
@@ -1822,6 +1843,15 @@ bool is_save_source(const std::filesystem::path& source, const ImportPlan& plan)
     return false;
 }
 
+bool newer_save_in_place(const ImportPlan& plan, const std::filesystem::path& save_root) noexcept {
+    try {
+        const fs::path root = clean_root(save_root);
+        return any_newer_save(root, replaced_paths(plan, root));
+    } catch (...) {
+        return false;  // commit_import asks again before it moves anything
+    }
+}
+
 ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& save_root) noexcept {
     ImportResult result;
     if (plan.error != Error::kNone || plan.files.empty()) {
@@ -1860,6 +1890,11 @@ ImportResult commit_import(const ImportPlan& plan, const std::filesystem::path& 
         // The replaced files aside, then the new ones in; on a failure, each move undone in reverse. The journal first,
         // so a start after a process that ended between two moves puts the save back (recover_import).
         const std::vector<std::string> replaced = replaced_paths(plan, root);
+        if (any_newer_save(root, replaced)) {
+            fs::remove_all(staging, error);
+            result.error = Error::kNewerHere;
+            return result;
+        }
         const fs::path backup = replaced.empty() ? fs::path() : free_sibling(root, "-backup-" + local_stamp());
         if (!write_journal(root, staging, backup, replaced, plan.files)) {
             fs::remove_all(staging, error);
@@ -2084,7 +2119,10 @@ Error make_export(const std::filesystem::path& save_root, std::string_view nebul
                         valid = true;
                         break;
                     }
-                    newer = newer || (native && check == Error::kNewerVersion);
+                    if (native && check == Error::kNewerVersion) {
+                        newer = true;  // never an older copy in its place
+                        break;
+                    }
                 }
                 // Nebula's own save, there and none of it good: the console save is older progress, not this save.
                 if (native && present && !valid) {
@@ -2204,12 +2242,19 @@ namespace {
 std::mutex gGameSavesMutex;
 fs::path gGameSaveRoot;
 std::string gGameCode;
+bool gGameSavesOfMod = false;
 }  // namespace
 
-void set_game_saves(const std::filesystem::path& save_root, std::string_view code) {
+void set_game_saves(const std::filesystem::path& save_root, std::string_view code, bool of_mod) {
     const std::lock_guard<std::mutex> lock(gGameSavesMutex);
     gGameSaveRoot = save_root;
     gGameCode = std::string(code);
+    gGameSavesOfMod = of_mod;
+}
+
+bool game_saves_of_mod() {
+    const std::lock_guard<std::mutex> lock(gGameSavesMutex);
+    return gGameSavesOfMod;
 }
 
 std::filesystem::path game_save_root() {
