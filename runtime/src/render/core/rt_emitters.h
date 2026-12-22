@@ -61,6 +61,12 @@ struct RtEmitter {
 };
 static_assert(sizeof(RtEmitter) == 48u);
 
+// How far from its centre an emitter lights anything (rt_common.hlsli emitter_light's own first test). A beam lights from the
+// point of its disc nearest the surface, until its reach from there: its rim lights to its reach past its radius.
+[[nodiscard]] constexpr float rt_emitter_covers(const RtEmitter& e) noexcept {
+    return (e.kind & 0xFFFFu) == kRtEmitterBeam ? e.reach + e.radius : e.reach;
+}
+
 // A lamp as the game gives it: in the world, `reach` the distance where its light halves, `candela` 0 for the game's
 // own (its intensity then follows from its reach), colour 0 to 1 sRGB.
 struct RtLamp {

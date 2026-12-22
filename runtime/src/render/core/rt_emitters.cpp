@@ -389,7 +389,7 @@ RtStrengthTerms strength_terms(const RtEmitter& e) noexcept {
     t.cy = e.centre[1];
     t.depth = std::max(-e.centre[2], 1.0f);
     t.r2 = e.radius * e.radius;
-    t.reach2 = e.reach * e.reach;
+    t.reach2 = rt_emitter_covers(e) * rt_emitter_covers(e);
     const float luminance = 0.2126f * e.colour[0] + 0.7152f * e.colour[1] + 0.0722f * e.colour[2];
     t.luminance_r2 = luminance * t.r2;
     return t;
@@ -699,7 +699,7 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
         return;
     }
     const std::size_t count = emitters_.size();
-    // Each emitter's box of tiles: the corners of the cube its reach spans, nearest and farthest, on the screen.
+    // Each emitter's box of tiles: the corners of the cube it lights within (rt_emitter_covers), nearest and farthest, on the screen.
     boxes_.resize(count);
     std::size_t total = 0u;
     for (std::size_t n = 0; n < count; ++n) {
@@ -710,7 +710,8 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
             !(std::max({e.colour[0], e.colour[1], e.colour[2]}) > 0.0f)) {
             continue;  // not a number anywhere (its strength would be none), or it gives no light: a try adds nothing
         }
-        const float nearest = -e.centre[2] - e.reach, farthest = -e.centre[2] + e.reach;
+        const float covers = rt_emitter_covers(e);
+        const float nearest = -e.centre[2] - covers, farthest = -e.centre[2] + covers;
         if (!(farthest > 1.0f)) {
             continue;  // behind the eye
         }
@@ -719,8 +720,8 @@ void RtEmitterList::bin(unsigned width, unsigned height, const float ray[4]) {
         } else {
             float low_x = 1e30f, low_y = 1e30f, high_x = -1e30f, high_y = -1e30f;
             for (unsigned corner = 0; corner < 8u; ++corner) {
-                const float x = e.centre[0] + ((corner & 1u) != 0u ? e.reach : -e.reach);
-                const float y = e.centre[1] + ((corner & 2u) != 0u ? e.reach : -e.reach);
+                const float x = e.centre[0] + ((corner & 1u) != 0u ? covers : -covers);
+                const float y = e.centre[1] + ((corner & 2u) != 0u ? covers : -covers);
                 const float w = (corner & 4u) != 0u ? nearest : farthest;
                 const float px = (x / w - ray[1]) / ray[0];
                 const float py = (y / w - ray[3]) / ray[2];
@@ -1106,7 +1107,7 @@ void RtEmitterList::grid(const float up_in[3]) {
     for (std::size_t e = 0; e < count; ++e) {
         const RtEmitter& emitter = emitters_[e];
         Range& r = ranges[e];
-        const float reach = std::max(emitter.reach, emitter.radius) / kRtGridCell;
+        const float reach = std::max(rt_emitter_covers(emitter), emitter.radius) / kRtGridCell;
         std::size_t cells = 1u;
         for (unsigned a = 0; a < 3u; ++a) {
             const float centre = emitter.centre[0] * grid_axis_[a][0] + emitter.centre[1] * grid_axis_[a][1] +

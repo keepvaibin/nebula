@@ -94,7 +94,8 @@ float reference_strength(const RtEmitter& e, float slope_x, float slope_y) {
     const float dx = e.centre[0] - slope_x * depth, dy = e.centre[1] - slope_y * depth;
     const float far2 = dx * dx + dy * dy, r2 = e.radius * e.radius;
     const float luminance = 0.2126f * e.colour[0] + 0.7152f * e.colour[1] + 0.0722f * e.colour[2];
-    return far2 > e.reach * e.reach ? 0.0f : luminance * r2 / (far2 + r2);
+    const float covers = galaxy::render::core::rt_emitter_covers(e);
+    return far2 > covers * covers ? 0.0f : luminance * r2 / (far2 + r2);
 }
 
 float tile_slope_x(std::uint32_t x, const float ray[4]) {
@@ -128,7 +129,8 @@ void reference_bin(std::span<const RtEmitter> emitters, unsigned width, unsigned
             !(std::max({e.colour[0], e.colour[1], e.colour[2]}) > 0.0f)) {
             continue;
         }
-        const float nearest = -e.centre[2] - e.reach, farthest = -e.centre[2] + e.reach;
+        const float covers = galaxy::render::core::rt_emitter_covers(e);
+        const float nearest = -e.centre[2] - covers, farthest = -e.centre[2] + covers;
         if (!(farthest > 1.0f)) {
             continue;
         }
@@ -137,8 +139,8 @@ void reference_bin(std::span<const RtEmitter> emitters, unsigned width, unsigned
         } else {
             float low_x = 1e30f, low_y = 1e30f, high_x = -1e30f, high_y = -1e30f;
             for (unsigned corner = 0; corner < 8u; ++corner) {
-                const float x = e.centre[0] + ((corner & 1u) != 0u ? e.reach : -e.reach);
-                const float y = e.centre[1] + ((corner & 2u) != 0u ? e.reach : -e.reach);
+                const float x = e.centre[0] + ((corner & 1u) != 0u ? covers : -covers);
+                const float y = e.centre[1] + ((corner & 2u) != 0u ? covers : -covers);
                 const float w = (corner & 4u) != 0u ? nearest : farthest;
                 const float px = (x / w - ray[1]) / ray[0];
                 const float py = (y / w - ray[3]) / ray[2];
@@ -933,7 +935,54 @@ void test_core_keeps_its_light() {
            "the star core out of the view: its last light stands, and goes with its stage; the white stand-in each frame (planted) refused");
 }
 
+// A cone of light at the edge of the screen: every point it lights (emitter_light's own rule: inside its width, its disc's nearest
+// point within its reach) is in a tile that lists it. The planted one takes its reach from its middle alone, as the lists did.
+void test_beam_lists_all_it_lights() {
+    Random random{0x5ca1ab1eu};
+    float ray[4];
+    eye_ray(1280u, 720u, 60.0f, ray);
+    RtEmitterList list;
+    std::uint32_t lit = 0u, unlisted = 0u, past_reach = 0u;
+    for (unsigned scene = 0; scene < 60u; ++scene) {
+        RtLamp lamp = lamp_at(1u, random.between(-900.0f, 900.0f), random.between(-500.0f, 500.0f), random.between(-3000.0f, -1200.0f), 4000.0f,
+                              random.between(150.0f, 400.0f), galaxy::render::core::kRtEmitterBeam);
+        const float turn = random.between(0.0f, 6.2831853f);
+        lamp.direction[0] = std::cos(turn);
+        lamp.direction[1] = std::sin(turn);
+        lamp.reach = random.between(500.0f, 900.0f);
+        lamp.spread = random.between(0.2f, 0.8f);
+        list.begin();
+        if (!expect(list.add_lamp(lamp, kIdentityEye), "a cone of light is a lamp")) {
+            return;
+        }
+        list.finish(100.0f);
+        list.bin(1280u, 720u, ray);
+        const RtEmitter& e = list.emitters()[0];
+        for (unsigned n = 0; n < 4000u; ++n) {
+            const float along = random.between(0.0f, e.reach), side = random.between(-1.0f, 1.0f) * (e.radius + lamp.spread * along);
+            const float off = std::max(std::fabs(side) - e.radius, 0.0f);
+            if (along * along + off * off >= e.reach * e.reach) {
+                continue;
+            }
+            const float x = e.centre[0] + lamp.direction[0] * along - lamp.direction[1] * side;
+            const float y = e.centre[1] + lamp.direction[1] * along + lamp.direction[0] * side;
+            const float px = (x / -e.centre[2] - ray[1]) / ray[0], py = (y / -e.centre[2] - ray[3]) / ray[2];
+            if (px < 0.0f || py < 0.0f || px >= 1280.0f || py >= 720.0f) {
+                continue;
+            }
+            const std::size_t tile = static_cast<std::size_t>(py) / kRtEmitterTile * list.across() + static_cast<std::size_t>(px) / kRtEmitterTile;
+            ++lit;
+            unlisted += list.tiles()[tile * 2u + 1u] == 0u ? 1u : 0u;
+            past_reach += along * along + side * side > e.reach * e.reach ? 1u : 0u;
+        }
+    }
+    expect(lit > 20000u && unlisted == 0u, "every point a cone lights is in a tile that lists it");
+    expect(past_reach > 200u, "planted: its reach taken from its middle leaves lit points out");
+    std::printf("cones: %u lit points, %u in no list; %u past the reach from the middle\n", lit, unlisted, past_reach);
+}
+
 int main() {
+    test_beam_lists_all_it_lights();
     test_chain_turns_with_its_part();
     test_core_keeps_its_light();
     test_same_as_the_sort();
