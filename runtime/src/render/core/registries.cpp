@@ -711,11 +711,14 @@ std::size_t rt_states_end(const void* file, const NebulaModelView& view) {
 // its own, for one that bends (its vertices stand in their matrices' spaces, not in one), and in a build without a tracer.
 constexpr std::size_t kAttributeBytes = 24u;
 std::size_t rt_made_bytes(const NebulaModelMesh& mesh) noexcept {
-    if (!rt::kRtCompiledIn || (mesh.attributes & NEBULA_MESH_NORMAL) != 0u || mesh.attributes_at == 0u || mesh.positions_at == 0u ||
-        mesh.indices_at == 0u || mesh.single_matrix == NEBULA_MODEL_NONE) {
+    if constexpr (rt::kRtCompiledIn) {
+        const bool made = (mesh.attributes & NEBULA_MESH_NORMAL) == 0u && mesh.attributes_at != 0u && mesh.positions_at != 0u &&
+                          mesh.indices_at != 0u && mesh.single_matrix != NEBULA_MODEL_NONE;
+        return made ? std::size_t{std::max(mesh.vertex_count, mesh.refined_vertex_count)} * kAttributeBytes : 0u;
+    } else {
+        static_cast<void>(mesh);
         return 0u;
     }
-    return std::size_t{std::max(mesh.vertex_count, mesh.refined_vertex_count)} * kAttributeBytes;
 }
 std::size_t rt_made_offset(const void* file, const NebulaModelView& view) {
     return (rt_states_end(file, view) + 15u) & ~std::size_t{15u};
