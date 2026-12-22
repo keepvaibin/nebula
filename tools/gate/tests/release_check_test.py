@@ -123,6 +123,29 @@ def run(folder, profile, installers=(), more_args=()):
     return done.returncode, done.stdout + done.stderr
 
 
+def notes_case(what, text, expect_ok, words=()):
+    """The check on a release's notes alone (-ReleaseNotes, no packages)."""
+    with tempfile.TemporaryDirectory(prefix="release-check-notes-") as folder:
+        page = pathlib.Path(folder) / "2.0.0.md"
+        page.write_text(text, encoding="utf-8", newline="\n")
+        done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TOOL),
+                               "-ReleaseNotes", str(page)], capture_output=True, text=True, cwd=folder)
+        out = done.stdout + done.stderr
+        ok = done.returncode == 0 if expect_ok else done.returncode == 1 and all(word in out for word in words)
+        if not ok:
+            failures.append("%s (exit %d): %s" % (what, done.returncode, out.strip().replace("\n", " | ")[:600]))
+
+
+NOTES = """## Downloads
+
+| Preset | Average FPS | 1% low |
+|---|---|---|
+| Ultra | 90 | 60 |
+
+A note about frame generation.
+"""
+
+
 def case(what, build, expect_ok, words=(), installers=(), once=None, terms=True, more=(), key=False):
     root = pathlib.Path(tempfile.mkdtemp(prefix="release-check-"))
     try:
@@ -406,6 +429,11 @@ def tracer_only_with_shaders():
 
 tracer_only_with_shaders()
 
+notes_case("finished notes with their table", NOTES, True)
+notes_case("a figure still to be filled in", NOTES.replace("## Downloads", "<!-- GOLD7-FPS-TBD -->\n\n## Downloads"), False,
+           ("GOLD7-FPS-TBD",))
+notes_case("a table with no rows", NOTES.replace("| Ultra | 90 | 60 |\n", ""), False, ("an empty table",))
+notes_case("a table with an empty figure", NOTES.replace("| 90 |", "|  |"), False, ("an empty cell",))
 if failures:
     print("release_check_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)

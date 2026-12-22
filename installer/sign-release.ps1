@@ -130,10 +130,11 @@ function Test-Signature([string]$Path, [Security.Cryptography.RSACryptoServicePr
 }
 
 # The release check on the packages as downloaded: private paths and secrets, this PC's private terms, test switches and
-# parts, Nintendo file names, the ray tracer in the programs, Defender. -NotSignedYet: their signatures are made below.
-function Test-Release([string]$Folder) {
+# parts, Nintendo file names, the ray tracer in the programs, Defender; and on the notes: no figure left to fill in, no
+# empty table. -NotSignedYet: the packages' signatures are made below.
+function Test-Release([string]$Folder, [string]$Notes) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Split-Path -Parent $installer) 'tools\release_check.ps1') `
-        -Path $Folder -NotSignedYet | Out-Host
+        -Path $Folder -ReleaseNotes $Notes -NotSignedYet | Out-Host
     return $LASTEXITCODE -eq 0
 }
 
@@ -150,6 +151,7 @@ $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
 $rsa.PersistKeyInCsp = $false
 $folder = Join-Path ([IO.Path]::GetTempPath()) ('nebula-sign-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $folder | Out-Null
+$notesFile = "$folder.notes.md"
 try {
     $rsa.FromXmlString((Get-Content -LiteralPath $SigningKey -Raw))
     if ($rsa.ToXmlString($false) -ne $publicKey) { throw 'The signing key does not match installer/release-public-key.xml.' }
@@ -191,7 +193,9 @@ try {
         }
     }
     if ($untested.Count) { throw "Nothing was signed. Not tested as they are: $($untested -join ', ') (tools/release_verdict.py)" }
-    if (-not (Test-Release $folder)) { throw 'Nothing was signed: the release check refused the packages (tools/release_check.ps1).' }
+    # The text the release is published with is the draft's own, which a later change of the notes file does not reach.
+    Set-Content -LiteralPath $notesFile -Encoding UTF8 -Value @(Invoke-Checked gh @('release', 'view', $Tag, '--repo', $Repository, '--json', 'body', '--jq', '.body'))
+    if (-not (Test-Release $folder $notesFile)) { throw 'Nothing was signed: the release check refused the packages or the notes (tools/release_check.ps1).' }
 
     # 1. The Android app. An unsigned one is signed, and replaces a signed app made from an older build.
     if ($assets -contains $unsignedApk) {
@@ -274,4 +278,5 @@ try {
 finally {
     $rsa.Dispose()
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $notesFile -Force -ErrorAction SilentlyContinue
 }
