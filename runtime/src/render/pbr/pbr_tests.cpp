@@ -638,7 +638,7 @@ void the_decals() {
 void the_sites_reach_hdr(const std::string& folder) {
     std::ifstream in(folder + "/../materials/native_material.hlsli", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const std::size_t at = text.find("NativeOut native_ps(NativeVaryings i) {");
+    const std::size_t at = text.find("NativeOut native_ps(NativeVaryings i NATIVE_PS_VIS) {");
     const std::size_t end = at == std::string::npos ? std::string::npos : text.find("\n}", at);
     expect(at != std::string::npos && end != std::string::npos, "native_material.hlsli has its native_ps");
     if (at == std::string::npos || end == std::string::npos) {
