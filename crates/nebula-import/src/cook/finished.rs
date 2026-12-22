@@ -429,7 +429,7 @@ mod tests {
         };
         let kept = |made: &[Made], done: &[u32]| {
             let mut stops = vec![vec![1.0; 4]];
-            held_stops(&ir, made, &done.iter().copied().collect(), &mut stops);
+            held_stops(&ir, made, &done.iter().copied().collect(), &[], &mut stops);
             !stops[0].is_empty()
         };
         assert!(kept(&made(0, false), &[]), "paint in a map, taken out at the corners whatever the record's vertex colour");

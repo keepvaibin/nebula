@@ -171,6 +171,14 @@ fn write_the_finished_pictures() {
     read.sort();
     std::fs::write(out.join("pictured.tsv"), read.concat()).unwrap();
     println!("{} materials read one", read.len());
+    let mut tinted: Vec<String> = gathered
+        .tinted()
+        .iter()
+        .map(|(model, material, before, after, map)| format!("{model}\t{material}\t{before:.4}\t{after:.4}\t{}\n", if *map { "map" } else { "none" }))
+        .collect();
+    tinted.sort();
+    std::fs::write(out.join("tinted.tsv"), tinted.concat()).unwrap();
+    println!("{} materials given corner tints", tinted.len());
     let (pack, report) = gathered.cook(&tables, 16, &mut |_| Ok(())).unwrap();
     let made: std::collections::BTreeSet<u64> = pack.maps.iter().filter(|m| m[1] & !0xFF == pbr_pack::finished::MADE_MARK).map(|m| m[0]).collect();
     assert!(made.iter().all(|h| pictures.contains_key(h)), "a picture the records name is not among those written");
@@ -189,6 +197,15 @@ fn write_the_finished_pictures() {
     println!("{} surfaces; off their art by more than 0.10: {}, by more than 0.02: {}", report.fits.len(), off(0.10), off(0.02));
     println!("{} finished pictures, {:.1} MB", pictures.len(), bytes as f64 / 1e6);
     println!("needed one and have none: {} {why:?}", unfinished.len());
+    let now: std::collections::BTreeMap<String, f64> = report.fits.iter().map(|(model, material, fit)| (format!("{model}\t{material}"), fit.off)).collect();
+    let mut still = std::collections::BTreeMap::new();
+    for line in &unfinished {
+        let part: Vec<&str> = line.trim_end().split('\t').collect();
+        if now.get(&format!("{}\t{}", part[0], part[1])).is_some_and(|&off| off > 0.10) {
+            *still.entry(part[4].to_string()).or_insert(0usize) += 1;
+        }
+    }
+    println!("of those, still off by more than 0.10: {still:?}");
     std::fs::write(out.join("unfinished.tsv"), unfinished.concat()).unwrap();
     std::fs::write(out.join("finished-fits.tsv"), fits.concat()).unwrap();
 }
