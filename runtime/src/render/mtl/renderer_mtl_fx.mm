@@ -101,6 +101,7 @@ void RendererMtl::game_bloom(std::uint32_t kind, const bloom::Values& v) {
     mtl::GameBloom::Inputs in{};
     in.color = live_->color.get();
     in.scale = static_cast<float>(live_map_->height / kAuthoredLines);
+    in.traced = rt::rt_active();
     in.frame_width = std::min(live_map_->width, live_->color->width);
     in.frame_height = std::min(live_map_->height, live_->color->height);
     in.extent_width = std::min(live_extent_->width, live_->color->width);

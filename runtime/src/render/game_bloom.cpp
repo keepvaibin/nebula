@@ -397,7 +397,10 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
     }
     // Additive when the untouched scene is already in place (single-sample normal via glow_ trade, or any simple bloom).
     const bool additive = !normal || given;
-    ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr, additive);
+    // A traced frame's glow is light on light (game_bloom_shape.h light_glow): the composite reads the scene it writes over.
+    const float light = bloom::light_glow(in.traced, in.unclamped);
+    const bool added = additive && light == 0.0f;
+    ID3D12PipelineState* const composite = composite_pipeline(in.samples, in.hdr, added);
     if (additive && bloom::adds_nothing(p.threshold, normal ? 0u : p.channel, p.tap1, p.intensity, p.strength)) {
         return false;  // untouched scene already in place
     }
@@ -477,7 +480,8 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[0] = s.w1;
         c.size[1] = s.h1;
         c.size[2] = s.f;
-        c.params[0] = bloom::source_ceiling(in.unclamped, in.traced);
+        c.params[0] = bloom::source_ceiling(in.unclamped);
+        c.sigma[0] = light;
         c.uv[0] = static_cast<float>(in.frame_width);
         c.uv[1] = static_cast<float>(in.frame_height);
         transition(list, work_, gpu::Use::ComputeWrite);
@@ -510,7 +514,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[1] = s.h1;
         c.size[3] = 1u;
         c.params[0] = s.box;
-        c.params[1] = bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);
+        c.params[1] = light != 0.0f ? -1.0f : bloom::selection_boundary(p.threshold, normal ? 0u : p.channel);  // light: chosen above
         c.params[2] = static_cast<float>(normal ? 0u : std::min(p.channel, 3u));
         transition(list, mask_, gpu::Use::ComputeWrite);
         dispatch(box_.Get(), c,
@@ -535,9 +539,9 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         for (unsigned i = 0; i < blurs1; ++i) transition(list, blur_h_[i], kRead);
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = sigma1y[i];
-        c.params[0] =
-            (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
-        c.params[1] = normal && !in.unclamped ? 1.0f : 0.0f;
+        c.params[0] = light != 0.0f ? 1.0f / static_cast<float>(blurs1)
+                                    : (normal ? bloom::kLevel1Taps : bloom::kSimpleTaps) * std::clamp(p.tap1, 0.0f, 1.0f);
+        c.params[1] = normal && !in.unclamped && light == 0.0f ? 1.0f : 0.0f;
         transition(list, level1_, gpu::Use::ComputeWrite);
         dispatch(blur_.Get(), c,
                  table({blur_h_[0].resource.Get(), blurs1 > 1u ? blur_h_[1].resource.Get() : nullptr, nullptr},
@@ -551,7 +555,7 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         c.size[0] = s.w2;
         c.size[1] = s.h2;
         c.size[2] = s.n;
-        c.params[0] = bloom::source_ceiling(in.unclamped, in.traced);
+        c.params[0] = bloom::source_ceiling(in.unclamped || light != 0.0f);
         c.uv[0] = static_cast<float>(s.w1);
         c.uv[1] = static_cast<float>(s.h1);
         transition(list, level2_in_, gpu::Use::ComputeWrite);
@@ -573,8 +577,8 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         for (Target& t : blur2_h_) transition(list, t, kRead);
         c.size[3] = 1u;
         for (unsigned i = 0; i < 3u; ++i) c.sigma[i] = sigma2y[i];
-        c.params[0] = bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
-        c.params[1] = in.unclamped ? 0.0f : 1.0f;
+        c.params[0] = light != 0.0f ? 1.0f / 3.0f : bloom::kLevel2Taps * std::clamp(p.tap2, 0.0f, 1.0f);
+        c.params[1] = in.unclamped || light != 0.0f ? 0.0f : 1.0f;
         transition(list, level2_, gpu::Use::ComputeWrite);
         dispatch(blur_.Get(), c,
                  table({blur2_h_[0].resource.Get(), blur2_h_[1].resource.Get(), blur2_h_[2].resource.Get()},
@@ -583,16 +587,19 @@ bool GameBloom::apply(ID3D12GraphicsCommandList* list, DescriptorRing& ring, con
         transition(list, level2_, kRead);
     }
 
-    // Add bloom directly over the live scene (additive) or write kept scene + bloom (MSAA fallback).
+    // Add bloom directly over the live scene (additive) or write kept scene + bloom (MSAA fallback, light).
+    if (additive && !added && !copy_frame(list, in, keep_, L"bloom kept scene", frame_index, frames_in_flight)) {
+        return false;
+    }
     Constants c{};
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
-    c.params[1] = std::max(p.strength, 0.0f);
+    c.params[1] = std::max(p.strength, 0.0f) * (light != 0.0f ? bloom::kGlare : 1.0f);
     c.params[2] = normal ? 1.0f : 2.0f;
-    c.params[3] = in.unclamped ? 1.0f : 0.0f;
+    c.params[3] = light != 0.0f ? 1.0f + light : in.unclamped ? 1.0f : 0.0f;
     const bloom::CompositeUv uv = bloom::composite_uv(s, normal ? cap : bloom::Capacity{cap.w1, cap.h1, cap.w1, cap.h1});
     std::copy(std::begin(uv.uv), std::end(uv.uv), c.uv);
     std::copy(std::begin(uv.limit), std::end(uv.limit), c.sigma);
-    draw_composite(list, ring, in, composite, additive ? level1_ : keep_, level1_, normal ? level2_ : level1_, c);
+    draw_composite(list, ring, in, composite, added ? level1_ : keep_, level1_, normal ? level2_ : level1_, c);
     return true;
 }
 

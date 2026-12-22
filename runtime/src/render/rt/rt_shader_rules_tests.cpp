@@ -26,7 +26,10 @@
 //     mesh's end (rt_common.hlsli rt_hit_triangle): on Direct3D 12 that read hung the card;
 //   a ray whose start is not a plain number is traced only where its end lies past it (every .hlsl and .hlsli of rt and
 //     water): Direct3D 12 and Vulkan both leave a ray that starts past its end undefined.
+//   a traced frame's glow is light added to light by the display's own curve (game_bloom.hlsl), every other look's the game's chain.
 // Each rule fails when its line in the shader is changed (rt_shader_rules planted faults, the W3 report).
+#include "galaxy/render/game_bloom_shape.h"
+#include "galaxy/render/pbr/display_transform.h"
 #include "galaxy/render/rt/rt_denoiser.h"
 
 #include <bit>
@@ -290,6 +293,29 @@ bool the_air_is_the_one_fog() {
                  "the corner's fog is the middle's");
     ok &= expect(distance(10u, corner * half_w, corner * half_h, -corner) == corner, "orthographic fog reads the depth");
     return ok;
+}
+
+// A traced frame's glow (game_bloom.hlsl): light past the stage's white, its hue kept, added to the scene's light and shown by the
+// display's own curve, whose numbers that file holds again (it is compiled alone). No other look takes that way.
+bool a_traced_glow_is_light() {
+    const std::string text = shader("../../src/render/game_bloom.hlsl");
+    const auto same = [&](const char* name, float value) { return std::abs(constant(text, name) - static_cast<double>(value)) < 1e-6; };
+    bool ok = expect(same("kShoulder", galaxy::pbr::kPbrShoulder) && same("kHighlight", galaxy::pbr::kPbrHighlight) && same("kWidePeak", galaxy::pbr::kPbrWidePeak) &&
+                         same("kRoom", 1.0f - galaxy::pbr::kPbrShoulder) && same("kWhite", galaxy::pbr::pbr_shoulder(1.0f, 1.0f)) &&
+                         same("kWideLightMost", galaxy::pbr::kPbrSceneMost),
+                     "the glow's curve is the display's");
+    ok &= expect(bloom::light_glow(false, false) == 0.0f && bloom::light_glow(false, true) == 0.0f && bloom::light_glow(true, false) == 1.0f && bloom::light_glow(true, true) == 2.0f,
+                 "a traced frame's glow alone is light");
+    for (const char* file : {"game_bloom.cpp", "vk/game_bloom_vk.cpp", "mtl/game_bloom_mtl.mm"}) {
+        const std::string host = shader((std::string("../../src/render/") + file).c_str());
+        ok &= expect(holds(host, "const bool added = additive && light == 0.0f;") && holds(host, "c.sigma[0] = light;") && holds(host, "(light != 0.0f ? bloom::kGlare : 1.0f)"),
+                     "each renderer hands the glow its way");
+    }
+    // Beside a lamp of four whites, at its very edge (half of its glow), black stays under 8 of 255; beside the sun it is a veil one sees.
+    // The game's sum, a clamped copy laid on the picture at its own weights, stands at more than ten times that.
+    const auto code = [](float light) { return galaxy::pbr::pbr_encode_sdr(galaxy::pbr::pbr_display(galaxy::pbr::float3(light, light, light), 1.0f)).x * 255.0f; };
+    const float lamp = code(0.5f * bloom::kGlare * 3.0f), sun = code(0.5f * bloom::kGlare * 15.0f), was = 0.5f * bloom::kLevel1Taps * 42.0f / 255.0f * 255.0f;
+    return ok & expect(lamp < 8.0f && sun > 3.0f * lamp && was > 10.0f * lamp, "a lamp glows a little, the sun a lot");
 }
 
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
@@ -1887,6 +1913,7 @@ int main(int argc, char** argv) {
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_air_is_the_one_fog();
+    ok &= a_traced_glow_is_light();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();
