@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """One command from an edit to a folder the harness can run. Windows, standard library only.
 
-    fast_build.py --tree TREE --root ROOT --out RESULT.json [--profile release|dev] [--bin BIN [--renderers d3d12,vulkan]]
+    fast_build.py --tree TREE --root ROOT --out RESULT.json [--profile release|dev] [--pgo] [--bin BIN [--renderers d3d12,vulkan]]
                   [--targets T1 T2 ...] [--host NAME] [--jobs N] [--deps DIR] [--ninja EXE]
 
 It builds in ROOT (game: the game modules, clang; msvc: the programs and the unit tests; cargo: the importer), asks ninja and
@@ -14,6 +14,8 @@ release  the gate's settings (tools/gate/build_windows.ps1).
 dev      the same without optimization across source files in the programs (NEBULA_HOST_IPO=OFF): a link takes one or two
          seconds in place of 20 to 27. The importer is compiled in parts kept between builds (CARGO_INCREMENTAL). Its
          speed is not the release's. The result says `local_only`, and a release never takes such a build.
+--pgo    (with release) the game part as the packages build it: ThinLTO and the speed profile (native/pgo), renamed to
+         this folder's paths. A folder whose commands lack either builds nothing: what is timed is what a player runs.
 
 RESULT.json is `nebula-build/1` (orchestrator INTERFACE.md section 7). `state`: `built`; `failed`, a fault of the source (a
 compiler or linker said so); `env`, a fault of the machine, of a setting or of this folder (a full drive, a program that runs
@@ -784,11 +786,40 @@ def bin_plan(root, renderers, dxc):
 
 # --- The command --------------------------------------------------------------------------------------------------------
 
+def game_profile(root):
+    """Where a --pgo build keeps the game profile renamed to its own paths (native/pgo/rekey.py)."""
+    return pathlib.Path(root).resolve() / "game/pgo/game.profdata"
+
+
+def not_as_packaged(commands, programs):
+    """(why the game part is not built as the packages build it, or "", the compiles and links read). `commands`: what
+    ninja runs for the game modules, one a line; `programs`: the programs' folder's cache."""
+    compiles = links = 0
+    for line in commands.splitlines():
+        linking = " -shared " in line
+        if not linking and not (" -c " in line and "clang" in line.split(" ", 1)[0].lower()):
+            continue
+        compiles, links = compiles + (not linking), links + linking
+        # -fno-profile-instr-use: the two files a profile cannot hold (native/CMakeLists.txt game_unprofiled).
+        needs = ["-flto=thin"] + ([] if "-fno-profile-instr-use" in line else ["-fprofile-instr-use="])
+        lacking = [n for n in needs if n not in line]
+        if lacking:
+            what = line.split(" -o ", 1)[-1].split()[0]
+            return "%s is %s without %s" % (what, "linked" if linking else "compiled", " and ".join(lacking)), (compiles, links)
+    if not compiles or links < len(GAME_TARGETS):
+        return "ninja names %d compiles and %d links for the game modules" % (compiles, links), (compiles, links)
+    if programs.get("NEBULA_HOST_IPO") != "ON":
+        return "the programs are not optimized across source files (NEBULA_HOST_IPO)", (compiles, links)
+    return "", (compiles, links)
+
+
 def settings_of(args, tree):
     """(the game folder's settings, the programs' folder's, why this is no release build)"""
     game = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": LLVM + "/clang.exe", "CMAKE_CXX_COMPILER": LLVM + "/clang++.exe",
             "CMAKE_RC_COMPILER": LLVM + "/llvm-rc.exe", "NEBULA_PETARI_DIR": (tree.folder / "native/petari").as_posix(),
             "NEBULA_SANITIZE": "", "NEBULA_COVERAGE": "OFF"}
+    if args.pgo:    # as the packages are built (release.yml: native/build.ps1 -Pgo)
+        game.update(NEBULA_PGO="ON", NEBULA_PGO_PROFILE=game_profile(args.root).as_posix())
     msvc = {"CMAKE_BUILD_TYPE": "Release", "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl", "NEBULA_COVERAGE": "OFF",
             "NEBULA_VULKAN": "ON", "NEBULA_D3D11": "ON", "NEBULA_HOST_IPO": "ON", "FETCHCONTENT_SOURCE_DIR_FIDELITYFX_SDK": FFX,
             "NEBULA_EXTRA_CMAKE": (tree.folder / "tools/test_driver/test_driver.cmake").as_posix()}
@@ -805,6 +836,8 @@ def settings_of(args, tree):
 
 
 def run(args, result):
+    if args.pgo and args.profile != "release":
+        raise Env("--pgo is the packages' build: it goes with --profile release")
     root = pathlib.Path(args.root).resolve()
     tree = pathlib.Path(args.tree).resolve()
     if root == tree or tree in root.parents:
@@ -885,8 +918,29 @@ def build(args, result, root):
             (root / "msvc" / stamp).write_text(FFX + "/sdk\n", encoding="ascii")
     cmake_files = [n for n in sorted(tree.blobs) if n.endswith((b"CMakeLists.txt", b".cmake", b".cmake.in"))]
     rules = hashlib.sha256(b"".join(n + tree.blobs[n] for n in cmake_files)).hexdigest()
+    profile = game_profile(root)
+    if args.pgo and not profile.is_file():   # the configure looks for one; rekey.py below writes the real one over it
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(tree.folder / "native/pgo/game.profdata", profile)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         fresh = any(list(pool.map(lambda folder: folder.configure(rules), (game, msvc))))
+    if args.pgo:
+        # The profile names a function in an unnamed namespace by the path it was compiled from: it is renamed to this
+        # folder's paths between configuring, which writes them, and building, as native/build.ps1 does.
+        done = subprocess.run([sys.executable, "-X", "utf8", "-I", str(tree.folder / "native/pgo/rekey.py"),
+                               "--profile", str(tree.folder / "native/pgo/game.profdata"), "--out", str(profile),
+                               "--ninja", str(game.at / "build.ninja"), "--tree", tree.folder.as_posix(),
+                               "--build", game.at.as_posix(), "--llvm", LLVM], env=env, capture_output=True, text=True, errors="replace")
+        if done.returncode != 0:
+            raise Failed("the game profile: rekey.py exit %d: %s" % (done.returncode, (done.stdout + done.stderr)[-600:]))
+        said = subprocess.run([game.ninja, "-C", str(game.at), "-t", "commands"] + [t + ".dll" for t in GAME_TARGETS],
+                              env=env, capture_output=True, text=True, errors="replace")
+        why_not, (compiles, links) = not_as_packaged(said.stdout, cache_values(msvc.at))
+        if said.returncode != 0 or why_not:
+            raise Failed("not built as the packages are: %s" % (why_not or said.stderr[-400:]))
+        made_at = re.search(r"^commit: (\S+)", (tree.folder / "native/pgo/game.profdata.txt").read_text(encoding="utf-8"), re.M)
+        result["pgo"] = {"lto": "thin", "profile": sha256(tree.folder / "native/pgo/game.profdata"),
+                         "profile_commit": made_at.group(1) if made_at else "", "compiles": compiles, "links": links}
     spans["configured"] = time.time()
     result["configured"] = fresh
 
@@ -972,6 +1026,7 @@ def main():
     parser.add_argument("--root", required=True, help="this tree's and profile's own build folder")
     parser.add_argument("--out", required=True, help="the result, nebula-build/1")
     parser.add_argument("--profile", choices=("release", "dev"), default="release")
+    parser.add_argument("--pgo", action="store_true", help="the game part as the packages build it: ThinLTO and the speed profile")
     parser.add_argument("--targets", nargs="+")
     parser.add_argument("--bin", help="the folder luma_test.py runs")
     parser.add_argument("--renderers", default="d3d12,vulkan,d3d11")
