@@ -81,10 +81,10 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // through the stone's cast at its tint keep (kGemInteriorKeep where its record gives none: an encased thing legible in
 // its own colours).
 static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteriorKeep = 0.14f;
-// A water globe (glass at water's index, holding things: Snow Cap's, Space Junk's water planets) bends the look as a
-// gentle lens, not water's whole 1.333: at 1.333 the small dark cap at the globe's foot stood as a great black dome over
-// its lower third, twice its size, and what the globe holds was not clearly seen.
-static const float kGlobeIor = 1.12f;
+// A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
+// Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
+// as a solid ball of water, what it holds hung upside down and small under half a dark dome.
+static const float kGlobeIor = 1.0f;
 static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
@@ -679,12 +679,6 @@ bool shelf_near(float3 at, float3 n, out float3 bed, out float off) {
     return met;
 }
 
-// Whether the pixel's ring of water (rt_item_ring) is a channel along a rail, with a row a stretch (rt_common.hlsli's table
-// of the water). Asked of the stage's whole table, one ring on a rail made a channel of every water of the stage.
-bool ring_on_rail(uint ring) {
-    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (ring & ~kRingHit) * 16u) > 1u;
-}
-
 // The turn of the surface's normal from the pixel to its neighbours of the same item (the larger of the two axes'
 // smaller turns): a ray cone's curvature term (Akenine-Moller et al. 2021) for a look the surface bends.
 float normals_turn(int2 px, uint item, float3 smooth_) {
@@ -1135,7 +1129,7 @@ void transmit_pixel(uint3 id, bool lone) {
             }
         } else {
             // A crystal's three colours walk one way inside (the middle index's) and part only where they leave it. A
-            // water globe (water_body) bends it gently (kGlobeIor).
+            // globe (water_body) does not: a hollow shell (kGlobeIor).
             dir = gem_sheet ? look : refract(look, n, 1.0f / seen_ior);
             // In along the face's own (geometric) normal: by the smooth normal, tilted at a bevel, the refracted way
             // could point out of the face and the step past the skin land outside a convex corner.
@@ -1624,6 +1618,9 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
             const float3 through = seen * water_through(medium, way) + water_glow(medium, dir, n, way, sunlit);
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
+            if (!rt_eye_under() && ring_on_rail(rt_item_ring(at))) {
+                t = channel_water(t, seen);
+            }
             // Thin over ground, its surface goes (rt_clear.hlsl lays the white water over it whole): the same way that
             // colours it. Never to nothing here, so the white water of a shore's last units still has a pixel to lie on.
             if (bed && !rt_eye_under()) {
@@ -1664,8 +1661,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // solid's thickness): its row's colour over its thickness taken over the way inside (Beer-Lambert), and in
             // place of what it takes the water's own light, every body of water's scattering colour (kWaterBody) under
             // the stage's light, by the share the way covers (rt_water_cover's rule over the globe's own absorption).
-            // A real ball of water: the walk bends the look in and out (a strong lens), and the stage's lamps light its
-            // water as the sky and the sun do. By the stage's sea (12,390 units to 1/e) a globe's chord took almost
+            // Its shell turns the look nowhere (kGlobeIor), and the stage's lamps light its water as the sky and the sun do. By the stage's sea (12,390 units to 1/e) a globe's chord took almost
             // nothing: its colour is its row's (RTAAA-024).
             const float3 keep_water = exp(log(clamp(colour, 1e-4f, 1.0f)) / max(thickness, 1.0f) * kGlassTint * inside);
             const float cover_water = 1.0f - dot(keep_water, float3(0.2126f, 0.7152f, 0.0722f));

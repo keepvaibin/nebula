@@ -139,6 +139,9 @@ static const float kMirrorConeTurns = 8.0f;
 static const float kIceFrost = 0.2f, kIcePaintedFrost = 0.7f;
 static const float kIceArtFrom = 0.15f, kIceArtWhite = 0.6f;
 static const float kIceBodyOwn = 0.45f;
+// Ice takes the red of the light that crosses it first, then green: an ice body (a creature's, Ice Mario's) is its art
+// seen through that, shining blue, not a flat grey or a navy cut-out.
+static const float3 kIceHue = float3(0.55f, 0.82f, 1.0f);
 // A glaze or a frost lit softly: light comes through it from every side, so a face turned from the sun keeps
 // kGlazeWrap of the sun's light and the sun held off keeps kGlazeShade of it. Lit as an opaque face, a Starshroom's
 // window on its shaded side was a black void under its mirror (RTAAA-005).
@@ -401,9 +404,12 @@ void clear_pixel(uint3 id, bool lone) {
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
-    if ((crystal || mode == kOpticGlass) && !under_look && !l.hit) {
+    if ((crystal || mode == kOpticGlass || mode == kOpticIce) && !under_look && !l.hit) {
         // First the sky the player sees there, as the opaque mirrors take it; the studio light only where that is darker.
         r = max(r, max(rt_environment_sky(g_wrap, dir, kGlassGlint), glass_surround(dir, n)));
+    }
+    if (water && !rt_eye_under() && ring_on_rail(ring)) {
+        r = channel_water(r, rt_sky_mean());
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
@@ -508,7 +514,9 @@ void clear_pixel(uint3 id, bool lone) {
             // A row of half a body or more says itself how milky its ice is (Ice Mario, the ice creatures): no frost on it.
             const float frost = optics.body < kIceBodyOwn ? painted : 0.0f;
             const float clear_ = saturate(optics.clear_ * (1.0f - max(optics.body, frost)));
-            under = lerp(art * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
+            const bool own_body = optics.body >= kIceBodyOwn;  // a creature's ice: its own blue, however dark its drawn pixel
+            const float3 body_art = own_body ? max(art, float3(0.35f, 0.35f, 0.35f)) * kIceHue : art;
+            under = lerp(body_art * clear_soft_lit(at, n, v, sun_traced, sky), t, clear_);
         }
         // What a silvered pane's silver sends back is out of it already: the view through is taken by 1 - silvered_f, which
         // is (1 - F)(1 - s) / (1 - F s), the one share the glass and its silver leave. Taken by 1 - s here again, a
