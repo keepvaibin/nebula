@@ -187,9 +187,13 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
                                      const std::uint32_t* live) noexcept {
     constexpr std::uint32_t kSteps = 16u;  // the map's texels looked at, black to white
     constexpr float kAlike = 0.5f / 255.0f;
-    constexpr float kShare = 2.0f / 255.0f;  // as near as one share of a colour comes out in the program's eight bits
     constexpr float kDark = 8.0f / 255.0f;
     constexpr float kMostTimes = 8.0f;  // as far as a record's gain goes
+    constexpr float kBlend = 40.0f / 255.0f;  // a channel this far from one share of the file's colours is a blend of its own
+    std::uint32_t head[kRtProgramHeadWords];
+    if (words == nullptr || count < kRtProgramHeadWords || !rt_program_head(words, live, head)) {
+        return cooked_record;  // the file's own values, as most draws give them
+    }
     float was[4], is[4];  // at a mid grey of the map
     if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was) || !rt_program_evaluate(words, count, env, 0.0f, live, is)) {
         return cooked_record;
@@ -202,30 +206,16 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     if (!textured || cooked.metalness > 0.0f || !based || cooked.vertex_on_map != cooked.vertex_on_base) {
         return rt_record_live(cooked_record, was, is);
     }
-    // A fade or a tint takes one share of each channel at a mid grey and at white alike, and rt_record_live keeps the
-    // cook's own gain and base through it. Only a change that does not is fitted.
     float was_white[4], is_white[4];
     if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was_white, 1.0f) ||
         !rt_program_evaluate(words, count, env, 0.0f, live, is_white, 1.0f)) {
         return cooked_record;
     }
     float from[3], to[3];  // each channel's file and live colour, at whichever of the two the file shows more of it
-    bool unchanged = true, shared = true;
     for (int c = 0; c < 3; ++c) {
         const bool at_white = was_white[c] > was[c];
         from[c] = at_white ? was_white[c] : was[c];
         to[c] = at_white ? is_white[c] : is[c];
-        const float other_was = at_white ? was[c] : was_white[c], other_is = at_white ? is[c] : is_white[c];
-        // Too dark in both to say a share: what was added is the same at both.
-        const float expected = from[c] >= kDark ? other_was * std::max(to[c] / from[c], 0.0f) : other_was + to[c] - from[c];
-        unchanged = unchanged && std::fabs(is[c] - was[c]) < kAlike && std::fabs(is_white[c] - was_white[c]) < kAlike;
-        shared = shared && std::fabs(other_is - expected) <= kShare;
-    }
-    if (unchanged) {
-        return cooked_record;
-    }
-    if (shared) {
-        return rt_record_live(cooked_record, from, to);
     }
     // The program's colour with its map the grey of step `n`, as the screen holds it, in the art's encoding.
     const auto colour_at = [&](std::uint32_t n, const std::uint32_t* block, float out[3]) {
@@ -286,19 +276,39 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     for (std::uint32_t n = lo; n <= hi; ++n) {
         mean += weight(n) * shown(n) / points;
     }
-    float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
-    float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
-    for (int c = 0; c < 3; ++c) {
+    struct Line {
+        float level, slope;  // the colour at the texels' mean, and its rise over them
+    };
+    const auto line_of = [&](const float (&colours)[kSteps + 1u][3], int c) {
         float level = 0.0f, spread = 0.0f, along = 0.0f;
         for (std::uint32_t n = lo; n <= hi; ++n) {
             const float off = shown(n) - mean;
-            level += weight(n) * lift * now[n][c] / points;
+            level += weight(n) * lift * colours[n][c] / points;
             spread += weight(n) * off * off;
-            along += weight(n) * off * lift * now[n][c];
+            along += weight(n) * off * lift * colours[n][c];
         }
-        const float slope = spread > 1e-6f ? std::clamp(along / spread, -kMostTimes, kMostTimes) : 0.0f;
-        *gain[c] = slope;
-        *base[c] = std::clamp(level - slope * mean, -kMostTimes, kMostTimes);
+        return Line{level, spread > 1e-6f ? std::clamp(along / spread, -kMostTimes, kMostTimes) : 0.0f};
+    };
+    // One way for every value the game gives. The line fitted to the file's own colours is not quite the cook's: what is between
+    // the two is carried, times what the channel became, whole while its colours are the file's times one share (at the file's
+    // own the record is the cook's, a fade is one share of the whole of it), evenly less as they part from that, none once a texel
+    // is kBlend from it. With a fade told from a blend by a bar instead (two parts in 255 between the shares at a mid grey and at
+    // white), a colour the game walked past it by one part in 255 changed what is shown by up to 62 more than its own.
+    const float cook_gain[3] = {cooked.gain.x, cooked.gain.y, cooked.gain.z}, cook_base[3] = {cooked.base.x, cooked.base.y, cooked.base.z};
+    float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
+    float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
+    for (int c = 0; c < 3; ++c) {
+        const Line then = line_of(file, c), line = line_of(now, c);
+        const float share = then.level >= lift * kDark ? std::clamp(line.level / then.level, 0.0f, kMostTimes) : 1.0f;
+        float off = 0.0f;  // the farthest a texel is from the file's colour times the share
+        for (std::uint32_t n = lo; n <= hi; ++n) {
+            off = std::max(off, std::fabs(now[n][c] - share * file[n][c]));
+        }
+        const float carried = share * std::max(1.0f - off / kBlend, 0.0f);
+        const float gained = line.slope + carried * (cook_gain[c] - then.slope);
+        const float based_on = line.level - line.slope * mean + carried * (cook_base[c] - (then.level - then.slope * mean));
+        *gain[c] = std::clamp(gained, -kMostTimes, kMostTimes);
+        *base[c] = std::clamp(based_on, -kMostTimes, kMostTimes);
     }
     return pbr::pack_surface(s);
 }

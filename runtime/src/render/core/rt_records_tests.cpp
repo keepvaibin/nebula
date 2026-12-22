@@ -16,6 +16,7 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "render/core/rt_mends.h"
@@ -322,6 +323,74 @@ void the_two_colour_blend() {
     };
     expect(shares(dimmed.gain, kept.gain) && shares(dimmed.base, kept.base),
            "a half fade: every gain and base half the cook's, " + std::to_string(dimmed.gain.y) + " " + std::to_string(dimmed.base.y));
+
+    // From one value the game gives to the next nothing steps: C0 walked out from the file's, a channel or all three, up and down, by
+    // one part in 255 at a time. At the texels the cap uses, what is shown moves by no more than 8 parts in 255 over the program's
+    // own change there (a record's gain and base are held to 4, times 8 over ten bits). The planted one takes the file's gain and base
+    // times the colours' shares wherever a mid grey and white have the same share within two parts in 255, and the fit past that.
+    const auto shared = [&](const std::uint32_t* live) {
+        float mid_was[4], mid_is[4], white_was[4], white_is[4];
+        rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, mid_was);
+        rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, live, mid_is);
+        rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, white_was, 1.0f);
+        rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, live, white_is, 1.0f);
+        std::array<float, 6> seen{};  // the file's and the live colour, where the file shows more of it
+        bool one = true;
+        for (int c = 0; c < 3; ++c) {
+            const bool at_white = white_was[c] > mid_was[c];
+            seen[c] = at_white ? white_was[c] : mid_was[c];
+            seen[c + 3] = at_white ? white_is[c] : mid_is[c];
+            const float other = at_white ? mid_was[c] : white_was[c], other_is = at_white ? mid_is[c] : white_is[c];
+            const float expected = seen[c] >= 8.0f / 255.0f ? other * std::max(seen[c + 3] / seen[c], 0.0f) : other + seen[c + 3] - seen[c];
+            one = one && std::fabs(other_is - expected) <= 2.0f / 255.0f;
+        }
+        return std::pair(one, seen);
+    };
+    const auto largest_step = [&](int way, int channel, bool planted) {
+        const auto at = [&](int d) {
+            int v[3] = {red.c0[0], red.c0[1], red.c0[2]};
+            for (int c = 0; c < 3; ++c) {
+                v[c] += channel == 3 || channel == c ? way * d : 0;
+            }
+            return live_of(v[0], v[1], v[2]);
+        };
+        const auto record_at = [&](const std::array<std::uint32_t, 15>& block) {
+            if (planted) {
+                const auto [one, seen] = shared(block.data());
+                if (one) {
+                    return rt_record_live(cooked, seen.data(), seen.data() + 3);
+                }
+            }
+            return rt_record_program(cooked, program.data(), program.size(), 7u, block.data());
+        };
+        float most = 0.0f;
+        for (int d = 0; d < 255; ++d) {
+            const auto from = at(d), to = at(d + 1);
+            const pbr::SurfaceRecord before = record_at(from), after = record_at(to);
+            for (int t = 10; t <= 16; ++t) {  // where the red one's green and blue run from none to whole
+                const float texel = static_cast<float>(t) / 16.0f;
+                float own_from[4], own_to[4];
+                rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, from.data(), own_from, texel);
+                rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, to.data(), own_to, texel);
+                const std::array<float, 3> x = art(before, texel), y = art(after, texel);
+                for (int c = 0; c < 3; ++c) {
+                    most = std::max(most, std::fabs(y[c] - x[c]) - std::fabs(own_to[c] - own_from[c]));
+                }
+            }
+        }
+        return most * 255.0f;
+    };
+    float steps = 0.0f, planted_steps = 0.0f;
+    for (const int way : {-1, 1}) {
+        for (int channel = 0; channel < 4; ++channel) {
+            steps = std::max(steps, largest_step(way, channel, false));
+            planted_steps = std::max(planted_steps, largest_step(way, channel, true));
+        }
+    }
+    std::cout << "the cap's colour walked by one part in 255: what is shown steps by " << steps << " at the most over its own change (planted, two ways and a bar: "
+              << planted_steps << ")\n";
+    expect(steps < 8.0f, "no step from one value of the game's to the next, " + std::to_string(steps));
+    expect(planted_steps > 8.0f, "planted: two ways and a bar between them are refused");
 
     // A record of no blend goes by its share of the colours, as rt_record_live has it: no base, no map, or a metal.
     const auto blue = live_of(toads[0].c0[0], toads[0].c0[1], toads[0].c0[2]);

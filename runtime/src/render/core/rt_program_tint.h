@@ -58,6 +58,29 @@ inline constexpr float kFraction[8] = {1.0f, 223.0f / 255.0f, 191.0f / 255.0f, 1
 
 }  // namespace program_tint
 
+// The head of the program at `words` with the draw's values over the file's (`live`: rt_program_evaluate's, or null): head words
+// 5-18 from block words 1-14, value by value (rt_common.hlsli rt_program_colour_over). False: no word of it changed.
+inline bool rt_program_head(const std::uint32_t* words, const std::uint32_t* live, std::uint32_t (&head)[kRtProgramHeadWords]) {
+    std::memcpy(head, words, sizeof head);
+    if (live == nullptr) {
+        return false;
+    }
+    static constexpr std::uint8_t kFirst[11] = {5u, 7u, 9u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u};
+    static constexpr std::uint8_t kWords[11] = {2u, 2u, 2u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u};
+    bool changed = false;
+    for (std::uint32_t n = 0; n < 11u; ++n) {
+        if ((live[0] >> n & 1u) == 0u) {
+            continue;
+        }
+        for (std::uint32_t w = 0; w < kWords[n]; ++w) {
+            const std::uint32_t value = live[kFirst[n] - 4u + w];
+            changed = changed || head[kFirst[n] + w] != value;
+            head[kFirst[n] + w] = value;
+        }
+    }
+    return changed;
+}
+
 // The program at `words` (`count` words: its head and stages, rt_measure.rs program) evaluated as the cook does with
 // the map numbered `env` at `env_value` (white 1, black 0), every other map the grey `texel` (mid grey unless given) and
 // each colour channel as the rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs
@@ -70,19 +93,7 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
         return false;
     }
     std::uint32_t head[kRtProgramHeadWords];
-    std::memcpy(head, words, sizeof head);
-    if (live != nullptr) {
-        // Head words 5-18 from block words 1-14, value by value (rt_common.hlsli rt_program_colour_over).
-        static constexpr std::uint8_t kFirst[11] = {5u, 7u, 9u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u};
-        static constexpr std::uint8_t kWords[11] = {2u, 2u, 2u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u};
-        for (std::uint32_t n = 0; n < 11u; ++n) {
-            if ((live[0] >> n & 1u) != 0u) {
-                for (std::uint32_t w = 0; w < kWords[n]; ++w) {
-                    head[kFirst[n] + w] = live[kFirst[n] - 4u + w];
-                }
-            }
-        }
-    }
+    rt_program_head(words, live, head);
     const std::uint32_t stages = std::min<std::uint32_t>(head[0] & 255u, kRtProgramStagesMost);
     const std::uint32_t channels = std::min<std::uint32_t>(head[0] >> 16u & 3u, 2u);
     if (count < kRtProgramHeadWords + std::size_t{stages} * kRtProgramStageWords) {
