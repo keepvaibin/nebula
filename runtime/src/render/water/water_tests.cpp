@@ -2139,7 +2139,12 @@ void test_shader_guard() {
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
           "water: a ball of it bends the look in and out and takes the lamps' light");
     check(walk.find(":water_body&&!rt_eye_under()?kGlobeIor:") != std::string::npos,
-          "water: a globe of it is a gentle lens, so what it holds is clearly seen");
+          "water: a globe is a hollow shell, so what it holds is seen upright and in its place");
+    check(squash(strip_comments(shader_source("rt/rt_transmit.hlsl"))).find("kGlobeIor=1.0f;") != std::string::npos, "water: a globe turns the look nowhere");
+    check(walk.find("if(!rt_eye_under()&&ring_on_rail(rt_item_ring(at))){t=channel_water(t,seen);}") != std::string::npos &&
+              squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=channel_water(r,rt_sky_mean());") != std::string::npos &&
+              squash(strip_comments(shader_source("water/water_meniscus.hlsli"))).find("kChannelTint=0.18f,kChannelLeast=0.75f;") != std::string::npos,
+          "water: a channel is a slight cyan and never darker than three quarters of what stands behind it");
     check(walk.find("froth=sun_lit*(0.5f+0.5f*max(facing,0.0f))+0.5f*(max(front,0.0f)+max(back,0.0f))+lamps;") != std::string::npos,
           "water: froth takes no more light than a white thing there");
 
@@ -5104,7 +5109,8 @@ void test_clear_bodies() {
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
           "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
-    check(clear.find("if((crystal||mode==kOpticGlass)&&!under_look&&!l.hit){") != std::string::npos &&
+    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce)&&!under_look&&!l.hit){") != std::string::npos &&
+              clear.find("own_body?max(art,float3(0.35f,0.35f,0.35f))*kIceHue:art;") != std::string::npos &&
               clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),glass_surround(dir,n)));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
 }

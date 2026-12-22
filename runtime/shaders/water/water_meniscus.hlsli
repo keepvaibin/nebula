@@ -69,4 +69,22 @@ float3 wet_bed_factor(float wetness) {
     return albedo;
 }
 
+// Whether the pixel's ring of water (rt_item_ring) is a channel along a rail, with a row a stretch (rt_common.hlsli's table
+// of the water). Asked of the stage's whole table, one ring on a rail made a channel of every water of the stage.
+bool ring_on_rail(uint ring) {
+    return ring != 0u && g_items.Load(g_at.x + asuint(g_sky_faces.z) + 20u + (ring & ~kRingHit) * 16u) > 1u;
+}
+
+// A channel's water (a slide, a ring on a rail) is thin against what stands behind it: its own absorption gives it next to
+// no colour, and it read as grey-brown glass with dark violet patches. It takes its water body's hue (the numbers that
+// colour a lagoon's deep) by kChannelTint of its light, and what is seen through it or mirrored in it is never darker
+// than kChannelLeast of `behind`: a slight cyan, never dark. No colour is written for any stage.
+static const float kChannelTint = 0.18f, kChannelLeast = 0.75f;
+float3 channel_water(float3 light, float3 behind) {
+    const float3 weight = float3(0.2126f, 0.7152f, 0.0722f);
+    const float3 body = max(rt_water_body(), 1e-4f);
+    const float had = dot(light, weight), held = max(had, kChannelLeast * dot(behind, weight));
+    return lerp(had > 1e-4f ? light * (held / had) : held, held * body / dot(body, weight), kChannelTint);
+}
+
 #endif

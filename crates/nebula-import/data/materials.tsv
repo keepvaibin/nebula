@@ -325,7 +325,7 @@ signature	only	substance	set	state	reason	seen on
 16d939510c945fe7		sky		verified		cometnearorbitsky/CometHalo_v
 16dd06fcc44c7139		satin		verified		rosettamiddle/RosettaClotheMat_v
 17006b620ba73c72		cream		verified		choconveyorplanetclow/side00_v
-172254c1ad5c6bb6		star	emission=90	verified		kinopiogoodsstarpiece/StarPiece1_v +14
+172254c1ad5c6bb6		gem		verified	a Star Bit: a clear coloured gem	kinopiogoodsstarpiece/StarPiece1_v +14
 172254c1ad5c6bb6	bluestarcupsuleplanet/RingMat_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
 172254c1ad5c6bb6	capsulecage/MetalEnvMapMat_v	steel		verified	one plain colour on many models; on this one it is steel
 172254c1ad5c6bb6	lavastepalow/MeltMat	lava-crust	emission=75	verified	one plain colour on many models; on this one it is lava crust
@@ -1048,8 +1048,8 @@ signature	only	substance	set	state	reason	seen on
 4bb5e2601da1965c		ice-frosted		proposed	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
 4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
-4bb5e2601da1965c	icemountainplanet/marb01L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
-4bb5e2601da1965c	icemountainplanet/marb02L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
+4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted		verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
+4bb5e2601da1965c	icemountainplanet/marb02L_v	ice-frosted		verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
 4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock		verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice
 4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
@@ -1313,14 +1313,14 @@ signature	only	substance	set	state	reason	seen on
 5e05bcd377fbec82		brick		verified		koopastatue/StatueStone_v +2
 5e061a03ddd8600d		eye		verified		trickrabbit/TrickRabbitEye_m_v +1
 5e2bcd89fdac1b94		steel		verified		biribiribegomanspikepistona/MetalMat_v +15
-5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
-5e2bcd89fdac1b94	lavabegomanufoplanet/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
-5e2bcd89fdac1b94	ufobattlestagec/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
-5e2bcd89fdac1b94	ufobattlestaged/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
-5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel-brushed	f0=art	verified	the saucer: dark brushed steel
-5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
+5e2bcd89fdac1b94	lavabegomanufoplanet/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
+5e2bcd89fdac1b94	ufobattlestagec/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
+5e2bcd89fdac1b94	ufobattlestaged/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
+5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
+5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.25,0.25,0.27	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.25,0.25,0.27	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08 tint=0.25,0.25,0.27	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e323eb5af0e3810		brass		verified		heavensdoormiddleplanet/sintyu_v +1
 5e3646654e67c88b		leaf		verified		minicosmosgardengalaxy/LeefMat_v
 5e55ebd1394bad0b		paper		verified		astroroomlibrary/Photo03_v
@@ -2180,7 +2180,7 @@ signature	only	substance	set	state	reason	seen on
 98391973e7e14ccb		painted-metal		proposed	its art is dark teal: paint	ufobluestarcupsule/InnerMat_v
 98517640f31af2fd		painted-metal		verified		spinleverswitch/Bolt03_v +3
 98519134e846f240		painted-metal		verified		screwswitchreverse/Screw1_v
-98795aedbf845e11		steel-brushed	f0=art	verified	the saucer: dark brushed steel	lavabegomanufoplanetlow/MetalMat
+98795aedbf845e11		steel-brushed		verified	the saucer: bare brushed steel, mirroring	lavabegomanufoplanetlow/MetalMat
 988606e895ab7e01		plastic		verified		floaterlandpartsframe/___e___A__1_ +4
 988dccb1e564a5b9		ghost		verified		teresaracer/body_m_v
 989256b41ab11c0b		painted-metal		verified		bosscrabcannonswitch/Switch +1
@@ -3053,13 +3053,13 @@ d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	gem		verified	one pl
 d4b568f3ae87454b	bluechip/lambert60	lacquer	albedo=0.03,0.12,0.6	verified	a blue chip: its colour was in its painted reflection; one plain colour on many models; on this one it is lacquer
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
-d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	star	emission=90	verified	a Star Bit: an opaque body shining in its own live colour; one plain colour on many models
+d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	gem		verified	a Star Bit: a clear coloured gem
 d4b568f3ae87454b	gcapturetarget/GCapture	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	gcapturetarget/GCapture(2)	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	heavenlybeachplanetwater/GxCupMat	water		verified	one plain colour on many models; on this one it is water
 d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem		verified	one plain colour on many models; on this one it is gem
 d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
-d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	star	emission=90	verified	a Star Bit: an opaque body shining in its own live colour; one plain colour on many models
+d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	gem		verified	a Star Bit: a clear coloured gem
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	ufokinokolandingastro/lambert4_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
@@ -3393,7 +3393,7 @@ e9a8849d55e08911		energy	emission=390	verified		heavensdoorinsiderotatepartsa/Sp
 e9b378badb144bee		gold		verified		koopaball/GoldPowderMat +1
 e9b378badb144bee	koopaball/Eye	eye		verified	one plain colour on many models; on this one it is eye
 e9b378badb144bee	miniaturegalaxyunknown/RockMat_v	rock	albedo=0.1,0.08,0.09	verified	its only map was a painted reflection; one plain colour on many models; on this one it is rock
-e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	star	emission=90	verified	a Star Bit cluster's body, as a Star Bit; one plain colour on many models
+e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	gem		verified	a Star Bit: a clear coloured gem
 e9c6da14e261eccc		lacquer		verified		ballopener/lambert8_v +1
 ea0b1a26268b5d16		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/wall05_v
 ea1811407240d9f1		silver		verified	Rosalina's crown is silver: its art is pale grey, not gold	rosetta/RosettaCrownMat_v +2
@@ -3734,5 +3734,5 @@ ff830f15d7ee4749		chitin		verified		stringspider/BodyMat_v
 ff837169a0b2d9b2		felt		verified	the bean planets are furry and matt, not varnished	broadbeanplaneta/lambert2_v
 ffd0b5e46e1f3ee7		painted-metal		verified		cannonfortressbreakstepa/dokandai_v
 ffda7a95df80beb0		painted-metal		verified	its art is a painted pipe	minitrileglv1galaxy/PipeTex_v
-ffe6c99f82f6a524		gold		verified		astrolibrary/gold_v
+ffe6c99f82f6a524		painted-metal		verified	the library corner's pale cream boxes and instrument: the game draws them cream, not brass	astrolibrary/gold_v
 fffb6d053c102b5a		cotton		verified		astrobasekitchen/cloth04_v

@@ -1153,35 +1153,27 @@ fn no_raster_crutch_and_no_clear_stone() {
 
 /// 13b. Every Star Bit is an opaque body that shines in its own live colour, to the tracer's record and the surface's (RC11 3.1).
 #[test]
-fn a_star_bit_shines_to_both_records() {
+fn a_star_bit_is_a_clear_gem_to_both_records() {
     let (families, _) = census();
     let review = ReviewTable::shipped();
     let tables = super::super::census_invariants::shipped().unwrap();
     let mut faults = Vec::new();
-    // Every Star Bit: an opaque body that shines, its light its own colour's; the clear shell round a cluster and the layer
-    // the game does not draw give none.
+    // Every Star Bit: clear glass to the walk, keeping its own colour; a `gem` that gives no light to the surface's record.
     for (model, material) in families.keys().filter(|(model, material)| material.starts_with("StarPiece1_v") && model != "foo") {
         let row = review.merged(model, material);
-        if row.and_then(|r| r.class) != Some(Class::Emissive) {
-            faults.push(format!("{model}/{material}: a Star Bit that does not shine"));
+        if row.as_ref().and_then(|r| r.class) != Some(Class::Glass) || row.and_then(|r| r.tint_keep).is_none_or(|k| k < 0.5) {
+            faults.push(format!("{model}/{material}: a Star Bit that is no clear coloured gem"));
         }
     }
-    let bits: Vec<_> = tables.materials.iter().filter(|r| r.substance == "star" && r.set.emission == Some(STAR_BIT_LIGHT)).map(|r| (r.signature, r.only.as_str())).collect();
-    assert_eq!(
-        bits,
-        [
-            (0x1722_54c1_ad5c_6bb6, ""),
-            (0xd4b5_68f3_ae87_454b, "demopeachcastlegate/StarPiece1_v"),
-            (0xd4b5_68f3_ae87_454b, "ticofatgoodsstarpiece/StarPiece1_v"),
-            (0xe9b3_78ba_db14_4bee, "starpiececluster/StarPieceClusterMat_v"),
-        ]
-    );
-    for shell in [0xf759_bc6d_af7b_f19d_u64, 0x1654_494e_52a4_6ab9] {
-        for row in tables.materials.iter().filter(|r| r.signature == shell) {
-            let s = materials_table::surface(row, tables.substances.get(&row.substance).unwrap(), materials_table::ArtColour::MAP);
-            if s.emission != [0.0; 3] {
-                faults.push(format!("{shell:016x}: a Star Bit cluster's shell that gives light"));
-            }
+    for (signature, only) in [
+        (0x1722_54c1_ad5c_6bb6_u64, ""),
+        (0xd4b5_68f3_ae87_454b, "demopeachcastlegate/StarPiece1_v"),
+        (0xd4b5_68f3_ae87_454b, "ticofatgoodsstarpiece/StarPiece1_v"),
+        (0xe9b3_78ba_db14_4bee, "starpiececluster/StarPieceClusterMat_v"),
+    ] {
+        let row = tables.materials.iter().find(|r| r.signature == signature && r.only == only);
+        if row.is_none_or(|r| r.substance != "gem" || r.set.emission.is_some()) {
+            faults.push(format!("{signature:016x} {only}: not a gem"));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
