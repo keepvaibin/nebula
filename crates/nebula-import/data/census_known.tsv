@@ -327,7 +327,6 @@ C-07	wanwanrollingmini/WanwanRollingBody
 C-07	warppod/MetalMat_v
 C-07	waterpressure/WaterPressure1_v
 C-07	waterroadcaveplanet/metalamip_v
-C-07	waterroadcaveplanetlow/lambert15_v
 C-07	waterroadcavestepa/metalamip_v
 C-07	waterroadcavestepb/metalamip_v
 C-07	windmillpropellermini/lambert12_v
@@ -414,12 +413,6 @@ C-08	unizolandbreak/Unizo_Body_Mat
 C-08	waterbazookabreak/WaterBazooka1_v(12)
 C-08	waterbazookabreak/WaterBazooka1_v(9)
 C-08	windmillpropellermini/lambert12_v
-C-09	astrostarplatebedroom/silver_v(3)
-C-09	astrostarplatekitchen/silver_v(3)
-C-09	astrostarplatemachine/silver_v(3)
-C-09	astrostarplateobservatory/silver_v(3)
-C-09	astrostarplatetower/silver_v(3)
-C-09	astrostarplatewell/silver_v(3)
 C-10	eyebeamer/MetalMat_v
 C-10	takobarrela/Iron_v
 C-10	takobarrelb/Iron_v
@@ -428,7 +421,6 @@ C-11	astrobasea/colortile_v
 C-11	astrobasea/yellowtile_v
 C-11	astroroomlibrary/FloorDairi_v
 C-11	astroroomlibrary/FloorMat_v
-C-11	broadbeanplanetblow/Block_low_v
 C-11	darkhopperplanetpartsa/FloorTile_v
 C-11	darkhopperplanetpartsd/FloorTile_v
 C-11	driftwood/wood011_v
@@ -450,14 +442,6 @@ C-11	stardustrollingstepa/lambert13_v
 C-11	teresamansionplanetb/FloorTile00_v
 C-11	teresamansionplanetd/FloorTile00_v
 C-11	teresaroomplanet/tile_v
-C-11	tshapeplanetlow/MaterialCode:Wood_v
-C-11	waterroadcaveplanetlow/lambert12_v
-C-11	waterroadcaveplanetlow/lambert13_v
-C-11	waterroadcaveplanetlow/lambert13_v(2)
-C-11	waterroadcaveplanetlow/lambert13_v(3)
-C-11	waterroadcaveplanetlow/lambert13_v(4)
-C-11	waterroadcaveplanetlow/lambert13_v(5)
-C-11	waterroadcaveplanetlow/lambert13_v(6)
 C-11	waterroadcaverotateground/floor1_v
 C-11	waterroadcaverotateground/floor2_v
 C-11	waterroadcaverotateground/floor3_v
