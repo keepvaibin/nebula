@@ -5102,6 +5102,9 @@ void test_clear_bodies() {
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
           "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
+    check(clear.find("if((crystal||mode==kOpticGlass)&&!under_look&&!l.hit){") != std::string::npos &&
+              clear.find("r=max(r,max(g_sun_light.rgb,0.0f)*(kGlassKey*pow(saturate(dot(dir,sun_way)),kGlassKeySharp)+") != std::string::npos,
+          "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
 }
 
 void test_water_owner() {

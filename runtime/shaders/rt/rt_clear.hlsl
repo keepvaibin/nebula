@@ -54,6 +54,11 @@ static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWate
 // The glint's roughness: water's own film is smooth, and the waves below a pixel's size are in its material already
 // (rt_surface.hlsl, Toksvig): a floor of 0.15 over them spread the sun into one milky sheet on the near sea. Polished glass and
 // crystal carry a trace of scratches (0.02: the sun's disc mirrored crisp, not a blur).
+// Glass in an empty sky mirrors nothing and reads as no glass at all (Space Junk's, in open space: its share of a black
+// sky is black). Where a polished face's mirror ray meets nothing it sees at least the stage's own key light: broad about
+// the sun (kGlassKey of it, a highlight that stands where the face turns to it) and a faint fill from above (kGlassFill),
+// both laid by the face's Fresnel share, so they grow toward the rim. A brighter sky stands; nothing of the game's paint.
+static const float kGlassKey = 0.8f, kGlassKeySharp = 12.0f, kGlassFill = 0.12f;
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
@@ -386,6 +391,12 @@ void clear_pixel(uint3 id, bool lone) {
         // To the first thing the mirror ray meets on its line (l.far_): by its last leg's length (l.h.far, from the last
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
+    }
+    if ((crystal || mode == kOpticGlass) && !under_look && !l.hit) {
+        const float3 sun_way = rt_sun_about(n);
+        const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
+        r = max(r, max(g_sun_light.rgb, 0.0f) * (kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) +
+                                                 kGlassFill * smoothstep(-0.3f, 0.9f, dot(dir, up))));
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
