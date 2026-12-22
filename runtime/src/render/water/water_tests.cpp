@@ -5124,6 +5124,22 @@ void test_clear_bodies() {
               clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
               clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
+    // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
+    // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.
+    const std::size_t bounds_at = clear.find("staticconstfloatkGlassSkyEmpty=");
+    float empty_most = 1.0f, drawn_least = 1.0f;
+    if (bounds_at != std::string::npos) {
+        const std::string bounds = clear.substr(bounds_at, clear.find(';', bounds_at) - bounds_at);
+        empty_most = std::stof(bounds.substr(bounds.find('=') + 1));
+        drawn_least = std::stof(bounds.substr(bounds.find("kGlassSkyDrawn=") + 15));
+    }
+    check(empty_most > 0.001f && drawn_least < 0.033f && empty_most < drawn_least &&
+              clear.find("return1.0f-smoothstep(kGlassSkyEmpty,kGlassSkyDrawn,drawn);") != std::string::npos &&
+              clear.find("returnmax(g_sun_light.rgb,0.0f)*light*glass_empty_sky(dir);") != std::string::npos,
+          "glass: a flat pane under a dark blue sky mirrors that sky, not a white studio plate");
+    check(clear.find("constfloatfloor_=smoothstep(0.995f,0.999f,dot(n,up));") != std::string::npos &&
+              clear.find("(1.0f-floor_)*(kGlassFill*") != std::string::npos,
+          "glass: on a floor in black space the studio's fill and strip do not lie over the pane as one white plate");
 }
 
 void test_water_owner() {
