@@ -366,6 +366,27 @@ std::vector<wstring> CommandLineArgs() {
     return args;
 }
 
+wstring LinkOpenCommand(const wstring& starter) { return L"\"" + starter + L"\" --link \"%1\""; }
+
+std::vector<wstring> StarterArguments(std::vector<wstring> passed) {
+    constexpr size_t kScheme = 7;     // "nebula:"
+    constexpr size_t kMostName = 64;  // as long as a mod's id may be (luma.md 4)
+    const auto isLink = [](const wstring& word) { return _wcsnicmp(word.c_str(), L"nebula:", kScheme) == 0; };
+    // Up to 2.0 the link's command was --import "%1"; an install keeps it until Setup writes the new one.
+    const bool link = !passed.empty() && (passed[0] == L"--link" || (passed.size() > 1 && passed[0] == L"--import" && isLink(passed[1])));
+    if (!link) return passed;
+    // More words than the one are what a link added by closing its quotes.
+    if (passed.size() != 2 || !isLink(passed[1])) return {};
+    wstring name = passed[1].substr(kScheme);
+    if (name.starts_with(L"//")) name.erase(0, 2);
+    if (name.ends_with(L'/')) name.pop_back();
+    const auto plain = [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9'); };
+    if (name.empty() || name.size() > kMostName || !plain(name.front()) ||
+        !std::all_of(name.begin(), name.end(), [&](wchar_t c) { return plain(c) || c == L'-' || c == L'_' || c == L'.'; }))
+        return {};
+    return {L"--import", L"nebula://" + name};
+}
+
 // ---- paths -------------------------------------------------------------------------------------------------------
 
 bool IsRooted(const wstring& path) {

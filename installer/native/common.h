@@ -127,6 +127,12 @@ wstring TempDirectory();                     // with a trailing separator
 wstring QuoteArg(const wstring& argument);   // CommandLineToArgvW quoting
 wstring JoinArgs(const std::vector<wstring>& arguments);
 std::vector<wstring> CommandLineArgs();      // without the program name
+// nebula: links. Any page or program can send one, and Windows puts it into the command line as the sender wrote it where
+// %1 stands, so a quote in it makes further words. The command starts with --link so that the starter knows them for a link's.
+wstring LinkOpenCommand(const wstring& starter);
+// The starter's own arguments as they go to the game. Of a link's only one mod's name goes on, as --import
+// nebula://<name>: a letter or digit, then letters, digits, - _ . up to 64. A link with anything else opens nothing.
+std::vector<wstring> StarterArguments(std::vector<wstring> passed);
 
 // ---- paths and files ---------------------------------------------------------------------------------------------
 
