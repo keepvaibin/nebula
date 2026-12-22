@@ -4,6 +4,7 @@
 // scenes drawn at random and on the edges, no allocation once warm, and the Observatory's load under 0.3 ms.
 
 #include "render/core/rt_emitters.h"
+#include "render/core/rt_spine.h"
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <string_view>
 #include <vector>
@@ -1056,6 +1058,98 @@ void test_ring_lights_evenly() {
     expect(candela_off < 0.02, "a ring's links give its candela a metre over its length once");
 }
 
+// The RingBeamer's ring as its mesh is (JumpBeamerBeam: 61 vertices round, a tube of four corners, three matrices) at
+// the fourth frame of its spread, 600 units across its middle, 75 over the floor. Its joints' scales, and draw matrix m
+// joint m + 1.
+struct RingMesh {
+    std::vector<float> positions;
+    std::vector<std::uint32_t> matrices;
+    float joints[4][3][4] = {};
+};
+RingMesh ring_mesh(float turn) {
+    RingMesh ring;
+    for (int n = 0; n <= 60; ++n) {
+        const float a = 6.2831853f * static_cast<float>(n) / 60.0f;
+        const float corner[4][3] = {{16.0f, 0.0f, 1.0f}, {44.365f, 0.0f, 2.0f}, {30.0f, -13.1875f, 0.0f}, {30.0f, 13.1875f, 0.0f}};
+        for (const auto& c : corner) {
+            ring.positions.insert(ring.positions.end(), {c[0] * std::cos(a), c[1], c[0] * std::sin(a)});
+            ring.matrices.push_back(static_cast<std::uint32_t>(c[2]));
+        }
+    }
+    const float flat[4] = {1.0f, 20.01f, 36.34f, 13.975f}, high[4] = {1.0f, 1.52f, 0.456f, 0.456f};
+    for (int j = 0; j < 4; ++j) {
+        const float c = std::cos(turn), s = std::sin(turn);
+        const float rows[3][4] = {{c * flat[j], 0.0f, s * flat[j], 0.0f}, {0.0f, high[j], 0.0f, 75.0f}, {-s * flat[j], 0.0f, c * flat[j], 0.0f}};
+        std::memcpy(ring.joints[j], rows, sizeof(rows));
+    }
+    return ring;
+}
+// (mean light over the disc of `radius`)
+double over_the_disc(const std::vector<galaxy::render::core::RtEmitter>& list, double radius) {
+    double sum = 0.0;
+    int taken = 0;
+    for (int x = -40; x <= 40; ++x) {
+        for (int z = -40; z <= 40; ++z) {
+            if (x * x + z * z <= 1600) {
+                sum += floor_light(list, {radius * x / 40.0, 0.0, radius * z / 40.0});
+                ++taken;
+            }
+        }
+    }
+    return sum / taken;
+}
+
+void test_ring_mesh_lights_evenly() {
+    using namespace galaxy::render::core;
+    double worst[3] = {}, planted[3] = {}, disc = 0.0, disc_points = 1e30, off_round = 0.0;
+    std::size_t links = 0u, spine_points = 0u;
+    for (const float turn : {0.0f, 0.013f, 0.4f, 1.1f, 2.5f}) {
+        const RingMesh ring = ring_mesh(turn);
+        const float min[3] = {-44.365f, -13.1875f, -44.365f};
+        const RtSpine spine = rt_mesh_spine(reinterpret_cast<const std::byte*>(ring.positions.data()),
+                                            reinterpret_cast<const std::byte*>(ring.matrices.data()),
+                                            static_cast<std::uint32_t>(ring.matrices.size()), min, 88.73f);
+        std::vector<float> posed;
+        float rows[3][4] = {};
+        const bool stood = rt_spine_posed(spine, &ring.joints[0][0], 4u, [](std::uint32_t m) { return m + 1u; }, posed, rows);
+        expect(stood, "the ring's spine stands under its joints");
+        if (!stood) {
+            return;
+        }
+        spine_points = posed.size() / 3u;
+        for (std::size_t v = 0; v < spine_points; ++v) {
+            off_round = std::max(off_round, std::fabs(std::hypot(double{posed[3u * v]}, double{posed[3u * v + 2u]}) / 600.0 - 1.0));
+        }
+        const auto chain = rt_glow_chain(reinterpret_cast<const std::byte*>(posed.data()), static_cast<std::uint32_t>(spine_points), 12u, rows);
+        const auto list = lit_chain(chain, 800.0f);
+        // As it stood before (planted): every point under the first matrix's joint, and each cell of it a lamp at a point.
+        std::vector<float> one;
+        for (std::size_t v = 0; v < spine_points; ++v) {
+            for (unsigned r = 0; r < 3u; ++r) {
+                const float (*m)[4] = ring.joints[1];
+                one.push_back(m[r][0] * spine.points[3u * v] + m[r][1] * spine.points[3u * v + 1u] + m[r][2] * spine.points[3u * v + 2u] + m[r][3]);
+            }
+        }
+        const auto wrong = lit_chain(chain_of(one), 800.0f);
+        const auto points = lit_chain(chain_of_points(one), 800.0f);
+        links = std::max(links, chain.size());
+        for (unsigned c = 0; c < 3u; ++c) {
+            worst[c] = std::max(worst[c], round_the_circle(list, 600.0 + 150.0 * c));
+            planted[c] = std::max(planted[c], round_the_circle(wrong, 600.0 + 150.0 * c));
+        }
+        disc = std::max(disc, over_the_disc(list, 960.0));
+        disc_points = std::min(disc_points, over_the_disc(points, 960.0));
+    }
+    std::printf("the RingBeamer's ring mesh, %zu spine points, at most %.3f of its radius off it, %zu links: (most - least) / mean round 600, "
+                "750, 900 units: %.3f %.3f %.3f; all under one joint (planted): %.3f %.3f %.3f; mean over the disc of 960 units %.4f, "
+                "as points under one joint %.4f\n",
+                spine_points, off_round, links, worst[0], worst[1], worst[2], planted[0], planted[1], planted[2], disc, disc_points);
+    expect(off_round < 0.05, "a ring drawn through three joints has its spine on the ring");
+    expect(worst[0] < 0.05 && worst[1] < 0.05 && worst[2] < 0.05, "the ring's own mesh lights the floor evenly round it: within 5 %");
+    expect(planted[2] > 0.2, "the same mesh under one joint (planted) lights it as a star");
+    expect(disc < 1.05 * disc_points, "the floor about the ring is no brighter than the point lamps made it");
+}
+
 // The closed form against the integral it stands for, summed: tilted lines, points under, beside and on the line, the
 // horizon cutting through; and a line of no length is the lamp.
 void test_tube_is_the_integral() {
@@ -1455,6 +1549,7 @@ int main() {
     test_beam_lists_all_it_lights();
     test_chain_turns_with_its_part();
     test_ring_lights_evenly();
+    test_ring_mesh_lights_evenly();
     test_tube_is_the_integral();
     test_rail_and_growing_ring();
     test_core_keeps_its_light();
