@@ -5062,9 +5062,6 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     joint_bound_of(bound, mesh_diagonal);
                     rt_->frame_glow_skinned += bound[3] > 0.0f ? 1u : 0u;
                 }
-                if (bound[3] > 0.0f && std::isfinite(bound[0] + bound[1] + bound[2] + bound[3])) {
-                    rt_->frame_glow_bodies.push_back(bound);
-                }
                 // Its true size as a round glow (core::rt_round_radius): the bound is some three times a ball's radius.
                 float round_radius = 0.0f;
                 if (block.calc_mode == 0u && block.joints != nullptr) {
@@ -5099,6 +5096,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     strength = look.glow[3];
                 }
                 const bool lamp_fits = bound[3] > 0.0f && bound[3] <= core::kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
+                // What a sparkle's owner lights by (rt_drop_owned): a body that shines now and is a lamp, by its true
+                // size. A wide mesh's bound took in the sparkles of everything near it, and left floors unlit.
+                if (lamp_fits && strength != 0.0f) {
+                    rt_->frame_glow_bodies.push_back({bound[0], bound[1], bound[2], std::min(round_radius, 300.0f)});
+                }
                 // The Observatory's star core's own glow (a glow by luminance whose body stands within the landmark lamp's,
                 // rt_takes_lamps): its live colour, its size and its light by its luminance are the landmark lamp's, the
                 // core's one light (a lamp of its own besides lit the plaza twice, in two colours). It makes no lamp here.
