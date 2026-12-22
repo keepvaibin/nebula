@@ -20,6 +20,12 @@ void PlayerModel::setDrawView(u32 view) {
     mDrawPose = mExtraPoses[view + mPoseBuffer];
 }
 
+void PlayerModel::takeNormalsFrom(u32 view) {
+    ModelPose* pFrom = mExtraPoses[view + mPoseBuffer];
+    pFrom->mNormalFrom = nullptr;
+    mDrawPose->mNormalFrom = pFrom;
+}
+
 void PlayerModel::copyAnmMtxBuffer(const PlayerModel* pModel) {
     mAnmMtx = pModel->mAnmMtx;
 }

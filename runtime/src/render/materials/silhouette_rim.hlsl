@@ -15,7 +15,7 @@ struct MaterialConstants {
 
 void material_vertex(NativeVertex v, inout NativeVaryings o) {
     o.color = material.color;
-    o.uv[0] = float4(v.eye_nrm, 0.0);
+    o.uv[0] = float4(native_lit_normal(v), 0.0);  // the normal rows: the pose laid flat borrows his own (PlayerModel)
 }
 
 // The rim's share at a pixel from its eye-space normal and place (the eye at the origin).
