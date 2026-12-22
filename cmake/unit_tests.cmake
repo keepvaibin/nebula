@@ -34,7 +34,8 @@ if(NOT WIN32 AND NOT ANDROID)
     galaxy_test(galaxy_crash_log_tests SOURCES "${galaxy_root}/platform/sdl/crash_log_tests.cpp"
         "${galaxy_root}/platform/sdl/crash_log.cpp")
 endif()
-# The SDL host's waits (galaxy/host_wait.h, P-281): the event pump's block a wake ends, the display clock's sleep.
+# The SDL host's waits (galaxy/host_wait.h, P-281): the event pump's block a wake ends, the display clock's sleep. A
+# scene's load that waits for its pipelines (galaxy/load_wait.h).
 galaxy_test(galaxy_host_wait_tests SOURCES ${rt}/host_wait_tests.cpp)
 # The game's own frame rates by the step rate (galaxy/game_step.h own_frame_rate; Android's vote and display mode).
 galaxy_test(galaxy_game_step_tests SOURCES ${rt}/game_step_tests.cpp)

@@ -174,6 +174,7 @@
 #include "galaxy/frame_due.h"
 #include "galaxy/vsync_grid.h"
 #include "galaxy/first_start_note.h"
+#include "galaxy/load_wait.h"
 #include "galaxy/start_watch.h"
 #include "galaxy/precise_wait.h"
 #if !defined(NEBULA_HOST_RENDERER)
@@ -4386,38 +4387,28 @@ bool scene_textures_wait() {
 
 // NEBULA_OPTION_SCENE_PIPELINES: a loaded scene waits for every pipeline the game has registered so far (its materials')
 // and for the forms the start's set left for a load (PipelineProgress::later, made at no other time), the workers raised
-// to the normal priority meanwhile, at most kScenePipelinesMostMs (a driver that never returns). The loading screen steps
+// to the normal priority meanwhile, for as long as they keep being made (load_wait.h). The loading screen steps
 // meanwhile; play then starts with no creation in flight, so no Present waits for one (present_gate.h). In deterministic
 // mode the frames waited would be the machine's: the game never waits, and the render thread makes them before its next
 // picture instead (drain_pipelines).
-struct ScenePipelinesWait {
-    bool waiting = false;
-    std::chrono::steady_clock::time_point since{};
-};
-ScenePipelinesWait gScenePipelinesWait;
-constexpr int64_t kScenePipelinesMostMs = 60000;
+galaxy::LoadWait gScenePipelinesWait;
 
 bool scene_pipelines_wait() {
-    ScenePipelinesWait& wait = gScenePipelinesWait;
     if (deterministic_mode()) {
         galaxy::render::drain_pipelines();
-        wait.waiting = false;
+        gScenePipelinesWait = {};
         return false;
     }
     const galaxy::render::PipelineProgress progress = galaxy::render::pipeline_progress();
-    const auto now = std::chrono::steady_clock::now();
-    if (!wait.waiting) {
-        wait.waiting = true;
-        wait.since = now;
-    }
-    const int64_t waited = std::chrono::duration_cast<std::chrono::milliseconds>(now - wait.since).count();
     const uint32_t left = progress.left + progress.later;
-    if (left != 0u && waited < kScenePipelinesMostMs) {
+    // The tracer's passes are counted by themselves (rt_shaders.h g_rt_pipelines_made).
+    const uint32_t made = progress.done + galaxy::render::rt::rt_pipelines_made();
+    if (gScenePipelinesWait.waits(left, made, std::chrono::steady_clock::now())) {
         galaxy::render::set_pipelines_hurried(true);
         return true;
     }
     galaxy::render::set_pipelines_hurried(false);
-    wait.waiting = false;
+    const int64_t waited = gScenePipelinesWait.waited().count();
     if (left != 0u) {
         const std::string text = "the scene starts with " + std::to_string(left) + " pipelines still to make (" +
                                  std::to_string(waited) + " ms)";
