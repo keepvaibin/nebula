@@ -1,0 +1,1 @@
+Nebula was not installed: this is not the whole download: the folder support is missing beside install.sh. Unpack the archive again and run install.sh from the folder it made.

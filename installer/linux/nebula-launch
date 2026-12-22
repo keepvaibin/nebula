@@ -10,7 +10,7 @@
 # terminal if there is one, else in a window of the desktop (zenity, kdialog, notify-send, xmessage), else in
 # nebula-message.txt beside this file.
 #
-#   nebula-launch --rollback    go back to the version before the last update
+#   nebula-launch --rollback    go back to the version before the last update; before an older one it asks (--yes: it does not)
 #
 # A prepared game of another form than the version's importer writes (versions/<version>/STORE_VERSION: an update) is
 # prepared again before the game starts, from the disc image it was last prepared from (game-source.txt, which
@@ -57,6 +57,26 @@ stop() {
     tell "$1"
     exit 1
 }
+# A yes or no, in the terminal or a window: $1 says why it is asked, $2 is the question. Anything but yes is no; 2: nobody to ask.
+confirm() {
+    if terminal; then
+        printf '%s\n%s [y/N]: ' "$1" "$2" >&2
+        read -r answer || return 1
+        case $answer in [Yy] | [Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+    fi
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 2
+    if command -v zenity >/dev/null 2>&1; then
+        status=0
+        zenity --question --no-markup --default-cancel --title=Nebula --text="$1 $2" >/dev/null 2>&1 || status=$?
+        if [ "$status" -gt 1 ]; then
+            status=0
+            zenity --question --title=Nebula --text="$1 $2" >/dev/null 2>&1 || status=$?
+        fi
+        [ "$status" -le 1 ] && return "$status"
+    fi
+    command -v kdialog >/dev/null 2>&1 || return 2
+    kdialog --title Nebula --warningyesno "$1 $2" >/dev/null 2>&1
+}
 # A note while something takes long, where a person without a terminal can see it (it does not wait for an answer).
 announce() {
     if terminal; then printf '%s\n' "$1" >&2; return 0; fi
@@ -85,26 +105,48 @@ program=$root/versions/$version/nebula
 data=$root
 [ -f "$root/portable.txt" ] && data=$root/data
 # The prepared game's lock, form and places (installer/linux/nebula-game.sh), in each version's folder since 2.0.0. A version that was
-# gone back to may be older than the file: the other version's is the same.
+# gone back to may hold an older one of the file, or none: a version's that compares versions is taken first.
 helper=
 for folder in "$root/versions/$version" "$root"/versions/*; do
-    [ -f "$folder/nebula-game.sh" ] && helper=$folder/nebula-game.sh && break
+    [ -f "$folder/nebula-game.sh" ] || continue
+    [ -n "$helper" ] || helper=$folder/nebula-game.sh
+    if grep -q '^game_newer()' "$folder/nebula-game.sh"; then
+        helper=$folder/nebula-game.sh
+        break
+    fi
 done
 [ -n "$helper" ] || stop "Nebula is not installed completely: the file $root/versions/$version/nebula-game.sh is missing. Run install.sh again (in the folder you unpacked the download to, in a terminal: ./install.sh)."
 . "$helper"
 
 # --rollback: the version before the last update is the one that starts again. The update kept it, and copied the saves and settings it
-# had to update-backup.
+# had to update-backup; they are copied again now, before the other version starts.
 if [ "${1:-}" = --rollback ]; then
     previous=$(sed -n 's/.*"previous": *"\([^"]*\)".*/\1/p' "$root/current.json")
     [ -n "$previous" ] && [ -x "$root/versions/$previous/nebula" ] || stop "There is no earlier version of Nebula here to go back to."
+    # To an older one only with a yes: it may not read what the newer one saved.
+    if [ "${2:-}" != --yes ] && game_newer "$version" "$previous"; then
+        words="Nebula $previous is older than Nebula $version and may not be able to read saves and settings made by it. Nothing is deleted, and a copy of the saves and settings is kept in $data/update-backup."
+        ! game_stale "$root" "$root/versions/$previous" || words="$words The game files would be prepared again from your disc image."
+        answered=0
+        confirm "$words" "Go back to Nebula $previous?" || answered=$?
+        [ "$answered" != 2 ] || stop "$words To go back all the same, run: nebula-launch --rollback --yes"
+        [ "$answered" = 0 ] || { tell "Nothing was changed: Nebula $version stays." info; exit 0; }
+    fi
     game_lock "$root" || stop "Nebula is being installed, or its game files are being prepared. Try again when that is done."
+    game_keep_player_data "$data" "$version"
     printf '{\n  "version": "%s",\n  "previous": "%s"\n}\n' "$previous" "$version" > "$root/current.json.new" &&
         { sync "$root/current.json.new" 2>/dev/null || sync; } && mv -f "$root/current.json.new" "$root/current.json" ||
         { rm -f "$root/current.json.new"; stop "The version could not be changed: $root/current.json cannot be written. Nebula $version stays."; }
     game_unlock
     words="Nebula $previous starts from now on. Nebula $version is kept; nebula-launch --rollback changes back to it."
-    [ ! -d "$data/update-backup/$previous" ] || words="$words The saves and settings from before the update are in $data/update-backup/$previous."
+    before=
+    for folder in "$data/update-backup/$previous" "$data/update-backup/$previous"_*; do
+        [ -d "$folder" ] || continue
+        case $folder in *.partial) continue ;; esac
+        [ -n "$before" ] && [ "$before" -nt "$folder" ] || before=$folder
+    done
+    [ -z "$before" ] || words="$words The saves and settings from before the update are in $before."
+    [ -z "${game_kept:-}" ] || words="$words Those of now are in $game_kept."
     tell "$words" info
     exit 0
 fi

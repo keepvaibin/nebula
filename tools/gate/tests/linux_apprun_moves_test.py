@@ -118,7 +118,7 @@ def planted(old, new, shared=True):
 
 FAULTS = (
     ("the old game removed before the move", planted('mv "$1/content" "$1/content.old" || return', 'rm -rf "$1/content" || return'), "one_move_fails"),
-    ("content.old never put back", planted('    mv "$1/content.old" "$1/content"\n}', "    true\n}"), "ended_between"),
+    ("content.old never put back", planted('    game_clear "$1/content" && mv "$1/content.old" "$1/content"\n}', "    true\n}"), "ended_between"),
     ("the libraries given to every program", planted("libraries=$appdir", "export LD_LIBRARY_PATH=$appdir; libraries=$appdir", shared=False), "the_image's_libraries"),
 )
 
