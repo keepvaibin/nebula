@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import struct
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -88,6 +89,10 @@ APPIMAGE = base64.b64decode("".join((
 failures = []
 
 
+# What only a program built with the tracer's shaders holds (runtime/src/render/rt/rt_shaders.cpp).
+TRACER = "[dev-shaders] dev/rt_shaders.bin refused"
+
+
 def check(ok, what):
     if not ok:
         failures.append(what)
@@ -108,24 +113,29 @@ def manifest(package, version="2.0.0", size=None, digest=None, asset=None):
     (package.parent / (package.name + ".manifest")).write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
 
 
-def run(folder, profile, installers=()):
+def run(folder, profile, installers=(), more_args=()):
+    # PowerShell keeps a cache under the profile's AppData; without that folder it writes it into the folder it runs in.
+    (profile / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, USERPROFILE=str(profile))
     more = ["-Installer", ",".join(str(folder / name) for name in installers)] if installers else []
     done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TOOL), "-Path", str(folder),
-                           "-SkipDefender", "-SkipSource"] + more, capture_output=True, text=True, env=env)
+                           "-SkipDefender", "-SkipSource"] + more + list(more_args), capture_output=True, text=True, env=env)
     return done.returncode, done.stdout + done.stderr
 
 
-def case(what, build, expect_ok, words=(), installers=(), once=None):
+def case(what, build, expect_ok, words=(), installers=(), once=None, terms=True, more=(), key=False):
     root = pathlib.Path(tempfile.mkdtemp(prefix="release-check-"))
     try:
         profile = root / "profile"
         (profile / ".nebula-release-key").mkdir(parents=True)
-        (profile / ".nebula-release-key" / "private-terms.txt").write_text(TERM + "\n", encoding="utf-8")
+        if key:  # signing is configured where the release key's private file is (only its existence is asked)
+            (profile / ".nebula-release-key" / "nebula-release-private.xml").write_text("planted", encoding="utf-8")
+        if terms:
+            (profile / ".nebula-release-key" / "private-terms.txt").write_text(TERM + "\n", encoding="utf-8")
         folder = root / "dist"
         folder.mkdir()
         build(folder)
-        code, out = run(folder, profile, installers)
+        code, out = run(folder, profile, installers, more)
         ok = code == 0 if expect_ok else code == 1 and all(word in out for word in words)
         if once is not None:
             ok = ok and out.count(once) == 1
@@ -229,11 +239,11 @@ def setup_exe(path, zipped):
 def assembler_labels(folder):
     """The names NASM gives a macro's own labels, as a Mac program's symbol table holds them: no e-mail address."""
     # release-check: allow (a binary's decorated names, made up here)
-    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": b"\0..@900.end\0..@1034.branch_instr\0"}))
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": b"\0..@900.end\0..@1034.branch_instr\0" + TRACER.encode()}))
 
 
 def planted_mail_like_label(folder):
-    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": ("\0..%s\0" % MAIL).encode()}))
+    tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/nebula": ("\0..%s\0%s\0" % (MAIL, TRACER)).encode()}))
 
 
 def clean_setup(folder):
@@ -242,6 +252,85 @@ def clean_setup(folder):
 
 def planted_setup(folder):
     setup_exe(folder / "Nebula-Setup.exe", payload(True))
+
+
+PROGRAM = b"\x7fELF" + b"\0" * 64 + TRACER.encode() + b"\0"
+
+
+def squashfs(files, links):
+    """A SquashFS 4.0 file system of one folder: `files` {name: bytes}, `links` {name: target}. Nothing compressed."""
+    block = 131072
+    data, inodes, entries, number = b"", b"", [], 1
+
+    def header(kind, mode):
+        return struct.pack("<HHHHII", kind, mode, 0, 0, 0, number)
+
+    for name, content in sorted(dict(files, **links).items()):
+        at = len(inodes)
+        if name in links:
+            inodes += header(3, 0o777) + struct.pack("<II", 1, len(content)) + content.encode()
+            entries.append((name, at, 3, number))
+        else:
+            pieces = [content[i:i + block] for i in range(0, len(content), block)]
+            inodes += header(2, 0o755) + struct.pack("<IIII", 96 + len(data), 0xFFFFFFFF, 0, len(content))
+            inodes += b"".join(struct.pack("<I", len(piece) | 1 << 24) for piece in pieces)
+            data += content
+            entries.append((name, at, 2, number))
+        number += 1
+    listing = struct.pack("<III", len(entries) - 1, 0, 1)
+    for name, at, kind, own in entries:
+        listing += struct.pack("<HhHH", at, own - 1, kind, len(name) - 1) + name.encode()
+    root = len(inodes)
+    inodes += header(1, 0o755) + struct.pack("<IIHHI", 0, 2, len(listing) + 3, 0, number + 1)
+
+    def metadata(content):
+        return struct.pack("<H", len(content) | 0x8000) + content
+
+    inode_start = 96 + len(data)
+    directory_start = inode_start + len(metadata(inodes))
+    id_block = directory_start + len(metadata(listing))
+    id_table = id_block + len(metadata(struct.pack("<I", 0)))
+    end = id_table + 8
+    superblock = struct.pack("<IIIIIHHHHHHQQQQQQQQ", 0x73717368, number, 0, block, 0, 1, 17, 0, 1, 4, 0, root, end, id_table,
+                             0xFFFFFFFFFFFFFFFF, inode_start, directory_start, id_block, 0xFFFFFFFFFFFFFFFF)
+    return (superblock + data + metadata(inodes) + metadata(listing) + metadata(struct.pack("<I", 0))
+            + struct.pack("<Q", id_block))
+
+
+def appimage(files, links):
+    """An AppImage of these: the ELF stub of APPIMAGE before a file system made here."""
+    def build(folder):
+        stub = APPIMAGE[:APPIMAGE.index(b"hsqs")]
+        (folder / "Nebula-Linux-x86_64.AppImage").write_bytes(stub + squashfs(files, links))
+    return build
+
+
+def wrong_signature(folder):
+    clean_package(folder)
+    for manifest in folder.glob("*.manifest"):
+        manifest.with_name(manifest.name + ".sig").write_text(base64.b64encode(bytes(256)).decode(), encoding="ascii")
+
+
+def linux(files):
+    """A Linux package of CLEAN's files and these, under its folder."""
+    def build(folder):
+        tar_gz(folder / "Nebula-Linux-x64.tar.gz", dict(CLEAN, **{"Nebula-2.0.0-linux-x64/files/" + n: d for n, d in files.items()}))
+    return build
+
+
+def windows_setup(files):
+    """A Setup whose payload holds these entries beside the game and its starter."""
+    def build(folder):
+        data = io.BytesIO()
+        entries = {"app/Nebula.exe": PROGRAM, "app/NebulaVk.exe": PROGRAM, "app/NebulaD11.exe": b"no tracer on Direct3D 11",
+                   "start/Nebula.exe": b"the starter"}
+        entries.update(files)
+        with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as z:
+            for name, content in entries.items():
+                if content is not None:
+                    z.writestr(name, content)
+        setup_exe(folder / "Nebula-Setup.exe", data.getvalue())
+    return build
 
 
 if os.name != "nt":
@@ -272,7 +361,52 @@ case("a Setup in the folder: an e-mail in a payload entry is found", planted_set
 case("a Setup in the folder and named by -Installer: checked once", planted_setup, False, ["installer Nebula-Setup.exe > app/README.md"],
      installers=["Nebula-Setup.exe"], once="app/README.md: e-mail address")
 
+# The names no release may hold, the tracer in the programs, and a machine without the private terms. The payload's
+# stand-in programs carry no version information, so a Setup that is refused is judged by the words of its refusal.
+case("a test switch in a shipped file", linux({"notes.txt": b"set NEBULA_TEST_ROUTE to play it"}), False, ["test switch at", "NEBULA_TEST_ROUTE"])
+case("the test extension inside the .tar.gz", linux({"libnebula_test_extension.so": b"x"}), False,
+     ["files/libnebula_test_extension.so: a test part"])
+case("the test game half inside Setup's payload", windows_setup({"app/luma-test.dll": b"x"}), False, ["app/luma-test.dll: a test part"])
+case("a unit test program in the folder", lambda folder: (folder / "galaxy_rt_caps_tests.exe").write_bytes(b"MZ"), False,
+     ["galaxy_rt_caps_tests.exe: a test part"])
+case("the game's program file inside the .tar.gz", linux({"disc/main.dol": b"x"}), False, ["files/disc/main.dol: a Nintendo game file"])
+case("a packed game inside a mod inside the .tar.gz", linux({"game.pak": b"x"}), False, ["files/game.pak: a Nintendo game file"])
+case("a game archive inside Setup's payload", windows_setup({"app/data/Mario.arc": b"x"}), False, ["app/data/Mario.arc: a Nintendo game file"])
+case("the Linux program with the tracer", linux({"nebula": PROGRAM}), True)
+case("the Linux program without the tracer", linux({"nebula": b"\x7fELF no shaders"}), False, ["files/nebula: holds no ray tracer"])
+case("Setup's Vulkan program without the tracer", windows_setup({"app/NebulaVk.exe": b"MZ no shaders"}), False,
+     ["app/NebulaVk.exe: holds no ray tracer"])
+if SEVEN_ZIP.is_file():
+    # Symbolic links, as a real AppImage has (.DirIcon, libSDL3.so): Windows lets only some accounts make one.
+    case("an AppImage with symbolic links", appimage({"nebula": PROGRAM, "icon.png": b"png"}, {".DirIcon": "icon.png"}), True)
+    case("a user path as a symbolic link's target", appimage({"nebula": PROGRAM}, {".DirIcon": PLANTED + "/icon.png"}), False,
+         ["AppImage > .DirIcon: user path"])
+    case("the AppImage's program without the tracer", appimage({"nebula": b"\x7fELF no shaders"}, {}), False,
+         ["AppImage > nebula: holds no ray tracer"])
+    case("the test game half inside the AppImage", appimage({"nebula": PROGRAM, "luma-test.so": b"x"}, {}), False,
+         ["AppImage > luma-test.so: a test part"])
+    case("an AppImage with a license text's authors", appimage({"nebula": PROGRAM,
+         "THIRD-PARTY-NOTICES.md": ("zlib (C) Jean-loup Gailly %s\n" % MAIL).encode()}, {}), True)
+    case("an AppImage that unpacks to no program", appimage({"readme.txt": b"x"}, {}), False, ["no program 'nebula'"])
+case("a package not yet signed, where signing is configured", clean_package, False, ["no release-key .sig"], key=True)
+case("a package not yet signed, told so", clean_package, True, key=True, more=["-NotSignedYet"])
+case("a signature that is there and wrong is refused all the same", wrong_signature, False, ["does not verify"], key=True,
+     more=["-NotSignedYet"])
+case("a machine without the private terms", clean_package, False, ["the personal terms were not checked"], terms=False)
+case("a machine without the private terms, told so", clean_package, True, terms=False, more=["-NoPrivateTerms"])
+
+
+def tracer_only_with_shaders():
+    """The text the check asks for is in the code only where the tracer's shaders are built in."""
+    source = (HERE.parents[2] / "runtime" / "src" / "render" / "rt" / "rt_shaders.cpp").read_text(encoding="utf-8")
+    first = source.index("#if defined(GALAXY_RT_SHADERS)\nstatic_assert")
+    with_shaders = source[first:source.index("\n#else\n", first)]
+    check(TRACER in with_shaders and source.count(TRACER) == 1, "rt_shaders.cpp prints the tracer's text only in a build with its shaders")
+
+
+tracer_only_with_shaders()
+
 if failures:
     print("release_check_test.py: FAILED:\n  " + "\n  ".join(failures))
     sys.exit(1)
-print("release_check_test.py: pass (14 planted faults refused, the assembler labels and 1 clean Setup passed)")
+print("release_check_test.py: pass")
