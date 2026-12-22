@@ -2284,7 +2284,7 @@ void test_water_kinds() {
     // water's own backscatter alone (TearDrop's black ball) and a bluer deep.
     const auto never_blue = [](Vec3 d) { return d.z <= d.y * 1.0001f; };
     const auto light_cyan = [&](Vec3 d) { return never_blue(d) && d.y > 3.0f * d.x && d.y >= 0.2f && d.z >= 0.2f; };
-    for (const WaterKind k : {WaterKind::Sea, WaterKind::Cave, WaterKind::Still}) {
+    for (const WaterKind k : {WaterKind::Sea, WaterKind::Fresh, WaterKind::Cave, WaterKind::Still}) {
         check(light_cyan(water_optics(k).deep), "water kinds: deep water is light, cyan and never blue, never black");
     }
     check(!light_cyan({0.0048f, 0.029f, 0.029f}), "water kinds: planted: a black ball of water is refused");
@@ -2293,9 +2293,7 @@ void test_water_kinds() {
               std::fabs(sand.x - kSandAlbedo * std::exp(-2.0f * kLagoonDepth * 0.340f)) < 2e-3f,
           "water kinds: a lagoon over no floor is water over its white sand");
     check(!never_blue({0.03f, 0.296f, 0.356f}), "water kinds: planted: a bluer deep is refused");
-    const Vec3 fresh_deep = water_optics(WaterKind::Fresh).deep;
-    check(std::max({fresh_deep.x, fresh_deep.y, fresh_deep.z}) < 1.6f * std::min({fresh_deep.x, fresh_deep.y, fresh_deep.z}),
-          "water kinds: a fresh stream's deep water near grey");
+    check(!light_cyan({0.04f, 0.06f, 0.055f}), "water kinds: planted: a dark grey fresh water is refused");
     check(water_optics(WaterKind::Still).hue == 0.0f && water_optics(static_cast<WaterKind>(9)).absorb.x == kClearAbsorbRatio.x,
           "water kinds: a ball of still water's loss grey; a kind out of the table the sea's");
 }

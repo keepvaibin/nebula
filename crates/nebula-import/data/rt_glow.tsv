@@ -449,3 +449,24 @@ reversegravitytowerinside/downglight	1.0 0.85 0.65	450
 # lamp it read white over its orange (RTAAA-033). Both lamps 450 (12-11): each is one mesh of many fixtures, lit as a
 # chain of lamps scaled by 2 x a fixture's radius in metres (about 0.5), and at 150 the tower stayed dark.
 reversegravitytowerinside/lambert39	own	450
+# Surfaces the tracer showed glowing that lit nothing (12-22): those whose art is a lamp, a lit sign or an energy
+# barrier. Flat sheets, highlights, halos, water and skies among them give no light and have no row.
+dorayakifortressplanet/barriermat_v	own	600
+piefortress/barriermat_v	own	600
+piefortresslow/barriermat_v	own	600
+teresamansionglaringlighta/lambert3_v_x	own	400
+sandriverglaringlighta/lambert3_v_x	own	400
+ghostshipcaveplanet/teresaroomglaringlight01:lightmat_v_x	own	400
+warppod/lightmat_v	own	150
+astrodomeobservatory/z_spotlight_v	own	150
+heavensdoorappearstepa/appearlightmat_v	own	80
+gravitylightroad/gravitylightmat_v_x	own	150
+gravitylightroad/agravitylightmat_v_x	own	150
+astrocountdownplate/starnumber01_v_x	own	60
+astrocountdownplate/starnumber01_v_x(2)	own	60
+astrostarplatebedroom/stoneflatmat_v_x	own	60
+astrostarplatekitchen/stoneflatmat_v_x	own	60
+astrostarplatemachine/stoneflatmat_v_x	own	60
+astrostarplateobservatory/stoneflatmat_v_x	own	60
+astrostarplatetower/stoneflatmat_v_x	own	60
+astrostarplatewell/stoneflatmat_v_x	own	60
