@@ -54,6 +54,7 @@
 #include "galaxy/mod_log.h"
 #include "galaxy/mod_screens.h"
 #include "galaxy/luma_fs_service.h"
+#include "galaxy/input/key_positions.h"
 #include "galaxy/input/mod_actions.h"
 #include "galaxy/luma.h"
 #include "galaxy/mods.h"
@@ -655,14 +656,10 @@ void sanitize_settings_draft(RenderConfig& render) {
     }
 }
 
-// A binding as the menu shows it: a key by position shows its letter, not the settings file's "Position." form.
+// A binding as the menu shows it: a key by what the keyboard in use prints on it (Z, Q, S, D on a French one).
 std::string menu_bindings(galaxy::input::ControlScheme scheme, const galaxy::input::TargetBindings& bindings) {
-    std::string text = galaxy::input::format_target_bindings(scheme, bindings);
-    constexpr std::string_view prefix = "Position.";
-    for (std::size_t at = text.find(prefix); at != std::string::npos; at = text.find(prefix, at)) {
-        text.erase(at, prefix.size());
-    }
-    return text;
+    return galaxy::input::menu_binding_names(scheme, bindings,
+                                             [](galaxy::input::InputSource source) { return galaxy::host::key_character(source); });
 }
 
 // The declared actions on the scheme being edited (none until the first code mod begins: services/input.md 3).

@@ -9,6 +9,7 @@
 // AppKit is the main thread's: the host's main loop pumps the events here (pump_events), and what other threads ask
 // of the window is done on the main queue.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>  // the keyboard layout (TISCopyCurrentKeyboardLayoutInputSource, UCKeyTranslate)
 #import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -233,6 +234,36 @@ int virtual_key(unsigned short code) noexcept {
         }
     }
     return 0;
+}
+
+// What the keyboard layout in use prints on each letter and punctuation key, by the key at its place (key_character).
+std::array<std::atomic<char16_t>, 256> g_key_characters{};
+
+// Read on the main thread, which text input services ask for, at the start and each time the player picks a layout.
+void read_key_characters() noexcept {
+    std::array<char16_t, 256> found{};
+    TISInputSourceRef const source = TISCopyCurrentKeyboardLayoutInputSource();
+    if (source != nullptr) {
+        CFDataRef const data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+        const auto* const layout = data != nullptr ? reinterpret_cast<const UCKeyboardLayout*>(CFDataGetBytePtr(data)) : nullptr;
+        for (unsigned short code = 0; layout != nullptr && code < 128u; ++code) {
+            const int key = virtual_key(code);
+            if (!((key >= 'A' && key <= 'Z') || (key >= 0xBA && key < 0x100))) {
+                continue;  // the digits and named keys keep their names
+            }
+            UInt32 dead = 0;
+            UniChar typed[4]{};
+            UniCharCount length = 0;
+            if (UCKeyTranslate(layout, code, kUCKeyActionDisplay, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4,
+                               &length, typed) == noErr && length == 1u) {
+                found[static_cast<std::size_t>(key)] = static_cast<char16_t>(typed[0]);
+            }
+        }
+        CFRelease(source);
+    }
+    for (std::size_t i = 0; i < found.size(); ++i) {
+        g_key_characters[i].store(found[i], std::memory_order_relaxed);
+    }
 }
 
 // Called with g_input_mutex held. `position`: the letter at the key's place on a US keyboard (0: not a letter key), which
@@ -1437,6 +1468,9 @@ bool text_wanted() {
 - (void)screensChanged:(NSNotification*)notification {
     galaxy::sdl::read_screens();
 }
+- (void)keyboardLayoutChanged:(NSNotification*)notification {
+    galaxy::sdl::read_key_characters();
+}
 - (void)mouseConnected:(NSNotification*)notification {
     if (@available(macOS 11.0, *)) {
         galaxy::sdl::open_mouse((GCMouse*)notification.object);
@@ -1577,6 +1611,11 @@ bool start() noexcept {
                        name:NSApplicationDidChangeScreenParametersNotification
                      object:nil];
         read_screens();
+        read_key_characters();
+        [center addObserver:g_delegate
+                   selector:@selector(keyboardLayoutChanged:)
+                       name:NSTextInputContextKeyboardSelectionDidChangeNotification
+                     object:nil];
         if (@available(macOS 11.0, *)) {
             [center addObserver:g_delegate selector:@selector(mouseConnected:) name:GCMouseDidConnectNotification object:nil];
             [center addObserver:g_delegate selector:@selector(mouseDisconnected:) name:GCMouseDidDisconnectNotification object:nil];
@@ -2472,6 +2511,12 @@ void note_keyboard_input() noexcept {
 
 // The host's virtual keys are physical places (virtual_key: a letter key is the letter at its place on a US keyboard),
 // as SDL's are, so a letter place is its own key.
+char16_t key_character(input::InputSource source) noexcept {
+    // A Key binding of a letter names the layout's letter already (logical_key_of); everything else names a place.
+    if (source.kind == input::SourceKind::Key && source.code >= 'A' && source.code <= 'Z') return source.code;
+    return galaxy::sdl::g_key_characters[source.code].load(std::memory_order_relaxed);
+}
+
 bool key_opens_home(std::uintptr_t virtual_key) noexcept {
     if (virtual_key == 0u || virtual_key > 0xFFu) return false;
     const input::BindingTable keys = input::key_position_labels(

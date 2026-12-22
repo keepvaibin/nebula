@@ -3,6 +3,9 @@
 #pragma once
 #include "galaxy/input_bindings.h"
 
+#include <string>
+#include <string_view>
+
 namespace galaxy::input {
 // The key ID published by the device adapter at each US letter position.
 struct KeyPositionMap {
@@ -14,6 +17,36 @@ struct KeyPositionMap {
         return position >= 'A' && position <= 'Z' ? keys[position - 'A'] : 0;
     }
 };
+
+// The name a key prints, for the menus: a capital, as UTF-8. Empty for none, a control character, or a letter past
+// Latin-1, which the menus' fonts may not hold (the key is then named as the bindings file names it).
+[[nodiscard]] inline std::string printed_key_name(char16_t c) {
+    if (c <= 0x20 || (c >= 0x7F && c <= 0xA0) || c > 0xFF) return {};
+    if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7)) c = static_cast<char16_t>(c - 0x20);
+    if (c < 0x80) return std::string(1, static_cast<char>(c));
+    return {static_cast<char>(0xC0 | (c >> 6)), static_cast<char>(0x80 | (c & 0x3F))};
+}
+
+// A binding's list as the controls page shows it: a key by what the keyboard in use prints on it (`character`: the host's
+// answer for a Key or KeyPosition source, 0 where the key has a name of its own), every other source as the bindings file
+// names it, without its "Position.".
+template <class Character>
+[[nodiscard]] std::string menu_binding_names(ControlScheme scheme, const TargetBindings& bindings, Character&& character) {
+    std::string text;
+    for (const InputSource& source : bindings) {
+        if (source.empty()) continue;
+        std::string name;
+        if (source.kind == SourceKind::Key || source.kind == SourceKind::KeyPosition) name = printed_key_name(character(source));
+        if (name.empty()) {
+            name = format_input_source(scheme, source);
+            constexpr std::string_view prefix = "Position.";
+            if (name.starts_with(prefix)) name.erase(0, prefix.size());
+        }
+        if (!text.empty()) text += ", ";
+        text += name;
+    }
+    return text.empty() ? std::string("None") : text;
+}
 
 [[nodiscard]] inline KeyboardMouseLevels project_key_positions(KeyboardMouseLevels levels,
                                                                const KeyPositionMap& map) noexcept {
