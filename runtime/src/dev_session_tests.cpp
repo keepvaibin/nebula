@@ -3,6 +3,9 @@
 // Official Dev Mode's session file (dev_session.h): its form, its parent, its age, its place, and the start's take.
 #include "galaxy/dev_session.h"
 #include "galaxy/test_temp.h"
+#if defined(_WIN32)
+#include "galaxy/windows_api.h"
+#endif
 
 #include <cstdio>
 #include <ctime>
@@ -285,7 +288,58 @@ void played_in_place() {
 
 // With one argument it is the taker LumaLink's handshake test starts (dev.rs the_games_own_reader_takes_the_session,
 // LUMALINK_SESSION_TAKER, the gate's lumalink check): the game start's own step on that file, exit 0 when taken.
+#if defined(_WIN32)
+// Starts `program` with `arguments` and waits for it. False: it did not start or did not end with 0.
+bool ran(const fs::path& program, const std::wstring& arguments) {
+    std::wstring command = L"\"" + program.wstring() + L"\" " + arguments;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) return false;
+    DWORD code = 1;
+    const bool waited = WaitForSingleObject(process.hProcess, 30000) == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &code) != FALSE;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return waited && code == 0;
+}
+
+// The AVX2 program runs its x86-64-v2 build in its place on an older CPU: that build's start is the one above both.
+void started_in_place() {
+    const fs::path base = galaxy::test_temp_path("nebula-dev-baseline");
+    std::error_code error;
+    fs::remove_all(base, error);
+    fs::create_directories(base);
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const fs::path program = base / "t.exe", baseline = base / "t-x86-64-v2.exe", other = base / "u-x86-64-v2.exe", said = base / "parent.txt";
+    for (const fs::path& copy : {program, baseline, other}) fs::copy_file(self, copy, error);
+    const auto parent_said = [&said] {
+        std::ifstream in(said);
+        std::uint64_t parent = 0;
+        in >> parent;
+        return parent;
+    };
+    const std::wstring out = L"\"" + said.wstring() + L"\"";
+    check(ran(program, L"--run \"" + baseline.wstring() + L"\" " + out) && parent_said() == GetCurrentProcessId(),
+          "the x86-64-v2 build started by its program: the start is that program's");
+    fs::remove(said, error);
+    check(ran(program, L"--run \"" + other.wstring() + L"\" " + out) && parent_said() != GetCurrentProcessId() && parent_said() != 0,
+          "another program's x86-64-v2 build: its parent stays its parent");
+    fs::remove_all(base, error);
+}
+#endif
+
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    // The copies started_in_place runs: one says its start's parent, one starts another and waits.
+    if (argc == 3 && std::string(argv[1]) == "--say-parent") {
+        std::ofstream(argv[2]) << ds::this_start().parent_pid;
+        return 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "--run") {
+        return ran(argv[2], L"--say-parent \"" + fs::path(argv[3]).wstring() + L"\"") ? 0 : 1;
+    }
+#endif
     if (argc == 2) {
         const ds::Verdict verdict = ds::take(argv[1]);
         if (!verdict.ok) {
@@ -300,6 +354,9 @@ int main(int argc, char** argv) {
     saves();
     reload_requests();
     played_in_place();
+#if defined(_WIN32)
+    started_in_place();
+#endif
     if (failed != 0) {
         std::fprintf(stderr, "%d dev session check(s) failed\n", failed);
         return 1;
