@@ -5017,6 +5017,9 @@ void test_ring_water() {
                 red_kept(depth_, 4000.0f), red_kept(depth_, 2200.0f), red_kept(700.0f, 4000.0f));
     check(red_kept(depth_, 4000.0f) < 0.8f && red_kept(depth_, 2200.0f) > 0.5f, "ring water: thin over the sky it still reads a slight cyan");
     // A swimmer the depth holds behind the surface is no bed: the aim at it would lay him straight over the bent view of him.
+    check(transmit.find("if(stage==0u&&water_body&&first&&segment==0u&&!k.moving){") != std::string::npos &&
+              transmit.find("}elseif(stage==4u){if(got.met&&got.moving){k=got;") != std::string::npos,
+          "water: a swimmer in a ball of water shows where the game draws him");
     check(transmit.find("}elseif(got.met&&!got.moving){") != std::string::npos &&
               transmit.find("k.moving=k.l.hit&&(g_items.Load(g_at.x+k.l.h.item*kItemBytes+4u)&kItemMoves)!=0u;") != std::string::npos,
           "water: the look is aimed at the drawn bed only where that is no swimmer");

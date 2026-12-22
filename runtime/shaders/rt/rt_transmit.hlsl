@@ -1273,6 +1273,12 @@ void transmit_pixel(uint3 id, bool lone) {
                 g_look_under = false;
                 if (stage == 0u) {
                     k = got;
+                } else if (stage == 4u) {
+                    if (got.met && got.moving) {
+                        k = got;
+                        dir = got.dir;
+                    }
+                    break;
                 } else if (got.met && !got.moving) {
                     k = got;
                     if (stage == 3u) {
@@ -1292,6 +1298,20 @@ void transmit_pixel(uint3 id, bool lone) {
                             const float floor_way = clamp(eye_way - look_way, edge_way, kFloorFarthest);
                             shelf_way = edge_way + smoothstep(0.0f, kShelfReach, shelf_off) * (floor_way - edge_way);
                         }
+                    }
+                }
+                // A swimmer in a ball of water stands where the game draws him: bent alone, the lens throws him to the
+                // ball's rim and the player loses sight of himself. One look along the eye's ray, taken only for a mover.
+                if (stage == 0u && water_body && first && segment == 0u && !k.moving) {
+                    const float3 drawn = place_at(int2(id.xy));
+                    const float deep_in = length(drawn) - length(s.at);
+                    if (dot(drawn, drawn) > 0.0f && deep_in > s.skin) {
+                        q_from = from;
+                        q_dir = look;
+                        q_reach = deep_in + kBedSlack;
+                        q_waters = false;
+                        stage = 4u;
+                        continue;
                     }
                 }
                 if (!(way_kind == kWayWater && first)) {
