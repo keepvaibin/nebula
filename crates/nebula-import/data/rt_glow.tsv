@@ -226,11 +226,11 @@ gcapturetarget	0.55 0.70 1.0	250
 # in the world, so they keep it by row, at the strength the class gave them (negative: a luminance); the Bowser Jr.
 # rail's drop light lower, as marked.
 sun	own	-400
-lavabreakcolumn/facemat_v	own	-500
-lavahomevolcanoinnerflow/lavaedgemat_v	own	-500
-lavameteoplanetlow/graund_m_v	own	-500
-lavashelltower/facemat_v	own	-500
-lavashelltower/facemat_v(2)	own	-500
+lavabreakcolumn/facemat_v	own	-300
+lavahomevolcanoinnerflow/lavaedgemat_v	own	-300
+lavameteoplanetlow/graund_m_v	own	-300
+lavashelltower/facemat_v	own	-300
+lavashelltower/facemat_v(2)	own	-300
 lavabegomanplanet/electricraildroplight_v_x	own	-150
 smallmazeplanet/torchlightmat	own	-1000
 smallmazeplanet/torchlightmat(2)	own	-1000
@@ -259,49 +259,49 @@ meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
 # Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
-asteroidblockplanet/lava_v	1.0 0.40 0.10	-500
-bossplanetr50/yougan	1.0 0.40 0.10	-500
-dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-500
-dinopackunflame/lavamat_v	1.0 0.40 0.10	-500
-exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-500
-floaterotakingplanet/lava00_v	1.0 0.40 0.10	-500
+asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
+bossplanetr50/yougan	1.0 0.40 0.10	-300
+dinopackunbattlelv2planet/lava_v	1.0 0.40 0.10	-300
+dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
+exterminatemerameraplanet/lavamat_v	1.0 0.40 0.10	-300
+floaterotakingplanet/lava00_v	1.0 0.40 0.10	-300
 heavensdoorinsideplanetpartsa/sunmat	own	-12
-hellballrotatepartsa/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsb/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsc/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsd/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartse/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsf/lava_v	1.0 0.40 0.10	-500
-hellballrotatepartsg/lava_v	1.0 0.40 0.10	-500
-iceringfireplanet/lava_01_v	1.0 0.40 0.10	-500
+hellballrotatepartsa/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsb/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsc/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsd/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartse/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsf/lava_v	1.0 0.40 0.10	-300
+hellballrotatepartsg/lava_v	1.0 0.40 0.10	-300
+iceringfireplanet/lava_01_v	1.0 0.40 0.10	-300
 koopabattlemapplanet/lavamat_v	own	-27.2
-koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-500
-koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-500
+koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-300
+koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-300
 koopabattlesunplanet/sunmat	own	-27.2
-koopavs3cylinderinsideplanetlow/magma_lod_v	1.0 0.40 0.10	-500
+koopavs3cylinderinsideplanetlow/magma_lod_v	1.0 0.40 0.10	-300
 koopavs3dryiceplanet/sunmat_v	own	-12
 koopavs3holesuninsideplanet/sunmat_v	own	-12
 koopavs3holesunplanet/sunmat_v	own	-12
-koopavs3rotatestepd/lava00_v	1.0 0.40 0.10	-500
-lavaballrisingplanetlava/lava_v	1.0 0.40 0.10	-500
-lavadomedplanet/lavamat_v	1.0 0.40 0.10	-500
-lavadomedplanetlow/lavamat_v	1.0 0.40 0.10	-500
-lavadomedplanetmiddle/lavamat_v	1.0 0.40 0.10	-500
-lavahomeplanet/lavamat_v	1.0 0.40 0.10	-500
-lavahomeplanetlow/lavamat_v	1.0 0.40 0.10	-500
-lavahomevolcanoflow/lavamat	1.0 0.40 0.10	-500
-lavahomevolcanoinnerflow/lavamat_v	1.0 0.40 0.10	-500
-lavajshapeplanet/lava2_v	1.0 0.40 0.10	-500
-lavajshapeplanetlow/lava2_v	1.0 0.40 0.10	-500
-lavameteoplanet/lava_m_v	1.0 0.40 0.10	-500
-lavameteoplanetlow/lava_m_v	1.0 0.40 0.10	-500
-lavameteoplanetmiddle/lava_m_v	1.0 0.40 0.10	-500
-lavarotateplanet/lavamat_v	1.0 0.40 0.10	-500
-lavarotateplanetlow/lavamat_v	1.0 0.40 0.10	-500
-lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-500
-lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-500
-reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-500
-reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-500
+koopavs3rotatestepd/lava00_v	1.0 0.40 0.10	-300
+lavaballrisingplanetlava/lava_v	1.0 0.40 0.10	-300
+lavadomedplanet/lavamat_v	1.0 0.40 0.10	-300
+lavadomedplanetlow/lavamat_v	1.0 0.40 0.10	-300
+lavadomedplanetmiddle/lavamat_v	1.0 0.40 0.10	-300
+lavahomeplanet/lavamat_v	1.0 0.40 0.10	-300
+lavahomeplanetlow/lavamat_v	1.0 0.40 0.10	-300
+lavahomevolcanoflow/lavamat	1.0 0.40 0.10	-300
+lavahomevolcanoinnerflow/lavamat_v	1.0 0.40 0.10	-300
+lavajshapeplanet/lava2_v	1.0 0.40 0.10	-300
+lavajshapeplanetlow/lava2_v	1.0 0.40 0.10	-300
+lavameteoplanet/lava_m_v	1.0 0.40 0.10	-300
+lavameteoplanetlow/lava_m_v	1.0 0.40 0.10	-300
+lavameteoplanetmiddle/lava_m_v	1.0 0.40 0.10	-300
+lavarotateplanet/lavamat_v	1.0 0.40 0.10	-300
+lavarotateplanetlow/lavamat_v	1.0 0.40 0.10	-300
+lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-300
+lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
+reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
+reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
 koopafire/fire_v_x	1.0 0.50 0.15	903
 koopaplatedamage/lavamat_v	own	-9.8
 electricball/lightmat	0.60 0.80 1.0	399
