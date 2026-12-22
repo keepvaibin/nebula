@@ -680,6 +680,73 @@ fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit
     Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
 
+/// The gains in stops the cook lays on a model's vertices (RTGN): what the finished surfaces are read through.
+pub(super) fn cooked_stops(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<Vec<Vec<f64>>> {
+    Ok(made_of(model, laid, tables, written)?.1)
+}
+
+// shade_core.hlsli kShadeBaseMost.
+const SHADE_BASE_MOST: f64 = 0.9;
+
+/// The mean colour a finished record shows over its material, linear, as the renderer reads it (the census judges it):
+/// its art over the model's maps and vertex colours, and where the art reads the vertex colour the cooked gain over that
+/// (rt_shade.hlsli: `look * clean`). None: the record's map is none of the material's.
+pub(super) fn finished_colour(art: &Art, material: usize, s: &materials_table::Surface, maps: &[[u64; 2]], lit: bool, gains: &[Vec<f64>], share: f64) -> Option<[f64; 3]> {
+    let (points, _) = art.points(material, FIT_POINTS);
+    let slot = s.texture[0];
+    let picture = if slot & NO_TEXTURE == NO_TEXTURE {
+        None
+    } else {
+        let want = *maps.get((slot & NO_TEXTURE) as usize)?;
+        let mut read = BTreeSet::new();
+        art.split.art[..3].iter().for_each(|&id| art.split.full.maps(id, &mut read));
+        let found = read.into_iter().map(|f| (f.map, f.coord)).find(|&(map, coord)| {
+            let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
+            let held = texture_slot(u32::from(map), source.saturating_sub(4).min(7), art.laid.picture(art.m, map).map_or([1, 1], |p| p.1));
+            held & !NO_TEXTURE == slot & !NO_TEXTURE && map_hashes(art, map) == Some(want)
+        });
+        Some(found?)
+    };
+    let gained = s.art.vertex_on_map || s.art.vertex_on_base;
+    let mut sum = [0.0; 3];
+    for (shape, at) in &points {
+        let (mut vertex, mut clean) = ([0.0; 3], 0.0);
+        for (&v, weight) in at.corner.iter().zip(at.share) {
+            let own = art.colours(&art.laid.meshes[*shape], v)[0];
+            (0..3).for_each(|k| vertex[k] += own[k] * weight);
+            let stops = gains.get(*shape).and_then(|g| g.get(v)).filter(|_| gained).map_or(0.0, |&stops| stops);
+            clean += 2f64.powf(stops * share) * weight;
+        }
+        let mut texel = [1.0; 3];
+        if let Some((map, coord)) = picture {
+            if let Some((p, wrap)) = art.laid.picture(art.m, map) {
+                let t = p.at(art.coordinate(*shape, coord, at), wrap);
+                texel = [t[0], t[1], t[2]];
+            }
+        }
+        let mut c = if lit { s.art.at(texel, vertex) } else { s.art.light_at(texel, vertex) }.map(|v| f64::from(v) * clean);
+        // As the tracer holds it (rt_shade.hlsli, pbr_within): the whole colour comes down until no channel passes what an
+        // albedo may be (shade_core.hlsli kShadeBaseMost), or 1 where it is a metal's reflectance. Light is not held.
+        if lit {
+            let most = if s.metalness < 0.5 { SHADE_BASE_MOST } else { 1.0 };
+            let strongest = c.iter().fold(0.0f64, |a, &v| a.max(v));
+            if strongest > most {
+                c = c.map(|v| v * most / strongest);
+            }
+        }
+        (0..3).for_each(|k| sum[k] += c[k] / points.len() as f64);
+    }
+    Some(sum)
+}
+
+/// The two hashes of a material's map, as a record's maps name it.
+fn map_hashes(art: &Art, map: u8) -> Option<[u64; 2]> {
+    let ir = art.laid.ir;
+    let n = *art.m.textures.get(usize::from(map))? as usize;
+    let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
+    Some([long(record, 32), long(record, 40)])
+}
+
 /// A cooked surface, its maps still the model's own.
 struct Made {
     material: u32,
