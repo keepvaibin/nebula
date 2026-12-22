@@ -274,7 +274,15 @@ pub fn stages_to_cook<'s>(files: &[crate::cook::PakFile], stages: &[&'s str]) ->
         return Ok(Vec::new());
     }
     if !missing.is_empty() {
-        bail!("the disc carries {} of the {} stages: {} not on it", stages.len() - missing.len(), stages.len(), missing.join(", "));
+        const NAMED: usize = 5;
+        let more = missing.len().saturating_sub(NAMED);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        bail!(
+            "this disc is not complete: {} of the game's {} stage files are not on it ({}{more}). Make the game file from a complete copy of your disc.",
+            missing.len(),
+            stages.len(),
+            missing[..missing.len().min(NAMED)].join(", ")
+        );
     }
     Ok(stages.to_vec())
 }
@@ -345,7 +353,24 @@ mod tests {
         // Planted: a disc lacking one stage's archive is refused, naming it.
         let some = [file("StageData/AstroDome.arc")];
         let error = stages_to_cook(&some, &stages).unwrap_err().to_string();
-        assert!(error.contains("1 of the 2") && error.contains("StageData/BeachBowlGalaxy.arc"), "{error}");
+        assert!(error.contains("1 of the game's 2") && error.contains("StageData/BeachBowlGalaxy.arc"), "{error}");
+    }
+
+    #[test]
+    fn a_disc_lacking_stages_is_refused_before_anything_is_cooked() {
+        // A disc's description only: a file table with StageData/AstroDome.arc and none of the other stages' files.
+        let node = |folder: u32, name: u32, first: u32, second: u32| {
+            [(folder << 24 | name).to_be_bytes(), first.to_be_bytes(), second.to_be_bytes()].concat()
+        };
+        let mut fst = [node(1, 0, 0, 3), node(1, 1, 0, 3), node(0, 11, 0, 4)].concat();
+        fst.extend_from_slice(b"\0StageData\0AstroDome.arc\0");
+        let system = crate::cook::SystemArea { fst_offset: 0, fst_size: fst.len(), bytes: fst };
+        let output = std::env::temp_dir().join(format!("nebula-lacking-stages-{}.pak", std::process::id()));
+        let mut read = |file: &crate::cook::PakFile| -> Result<Vec<u8>> { panic!("{} was read from a disc that lacks stages", file.path) };
+        let mut stats = crate::cook::Stats::default();
+        let error = crate::cook::write_cooked_pak(&system, &mut read, &output, &mut |_, _| true, &mut stats).unwrap_err().to_string();
+        assert!(error.contains("this disc is not complete") && error.contains("StageData/"), "{error}");
+        assert!(!output.exists(), "no game file is left behind");
     }
 
     #[test]
