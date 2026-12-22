@@ -768,4 +768,16 @@ mod tests {
         assert!(under_the_start(&below, &[("One", [0.0, 0.0, 1.0], None)])[0].contains("-0.62"), "planted: Bubble Blast's old sun");
         assert!(under_the_start(&below, &[])[0].contains("no start"), "planted: a stage nobody measured");
     }
+
+    /// A lamp of rt_glow.tsv at the level that floods its hall (Ghostly's blue candle stands: walls and tiles lost their
+    /// colours, the stone Bowser black).
+    fn floods(table: &str) -> bool {
+        table.lines().filter(|l| l.starts_with("phantomcandlestand\t")).all(|l| l.split('\t').nth(2).is_none_or(|v| v.trim().parse::<f32>().is_ok_and(|cd| cd > 60.0)))
+    }
+
+    #[test]
+    fn the_blue_candle_stands_do_not_flood_their_hall() {
+        assert!(!floods(include_str!("../../data/rt_glow.tsv")), "phantomcandlestand is above 60 candela, or has no row");
+        assert!(floods("phantomcandlestand\t0.55 0.75 1.0\t150\n"), "planted: the level that flooded the hall");
+    }
 }
