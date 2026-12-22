@@ -286,6 +286,8 @@ bool RenderCore::initialize(int w, int h) {
         renderer_.shutdown();
         return false;
     }
+    // Before the first picture, so a run that starts in Enhanced or Ray Traced makes each with its levels at once.
+    texture_store_.follow_made_levels(get_render_config().enhanced_lighting || rt::rt_wanted());
     boot_step("frame reads and texture cache");
 
     registries_.initialize(renderer_.device(), device_gate_);
@@ -2403,6 +2405,9 @@ void RenderCore::apply_list_ops(core::RegistryOps& registry, std::shared_ptr<Tex
         const core::Registries::TableCounts tables = registries_.table_counts();
         std::fprintf(stderr, "[render] texture tables: %u live, %u retired (%llu released since the start)\n", tables.live,
                      tables.retired, static_cast<unsigned long long>(tables.retirements));
+        const TextureStore::BudgetStats held = texture_store_.budget_stats();
+        std::fprintf(stderr, "[render] textures: %u resident, %llu KB; made levels on the card for %u of %u\n", held.resident,
+                     static_cast<unsigned long long>(held.resident_bytes >> 10u), held.made_held, held.made);
 #if !defined(NEBULA_GPU_VULKAN) && !defined(NEBULA_GPU_METAL) && !defined(NEBULA_GPU_D3D11)
         // The same 600 frames: where the process's video memory is (the renderer adds its own targets, rings and heaps).
         Renderer::VideoMemoryOutside outside;
@@ -2536,6 +2541,8 @@ void RenderCore::begin_walk_frame(ListEntry& entry) {
     }
     display_pictures_.begin_frame(renderer_.frame_slot(), kFramesInFlight);
     texture_store_.begin_frame(renderer_.frame_slot(), kFramesInFlight);
+    // The levels the cook made are on the card while the look reads them (the walk's native_look).
+    texture_store_.follow_made_levels(enhanced_lighting_ || rt::rt_wanted());
     enforce_video_memory();
     // New textures upload through this frame's command list.
     renderer_.attach_texture_uploads(texture_store_);

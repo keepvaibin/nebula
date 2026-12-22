@@ -21,6 +21,8 @@
 namespace {
 
 using namespace galaxy::render::core;
+using galaxy::render::TexWrap;
+using galaxy::render::TextureSampler;
 
 int failures = 0;
 
@@ -500,39 +502,68 @@ void fog_range_as_the_game() {
 
 }  // namespace
 
-// Enhanced and Ray Traced sample the cook's made levels; Original keeps to the first (the console's draws). The walker builds
-// every sampler through keeps_first_level, and a sampler table built in one look is stale in the other.
+// Enhanced and Ray Traced sample the cook's made levels; Original keeps to the first (the console's draws). The disc held
+// one level of such a picture, so the game's own sampler for it reads the first only: every sampler builder asks
+// take_made_levels with the look, and a sampler table built in one look is stale in the other.
 void made_levels_follow_the_look() {
-    check(keeps_first_level(true, false), "Original: a record with made levels keeps to its first level");
-    check(!keeps_first_level(true, true), "Enhanced and Ray Traced sample the made levels (trilinear, anisotropic)");
-    check(!keeps_first_level(false, false) && !keeps_first_level(false, true), "levels the game authored are sampled in every look");
+    // The sampler the importer writes for the 6,713 model maps whose levels it made: linear, the first level only.
+    const auto games = [](TexWrap s, TexWrap t) {
+        TextureSampler mode;
+        mode.wrap_s = s;
+        mode.wrap_t = t;
+        mode.min_linear = mode.mag_linear = true;
+        mode.anisotropy = 1u;
+        return mode;
+    };
+    const auto taken = [&](TextureSampler mode, bool generated, bool native) {
+        take_made_levels(mode, generated, native);
+        return mode;
+    };
+    const TextureSampler ground = games(TexWrap::Repeat, TexWrap::Repeat);
+    for (const TextureSampler& tiling : {ground, games(TexWrap::Mirror, TexWrap::Repeat), games(TexWrap::Mirror, TexWrap::Mirror)}) {
+        const TextureSampler read = taken(tiling, true, true);
+        check(read.mip == 2u && read.min_lod == 0.0f && read.max_lod >= 16.0f,
+              "Enhanced and Ray Traced read a tiling map's made levels, between levels");
+        check(read.wrap_s == tiling.wrap_s && read.wrap_t == tiling.wrap_t && read.min_linear && read.mag_linear,
+              "its wraps and filters stay the game's");
+        check(taken(tiling, true, false) == tiling, "Original: the game's sampler, the first level only");
+    }
+    // Levels the game asked of a map that has only made ones: Original keeps to the first.
+    TextureSampler asked = ground;
+    asked.mip = 2u;
+    asked.max_lod = 4.0f;
+    check(taken(asked, true, false).max_lod == 0.0f, "Original: a record with made levels keeps to its first level");
+    // Held at an edge (eyes, toon ramps, highlights, decals) or point-sampled: the first level in every look.
+    for (const TextureSampler& held : {games(TexWrap::Clamp, TexWrap::Clamp), games(TexWrap::Repeat, TexWrap::Clamp),
+                                       games(TexWrap::Clamp, TexWrap::Mirror)}) {
+        check(taken(held, true, true) == held, "a map held at an edge stays on its first level");
+    }
+    TextureSampler point = ground;
+    point.min_linear = false;
+    check(taken(point, true, true) == point, "a point-sampled map stays on its first level");
+    check(taken(ground, false, true) == ground && taken(ground, false, false) == ground,
+          "levels the game authored are sampled as its sampler asks, in every look");
     check(sampler_generation_in(7u, true) != sampler_generation_in(7u, false), "a look change makes the sampler tables stale");
     check(sampler_generation_in(7u, true) != sampler_generation_in(8u, true), "a generation change too");
 #ifdef GALAXY_DRAW_WALKER_CPP
     std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     check(!text.empty(), "draw_walker.cpp is read");
-    std::size_t sites = 0, at = 0;
-    while ((at = text.find("keeps_first_level(handle.generated_mips, native_look)", at)) != std::string::npos) {
-        ++sites;
-        ++at;
-    }
-    std::size_t calls = 0;
-    at = 0;
-    while ((at = text.find("keeps_first_level(", at)) != std::string::npos) {
-        ++calls;
-        ++at;
-    }
+    const auto count_of = [&text](const char* what) {
+        std::size_t count = 0, at = 0;
+        while ((at = text.find(what, at)) != std::string::npos) {
+            ++count;
+            ++at;
+        }
+        return count;
+    };
     // The raster's two sampler builders and the tracer's list pairs where the draws bind tables of their own.
-    check(sites >= 3u && sites == calls, "every sampler builder asks keeps_first_level with the look");
-    check(text.find("if (handle.generated_mips) {") == std::string::npos, "no sampler keeps to the first level for every look");
-    std::size_t looks = 0;
-    at = 0;
-    while ((at = text.find("sampler_generation_in(renderer_.sampler_generation(), native_look)", at)) != std::string::npos) {
-        ++looks;
-        ++at;
-    }
-    check(looks == 2u, "both caches key their samplers by the look");
+    check(count_of("take_made_levels(mode, handle.generated_mips, native_look);") >= 3u,
+          "every sampler builder asks take_made_levels with the look");
+    check(count_of("handle.generated_mips") == count_of("take_made_levels(mode, handle.generated_mips, native_look);"),
+          "no sampler judges made levels by itself");
+    check(count_of("sampler_generation_in(renderer_.sampler_generation(), native_look)") == 2u,
+          "both caches key their samplers by the look");
 #endif
 }
 
