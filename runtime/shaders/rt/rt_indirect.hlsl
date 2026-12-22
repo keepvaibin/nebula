@@ -139,7 +139,7 @@ void indirect_at(int2 pixel, int2 size) {
     const uint2 id = uint2(pixel);
     const float4 guide = g_guide.Load(here);
     if (guide.a == 0.0f || (uint(g_material.Load(here).b * 255.0f + 0.5f) & kSurfaceEmissive) != 0u) {
-        write_nothing(id, kNoOccluder);  // the sky, or a surface that shows itself: takes no light
+        write_nothing(id, -1.0f);  // the sky, or a surface that shows itself: takes no light, and none beside it may read one here
         return;
     }
     rt_shade_begin(g_pass.w);

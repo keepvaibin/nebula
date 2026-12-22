@@ -862,6 +862,22 @@ bool a_history_is_as_long_at_any_rate() {
                        "at 60 pictures a second thirty frames, five, the sun's twenty and a lamp's twenty");
 }
 
+// What stands beside a pixel is no light of its own. A glowing pixel has no bounce sample (written as a white one it was mixed into the lit pixels beside
+// it, a pale halo along every glowing edge); and at an edge the last pass fills the neighbours of another surface with the mean of those of the pixel's
+// own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). Planted: both as they were.
+bool no_neighbour_stands_in_for_the_pixel() {
+    const std::string indirect = shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
+    const auto none = [](const std::string& text) { return holds(text, "kSurfaceEmissive) != 0u) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);"); };
+    const auto fills = [](const std::string& text) {
+        const std::string pass = body(text, "void settle_pixel(");
+        return holds(pass, "near_d[fill] = others_d / others;") && holds(pass, "near_s[fill] = others_s / others;") && holds(pass, "if (fill != 4 && !there[fill])");
+    };
+    std::string white = indirect, copies = last;
+    const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("near_d[fill] = others_d / others;");
+    bool ok = expect(at != std::string::npos && none(indirect) && !none(white.replace(at, 25u, "write_nothing(id, kNoOccluder);")), "rt_indirect.hlsl: a glowing pixel hands no light to those beside it");
+    return ok & expect(from != std::string::npos && fills(last) && !fills(copies.erase(from, 33u)), "rt_denoise_postblur.hlsl: at an edge a speck is measured against its own surface");
+}
+
 // Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_reflect_out.hlsl
 // multiplies the one specular signal by that once; the one diffuse signal holds the lamps' and the bounce's light, and the composite adds no lamp
 // beside it; a hit the screen shows takes that light and none of the grid's lamps after it. Planted: the lamps added again beside it.
@@ -1996,6 +2012,7 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
+    ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= a_reflections_history_goes_with_its_image();

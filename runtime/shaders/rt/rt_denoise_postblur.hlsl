@@ -92,12 +92,30 @@ void settle_pixel(uint2 id, int2 size) {
     const int3 here = int3(pixel, 0);
     const float4 guide = g_guide.Load(here), diffuse = g_diffuse.Load(here), specular = g_specular.Load(here);
     const float hit = g_specular_hit.Load(here).a;
-    float3 near_d[9], near_s[9];
+    float3 near_d[9], near_s[9], others_d = float3(0.0f, 0.0f, 0.0f), others_s = others_d;
+    bool there[9];
+    float others = 0.0f;
     [unroll] for (int k = 0; k < 9; ++k) {
         const int2 at = pixel + int2(k % 3 - 1, k / 3 - 1);
         const bool own = k == 4 || any(at < 0) || any(at >= size) || !rt_same_surface_now(guide, g_guide.Load(int3(at, 0)));
         near_d[k] = own ? diffuse.rgb : g_diffuse.Load(int3(at, 0)).rgb;
         near_s[k] = own ? specular.rgb : g_specular.Load(int3(at, 0)).rgb;
+        there[k] = !own;
+        if (!own) {
+            others_d += near_d[k];
+            others_s += near_s[k];
+            others += 1.0f;
+        }
+    }
+    // Where a neighbour is another surface the mean of those that are its own stands in: as copies of the pixel a speck beside an edge was its
+    // own neighbour, and passed.
+    [branch] if (others > 0.5f && others < 7.5f) {
+        [unroll] for (int fill = 0; fill < 9; ++fill) {
+            if (fill != 4 && !there[fill]) {
+                near_d[fill] = others_d / others;
+                near_s[fill] = others_s / others;
+            }
+        }
     }
     float3 shown_d = diffuse.rgb, shown_s = specular.rgb;
     float keep_d = 0.0f, keep_s = 0.0f;
