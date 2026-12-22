@@ -1044,6 +1044,18 @@ void no_hand_floor(const std::string& golden) {
     expect(lifted.empty(), "no stage's light is raised or dimmed by hand: " + lifted);
 }
 
+// The Star Festival's night is what its row says: no list in the program lays another sun or sky over the table's (one
+// did, five times weaker than the row read).
+void the_star_festivals_night(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    const std::string text{std::istreambuf_iterator<char>(table), std::istreambuf_iterator<char>()};
+    RtStageTable rows;
+    rows.read(text);
+    const RtStage* night = rows.find(rt_stage_hash("PeachCastleGardenGalaxy"));
+    expect(night != nullptr && night->sun_gain == 0.42f && night->sky_gain == 0.55f && night->ambient_gain == 1.0f,
+           "the castle garden's night is its row's numbers");
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -1062,6 +1074,7 @@ int main(int count, char** arguments) {
     the_sky_tilt(arguments[1]);
     the_air_is_thin(arguments[1]);
     no_hand_floor(arguments[1]);
+    the_star_festivals_night(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
     a_ramp_between_two_colours();
