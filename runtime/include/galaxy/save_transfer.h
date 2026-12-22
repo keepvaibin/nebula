@@ -52,6 +52,7 @@ enum class Error : std::int32_t {
     kTooLarge,      // a file, an entry or the source past its bound
     kNoSaves,       // a zip or folder without a Super Mario Galaxy save; export: no save to export
     kIo,            // the file system refused a read, write or move
+    kNewerHere,     // import: the save it would replace is a newer Nebula's, which is never moved away
 };
 
 // What a source is, as read.
@@ -131,6 +132,8 @@ void copy_left_console_save(const std::filesystem::path& from_root, const std::f
 
 // Whether committing `plan` replaces a save the save root holds (ask the player first).
 [[nodiscard]] bool replaces_saves(const ImportPlan& plan, const std::filesystem::path& save_root) noexcept;
+// Whether it would move away a save a newer Nebula wrote: commit_import refuses that (kNewerHere), so say so at once.
+[[nodiscard]] bool newer_save_in_place(const ImportPlan& plan, const std::filesystem::path& save_root) noexcept;
 
 // Whether `source`, read as `plan`, is a save, so that a file dropped on the window or opened with the game goes to the
 // save import rather than the mod or Mii import: a file named GameData.bin or Nebula.sav, a file of a save's own form
@@ -180,7 +183,9 @@ struct ExportResult {
 
 // The running game's save root and release ("RMGE"), for the settings' SAVES rows: the host sets them once the disc
 // is open. Empty before, and in a run without a save folder.
-void set_game_saves(const std::filesystem::path& save_root, std::string_view code);
+// `of_mod`: the root is a mod's own save folder (the game plays that save, so export and import act on it alone).
+void set_game_saves(const std::filesystem::path& save_root, std::string_view code, bool of_mod = false);
+[[nodiscard]] bool game_saves_of_mod();
 [[nodiscard]] std::filesystem::path game_save_root();
 [[nodiscard]] std::string game_code();
 

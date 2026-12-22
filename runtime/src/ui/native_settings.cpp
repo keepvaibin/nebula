@@ -2362,6 +2362,7 @@ const char* saves_import_text(const galaxy::save_transfer::ImportPlan& plan) {
     if (plan.kind == galaxy::save_transfer::Kind::kDatelSave) return "ACTION REPLAY SAVES CANNOT BE READ";
     switch (plan.error) {
     case Error::kNewerVersion: return "THIS SAVE IS FROM A NEWER VERSION OF NEBULA";
+    case Error::kNewerHere: return "YOUR SAVE IS FROM A NEWER VERSION OF NEBULA. UPDATE NEBULA TO IMPORT A SAVE";
     case Error::kDamaged: return "THIS SAVE IS DAMAGED";
     case Error::kWrongGame: return "THIS SAVE IS FROM ANOTHER GAME";
     case Error::kWrongRegion: return "THIS FILE HAS NO SAVE FOR THIS VERSION OF THE GAME";
@@ -2533,6 +2534,11 @@ void begin_saves_import(const std::filesystem::path& file, galaxy::save_transfer
     const std::lock_guard<std::mutex> lock(s_saves_mutex);
     ++s_saves_generation;
     if (plan->error != galaxy::save_transfer::Error::kNone) {
+        end_saves_import_locked(saves_import_text(*plan));
+        return;
+    }
+    if (galaxy::save_transfer::newer_save_in_place(*plan, root)) {
+        plan->error = galaxy::save_transfer::Error::kNewerHere;
         end_saves_import_locked(saves_import_text(*plan));
         return;
     }
@@ -6147,6 +6153,7 @@ public:
         state.choosing_miis = s_mii_dialog_open.load(std::memory_order_acquire);
         state.folders_open = host_window::folders_open();
         state.saves_offered = !galaxy::save_transfer::game_save_root().empty() && !galaxy::save_transfer::game_code().empty();
+        state.saves_of_mod = galaxy::save_transfer::game_saves_of_mod();
         state.saves_step = s_saves_step.load(std::memory_order_acquire);
         {
             const std::lock_guard<std::mutex> lock(s_saves_mutex);

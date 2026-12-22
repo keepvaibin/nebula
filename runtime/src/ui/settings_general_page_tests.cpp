@@ -33,6 +33,7 @@ public:
     mutable galaxy::ui::SaveImportTargets targets{};
     mutable unsigned stepped = 0;
     mutable int action = -1;
+    bool of_mod = false;
     std::vector<std::string_view> drawn;  // the columns the disc's fonts draw; empty: all
     galaxy::ui::GeneralPageState query(const galaxy::RuntimeSettings& settings) const override {
         galaxy::ui::GeneralPageState state;
@@ -48,6 +49,7 @@ public:
         state.focus_loss_offered = focus_offered;
         state.discord_offered = discord_offered;
         state.saves_offered = saves;
+        state.saves_of_mod = of_mod;
         state.saves_step = step;
         state.saves_replace = replace;
         state.saves_import_status = status;
@@ -211,6 +213,14 @@ int main() {
         check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::ExportSaves), "export saves action");
         row(rows, "SAVES FOLDER").press(render, 0);
         check(host.action == static_cast<int>(galaxy::ui::GeneralPageAction::OpenSaveFolder), "saves folder action");
+        // A mod that keeps its own saves (row 793): the rows say whose save they act on.
+        host.of_mod = true;
+        rows = galaxy::ui::general_page(runtime, runtime, host);
+        for (const char* label : {"IMPORT SAVES", "EXPORT SAVES"}) {
+            check(row(rows, label).help.find(". THIS IS THE SAVE OF THE MOD IN PLAY. YOUR MAIN SAVE IS NOT TOUCHED") != std::string::npos,
+                  "the save rows name the mod's save");
+        }
+        host.of_mod = false;
         host.status = "THIS SAVE IS DAMAGED";
         rows = galaxy::ui::general_page(runtime, runtime, host);
         check(row(rows, "IMPORT SAVES").help == "THIS SAVE IS DAMAGED", "an import's result is the row's help");
