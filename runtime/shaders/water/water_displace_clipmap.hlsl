@@ -36,7 +36,7 @@ struct DisplaceConstants {
     float quad;           // the ring's quad, or a surface's mean edge: units
     uint vertex_count;
     float2 eye;           // the eye in the frame plane
-    float bowl_clock;     // the swell's clock (the waves' own) and its share (0: a still sea)
+    float bowl_clock;     // the swell's clock (the waves' own) and its share (0: a still sea); OceanRing: its waves' `turns` (ring_height)
     float bowl_share;
     float4 ring_wave;     // OceanRing: theta1, theta2, height1, height2 (WaterPoint)
     float ring_rate;      // OceanRing: the point's mHeight
@@ -123,14 +123,16 @@ struct Detail {
 // The sea at plane place `p` over a bed `depth` units down (water_common.hlsli), as a mesh of `spacing` units holds it.
 Detail sea_at(float2 p, float depth, float spacing) {
     const float3 heights = sea_heights(p, g_displace.waves, depth, g_displace.k_mean.xyz);
-    const float4 shift = sea_shift(g_cascade_displacement, g_wrap, g_displace.tile.xyz, heights, p, spacing);
+    const SeaPlace place = sea_place(p);
+    const float4 shift = sea_shift(g_cascade_displacement, g_wrap, g_displace.tile.xyz, heights, place, spacing);
     Detail d;
     d.displacement = shift.xyz;
     d.jacobian = shift.w;
     d.slopes = float2(0.0f, 0.0f);
     [unroll] for (uint c = 0; c < kCascades; ++c) {
-        d.slopes += heights[c] * sea_slope(g_cascade_slopes, g_wrap, g_displace.tile[c], c, p, sea_lod(spacing, g_displace.tile[c]));
+        d.slopes += heights[c] * sea_slope(g_cascade_slopes, g_wrap, g_displace.tile[c], c, place.at, sea_lod(spacing, g_displace.tile[c]));
     }
+    d.slopes = sea_by_place(place, d.slopes);
     return d;
 }
 
@@ -204,11 +206,13 @@ void displace_surface(uint3 id : SV_DispatchThreadID) {
     float h0 = 0.0f, bank = 1.0f;
     if (g_displace.kind == kKindRing) {
         float slope;
-        bank = ring_bank(v.across, ring_bank_of(v.normal), slope);
+        const float half_ = ring_bank_of(v.normal);
+        bank = ring_bank(v.across, half_, slope);
         v.normal = normalize(v.normal);
         // WaterPoint::calcHeight at the point's own place (ring_across, along); the game moves the point along its up (the normal).
-        h0 = bank * ring_height(g_displace.ring_wave.x, g_displace.ring_wave.y, g_displace.ring_wave.z, g_displace.ring_wave.w,
-                                ring_across(v.across), v.along, g_displace.ring_rate);
+        const float share = ring_share(half_, dot(v.normal, g_displace.up), g_displace.anchors != 0u ? length(v.position - g_displace.anchor[0].xyz) : kRingFar);
+        h0 = bank * share * ring_height(g_displace.ring_wave.x, g_displace.ring_wave.y, g_displace.ring_wave.z, g_displace.ring_wave.w,
+                                        ring_across(v.across), v.along, g_displace.ring_rate, float2(g_displace.bowl_clock, g_displace.bowl_share));
     }
     const float3 surface = v.position + v.normal * h0;
     // The sea on the world's three planes (water_common.hlsli sea_plane), heights only: a curved surface takes no sideways shift.
