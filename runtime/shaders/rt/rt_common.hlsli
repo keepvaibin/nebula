@@ -1365,7 +1365,7 @@ struct RtSurface {
     float lift;        // the smooth surface's point over `at` along the geometric normal (S.motion.w)
     uint slot;         // the object's slot
     float skin;        // how far off the surface a ray leaves (the depth's steps grow with distance)
-    float3 origin;     // where a ray toward a light leaves from on the lit side
+    float3 origin;     // where a ray toward a light leaves from on the lit side, its whole lift taken (rt_origin_toward: a ray's own part)
 };
 
 // The opaque layer's place comes from the depth at full precision; the blended layer's (which has no depth of its own)
@@ -1391,6 +1391,11 @@ RtSurface rt_surface(int2 pixel, float4 guide, float4 normals, float lift) {
     const float3 smooth_at = s.at + s.normal * s.lift;
     s.origin = offset_ray(smooth_at + s.normal * (length(smooth_at) / 131072.0f + 1.0f / 128.0f), s.normal);
     return s;
+}
+// The same for a ray toward `way` (unit): with the part of the lift that ray needs (rt_offset.hlsli lift_toward).
+float3 rt_origin_toward(RtSurface s, float3 way) {
+    const float3 from = s.at + s.normal * lift_toward(s.lift, dot(s.normal, way), s.away);
+    return offset_ray(from + s.normal * (length(from) / 131072.0f + 1.0f / 128.0f), s.normal);
 }
 
 #endif

@@ -129,7 +129,7 @@ float3 rt_start(float3 at, float3 ng, float3 dir) {
 // is the depth's place for the opaque layer and the lift over the guide's for the clear one.
 float3 rt_ray_origin(RtSurface s, float3 dir) {
     const bool lifted = dot(dir, s.normal) >= 0.0f || rt_second_layer();
-    return rt_start(lifted ? s.at + s.normal * s.lift : s.at, s.normal, dir);
+    return rt_start(lifted ? s.at + s.normal * lift_toward(s.lift, dot(dir, s.normal), s.away) : s.at, s.normal, dir);
 }
 
 // The near field's reach (COMPLETENESS 1): 1 % of the eye distance, 20 to 60 units. rt_near.hlsl sees 0..r at
@@ -884,7 +884,7 @@ float3 rt_off(float3 at, float3 ng) {
 void rt_hit_sun_way(RtHit h, out float3 from, out uint self) {
     const float3 sun = rt_sun_about(h.ns);
     const bool front = dot(h.ng, sun) >= 0.0f;
-    from = rt_start(front ? h.at + h.ng * h.lift : h.at, h.ng, sun);
+    from = rt_start(front ? h.at + h.ng * lift_toward(h.lift, dot(h.ng, sun), length(h.at)) : h.at, h.ng, sun);
     self = h.through > 0.0f ? h.slot : 0xFFFFFFFFu;
 }
 // What the blended things let through of a sun ray from `from` that the solid ones let through by `v`, at High as the
