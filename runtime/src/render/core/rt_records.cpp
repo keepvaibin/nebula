@@ -402,7 +402,8 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
     // A surface of one plain colour was cooked without what its maps add (Rainbow Mario: his red register, under two grey
     // maps). At their mid grey the program shows another colour, and a hue the game turns it to was lost in the shares: his
-    // green body stayed the file's red at half. Where the record is the program with its maps black, it is measured there.
+    // green body stayed the file's red at half. Where the record is the program with its maps black, it is measured there:
+    // also where the maps only make his red brighter, which a share cannot tell, and his new green came out half as bright again.
     if (!textured && cooked.metalness <= 0.0f) {
         const float held[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
         const auto apart = [&held](const float (&colour)[4]) {  // the record's farthest channel from the best share of `colour`
@@ -417,9 +418,14 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
             }
             return most;
         };
+        const auto is_held = [&held](const float (&colour)[4]) {  // the very colour, not a share of it
+            constexpr float kSame = 3.0f / 255.0f;
+            return std::fabs(held[0] - colour[0]) <= kSame && std::fabs(held[1] - colour[1]) <= kSame && std::fabs(held[2] - colour[2]) <= kSame;
+        };
         float bare[4], bare_live[4];
-        if (apart(was) > kBlend && rt_program_evaluate(words, count, env, 0.0f, nullptr, bare, 0.0f) &&
-            rt_program_evaluate(words, count, env, 0.0f, live, bare_live, 0.0f) && apart(bare) <= kBlend) {
+        if (!is_held(was) && rt_program_evaluate(words, count, env, 0.0f, nullptr, bare, 0.0f) &&
+            rt_program_evaluate(words, count, env, 0.0f, live, bare_live, 0.0f) &&
+            (is_held(bare) || (apart(was) > kBlend && apart(bare) <= kBlend))) {
             return rt_record_live(cooked_record, bare, bare_live);
         }
     }

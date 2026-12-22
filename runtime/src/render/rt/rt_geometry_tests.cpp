@@ -714,6 +714,7 @@ bool the_pose_palette_places_vertices_as_the_joints_do() {
     // A joint that is not a number goes with the last good one before it, the first ones with the first good one: the
     // vertex stays on the body, where it went to the tracer's origin. Of good joints nothing changes; with none good none is made up.
     std::vector<float> whole;
+    ok &= expect(pose_bind_table(draws, inverse, binds), "the draw table again, which the refused one emptied");
     ok &= expect(pose_palette(joints, inverse, tracer, whole), "both joints good");
     const auto entry_is = [&](std::size_t j, std::size_t of) {
         return std::equal(palette.begin() + static_cast<std::ptrdiff_t>(j * 12u), palette.begin() + static_cast<std::ptrdiff_t>(j * 12u + 12u),
@@ -723,7 +724,8 @@ bool the_pose_palette_places_vertices_as_the_joints_do() {
     broken[12u + 5u] = std::numeric_limits<float>::quiet_NaN();
     ok &= expect(pose_palette(broken, inverse, tracer, palette) && entry_is(0u, 0u) && entry_is(1u, 0u), "a broken joint goes with the one before it");
     ok &= expect(pose_vertex(q, up, 1u, half, palette, binds, placed, normal) && close_to(placed, 112.0f, 1.0f, -3.0f),
-                 "a vertex half on a broken joint stands where the good one puts it");
+                 ("a vertex half on a broken joint stands where the good one puts it: " + std::to_string(placed[0]) + " " + std::to_string(placed[1]) + " " +
+                  std::to_string(placed[2])).c_str());
     broken = joints;
     broken[3] = std::numeric_limits<float>::infinity();
     ok &= expect(pose_palette(broken, inverse, tracer, palette) && entry_is(0u, 1u) && entry_is(1u, 1u), "a broken first joint goes with the first good one");
