@@ -2101,6 +2101,12 @@ void test_shader_guard() {
                   of.find("max(fall_filaments(x,cells,band),kFallDeepWhite*air*air);") != std::string::npos &&
                   waves.find("kFallDeepWhite=0.6f;") != std::string::npos,
               "water: a fall is white down its whole drop, more the farther it has fallen");
+        // And broken as it whitens: threads of white over the whole sheet, its face rougher and its sharp mirror gone to
+        // the sky's mean light, or it mirrors whole palm trees as polished glass (the owner, 12-22).
+        check(of.find("w.white=max(w.white,kFallSprayWhite*air*air*fall_filaments(x,cells,air));w.air=air;") != std::string::npos &&
+                  waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
+                  squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
+              "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
         // A point outside a fall's span (above its lip, below its foot) is far off it: a sheet's corner near the lip of the
         // fall below took that lip's clear water by the plain sum (Honeyhive's diagonal wedge, owner 12-18).
         check(squash(waves).find("constfloatoff=max(across-half_width,0.0f)+kFallOffSpan*(max(-s,0.0f)+max(s-drop,0.0f));") !=

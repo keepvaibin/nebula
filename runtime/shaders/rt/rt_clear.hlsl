@@ -431,6 +431,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float plunge = saturate(struck + wave_foam * (1.0f - struck));
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
+        r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
     }
     const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
                                  : foam ? fall_sheet_roughness(fall_w)  // the water's own: the row's is its paint's (0.40, 1.00 on Beach Bowl's: a matte fall)
