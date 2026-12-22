@@ -1159,7 +1159,7 @@ spinningbox	IndTex										the spinning box's screen-warp layer: left out while
 astrodomeskya	WaterMat_v	emissive									the Observatory dome's painted sky, not water: light added over the sky behind it, as the game draws it (m17 audit)
 astrodomeskyb	WaterMat_v	emissive									the Observatory dome's painted sky, not water: light added over the sky behind it, as the game draws it (m17 audit)
 astrodomeskyc	WaterMat_v	emissive									the Observatory dome's painted sky, not water: light added over the sky behind it, as the game draws it (m17 audit)
-foresthomeplanet	seal00_v_x	translucent									a painted decal over the pond, not water: blended as the game draws it (m17 audit)
+foresthomeplanet	seal00_v_x	translucent									a painted decal over the pond, not water: blended as the game draws it (m17 audit); hidden while tracing, so it casts no shadow	hidden				
 twinfalllakeplanet	mizunaka_renga_v	dielectric	0.75	0							the lake bed under the water (mizunaka: in the water), brick and soil: a rough plain surface, the water above gives the gloss (m17 audit)
 twinfalllakeplanet	mizunaka_tuchi_v	dielectric	0.75	0							the lake bed under the water (mizunaka: in the water), brick and soil: a rough plain surface, the water above gives the gloss (m17 audit)
 mirrormodeltwinfalllake	mizunaka_renga_v	dielectric	0.75	0							the lake bed under the water (mizunaka: in the water), brick and soil: a rough plain surface, the water above gives the gloss (m17 audit)
@@ -1191,3 +1191,6 @@ tripodbosslow	FixPipeA_v	gloss	0.32	0							Megaleg's maroon pipes (m17 audit, r
 # Battlerock's disks (owner 12-17: darker metallic grey industrial metal, its reflections, roughness and highlights): the huge
 # battleship's cream deck paint (partsY_v, cooked a gloss of 0.89 0.77 0.55) is bare iron, F0 0.56 grey, roughness 0.30.
 hugebattleshipplanet	partsY_v	metal	0.30	1							the disks: bare iron (owner 12-17), F0 0.56 grey, roughness 0.30: an industrial deck that mirrors its sky blurred, not a cream paint		iron
+ringbeamerrushplanet	z_beamering_v										the circle painted on the deck: its sheet halved the sun under it (a dark band); out of the traced scene	hidden				
+forestbossplanet	soil09_v_x										a soft edge of soil: it must cast no shadow	hidden				
+reversekingdomplanet	gras02_v_x										a soft edge of grass: it must cast no shadow	hidden				

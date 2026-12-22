@@ -555,7 +555,7 @@ signature	only	substance	set	state	reason	seen on
 28a3a19b17d33ddb		chitin		verified	C-08: the stump's hidden end is black on the disc	submarinevolcanobigcolumnbreak/BigCalamOp_defaultMat1_v +15
 28b761601c06c3ab		skin-smooth		verified		otaking/Body1_v
 28c4141c7a7e0b1b		skin-smooth		verified		greencaterpillarbigface/GreenCaterpillarBigMouth_v +1
-28ccc64ab41460d3		painted-metal		verified		ringbeamerrushplanet/a_normalyellow_v
+28ccc64ab41460d3		paint-matte		verified	a deck people walk on: matt paint, no lacquer	ringbeamerrushplanet/a_normalyellow_v
 28f8cca9e3cc77ac		earth		verified		beewallclimbplaneta/Soil08_v +3
 28fdf45227e591eb		glass-pane		verified		poweruplife/Glass
 2904d8a0632afec4		water		verified	the lake Mario sees there is water (rt_water.tsv)	mirrorreflectiontwinfalllake/MirrorMat_v_x
@@ -1544,7 +1544,7 @@ signature	only	substance	set	state	reason	seen on
 6d9128b3dbb0c5b8		rock		verified		dossun/Body_v +3
 6d923876d0c84457		earth		verified		honeyqueenplanetlow/soil03_v
 6d94f51f7ae6154b		sand		verified		sandrelayplanetb/SandRelayPlanetA0510:lambert5_v +1
-6dba26b13d81e696		energy	emission=50	verified		ringbeamerrushplanet/z_beamering_v
+6dba26b13d81e696		paint-matte		verified	the white circle painted on the deck: paint, not a beam	ringbeamerrushplanet/z_beamering_v
 6dbaeb29bb3764aa		rock		verified		flowerroadplanet/rock01_v
 6ddaefb0cdea46a3		sand		verified		quicksand2dplanet/lambert5_v_x
 6de18456d63d6b93		rock		verified		flamegun/blinn1_v
@@ -1615,7 +1615,7 @@ signature	only	substance	set	state	reason	seen on
 71b0ebdd12b4a9cb		hair		verified		rosettalow/RosettaHairMat_v
 71b3f7de8dd5e997		gold		verified		astrodomeentrancemachine/golddoorwalu_v +1
 71b4f6f6dbdf8ca5		skin-smooth		verified		pukupuku/PukupukuBody1_v
-71be46cf196719b7		painted-metal		verified		ringbeamerrushplanet/floor1_v
+71be46cf196719b7		paint-matte		verified	a deck people walk on: matt paint, no lacquer	ringbeamerrushplanet/floor1_v
 71c8d3c8434494d3		rock		verified		sandstreamjointplanetb/OrangeRock_v +1
 71d2f554aba9b39a		panel	emission=45	verified		spaceseparatora/Point_v +2
 71e9907b7b5b3f76		water		verified		heavenlybeachplanetwater/AxCupFallMatBackFace_v_x
@@ -2187,7 +2187,7 @@ signature	only	substance	set	state	reason	seen on
 99a779523ea4ae61	waterbazookacapsule/Crack_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 99b9dc6f7067ee53		sky		verified		greenplanetorbitsky/GreenPlanetMat_v
 99c0e24e6f431df0		glow-card	emission=170	verified		ghostshipcaveplanet/TeresaRoomGlaringLight01:ASpot_v +1
-99c9b4aee1ef6d7c		not-drawn		verified		ringbeamerrushplanet/normalline_v
+99c9b4aee1ef6d7c		paint-matte		verified	the deck's blue lines, a flat colour multiplied onto it: paint	ringbeamerrushplanet/normalline_v
 9a10de00b68b4e81		grass	through=0,0,0	verified		dandelionhillplanet/shibafu_v
 9a13ab80fce5499c		brick		verified	its art is rough stone or brick, not glazed tile	smallmazeplanetlow/TileMat2_v
 9a22edcf2bf38bc2		painted-metal		verified	its art is painted in colours no bare metal has	ringbeamer/lambert89_v
