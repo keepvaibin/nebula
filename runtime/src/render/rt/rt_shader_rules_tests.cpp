@@ -320,6 +320,20 @@ bool a_traced_glow_is_light() {
     return ok & expect(lamp < 8.0f && sun > 3.0f * lamp && was > 10.0f * lamp, "a lamp glows a little, the sun a lot");
 }
 
+// Our air lies between the eye and a thing that shows itself as it does every surface: the game's picture of lava, a lamp
+// or a lit sign by what the air lets through, the air's own light added. Without it a far glow stood out of the haze at
+// full strength.
+bool the_air_lies_before_a_glow() {
+    const std::string apply = shader("rt_apply.hlsl");
+    const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
+    bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
+    const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "float4(through * air_through, 1.0f)") &&
+                     holds(branch, "float4(hot * air_through, 1.0f), float4(haze"),
+                 "a glow's picture is dimmed by the air and takes the air's light");
+    return ok;
+}
+
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
 // HIT2_PAINTED_LIT) shows itself in the real-time surface pass (rt_surface.hlsl rt_shows_itself), as the reference's
 // (rt_reference.hlsl) does, and so does every draw of the sky's dome (item flag kItemSky, rt_glue.cpp's dome: the
@@ -1430,7 +1444,7 @@ bool a_pools_froth_is_beside_its_mirror() {
     const std::string text = shader("rt_clear.hlsl");
     bool ok = expect(holds(text, "const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;") &&
                          holds(text, "foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;") &&
-                         holds(text, "const float3 below = keep_rgb * under + froth;") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
+                         holds(text, "const float3 below = keep_rgb * under * film_dye + froth;") && holds(text, "film_dye = float3(1.0f, 1.0f, 1.0f);") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
                      "rt_clear.hlsl: white water's light is laid whole on its own share of the pixel");
     for (const double p : {0.0, 0.1, 0.5, 0.9, 1.0}) {
         for (const double f : {0.0, 0.02, 0.5, 1.0}) {
@@ -2013,6 +2027,7 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_air_is_the_one_fog();
     ok &= a_traced_glow_is_light();
+    ok &= the_air_lies_before_a_glow();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();

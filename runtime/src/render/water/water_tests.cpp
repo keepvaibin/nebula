@@ -2077,7 +2077,7 @@ void test_shader_guard() {
         const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
         check(t.find("fall_plunge(") == std::string::npos &&
                   clear_t.find("constfloat3froth=kPlungeAlbedo*(sun*v+sky)*plunge;") != std::string::npos &&
-                  clear_t.find("constfloat3below=keep_rgb*under+froth;") != std::string::npos &&
+                  clear_t.find("constfloat3below=keep_rgb*under*film_dye+froth;") != std::string::npos &&
                   clear_t.find("under=lerp(under,kPlungeAlbedo") == std::string::npos &&
                   clear_t.find("constfloatstruck=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
                   clear_t.find("constfloatplunge=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
@@ -3846,7 +3846,7 @@ void test_water_light() {
           "crest light, white water: read for water alone");
     check(c.find("under+=rt_water_body()*kCrestHue*sun*v*(crest_sss*(toward*toward*toward+kCrestWrap*saturate(1.0f-c)));") != std::string::npos &&
               c.find("}elseif(water){constfloattoward=saturate(dot(look,rt_sun_about(n)));") != std::string::npos &&
-              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under+froth;"),
+              c.find("under+=rt_water_body()") < c.find("constfloat3below=keep_rgb*under*film_dye+froth;"),
           "crest light: the sun that reaches it alone, in the stage's own water, under the mirror and beside the white water");
     const std::array<float, 3> hue = shader_constant(clear, "kCrestHue");
     check(hue[0] <= 1.0f && hue[1] >= 1.0f && hue[1] <= 1.4f && hue[2] >= 1.0f && hue[2] <= 1.4f, "crest light: a shade toward teal, no neon");
@@ -5115,12 +5115,31 @@ void test_clear_bodies() {
               std::string::npos,
           "ice: a white row does not bleach a blue block: the art says the colour");
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
-    check(glue.find("if(site_bubble){rt_->frame_raster_over.push_back(i);}else{rt_->frame_clear_draws.emplace_back(i,skin.key);}") != std::string::npos,
-          "soap bubble: the game's painted film is drawn over the traced one, so a dim stage still shows it");
-    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce)&&!under_look&&!l.hit){") != std::string::npos &&
+    check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
+          "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
+    check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
+          "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
+    check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticIce||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
               clear.find("own_body?max(art,float3(0.35f,0.35f,0.35f))*kIceHue:art;") != std::string::npos &&
-              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),glass_surround(dir,n)));") != std::string::npos,
+              clear.find("constfloat3studio=mode==kOpticFilm?float3(0.0f,0.0f,0.0f):glass_surround(dir,n);") != std::string::npos &&
+              clear.find("r=max(r,max(rt_environment_sky(g_wrap,dir,kGlassGlint),studio));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
+    // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
+    // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.
+    const std::size_t bounds_at = clear.find("staticconstfloatkGlassSkyEmpty=");
+    float empty_most = 1.0f, drawn_least = 1.0f;
+    if (bounds_at != std::string::npos) {
+        const std::string bounds = clear.substr(bounds_at, clear.find(';', bounds_at) - bounds_at);
+        empty_most = std::stof(bounds.substr(bounds.find('=') + 1));
+        drawn_least = std::stof(bounds.substr(bounds.find("kGlassSkyDrawn=") + 15));
+    }
+    check(empty_most > 0.001f && drawn_least < 0.033f && empty_most < drawn_least &&
+              clear.find("return1.0f-smoothstep(kGlassSkyEmpty,kGlassSkyDrawn,drawn);") != std::string::npos &&
+              clear.find("returnmax(g_sun_light.rgb,0.0f)*light*glass_empty_sky(dir);") != std::string::npos,
+          "glass: a flat pane under a dark blue sky mirrors that sky, not a white studio plate");
+    check(clear.find("constfloatfloor_=smoothstep(0.995f,0.999f,dot(n,up));") != std::string::npos &&
+              clear.find("(1.0f-floor_)*(kGlassFill*") != std::string::npos,
+          "glass: on a floor in black space the studio's fill and strip do not lie over the pane as one white plate");
 }
 
 void test_water_owner() {
