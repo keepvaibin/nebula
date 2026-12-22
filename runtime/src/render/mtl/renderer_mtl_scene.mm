@@ -12,6 +12,7 @@
 #include "galaxy/render/texture_store.h"
 #include "galaxy/render/idle_clock.h"
 #include "galaxy/render/resolution_fit.h"
+#include "galaxy/render/rt/rt_active.h"
 #include "galaxy/render/rt/rt_shaders.h"
 #include "render/core/frame_core.h"
 
@@ -352,8 +353,9 @@ bool RendererMtl::create_scene_targets(const FrameMap& map, unsigned samples) {
 }
 
 unsigned RendererMtl::wanted_msaa_samples() const {
-    // A temporal upscaler antialiases the scene itself.
-    if (temporal_mode()) {
+    // A temporal upscaler antialiases the scene itself; under ray tracing the tracer reads the scene's single-sample
+    // depth, and a multisampled scene gave no ray tracing at all.
+    if (temporal_mode() || rt::rt_will_trace()) {
         return 1u;
     }
     return std::min(std::bit_floor(std::clamp(get_render_config().msaa_samples, 1u, 8u)), draw_layout_.max_samples);
