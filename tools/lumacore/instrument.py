@@ -27,6 +27,10 @@ The records, aliases and globals only SOURCE can name (a nerve class, a file's o
 of OUTPUT (gen_types.py's unit pass), as members of the unit's LumaUnitRows. Each record SOURCE writes declares it a
 friend (on the line of its opening brace), so the rows' offsetof and & are the compiler's own, private members too.
 
+NEBULA_LUMA_CACHE: a folder, shared by any number of trees and build folders, where the results are kept by content
+(Cache). A SOURCE whose text, command, tool and included headers are those of an earlier run gets that run's results,
+the same bytes, without a parse. Unset or empty: no cache.
+
 The arguments of SOURCE's own compile command are read from --commands, where the build lists OUTPUT (or --entry).
 --root: the folder the names of file-local functions are relative to.
 
@@ -36,12 +40,15 @@ needed. The game module's configure runs it once, before any file.
 """
 import bisect
 import ctypes
+import hashlib
 import json
 import os
 import pathlib
 import re
 import shlex
 import sys
+import time
+import zlib
 from ctypes import POINTER, Structure, byref, c_char_p, c_int, c_uint, c_void_p
 
 
@@ -2664,7 +2671,12 @@ def quote(text):
     return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
+WRITTEN = None  # a dict while the cache wants to know what this run writes: path -> bytes
+
+
 def write_if_changed(path, data):
+    if WRITTEN is not None:
+        WRITTEN[str(path)] = data
     path = pathlib.Path(path)
     if path.exists() and path.read_bytes() == data:
         return
@@ -2682,9 +2694,26 @@ def write_depfile(path, output, included):
     write_if_changed(path, (escape(output) + ': ' + ' \\\n  '.join(names) + '\n').encode())
 
 
+def listed_entry(text, output):
+    """OUTPUT's entry read from the list's text alone, when it is written as CMake writes it (an object that begins on
+    its own line, "file" by its full path); else None, and the whole list is read. The game's list is 9 MB, read by
+    every run: 65 ms whole, 5 ms this way."""
+    at = text.find('"file": ' + json.dumps(os.path.abspath(output)))
+    start = text.rfind('\n{', 0, at) if at >= 0 else -1
+    if start < 0:
+        return None
+    try:
+        entry, end = json.JSONDecoder().raw_decode(text, start + 1)
+    except ValueError:
+        return None
+    return entry if end > at else None
+
+
 def command_for(commands, output):
     wanted = os.path.normcase(os.path.abspath(output))
-    for entry in json.loads(pathlib.Path(commands).read_text(encoding='utf-8')):
+    text = pathlib.Path(commands).read_text(encoding='utf-8')
+    one = listed_entry(text, output)
+    for entry in [one] if one else json.loads(text):
         file = entry['file']
         if not os.path.isabs(file):
             file = os.path.join(entry['directory'], file)
@@ -2722,6 +2751,240 @@ def parse_arguments(args, source):
     return kept + ['-fsyntax-only', '-Wno-everything', str(source)]
 
 
+# ---- the cache of this tool's results by content (NEBULA_LUMA_CACHE)
+#
+# KEY folder: NEBULA_LUMA_CACHE/ab/abcd.../, the hash of what is known before a parse: SOURCE's text and path, its
+# command, the two tools' text, libclang's size and date. In it any number of entries, one for each set of headers seen:
+# the files the parse read, each with its hash (a file of the tree or of the build folder) or its size and date (the
+# compiler's and the system's), what it wrote, and which of the names it could have included exist in which folders (a
+# header that was not there when the entry was made and now stands earlier on the search path, or answers a
+# __has_include, changes that). The paths of the tree and of the build folder are kept as words, so every worktree and
+# build folder takes the same entry.
+CACHE_LIMIT = 4 << 30          # bytes; beyond it the entries longest unused go
+CACHE_TRIM_EVERY = 3600        # seconds between two looks at the size
+SEARCH_FLAGS = ('-I', '-iquote', '-isystem', '-idirafter', '-imsvc', '/I', '-external:I', '/external:I')
+SEARCH_ENVIRONMENT = ('INCLUDE', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'VCINSTALLDIR', 'VCTOOLSINSTALLDIR',
+                      'WINDOWSSDKDIR', 'WINDOWSSDKVERSION', 'UNIVERSALCRTSDKDIR', 'UCRTVERSION', 'SDKROOT')
+INCLUDED_NAME = re.compile(rb'(?:#[ \t]*(?:include|include_next|import)[ \t]*|__has_include(?:_next)?[ \t]*\([ \t]*)'
+                           rb'[<"]([^<>"\r\n]+)[>"]')
+WORD = re.compile(rb'\x01([01])\.([012])\x01')
+
+
+class Places:
+    """The tree's and the build folder's paths, to words and back, in each way a path is spelled in a file."""
+
+    def __init__(self, tree, build):
+        self.roots = [os.path.abspath(tree), os.path.abspath(build)]
+        self.spellings = []  # by root: forward slashes, backslashes, backslashes doubled (in a JSON or C string)
+        for root in self.roots:
+            forward = root.replace('\\', '/').rstrip('/')
+            self.spellings.append([forward.encode(), forward.replace('/', '\\').encode(),
+                                   forward.replace('/', '\\\\').encode()])
+        found = {}
+        for r, spellings in enumerate(self.spellings):
+            for s, spelling in enumerate(spellings):
+                found.setdefault(spelling, b'\x01%d.%d\x01' % (r, s))
+        self.words = found
+        # The longer first (a build folder inside the tree), and only a whole folder's name (not tree-2 for tree).
+        self.pattern = re.compile(b'(?:%s)(?![\\w.~-])' % b'|'.join(re.escape(k) for k in sorted(found, key=len, reverse=True)))
+
+    def to_words(self, data):
+        return self.pattern.sub(lambda m: self.words[m.group(0)], data)
+
+    def from_words(self, data):
+        return WORD.sub(lambda m: self.spellings[int(m.group(1))][int(m.group(2))], data)
+
+    def word(self, text):
+        return self.to_words(text.encode('utf-8')).decode('utf-8')
+
+    def path(self, text):
+        return self.from_words(text.encode('utf-8')).decode('utf-8')
+
+    def left_in(self, data):
+        """Whether a root's path still stands in data in some spelling these words do not cover (another case)."""
+        plain = data.lower().replace(b'\\', b'/').replace(b'//', b'/')
+        return any(spellings[0].lower().replace(b'//', b'/') in plain for spellings in self.spellings)
+
+
+def file_hash(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def names_there(folders, names):
+    """Which of the include names exist in which of the folders, as "folder|name"."""
+    by_parent = {}
+    for name in names:
+        parent, _, base = name.rpartition('/')
+        by_parent.setdefault(parent, set()).add(base.lower())
+    there = []
+    for i, folder in enumerate(folders):
+        for parent, bases in by_parent.items():
+            try:
+                with os.scandir(os.path.join(folder, parent) if parent else folder) as listing:
+                    have = {e.name.lower() for e in listing}
+            except OSError:
+                continue
+            there.extend(f'{i}|{parent}|{base}' for base in bases & have)
+    return sorted(there)
+
+
+class Cache:
+    def __init__(self, folder, source, args, directory, libclang, build):
+        self.started = time.time_ns()
+        self.root = pathlib.Path(folder)
+        self.args, self.directory = args, directory
+        tool = pathlib.Path(__file__).resolve()
+        self.places = Places(tool.parents[2], build)
+        stamp = os.stat(libclang)
+        stands = ['luma cache 1', '%d.%d' % sys.version_info[:2], file_hash(tool), file_hash(tool.parent / 'gen_types.py'),
+                  '%d %d' % (stamp.st_size, stamp.st_mtime_ns), file_hash(source), self.places.word(directory)]
+        stands += [self.places.word(a) for a in args]
+        environment = {k.upper(): v for k, v in os.environ.items()}
+        stands += [self.places.word(f'{k}={environment[k]}') for k in SEARCH_ENVIRONMENT if k in environment]
+        key = hashlib.sha256('\0'.join(stands).encode('utf-8', 'surrogateescape')).hexdigest()
+        self.folder = self.root / key[:2] / key
+
+    def take(self, output, depfile):
+        """Writes what an entry that still holds says, and True; False when there is none. A damaged one is none."""
+        try:
+            entries = sorted(self.folder.glob('*.entry'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        except OSError:
+            return False
+        for entry in entries:
+            try:
+                data = entry.read_bytes()
+                if hashlib.sha256(data[32:]).digest() != data[:32]:
+                    continue
+                body = zlib.decompress(data[32:])
+                head_end = body.index(b'\n')
+                head = json.loads(body[:head_end])
+                if not self.holds(head):
+                    continue
+                at, outputs = head_end + 1, []
+                for suffix, size in head['outputs']:
+                    outputs.append((output + suffix, self.places.from_words(body[at:at + size])))
+                    at += size
+                included = [self.places.path(name) for name, *_ in head['files']]
+            except (OSError, ValueError, KeyError, TypeError, IndexError, zlib.error):
+                continue
+            for path, content in outputs:
+                write_if_changed(path, content)
+            if depfile:
+                write_depfile(depfile, output, included)
+            try:
+                os.utime(entry)  # used now: the last to go
+            except OSError:
+                pass
+            return True
+        return False
+
+    def holds(self, head):
+        for name, *stands in head['files']:
+            path = os.path.join(self.directory, self.places.path(name))
+            if len(stands) == 1:
+                if file_hash(path) != stands[0]:
+                    return False
+            else:
+                stamp = os.stat(path)
+                if [stamp.st_size, stamp.st_mtime_ns] != stands:
+                    return False
+        return names_there([self.places.path(f) for f in head['folders']], head['names']) == head['there']
+
+    def searched(self):
+        """(the folders the command names, the headers it forces in)"""
+        folders, forced = [], []
+        for i, word in enumerate(self.args):
+            if word == '-include' and i + 1 < len(self.args):
+                forced.append(self.args[i + 1])
+            for flag in SEARCH_FLAGS:
+                if word == flag and i + 1 < len(self.args):
+                    folders.append(self.args[i + 1])
+                elif word.startswith(flag) and len(word) > len(flag) and not (flag == '-I' and word.startswith('-include')):
+                    folders.append(word[len(flag):])
+        return [os.path.join(self.directory, f) for f in folders], forced
+
+    def keep(self, output, included, written):
+        """Keeps what this run wrote. Nothing is kept that a later run could not be sure of: a file changed since this
+        run began, or a path of the tree or the build folder that the words do not cover."""
+        folders, names = self.searched()
+        files = []
+        for name in sorted(set(filter(None, included))):
+            path = os.path.join(self.directory, name)
+            word = self.places.word(name)
+            stamp = os.stat(path)
+            parts = name.replace('\\', '/').split('/')
+            names += [parts[-1], '/'.join(parts[-2:])]
+            if word == name and os.path.isabs(name):
+                files.append([word, stamp.st_size, stamp.st_mtime_ns])
+                continue
+            content = pathlib.Path(path).read_bytes()
+            if stamp.st_mtime_ns >= self.started:
+                return
+            files.append([word, hashlib.sha256(content).hexdigest()])
+            names += [n.decode('utf-8', 'replace') for n in INCLUDED_NAME.findall(content)]
+            folders.append(os.path.dirname(path))
+        names = sorted({n.replace('\\', '/') for n in names if not os.path.isabs(n)})
+        folders = list(dict.fromkeys(os.path.normpath(f) for f in folders))
+        outputs, blobs = [], []
+        for path, content in written.items():
+            if not path.startswith(output) or WORD.search(content):
+                return
+            blob = self.places.to_words(content)
+            if self.places.left_in(blob):
+                return
+            outputs.append([path[len(output):], len(blob)])
+            blobs.append(blob)
+        head = {'files': files, 'folders': [self.places.word(f) for f in folders], 'names': names,
+                'there': names_there(folders, names), 'outputs': outputs}
+        body = zlib.compress(json.dumps(head).encode('utf-8') + b'\n' + b''.join(blobs), 1)
+        data = hashlib.sha256(body).digest() + body
+        self.folder.mkdir(parents=True, exist_ok=True)
+        part = self.folder / f'{os.getpid()}.part'
+        part.write_bytes(data)
+        try:
+            os.replace(part, self.folder / (hashlib.sha256(data).hexdigest()[:32] + '.entry'))
+        except OSError:  # another run is putting or reading the same entry
+            part.unlink(missing_ok=True)
+        trim_cache(self.root, CACHE_LIMIT)
+
+
+def trim_cache(root, limit):
+    """At most once an hour: entries longest unused go until the folder is under nine tenths of the limit."""
+    mark = root / 'trimmed'
+    try:
+        if time.time() - mark.stat().st_mtime < CACHE_TRIM_EVERY:
+            return
+    except OSError:
+        pass
+    mark.write_bytes(b'')  # first: the runs beside this one see it and leave the work to this one
+    found, total = [], 0
+    for at, _, files in os.walk(root):
+        for name in files:
+            if name.endswith(('.entry', '.part')):
+                path = os.path.join(at, name)
+                try:
+                    stamp = os.stat(path)
+                except OSError:
+                    continue
+                found.append((stamp.st_mtime_ns, stamp.st_size, path))
+                total += stamp.st_size
+    if total <= limit:
+        return
+    for _, size, path in sorted(found):
+        try:
+            os.remove(path)
+        except OSError:
+            continue
+        total -= size
+        try:
+            os.rmdir(os.path.dirname(path))  # only when it is empty now
+        except OSError:
+            pass
+        if total <= limit * 9 // 10:
+            return
+
+
 def check_libclang(argv):
     compiler = argv[argv.index('--compiler') + 1] if '--compiler' in argv else None
     named = argv[argv.index('--libclang') + 1] if '--libclang' in argv else None
@@ -2740,6 +3003,7 @@ def check_libclang(argv):
 
 def main():
     # A self-test that starts this tool as a child process runs it under the live-state guard (tools/gate/selftest_guard.py).
+    global WRITTEN
     import pathlib as _pathlib
     import sys as _sys
     _gate = str(_pathlib.Path(__file__).resolve().parents[1] / "gate")
@@ -2762,12 +3026,24 @@ def main():
         sys.exit(__doc__)
     source, output = (os.path.abspath(a) for a in argv)
     root = os.path.abspath(options.get('--root', os.path.dirname(source)))
-    args, directory = command_for(os.path.abspath(options['--commands']), options.get('--entry', output))
+    commands = os.path.abspath(options['--commands'])
+    args, directory = command_for(commands, options.get('--entry', output))
     args = parse_arguments(args, pathlib.Path(source).resolve())
     libclang = find_libclang(options.get('--libclang'), args[0])
     resource_dir = own_resource_dir(libclang, args[0])
     if resource_dir is not None and '-resource-dir' not in args:
         args = args[:1] + ['-resource-dir', resource_dir] + args[1:]
+    cache = None
+    if os.environ.get('NEBULA_LUMA_CACHE'):
+        try:
+            cache = Cache(os.environ['NEBULA_LUMA_CACHE'], source, args + ['--root', root], directory, libclang,
+                          os.path.dirname(commands))
+            if cache.take(output, options.get('--depfile')):
+                return
+            WRITTEN = {}
+        except OSError as error:  # a cache that cannot be used costs a parse, never the build
+            print(f'instrument.py: the cache is not used: {error}')
+            cache = None
     import gen_types  # the type rows' reader; it imports this module (see the end of this file)
     gen_types.set_target(args)
     api = gen_types.Api(libclang)
@@ -2796,14 +3072,20 @@ def main():
     unit.places(types)
     unit.needs_facts()
     unit.write(output)
-    if '--depfile' in options:
-        included = []
-
+    written, WRITTEN = WRITTEN, None
+    included = []
+    if cache or '--depfile' in options:
         def note(file, _stack, _depth, _data):
             included.append(unit.string(api.fileName(file)))
 
         api.inclusions(tu, INCLUSION(note), None)
+    if '--depfile' in options:
         write_depfile(options['--depfile'], output, included)
+    if cache:
+        try:
+            cache.keep(output, included, written)
+        except OSError as error:
+            print(f'instrument.py: the result of {source} is not kept: {error}')
 
 
 if __name__ == '__main__':
