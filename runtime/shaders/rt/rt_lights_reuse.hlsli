@@ -17,7 +17,8 @@
 #include "rt_sampling.hlsli"
 
 static const uint kLampOthers = 3u;
-// The candidates a reservoir carries at most, at any frame rate: with more, a light drawn by a bad chance stayed for as long.
+// The candidates a reservoir carries at most, at 60 pictures a second (rt_lasts: the same time at any rate): with more, a light drawn by a bad
+// chance stayed for as long.
 static const float kMostLightM = 20.0f, kLampsSure = 12.0f;  // kLampsSure: a memory that needs no neighbour's (High)
 
 // This frame's candidates where more lamps reach a pixel than it tries: what each lays there added up, and the tries at even steps along that sum,

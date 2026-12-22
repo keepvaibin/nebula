@@ -17,8 +17,7 @@
 //     ours); its own kept sample asked for again every fourth frame, by squares of 8 x 8;
 //   2 High: the same with the grid's lights shadowed at hits and what the screen showed there (more than one bounce over time);
 //     Ultra two neighbours, its own sample asked for in every frame, M up to 30.
-// A reservoir's M is a count of frames' rays and never grows with the frame rate: stretched to four times at 240 pictures a second it
-// handed one sample on for half a second of moving light.
+// A reservoir's M is a time as every memory's (rt_lasts): as many rays as fall in a third of a second.
 // Writes I raw (rgb the light, a the kept sample's way from the surface, kNoOccluder where nothing stands there), and the reservoirs: the
 // sample's place (float bits, eye space of this frame) with its normal and M in Rgba32ui, its radiance and W in Rgba16f.
 // Pass constants: g_pass.y the mode; g_pass.z bit 0 the frame before's reservoirs count, bit 1 the frame before's light on the screen
@@ -43,7 +42,7 @@ RT_FORMAT(rgba16f) RWTexture2D<float4> g_raw : register(u2);
 
 static const uint kModeSky = 0u, kModeMedium = 1u, kModeHigh = 2u;
 static const float kSkyReach = 800.0f;
-static const float kMostM = 20.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most
+static const float kMostM = 20.0f, kMostUltraM = 30.0f;  // what the frame before's reservoir counts as at most, at 60 pictures a second
 static const float kReuseRadius = 24.0f;    // pixels
 static const float kMostWeight = 60000.0f;  // W in a half float
 
@@ -57,7 +56,7 @@ uint gi_pack(float3 n, float m) {
 }
 
 float gi_most() {
-    return g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : kMostM;
+    return rt_lasts(g_pass.y == kModeHigh && rt_part_ultra(kPartIndirect) ? kMostUltraM : kMostM, rt_history_scale());
 }
 
 GiReservoir gi_load(int2 at, float3x4 now_from_before) {
@@ -140,7 +139,7 @@ void indirect_at(int2 pixel, int2 size) {
     const uint2 id = uint2(pixel);
     const float4 guide = g_guide.Load(here);
     if (guide.a == 0.0f || (uint(g_material.Load(here).b * 255.0f + 0.5f) & kSurfaceEmissive) != 0u) {
-        write_nothing(id, kNoOccluder);  // the sky, or a surface that shows itself: takes no light
+        write_nothing(id, -1.0f);  // the sky, or a surface that shows itself: takes no light, and none beside it may read one here
         return;
     }
     rt_shade_begin(g_pass.w);

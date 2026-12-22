@@ -16,6 +16,7 @@
 #include "shade_core.hlsli"
 #include "rt_environment.hlsli"
 #include "rt_offset.hlsli"
+#include "rt_grid_draw.hlsli"
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
 
@@ -922,8 +923,9 @@ float rt_hit_facing(RtHit h) {
 // ---- The world light grid: for hits off the screen, the lights whose reach touches the hit's cell.
 // kGridDrawn of the cell's lights by resampled importance sampling, by what each lays at the point (its light, its distance, the
 // face's turn: rt_emitter_light), one kept; one shadow ray to it when `shadowed`. Each of them from its own stretch of the cell's
-// list, so a cell of no more lights than that has every one looked at once: with two drawn anywhere in it, a lamp mirrored off
-// the screen was found on some frames and not on others. Lights outside the grid (over 60 m away) are not seen by bounce rays.
+// list (rt_grid_draw.hlsli: the strongest first), so a cell of no more lights than that has every one looked at once: with two drawn
+// anywhere in it, a lamp mirrored off the screen was found on some frames and not on others. Lights outside the grid (over 60 m away)
+// are not seen by bounce rays.
 static const uint kGridDrawn = 8u;
 // For a hit that only lights something (kRtShadeLighting): its light is one of many rays' the filters average, never seen by itself.
 static const uint kGridDrawnBounce = 4u;
@@ -951,13 +953,13 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     float4 kept_place = float4(0.0f, 0.0f, 0.0f, 0.0f);
     uint kept_slot = 0u;
     const uint drawn = min(run.y, most);
-    const float stretch = float(run.y) / float(drawn);  // of the list, each draw's
     [loop] for (uint k = 0u; k < drawn; ++k) {
-        const float along = run.y > drawn ? rt_random(seed) : 0.5f;
-        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + min(uint((float(k) + along) * stretch), run.y - 1u)) * 4u);
+        const uint from = rt_grid_first(k, drawn, run.y), stretch = rt_grid_first(k + 1u, drawn, run.y) - from;
+        const uint nth = stretch > 1u ? min(uint(rt_random(seed) * float(stretch)), stretch - 1u) : 0u;
+        const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + from + nth) * 4u);
         float4 place;
         uint slot;
-        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u));
+        float3 light = rt_emitter_light(entry & 0xFFFFu, at, n, self, place, slot) * float(max(entry >> 16u, 1u) * stretch);
         light *= rt_lamp_water(place.xyz - at);
         const float target = rt_lum(light);
         if (!(target > 0.0f)) {
@@ -974,7 +976,7 @@ float3 rt_grid_light_of(uint most, float3 at, float3 n, uint self, bool shadowed
     if (!(kept_target > 0.0f)) {
         return float3(0.0f, 0.0f, 0.0f);
     }
-    float3 estimate = kept * (sum * stretch / kept_target);
+    float3 estimate = kept * (sum / kept_target);
     if (shadowed) {
         const float3 from = rt_off(at, n);
         float reach;

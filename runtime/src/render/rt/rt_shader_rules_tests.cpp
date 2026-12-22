@@ -824,20 +824,58 @@ bool the_denoiser_is_one_of_five() {
     return ok;
 }
 
-// The histories' lengths are counts of frames, the same at 60 pictures a second and at 240 (rt_history.hlsli): stretched with the rate, thirty
-// frames of a metal's colour became a hundred and twenty. Planted: the scale by the rate put back.
+// A history lasts as many seconds at any frame rate (rt_history.hlsli rt_lasts): each length is a count of frames at 60 pictures a second and is asked
+// for through rt_lasts everywhere. As bare counts, which this test once demanded, a memory lasted a second at 30 pictures a second and trailed, and an
+// eighth of one at 240 and smoothed half as much. (What was wrong with a metal's colours kept for 120 frames at 240 is told by the fast average since.)
+// Planted: a bare count.
 bool a_history_is_as_long_at_any_rate() {
-    const auto fixed_ = [](const std::string& text) { return !text.empty() && !holds(text, "rt_history_scale(") && !holds(text, "g_history_scale"); };
+    const char* const lengths[] = {"kRtSlowFrames", "kRtFastFrames", "kRtSpreadFrames", "kRtSunFrames", "kRtMovedFrames", "kMostLightM", "kLampsSure", "kSteadyFrames", "kMostUltraM"};
+    const auto in_time = [&](const std::string& text) {
+        std::string code;  // without its comments
+        for (std::size_t at = 0; at < text.size();) {
+            const std::size_t end = std::min(text.find('\n', at), text.size()), note = std::min(text.find("//", at), end);
+            code += text.substr(at, note - at) + "\n";
+            at = end + 1u;
+        }
+        for (const char* length : lengths) {
+            for (std::size_t at = code.find(length); at != std::string::npos; at = code.find(length, at + 1u)) {
+                const std::size_t line = code.rfind('\n', at) + 1u, end = code.find('\n', at);
+                const std::string of = code.substr(line, end - line);
+                if (!holds(of, "static const float ") && !holds(of, "rt_lasts(")) {
+                    std::printf("a length by the picture: %s\n", of.c_str());
+                    return false;
+                }
+            }
+        }
+        return !text.empty();
+    };
     bool ok = true;
     for (const char* file : {"rt_history.hlsli", "rt_denoise_preblur.hlsl", "rt_denoise_temporal.hlsl", "rt_denoise_history_fix.hlsl", "rt_denoise_blur.hlsl", "rt_denoise_postblur.hlsl",
-                             "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl"}) {
+                             "rt_denoise_common.hlsli", "rt_lights.hlsl", "rt_lights_reuse.hlsli", "rt_indirect.hlsl", "rt_sun_time.hlsl", "rt_sun_blur.hlsl", "rt_signals.hlsl"}) {
         const std::string text = shader(file);
-        ok &= expect(fixed_(text) && !fixed_(text + "\nconst float most = 30.0f * rt_history_scale();"), (std::string(file) + ": no length by the frame rate").c_str());
+        ok &= expect(in_time(text) && !in_time(text + "\nfloat f() { return kRtSlowFrames; }"), (std::string(file) + ": its lengths are times").c_str());
     }
+    ok &= expect(holds(shader("rt_volume.hlsl"), "1.0f / rt_history_scale()") && holds(shader("rt_sharc.hlsl"), "float(g_sharc.w) * rate"), "the air's and the radiance cache's too");
     const std::string history = shader("rt_history.hlsli");
     return ok & expect(constant(history, "kRtSlowFrames") == 30.0 && constant(history, "kRtFastFrames") == 5.0 && constant(history, "kRtSunFrames") == 20.0 &&
                            constant(shader("rt_lights_reuse.hlsli"), "kMostLightM") == 20.0,
-                       "thirty frames, five, the sun's twenty and a lamp's twenty");
+                       "at 60 pictures a second thirty frames, five, the sun's twenty and a lamp's twenty");
+}
+
+// What stands beside a pixel is no light of its own. A glowing pixel has no bounce sample (written as a white one it was mixed into the lit pixels beside
+// it, a pale halo along every glowing edge); and at an edge the last pass fills the neighbours of another surface with the mean of those of the pixel's
+// own (as copies of the pixel, a speck beside an edge was its own neighbour and passed the speck's test). Planted: both as they were.
+bool no_neighbour_stands_in_for_the_pixel() {
+    const std::string indirect = shader("rt_indirect.hlsl"), last = shader("rt_denoise_postblur.hlsl");
+    const auto none = [](const std::string& text) { return holds(text, "kSurfaceEmissive) != 0u) {\n        write_nothing(id, -1.0f);") && !holds(text, "write_nothing(id, kNoOccluder);"); };
+    const auto fills = [](const std::string& text) {
+        const std::string pass = body(text, "void settle_pixel(");
+        return holds(pass, "near_d[fill] = others_d / others;") && holds(pass, "near_s[fill] = others_s / others;") && holds(pass, "if (fill != 4 && !there[fill])");
+    };
+    std::string white = indirect, copies = last;
+    const std::size_t at = white.find("write_nothing(id, -1.0f);"), from = copies.find("near_d[fill] = others_d / others;");
+    bool ok = expect(at != std::string::npos && none(indirect) && !none(white.replace(at, 25u, "write_nothing(id, kNoOccluder);")), "rt_indirect.hlsl: a glowing pixel hands no light to those beside it");
+    return ok & expect(from != std::string::npos && fills(last) && !fills(copies.erase(from, 33u)), "rt_denoise_postblur.hlsl: at an edge a speck is measured against its own surface");
 }
 
 // Every light of a pixel is added once. The lamps' highlights leave rt_lights.hlsl over what the surface mirrors and rt_reflect_out.hlsl
@@ -1415,7 +1453,7 @@ bool a_shadow_goes_with_its_caster() {
     const std::string time = shader("rt_sun_time.hlsl"), blur = shader("rt_sun_blur.hlsl"), tiles = shader("rt_sun_tiles.hlsl");
     const std::string filter = body(time, "void main(uint3 id");
     bool ok = expect(!filter.empty() && !holds(filter, "min(raw") && !holds(filter, "max(raw"), "rt_sun_time.hlsl: one ray never widens the hold");
-    ok &= expect(holds(filter, "rt_toss_error(") && holds(filter, "rt_toss_moved(was_sum / both, now_sum / both,") && holds(filter, "run = rt_dark_run(run < 1.0e8f ? run : 0.0f, rays_about, lit_about <= 0.0f);") && holds(filter, "rt_age_with(count / kRtSunFrames, run)") && holds(filter, "frames += rt_age_of(history.a) * w;") && holds(blur, "rt_age_of(centre.a) * kRtSunFrames") && holds(filter, "rt_moved_frames(kRtSunFrames, max(moved, stirred))") && holds(filter, "stirred = rt_moves_itself(moved_itself(pixel, guide.r, motion.xy));"),
+    ok &= expect(holds(filter, "rt_toss_error(") && holds(filter, "rt_toss_moved(was_sum / both, now_sum / both,") && holds(filter, "run = rt_dark_run(run < 1.0e8f ? run : 0.0f, rays_about, lit_about <= 0.0f);") && holds(filter, "rt_age_with(count / kept_most, run)") && holds(filter, "frames += rt_age_of(history.a) * w;") && holds(blur, "rt_age_of(centre.a) * rt_lasts(kRtSunFrames, rt_history_scale())") && holds(filter, "rt_moved_frames(kept_most, max(moved, stirred), rate)") && holds(filter, "stirred = rt_moves_itself(moved_itself(pixel, guide.r, motion.xy));"),
                  "rt_sun_time.hlsl: a history left behind is held nearer and made young");
     ok &= expect(holds(blur, "radius = max(radius * 0.5f, 1.0f);") && holds(blur, "all(at == pixel)"), "rt_sun_blur.hlsl: no run reads only the pixel itself");
     ok &= expect(holds(tiles, "g_jumps >= kGrainy ? 1.0f"), "rt_sun_tiles.hlsl: a tint that jumps from pixel to pixel is filtered");
@@ -1578,7 +1616,7 @@ bool a_hard_shadows_edge_stays_dark() {
     };
     ok &= expect(wide(-0.7, true) == wide(0.7, true) && wide(-0.2, false) == 0.0 && wide(0.7, false) > 0.0, "a sheet's penumbra from behind is its penumbra from before");
     ok &= expect(holds(blur, "hard = radius <= kHardRadius;") && holds(blur, "(hard ? saturate(1.0f - apart / step_limit) : 1.0f)") &&
-                     holds(blur, "const float frames = rt_age_of(centre.a) * kRtSunFrames;") && holds(blur, "const float settled = saturate((frames - 1.0f) / 4.0f);") &&
+                     holds(blur, "const float frames = rt_age_of(centre.a) * rt_lasts(kRtSunFrames, rt_history_scale());") && holds(blur, "const float settled = saturate((frames - 1.0f) / 4.0f);") &&
                      holds(blur, "const float step_limit = lerp(1.0f, kHardStep, settled);") &&
                      holds(blur, "nl_sun > 0.0f ? 2.0f * g_sun.w * g_distance.Load(int3(pixel, 0)) / max(nl_sun, 0.35f) : 0.0f") && holds(blur, "rt_unpack_normal(near.a))") && constant(blur, "kTurnedFacing") == 0.7 &&
                      !holds(blur, "abs(dot(n, g_sun.xyz))") && holds(blur, "const float apart = max(off.r, max(off.g, off.b));"),
@@ -1788,7 +1826,7 @@ bool the_hot_passes_ask_for_less() {
     const std::string lights = shader("rt_lights.hlsl"), mirror = shader("rt_reflect.hlsl"), indirect = shader("rt_indirect.hlsl"), sun = shader("rt_sun.hlsl");
     const std::string sharc = shader("rt_sharc.hlsl"), shade = shader("rt_shade.hlsli"), transmit = shader("rt_transmit.hlsl"), clear = shader("rt_clear.hlsl");
     bool ok = expect(holds(lights, "true, place, slot == 0xFFFFFFFFu)") && holds(lights, "const uint asked = rt_part_ultra(kPartLights) ? 3u : 2u;") && holds(lights, "j < asked; ++j") &&
-                         holds(lights, "if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= kLampsSure) {"),
+                         holds(lights, "if (j != 0u && level >= 2u && asked == 2u && count != 0u && others[0].count >= rt_lasts(kLampsSure, rate)) {"),
                      "rt_lights.hlsl: a light of no body by the plain walk; the neighbours' reservoirs all asked but where High's own is long (one alone showed its grain, 12-19), "
                      "Low's too (its own alone flickered on a street of lamps: gold6 D-6)");
     ok &= expect(holds(lights, "min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u)"), "rt_lights.hlsl: its candidates all drawn, whatever is held (half of them showed their grain, 12-19)");
@@ -1974,6 +2012,7 @@ int main(int argc, char** argv) {
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
+    ok &= no_neighbour_stands_in_for_the_pixel();
     ok &= each_light_is_counted_once();
     ok &= a_checkerboard_reaches_every_pixel();
     ok &= a_reflections_history_goes_with_its_image();

@@ -7,7 +7,7 @@
 //                 frame), each a path of up to kSharcBounces surfaces; every static surface on it is given what came to
 //                 it from the next one (its indirect light), and the last reads the cache itself, so the cache holds
 //                 many bounces over time. Pass constants: g_pass.w the shading frame's first byte in t4.
-//   sharc_resolve each cell's mean held to g_sharc.w samples (a new sample weighs 1 / min(samples, 32)), and a cell no
+//   sharc_resolve each cell's mean held to g_sharc.w samples (a new sample weighs 1 / min(samples, 32) at 60 pictures a second), and a cell no
 //                 sample reached for kSharcStaleFrames of a moving view let go (g_sharc.y bit 2). One thread a slot.
 // Two tables, and no pass reads the one it writes (rt_walk.cpp binds them; t30, t31 read, u10, u11 written):
 //   sharc_update  reads the table the frame before's update left, whole and at rest; its samples go into the table that
@@ -21,8 +21,8 @@
 #include "rt_sharc.hlsli"
 
 static const uint kSharcBounces = 3u;
-// A cell no ray met for this many frames is let go. Frames, never seconds: a cell is met by chance once in so many frames,
-// whatever each took, and a limit that shrank with the frame rate let half the cache go at once wherever the rate fell.
+// A cell no ray met for this many frames is let go, for as long at a higher rate than 60 pictures a second. Never fewer: a cell is met by chance
+// once in so many frames, whatever each took, and a limit that shrank with the frame rate let half the cache go at once wherever the rate fell.
 static const uint kSharcStaleFrames = 60u;
 
 [numthreads(64, 1, 1)]
@@ -45,11 +45,14 @@ void sharc_resolve(uint3 id : SV_DispatchThreadID) {
     uint samples = cell.w & kSharcSampleBits;
     // g_sharc.y bit 2: the cells age this frame (the view moved, or the histories start again); while the eye holds
     // still (a paused game, a calibration picture held, a still camera) a cell no ray met keeps its light.
-    const uint age = min((cell.w >> kSharcAgeAt) + ((g_sharc.y & 4u) != 0u ? 1u : 0u), 63u);
+    const float rate = rt_history_scale();
+    uint chance = rt_seed(uint2(id.x, id.x >> 16u), g_more.y, 71u);
+    const bool older = (g_sharc.y & 4u) != 0u && rt_random(chance) * rate < 1.0f;  // (six bits hold an age: past 60 a second it grows by chance)
+    const uint age = min((cell.w >> kSharcAgeAt) + (older ? 1u : 0u), 63u);
     uint2 kept_key = uint2(0u, 0u);
     uint4 kept = uint4(0u, 0u, 0u, 0u);
     if (key.x != 0u && samples != 0u && age <= kSharcStaleFrames) {
-        const uint most = max(g_sharc.w, 1u);
+        const uint most = uint(max(float(g_sharc.w) * rate, 1.0f) + 0.5f);
         uint3 light = cell.xyz;
         uint closed = cell.w >> kSharcClosedAt & kSharcClosedBits;
         if (samples > most) {

@@ -202,9 +202,8 @@ bool rt_second_layer() {
     return g_pass.x != 0u;
 }
 
-// Pictures a second against 60: clamp(pictures a second / 60, 0.5, 4). What is measured in seconds by it: the radiance cache's hold
-// (rt_sharc.hlsl) and the clear layer's (rt_clear_time.hlsl). No count of a denoiser's or a reservoir's frames is stretched by it: at 240
-// pictures a second a metal's colours were dragged behind it for 64 frames.
+// Pictures a second against 60: clamp(pictures a second / 60, 0.5, 4). Whatever remembers light from picture to picture holds it for as many
+// seconds at any rate by this (rt_history.hlsli rt_lasts): the denoiser's averages, the reservoirs, the radiance cache, the clear layer, the air.
 #define NEBULA_RT_HISTORY_SCALE 1
 float rt_history_scale() {
     const float scale = asfloat(g_kept.w);

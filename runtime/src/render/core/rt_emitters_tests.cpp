@@ -20,8 +20,12 @@
 // The lamps' falloff, the shaders' own text (runtime/shaders/rt/rt_falloff.hlsli), run here.
 namespace shader_text {
 using std::max;
+using std::min;
+using std::pow;
+using uint = std::uint32_t;
 inline float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
 #include "../../../shaders/rt/rt_falloff.hlsli"
+#include "../../../shaders/rt/rt_grid_draw.hlsli"
 }  // namespace shader_text
 
 namespace {
@@ -1083,8 +1087,108 @@ void test_player_shadow() {
     expect(galaxy::render::core::rt_player_shadow(std::numeric_limits<float>::quiet_NaN()) == 0.0f, "the player's shadow: none for no number");
 }
 
+// What a hit off the screen draws of its cell's lamps (rt_shade.hlsli rt_grid_light_of): how often the lamp that lays most there is among those
+// looked at, and how far one ray's light strays from the light of them all (its variance over the light squared). Planted: the lamps in the order the
+// game gives them and even stretches, as before.
+struct CellDraw {
+    double found = 0.0, strays = 0.0;
+};
+CellDraw cell_draw(unsigned drawn, bool plain) {
+    using galaxy::render::core::kRtGridCells;
+    Random random{0x9e11ab1eu};
+    CellDraw out;
+    unsigned points = 0u;
+    for (unsigned scene = 0; scene < 40u; ++scene) {
+        RtEmitterList list;
+        list.begin();
+        const float eye[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        for (std::uint64_t n = 0; n < 57u; ++n) {
+            const float size = random.between(10.0f, 60.0f);
+            RtLamp lamp = lamp_at(n + 1u, random.between(-2500.0f, 2500.0f), random.between(-1500.0f, 1500.0f), random.between(-2500.0f, 2500.0f), 0.0f, size, 0u);
+            lamp.candela = std::pow(10.0f, random.between(1.0f, 4.0f));
+            lamp.reach = 6000.0f;
+            list.add_lamp(lamp, eye);
+        }
+        list.finish(100.0f / 3.14159265f);
+        const float up[3] = {0.0f, 1.0f, 0.0f};
+        list.grid(up);
+        const std::span<const std::uint32_t> words = list.grid_words();
+        for (std::uint32_t cell = 7u; cell < kRtGridCells; cell += 499u) {
+            const std::uint32_t count = words[cell * 2u + 1u];
+            if (count <= drawn) {
+                continue;
+            }
+            std::vector<std::uint32_t> of(words.begin() + kRtGridCells * 2u + words[cell * 2u], words.begin() + kRtGridCells * 2u + words[cell * 2u] + count);
+            if (plain) {
+                std::sort(of.begin(), of.end());
+            }
+            // The cell's middle in the eye's space (its axes are the eye's own here).
+            const auto& axis = list.grid_axis();
+            const float middle[3] = {static_cast<float>(cell % 32u) + 0.5f, static_cast<float>(cell / 32u % 16u) + 0.5f, static_cast<float>(cell / 512u) + 0.5f};
+            float at[3] = {};
+            for (unsigned a = 0; a < 3u; ++a) {
+                for (unsigned c = 0; c < 3u; ++c) {
+                    at[c] += (middle[a] - axis[a][3]) * axis[a][c] * 400.0f * 400.0f;
+                }
+            }
+            std::vector<double> light;
+            for (const std::uint32_t e : of) {
+                const RtEmitter& lamp = list.emitters()[e & 0xFFFFu];
+                float far2 = 0.0f;
+                for (unsigned c = 0; c < 3u; ++c) {
+                    far2 += (lamp.centre[c] - at[c]) * (lamp.centre[c] - at[c]);
+                }
+                light.push_back(static_cast<double>(lamp.colour[0] * shader_text::rt_lamp_falloff(far2, lamp.radius * lamp.radius, lamp.reach * lamp.reach)));
+            }
+            double all = 0.0, strays = 0.0;
+            for (const double v : light) {
+                all += v;
+            }
+            if (!(all > 0.0)) {
+                continue;  // in their reach's box and past their light
+            }
+            const std::size_t best = static_cast<std::size_t>(std::max_element(light.begin(), light.end()) - light.begin());
+            for (unsigned k = 0; k < drawn; ++k) {
+                const std::size_t from = plain ? count * k / drawn : shader_text::rt_grid_first(k, drawn, count), to = plain ? count * (k + 1u) / drawn : shader_text::rt_grid_first(k + 1u, drawn, count);
+                double first = 0.0, square = 0.0;
+                for (std::size_t n = from; n < to; ++n) {
+                    first += light[n];
+                    square += light[n] * light[n] * static_cast<double>(to - from);
+                }
+                strays += square - first * first;
+                out.found += best >= from && best < to ? 1.0 / static_cast<double>(to - from) : 0.0;
+            }
+            out.strays += strays / (all * all);
+            ++points;
+        }
+    }
+    out.found /= points;
+    out.strays /= points;
+    return out;
+}
+void test_a_cell_shows_its_brightest() {
+    bool whole = true;  // each lamp in one draw's stretch, none empty
+    for (unsigned drawn = 1; drawn <= 8u; ++drawn) {
+        for (unsigned count = drawn; count < 700u; ++count) {
+            whole = whole && shader_text::rt_grid_first(0u, drawn, count) == 0u && shader_text::rt_grid_first(drawn, drawn, count) == count;
+            for (unsigned k = 0; k < drawn; ++k) {
+                whole = whole && shader_text::rt_grid_first(k + 1u, drawn, count) > shader_text::rt_grid_first(k, drawn, count);
+            }
+        }
+    }
+    expect(whole, "a cell's lamps: every one in one draw's stretch, no draw without one");
+    for (const unsigned drawn : {4u, 8u}) {
+        const CellDraw now = cell_draw(drawn, false), before = cell_draw(drawn, true);
+        std::printf("a cell of many lamps, %u looked at: its brightest found by %.0f %% of the rays (even stretches: %.0f %%), one ray strays %.2f (%.2f)\n", drawn, now.found * 100.0,
+                    before.found * 100.0, now.strays, before.strays);
+        const auto right = [&](const CellDraw& c) { return c.found > 0.75 && c.strays < 0.2; };
+        expect(right(now) && !right(before), "a cell of many lamps: nearly every ray looks at its brightest; in even stretches of the game's order (planted) refused");
+    }
+}
+
 int main() {
     test_player_shadow();
+    test_a_cell_shows_its_brightest();
     test_each_light_once();
     test_a_faded_glow();
     test_light_is_in_the_stages_white();
