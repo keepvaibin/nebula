@@ -194,13 +194,20 @@ void the_day_sun() {
             floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
         }
         const float ratio = kRtFullSun * luma(light.sun) / luma(light.sky);
-        expect(ratio > 4.0f && ratio < 5.5f, "by day the sun gives about five times the sky's light on level ground");
+        expect(ratio > 2.5f && ratio < 5.5f && luma(light.sky) > kRtOpenShare - 0.002f,
+               "by day the sun gives several times the sky's light on level ground, the shade never under the open floor");
         expect(light.sky[2] >= light.sky[1] && light.sky[2] >= light.sky[0], "a day's shade is bluish or neutral, never green");
         expect(floor[0] >= floor[1] * 0.99f && floor[0] >= floor[2] && floor[0] <= floor[2] * (kRtWhiteTint + 0.005f),
                "a white floor in the day's sun is warm or neutral");
-        expect(light.taken > 0.0f && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
+        expect((light.taken > 0.0f || luma(light.sky) < kRtOpenShare + 0.01f) && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
     }
     const float black[3] = {0.0002f, 0.0013f, 0.0021f}, bright[3] = {0.09f, 0.61f, 0.93f};
+    // A glaring sun lays more than the floor is a fifth of: its shade is a kRtSunToSky-th of it.
+    RtStageRecord glare = noon;
+    glare.key.illuminance = {860.0f, 800.0f, 690.0f};
+    const RtStageLight hard = rt_stage_light(&glare, plain, bright);
+    expect(std::fabs(kRtFullSun * luma(hard.sun) / luma(hard.sky) - kRtSunToSky) < 0.3f && luma(hard.sky) > kRtOpenShare,
+           "a glaring day's shade is a fifth of what its sun lays");
     RtStageRecord snow = noon;
     snow.key.illuminance = {285.0f, 295.0f, 310.0f};
     const RtStageLight cold = rt_stage_light(&snow, plain, bright);

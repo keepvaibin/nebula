@@ -479,12 +479,16 @@ static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // normal `n` toward the eye): the refracted sun scattered once by Henyey-Greenstein's lobe (single_scatter, its way
 // down lengthening with depth), and the sky's and the sun's light the water sends back, kWaterDeepBody of it where it
 // is deep (water_light: rt_water_scattered's calibrated deep colour). `sun_v` the sun's visibility at the surface.
+// That light comes in from above all along the way, not through the face looked through: by the stage's up, as
+// rt_water_scattered takes it. By the face's own normal a ring's side wall and its far rim, seen along the water, had
+// the sky's light alone and drew a nearly black band. The face's own shadow counts as far as the face lies level.
+static const float kWaterSideFrom = 0.3f, kWaterSideLevel = 0.8f;  // a face's height (n.up): a side wall, level water
 float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v) {
     const float3 toward = water_sun_toward(n, m.ior);
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;  // the key's light where no sun is traced (sun_v 1)
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
-    const float mu = saturate(dot(rt_sun_about(n), n));  // the sun's height over the water: low, it lays little on it
-    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + sun * (mu * water_entry(mu));
+    const float level = dot(g_up.xyz, g_up.xyz) > 0.25f ? smoothstep(kWaterSideFrom, kWaterSideLevel, dot(n, normalize(g_up.xyz))) : 1.0f;
+    const float3 diffuse = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), sun_v, level) * rt_sun_into_water();
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
 }
