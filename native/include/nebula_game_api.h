@@ -801,6 +801,7 @@ enum {
                                                 hidden. At the peak and black steps the last write draws a test box over
                                                 the picture (NEBULA_HDR_BOX_*) on black, the window under it; at the
                                                 paper white step the game shows as it is over the window. */
+    NEBULA_SETTINGS_STATUS_KEEP_INPUT,      /* keep this input mode? the countdown in `status_number` (yes: APPLY, undo: CLOSE) */
 };
 /* A line of the leave question's list: which of its words are shown as they are, not translated. */
 #define NEBULA_SETTINGS_LEAVE_LINES 8

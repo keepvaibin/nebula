@@ -291,7 +291,7 @@ target_compile_definitions(nebula_metal PRIVATE NEBULA_HOST_RENDERER=1 NEBULA_HO
 set_source_files_properties(${nebula_apple_host_sources} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 target_link_libraries(nebula_metal PRIVATE galaxy_render_mtl SDL3::SDL3 "-framework CoreVideo")
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    target_link_libraries(nebula_metal PRIVATE "-framework AppKit" "-framework CoreAudio")
+    target_link_libraries(nebula_metal PRIVATE "-framework AppKit" "-framework Carbon" "-framework CoreAudio")
 else()
     # The iPhone and iPad app (platform/ios/build_ios.sh): SDL's UIKit window and lifecycle. The game module is in the
     # app's Frameworks folder, the program at the bundle's top.
@@ -382,6 +382,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # The update check and install of the home screen (runtime/include/galaxy/update.h); iOS updates through its store.
     set(nebula_apple_update_objc "${nebula_root}/runtime/src/update/update_transport_apple.mm"
         "${nebula_root}/runtime/src/update/update_install_macos.mm")
+    # The characters the player's keyboard layout types (Text Input Sources): the menu names keys by them.
+    target_link_libraries(nebula_native PRIVATE "-framework Carbon")
     target_sources(nebula_native PRIVATE "${nebula_root}/runtime/src/update/update.cpp"
         "${nebula_root}/runtime/src/update/update_crypto.cpp" "${nebula_root}/runtime/src/update/update_probe_posix.cpp"
         ${nebula_apple_update_objc})

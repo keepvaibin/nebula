@@ -240,6 +240,15 @@ const input::KeyPositionMap& keyboard_position_map(HKL layout) {
     return key_positions_for_win32_layout(reinterpret_cast<std::uintptr_t>(layout));
 }
 
+char16_t key_character(input::InputSource source) noexcept {
+    HKL layout = g_keyboard_layout.load(std::memory_order_acquire);
+    if (layout == nullptr) layout = GetKeyboardLayout(0u);
+    const std::uint32_t vk = source.kind == input::SourceKind::KeyPosition ? keyboard_position_map(layout).source(source.code) : source.code;
+    // Letters and the punctuation keys (VK_OEM_1 up) print what the layout says; digits and named keys keep their names.
+    if (!((vk >= 'A' && vk <= 'Z') || vk >= 0xBAu)) return 0;
+    return static_cast<char16_t>(MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, layout) & 0xFFFFu);  // the top bit: a dead key
+}
+
 bool key_opens_home(std::uintptr_t virtual_key) noexcept {
     if (virtual_key == 0u || virtual_key > 0xFFu) return false;
     HKL layout = g_keyboard_layout.load(std::memory_order_acquire);

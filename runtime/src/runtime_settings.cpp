@@ -802,6 +802,7 @@ namespace {
 // last read or written. Guarded by s_settings_lock.
 RuntimeInputMode s_file_input_mode = RuntimeInputMode::KeyboardMouse;
 RuntimeInputMode s_input_mode_at_sync = RuntimeInputMode::KeyboardMouse;
+std::optional<RuntimeInputMode> s_held_input_mode;  // hold_unconfirmed_input_mode
 
 void record_input_mode_sync(RuntimeInputMode file_mode, RuntimeInputMode live_mode) {
     s_settings_lock.lock();
@@ -843,10 +844,16 @@ bool read_held_runtime_settings() {
     }
 }
 
+void hold_unconfirmed_input_mode(std::optional<RuntimeInputMode> before) {
+    s_settings_lock.lock();
+    s_held_input_mode = before;
+    s_settings_lock.unlock();
+}
+
 namespace {
 RuntimeInputMode input_mode_to_write(RuntimeInputMode live) {
     s_settings_lock.lock_shared();
-    const RuntimeInputMode mode = live == s_input_mode_at_sync ? s_file_input_mode : live;
+    const RuntimeInputMode mode = s_held_input_mode ? *s_held_input_mode : live == s_input_mode_at_sync ? s_file_input_mode : live;
     s_settings_lock.unlock_shared();
     return mode;
 }
@@ -860,6 +867,10 @@ std::string runtime_settings_text_to_apply(const RuntimeSettings& settings, cons
 }
 
 void note_runtime_settings_written(const RuntimeSettings& settings) {
+    s_settings_lock.lock_shared();
+    const bool held = s_held_input_mode.has_value();
+    s_settings_lock.unlock_shared();
+    if (held) return;  // the file got the held mode, not the one that runs: nothing to take note of
     record_input_mode_sync(input_mode_to_write(settings.input_mode), settings.input_mode);
 }
 
