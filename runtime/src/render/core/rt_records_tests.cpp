@@ -869,7 +869,8 @@ void the_sky_tilt(const std::string& golden) {
                    ("the drawn sun stands within a degree of the light's: " + stage).c_str());
         }
     }
-    expect(stages == 12 && suns == 10, "the table's twelve such stages, ten with a sun in numbers");
+    // Heaven's Door's drawn sun stands under the ground of its start: its light is lifted over it (celestial.tsv sky-sun).
+    expect(stages == 12 && suns == 9, "the table's twelve such stages, nine lit from their drawn sun");
     // The game turns it so itself, or holds it upright as the table does: nothing is added.
     const float tabled[3] = {0.3536f, 0.8660f, 0.3536f}, upright[3] = {0.0f, 1.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f};
     for (const auto& [drawn, held] : {std::pair{tabled, tabled}, std::pair{upright, upright}, std::pair{side, upright}}) {
@@ -929,6 +930,18 @@ void no_hand_floor(const std::string& golden) {
     expect(lifted.empty(), "no stage's light is raised or dimmed by hand: " + lifted);
 }
 
+// The Star Festival's night is what its row says: no list in the program lays another sun or sky over the table's (one
+// did, five times weaker than the row read).
+void the_star_festivals_night(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    const std::string text{std::istreambuf_iterator<char>(table), std::istreambuf_iterator<char>()};
+    RtStageTable rows;
+    rows.read(text);
+    const RtStage* night = rows.find(rt_stage_hash("PeachCastleGardenGalaxy"));
+    expect(night != nullptr && night->sun_gain == 0.42f && night->sky_gain == 0.55f && night->ambient_gain == 1.0f,
+           "the castle garden's night is its row's numbers");
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -947,6 +960,7 @@ int main(int count, char** arguments) {
     the_sky_tilt(arguments[1]);
     the_air_is_thin(arguments[1]);
     no_hand_floor(arguments[1]);
+    the_star_festivals_night(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
     the_look_of_a_record();
