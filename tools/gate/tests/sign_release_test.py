@@ -75,19 +75,22 @@ $function = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.
 if (-not $function) { 'no Test-Release'; exit 2 }
 . ([scriptblock]::Create($function.Extent.Text))
 $installer = '@TREE@\installer'
-"passes=$(Test-Release '@TREE@\clean')"
-"refused=$(Test-Release '@TREE@\dirty')"
+"passes=$(Test-Release '@TREE@\clean' '@TREE@\done.md')"
+"refused=$(Test-Release '@TREE@\dirty' '@TREE@\done.md')"
+"unfinished=$(Test-Release '@TREE@\clean' '@TREE@\unfinished.md')"
 """
 # A stand-in check beside a stand-in installer folder: it refuses a folder named "dirty" and says what it was asked.
-STAND_IN = r"""param([string]$Path, [switch]$NotSignedYet, [switch]$SkipDefender, [switch]$NoPrivateTerms)
+STAND_IN = r"""param([string]$Path, [string[]]$ReleaseNotes, [switch]$NotSignedYet, [switch]$SkipDefender, [switch]$NoPrivateTerms)
 Write-Output "asked $(Split-Path -Leaf $Path) notsigned=$NotSignedYet skipdefender=$SkipDefender noterms=$NoPrivateTerms"
-if ((Split-Path -Leaf $Path) -eq 'dirty') { exit 1 }
+if ((Split-Path -Leaf $Path) -eq 'dirty' -or (Split-Path -Leaf $ReleaseNotes[0]) -eq 'unfinished.md') { exit 1 }
 exit 0
 """
 with tempfile.TemporaryDirectory(prefix="sign-release-check-") as folder:
     tree = pathlib.Path(folder)
     for name in ("installer", "tools", "clean", "dirty"):
         (tree / name).mkdir()
+    for name in ("done.md", "unfinished.md"):
+        (tree / name).write_text("notes\n", encoding="utf-8")
     (tree / "tools" / "release_check.ps1").write_text(STAND_IN, encoding="utf-8")
     done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                            RELEASE_PROBE.replace("@SCRIPT@", str(SCRIPT).replace("'", "''")).replace("@TREE@", str(tree).replace("'", "''"))],
@@ -95,11 +98,13 @@ with tempfile.TemporaryDirectory(prefix="sign-release-check-") as folder:
     said = done.stdout + done.stderr
     check("passes=True" in said, "a folder the release check passes is signed: %r" % said[-400:])
     check("refused=False" in said, "planted: a folder the release check refuses is not: %r" % said[-400:])
-    check(said.count("notsigned=True skipdefender=False noterms=False") == 2,
+    check("unfinished=False" in said, "planted: notes the release check refuses stop the signing too: %r" % said[-400:])
+    check(said.count("notsigned=True skipdefender=False noterms=False") == 3,
           "the whole check runs, with Defender and the private terms, told the packages are not signed yet: %r" % said[-400:])
 
 text = SCRIPT.read_text(encoding="utf-8")
-refusal = re.search(r"^    if \(-not \(Test-Release \$folder\)\) \{ throw 'Nothing was signed", text, re.M)
+check("'--json', 'body', '--jq', '.body'" in text, "the notes it checks are the draft release's own text")
+refusal = re.search(r"^    if \(-not \(Test-Release \$folder \$notesFile\)\) \{ throw 'Nothing was signed", text, re.M)
 check(refusal is not None and refusal.start() < text.find("# 1. The Android app") and
       refusal.start() < text.find("Sign-Apk (Join-Path") and refusal.start() < text.find("Write-Signature $local $rsa"),
       "the release check runs before anything is signed, and its refusal stops the script")

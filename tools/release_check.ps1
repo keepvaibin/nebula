@@ -1,4 +1,4 @@
-# release_check.ps1 -Path <folder> [-Installer <file>...] [-Allow <file>] [-RequireSigned] [-SkipDefender] [-NoPrivateTerms] [-NotSignedYet]
+# release_check.ps1 -Path <folder> [-Installer <file>...] [-Allow <file>] [-RequireSigned] [-SkipDefender] [-NoPrivateTerms] [-NotSignedYet] [-ReleaseNotes <file>...]
 # The gate every release folder passes before it is published: release.yml runs it on every package before it puts it on
 # the release, and installer/sign-release.ps1 runs it on the release's packages before it signs any. It checks, and exits 1
 # listing each failure:
@@ -50,7 +50,8 @@
 #      signs) reports a missing .sig as "unsigned"; one that is there still has to verify.
 #   5. Microsoft Defender finds nothing in any file (scanned without remediation); -SkipDefender leaves this out.
 param(
-    [Parameter(Mandatory = $true)][string]$Path,
+    [string]$Path = "",
+    [string[]]$ReleaseNotes = @(),
     [string[]]$Installer = @(),
     [string]$Allow = "",
     [switch]$RequireSigned,
@@ -63,6 +64,37 @@ $ErrorActionPreference = "Stop"
 $failures = New-Object System.Collections.Generic.List[string]
 $notes = New-Object System.Collections.Generic.List[string]
 $repo = Split-Path -Parent $PSScriptRoot
+
+# ---- 0. The release's notes (-ReleaseNotes; alone, without -Path, nothing else is checked) ----------------------------
+# The text a release is published with holds no figure still to be filled in (a "...-TBD" mark) and no table without its
+# figures: no rows under the heading, or a row with an empty cell.
+foreach ($page in $ReleaseNotes) {
+    if (-not (Test-Path -LiteralPath $page -PathType Leaf)) { $failures.Add("${page}: no such release notes file"); continue }
+    $name = Split-Path -Leaf $page
+    $lines = @(Get-Content -LiteralPath $page -Encoding UTF8)
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -cmatch '[A-Z0-9-]*\bTBD\b') { $failures.Add("$name line $($i + 1): a figure is still to be filled in ($($Matches[0]))") }
+        if ($i -eq 0 -or $lines[$i] -notmatch '^\s*\|[\s:|-]+\|\s*$' -or $lines[$i - 1] -notmatch '^\s*\|') { continue }
+        $rows = 0
+        for ($j = $i + 1; $j -lt $lines.Count -and $lines[$j] -match '^\s*\|'; $j++) {
+            $rows++
+            if (@($lines[$j].Trim().Trim('|').Split('|') | Where-Object { $_.Trim() -eq "" }).Count) {
+                $failures.Add("$name line $($j + 1): a table row with an empty cell")
+            }
+        }
+        if ($rows -eq 0) { $failures.Add("$name line $($i + 1): an empty table") }
+    }
+}
+if (-not $Path) {
+    if (-not $ReleaseNotes.Count) { $failures.Add("nothing to check: give -Path or -ReleaseNotes") }
+    if ($failures.Count -ne 0) {
+        Write-Output "release_check: $($failures.Count) failure(s) in the release notes"
+        $failures | ForEach-Object { Write-Output "  $_" }
+        exit 1
+    }
+    Write-Output "release_check: the release notes passed (no figure still to be filled in, no empty table)"
+    exit 0
+}
 
 # ---- 1. One build ------------------------------------------------------------------------------------------------------
 foreach ($folder in @("native", "runtime", "platform")) {

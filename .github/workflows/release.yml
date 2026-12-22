@@ -145,6 +145,15 @@ jobs:
               { echo ".github/release-notes/$version.md is missing: write the release notes before tagging"; exit 1; }
           fi
           echo "Building $prefix $version from $(git rev-parse HEAD)${TAG:+ for $TAG} (mod support $mods)"
+      # Before the draft is made: it takes its text from this file once, and keeps it.
+      - name: The notes are finished
+        if: steps.what.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./tools/release_check.ps1 -ReleaseNotes ".github/release-notes/$env:VERSION.md"
+          exit $LASTEXITCODE
       - name: The draft release
         if: steps.what.outputs.publish == 'true'
         shell: bash
