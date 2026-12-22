@@ -125,6 +125,9 @@ struct NativeGameAudio::State {
     std::atomic<bool> running{false};
     bool started{};
     std::uint64_t output_changes_told{};  // the output's report last said (take_output_note)
+    OutputReport output_told{};
+    std::uint64_t restarts_told{};
+    std::chrono::steady_clock::time_point restarts_due{}, underruns_due{};  // when a count alone may be said again
 
 
     void render(float* out, std::uint32_t frames, std::uint32_t rate) {
@@ -386,12 +389,31 @@ std::string NativeGameAudio::take_output_note() {
     if (s.device == nullptr) {
         return {};
     }
+    // A count that only grows (a voice's filter started again, or the output ran dry with nothing else changed) is said
+    // once a minute at most: a player's log shows it, and a machine that keeps failing does not fill the log.
+    const auto now = std::chrono::steady_clock::now();
+    const std::uint64_t restarts = s.mixer != nullptr ? s.mixer->filter_restarts() : 0u;
+    std::ostringstream line;
+    if (restarts != s.restarts_told && now >= s.restarts_due) {
+        s.restarts_told = restarts;
+        s.restarts_due = now + std::chrono::minutes(1);
+        line << "voice filters gave a value that was not a number and started again, " << restarts << " times so far";
+        return line.str();
+    }
     const OutputReport output = s.device->report();
     if (output.changes == s.output_changes_told) {
         return {};
     }
+    const OutputReport& told = s.output_told;
+    const bool only_dry = output.underruns != told.underruns && output.rate == told.rate && output.channels == told.channels &&
+                          output.buffer_frames == told.buffer_frames && output.period_frames == told.period_frames &&
+                          output.fill_frames == told.fill_frames && output.refused == told.refused;
+    if (only_dry && now < s.underruns_due) {
+        return {};
+    }
     s.output_changes_told = output.changes;
-    std::ostringstream line;
+    s.output_told = output;
+    s.underruns_due = now + std::chrono::minutes(1);
     line << "output " << output.rate << " Hz, " << output.channels << " channels, buffer " << output.buffer_frames
          << ", period " << output.period_frames << ", fill " << output.fill_frames << " frames, under-runs "
          << output.underruns;
