@@ -126,7 +126,8 @@ endif()
 
 # The host libraries' Release code: no RTTI; a function with a buffer checks its stack before it returns, and an indirect call goes to
 # a function only (D-43). These libraries read strangers' files: mods, their archives and pictures, saves, the net's answers. The
-# renderers' own code (galaxy_render and its back ends) is built without both.
+# renderers' own code (galaxy_render and its back ends) is built without both; what they open of a stranger's (mods' pictures)
+# is a library of its own with both (galaxy_picture_codecs).
 function(galaxy_host_options target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /GS /guard:cf /GR- /Oi $<$<CXX_COMPILER_ID:MSVC>:/favor:INTEL64>)
@@ -454,6 +455,13 @@ add_custom_command(OUTPUT "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
     COMMAND galaxy_utility_shaders "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
     DEPENDS galaxy_utility_shaders VERBATIM)
 
+# Mods' pictures (PNG, JPEG, DDS, WebP) are strangers' files. What opens them names no GPU type (texture_pack.h), so one
+# build of it serves every renderer, with the host's guards.
+add_library(galaxy_picture_codecs STATIC runtime/src/render/texture_pack_codecs.cpp)
+target_link_libraries(galaxy_picture_codecs PUBLIC galaxy_runtime_abi PRIVATE nebula_webpdec)
+galaxy_host_options(galaxy_picture_codecs)
+galaxy_host_options(nebula_webpdec)
+
 add_library(galaxy_render STATIC
     runtime/src/render/utility_shaders.cpp
     "${galaxy_utility_shader_dir}/utility_shaders_dxbc.h"
@@ -492,7 +500,6 @@ runtime/src/render/host_window_win32.cpp
     runtime/src/render/window_owner.cpp
     runtime/src/render/texture_store.cpp
     runtime/src/render/texture_pack.cpp
-    runtime/src/render/texture_pack_codecs.cpp
     runtime/src/render/movie_playback.cpp
     runtime/src/render/movie_upscale.cpp
     runtime/src/render/frame_snapshot.cpp
@@ -567,8 +574,7 @@ endif()
 target_link_libraries(galaxy_render PRIVATE mfplat mfreadwrite mfuuid d3d11)
 # The game window's cloak until its first picture (window_owner.cpp).
 target_link_libraries(galaxy_render PRIVATE dwmapi)
-# Mods' WebP pictures (texture_pack_codecs.cpp).
-target_link_libraries(galaxy_render PRIVATE nebula_webpdec)
+target_link_libraries(galaxy_render PRIVATE galaxy_picture_codecs)
 target_link_libraries(galaxy_render
     PUBLIC
         galaxy_save_transfer
@@ -630,7 +636,7 @@ if(NEBULA_HOST_IPO AND NOT NEBULA_COVERAGE)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT nebula_host_ipo_supported OUTPUT nebula_host_ipo_error LANGUAGES CXX)
     if(nebula_host_ipo_supported)
-        foreach(target galaxy_native_host galaxy_render galaxy_native_input galaxy_host_pointer_events
+        foreach(target galaxy_native_host galaxy_render galaxy_picture_codecs galaxy_native_input galaxy_host_pointer_events
                 galaxy_runtime_settings galaxy_atomic_file galaxy_audio_mixer galaxy_mii_formats)
             set_property(TARGET ${target} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
         endforeach()
@@ -949,7 +955,7 @@ endif()
 target_link_libraries(galaxy_frame_pass_tests PRIVATE d3dcompiler)
 
 if(MSVC)
-    foreach(target galaxy_render galaxy_runtime_settings galaxy_atomic_file
+    foreach(target galaxy_render galaxy_picture_codecs galaxy_runtime_settings galaxy_atomic_file
             galaxy_host_pointer_events galaxy_native_input galaxy_native_host galaxy_audio_mixer)
         target_compile_options(${target} PRIVATE /W4 ${NEBULA_WARNINGS_AS_ERRORS} /permissive- /EHsc)
     endforeach()
@@ -1020,7 +1026,6 @@ runtime/src/render/host_window_win32.cpp
         runtime/src/render/window_owner.cpp
         runtime/src/render/texture_store.cpp
         runtime/src/render/texture_pack.cpp
-        runtime/src/render/texture_pack_codecs.cpp
         runtime/src/render/movie_playback.cpp
         runtime/src/render/movie_upscale.cpp
         runtime/src/render/frame_snapshot.cpp
@@ -1099,7 +1104,7 @@ runtime/src/render/host_window_win32.cpp
         target_link_libraries(galaxy_render_vk PRIVATE nebula_fidelityfx_vk)
     endif()
     target_link_libraries(galaxy_render_vk PRIVATE nebula_shader_compiler)
-    target_link_libraries(galaxy_render_vk PRIVATE nebula_webpdec)
+    target_link_libraries(galaxy_render_vk PRIVATE galaxy_picture_codecs)
     target_link_libraries(galaxy_render_vk
         PUBLIC
             nebula_vulkan_deps
@@ -1180,7 +1185,6 @@ if(NEBULA_D3D11)
         runtime/src/render/window_owner.cpp
         runtime/src/render/texture_store.cpp
         runtime/src/render/texture_pack.cpp
-        runtime/src/render/texture_pack_codecs.cpp
         runtime/src/render/movie_playback.cpp
         runtime/src/render/movie_upscale.cpp
         runtime/src/render/frame_snapshot.cpp
@@ -1233,7 +1237,7 @@ if(NEBULA_D3D11)
     target_compile_features(galaxy_render_d3d11 PUBLIC cxx_std_20)
     target_compile_definitions(galaxy_render_d3d11 PUBLIC NEBULA_GPU_D3D11=1)
     target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_vulkan_headers)
-    target_link_libraries(galaxy_render_d3d11 PRIVATE nebula_webpdec)
+    target_link_libraries(galaxy_render_d3d11 PRIVATE galaxy_picture_codecs)
     target_link_libraries(galaxy_render_d3d11
         PUBLIC
             galaxy_asset_store
