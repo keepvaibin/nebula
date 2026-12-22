@@ -5020,6 +5020,29 @@ void test_ring_water() {
     check(transmit.find("}elseif(got.met&&!got.moving){") != std::string::npos &&
               transmit.find("k.moving=k.l.hit&&(g_items.Load(g_at.x+k.l.h.item*kItemBytes+4u)&kItemMoves)!=0u;") != std::string::npos,
           "water: the look is aimed at the drawn bed only where that is no swimmer");
+    // Thin water over ground: none of its own surface at no thickness, all of it past kWaterEdgeWay, and no step between.
+    const std::string optics_text = strip_comments(shader_source("water/water_optics.hlsli"));
+    const float edge = shader_constant(optics_text, "kWaterEdgeWay")[0];
+    const auto edge_share = [](float way, float full) {
+        const float x = std::clamp(way / full, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    };
+    float rise = 0.0f, last_share = 0.0f, planted_rise = 0.0f;
+    bool falls_back = false;
+    for (float way = 0.0f; way <= 2.0f * edge; way += 0.25f) {
+        const float here = edge_share(way, edge);
+        falls_back = falls_back || here < last_share;
+        rise = std::max(rise, here - last_share), last_share = here;
+        planted_rise = std::max(planted_rise, (way >= edge ? 1.0f : 0.0f) - (way - 0.25f >= edge ? 1.0f : 0.0f));
+    }
+    std::printf("thin water: its surface comes in over %.0f units, %.4f a quarter unit at the most (planted, cut at once: %.1f)\n", edge, rise, planted_rise);
+    check(edge >= 18.0f && edge <= 36.0f && edge_share(0.0f, edge) == 0.0f && edge_share(edge, edge) == 1.0f && !falls_back && rise < 0.02f && planted_rise == 1.0f,
+          "thin water: none of its surface at no thickness, all at full, without a step");
+    check(squash(function_body(optics_text, "float water_edge_share(")).find("returnsmoothstep(0.0f,kWaterEdgeWay,way);") != std::string::npos &&
+              transmit.find("if(bed&&!rt_eye_under()){share=max(share*water_edge_share(way),1.0f/255.0f);}") != std::string::npos,
+          "thin water: the surface goes by the way through it to the ground behind it");
+    check(clear_flat.find("cover=plunge+(1.0f-plunge)*share;colour=(froth+share*(colour-froth))/max(cover,1e-3f);") != std::string::npos,
+          "thin water: its white water stays whole, so a shore's line does not fade with it");
     check(clear_flat.find("kRailMirror") == std::string::npos && clear_flat.find("clear_on_rail") == std::string::npos, "ring water: mirrors the sky as every water does");
     // What a wave's turn adds to the mirror is laid in part, so the backs of the waves show the bed; the still water's mirror is whole.
     const float wave_mirror = shader_constant(clear_text, "kWaveMirror")[0];

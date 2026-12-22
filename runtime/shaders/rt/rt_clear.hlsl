@@ -522,6 +522,13 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;
     const float3 below = keep_rgb * under + froth;
     float3 colour = view == 2u ? below : view == 5u ? mirrored + glint : mirrored + glint + below;
+    // Over the opaque layer by its share (a shore's edge, thin water over ground); white water lies whole over it.
+    float cover = saturate(through.a);
+    if (water && view == 0u) {
+        const float share = cover;
+        cover = plunge + (1.0f - plunge) * share;
+        colour = (froth + share * (colour - froth)) / max(cover, 1e-3f);
+    }
     if (view == 0u) {
         const bool air_traced = (g_pass.z & 2u) != 0u;
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(id.xy) + 0.5f, -s.at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -536,10 +543,9 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 toned = as_light ? max(colour, 0.0f) : rt_tone(colour);
     // The game's fog over its draw's colour, as its program lays it (rt_common.hlsli rt_fogged).
     const float3 shown = view == 0u && !as_light && !rt_eye_under() ? rt_fogged(at, toned, s.at) : toned;  // under water: the medium alone
-    // Over the opaque layer by its share (a shore's edge; a fall's alpha); a colour not finite counted before rt_finite
-    // shows it black (rt_transmit.hlsl's count, RTAAA-042).
+    // A colour not finite counted before rt_finite shows it black (rt_transmit.hlsl's count, RTAAA-042).
     rt_count_sum(52u, rt_is_finite(shown) && rt_is_finite(sheet_a) ? 0u : 1u);
-    g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : saturate(through.a)));
+    g_out[id.xy] = rt_finite(float4(shown, foam ? sheet_a : cover));
 }
 
 [numthreads(8, 8, 1)]

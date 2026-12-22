@@ -1588,6 +1588,11 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
             const float3 through = seen * water_through(medium, way) + water_glow(medium, dir, n, way, sunlit);
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
+            // Thin over ground, its surface goes (rt_clear.hlsl lays the white water over it whole): the same way that
+            // colours it. Never to nothing here, so the white water of a shore's last units still has a pixel to lie on.
+            if (bed && !rt_eye_under()) {
+                share = max(share * water_edge_share(way), 1.0f / 255.0f);
+            }
         } else if (foam) {
             // A fall's sheet (audit 03 §6.3): what lies behind as its flowing face bends it (the walk's one look, `seen`,
             // by fall_refract) and, where the water is (rt_waves.hlsli fall_water_at), through the sheet's water (kFoamVeil
