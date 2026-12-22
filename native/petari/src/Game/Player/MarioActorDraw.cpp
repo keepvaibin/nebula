@@ -26,6 +26,8 @@
 #include "Game/Player/TornadoMario.hpp"
 #include "Game/Scene/SceneFunction.hpp"
 #include "Game/System/ResourceHolder.hpp"
+#include "Game/System/LumaDrawInst.hpp"
+#include <initializer_list>
 #include "Game/Util/ActorShadowUtil.hpp"
 #include "Game/System/NebulaHost.hpp"
 #include "Game/Render/LookChoices.hpp"
@@ -488,6 +490,19 @@ void MarioActor::calcViewAndEntry() {
 
     mFaceModel->updateMtx(mFaceMtx.toMtxPtr());
 
+    // A mod's drawn scale of him (draw.inst): on his body's poses and on what hangs from it, about his base, once all
+    // are made. The body's own are the view's and the one behind a wall.
+    if (!mFlag.mIsNoCalcView) {
+        ModelPose* const pBody = model->mExtraPoses[model->mPoseBuffer];
+        luma::draw::inst::playerScale(this, pBody, pBody->mBase);
+        luma::draw::inst::playerScale(this, model->mExtraPoses[model->mPoseBuffer + 1], pBody->mBase);
+        for (ModelHolder* const pPart : {mHandL, mHandR, mIceHandL, mIceHandR, mInvincibleHandL, mInvincibleHandR, mFaceModel}) {
+            if (pPart != nullptr) {
+                luma::draw::inst::playerScale(this, MR::getModel(pPart)->getDrawPose(), pBody->mBase);
+            }
+        }
+    }
+
     updateDarkMask(0x96);
     updateDarkMask(0x96);
 
@@ -531,6 +546,9 @@ void MarioActor::drawMarioModel() const {
         model->mDrawPasses |= PlayerModel::Pass_OutsideDarkMask;
     }
 
+    // A mod's colour of him (draw.inst) on the lights, while his body, hands and face are drawn.
+    const luma::draw::inst::PlayerLight light(this);
+
     if (!mFlag.mIsHiddenModel) {
         model->mDrawPasses &= ~PlayerModel::Pass_BehindMark;
         if (mMario->isStatusActive(MarioStatus_FpView)) {
@@ -569,7 +587,7 @@ void MarioActor::drawMarioModel() const {
 
     drawHand();
 
-    if (!MR::isHiddenModel(mFaceModel)) {
+    if (!MR::isHiddenModel(mFaceModel) && !luma::draw::inst::playerPartHidden(this, "Face0")) {
         PlayerModel* cool = static_cast< PlayerModel* >(MR::getModel(mFaceModel));
         cool->setDynamicList(&mLightTint);
         cool->directDraw();
