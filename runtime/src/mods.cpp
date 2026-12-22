@@ -988,6 +988,24 @@ std::map<std::string, SavedMod> saved_of(const std::string& text) {
     return saved;
 }
 
+// The saved choices that are of no option in `options`, as mods.ini lines.
+std::string choices_not_given(const SavedMod& saved, const std::vector<ModOption>& options) {
+    const auto given = [&options](const std::string& key) {
+        return std::any_of(options.begin(), options.end(), [&key](const ModOption& o) { return o.key == key; });
+    };
+    std::ostringstream out;
+    for (const auto& [key, value] : saved.texts) {
+        if (!given(key)) out << "text." << escape_key(key) << '=' << escape_key(value) << '\n';
+    }
+    for (const auto& [key, number] : saved.options) {
+        if (!given(key)) out << "option." << escape_key(key) << '=' << number << '\n';
+    }
+    for (const auto& [key, id] : saved.choice_ids) {
+        if (!given(key)) out << "choice." << escape_key(key) << '=' << id << '\n';
+    }
+    return out.str();
+}
+
 std::map<std::string, SavedMod> read_saved(const fs::path& file) { return saved_of(settings_file_text(file).value_or(std::string())); }
 
 // The region a choice's name stands for ('E', 'P', 'J', 'K'), else 0: NTSC/USA, PAL/EUR, JP/NTSC-J, KOR.
@@ -1423,19 +1441,32 @@ fs::path blocked_file() {
     return settings_file.parent_path() / "mods-blocked.txt";
 }
 
-// With s_blocked_mutex held.
-void read_blocked_locked() {
-    if (s_blocked_read) return;
+// With s_blocked_mutex held. False: the file is there and cannot be read now; it is read again at the next ask, and not
+// written until then.
+bool read_blocked_locked() {
+    if (s_blocked_read) return true;
     const fs::path file = blocked_file();
-    if (file.empty()) return;  // before set_mods_folder: read when there is a file to read
+    if (file.empty()) return true;  // before set_mods_folder: read when there is a file to read
+    const std::optional<std::string> text = settings_file_text(file);
+    if (!text) {
+        io::hold_writes(file);
+        return false;
+    }
+    io::allow_writes(file);
     s_blocked_read = true;
-    std::istringstream in(read_text(file));
+    std::istringstream in(*text);
     std::string line;
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line[0] == ';') continue;
         s_blocked.insert(line);
     }
+    return true;
+}
+
+bool blocklist_readable() {
+    const std::lock_guard<std::mutex> lock(s_blocked_mutex);
+    return read_blocked_locked();
 }
 }  // namespace
 
@@ -1647,7 +1678,11 @@ std::vector<ModInfo> scan_mods_beside() {
 
 std::vector<ModInfo> scan_mods_as(std::span<const ModInfo> list, const std::set<std::string>& blocked) {
     const DraftFiles draft{mod_settings_text(list), &blocked};
-    return scan({}, &draft);
+    std::vector<ModInfo> mods = scan({}, &draft);
+    if (std::any_of(list.begin(), list.end(), [](const ModInfo& mod) { return mod.choices_unread; })) {
+        for (ModInfo& mod : mods) mod.choices_unread = true;
+    }
+    return mods;
 }
 
 namespace {
@@ -1670,7 +1705,11 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
     std::vector<ModInfo> mods;
     std::error_code error;
     if (folder.empty() || !fs::is_directory(folder, error)) return mods;
-    const std::map<std::string, SavedMod> saved = draft != nullptr ? saved_of(draft->mods_ini) : read_saved(file);
+    // mods.ini or the blocklist held by another program is not an empty one (rows: the player's order, choices, answers).
+    const std::optional<std::string> ini = draft != nullptr ? std::optional<std::string>(draft->mods_ini) : settings_file_text(file);
+    const bool unread = !ini || (draft == nullptr && !blocklist_readable());
+    if (unread) std::fprintf(stderr, "[mods] the player's list could not be read: every mod stays off, and the list is not written\n");
+    const std::map<std::string, SavedMod> saved = saved_of(ini.value_or(std::string()));
     std::vector<RenewedAnswer> renewed;
     std::vector<fs::path> dirs;
     bool folder_unreadable = false;
@@ -2078,6 +2117,18 @@ std::vector<ModInfo> scan(const std::string& requested_game_id, const DraftFiles
         }
         if (!plays_unconverted_mods() && !mod.package && (mod.riivolution || mod.files || mod.loose)) {
             mod.problem = "CONVERT THIS MOD WITH LUMALINK ON A COMPUTER, THEN OPEN THE FILE HERE";
+        }
+        // A description that could not be read gave no options and no code: what the player chose for them is kept.
+        if (s != nullptr && !mod.problem.empty()) {
+            mod.kept_choices = choices_not_given(*s, mod.options);
+            if (mod.package && mod.luma == nullptr) {
+                if (!s->code_ok.empty()) mod.kept_answers += "code_ok=" + s->code_ok + '\n';
+                if (!s->code_no.empty()) mod.kept_answers += "code_no=" + s->code_no + '\n';
+            }
+        }
+        if (unread) {
+            mod.choices_unread = true;
+            if (!mod.mandatory) mod.enabled = mod.saved_enabled = false;
         }
         // A library that comes with the game is part of it: on whatever mods.ini says (it loads only when needed).
         if (built_in(mod)) mod.enabled = true;
@@ -2501,6 +2552,26 @@ bool choice_order_line(std::string_view line) {
     return line.starts_with("enabled=") || line.starts_with("order=");
 }
 
+// `text` with the sections `file` has of mods it has none for: a listing that missed a mod's folder (a virus scan, a slow
+// drive) never drops the player's place, choices and answers for it. Nullopt: the file is there and cannot be read now.
+std::optional<std::string> with_mods_not_listed(std::string text, const fs::path& file) {
+    const std::optional<std::string> now = settings_file_text(file);
+    if (!now) return std::nullopt;
+    std::set<std::string> listed;
+    for (const IniSection& section : ini_sections(text)) listed.insert(section.head);
+    for (const IniSection& section : ini_sections(*now)) {
+        if (!listed.insert(section.head).second) continue;
+        text += section.head + '\n';
+        for (const std::string& line : section.lines) text += line + '\n';
+    }
+    return text;
+}
+
+// A list made without the player's mods.ini or blocklist (ModInfo::choices_unread).
+bool made_unread(std::span<const ModInfo> list) {
+    return std::any_of(list.begin(), list.end(), [](const ModInfo& mod) { return mod.choices_unread; });
+}
+
 // The marker of a pack's Copy Vanilla Save Here in its save folder.
 constexpr std::string_view kMainSaveCopy = ".copy-main-save";
 
@@ -2510,9 +2581,10 @@ std::string mod_settings_text(std::span<const ModInfo> mods) { return settings_t
 
 bool save_mod_settings(std::span<const ModInfo> mods, ui::EngineCaller) {
     const fs::path file = mods_settings_file();
-    if (file.empty()) return false;
+    if (file.empty() || made_unread(mods)) return false;
     const std::lock_guard<std::mutex> writing(settings::files_mutex());
-    return io::write_file_atomically(file, mod_settings_text(mods));
+    const std::optional<std::string> text = with_mods_not_listed(mod_settings_text(mods), file);
+    return text && io::write_file_atomically(file, *text);
 }
 
 std::string mod_profile_text(std::span<const ModInfo> mods) {
@@ -2608,6 +2680,7 @@ std::optional<unsigned> profile_of(const ModSettings& settings) {
 }
 
 bool take_profile(ModSettings& settings, unsigned n) {
+    if (made_unread(settings.list)) return false;  // the list is not the player's: no profile is laid over it
     std::vector<IniSection> profile;
     if (n == kOwnList && !settings.own_list.empty()) {
         profile = ini_sections(settings.own_list);
@@ -2615,7 +2688,9 @@ bool take_profile(ModSettings& settings, unsigned n) {
         const fs::path source = n <= kMostProfiles ? profile_file(n) : fs::path();
         std::error_code error;
         if (source.empty() || !fs::is_regular_file(source, error)) return false;
-        profile = ini_sections(read_text(source));
+        const std::optional<std::string> text = settings_file_text(source);
+        if (!text) return false;  // held: not an empty profile, which would turn every mod off
+        profile = ini_sections(*text);
     }
     if (!profile_of(settings)) settings.own_list = mod_profile_text(settings.list);
     const std::vector<IniSection> current = ini_sections(mod_settings_text(settings.list));
@@ -2683,7 +2758,13 @@ std::set<std::string> save_copies_of(std::span<const ModInfo> list) {
 bool mod_settings_files(const ModSettings& next, const ModSettings& now, std::vector<settings::StagedFile>& files) {
     const fs::path file = mods_settings_file();
     if (file.empty()) return false;
-    if (std::string text = mod_settings_text(next.list); text != mod_settings_text(now.list)) files.push_back({file, std::move(text)});
+    const bool unread = made_unread(next.list) || made_unread(now.list);
+    if (std::string text = mod_settings_text(next.list); text != mod_settings_text(now.list)) {
+        std::optional<std::string> kept = unread ? std::nullopt : with_mods_not_listed(std::move(text), file);
+        if (!kept) return false;
+        files.push_back({file, std::move(*kept)});
+    }
+    if (unread && next.blocked != now.blocked) return false;
     if (next.blocked != now.blocked) {
         for (const std::string& id : next.blocked) {
             if (id.empty() || id.find_first_of("\r\n") != std::string::npos) return false;
@@ -2759,6 +2840,7 @@ void write_answers(std::ostream& out, const ModInfo& mod) {
     if (mod.code_allowed) out << "code_ok=" << mod.code_token << '\n';
     if (mod.code_declined) out << "code_no=" << mod.code_token << '\n';
     if (mod.install_ask_never) out << "install.ask=no\n";
+    out << mod.kept_answers;
     // Answers for the permissions it declares now, with the digest each was given for (a stale one is asked again);
     // an answer for a permission it no longer declares is dropped here. A mod whose manifest was not read this start
     // keeps every answer as read (consent.md 1.2).
@@ -2781,6 +2863,7 @@ void write_answers(std::ostream& out, const ModInfo& mod) {
 void write_choices(std::ostream& out, const ModInfo& mod) {
     if (!mod.own_text) out << "text=game\n";
     if (mod.categories_off != 0u) out << "textures_off=" << mod.categories_off << '\n';
+    out << mod.kept_choices;
     for (const ModOption& o : mod.options) {
         if (o.kind == "text" || o.kind == "key") {
             // A key option is bound in input's store, not here; an empty text is the default's.
