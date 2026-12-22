@@ -737,6 +737,7 @@ fn excuses(reason: &str) -> Vec<u8> {
 /// The material a numbered copy is a copy of: `Metal_v(2)` of `Metal_v`; None for a name with no number. A row for a name
 /// holds for its copies too, unless they have a row of their own.
 pub fn copy_of(name: &str) -> Option<&str> {
+    // C-13: the number a model file puts on a repeated material name, nothing about what the surface is.
     let (base, number) = name.strip_suffix(')')?.rsplit_once('(')?;
     (!base.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
