@@ -784,7 +784,8 @@ fn metals_are_bare_painted_or_collectible() {
     assert!(painted_metal_exempt("purplecoin", "lambert3_v", 255));
     // The star plates: one silver in every dome, whatever the hue of its star.
     for dome in ["bedroom", "kitchen", "machine", "observatory", "tower", "well"] {
-        assert!(painted_metal_exempt(&format!("astrostarplate{dome}"), "silver_v(3)", 0), "{dome}");
+        assert!(painted_metal_exempt(&format!("astrostarplate{dome}"), "silver_v(2)", 0), "{dome}");
+        assert!(!painted_metal_exempt(&format!("astrostarplate{dome}"), "silver_v(3)", 0), "{dome}: its pipe is no metal");
     }
     assert!(!painted_metal_exempt("astrostarplatebedroom", "StoneDesignMat_v", 0));
     assert!((0.30..=0.35).contains(&PAINTED_METAL_ROUGHNESS) && (TIER_B_ROUGHNESS.0..=TIER_B_ROUGHNESS.1).contains(&PAINTED_METAL_ROUGHNESS));
@@ -1076,10 +1077,25 @@ fn no_raster_crutch_and_no_clear_stone() {
         }
     }
     let live = in_family(&families, &LIVE_PROGRAMS);
-    assert!(live.len() >= 23, "the live programs: {}", live.len());
+    assert!(live.len() >= 17, "the live programs: {}", live.len());
     for (model, material) in live {
         if !review.merged(model, material).is_some_and(|r| r.keep_program && r.colour.is_none()) {
             faults.push(format!("live program {model} {material}: its program not kept"));
+        }
+    }
+    // The Observatory's pipes: paint that shows its art under a coat, no metal, each a light of its own colour.
+    let neon = in_family(&families, &LIVE_NEON);
+    assert_eq!(neon.len(), 6, "a pipe a dome");
+    let lit = self::glows();
+    for &(model, material) in &neon {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| {
+            r.class == Some(Class::Painted) && r.metal == Some(0.0) && r.metal_kind == Some(255) && !r.keep_program && r.roughness == Some(LIVE_NEON_ROUGHNESS)
+        }) {
+            faults.push(format!("live neon {model} {material}: {:?}", row.map(|r| (r.class, r.metal, r.metal_kind, r.roughness))));
+        }
+        if lit.get(&format!("{model}/{material}")) != Some(&LIVE_NEON_LIGHT.0) {
+            faults.push(format!("live neon {model} {material}: its light {:?}", lit.get(&format!("{model}/{material}"))));
         }
     }
     let (brass, glows) = (in_family(&families, &LIVE_BRASS), in_family(&families, &LIVE_GLOWS));
@@ -1594,6 +1610,26 @@ fn unlit_insides_show_their_art() {
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The pipes' rows as the program mends a pak cooked before them (rt_mends.h): the same numbers in both, and the surface a
+/// panel of that light.
+#[test]
+fn the_pipes_rows_are_the_programs_mend() {
+    let mend = include_str!("../../../../runtime/src/render/core/rt_mends.h");
+    let number = |name: &str| -> f32 {
+        let at = mend.find(&format!("{name} = ")).unwrap_or_else(|| panic!("rt_mends.h names {name}")) + name.len() + 3;
+        let end = mend[at..].find(['f', ',', ';']).unwrap() + at;
+        mend[at..end].parse().unwrap_or_else(|_| panic!("{name}: {:?}", &mend[at..end]))
+    };
+    assert_eq!(number("kRtPipeRoughness"), LIVE_NEON_ROUGHNESS);
+    assert_eq!((number("kRtPipeCandela"), number("kRtPipeLight")), LIVE_NEON_LIGHT);
+    assert!(mend.contains(&format!("kRtPipeMaterial = \"{}\"", LIVE_NEON[0].1)));
+    let rows: Vec<&str> = include_str!("../../data/materials.tsv").lines().filter(|l| l.contains("astrostarplatebedroom/silver_v(3)")).collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let cells: Vec<&str> = rows[0].split('\t').collect();
+    assert_eq!((cells[1], cells[2]), ("", "panel"));
+    assert_eq!(cells[3], format!("rough={LIVE_NEON_ROUGHNESS} coat=0 emission={}", LIVE_NEON_LIGHT.1));
 }
 
 /// 7. A whole cook's records (the rows `nebula-import rt-census` writes, NEBULA_RT_CENSUS naming the file) against the census: the same pairs, and each family as it

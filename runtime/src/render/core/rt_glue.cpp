@@ -24,6 +24,7 @@
 #include "render/core/rt_draw_maps.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
+#include "render/core/rt_mends.h"
 #include "render/core/rt_records.h"
 #include "render/core/rt_stages.h"
 #include "render/core/rt_sphere.h"
@@ -989,9 +990,12 @@ std::optional<pbr::SurfaceRecord> rt_record_of(core::Registries& registries, con
     }
     pbr::SurfaceRecord record = core::rt_surfaces().record(use.record);
     const core::RtLook& look = material.look;
-    if (live != nullptr && look.program_at != 0u && material.material != NEBULA_MODEL_NONE) {
+    if ((live != nullptr || look.pipe) && look.program_at != 0u && material.material != NEBULA_MODEL_NONE) {
         const core::GpuModel& model = registries.model(material.model);
         const std::size_t first = look.program_at >= model.programs_from ? (look.program_at - model.programs_from) / 4u : model.programs.size();
+        if (first < model.programs.size() && look.pipe) {
+            return core::rt_pipe_record(record, model.programs.data() + first, model.programs.size() - first, live);
+        }
         if (first < model.programs.size()) {
             record = core::rt_record_program(record, model.programs.data() + first, model.programs.size() - first, look.environment, live);
         }

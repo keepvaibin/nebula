@@ -7,6 +7,7 @@
 #include "galaxy/render/rt/rt_pose_streams.h"
 #include "render/core/frame_core.h"
 #if defined(NEBULA_RT_HOST)
+#include "render/core/rt_mends.h"
 #include "render/core/rt_records.h"
 #endif
 #include "nebula_cooked_texture.h"
@@ -522,7 +523,7 @@ constexpr std::uint32_t kRtProgramOtherShift = 20u, kRtProgramOtherOwn = 1u << 1
 constexpr std::uint32_t kRtProgramMark = 0x50u;                                   // rt_measure.rs RTMT_PROGRAM_MARK
 constexpr std::uint32_t kRtWarpBytes = 32u;                                       // rt_measure.rs RTMT_WARP_BYTES
 constexpr std::uint32_t kRtProgramValuesAt = 20u;  // the program head's word 5: its registers, constants, material and ambient colours
-void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLook>& out) {
+void rt_looks_of(const void* file, const NebulaModelView& view, const std::vector<std::string>& names, std::vector<RtLook>& out) {
     out.clear();
     const auto& header = *static_cast<const NebulaModelHeader*>(file);
     const NebulaModelSection* rtmt = nebula_model_section(&header, NEBULA_MODEL_SECTION('R', 'T', 'M', 'T'));
@@ -534,7 +535,6 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
     for (std::uint32_t m = 0; m < view.material_count; ++m) {
         const auto* record = at<std::uint8_t>(file, rtmt->at + m * rtmt->stride);
         RtLook& look = out[m];
-        rt_look_of_record(record, look);
         // Its colour program (stage count, byte 1; its first byte, 48): whole, after the records and in the section.
         std::uint32_t program_at = 0u;
         std::memcpy(&program_at, record + 48u, sizeof(program_at));
@@ -547,7 +547,16 @@ void rt_looks_of(const void* file, const NebulaModelView& view, std::vector<RtLo
         if (inside) {
             std::memcpy(&head, at<std::uint8_t>(file, program_at), sizeof(head));
         }
-        look.program_at = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark ? program_at : 0u;
+        const bool programmed = inside && (head & 255u) == record[1] && head >> 24u == kRtProgramMark;
+        std::uint8_t mended[kRtmtBytes];
+        look.pipe = programmed && m < names.size() && rt_pipe_of_old(names[m], record);
+        if (look.pipe) {
+            std::memcpy(mended, record, sizeof(mended));
+            rt_pipe_mend(mended, at<std::uint32_t>(file, program_at + kRtProgramValuesAt));
+            record = mended;
+        }
+        rt_look_of_record(record, look);
+        look.program_at = programmed ? program_at : 0u;
         // Its other coordinate (rt_measure.rs RTMT_PROGRAM_OTHER_SHIFT, bits 20-23 from 1; bit 19 the mesh's own).
         if (look.program_at != 0u) {
             look.other_coord = static_cast<std::uint8_t>(head >> kRtProgramOtherShift & 15u);
@@ -821,7 +830,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     }
 
     std::vector<RtLook> looks;
-    rt_looks_of(file, view, looks);
+    rt_looks_of(file, view, model.material_names, looks);
     meshes.resize(view.mesh_count);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, m);
