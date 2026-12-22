@@ -22,7 +22,8 @@ namespace luma {
             u32 column;
             u32 count;               // repeats included; atomic
             u32 reload;              // the mod's reload number when it was added; 0 before any
-            u32 shown;               // 1: shown as a notice (an Error, or a Note of a row in cShownNotes); set at make
+            u32 shown;               // 1: shown as a notice (an Error, or a Note of a row in cShownNotes, that no entry before
+                                     // it says of another platform's code: nebula_mod_log_rows.h); set before it is linked
             const char* mod;
             const char* file;        // "" when none
             const char16_t* text;    // the played language, for the screen
@@ -83,8 +84,8 @@ namespace luma {
         const Entry* takeNotice();
         // Shown entries no notice has taken yet.
         u32 noticesWaiting();
-        // Once a session, for the first notice made: how many Errors were kept before it (they are taken as one summary
-        // line, not one by one). 0 after the first call.
+        // Once a session, for the first notice made: how many problems were kept before it, the page's rows of Errors
+        // (they are taken as one summary line, not one by one). 0 after the first call.
         u32 takeSummary();
 
         // A harness fact, when this is a harness run (the writer luma_modlog_session gave); nothing otherwise.

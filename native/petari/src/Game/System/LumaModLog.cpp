@@ -5,6 +5,7 @@
 #include <luma_modlog.h>
 #include <nebula_format.h>
 #include <nebula_game_api.h>
+#include <nebula_mod_log_rows.h>
 #include <nebula_module.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -592,6 +593,24 @@ namespace luma {
                 return nullptr;
             }
 
+            nebula_mod_log::Said saidOf(const Entry* pEntry) {
+                return {pEntry->source, pEntry->level, pEntry->code, pEntry->line, pEntry->file, pEntry->textUtf8, pEntry->codeName};
+            }
+
+            // Under the lock: an entry of this mod kept before that is the same problem in another platform's code.
+            bool alreadySaid(const Mod* pMod, const Entry* pMade) {
+                if (nebula_mod_log::code_file_name(pMade->file) == 0) {
+                    return false;
+                }
+                const nebula_mod_log::Said made = saidOf(pMade);
+                for (const Entry* pEntry = pMod->entries; pEntry != nullptr; pEntry = pEntry->nextOfMod) {
+                    if (nebula_mod_log::one_problem(saidOf(pEntry), made)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             bool canKeep(const Store* pStore, const Mod* pMod) {
                 return pMod->kept < cPerMod && (pStore->kept < cSession || pMod->kept < cFirstKept);
             }
@@ -801,6 +820,9 @@ namespace luma {
                 return nullptr;
             }
             pMade->reload = pMod->reload;
+            if (pMade->shown != 0 && alreadySaid(pMod, pMade)) {
+                pMade->shown = 0;  // the page has it in the first one's row, and the notice counts that row
+            }
             if (pStore->tail == nullptr) {
                 __atomic_store_n(&pStore->head, pMade, __ATOMIC_RELEASE);
             } else {

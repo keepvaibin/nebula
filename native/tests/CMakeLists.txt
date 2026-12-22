@@ -280,6 +280,8 @@ native_test(native_effect_scale_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/effect_
     "${CMAKE_CURRENT_LIST_DIR}/effect_scale_stubs.cpp" "${game_src}/Util/EffectUtil.cpp" "${game_src}/Effect/MultiEmitterCallBack.cpp"
     "${game_src}/Effect/MultiEmitterAccess.cpp" "${game_src}/Effect/ParticleEmitter.cpp" "${game_src}/Particle/EmitterCore.cpp"
     "${game_src}/Particle/EmitterDynamics.cpp" "${game_src}/Particle/ExtraShape.cpp" "${game_src}/Particle/ParticleMath.cpp")
+# The mod log's store: what it keeps, counts and says as a notice, from many threads too (tests/mods/modlog).
+native_test(native_mod_log_store_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/../../tests/mods/modlog/store_test.cpp")
 # P-232's faults in the save, and its records (G8.1a, G8.1b): the event values, a record's or an old chunk's read and the
 # file's load, a file's room, two archive names with one hash, and two event flags with one save hash.
 native_test(native_save_faults_tests SOURCES "${CMAKE_CURRENT_LIST_DIR}/save_faults_tests.cpp"

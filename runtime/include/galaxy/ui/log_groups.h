@@ -4,8 +4,11 @@
 // The Mods > Log page's rows: a mod's entries that say one thing of each platform's code (a finding of the same code
 // in code/<platform>/<file>, the words alike but for the file) are one row that names every platform (gold6 playtest:
 // a LumaKit built before the message API changed had nine rows of one finding, one a platform). Every other entry is a
-// row of its own, as before.
+// row of its own, as before. Which entries are one problem is nebula_mod_log_rows.h's to say: the notice at the start counts
+// by the same rule.
 #include "galaxy/mod_log.h"
+
+#include <nebula_mod_log_rows.h>
 
 #include <cstddef>
 #include <string>
@@ -22,14 +25,17 @@ struct LogGroup {
 namespace log_groups_detail {
 
 // "code/<platform>/<rest>": the platform and the rest; false for any other file.
-inline bool split_code_file(std::string_view file, std::string_view& platform, std::string_view& rest) {
-    constexpr std::string_view kCode = "code/";
-    if (file.substr(0, kCode.size()) != kCode) return false;
-    const std::size_t slash = file.find('/', kCode.size());
-    if (slash == std::string_view::npos || slash == kCode.size() || slash + 1u >= file.size()) return false;
-    platform = file.substr(kCode.size(), slash - kCode.size());
-    rest = file.substr(slash + 1u);
+inline bool split_code_file(const std::string& file, std::string_view& platform, std::string_view& rest) {
+    const std::size_t name = nebula_mod_log::code_file_name(file.c_str());
+    if (name == 0u) return false;
+    constexpr std::size_t kCode = sizeof("code/") - 1u;
+    platform = std::string_view(file).substr(kCode, name - 1u - kCode);
+    rest = std::string_view(file).substr(name);
     return true;
+}
+
+inline nebula_mod_log::Said said(const galaxy::modlog::PageEntry& e) {
+    return {e.source, e.level, e.code, e.line, e.file.c_str(), e.text.c_str(), e.code_name.c_str()};
 }
 
 inline std::string replaced(std::string text, std::string_view from, std::string_view to) {
@@ -51,25 +57,13 @@ inline std::string stem(std::string_view name) {
 inline std::vector<LogGroup> group_log_entries(const std::vector<galaxy::modlog::PageEntry>& entries, std::string_view mod) {
     namespace d = log_groups_detail;
     std::vector<LogGroup> groups;
-    std::vector<std::string> keys;  // a group's key; "" for an entry that groups with none
     for (std::size_t e = 0; e < entries.size(); ++e) {
         const galaxy::modlog::PageEntry& entry = entries[e];
         if (entry.mod != mod) continue;
-        std::string_view platform, rest;
-        std::string key;
-        if (d::split_code_file(entry.file, platform, rest) && entry.line == 0u) {
-            key = std::to_string(entry.source) + '|' + std::to_string(entry.level) + '|' + std::to_string(entry.code) + '|' +
-                  entry.code_name + '|' + d::replaced(entry.text, entry.file, "\x01");
-        }
-        std::size_t at = groups.size();
-        if (!key.empty()) {
-            for (std::size_t g = 0; g < keys.size(); ++g) {
-                if (keys[g] == key) at = g;
-            }
-        }
+        std::size_t at = 0;
+        while (at < groups.size() && !nebula_mod_log::one_problem(d::said(entries[groups[at].members.front()]), d::said(entry))) ++at;
         if (at == groups.size()) {
             groups.push_back(LogGroup{{e}, entry});
-            keys.push_back(std::move(key));
         } else {
             groups[at].members.push_back(e);
             groups[at].entry.count += entry.count;

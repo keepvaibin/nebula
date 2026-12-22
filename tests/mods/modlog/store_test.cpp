@@ -1,11 +1,6 @@
 // The mod log's store without the game (contract mod-log 8, last paragraph; 2 and 6): LumaModLog.cpp compiled into
-// this program with the module's few outside calls stubbed. F builds and runs it (J writes only):
-//
-//   clang++ -std=gnu++17 -O1 -DNEBULA_GAME_MODULE=1 -Wall -Wextra -Werror -Wno-unused-parameter -include nebula_prelude.h ^
-//       -I <tree>/native/include -I <tree>/native/petari/include -I <tree>/native/math/include ^
-//       agents/luma/j/tests/modlog/store_test.cpp -o store_test.exe && store_test.exe
-//
-// (on Linux and Android the same with -pthread). Exit 0: every case passed; otherwise each failed case is printed.
+// this program with the module's few outside calls stubbed (nebula_panic is test_support.c's): native_mod_log_store_tests (native/tests/CMakeLists.txt).
+// Exit 0: every case passed; otherwise each failed case is printed.
 
 // Found through -I <tree>/native/petari/include.
 #include "../src/Game/System/LumaModLog.cpp"
@@ -40,11 +35,6 @@ int nebula_snprintf(char* pDst, size_t length, const char* pFormat, ...) {
     const int n = vsnprintf(pDst, length, pFormat, args);
     va_end(args);
     return n;
-}
-
-void nebula_panic(const char* file, int line, const char* format, ...) {
-    std::fprintf(stderr, "panic at %s:%d\n", file, line);
-    std::abort();
 }
 
 // NebulaText: three rows; the played language is "French" here (its rows marked FR:), English the table's.
@@ -351,6 +341,43 @@ static void notices() {
     CHECK(luma::modlog::takeNotice() == nullptr);
 }
 
+// One finding of every platform's code is one problem, as the Mods > Log page has it in one row (nebula_mod_log_rows.h): a
+// LumaKit built before a game function changed said "9 mod problems" for its one.
+static void platforms() {
+    static const char* const cFiles[] = {"code/android-arm64/mod.so", "code/android-x64/mod.so", "code/ios-arm64/mod.dylib",
+                                         "code/linux-arm64/mod.so", "code/linux-x64/mod.so", "code/macos-arm64/mod.dylib",
+                                         "code/macos-x64/mod.dylib", "code/windows-arm64/mod.dll", "code/windows-x64/mod.dll"};
+    const auto say = [](const char* mod, const char* file, const char* what, u32 code, u32 line) {
+        const std::string text = std::string(mod) + ": " + file + what;
+        LumaModLogEntry e = entry(mod, LUMA_MODLOG_VALIDATOR, code, file, line);
+        e.text = text.c_str();
+        e.english = text.c_str();
+        luma::modlog::add(e, nullptr);
+    };
+    fresh();
+    for (const char* pFile : cFiles) {
+        say("lumakit", pFile, ": the game has no function \"A\"", 505, 0);
+    }
+    CHECK(luma::modlog::kept() == 9 && luma::modlog::errors() == 9);  // the log keeps every one
+    say("lumakit", cFiles[0], ": the game has no function \"B\"", 505, 0);       // another function: another problem
+    say("lumakit", cFiles[1], ": the game has no function \"B\"", 505, 0);
+    say("lumakit", cFiles[1], ": the game has no function \"B\"", 506, 0);       // another code
+    say("lumakit", cFiles[2], ": the game has no function \"B\"", 505, 4);       // a line of its own
+    say("lumakit", "luma.json", ": the game has no function \"A\"", 505, 0);     // no platform's code
+    say("lumakit", "code/mod.dll", ": the game has no function \"A\"", 505, 0);  // no platform's folder
+    say("other", cFiles[8], ": the game has no function \"A\"", 505, 0);         // another mod
+    CHECK(luma::modlog::takeSummary() == 7);
+
+    // While the game runs (a mod loaded again): one notice, the first one's.
+    for (const char* pFile : cFiles) {
+        say("later", pFile, ": the game has no function \"A\"", 505, 0);
+    }
+    CHECK(luma::modlog::noticesWaiting() == 1);
+    const luma::modlog::Entry* const p = luma::modlog::takeNotice();
+    CHECK(p != nullptr && std::strcmp(p->mod, "later") == 0 && std::strcmp(p->file, cFiles[0]) == 0);
+    CHECK(luma::modlog::takeNotice() == nullptr);
+}
+
 static void threads() {
     // The first add of a session from eight threads at once: one store, every entry in it; then one key from all of
     // them: one entry, counted once per add.
@@ -443,6 +470,7 @@ int main() {
     hostWords();
     limits();
     notices();
+    platforms();
     threads();
     json();
     if (gFailed == 0) {
