@@ -6,8 +6,8 @@ import java.io.File
 
 /**
  * What the launcher's imports leave when the app is ended during one (P-096): each import copies or stages into a
- * folder of its own and removes it at its end, so one cut off keeps it for good. Cleared at the launcher's start, when
- * none of these imports runs (they run in the launcher's own process).
+ * folder of its own and removes it at its end, so one cut off keeps it for good. Cleared at the start of the process's
+ * first launcher, when none of these imports runs (they run in the launcher's own process).
  */
 object Leftovers {
     /** A save import's staged saves, in the data folder (SaveTransfer.import). */
@@ -18,6 +18,29 @@ object Leftovers {
     const val DRIVER_INCOMING = ".incoming-"
     /** A save backup being written, in the backups' folder (SaveTransfer.backUp). */
     const val WRITING = ".writing"
+
+    /**
+     * At the process's first launcher: moved saves go back before anything can start the game, then [clear], off this
+     * thread. A later launcher does nothing: a second start of the app (Open with, Share, a shortcut) runs in the same
+     * process, where an import may hold its copies.
+     */
+    fun atStart(data: File, saves: File) {
+        if (!started.compareAndSet(false, true)) return
+        restoreSaves(saves)
+        kotlin.concurrent.thread {
+            try {
+                clear(data, saves)
+            } finally {
+                cleared.countDown()
+            }
+        }
+    }
+
+    private val started = java.util.concurrent.atomic.AtomicBoolean()
+    private val cleared = java.util.concurrent.CountDownLatch(1)
+
+    /** Returns once [atStart]'s clear is done: every import waits for it. */
+    fun await() = cleared.await()
 
     /** The saves a save import moved aside, newest first. */
     private fun replaced(saves: File): List<File> =
