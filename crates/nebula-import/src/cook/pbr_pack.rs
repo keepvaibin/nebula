@@ -707,6 +707,7 @@ fn colour_over(art: &Art, material: usize, level: f64, over: f64, based: bool, l
     Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
 
+<<<<<<< HEAD
 /// The finished colour pictures (finished.rs), here so that no line of another lane's module list is needed.
 #[path = "finished.rs"]
 pub mod finished;
@@ -726,6 +727,9 @@ pub fn picture_path(hash: u64) -> String {
 
 /// The gains in stops found for a model's vertices (RTGN): what the finished surfaces are read through. What else the
 /// cook found of each material is kept for finished_colour, which reads this model's records next.
+=======
+/// The gains in stops the cook lays on a model's vertices (RTGN): what the finished surfaces are read through.
+>>>>>>> g7/causes
 pub(super) fn cooked_stops(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<Vec<Vec<f64>>> {
     let (made, stops) = made_of(model, laid, tables, written)?;
     let mut kept = super::debake_map::kept();
@@ -907,6 +911,18 @@ fn map_hashes(art: &Art, map: u8) -> Option<[u64; 2]> {
     let n = *art.m.textures.get(usize::from(map))? as usize;
     let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
     Some([long(record, 32), long(record, 40)])
+<<<<<<< HEAD
+=======
+}
+
+/// The finished colour pictures (finished.rs), here so that no line of another lane's module list is needed.
+#[path = "finished.rs"]
+pub mod finished;
+
+/// Where the game file keeps a finished picture: by its record's image id (rt_records.cpp rt_picture_path).
+pub fn picture_path(hash: u64) -> String {
+    format!("NebulaData/Surfaces/{hash:016x}.ntex")
+>>>>>>> g7/causes
 }
 
 /// A cooked surface, its maps still the model's own.
@@ -999,15 +1015,15 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         })
         .collect();
     // A paint shows a picture's painted reflection over its colour at the reflection's own level, a metal at all of it
-    // (art_split::split_under).
+    // (art_split::at_level).
     let splits: Vec<Option<Split>> = splits
         .into_iter()
         .zip(&made)
         .zip(&ir.materials)
         .map(|((split, made), m)| match (split, made) {
-            (Some(x), Some((_, s))) if x.under_read && s.metalness == 0.0 => {
-                let again = reflection_level(laid, m, &x).and_then(|level| art_split::split_under(m, level).ok());
-                Some(again.unwrap_or(x))
+            (Some(x), Some((_, s))) if (x.under_read || x.ramp) && s.metalness == 0.0 => {
+                let level = reflection_level(laid, m, &x);
+                Some(if let Some(level) = level { art_split::at_level(m, x, level) } else { x })
             }
             (split, _) => split,
         })
@@ -1065,8 +1081,8 @@ impl Gathered {
             .map(|(i, m)| {
                 let split = art_split::split(m).ok()?;
                 let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
-                let again = (split.under_read && !metal).then(|| reflection_level(laid, m, &split).and_then(|level| art_split::split_under(m, level).ok()));
-                Some(again.flatten().unwrap_or(split))
+                let level = if (split.under_read || split.ramp) && !metal { reflection_level(laid, m, &split) } else { None };
+                Some(if let Some(level) = level { art_split::at_level(m, split, level) } else { split })
             })
             .collect();
         let substances: Vec<_> = made

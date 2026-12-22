@@ -157,6 +157,14 @@ int main() {
         waiting.add(SnowFields::dig(0.5f, 0.5f, 0.01f, 1.0f));
         expect(waiting.mCount == 0 && !waiting.mStarted && waiting.passes() == 1, "past its room the field starts again from the floor's own");
 
+        // A floor's texel: the height the alpha, white the colour (the tracer's map of a layer: row 651).
+        u8 texels[4] = {1, 2, 3, 4};
+        SnowFields::writeHeight(texels, 1, 150.7f);
+        expect(texels[0] == 1 && texels[1] == 2 && texels[2] == 255 && texels[3] == 150, "a floor's height is its texel's alpha, its colour white");
+        SnowFields::writeHeight(texels, 0, -3.0f);
+        SnowFields::writeHeight(texels, 1, 700.0f);
+        expect(texels[1] == 0 && texels[3] == 255, "a height is held to a byte");
+
         // A layer's constants as snow_surface.hlsl reads them.
         SnowFields::Layer layer = {{0.86f, 0.86f, 0.98f, 0.9f}, 21.0f, 0.3f, {256.0f, 512.0f}, false, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
         f32 rows[32];

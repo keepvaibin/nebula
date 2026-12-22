@@ -253,12 +253,51 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     if (words == nullptr || count < kRtProgramHeadWords || !rt_program_head(words, live, head)) {
         return cooked_record;  // the file's own values, as most draws give them
     }
+    const pbr::SurfaceNumbers cooked = pbr::unpack_surface(cooked_record);
     float was[4], is[4];  // at a mid grey of the map
-    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was) || !rt_program_evaluate(words, count, env, 0.0f, live, is)) {
+    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was)) {
         return cooked_record;
     }
-    const pbr::SurfaceNumbers cooked = pbr::unpack_surface(cooked_record);
+    // A paint whose painted reflection leads from its dark end to its colour (a warp pipe's near black to its green) was
+    // cooked at the reflection's own level, about a half, and not at the dark end (art_split.rs at_level).
+    float seen = 0.0f;
+    if (cooked.metalness <= 0.0f && rt_program_ramp(words, count, env)) {
+        constexpr float kRampDark = 0.5f;
+        float half[4];
+        if (rt_program_evaluate(words, count, env, 0.5f, nullptr, half) &&
+            std::max(was[0], 0.0f) + std::max(was[1], 0.0f) + std::max(was[2], 0.0f) <
+                kRampDark * (std::max(half[0], 0.0f) + std::max(half[1], 0.0f) + std::max(half[2], 0.0f))) {
+            seen = 0.5f;
+            std::copy(half, half + 4, was);
+        }
+    }
+    if (!rt_program_evaluate(words, count, env, seen, live, is)) {
+        return cooked_record;
+    }
     const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
+    // A surface of one plain colour was cooked without what its maps add (Rainbow Mario: his red register, under two grey
+    // maps). At their mid grey the program shows another colour, and a hue the game turns it to was lost in the shares: his
+    // green body stayed the file's red at half. Where the record is the program with its maps black, it is measured there.
+    if (!textured && cooked.metalness <= 0.0f) {
+        const float held[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
+        const auto apart = [&held](const float (&colour)[4]) {  // the record's farthest channel from the best share of `colour`
+            float along = 0.0f, whole = 0.0f, most = 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                along += held[c] * colour[c];
+                whole += colour[c] * colour[c];
+            }
+            const float share = whole > 1e-6f ? std::max(along / whole, 0.0f) : 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                most = std::max(most, std::fabs(held[c] - share * colour[c]));
+            }
+            return most;
+        };
+        float bare[4], bare_live[4];
+        if (apart(was) > kBlend && rt_program_evaluate(words, count, env, 0.0f, nullptr, bare, 0.0f) &&
+            rt_program_evaluate(words, count, env, 0.0f, live, bare_live, 0.0f) && apart(bare) <= kBlend) {
+            return rt_record_live(cooked_record, bare, bare_live);
+        }
+    }
     const bool based = cooked.base.x != 0.0f || cooked.base.y != 0.0f || cooked.base.z != 0.0f;
     // The vertex colour on the gain alone or the base alone: the program, run with one grey for it, cannot say which part
     // of its colour that was. On both (the Toads' caps) it is one share of the whole, which the lift below holds.
@@ -266,8 +305,8 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
         return rt_record_live(cooked_record, was, is);
     }
     float was_white[4], is_white[4];
-    if (!rt_program_evaluate(words, count, env, 0.0f, nullptr, was_white, 1.0f) ||
-        !rt_program_evaluate(words, count, env, 0.0f, live, is_white, 1.0f)) {
+    if (!rt_program_evaluate(words, count, env, seen, nullptr, was_white, 1.0f) ||
+        !rt_program_evaluate(words, count, env, seen, live, is_white, 1.0f)) {
         return cooked_record;
     }
     float from[3], to[3];  // each channel's file and live colour, at whichever of the two the file shows more of it
@@ -279,7 +318,7 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     // The program's colour with its map the grey of step `n`, as the screen holds it, in the art's encoding.
     const auto colour_at = [&](std::uint32_t n, const std::uint32_t* block, float out[3]) {
         float c[4] = {};
-        rt_program_evaluate(words, count, env, 0.0f, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
+        rt_program_evaluate(words, count, env, seen, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
         for (int k = 0; k < 3; ++k) {
             out[k] = std::clamp(c[k], 0.0f, 1.0f);
         }

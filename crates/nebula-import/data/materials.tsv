@@ -1276,7 +1276,7 @@ signature	only	substance	set	state	reason	seen on
 5b8d0ebe00ae9957		rock		verified		teardropplanet/lambert3_v
 5b90c014aa927867		paint-matte		verified		astrodomekitchen/WoodbaseGreen_v
 5b9624dcdc4af1cc		skin-smooth		verified		syati/tooth_v
-5b9e0ac3a011acd9		rock		verified		fullmoonplanet/moon_v
+5b9e0ac3a011acd9		glow-card	emission=300	verified	the moon shines: a body seen as the light it gives (rt_glow.tsv), its seas on it	fullmoonplanet/moon_v
 5ba2696f2e80980c		earth		verified		twinfalllakeplanetlow/tsuchi_Low_01_v
 5bb1c0a285c0606b		skin-smooth		verified		otajack/lambert101_v
 5bbb466ddb4a47a4		painted-metal		verified		cannonstormgcaptureplanet/Frame02_v
@@ -2068,7 +2068,7 @@ signature	only	substance	set	state	reason	seen on
 92b11ae15bdfe741		water		verified		heavenlybeachplanetwater/HxCupFallMat_v_x
 92d1b599d3b81d33		painted-metal		verified		cannonfortressplanet/InsideFrame_v
 92de0f77fb434ab7		lacquer		verified		deathpromenade2dplanetlow/Pink_v
-92f146a7f14564c5		rock		verified		fullmoonplanetlow/moon_low_v
+92f146a7f14564c5		glow-card	emission=300	verified	the moon shines: a body seen as the light it gives (rt_glow.tsv), its seas on it	fullmoonplanetlow/moon_low_v
 92f1b629cb6e237b		wood		verified		raygunplanet/GS_Wood_v +4
 92f6471dd1e2d68c		painted-metal		verified		biribiribegomanspikepistona/tenmen_v +1
 9309d027d8e8eb10		steel		verified		koopaplate/MetalMat_v +1

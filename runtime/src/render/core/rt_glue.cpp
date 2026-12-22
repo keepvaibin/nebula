@@ -3782,8 +3782,12 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
                 v *= scale[r];
             }
         }
-        block[3] |= kRtCoordBase;
-        std::memcpy(&block[16], base_rows, 2u * sizeof(base_rows[0]));
+        // The mesh's own coordinate as it is (most draws' whose file has no matrix for it) needs no rows.
+        constexpr float kOwn[2][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}};
+        if (!std::equal(&base_rows[0][0], &base_rows[0][0] + 8, &kOwn[0][0])) {
+            block[3] |= kRtCoordBase;
+            std::memcpy(&block[16], base_rows, 2u * sizeof(base_rows[0]));
+        }
     }
     // Its colour map's warp (RtLook::warp_coord; rt_common.hlsli rt_warp_coordinate): its warp map's coordinate's two
     // rows as the draw moves them (words 24-31), and its warp matrix's as the draw gives it (words 32-39; the cooked
@@ -3817,8 +3821,10 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
     // means, as before).
     if (look.other_coord != 0u) {
         float other_rows[3][4]{};
-        const bool moved = !look.other_own && coordinate_rows(sources, constants.vertex_rows, rows, look.other_coord - 1u, 2u, other_rows);
-        if (look.other_own) {
+        // One with no matrix in the file has rows too: an animation may give it one.
+        const bool moved = coordinate_rows(sources, constants.vertex_rows, rows, look.other_coord - 1u, 2u, other_rows);
+        if (!moved && look.other_own) {
+            std::memset(other_rows, 0, sizeof(other_rows));
             other_rows[0][0] = other_rows[1][1] = 1.0f;
         }
         if (moved || look.other_own) {
@@ -4144,7 +4150,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
         for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
             const NebulaFrameItem& item = list.items[i];
-            if ((item.flags & kRtItemNotPlaced) != 0u || item.block >= list.block_count) {
+            // A band of the programs the tracer takes stands on its record's corners (core::rt_band_corner).
+            const bool band = (item.flags & kRtItemNotPlaced) == NEBULA_ITEM_BAND && item.mesh < registries_.mesh_count() &&
+                              core::rt_site_band(rt_site_shader(registries_.pipeline(item.pipeline).desc.vertex));
+            if (((item.flags & kRtItemNotPlaced) != 0u && !band) || item.block >= list.block_count) {
                 tell_left(item, "not placed");
                 continue;
             }
@@ -4459,6 +4468,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             if (mesh.site_stride != 0u && (site_clear || site_prop || site_normal || !second)) {
                 // Its corners as the tracer's mesh (the frame's site arena, sent after the loop), posed by the skin pass.
                 const core::PipelineEntry& site = registries_.pipeline(item.pipeline);
+                const bool site_snow = site_prop && site_shader == NEBULA_SHADER_SNOW_SURFACE;
                 const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
                 if (id >= rt::kItemsMost) {
                     break;
@@ -4478,12 +4488,26 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         coordinate_at = input.offset;
                     }
                 }
+                // A band's record: its side, front and numbers stand where a mesh has its normal, tangent and binormal.
+                if (band) {
+                    normal_at = NEBULA_NONE32;
+                }
+                float eye_from_draw[3][3]{};
+                if (band && pass.scene_camera < walk_cameras_.size() && block.joints != nullptr && item.matrix < block.joint_count) {
+                    const Affine34& eye = walk_cameras_[pass.scene_camera];
+                    const float(*place)[4] = block.joints + std::size_t{3u} * item.matrix;
+                    for (unsigned r = 0; r < 3u; ++r) {
+                        for (unsigned c = 0; c < 3u; ++c) {
+                            eye_from_draw[r][c] = eye[r * 4u] * place[0][c] + eye[r * 4u + 1u] * place[1][c] + eye[r * 4u + 2u] * place[2][c];
+                        }
+                    }
+                }
                 std::vector<std::uint32_t>& water_words = rt_->frame_water_words;
                 std::uint32_t water_at = 0u, corners = 0u;
                 bool over_budget = false;  // left out for the site arena's room, not for its mesh
                 const auto copy_water = [&](const std::byte* vertices, std::uint32_t vertex_bytes, std::uint32_t stride, const std::uint32_t* list_of,
                                       std::uint32_t index_count) {
-                    if (stride != mesh.site_stride || stride < 12u) {
+                    if (stride != mesh.site_stride || stride < (band ? 48u : 12u)) {
                         return;  // the id names another mesh now (the game let the drawn one go and took its number again)
                     }
                     const std::uint32_t vertex_total = vertex_bytes / stride;
@@ -4511,10 +4535,21 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     };
                     std::uint32_t* water_out = water_words.data() + water_at / 4u;
                     const std::uint32_t* const places = water_out;
+                    std::uint32_t band_colour = 0u;
                     for (std::uint32_t c = 0; c < corners; ++c, water_out += 3) {
                         const std::byte* const from = vertex_of(c);
                         std::uint32_t place[3]{};
-                        if (from != nullptr) {
+                        if (from != nullptr && band) {
+                            float record[12], corner[3];
+                            std::memcpy(record, from, sizeof(record));
+                            core::rt_band_corner(record, eye_from_draw, corner);
+                            std::memcpy(place, corner, sizeof(place));
+                            std::uint32_t colour = 0u;
+                            if (colour_at != NEBULA_NONE32) {
+                                std::memcpy(&colour, from + colour_at, 4u);
+                                core::rt_band_colour(colour, band_colour);
+                            }
+                        } else if (from != nullptr) {
                             std::memcpy(place, from, sizeof(place));
                         }
                         std::memcpy(water_out, place, sizeof(place));
@@ -4522,7 +4557,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // A clear mesh drawn with no normal (the code-drawn seas and pipes), or a lit prop's (a flag's cloth, a
                     // vine): smooth normals from its places.
                     std::vector<float>& smooth = rt_->frame_smooth_normals;
-                    const bool smoothed = (site_clear || prop_lit) && normal_at == NEBULA_NONE32;
+                    const bool smoothed = (site_clear || prop_lit || band) && normal_at == NEBULA_NONE32;
                     if (smoothed) {
                         smooth.assign(std::size_t{corners} * 3u, 0.0f);
                         core::rt_smooth_corner_normals(places, corners, smooth.data());
@@ -4538,7 +4573,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 std::memcpy(attributes, from + normal_at, 12u);
                             }
                             if (colour_at != NEBULA_NONE32) {
-                                std::memcpy(attributes + 3, from + colour_at, 4u);
+                                std::memcpy(attributes + 3, band ? reinterpret_cast<const std::byte*>(&band_colour) : from + colour_at, 4u);
                             }
                             if (coordinate_at != NEBULA_NONE32) {
                                 std::memcpy(attributes + 4, from + coordinate_at, 8u);
@@ -4624,6 +4659,22 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         };
                         words[12] = byte_of(warning[0]) | byte_of(warning[1]) << 8u | byte_of(warning[2]) << 16u;
                     }
+                } else if (site_snow) {
+                    const NebulaFrameConstants* const layer =
+                        item.constants < list.constants_count && list.constants != nullptr ? &list.constants[item.constants] : nullptr;
+                    const core::RtSnowLayer snow = core::rt_snow_layer(site_maps.list_pairs, site_maps.count, layer != nullptr ? layer->rows : nullptr,
+                                                                       layer != nullptr && layer->rows != nullptr ? layer->vertex_rows + layer->pixel_rows : 0u,
+                                                                       coordinate_at != NEBULA_NONE32, core::kTargetMap);
+                    if (!snow.there) {
+                        ++rt_->frame_left[3];
+                        tell_left(item, "a snow floor's layer without its heights");
+                        continue;
+                    }
+                    words[1] |= kRtItemAlphaTested | (prop_lit ? kRtItemLit : 0u);
+                    words[8] = words[20] = snow.map;
+                    std::memcpy(&words[9], &snow.cutoff, sizeof(float));
+                    words[11] = core::kRtSnowLook;
+                    words[12] = snow.colour;
                 } else if (site_prop) {
                     // A lit prop takes the traced lights as a lit program's surface does (its raster program, unlit, laid
                     // the game's vertex light on it).
@@ -4675,7 +4726,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 if (census) {
                     // Its sea's paint as its block holds it: kind, alpha, the tint of what shows through, the highlight,
                     // its painted environment; lit where its program sums the lights.
-                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : prop_lit ? "code-drawn prop, lit"
+                    std::string name = site_water ? "code-drawn water" : site_bubble ? "code-drawn bubble" : site_snow ? "a snow floor's layer" : prop_lit ? "code-drawn prop, lit"
                                        : site_prop ? "code-drawn prop" : core::traced_shape(item) ? "a mod's shape" : "code-drawn solid";
                     if (words[17] != 0u) {
                         const std::uint32_t* const sea = seas.data() + std::size_t{words[17] - 1u} * kRtSeaWords;
@@ -5484,7 +5535,15 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         : material.surface.record == core::RtRecordUse::kNoRecord ? " [no record: none cooked, "
                         : dome                                                    ? " [no record: the dome, "
                                                                                   : " [no record: its map is not the draw's, ";
-                name += live_block != 0u ? "values live]" : cooked;
+                if (live_block != 0u) {  // which values the draw gives (rt_program_live's mask), and registers C0 to C2 of them
+                    const std::uint32_t* const values = live.data() + std::size_t{live_block - 1u} * kRtLiveWords;
+                    char given_text[96];
+                    std::snprintf(given_text, sizeof(given_text), "values live %03x: %08x %08x %08x %08x %08x %08x]", values[0], values[1], values[2],
+                                  values[3], values[4], values[5], values[6]);
+                    name += given_text;
+                } else {
+                    name += cooked;
+                }
                 // Its painted reflection as the tracer has it: its map found in the draw's table, its coordinate, its block
                 // made (rt_coordinates), or why not; and the clear layer's.
                 if (look.environment != 0xFFu) {

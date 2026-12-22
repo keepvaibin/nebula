@@ -510,7 +510,14 @@ impl Art<'_> {
             })
         };
         let inputs = ArtAt { m: self.m, maps, ramp: &ramp, vertex };
-        (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)))
+        let taken = self.split.taken(&inputs);
+        let (mut held, mut open) = (self.split.art.map(|id| self.split.full.run(id, &inputs)), three(self.split.art).map(|id| self.split.full.run_open(id, &inputs)));
+        for c in 0..3 {
+            if taken[c] != 0.0 {
+                (held[c], open[c]) = ((held[c] + taken[c]).max(0.0), (open[c] + taken[c]).max(0.0));
+            }
+        }
+        (held, open)
     }
 
     /// Points spread evenly over the material's area, `count` in all, the same on every run: (shape, point), and the

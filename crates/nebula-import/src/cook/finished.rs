@@ -173,11 +173,17 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
         return Err(Why::Shared);
     }
     // Layers that move together may move: the whole picture goes with the colour map's matrix.
-    let moved = |coord: u8| {
-        m.coords.get(usize::from(coord)).filter(|c| c.matrix != NONE).is_some_and(|c| c.matrix < 16 && moves.matrices >> c.matrix & 1 != 0)
+    // A coordinate with no matrix in the file gets the one of its own number from a clip that writes it.
+    let writes = |matrix: u32| matrix < 16 && moves.matrices >> matrix & 1 != 0;
+    let place = |coord: u8| match m.coords.get(usize::from(coord)) {
+        Some(c) if c.matrix != NONE => (c.source, c.matrix),
+        Some(c) if writes(u32::from(coord)) => (c.source, u32::from(coord)),
+        Some(c) => (c.source, NONE),
+        None => (0xFF, NONE),
     };
+    let moved = |coord: u8| writes(place(coord).1);
     let swapped = layers.iter().any(|l| l.map < 16 && moves.maps >> l.map & 1 != 0);
-    let with_base = |coord: u8| base_coord != 0 && m.coords.get(usize::from(coord)).map(|c| (c.source, c.matrix)) == m.coords.get(usize::from(base_coord - 1)).map(|c| (c.source, c.matrix));
+    let with_base = |coord: u8| base_coord != 0 && place(coord) == place(base_coord - 1);
     if swapped || layers.iter().any(|l| moved(l.coord) && !with_base(l.coord)) || (base_coord != 0 && moved(base_coord - 1) && !layers.iter().all(|l| with_base(l.coord))) {
         return Err(Why::Moving);
     }
@@ -412,6 +418,10 @@ mod tests {
         assert_eq!(why(&square(1.0, 1.5), Moves::default()), None, "the same within one tile: the picture stops at its edges");
         assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 1, maps: 0 }), Some(Why::Moving), "one layer scrolls over the other");
         assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 0, maps: 2 }), Some(Why::Moving), "a layer's texture is swapped");
+        let mut own = square(1.0, 2.0);
+        (own.materials[0].coords[1].matrix, own.materials[0].matrices[0].slot) = (1, 1);
+        assert_eq!(why(&own, Moves::default()), None);
+        assert_eq!(why(&own, Moves { matrices: 1, maps: 0 }), Some(Why::Moving), "a clip gives the first layer's coordinate a matrix");
         let mut second = square(1.0, 2.0);
         second.materials[0].coords[1].source = 5;
         assert_eq!(why(&second, Moves::default()), Some(Why::OtherSet));
