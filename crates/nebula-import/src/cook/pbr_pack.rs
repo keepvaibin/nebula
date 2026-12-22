@@ -806,10 +806,12 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
         }
         _ => None,
     };
-    // Corner tints: a record that is a gain alone, not the one the art's forms give, where the cook's tint pass makes it.
-    let tint = cooked.filter(|c| lit && picture_of_its_own.is_none() && c.made.fit.off > TINT_OFF && s.art != c.made.surface.art).and_then(|c| {
+    // Corner tints: a record that is not the one the art's forms give, where the cook's second pass makes it so. (A base
+    // form is read as any record is.)
+    let tint = cooked.filter(|c| lit && picture_of_its_own.is_none() && s.art != c.made.surface.art).and_then(|c| {
         let choices = tint_choices(laid, m, split, &c.made, c.pictured);
-        let tint = corner_tint::fit(&cooks, material, c.level, c.over, &choices, FIT_WORTH)?;
+        let based = s.metalness == 0.0 || s.f0_from_art;
+        let tint = corner_tint::second(&cooks, material, c.level, c.over, &choices, based, c.made.fit.off).filter(|t| !t.shapes.is_empty())?;
         let choice = choices[tint.choice];
         let same = choice.map_or(named.is_none(), |pair| slot_of(laid, m, pair) & !NO_TEXTURE == slot & !NO_TEXTURE);
         (tint.art == s.art && same).then_some(tint.shapes)
@@ -1134,7 +1136,7 @@ impl Gathered {
         }
 
         let mut tints = vec![Vec::new(); ir.shapes.len()];
-        let mut tinted = BTreeSet::new();
+        let mut done_again = BTreeSet::new();
         for (one, substance) in made.iter_mut().zip(&substances) {
             let i = one.material as usize;
             let (Some(split), Some(substance), Some((_, level, over))) = (&splits[i], substance, kept.get(i)) else { continue };
@@ -1151,13 +1153,7 @@ impl Gathered {
                 continue;
             }
             let choices = tint_choices(laid, m, split, one, pictured);
-            if choices.is_empty() {
-                continue;
-            }
-            let Some(tint) = corner_tint::fit(&art, i, *level, *over, &choices, FIT_WORTH) else { continue };
-            if tint.off > one.fit.off - TINT_GAIN {
-                continue;
-            }
+            let Some(tint) = corner_tint::second(&art, i, *level, *over, &choices, based, one.fit.off) else { continue };
             let slot = choices[tint.choice].map_or(NO_TEXTURE, |pair| slot_of(laid, m, pair));
             let hashes = |slot: u32| -> Option<[u64; 2]> {
                 let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
@@ -1170,14 +1166,14 @@ impl Gathered {
             one.surface.texture[3] = slot;
             one.maps[0] = if slot == NO_TEXTURE { None } else { hashes(slot) };
             one.maps[3] = one.maps[0];
-            one.fit = Fit { off: tint.off, map: slot != NO_TEXTURE, vertex: false };
+            one.fit = Fit { off: tint.off, map: slot != NO_TEXTURE, vertex: tint.art.vertex_on_map || tint.art.vertex_on_base };
             for (shape, of) in tint.shapes {
                 tints[shape] = of;
             }
-            tinted.insert(one.material);
+            done_again.insert(one.material);
         }
         let mine = self.unfinished.split_off(unfinished_from);
-        self.unfinished.extend(mine.into_iter().filter(|u| !tinted.contains(&u.1)));
+        self.unfinished.extend(mine.into_iter().filter(|u| !done_again.contains(&u.1)));
         (done, tints)
     }
 }

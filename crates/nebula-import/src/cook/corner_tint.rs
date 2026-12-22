@@ -1,7 +1,13 @@
-//! Corner tint: the form of a surface's record for an art whose corner colour is not a factor of its colour (a mask that
-//! says which of two sands stands where, where the ridges show, where the lines of a grid are). The record reads one map,
-//! or none, by a gain alone, and each corner carries the colour the art's stages put there, a linear number a channel,
-//! in the words that take painted light out of the corners (model_write.rs rt_gains, rt_shade.hlsli rt_paint_at).
+//! What is tried for a lit surface whose record stays far from its art (pbr_pack.rs Gathered::finish, `second`).
+//!
+//! A base under the colour: the game's stages take a constant from a picture (a bias, a negative register) and the screen
+//! stops at black: a grid's thin lit lines, the light cracks of a dark mouth. The record holds that exactly, a base
+//! below zero, where the base is found over what stays above black; a straight line through all of it is far off.
+//!
+//! Corner tint: the form for an art whose corner colour is not a factor of its colour (a mask that says which of two
+//! sands stands where, where the ridges show). The record reads one map, or none, by a gain alone, and each corner
+//! carries the colour the art's stages put there, a linear number a channel, in the words that take painted light out of
+//! the corners (model_write.rs rt_gains, rt_shade.hlsli rt_paint_at).
 
 use super::super::art_split::{self};
 use super::super::debake::{self, luma, srgb_to_linear, V3};
@@ -15,6 +21,96 @@ const JUDGED_AT: [[f64; 3]; 4] = [[0.55, 0.3, 0.15], [0.15, 0.55, 0.3], [0.3, 0.
 /// Rounds that sharpen the corners' colours from their first means.
 const ROUNDS: usize = 4;
 
+/// The better of the two forms for a material whose record is `now` off its art, where it brings it near enough: None
+/// keeps the record as it is. `based`: the record has room for a base. `choices` as `fit`'s.
+pub fn second(art: &Art, material: usize, level: f64, over: f64, choices: &[Option<(u8, u8)>], based: bool, now: f64) -> Option<Tint> {
+    if now <= super::TINT_OFF || choices.is_empty() {
+        return None;
+    }
+    let near = |t: &Tint| t.off <= now - super::TINT_GAIN;
+    let base = if based { base_under(art, material, level, over, choices).filter(near) } else { None };
+    let tint = fit(art, material, level, over, choices, super::FIT_WORTH).filter(near);
+    match (base, tint) {
+        // Corners cost words in the game file: a tint has to be the nearer by as much as a map is worth.
+        (Some(base), Some(tint)) => Some(if tint.off < base.off - super::FIT_WORTH { tint } else { base }),
+        (base, tint) => base.or(tint),
+    }
+}
+
+/// The forms with a base, the base found over the points that stay above black.
+fn base_under(art: &Art, material: usize, level: f64, over: f64, choices: &[Option<(u8, u8)>]) -> Option<Tint> {
+    let (points, _) = art.points(material, super::FIT_POINTS);
+    let target: Vec<V3> = points
+        .iter()
+        .map(|(shape, at)| {
+            let (held, open) = art.shown_with(*shape, at, false, None);
+            art_split::hue_kept([held[0], held[1], held[2]], open).map(|v| srgb_to_linear((v / over).clamp(0.0, 1.0)) * level.exp2())
+        })
+        .collect();
+    let shown: Vec<V3> = target.iter().map(|t| t.map(encoded)).collect();
+    let vertex: Vec<V3> = points
+        .iter()
+        .map(|(shape, at)| {
+            let mut sum = [0.0; 3];
+            for (&v, share) in at.corner.iter().zip(at.share) {
+                let own = art.colours(&art.laid.meshes[*shape], v)[0];
+                (0..3).for_each(|k| sum[k] += own[k] * share);
+            }
+            sum
+        })
+        .collect();
+    let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
+    let mut best: Option<(f64, Tint)> = None;
+    for (choice, map) in choices.iter().enumerate() {
+        let picture = map.and_then(|(map, coord)| art.laid.picture(art.m, map).map(|p| (p, coord)));
+        let texels: Vec<V3> = points
+            .iter()
+            .map(|(shape, at)| {
+                picture.map_or([1.0; 3], |((picture, wrap), coord)| {
+                    let c = picture.at(art.coordinate(*shape, coord, at), wrap);
+                    [c[0], c[1], c[2]]
+                })
+            })
+            .collect();
+        for (on_map, on_base) in [(true, false), (false, true), (true, true), (false, false)] {
+            if map.is_none() && on_map == on_base {
+                continue;
+            }
+            let (mut gain, mut base) = ([0.0; 3], [0.0; 3]);
+            for k in 0..3 {
+                let pairs: Vec<([f64; 2], f64)> = (0..points.len())
+                    .map(|n| {
+                        let a = texels[n][k] * if on_map { vertex[n][k] } else { 1.0 };
+                        ([a, if on_base { vertex[n][k] } else { 1.0 }], shown[n][k])
+                    })
+                    .collect();
+                // A point at black that the line takes below black is as the art has it: it has no say.
+                let mut said: Vec<([f64; 2], f64)> = pairs.clone();
+                for _ in 0..12 {
+                    [gain[k], base[k]] = super::least(&said);
+                    let next: Vec<([f64; 2], f64)> = pairs.iter().copied().filter(|([a, b], y)| *y > 0.0 || gain[k] * a + base[k] * b > 0.0).collect();
+                    if next.len() == said.len() || next.is_empty() {
+                        break;
+                    }
+                    said = next;
+                }
+            }
+            let own = ArtColour { gain: gain.map(|g| g as f32), base: base.map(|b| b as f32), vertex_on_map: on_map, vertex_on_base: on_base, ..ArtColour::MAP };
+            let own = SurfaceRecord::pack(&materials_table::Surface { art: own, ..materials_table::Surface::default() }).unpack().art;
+            let apart = (0..points.len()).map(|n| {
+                let c = own.at(texels[n], vertex[n]);
+                luma([0, 1, 2].map(|k: usize| (target[n][k] - c[k]).abs()))
+            });
+            let off = apart.sum::<f64>() / whole;
+            let cost = off + super::FIT_WORTH * f64::from(u8::from(map.is_some()));
+            if !matches!(&best, Some(b) if b.0 <= cost) {
+                best = Some((cost, Tint { art: own, choice, off, shapes: Vec::new() }));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// What a record and its corners hold of a material's art.
 pub struct Tint {
     /// The record's gain: with no base and no vertex colour.
@@ -23,7 +119,7 @@ pub struct Tint {
     pub choice: usize,
     /// As Fit::off, at points the corners were not found from.
     pub off: f64,
-    /// Each of the material's shapes: a colour a vertex, linear, as the game file holds it.
+    /// Each of the material's shapes: a colour a vertex, linear, as the game file holds it; none for a base form.
     pub shapes: Vec<(usize, Vec<V3>)>,
 }
 
@@ -188,6 +284,9 @@ fn means(found: &[Point], read: &[V3], count: usize) -> Vec<(V3, V3)> {
 mod tests {
     use super::super::super::model_ir::{ArraysIr, Corner, GroupIr, MaterialIr, ModelIr, ShapeIr, StageIr, ATTR_COLOR0, ATTR_NORMAL};
     use super::super::super::debake_map::Laid;
+    use super::super::super::limits::NONE;
+    use super::super::super::model_ir::{plain_texture, CoordIr};
+    use super::super::super::texture::{cook, Format, Image};
     use super::*;
 
     /// A square whose corner colour is a mask: red says sand or not (stage 0 reads it as .rrra), green says ridge or not
@@ -213,6 +312,46 @@ mod tests {
         ir.materials.push(m);
         ir.shapes.push(ShapeIr { groups: vec![group], material: 0, ..Default::default() });
         ir
+    }
+
+    /// A square whose art is its picture (brighter to the right) less a half: black but for its light side.
+    #[test]
+    fn what_the_stages_take_from_a_picture_is_a_base_below_zero() {
+        let mut ir = masked();
+        ir.materials[0].textures = vec![0];
+        ir.materials[0].pixel_stage_count = 1;
+        // d + lerp(a, b, c): the picture, and the register below zero under it.
+        ir.materials[0].stages = vec![StageIr { map: 0, coord: 0, channel: 0xFF, color_in: [15, 15, 15, 8], alpha_in: [7, 7, 7, 7], color_bias: 2, color_clamp: 1, alpha_clamp: 1, ..Default::default() }];
+        ir.materials[0].coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }];
+        ir.arrays.coords = vec![Vec::new()];
+        let group = &mut ir.shapes[0].groups[0];
+        group.coordinates = vec![true];
+        group.use_table = vec![0];
+        for (n, corner) in group.corners.iter_mut().enumerate() {
+            corner.coord = vec![n as u32];
+        }
+        for (x, y) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            ir.arrays.coords[0].push([0.03 + 0.94 * x, 0.03 + 0.94 * y]);
+        }
+        let mut texture = plain_texture("lines".into(), 8, 8, 0);
+        (texture.wrap_s, texture.wrap_t) = (0, 0);
+        ir.textures.push(texture);
+        let mut data = vec![0u8; 8 * 8 * 4];
+        for by in 0..2usize {
+            for bx in 0..2usize {
+                for (n, tx) in (0..16).map(|n| (n, n % 4)) {
+                    let (v, at) = ((bx * 4 + tx) as u8 * 36, ((by * 2 + bx) * 64 + n * 2));
+                    data[at..at + 2].copy_from_slice(&[255, v]);
+                    data[at + 32..at + 34].copy_from_slice(&[v, v]);
+                }
+            }
+        }
+        ir.records.push(cook(&Image { format: Format::Rgba8, width: 8, height: 8, levels: 1, data: &data, palette: None }).unwrap());
+        let laid = Laid::new(&ir).unwrap();
+        let split = art_split::split(&ir.materials[0]).unwrap();
+        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let made = second(&art, 0, 0.0, 1.0, &[Some((0, 0))], true, 0.8).expect("a base form");
+        assert!(made.shapes.is_empty() && made.art.base[0] < -0.3 && made.off < 0.1, "base {:?}, off {:.3}", made.art.base, made.off);
     }
 
     #[test]
