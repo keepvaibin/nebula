@@ -3045,6 +3045,39 @@ lake	Body	painted				0.24 0.51 0.68
     }
 
     #[test]
+    fn a_lamp_a_sign_and_a_barrier_that_glowed_now_light() {
+        let mut m = painted();
+        (m.blend_type, m.blend_src, m.blend_dst) = (1, 4, 1);
+        let r = read(&m);
+        let rows: [(&str, &str, f32); 19] = [
+            ("dorayakifortressplanet", "BarrierMat_v", 600.0),
+            ("piefortress", "BarrierMat_v", 600.0),
+            ("piefortresslow", "BarrierMat_v", 600.0),
+            ("teresamansionglaringlighta", "lambert3_v_x", 400.0),
+            ("sandriverglaringlighta", "lambert3_v_x", 400.0),
+            ("ghostshipcaveplanet", "TeresaRoomGlaringLight01:LightMat_v_x", 400.0),
+            ("warppod", "LightMat_v", 150.0),
+            ("astrodomeobservatory", "Z_SpotLight_v", 150.0),
+            ("heavensdoorappearstepa", "AppearLightMat_v", 80.0),
+            ("gravitylightroad", "GravityLightMat_v_x", 150.0),
+            ("gravitylightroad", "AGravityLightMat_v_x", 150.0),
+            ("astrocountdownplate", "StarNumber01_v_x", 60.0),
+            ("astrocountdownplate", "StarNumber01_v_x(2)", 60.0),
+            ("astrostarplatebedroom", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatekitchen", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatemachine", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplateobservatory", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatetower", "StoneFlatMat_v_x", 60.0),
+            ("astrostarplatewell", "StoneFlatMat_v_x", 60.0),
+        ];
+        for (model, material, candela) in rows {
+            assert_eq!(glow_with_rule(model, material, &r).0[3], candela, "{model}/{material} lights what is near it");
+        }
+        // A crystal's painted highlight is no light.
+        assert_eq!(glow_with_rule("crystalbox", "HiLightMat", &r).1, GLOW_NONE);
+    }
+
+    #[test]
     fn a_far_twin_follows_its_near_model() {
         // A far twin's material takes the near one's class by name, else the near model's most
         // common class; a material its bloom twin draws again glows.
