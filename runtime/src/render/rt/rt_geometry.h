@@ -40,6 +40,10 @@ private:
     std::vector<Page> pages_;
 };
 
+// A posed skin's key (core/rt_glue.cpp: this bit, which of the frame's draws of the mesh, the mesh). Its first build waits
+// for no budget: the player, or what he meets, was missing from every mirror and shadow for the frames it waited.
+inline constexpr std::uint64_t kSkinKeyBit = std::uint64_t{1} << 63u;
+
 // What the structures hold and what a frame did.
 struct GeometryStats {
     std::uint32_t structures = 0u;         // built, static and moving

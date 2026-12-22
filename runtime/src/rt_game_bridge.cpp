@@ -12,6 +12,11 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <thread>
+
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -44,8 +49,9 @@ std::atomic<unsigned> g_unbound_calls{0};
 constexpr unsigned kRetryEvery = 256u;
 
 // The records taken as the game handed over its frame lists (rt_game_capture), by the list's game frame: more slots than
-// lists the renderer can hold at once (the host's three, a picture's in-between ones read the same list).
-constexpr std::uint32_t kTakenSlots = 8u;
+// lists the renderer can hold at once (the host's three, a picture's in-between ones read the same list) and a second of
+// steps the renderer fell behind by: a list drawn late still reads its own step's record.
+constexpr std::uint32_t kTakenSlots = 64u;
 struct Taken {
     std::uint32_t game_frame = 0u;
     bool valid = false;
@@ -53,6 +59,23 @@ struct Taken {
 };
 std::mutex g_taken_lock;
 std::unique_ptr<Taken[]> g_taken;
+
+// The wait between two tries of rt_game_read: the processor's pause, more of them each try, then the rest of the thread's
+// time given away. The game's publish takes some microseconds, which sixteen tries in a row did not last.
+void wait_for_publish(int attempt) noexcept {
+    constexpr int kSpins = 32;
+    if (attempt >= kSpins) {
+        std::this_thread::yield();
+        return;
+    }
+    for (int n = 0; n <= attempt; ++n) {
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
+        _mm_pause();
+#else
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+#endif
+    }
+}
 
 // The header and the counted parts of a record, as rt_game_read moves them.
 void copy_record(NebulaRtSignals* out, const NebulaRtSignals& in) {
@@ -175,8 +198,9 @@ bool rt_game_read(NebulaRtSignals* out, int* tries) {
     if (src == nullptr || out == nullptr) return false;
     // The part of the header the game replaces at each publish: from `frame` to the arrays.
     constexpr std::size_t kHeader = offsetof(NebulaRtSignals, lights) - offsetof(NebulaRtSignals, frame);
-    constexpr int kTries = 16;
+    constexpr int kTries = 256;
     for (int attempt = 0; attempt < kTries; ++attempt) {
+        if (attempt != 0) wait_for_publish(attempt - 1);
         if (tries != nullptr) *tries = attempt + 1;
         const std::uint32_t before = load_sequence(src, std::memory_order_acquire);
         if (before == 0u) return false;      // never published
@@ -226,6 +250,32 @@ bool rt_game_read_for(std::uint32_t game_frame, NebulaRtSignals* out, bool* take
         }
     }
     return rt_game_read(out, tries);
+}
+
+bool RtSignalsReader::read(std::uint32_t game_frame, std::uint32_t stage, NebulaRtSignals* out, bool* taken, int* tries, bool* held) {
+    if (held != nullptr) *held = false;
+    if (out == nullptr) return false;
+    if (stage != stage_) {
+        stage_ = stage;
+        good_ = false;
+    }
+    int count = 0;
+    const bool whole = rt_game_read_for(game_frame, out, taken, &count);
+    if (tries != nullptr) *tries = count;
+    if (whole) {
+        if (last_ == nullptr) last_ = std::make_unique<NebulaRtSignals>();
+        copy_record(last_.get(), *out);
+        good_ = true;
+        return true;
+    }
+    if (count <= 1) {  // nothing bound, or nothing published (rt_game_read gives up at its first try): nothing to hold
+        good_ = false;
+        return false;
+    }
+    if (!good_) return false;
+    copy_record(out, *last_);
+    if (held != nullptr) *held = true;
+    return true;
 }
 
 }  // namespace galaxy

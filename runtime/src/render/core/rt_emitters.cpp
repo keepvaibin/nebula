@@ -1281,6 +1281,9 @@ std::uint32_t rt_hold_unseen_lamps(const std::vector<RtLamp>& drawn, std::vector
 
 std::uint32_t rt_steady_lamps(std::vector<RtLamp>& lamps, std::vector<RtSteadyLamp>& steady, std::uint32_t steps) {
     const float keep = std::exp(-static_cast<float>(steps) / kRtEffectLightSteps);
+    // A lamp met in a picture between two steps begins with its first step's share: at none it was not listed until the
+    // next step, and the pictures before it had the effect with no light.
+    const float begins = 1.0f - std::exp(-static_cast<float>(std::max(steps, 1u)) / kRtEffectLightSteps);
     std::vector<std::pair<std::uint64_t, std::size_t>> drawn;
     drawn.reserve(lamps.size());
     for (std::size_t n = 0; n < lamps.size(); ++n) {
@@ -1314,7 +1317,7 @@ std::uint32_t rt_steady_lamps(std::vector<RtLamp>& lamps, std::vector<RtSteadyLa
     }
     for (std::size_t n = 0; n < lamps.size(); ++n) {
         if (!known[n]) {
-            next.push_back({lamps[n], lamps[n].candela * (1.0f - keep)});
+            next.push_back({lamps[n], lamps[n].candela * begins});
         }
     }
     lamps.clear();

@@ -395,6 +395,27 @@ bool moving_meshes_are_first_built_within_the_budget() {
     return ok;
 }
 
+// A skinned body (kSkinKeyBit) is built in the frame that first draws it, whatever the budget holds: waiting, Mario stood
+// in no mirror and cast no shadow for his first pictures in a zone.
+bool skinned_bodies_never_wait_for_the_budget() {
+    Run run;
+    run.geometry.want(9u, mesh(1000u, 0x9000000u));
+    ++run.frame;
+    run.geometry.frame(nullptr, static_cast<unsigned>(run.frame % kFramesInFlight), run.frame, 250u);
+    for (std::uint64_t key = 1u; key <= 8u; ++key) {
+        TriangleInput moved = mesh(100u, key * 0x100000u);
+        moved.own_buffer = 0u;
+        moved.indices = key * 0x1000000u;
+        run.geometry.move(key > 4u ? kSkinKeyBit | key : key, moved);
+    }
+    run.geometry.refit();
+    bool ok = true;
+    for (std::uint64_t key = 5u; key <= 8u; ++key) {
+        ok &= expect(run.geometry.name(kSkinKeyBit | key) != 0u, "a skinned body is built in its first frame");
+    }
+    return ok & expect(run.geometry.stats().moving_waiting != 0u && fake::log().faults == 0u, "the others still wait their turn");
+}
+
 // A key that names a standing mesh, then a moving one, then a standing one again: each time the structure it had goes
 // and it is in one list only (a standing key left among the moving was never taken out, and the frame's forgetting
 // loop met it for ever).
@@ -1544,6 +1565,7 @@ int main() {
     ok &= a_mesh_is_built_compacted_and_released();
     ok &= a_queued_mesh_is_built_from_its_last_form();
     ok &= a_budget_spreads_builds();
+    ok &= skinned_bodies_never_wait_for_the_budget();
     ok &= what_is_drawn_is_built_first_the_nearest_first();
     ok &= a_frames_time_spreads_builds();
     ok &= scratch_is_used_again_only_after_a_barrier();

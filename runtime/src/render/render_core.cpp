@@ -1369,7 +1369,8 @@ core::WalkTime RenderCore::interp_walk_time(const ListEntry& entry, float t, boo
     const bool cut = entry.before != nullptr &&
                      (PictureContinuity::shots_differ(entry.snapshot.get(), entry.before->snapshot.get()) ||
                       entry.before->data.list->camera_epoch != entry.data.list->camera_epoch);
-    const ScheduleWalk walk = schedule_.walk_time(&entry, entry.before, cut, t, count);
+    const float span = entry.before != nullptr ? static_cast<float>(entry.before->steps) / static_cast<float>(entry.steps) : 1.0f;
+    const ScheduleWalk walk = schedule_.walk_time(&entry, entry.before, cut, t, count, span);
     // F5: the history starts over at the first picture of a newer shot only, however many pictures its step has.
     const ShotTransition shot = picture_continuity_.picture(entry.snapshot.get(), walk.t);
     core::WalkTime time;
@@ -1448,6 +1449,12 @@ bool RenderCore::newer_present_queued(const FrameChunk& chunk) {
                   << presents_left_for_newer_ << '\n';
     }
     return newer;
+}
+
+bool RenderCore::planted_drop(const ListEntry& entry) noexcept {
+    const std::uint64_t at = entry.data.serial % ::galaxy::kRtDropEvery;
+    return ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseDroppedPictures) &&
+           (at == 0u || (at >= ::galaxy::kRtDropEvery / 2u && at < ::galaxy::kRtDropEvery / 2u + 3u));
 }
 
 void RenderCore::note_list_undrawn() {
@@ -2192,6 +2199,9 @@ RenderCore::ListEntry& RenderCore::list_arrived(FrameChunk& chunk) {
         lists_.pop_back();
     }
     entry->before = lists_.empty() ? nullptr : lists_.back().get();
+    entry->steps = entry->before != nullptr && chunk.list->game_frame > entry->before->data.list->game_frame
+                       ? std::min(chunk.list->game_frame - entry->before->data.list->game_frame, kMostStepsApart)
+                       : 1u;
     entry->snapshot = picture_continuity_.arrive(*chunk.list);  // F3: its step's snapshot, the shot read on its scene camera
     entry->pointer_response = chunk.pointer_response;
     entry->prerecorded_movie = chunk.prerecorded_movie;
@@ -2811,7 +2821,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         // sequence would walk it whether or not a picture of it was shown. Its services' operations come after the playing
         // list's, so that one has walked.
         if (!schedule_.waiting() && interp_entry_ != nullptr && !interp_entry_->ops_waiting && calibration_.stage == 0u &&
-            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && deferred_room(entry) && late_for_newer(chunk)) {
+            !native_settings_overlay_visible() && !frame_generation_running() && core::may_go_undrawn(list) && deferred_room(entry) && (late_for_newer(chunk) || planted_drop(entry))) {
             entry.undrawn = true;
             defer_list_ops(entry);
             note_list_undrawn();
@@ -2851,7 +2861,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
     // the steps keep their rate on a card that does not. Its services' operations are applied all the same
     // (begin_walk_frame); with no picture made nothing presents (frame_end_present), and an asked present repeats the shown
     // picture, which it skips. The next list pairs with the one drawn before it (list_arrived).
-    entry.undrawn = shows && list_may_go_undrawn(chunk, list);
+    entry.undrawn = shows && (list_may_go_undrawn(chunk, list) || (planted_drop(entry) && !chunk.black && core::may_go_undrawn(list)));
     if (entry.undrawn && !chunk.present_swap_chain && !chunk.black && deferred_room(entry)) {
         defer_list_ops(entry);
         // Nothing to present either (a frame's end presents only a picture made in it): the step's work ends here.

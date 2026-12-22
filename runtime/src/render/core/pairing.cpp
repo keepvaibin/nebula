@@ -293,7 +293,11 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
     const NebulaFrameList& list = *now.list;
     const NebulaFrameList& last = *before.list;
 
-    static const CameraCutLimits limits{};
+    // Lists some steps apart (the ones between not drawn, or never made) are read over as many steps of motion.
+    const std::uint32_t steps = list.game_frame > last.game_frame ? std::min(list.game_frame - last.game_frame, kMostStepsApart) : 1u;
+    const float step_count = static_cast<float>(steps);
+    const CameraCutLimits limits = camera_limits_over(CameraCutLimits{}, steps);
+    const float move_before = camera_move_ * step_count;
     now.camera_motion.assign(list.camera_count, CameraMotion{});
     for (std::uint32_t c = 0; c < list.camera_count; ++c) {
         const Affine34 b = affine_of(list.cameras[c].view);
@@ -303,7 +307,7 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
         }
         const Affine34 a = affine_of(last.cameras[now.camera_before[c]].view);
         const bool scene = list.cameras[c].role == NEBULA_CAMERA_SCENE;
-        camera_motion(&a, &b, scene ? camera_move_ : 0.0f, limits, now.camera_motion[c]);
+        camera_motion(&a, &b, scene ? move_before : 0.0f, limits, now.camera_motion[c]);
         if (scene && now.camera_motion[c].known) {
             // F3: the scene camera's cut is the snapshot's reading of its step (classify_camera_step: a turn past 30
             // degrees, a roll past 45 or across a pole, or a jump), one definition for the snapshot's shot and the motion.
@@ -311,14 +315,14 @@ void Pairing::prepare_motion(ListData& now, const ListData& before) {
             CameraPose pose_a, pose_b;
             if (scene_camera_pose(last, now.camera_before[c], a, pose_a) && scene_camera_pose(list, c, b, pose_b)) {
                 now.camera_motion[c].cut =
-                    classify_camera_step(pose_a, pose_b, camera_move_, limits).reason != CutReason::None;
+                    classify_camera_step(pose_a, pose_b, move_before, limits).reason != CutReason::None;
             }
         }
         if (now.cut && now.camera_motion[c].known) {
             now.camera_motion[c].cut = true;
         }
         if (scene) {
-            camera_move_ = now.camera_motion[c].known && !now.cut ? now.camera_motion[c].moved : 0.0f;
+            camera_move_ = now.camera_motion[c].known && !now.cut ? now.camera_motion[c].moved / step_count : 0.0f;
             if (now.camera_motion[c].cut) {
                 ++camera_cuts;
                 game_cuts += now.cut ? 1u : 0u;

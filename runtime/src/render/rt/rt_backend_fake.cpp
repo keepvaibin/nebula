@@ -539,6 +539,12 @@ bool Backend::queue_times(unsigned frame_slot, void*, QueueTimes& out) const {
         out.async_begin_ms = static_cast<double>(state_->async_marks[slot][0]) * g_log.tick_ms;
         out.async_end_ms = static_cast<double>(state_->async_marks[slot][1]) * g_log.tick_ms;
     }
+    if (state_->timed[slot][kTimedAhead]) {
+        state_->timed[slot][kTimedAhead] = false;
+        out.ahead = true;
+        out.ahead_begin_ms = static_cast<double>(state_->marks[slot][kTimedAhead][0]) * g_log.tick_ms;
+        out.ahead_end_ms = static_cast<double>(state_->marks[slot][kTimedAhead][1]) * g_log.tick_ms;
+    }
     return true;
 }
 void Backend::prepare(const PassBinds* passes, std::size_t count) {

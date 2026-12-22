@@ -57,6 +57,7 @@
 #include "render/rt/rt_geometry.h"
 #include "render/rt/rt_pose_pass.h"
 #include "render/rt/rt_scene.h"
+#include "rt_game_bridge.h"
 #include "rt_warming.h"
 
 #include <nebula_frame_list.h>
@@ -183,7 +184,8 @@ struct RtNode {
     bool clear = false;      // a node of the clear layer: t6 is its visibility buffer, g_pass.x 1 (planned with RtPlan::clear)
     bool volume = false;     // a node of the light in the air (planned with RtPlan::volume)
     bool paths = false;      // a node of the path-traced reference's frame alone (RtPlan::paths)
-    bool guides = false;     // a node of an outside denoiser's guides (RtPlan::guides)
+    bool guides = false;     // a node of an outside denoiser's frame (RtPlan::guides): its guides, or with raw signals the
+                             // one pass that takes a filter's place (RtPlan::raw)
 };
 
 // The frame graph in its order. A resource read must be written by an earlier node, be a `Before`, or be the blue noise
@@ -207,6 +209,10 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::None, RtGrid::Tiles, 0u, 0u},
     {RtShader::SunBlur, "sun-blur-last", {RtRes::SunBlur, RtRes::SunDistance, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::SunTiles}, {RtRes::SunOut},
      RtCache::None, RtGrid::Tiles, 1u, 1u},
+    // Raw signals (RtPlan::raw): V as traced goes straight where the filter's last step would put it.
+    {RtShader::Sun, "sun-raw",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::SunAverageBefore, RtRes::GuideBefore}, {RtRes::SunOut}, RtCache::None, RtGrid::Tiles, 0u, 0u,
+     false, false, false, false, false, false, true},
     {RtShader::NearRays, "near", {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::NearAverageBefore, RtRes::GuideBefore}, {RtRes::NearRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u},
     {RtShader::NearTime, "near-time",
      {RtRes::NearRaw, RtRes::NearAverageBefore, RtRes::Guide, RtRes::GuideBefore, RtRes::Motion, RtRes::NearLightBefore},
@@ -227,6 +233,9 @@ inline constexpr RtNode kRtNodes[] = {
      RtGrid::Tiles, 2u, 0u},
     {RtShader::LightsSpace, "lights-space-4", {RtRes::LightsBlurB, RtRes::LightsDeviation, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
      RtGrid::Tiles, 4u, 1u},
+    // Raw signals: the time pass's light (this frame's alone) in the form the apply reads; no deviation, no taps.
+    {RtShader::LightsSpace, "lights-space-raw", {RtRes::LightsAverage, RtRes::None, RtRes::Guide}, {RtRes::LightsOut}, RtCache::None,
+     RtGrid::Tiles, 4u, 1u, false, false, false, false, false, false, true},
     // Their highlights over space, where the average still has noise (rt_spec_space.hlsl): three steps one, two and four
     // pixels apart, as the lamps' light. Each pixel keeps one lamp a frame, shared with its neighbours of the frame before
     // as far as twelve pixels off: their highlights' grain is one over that reach, and one step of five by five left it.
@@ -261,6 +270,8 @@ inline constexpr RtNode kRtNodes[] = {
      RtCache::None, RtGrid::HalfTiles, 2u, 0u, false, true},
     {RtShader::LightsSpace, "indirect-space-4", {RtRes::IndirectBlurB, RtRes::IndirectDeviation, RtRes::IndirectGuide}, {RtRes::IndirectHalf},
      RtCache::None, RtGrid::HalfTiles, 4u, 1u, false, true},
+    {RtShader::LightsSpace, "indirect-space-raw", {RtRes::IndirectAverage, RtRes::None, RtRes::IndirectGuide}, {RtRes::IndirectHalf},
+     RtCache::None, RtGrid::HalfTiles, 4u, 1u, false, true, false, false, false, false, true},
     {RtShader::IndirectUp, "indirect-up", {RtRes::IndirectHalf, RtRes::IndirectGuide, RtRes::Guide, RtRes::NearAverage, RtRes::NearLight},
      {RtRes::Indirect},
      RtCache::None, RtGrid::Tiles, 0u, 0u, false, true},
@@ -281,6 +292,11 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::ReflectSpace, "reflect-space-2",
      {RtRes::ReflectBlur, RtRes::None, RtRes::Guide, RtRes::Material, RtRes::Normals, RtRes::ReflectFrames}, {RtRes::Reflect},
      RtCache::None, RtGrid::Tiles, 2u, 1u, false, false, true},
+    // Raw signals: the last step alone, which leaves the light and takes the sign off the ray's length (a ray that met
+    // nothing: rt_reflect_out.hlsl reads a length under 0 as no R).
+    {RtShader::ReflectSpace, "reflect-space-raw",
+     {RtRes::ReflectAverage, RtRes::None, RtRes::Guide, RtRes::Material, RtRes::Normals, RtRes::ReflectFrames}, {RtRes::Reflect},
+     RtCache::None, RtGrid::Tiles, 2u, 1u, false, false, true, false, false, false, true},
     // The path-traced reference (RtPlan::paths): the path tracer adds this frame's paths to the frame before's means
     // (none where the view moved or the frame before was not the reference's); its means as the filters' images. The
     // real-time ReflectOut and lit Apply follow.
@@ -296,6 +312,11 @@ inline constexpr RtNode kRtNodes[] = {
      {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect,
       RtRes::LightsSpecOut},
      {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u},
+    // Raw signals: the lamps' highlights from their time pass (t17), not its three steps over space.
+    {RtShader::ReflectOut, "reflect-out-raw",
+     {RtRes::Reflect, RtRes::Guide, RtRes::Normals, RtRes::Material, RtRes::Base, RtRes::LightsSpec, RtRes::SunOut, RtRes::Indirect,
+      RtRes::LightsSpecAverage},
+     {RtRes::Mirror}, RtCache::None, RtGrid::Pixels, 0u, 0u, false, false, false, false, false, false, true},
     // The clear layer, where its part is on and the frame holds water or glass (RtPlan::clear): its visibility buffer
     // (rt_primary_vis.hlsl's second layer), its surfaces with the waves' normals (rt_surface.hlsl's), the sun on it
     // (rt_sun.hlsl's), T refracted and absorbed through it (rt_transmit.hlsl: the shading frame and the radiance cache),
@@ -420,7 +441,8 @@ inline constexpr const char* rt_timed_name(std::size_t n) {
 // What the benchmark is told besides the nodes (benchmark.h): the structures' builds, and the two queues' spans. Each
 // name needs its bucket, as each node's does (gpu_pass_times.cpp kBucketOf; rt_walk_tests.cpp asks for them all).
 inline constexpr const char* kRtBuildsName = "builds";
-inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // the graphics queue's, the compute queue's
+// The graphics queue's after the wait for the async work, the compute queue's, and the graphics queue's before that wait.
+inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raster"};
 // A read a node may go without where no pass wrote it this frame (its pass constants say so, and the shader reads
 // none): I where the sky and bounce light did not run, the lamps' highlights on a frame without lamps, R where the
 // reflections did not run, the specular picture where its pass was refused, the clear layer's colour on a frame
@@ -434,7 +456,8 @@ inline constexpr const char* kRtQueueNames[2] = {"tracer", "water async"};  // t
            (node.shader == RtShader::Transmit && res == RtRes::Indirect) ||
            (node.shader == RtShader::IndirectUp && (res == RtRes::NearAverage || res == RtRes::NearLight)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
-           (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecOut)) ||
+           (traced && (res == RtRes::Indirect || res == RtRes::LightsSpec || res == RtRes::LightsSpecOut ||
+                       res == RtRes::LightsSpecAverage)) ||
            (node.shader == RtShader::ReflectOut && res == RtRes::Reflect) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
                                                   res == RtRes::Normals2 || res == RtRes::Material2 || res == RtRes::LayerItem ||
@@ -1053,6 +1076,9 @@ struct RtFrameInput {
     unsigned frame_slot = 0u;
     std::uint64_t frame_index = 0u;
     unsigned width = 0u, height = 0u;  // the scene's picture in pixels
+    // The size the scene's targets are made at, the picture in their corner where dynamic resolution draws less (0: the
+    // picture's own). The walk's images are made at it, so a step of the resolution makes none and drops no history.
+    unsigned image_width = 0u, image_height = 0u;
     rt::TextureView depth{};           // the renderer's scene depth (t5)
     rt::TextureView sky{};             // the sky picture (t7, RenderCore::rt_sky_capture); texture null: none this frame
     // t8: Matter Splatter's blurred edge picture (FallOutFieldDraw's, rt_glue.cpp rt_scene_items), whose alpha rt_apply
@@ -1182,7 +1208,10 @@ struct RtFrameInput {
 // before a mean is known. rt_frame_interval_mean moves the mean a tenth of the way to a frame's interval; an interval
 // over kRtIntervalLongest (a pause, a load, a hitch) or not positive leaves it (C2: the scale was never set, and at
 // 120 to 240 frames a second every history held a half to a quarter of its time).
-inline constexpr float kRtIntervalLongest = 0.25f;
+// The frames past which the walk before's results are no history: the tracer was off, or the look another, for that long.
+// Fewer are pictures a machine short of time left out.
+inline constexpr std::uint64_t kRtMostFramesApart = 32u;
+inline constexpr float kRtIntervalLongest = 0.50f;
 [[nodiscard]] float rt_frame_interval_mean(float mean, float interval) noexcept;
 [[nodiscard]] float rt_history_scale_of(float mean_interval) noexcept;
 
@@ -1237,6 +1266,8 @@ struct RtFrameReport {
     std::uint32_t water_placed = 0u; // of them, in the scene under their body's water item
     std::uint32_t water_hidden = 0u; // the water draws whose flat copies no ray meets (their rings stand in for them)
     bool scene = false;              // the top-level structure was built
+    bool history = false;            // the passes read the walk before's results
+    bool cut = false;                // the histories began again because the view was cut to another shot
     bool factor = false;             // the Apply pass wrote the factor: the renderer may multiply by it
     void* factor_texture = nullptr;  // with `factor`: the factor image in the use the draws' programs sample (ID3D12Resource*)
     void* added_texture = nullptr;   // with `factor`, on a frame lit by lamps: what the renderer adds after the factor (null: none)
@@ -1355,6 +1386,9 @@ public:
     // Once a frame, where the scene's depth is final. Nothing, no allocation, no call into the back end, when rt_active()
     // is false. The back end's commands are ended when it returns.
     RtFrameReport frame(const RtFrameInput& in);
+    // The frame's first draw comes next in `commands` (while the benchmark times the queues; nothing otherwise): where the
+    // graphics work ahead of the async wait begins (rt::kTimedAhead). Once a frame.
+    void mark_first_draw(void* commands, unsigned frame_slot, void* descriptors, std::uint64_t frame_index);
     // Once a frame, at the scene's end where a temporal upscaler reads the reactive mask (after the blended draws wrote
     // their alpha into it): raises it where this frame's lamps' light or reflections moved by more than a quarter from
     // their history, and on falling water's foam (rt_reactive.hlsl). False where this frame's walk left none of that
@@ -1429,7 +1463,8 @@ public:
     // lists over the window (walks, records not new since the walk before, records more than one ahead, failed reads).
     std::vector<std::uint64_t> lamps_told;
     std::uint32_t lamps_record_frame = 0u, lamps_list_frame = 0u;
-    std::uint32_t lamps_walks = 0u, lamps_same = 0u, lamps_ahead = 0u, lamps_failed = 0u, lamps_list_same = 0u, lamps_taken = 0u;
+    std::uint32_t lamps_walks = 0u, lamps_same = 0u, lamps_ahead = 0u, lamps_failed = 0u, lamps_list_same = 0u, lamps_taken = 0u, lamps_held = 0u;
+    std::uint32_t histories_begun = 0u, histories_cut = 0u;  // walks with no history, and those of them a cut asked for
     // The Observatory's star core's own glow draw this walk (rt_glue.cpp rt_scene_items): its live colour (0-1, the
     // display's), its body in the world (radius in [3]) and its candela by its luminance and size. The landmark lamp
     // takes them as the frame's lamps are finished; cleared by rt_takes_lamps.
@@ -1545,6 +1580,8 @@ public:
     // (RtEffects.tsv), and the glowing parts with a bound (their candela by the exposure, once it is known); with
     // how many of each the scene drew and how many the list took (the audit's G6).
     std::vector<RtLamp> frame_effect_lamps, frame_glow_lamps;
+    // The game's record as the picture takes it: the stage's last whole one held where a read is lost (rt_game_bridge.h).
+    RtSignalsReader signals_reader;
     // The particles a mirror shows (rt_glue.cpp rt_mirror_sprites; rt_reflect.hlsl mirror_sprites), every one the scene
     // draws: each its place in the eye's space, its half side, its colours, its colour mode and blend, its sprite map,
     // the light it takes and gives (rt_particles.h RtSpriteLight).
@@ -1749,6 +1786,10 @@ private:
     std::uint64_t skin_capacity_ = 0u;
     std::array<std::uint32_t, kRtResCount> images_[2];
     unsigned images_width_ = 0u, images_height_ = 0u;
+    // The picture's size in the last walk, and the walks still to dispatch over the images' whole size: two from a change of
+    // it or from new images (one for each of a history's two), so what lies past the picture's edge names no surface.
+    unsigned drawn_width_ = 0u, drawn_height_ = 0u;
+    std::uint32_t whole_walks_ = 0u;
     // The transient heap: the images rt_image_lives lets share memory, placed in one heap by rt::pack_transient_heap,
     // with the aliasing barriers due before each level (alias_at_); the lives it was packed for (a plan whose lives
     // differ packs it again) and the packing (transient_heap_plan). Heaps retired as images are.
@@ -1763,6 +1804,10 @@ private:
     rt::TransientHeapPlan alias_plan_;
     bool heap_refused_told_ = false;  // the device's refusal of that heap, told once
     std::vector<std::pair<std::uint64_t, std::uint32_t>> retired_heaps_;  // frame, heap
+    // The walks traced so far: which of a history's two images is this walk's (parity_), the noise's slice and the
+    // checkerboards' phase (g_more.y). By the walks, not the renderer's frames: a frame with no walk (dropped, or its list
+    // left undrawn) moves none of them, so the next walk finds the one before it where it lies.
+    std::uint32_t walk_count_ = 0u;
     std::uint32_t parity_ = 0u;
     bool history_ = false;
     bool lamps_before_ = false;  // the frame before ran the lights passes: their histories are its
@@ -1824,6 +1869,7 @@ private:
     // The pass times (rt-pass-times): this frame times its passes; the window's sums. read_pass_times takes the frame
     // slot's last finished frame's into the window and logs a full window.
     bool timing_ = false;
+    std::uint64_t ahead_frame_ = ~std::uint64_t{0};  // the frame mark_first_draw marked last
     // The walk's frame on the CPU by its parts (rt-pass-times, RB-18): the structures' builds, the skins, the water, the
     // scene's instances, the tables, the passes recorded; their means every kFrames frames.
     struct CpuParts {
@@ -1852,6 +1898,7 @@ struct RtPlanInput {
     bool paths = false;  // the path-traced reference (over `reference`)
     bool guides = false;  // an outside denoiser's guides (the real-time graph alone)
     bool roughness_apart = false;  // rt::GuideForm::roughness_apart
+    bool clear_apart = false;      // rt::GuideForm::clear_apart: the clear layer's own filter runs with raw signals too
     bool signals = false;      // the signals' measure: every signal whose passes run (--diagnostics rt-signals)
     std::uint32_t signal = 0u;  // one signal shown alone (rt-signal-*), 0 none
     bool lamps = false;  // the frame has emitters and the lights' part is on: the lights passes and the apply that adds their light
@@ -1874,6 +1921,9 @@ struct RtPlan {
     bool reference = false;
     bool paths = false;
     bool guides = false;
+    // Raw signals: an outside denoiser takes the noise, so none of the walk's own filters is planned (rt_plan raw_drops).
+    // Not while a signal is measured or shown, which reads the filters' images.
+    bool raw = false;
     bool roughness_apart = false;
     bool lamps = false;
     bool indirect = false;

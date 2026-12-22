@@ -291,10 +291,47 @@ void test_taken() {
     expect(galaxy::rt_game_read_for(42u, copy.get(), &taken) && !taken && copy->light_count == 2u && copy->frame == 2u,
            "a list with nothing taken reads the live record");
     galaxy::rt_game_capture(42u);
-    galaxy::rt_game_capture(42u + 8u);  // the slot of 42 taken over by a list eight later
+    galaxy::rt_game_capture(42u + 8u);  // eight steps on (the renderer fell behind): 42 keeps its own
+    expect(galaxy::rt_game_read_for(42u, copy.get(), &taken) && taken, "a list eight steps old still reads its own record");
+    galaxy::rt_game_capture(42u + 64u);  // the slot of 42 taken over by a list sixty-four later
     expect(galaxy::rt_game_read_for(42u, copy.get(), &taken) && !taken, "a slot taken over by a later list is not read for an older one");
     galaxy::rt_game_unbind();
     expect(!galaxy::rt_game_read_for(41u, copy.get(), &taken) && !taken, "unbound: the taken records are forgotten");
+}
+
+// A read lost to the game's publishing gives the last whole record of the stage, and only that: none before the first
+// publish, none of another stage, none once the module is gone.
+void test_held() {
+    auto work = std::make_unique<NebulaRtSignals>();
+    auto copy = std::make_unique<NebulaRtSignals>();
+    galaxy::RtSignalsReader reader;
+    bool taken = false, held = true;
+    int tries = 0;
+    g_fake.sequence = 0;
+    g_fake.frame = 0;
+    expect(galaxy::rt_game_bind(&resolver_of<fake_export>), "bound for the held record");
+    expect(!reader.read(1u, 5u, copy.get(), &taken, &tries, &held) && !held, "before the first publish: nothing is held");
+    g_fake.sequence = 1u;  // mid-publish with nothing read yet in the stage
+    expect(!reader.read(1u, 5u, copy.get(), &taken, &tries, &held) && !held && tries > 1, "every try lost, none read before: nothing");
+    g_fake.sequence = 0u;
+    RtRecord::beginFrame(*work);
+    RtRecord::addLight(*work, light_of(5, 3.0f));
+    RtRecord::publish(g_fake, *work);
+    expect(reader.read(1u, 5u, copy.get(), &taken, &tries, &held) && !held && copy->light_count == 1u, "a whole record is read as it is");
+    const std::uint32_t whole = g_fake.sequence;
+    g_fake.sequence = whole + 1u;
+    copy->light_count = 0u;
+    expect(reader.read(2u, 5u, copy.get(), &taken, &tries, &held) && held && copy->light_count == 1u && copy->lights[0].id == 5u,
+           "every try lost: the stage's last whole record");
+    expect(!reader.read(3u, 6u, copy.get(), &taken, &tries, &held) && !held, "another stage: the last one's record is not its");
+    expect(!reader.read(4u, 5u, copy.get(), &taken, &tries, &held), "and the first stage begun again starts with none");
+    g_fake.sequence = whole;
+    expect(reader.read(5u, 5u, copy.get(), &taken, &tries, &held) && !held, "even again: read");
+    g_fake.sequence = 0u;
+    expect(!reader.read(6u, 5u, copy.get(), &taken, &tries, &held) && !held, "a record begun again (never published): nothing is held");
+    g_fake.sequence = whole;
+    galaxy::rt_game_unbind();
+    expect(!reader.read(7u, 5u, copy.get(), &taken, &tries, &held), "unbound: nothing is held");
 }
 
 // A writer thread publishes records whose every field says its frame number; a reader never gets two numbers in one copy.
@@ -356,6 +393,7 @@ int main() {
     test_absent();
     test_read();
     test_taken();
+    test_held();
     test_threads();
     if (g_failures != 0) {
         std::cerr << g_failures << " check(s) failed\n";

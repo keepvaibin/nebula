@@ -159,11 +159,13 @@ SnapshotBuilder::Begin SnapshotBuilder::begin(std::uint64_t step_index, std::uin
         reason = CutReason::FirstStep;
     } else if (game_epoch != last_epoch_) {
         reason = CutReason::GameCut;
-    } else if (step_index != last_step_ + 1u) {
+    } else if (broken_ || step_index - last_step_ > kMostStepsApart) {
         reason = CutReason::Resume;
     }
+    steps_ = has_last_ ? static_cast<std::uint32_t>(std::min<std::uint64_t>(step_index - last_step_, kMostStepsApart)) : 1u;
     if (has_last_) {
-        made->camera_step_ = classify_camera_step(last_camera_, camera, last_move_, limits_);
+        made->camera_step_ = classify_camera_step(last_camera_, camera, last_move_ * static_cast<float>(steps_),
+                                                  camera_limits_over(limits_, steps_));
         if (reason == CutReason::None) reason = made->camera_step_.reason;
     }
     made->clock_.cut_reason = reason;
@@ -192,7 +194,8 @@ std::shared_ptr<const WorldSnapshot> SnapshotBuilder::publish() {
     std::shared_ptr<WorldSnapshot> made = std::move(building_);
     building_.reset();
     // The movement that seeds the next step's teleport test: none across a cut (a cut's jump is no flight speed).
-    last_move_ = made->clock_.cut_reason == CutReason::None ? made->camera_step_.moved : 0.0f;
+    last_move_ = made->clock_.cut_reason == CutReason::None ? made->camera_step_.moved / static_cast<float>(steps_) : 0.0f;
+    broken_ = false;
     last_camera_ = made->camera_;
     last_step_ = made->clock_.step_index;
     shot_id_ = made->clock_.shot_id;
@@ -203,6 +206,7 @@ std::shared_ptr<const WorldSnapshot> SnapshotBuilder::publish() {
 void SnapshotBuilder::forget() noexcept {
     building_.reset();
     has_last_ = false;
+    broken_ = false;
     last_move_ = 0.0f;
 }
 

@@ -93,6 +93,8 @@ constexpr BucketName kBucketOf[] = {
     {"reflect-time", FrameBucket::Denoise}, {"reflect-space-1", FrameBucket::Denoise},
     {"reflect-space-2", FrameBucket::Denoise}, {"clear-time", FrameBucket::Denoise},
     {"rr-guides", FrameBucket::Denoise},
+    {"sun-raw", FrameBucket::DirectLight}, {"lights-space-raw", FrameBucket::Denoise}, {"indirect-space-raw", FrameBucket::Denoise},
+    {"reflect-space-raw", FrameBucket::Denoise}, {"reflect-out-raw", FrameBucket::Finish},
     // A developer's measure of the signals (--diagnostics rt-signals, rt-signal-*), never in play.
     {"signal-sun", FrameBucket::Finish}, {"signal-lamps", FrameBucket::Finish}, {"signal-highlights", FrameBucket::Finish},
     {"signal-reflections", FrameBucket::Finish}, {"signal-bounce", FrameBucket::Finish}, {"signal-near", FrameBucket::Finish},

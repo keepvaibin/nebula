@@ -54,6 +54,20 @@ struct CameraCutLimits {
     float max_roll_degrees = 45.0f;
 };
 
+// The steps a pair of the game's frames may lie apart and still be one motion: up to three missed between them (a step
+// the machine had no time for is no cut; F5). Further apart, the pair is a resume.
+inline constexpr std::uint32_t kMostStepsApart = 4u;
+// The limits over `steps` steps of motion: as many times as far; a turn never past a quarter circle.
+[[nodiscard]] constexpr CameraCutLimits camera_limits_over(const CameraCutLimits& one, std::uint32_t steps) noexcept {
+    const float n = static_cast<float>(steps < 1u ? 1u : steps > kMostStepsApart ? kMostStepsApart : steps);
+    CameraCutLimits over = one;
+    over.max_move_units = one.max_move_units * n;
+    over.slack = one.slack * n;
+    over.max_look_degrees = one.max_look_degrees * n < 90.0f ? one.max_look_degrees * n : 90.0f;
+    over.max_roll_degrees = one.max_roll_degrees * n < 90.0f ? one.max_roll_degrees * n : 90.0f;
+    return over;
+}
+
 // The unit quaternion (x, y, z, w) of an affine transform's 3x3 part when it is a rotation within tolerance (orthonormal,
 // determinant +1); false otherwise (scaled, sheared, mirrored, not finite).
 [[nodiscard]] bool affine_rotation_quaternion(const Affine34& m, float q[4]) noexcept;

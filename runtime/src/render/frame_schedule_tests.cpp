@@ -8,6 +8,7 @@
 // shows the sequence before at its own t, never the frame before early (N-1084). The governors, a stall and the walk's
 // history pairing are tested on their own.
 #include "galaxy/render/frame_schedule.h"
+#include "galaxy/render/frame_interpolation.h"
 
 #include "core/fade_stencil.h"
 #include "galaxy/render/detail_governor.h"
@@ -1724,6 +1725,26 @@ void test_walk_pairing() {
     check(!schedule.busy(), "a lost device forgets the sequences");
 }
 
+// Sequences that passed with no picture walked (a machine short of time) keep the history: up to kMostStepsApart of them,
+// the motion as long as the steps the two lists are apart; past that, or with another list between, a new one.
+void test_walk_pairing_over_missed_sequences() {
+    SimDisplay display;
+    int a = 0, b = 0;
+    for (unsigned missed = 0u; missed <= 5u; ++missed) {
+        FrameSchedule schedule(display, kFrequency);
+        schedule.configure(1u, 0);
+        arrive(schedule, kFrequency, kFrequency, 0, true);
+        schedule.walked(&a, 0.75f);
+        for (unsigned i = 0; i <= missed; ++i) {
+            arrive(schedule, kFrequency * (2 + static_cast<std::int64_t>(i)), kFrequency * (2 + static_cast<std::int64_t>(i)), 0, true);
+        }
+        const ScheduleWalk w = schedule.walk_time(&b, &a, false, 0.5f, true, 2.0f);
+        const bool kept = missed + 1u <= kMostStepsApart;
+        check(w.reset != kept, kept ? "one to three missed sequences: the history is kept" : "more missed than that: a new history");
+        check(!kept || w.t_prev == -0.5f, "the motion spans the steps between the two lists");
+    }
+}
+
 // A new present rate starts both governors over; a rate with no generated pictures leaves no slot clock.
 void test_configure() {
     SimDisplay display;
@@ -2788,6 +2809,7 @@ int main() {
     test_gpu_governor();
     test_cadence_governor();
     test_walk_pairing();
+    test_walk_pairing_over_missed_sequences();
     test_configure();
     test_rate_steps();
     test_refresh_proof();

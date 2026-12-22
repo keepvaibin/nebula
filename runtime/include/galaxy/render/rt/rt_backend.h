@@ -97,17 +97,23 @@ inline constexpr std::uint64_t kFramesToRelease = kFramesInFlight + 1u;
 // builds (the build budget); with the pass times asked for (--diagnostics rt-pass-times, core/rt_walk.h RtPassTimes),
 // the walk's passes from the first to the last, and each of its passes by its node (kTimedPassFirst + node);
 // and the tracer's whole work on the graphics queue, from its structures' builds to its last pass (kTimedTracer: the
-// graphics side of the queues' spans, Backend::queue_times).
-inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kTimedPassFirst = 3u, kTimedPasses = 64u,
-                          kTimedTracer = kTimedPassFirst + kTimedPasses, kTimedStretches = kTimedTracer + 1u;
+// graphics side of the queues' spans, Backend::queue_times). kTimedAhead: what the frame drew before the graphics queue's
+// wait for the async work, from its first draw to the commands sent there (RtWaterFrame::timed); the tracer's own stretch
+// then starts after the wait, so no time the graphics queue stood waiting counts as work.
+inline constexpr unsigned kTimedSun = 0u, kTimedBuilds = 1u, kTimedWalk = 2u, kTimedPassFirst = 3u, kTimedPasses = 72u,
+                          kTimedTracer = kTimedPassFirst + kTimedPasses, kTimedAhead = kTimedTracer + 1u,
+                          kTimedStretches = kTimedAhead + 1u;
 
 // One frame's work on the two queues as the GPU ran it, in milliseconds on one clock both share (Backend::queue_times):
 // the tracer's on the graphics queue (kTimedTracer) and the async compute queue's submission (begin_async to
 // end_async, each timestamp when every command before it finished). `async` false: the frame sent no async work.
+// `ahead`: the graphics work sent before the wait for it was timed apart (kTimedAhead).
 struct QueueTimes {
     double graphics_begin_ms = 0.0, graphics_end_ms = 0.0;
     double async_begin_ms = 0.0, async_end_ms = 0.0;
     bool async = false;
+    double ahead_begin_ms = 0.0, ahead_end_ms = 0.0;
+    bool ahead = false;
 };
 
 // A pass: one of the tracer's compute shaders (rt_shaders.h) and what it binds, by the registers of rt_bindings.hlsli.

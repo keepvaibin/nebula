@@ -153,8 +153,9 @@ public:
         NotForward,    // the step index is not past the last published one: nothing began
     };
     // A step begins. `game_epoch`: the game's camera epoch (a change is a GameCut); `camera`: the scene camera's pose.
-    // A step index more than one past the last published is a Resume cut; the first step of a builder (or after forget)
-    // is FirstStep.
+    // A step index more than kMostStepsApart past the last published, or the first after break_shot, is a Resume cut;
+    // fewer missed steps go on with the shot, the camera read over as many steps' motion (camera_limits_over). The first
+    // step of a builder (or after forget) is FirstStep.
     Begin begin(std::uint64_t step_index, std::uint64_t game_epoch, const CameraPose& camera, std::uint32_t scene_id,
                 bool paused) noexcept;
     // A row of the step begun. False (nothing added) with no step begun, a key already added this step, a component count
@@ -162,6 +163,8 @@ public:
     bool add_row(const AnimationRow& row);
     // The step's snapshot; the builder then waits for the next begin. Null with no step begun.
     [[nodiscard]] std::shared_ptr<const WorldSnapshot> publish();
+    // Something that is no step of the shot was shown (a list with no 3D scene): the next step is a Resume.
+    void break_shot() noexcept { broken_ = true; }
     // The history is forgotten (a lost device, a new scene graph): the next step begins a shot of FirstStep.
     void forget() noexcept;
 
@@ -172,10 +175,12 @@ private:
     CameraCutLimits limits_;
     std::shared_ptr<WorldSnapshot> building_;
     bool has_last_ = false;
+    bool broken_ = false;  // break_shot since the last step published
     std::uint64_t last_step_ = 0;
     std::uint64_t last_epoch_ = 0;
     CameraPose last_camera_{};
-    float last_move_ = 0.0f;
+    float last_move_ = 0.0f;  // of one step
+    std::uint32_t steps_ = 1u;  // the step begun lies this many past the last
     std::uint64_t shot_id_ = 0;
 };
 

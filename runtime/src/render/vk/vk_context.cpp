@@ -2033,13 +2033,12 @@ std::uint64_t Context::submit(std::span<const VkCommandBuffer> commands, VkSemap
         wait_values[wait_count] = transfer_wait;
         ++wait_count;
     }
-    // The tracer's async compute (wait_next_submit), before the stages that read what it wrote.
+    // The tracer's async compute (wait_next_submit), before the stages that read what it wrote: the tracer's passes and its
+    // structures' builds alone. No draw reads the water's images or streams, so the frame's raster work runs beside it.
     const bool async_wait = async_wait_ != VK_NULL_HANDLE && async_wait_value_ != 0u;
     if (async_wait) {
         waits[wait_count] = async_wait_;
-        wait_stages[wait_count] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
-                                  VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-                                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        wait_stages[wait_count] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
         wait_values[wait_count] = async_wait_value_;
         ++wait_count;
         async_wait_ = VK_NULL_HANDLE;

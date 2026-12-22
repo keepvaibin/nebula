@@ -218,9 +218,13 @@ enum RtDiagnostic : std::uint32_t {
     // ids, whose read of the game's record failed, or that follows a gap past kRtIntervalLongest, one line ("[rt] lamps",
     // rt_glue.cpp rt_takes_lamps), and every 300 frames how the record kept up with the frame lists. Nothing per frame else
     kRtDiagnoseLamps = 1u << 22u,
+    // rt-dropped-pictures (the histories' proof, gold7; not a setting): the renderer leaves lists undrawn as a machine short
+    // of time does (RenderCore::planted_drop): of every kRtDropEvery lists one, and half of that later three in a row
+    kRtDiagnoseDroppedPictures = 1u << 23u,
 };
 inline constexpr unsigned kRtDiagnoseSignalShift = 14u, kRtDiagnoseSignalStageShift = 18u;
 inline constexpr std::uint64_t kRtToggleFrames = 90u;
+inline constexpr std::uint64_t kRtDropEvery = 120u;
 inline constexpr unsigned kRtDiagnoseViewShift = 3u;  // kRtDiagnoseView's lowest bit
 
 struct RtDiagnosticName {
@@ -253,6 +257,7 @@ inline constexpr RtDiagnosticName kRtDiagnosticNames[] = {
     {"rt-signal-lost", 4u << kRtDiagnoseSignalStageShift},
     {"rt-frame-counts", kRtDiagnoseFrameCounts},
     {"rt-lamps", kRtDiagnoseLamps},
+    {"rt-dropped-pictures", kRtDiagnoseDroppedPictures},
     {"rt-view-source", 1u << kRtDiagnoseViewShift},
     {"rt-view-colour", 2u << kRtDiagnoseViewShift},
     {"rt-view-light", 3u << kRtDiagnoseViewShift},

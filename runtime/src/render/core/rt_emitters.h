@@ -241,7 +241,9 @@ public:
         return {entries_.data(), entry_count_};
     }
     [[nodiscard]] std::span<const std::uint32_t> remap() const noexcept { return remap_; }      // a word per emitter before
-    [[nodiscard]] std::span<const float> places_before() const noexcept { return places_before_; }  // four floats each
+    // Each lamp's real place and reach in the frame before (four floats each), in THAT frame's eye space, as its lamps were
+    // listed: not where a still lamp would have been seen from this frame's eye.
+    [[nodiscard]] std::span<const float> places_before() const noexcept { return places_before_; }
     [[nodiscard]] std::uint32_t count_before() const noexcept { return static_cast<std::uint32_t>(remap_.size()); }
 
 private:

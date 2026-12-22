@@ -195,6 +195,9 @@ constexpr bool in_reference(const RtNode& node) noexcept {
 // specular picture, the lit apply: the means stand in for every filter's image); the clear layer's sun and colour,
 // and the radiance cache its colour's mirror ray ends in (rt_plan takes the clear layer's only with water or glass).
 constexpr bool in_paths(const RtNode& node) noexcept {
+    if (node.guides) {
+        return false;
+    }
     return node.paths || (!node.reference && (node.shader == RtShader::PrimaryVis || node.shader == RtShader::Surface)) ||
            (node.clear && (node.shader == RtShader::Sun || node.shader == RtShader::SunSoft || node.shader == RtShader::Clear)) || node.shader == RtShader::SharcClear ||
            node.shader == RtShader::SharcUpdate || node.shader == RtShader::SharcResolve || node.shader == RtShader::ReflectOut ||
@@ -213,6 +216,22 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
     return !node.clear && !node.reference && !node.paths &&
            (node.shader == RtShader::Sun || node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime ||
             node.shader == RtShader::SunBlur);
+}
+// A node a plan with raw signals leaves out (RtPlan::raw): the filters whose every pixel would be copied through, and the
+// passes that read their images (each has its own node for that plan, RtNode::guides). What stays of the filters does more
+// than filter: the near field's, the lamps' and the bounce light's over time fill the checkerboards and hold the changes the
+// reactive mask reads, and the reflections' gives the mask its moved lights.
+constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
+    if (node.guides) {
+        return false;
+    }
+    switch (node.shader) {
+    case RtShader::Sun: return !node.clear;
+    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::LightsVariance: case RtShader::LightsSpace:
+    case RtShader::SpecSpace: case RtShader::ReflectSpace: case RtShader::ReflectOut: return true;
+    case RtShader::ClearTime: return !clear_apart;
+    default: return false;
+    }
 }
 constexpr bool without_lamps(const RtNode& node) noexcept {
     return node.shader == RtShader::Apply && !node.reference && node.reads[5] != RtRes::LightsOut;
@@ -476,6 +495,7 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
     plan.cache = plan.indirect || plan.reflect || plan.clear;
     plan.guides = in.guides && !in.reference;
     plan.roughness_apart = plan.guides && in.roughness_apart;
+    plan.raw = plan.guides && !in.signals && in.signal == 0u;
     for (std::size_t i = 0; i < kRtNodeCount; ++i) {
         if (!in.reference && (plan.lamps ? without_lamps(kRtNodes[i]) : for_lamps(kRtNodes[i]))) {
             continue;
@@ -485,7 +505,8 @@ RtPlan rt_plan(const RtPlanInput& in) noexcept {
             (kRtNodes[i].clear && !plan.clear) || (kRtNodes[i].volume && !plan.volume) || (sun_chain(kRtNodes[i]) && !plan.sun)) {
             continue;
         }
-        if (kRtNodes[i].paths || (kRtNodes[i].guides && !plan.guides)) {
+        if (kRtNodes[i].paths || (kRtNodes[i].guides && !(kRtNodes[i].shader == RtShader::RrGuides ? plan.guides : plan.raw)) ||
+            (plan.raw && raw_drops(kRtNodes[i], in.clear_apart))) {
             continue;
         }
         if (!in.near_field && (kRtNodes[i].shader == RtShader::NearRays || kRtNodes[i].shader == RtShader::NearTime)) {
@@ -678,16 +699,26 @@ std::string rt_pass_times_line(const RtPassTimes& times) {
     return line;
 }
 
+void RtWalk::mark_first_draw(void* commands, unsigned frame_slot, void* descriptors, std::uint64_t frame_index) {
+    if (!::galaxy::bench::tracer_timed() || !backend_.started() || commands == nullptr || ahead_frame_ == frame_index) {
+        return;
+    }
+    ahead_frame_ = frame_index;
+    backend_.begin(commands, frame_slot, descriptors);
+    backend_.time_mark(rt::kTimedAhead, false);
+    backend_.end();
+}
+
 void RtWalk::read_pass_times(unsigned frame_slot, unsigned width, unsigned height, std::uint32_t parts, void* graphics_queue) {
     const double ms_per_tick = backend_.ms_per_tick();
     // The queues' spans (benchmark.h note_queue_spans): the tracer's graphics work and the water's async submission on
     // one clock, so the benchmark's async_overlap is what the GPU ran side by side. A frame without async work tells
     // its graphics span alone (the overlap's async time 0 for it).
     if (rt::QueueTimes times; ::galaxy::bench::tracer_timed() && backend_.queue_times(frame_slot, graphics_queue, times)) {
-        const double begin[2] = {times.graphics_begin_ms, times.async_begin_ms};
-        const double end[2] = {times.graphics_end_ms, times.async_end_ms};
-        const bool compute[2] = {false, true};
-        ::galaxy::bench::note_queue_spans(kRtQueueNames, begin, end, compute, times.async ? 2u : 1u);
+        const double begin[3] = {times.graphics_begin_ms, times.async_begin_ms, times.ahead_begin_ms};
+        const double end[3] = {times.graphics_end_ms, times.async_end_ms, times.ahead_end_ms};
+        const bool compute[3] = {false, true, false};
+        ::galaxy::bench::note_queue_spans(kRtQueueNames, begin, end, compute, !times.async ? 1u : times.ahead ? 3u : 2u);
         ++queue_spans_told_;
     }
     if (pass_times_.width != width || pass_times_.height != height || pass_times_.parts != parts) {
@@ -1114,6 +1145,7 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     }
     if (made) {
         history_ = false;
+        whole_walks_ = 2u;
     }
     if (images_left_) {
         images_width_ = width;  // those made stay for the next call
@@ -1853,6 +1885,7 @@ bool RtWalk::warm(const RtWarmInput& in) {
     plan_in.scene = plan_in.depth = plan_in.rows = true;
     plan_in.guides = in.guides;
     plan_in.roughness_apart = in.guide_form.roughness_apart;
+    plan_in.clear_apart = in.guide_form.clear_apart;
     plan_in.lamps = in.lamps && lights_level(in.parts) != 0u;
     plan_in.sun = sun_level(in.parts) != 0u;
     plan_in.indirect = indirect_level(in.parts) != 0u;
@@ -1931,6 +1964,12 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     }
     backend_.begin(in.commands, slot, in.descriptors);
     const auto finish = [&]() { backend_.end(); };
+    // A walk that ends with nothing traced: the glue has moved the eye's last view on, so what the histories hold is no
+    // longer the frame before's.
+    const auto give_up = [&]() {
+        history_ = false;
+        finish();
+    };
     // The cook's micromaps of meshes built by now: copied into the tracer's buffers here, built by the geometry's next
     // frame (its builds recorded before this frame's passes read the structures they replace).
     micromaps_.frame();
@@ -1959,7 +1998,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                                                        const RtUpload at = in.allocate(bytes, alignment);
                                                        return rt::RtWaterUpload{at.cpu, at.gpu};
                                                    },
-                                                   in.submit_so_far});
+                                                   in.submit_so_far, timing_ && ahead_frame_ == in.frame_index});
         const std::vector<std::string> water_why = water_scene_.record(water_device_, in.water_view);
         if (!water_why.empty() && water_why.front() != water_told_) {
             water_told_ = water_why.front();
@@ -2047,7 +2086,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const RtUpload frame_constants = in.allocate(kRtFrameConstantBytes, 256u);
     if (frame_constants.cpu == nullptr) {
         tell("the frame's upload memory is full");
-        finish();
+        give_up();
         return report;
     }
     const char* scene_why = nullptr;  // why the instances gave no scene, when they did not
@@ -2100,6 +2139,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     plan_in.paths = in.paths;
     plan_in.guides = in.guides;
     plan_in.roughness_apart = in.guide_form.roughness_apart;
+    plan_in.clear_apart = in.guide_form.clear_apart;
     plan_in.signals = in.signals;
     plan_in.signal = in.signal;
     plan_in.lamps = in.emitters != nullptr && !in.emitters->emitters().empty() && lights_level(in.parts) != 0u;
@@ -2119,20 +2159,28 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     first_mark(3u);
     if (plan.count == 0u) {
         tell(scene_why != nullptr && plan_in.depth ? scene_why : plan.why != nullptr ? plan.why : "nothing to trace");
-        finish();
+        give_up();
         return report;
     }
     const RtPlan layout = layout_plan(plan_in, in.parts);
-    if (!ensure_cache(plan.cache || plan.paths, in.frame_index) || !ensure_images(in.width, in.height, layout, in.frame_index)) {
+    if (!ensure_cache(plan.cache || plan.paths, in.frame_index) || !ensure_images(std::max(in.image_width, in.width), std::max(in.image_height, in.height), layout, in.frame_index)) {
         image_failures_ += 1u;
         tell("the device has no memory for the tracer's images");
-        finish();
+        give_up();
         return report;
     }
     first_mark(4u);
     image_failures_ = 0u;
-    parity_ = static_cast<std::uint32_t>(in.frame_index & 1u);
-    const bool history = history_ && !in.cut && !in.no_history && last_frame_ + 1u == in.frame_index;
+    parity_ = walk_count_ & 1u;
+    if (in.width != drawn_width_ || in.height != drawn_height_) {
+        drawn_width_ = in.width;
+        drawn_height_ = in.height;
+        whole_walks_ = 2u;
+    }
+    const unsigned wide = whole_walks_ != 0u ? images_width_ : in.width, high = whole_walks_ != 0u ? images_height_ : in.height;
+    const bool history = history_ && !in.cut && !in.no_history && in.frame_index - last_frame_ <= kRtMostFramesApart;
+    report.history = history;
+    report.cut = in.cut;
 
     // The item table (t1) and the light sets (t2).
     // The water rings' table (place_water) after the items and their blocks.
@@ -2145,7 +2193,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const RtUpload sets = in.allocate(set_bytes, 256u);
     if (items.cpu == nullptr || sets.cpu == nullptr) {
         tell("the frame's upload memory is full");
-        finish();
+        give_up();
         return report;
     }
     std::memset(items.cpu, 0, item_bytes);
@@ -2181,7 +2229,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const RtUpload vis_table = in.allocate(vis_table_bytes, 256u);
     if (vis_table.cpu == nullptr) {
         tell("the frame's upload memory is full");
-        finish();
+        give_up();
         return report;
     }
     {
@@ -2340,7 +2388,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     // whatever the run drew before it: a reference made again alone is the first one's to a level of 255 on some hundred
     // pixels of 4K.
     paths_frame_ = paths_history ? paths_frame_ + 1u : 0u;
-    fc.more[1] = plan.paths ? paths_frame_ : static_cast<std::uint32_t>(in.frame_index);
+    fc.more[1] = plan.paths ? paths_frame_ : walk_count_;
     const bool sun = in.sun[0] != 0.0f || in.sun[1] != 0.0f || in.sun[2] != 0.0f;
     fc.more[2] = (sun ? kRtSunTraced : 0u) | (plan.guides ? kRtRawSignals : 0u) | (in.under_water ? kRtUnderWater : 0u) |
                   (in.landing_cue ? kRtLandingCue : 0u) |
@@ -2424,9 +2472,9 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     const std::uint32_t level = indirect_level(in.parts);
     const std::uint32_t indirect_mode = level <= 1u ? kIndirectSky : level == 2u ? kIndirectMedium : kIndirectHigh;
     // The clear layer's checkerboard (rt_checker.hlsli): its phase this frame, 0 for every pixel.
-    const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, in.frame_index);
+    const std::uint32_t checker = rt_clear_checker_phase(in.parts, std::uint64_t{in.width} * in.height, plan.paths, clear_before_, walk_count_);
     // The near rays' (rt_near.hlsl): half the pixels a frame below High; their filter (rt_near_time.hlsl) fills the rest.
-    const std::uint32_t near_checker = plan.paths ? 0u : rt_near_checker_phase(in.parts, in.frame_index);
+    const std::uint32_t near_checker = plan.paths ? 0u : rt_near_checker_phase(in.parts, walk_count_);
     int cache_use = -1;  // -1 not yet this frame, 0 write, 1 read
     rt::TextureView clear_items{};  // the clear layer's visibility buffer as its passes read it (t6)
     // A pass in two steps: staged (whether it can run, its binds, its constants, its groups; the cache in the use it
@@ -2546,7 +2594,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 pc.pass[1] = checker;
                 // g_pass.z bit 1: the air's scatter is bound (t18); bit 3: its filter over time follows and takes light (not the
                 // path-traced reference's).
-                pc.pass[2] = (scatter_ran ? 2u : 0u) | (plan.paths ? 0u : 8u);
+                pc.pass[2] = (scatter_ran ? 2u : 0u) | (plan.paths || (plan.raw && !in.guide_form.clear_apart) ? 0u : 8u);
             } else if (node.shader == RtShader::Volume || node.shader == RtShader::VolumeReference) {
                 pc.pass[1] = volume_preset(volume_level(in.parts));
                 pc.pass[2] = history && volume_before_ && (node.shader == RtShader::Volume || paths_history) ? 1u : 0u;
@@ -2610,7 +2658,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                 // highlights over time and space (t17: lights-spec-space's, where they were filtered).
                 pc.pass[3] = (plan.paths ? 1u : 0u) | (lights_spec ? 2u : 0u) | (indirect_ran ? 4u : 0u) |
                              (written[static_cast<std::size_t>(RtRes::Reflect)] != 0u ? 8u : 0u) | (sun_ran ? 16u : 0u) |
-                             (written[static_cast<std::size_t>(RtRes::LightsSpecOut)] != 0u ? 32u : 0u);
+                             (written[static_cast<std::size_t>(node.reads[8])] != 0u ? 32u : 0u);
             }
             if (node.shader == RtShader::Transmit || node.shader == RtShader::Clear || node.shader == RtShader::TransmitReference) {
                 // g_pass_value[1], [2]: the stage's water medium (rt_transmit.hlsl water_medium; zero the calibrated water's).
@@ -2628,28 +2676,28 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             std::memcpy(pass.cpu, &pc, sizeof(pc));
             binds.pass_constants = {pass.gpu, 256u};
-            unsigned groups_x = ceil_div(in.width, 8u), groups_y = ceil_div(in.height, 8u);
+            unsigned groups_x = ceil_div(wide, 8u), groups_y = ceil_div(high, 8u);
             if ((checker != 0u && (node.shader == RtShader::Transmit || node.shader == RtShader::Clear)) ||
                 (near_checker != 0u && node.shader == RtShader::NearRays)) {
-                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);  // half of each row a frame
+                groups_x = ceil_div(ceil_div(wide, 2u), 8u);  // half of each row a frame
             } else if (node.shader == RtShader::Lights && !node.clear && lights_level(in.parts) == 1u) {
                 // Low's checkerboard: a thread a pair of pixels in a row (rt_lights.hlsl main).
-                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
+                groups_x = ceil_div(ceil_div(wide, 2u), 8u);
             } else if (node.shader == RtShader::Reflect && !plan.paths && !plan.guides) {
                 // Raw signals aside, a thread a 2 x 2 block (rt_reflect.hlsl main).
-                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
-                groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
+                groups_x = ceil_div(ceil_div(wide, 2u), 8u);
+                groups_y = ceil_div(ceil_div(high, 2u), 8u);
             } else if (node.grid == RtGrid::Tiles) {
-                groups_x = ceil_div(in.width, 16u);
-                groups_y = ceil_div(in.height, 16u);
+                groups_x = ceil_div(wide, 16u);
+                groups_y = ceil_div(high, 16u);
             } else if (node.grid == RtGrid::Noise) {
                 groups_x = groups_y = kRtBlueNoiseSize / 8u;
             } else if (node.grid == RtGrid::Half) {
-                groups_x = ceil_div(ceil_div(in.width, 2u), 8u);
-                groups_y = ceil_div(ceil_div(in.height, 2u), 8u);
+                groups_x = ceil_div(ceil_div(wide, 2u), 8u);
+                groups_y = ceil_div(ceil_div(high, 2u), 8u);
             } else if (node.grid == RtGrid::HalfTiles) {
-                groups_x = ceil_div(ceil_div(in.width, 2u), 16u);
-                groups_y = ceil_div(ceil_div(in.height, 2u), 16u);
+                groups_x = ceil_div(ceil_div(wide, 2u), 16u);
+                groups_y = ceil_div(ceil_div(high, 2u), 16u);
             } else if (node.grid == RtGrid::Cells) {
                 groups_x = rt::kSharcCells / 64u;
                 groups_y = 1u;
@@ -2969,13 +3017,19 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             reactive_clear_ = plan.guides && in.guide_form.clear_apart ? std::clamp(in.guide_form.clear_reactive, 0.0f, 1.0f) : 0.0f;
             reactive_bits_ |= reactive_clear_ > 0.0f ? 8u : 0u;
         }
-        if (reactive_bits_ != 0u) {
+        // With raw signals always: DLSS Ray Reconstruction takes the mask for its bias toward this frame's colour, one ray a
+        // pixel, and what the blended draws left in it (their alpha) must not stand as it is (rt_reactive.hlsl).
+        if (reactive_bits_ != 0u || plan.raw) {
             reactive_frame_ = in.frame_index;
             reactive_size_[0] = in.width;
             reactive_size_[1] = in.height;
         }
     }
     last_frame_ = in.frame_index;
+    if (report.recorded != 0u) {
+        ++walk_count_;
+        whole_walks_ -= whole_walks_ != 0u ? 1u : 0u;
+    }
     if (report.recorded == 0u) {
         tell("no pass could be recorded (this build holds no tracer shaders, or the driver refused them)");
     } else {

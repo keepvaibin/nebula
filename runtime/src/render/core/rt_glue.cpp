@@ -8,6 +8,7 @@
 
 #if defined(NEBULA_RT_HOST)
 
+#include "galaxy/benchmark.h"
 #include "galaxy/host_extension.h"
 #include "galaxy/launch_args.h"
 #include "galaxy/render/affine.h"
@@ -1484,6 +1485,17 @@ void RenderCore::rt_warm_frame(const Renderer::RtCommands& commands, unsigned wi
     (void)rt_->warm(in);
 }
 
+// A frame's first draw, for the queues' spans while a benchmark times the tracer (RtWalk::mark_first_draw).
+void RenderCore::rt_mark_first_draw() {
+    if constexpr (kRtSubmitsSoFar<Renderer>) {
+        if (rt_ != nullptr && rt_ready_ && rt::rt_active() && ::galaxy::bench::tracer_timed()) {
+            const Renderer::RtCommands commands = renderer_.rt_commands_begin();
+            rt_->mark_first_draw(commands.commands, renderer_.frame_slot(), commands.descriptors, frame_index_);
+            renderer_.rt_commands_end();
+        }
+    }
+}
+
 // The frame at the scene's opaque end, where its depth is final: the structures' builds, the scene, the passes, then the
 // factor the passes made over the scene's colour. With the tracer started but without what the passes read (see
 // RtFrameReport::why) it still builds structures ahead and records no pass.
@@ -1523,7 +1535,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
     }
     if (warms) {
         renderer_.rt_depth_end();
-        rt_warm_frame(commands, width, height, walk_cameras_[pass.scene_camera]);
+        rt_warm_frame(commands, std::max(width, renderer_.frame_extent().width), std::max(height, renderer_.frame_extent().height),
+                      walk_cameras_[pass.scene_camera]);
         renderer_.rt_commands_end();
         return;
     }
@@ -1541,6 +1554,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.frame_index = frame_index_;
         in.width = width;
         in.height = height;
+        in.image_width = renderer_.frame_extent().width;
+        in.image_height = renderer_.frame_extent().height;
         in.depth = depth;
         in.sky = sky_read ? sky : rt::TextureView{};
         in.allocate = [this](std::size_t bytes, std::size_t alignment) {
@@ -2113,6 +2128,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         const bool vis_read = renderer_.rt_vis_begin(in.vis, in.water_vis);
         const auto frame_from = std::chrono::steady_clock::now();
         report = rt_->frame(in);
+        rt_->histories_begun += report.recorded != 0u && !report.history ? 1u : 0u;
+        rt_->histories_cut += report.recorded != 0u && !report.history && report.cut ? 1u : 0u;
         if (::galaxy::rt_diagnosing(::galaxy::kRtDiagnosePassTimes)) {
             // The render thread's share of the walk beside the GPU's pass times (RB-18): its means every kFrames frames.
             rt_cpu_times_.add(items_from, items_to, frame_from, std::chrono::steady_clock::now());
@@ -2359,12 +2376,13 @@ bool RenderCore::rt_takes_lamps() {
     rt_review_hidden();
     NebulaRtSignals signals{};
     int tries = 0;
-    bool taken = false;
+    bool taken = false, held = false;
     // The record the game published with this list (rt_game_bridge.h rt_game_capture), else the live one.
     const std::uint32_t list_frame = walk_.now != nullptr && walk_.now->list != nullptr ? walk_.now->list->game_frame : 0u;
-    const bool read = galaxy::rt_game_read_for(list_frame, &signals, &taken, &tries);
+    const bool read = rt_->signals_reader.read(list_frame, core::rt_stage_now(), &signals, &taken, &tries, &held);
     const bool lamp_log = ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseLamps);
     if (lamp_log) {
+        rt_->lamps_held += held ? 1u : 0u;
         rt_lamps_window(read, signals.frame, taken);
     }
     if (!read) {
@@ -2441,9 +2459,11 @@ void RenderCore::rt_lamps_window(bool read, std::uint32_t record_frame, bool tak
     rt_->lamps_list_frame = list_frame;
     if (rt_->lamps_walks >= 300u) {
         std::fprintf(stderr, "[rt] lamps window to frame %llu: %u walks, records not new %u, records skipped past %u, reads failed %u; "
-                             "frame lists not new %u (game frame %u, record %u); the list's own record %u\n",
+                             "frame lists not new %u (game frame %u, record %u); the list's own record %u, the last good one held %u; "
+                             "histories begun %u, %u of them at a cut\n",
                      static_cast<unsigned long long>(frame_index_), rt_->lamps_walks, rt_->lamps_same, rt_->lamps_ahead, rt_->lamps_failed,
-                     rt_->lamps_list_same, list_frame, rt_->lamps_record_frame, rt_->lamps_taken);
+                     rt_->lamps_list_same, list_frame, rt_->lamps_record_frame, rt_->lamps_taken, rt_->lamps_held, rt_->histories_begun, rt_->histories_cut);
+        rt_->lamps_held = rt_->histories_begun = rt_->histories_cut = 0u;
         rt_->lamps_walks = rt_->lamps_same = rt_->lamps_ahead = rt_->lamps_failed = rt_->lamps_list_same = rt_->lamps_taken = 0u;
     }
 }
@@ -5585,10 +5605,15 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 item_category == NEBULA_CATEGORY_MIRROR_MAP_OBJ ||
                 core::rt_floor_copy_draw(item_category, (registries_.pipeline(item.pipeline).desc.vertex & NEBULA_PROGRAM_SITE) != 0u ? 1u : 0u,
                                          registries_.pipeline(item.pipeline).desc.state);
+            // A skinned copy of the mirror's camera is met by no ray: left out before it takes a number, or the real body's key
+            // moved by one with the copy's coming and going, and its structure and its poses were the other's.
+            if (skinned && mirror_view) {
+                continue;
+            }
             if (skinned) {
                 core::RtSkinIn skin;
                 const std::uint32_t draw = rt_->frame_skin_draws[item.mesh]++;
-                skin.key = std::uint64_t{1} << 63u | std::uint64_t{draw} << 32u | item.mesh;  // never a standing mesh's key
+                skin.key = rt::kSkinKeyBit | std::uint64_t{draw} << 32u | item.mesh;  // never a standing mesh's key
                 skin.positions = mesh.positions;
                 skin.matrices = mesh.matrices;
                 skin.indices = form.indices;
@@ -5869,7 +5894,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
         // The game names its sun only on the frames its object is drawn: the stage keeps the last one it named, in the
         // world, so the traced sun stays one sun.
         NebulaRtSignals signals{};
-        if (galaxy::rt_game_read_for(list.game_frame, &signals, nullptr)) {
+        if (rt_->signals_reader.read(list.game_frame, core::rt_stage_now(), &signals)) {
             for (std::uint32_t l = 0; l < signals.light_count && l < NEBULA_RT_MAX_LIGHTS; ++l) {
                 if (signals.lights[l].kind == NEBULA_RT_LIGHT_SUN) {
                     float named[3]{};

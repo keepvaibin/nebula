@@ -306,8 +306,9 @@ public:
     void skip_slot() noexcept;
 
     // The walk's times for a picture at t of `list`, whose pair begins at `before`; `cut`: the camera cut. `count`
-    // counts it in the statistics. walked() records it as the picture walked last.
-    [[nodiscard]] ScheduleWalk walk_time(const void* list, const void* before, bool cut, float t, bool count);
+    // counts it in the statistics. walked() records it as the picture walked last. `span`: the game steps of the pair
+    // that ended at `before` over this pair's (steps left undrawn make a pair longer).
+    [[nodiscard]] ScheduleWalk walk_time(const void* list, const void* before, bool cut, float t, bool count, float span = 1.0f);
     void walked(const void* list, float t) noexcept;
     void forget_walked() noexcept { shown_list_ = nullptr; }
 

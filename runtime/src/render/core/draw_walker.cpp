@@ -2991,6 +2991,7 @@ void RenderCore::walk_list(ListData& now, ListData* before, const WalkTime& time
     if (!prepare_walk(now, before, time)) {
         return;  // no room for its rows (prepare_walk): the picture shown stays
     }
+    rt_mark_first_draw();
     const NebulaFrameList& list = *now.list;
     count_draws_ = ::galaxy::diagnosing(::galaxy::kDiagnoseGpuPasses) || count_every_draw_.load(std::memory_order_relaxed);
     if (count_draws_) [[unlikely]] {

@@ -46,6 +46,8 @@ struct RtWaterFrame {
     // wait runs beside the async submission, not behind the wait. Empty: the frame is sent whole at its end (the
     // wait holds all of it; Vulkan, whose wait the renderer's next submission carries, and Metal).
     std::function<void*()> submit_so_far;
+    // The frame marked its first draw (kTimedAhead): its end is marked where the commands so far are sent.
+    bool timed = false;
 };
 
 // Where a handle the device gave points: kRtWaterBuffer set, a buffer of the tracer's; clear, a program image.

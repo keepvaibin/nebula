@@ -656,7 +656,8 @@ void Geometry::refit() {
         }
         entry.moved = false;
         const bool first = !entry.structure;
-        if (first && budget_ != 0u && first_built && budget_used_ + entry.input.triangles() > budget_) {
+        const bool skin = (key & kSkinKeyBit) != 0u;  // never waits (kSkinKeyBit)
+        if (first && !skin && budget_ != 0u && first_built && budget_used_ + entry.input.triangles() > budget_) {
             ++stats_.moving_waiting;
             continue;
         }

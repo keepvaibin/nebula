@@ -334,7 +334,11 @@ void RtWaterDevice::wait(std::uint64_t value, water::GraphicsPhase before) {
     }
     // The graphics commands recorded so far go to the queue before the wait: they run beside the async work, and only
     // what follows waits for it. The frame goes on in the renderer's next commands.
-    if (frame_.submit_so_far && frame_.graphics_queue != nullptr && !async_open_) {
+    const bool cut = frame_.submit_so_far && frame_.graphics_queue != nullptr && !async_open_;
+    if (cut) {
+        if (frame_.timed) {
+            backend_.time_mark(kTimedAhead, true);
+        }
         if (void* const next = frame_.submit_so_far(); next != nullptr) {
             backend_.end();
             frame_.commands = next;
@@ -343,6 +347,9 @@ void RtWaterDevice::wait(std::uint64_t value, water::GraphicsPhase before) {
         }
     }
     backend_.wait_async(frame_.graphics_queue, at->second);
+    if (cut && frame_.timed) {
+        backend_.time_mark(kTimedTracer, false);
+    }
     ++stats_.waits;
     stats_.last_wait_before = before;
 }

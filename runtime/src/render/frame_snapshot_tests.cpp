@@ -296,6 +296,34 @@ void test_animation_rows_between_steps() {
     check(out.value[0] == 10.0f, "a row with no step before shows its own");
 }
 
+// One to three steps the renderer never saw are no cut: the camera is judged over the steps that passed. More than that, or
+// a list with no scene between, begins a new shot, and a real jump is still a cut whatever was missed.
+void test_missed_steps_keep_the_shot() {
+    for (std::uint64_t apart = 1u; apart <= 6u; ++apart) {
+        SnapshotBuilder builder;
+        double x = 0.0;
+        for (std::uint64_t step = 1u; step <= 3u; ++step, x += 40.0) {
+            check(builder.begin(step, 1u, pose(x, 0.0, 0.0, 0.0f), 7u, false) == SnapshotBuilder::Begin::Started, "a step begins");
+            (void)builder.publish();
+        }
+        x += 40.0 * static_cast<double>(apart - 1u);
+        check(builder.begin(3u + apart, 1u, pose(x, 0.0, 0.0, 0.0f), 7u, false) == SnapshotBuilder::Begin::Started, "a later step begins");
+        const auto made = builder.publish();
+        const bool kept = apart <= kMostStepsApart;
+        check(made->clock().cut_reason == (kept ? CutReason::None : CutReason::Resume),
+              kept ? "a few missed steps are no cut" : "a longer gap is a resume");
+        check(made->shot_id() == (kept ? 1u : 2u), "and only the longer gap begins a shot");
+    }
+    SnapshotBuilder builder;
+    (void)builder.begin(1u, 1u, pose(0.0, 0.0, 0.0, 0.0f), 7u, false);
+    (void)builder.publish();
+    builder.break_shot();
+    (void)builder.begin(3u, 1u, pose(0.0, 0.0, 0.0, 0.0f), 7u, false);
+    check(builder.publish()->clock().cut_reason == CutReason::Resume, "a list with no scene between: a resume");
+    (void)builder.begin(5u, 1u, pose(500000.0, 0.0, 0.0, 0.0f), 7u, false);
+    check(builder.publish()->clock().cut_reason != CutReason::None, "a jump over a missed step is still a cut");
+}
+
 }  // namespace
 
 int main() {
@@ -305,6 +333,7 @@ int main() {
     test_exposure_keeps_across_a_camera_cut();
     test_camera_rotation_cut();
     test_resume_and_forget();
+    test_missed_steps_keep_the_shot();
     test_animation_rows_between_steps();
     if (failures != 0) {
         std::printf("frame snapshot: %d failed\n", failures);

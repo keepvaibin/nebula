@@ -9,6 +9,7 @@
 #include "../../native/petari/include/Game/Util/RtSignals.h"
 
 #include <cstdint>
+#include <memory>
 
 namespace galaxy {
 
@@ -69,5 +70,19 @@ void rt_game_unbind();
 void rt_game_capture(std::uint32_t game_frame);
 // That record for `game_frame` (true), else the live one as rt_game_read gives it (`taken` false).
 [[nodiscard]] bool rt_game_read_for(std::uint32_t game_frame, NebulaRtSignals* out, bool* taken, int* tries = nullptr);
+
+// The renderer's reads (the render thread alone): rt_game_read_for, and where the game kept publishing under every try, the
+// last whole record this read in the same stage (`held` true). Without it one lost read gave the frame the raster's lamps
+// and drop shadows for a picture. A record never published, a module gone or another stage has none to hold: false.
+class RtSignalsReader {
+public:
+    [[nodiscard]] bool read(std::uint32_t game_frame, std::uint32_t stage, NebulaRtSignals* out, bool* taken = nullptr, int* tries = nullptr,
+                            bool* held = nullptr);
+
+private:
+    std::unique_ptr<NebulaRtSignals> last_;
+    std::uint32_t stage_ = 0u;
+    bool good_ = false;
+};
 
 }  // namespace galaxy

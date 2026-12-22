@@ -116,7 +116,8 @@ inline constexpr std::uint64_t kQueueWaitSliceNs = 250'000'000u;
 // F3 and F5 (frame_snapshot.h) on the render thread. Each list that arrives makes its step's snapshot: the step is the
 // game frame the host stamps on the list, the game's cuts its camera epoch, the camera its scene camera's pose
 // (list_scene_pose), paused a list that holds the picture shown. A list with no 3D scene makes none and continues no
-// shot; the next one that has a scene is then a resume (its step is not the one after the last snapshot's). Each walk is
+// shot; the next one that has a scene is then a resume. Up to three steps that never arrived (the machine had no time for
+// them) are no resume: the shot and its histories go on (SnapshotBuilder::begin). Each walk is
 // one picture (PictureRequest: its list's step, its t, its shot), and the temporal history starts over on the first
 // picture of a newer shot only (ShotContinuityTracker): a cut's step shows four pictures at 240 Hz and resets once, and
 // a turn or a jump of the camera the game did not call a cut (classify_camera_step) resets too.
@@ -125,7 +126,10 @@ public:
     // A list arrived: its step's snapshot; null for a list with no 3D scene or a step not past the last snapshot's.
     std::shared_ptr<const WorldSnapshot> arrive(const NebulaFrameList& list) {
         CameraPose pose;
-        if (!list_scene_pose(list, pose)) return nullptr;
+        if (!list_scene_pose(list, pose)) {
+            builder_.break_shot();
+            return nullptr;
+        }
         // The list carries no scene number: a scene's change reaches the snapshot as the game's cut (its camera epoch).
         const bool paused = (list.flags & NEBULA_FRAME_HOLD) != 0u;
         if (builder_.begin(list.game_frame, list.camera_epoch, pose, 0u, paused) != SnapshotBuilder::Begin::Started) {
@@ -432,6 +436,7 @@ private:
     [[nodiscard]] std::uint32_t rt_requested_parts();
     void rt_meshes(const core::RegistryOps& ops);  // a list's new meshes and those the list before freed, before they are applied
     void rt_scene_end(const NebulaFramePass& pass);  // the scene's opaque end: its depth is final
+    void rt_mark_first_draw();  // a picture's walk begins (walk_list): the benchmark's start of the graphics queue's work
     // The clear layer's first interface, after rt_scene_items named the frame's clear draws: those draws again, the word
     // alone (renderer rt_water_vis_begin), so the tracer finds the nearest water or glass on each pixel by the raster.
     void rt_water_vis();
@@ -558,6 +563,7 @@ private:
     void rt_draw_held_overlays() noexcept {}
     [[nodiscard]] bool rt_clear_over_in(const NebulaFramePass&) const noexcept { return false; }
     void rt_follow_setting() noexcept {}
+    void rt_mark_first_draw() noexcept {}
     void rt_hold_for_start() noexcept {}
     void rt_stop() noexcept {}
     void rt_forget_prepared() noexcept {}
@@ -584,6 +590,8 @@ private:
         // 2D: not drawn, its picture one the present rate leaves unshown (list_may_go_undrawn); the next list goes back
         // to the game with it and pairs with the list before it.
         bool undrawn = false;
+        // The game steps from the list before to this one: 1, or more where steps between were not drawn or never came.
+        std::uint32_t steps = 1u;
         // Its step's snapshot (PictureContinuity::arrive); null for a list with no 3D scene.
         std::shared_ptr<const WorldSnapshot> snapshot;
     };
@@ -1185,6 +1193,7 @@ private:
     void apply_list_ops(core::RegistryOps& registry, std::shared_ptr<TextureStore::Ops>& textures, std::uint32_t serial,
                         std::uint32_t list_game_frame, ListEntry* walked);
     void note_list_undrawn();
+    [[nodiscard]] static bool planted_drop(const ListEntry& entry) noexcept;  // rt-dropped-pictures (launch_args.h)
     std::uint64_t undrawn_lists_ = 0u;  // since the start
     std::uint32_t device_losses_seen_ = 0u;  // since the start (bear_device_loss)
     LateLists late_lists_;              // the render thread's

@@ -2058,6 +2058,12 @@ bool Backend::queue_times(unsigned frame_slot, void* graphics_queue, QueueTimes&
         out.async = async[1] > async[0] && cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[0], out.async_begin_ms) &&
                     cpu_ms_of(s.compute_queue.Get(), s.async_frequency, async[1], out.async_end_ms);
     }
+    if (s.timed[slot][kTimedAhead]) {
+        s.timed[slot][kTimedAhead] = false;
+        const std::uint64_t* const ahead = s.times_mapped + std::size_t{slot * kTimedStretches + kTimedAhead} * 2u;
+        out.ahead = ahead[1] > ahead[0] && cpu_ms_of(queue, graphics_frequency, ahead[0], out.ahead_begin_ms) &&
+                    cpu_ms_of(queue, graphics_frequency, ahead[1], out.ahead_end_ms);
+    }
     return true;
 }
 

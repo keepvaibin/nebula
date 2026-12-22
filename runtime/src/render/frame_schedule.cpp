@@ -3,6 +3,7 @@
 #include "galaxy/render/frame_schedule.h"
 
 #include "galaxy/game_step.h"
+#include "galaxy/render/frame_interpolation.h"
 #include "galaxy/render/present_clock.h"
 #include "galaxy/render/render_config.h"
 #include "galaxy/step_lock.h"
@@ -1291,8 +1292,9 @@ void FrameSchedule::skip_slot() noexcept {
 }
 
 // The picture walked before, on this pair's clock: motion to it is what the upscaler and the motion targets see.
-// Anything else (a frame presented alone, a cut, skipped lists) starts the upscaler's history again.
-ScheduleWalk FrameSchedule::walk_time(const void* list, const void* before, bool cut, float t, bool count) {
+// Anything else (a frame presented alone, a cut, skipped lists) starts the upscaler's history again. A few sequences that
+// passed with no picture walked (the machine had no time for them) are no reason to: the picture before is the same.
+ScheduleWalk FrameSchedule::walk_time(const void* list, const void* before, bool cut, float t, bool count, float span) {
     ScheduleWalk walk;
     walk.t = t;
     walk.t_prev = t;
@@ -1301,8 +1303,8 @@ ScheduleWalk FrameSchedule::walk_time(const void* list, const void* before, bool
         walk.t_prev = shown_t_;
     } else if (shown_t_ >= 1.0f && walked_before) {
         walk.t_prev = 0.0f;
-    } else if (walked_before && shown_serial_ + 1u == serial_) {
-        walk.t_prev = shown_t_ - 1.0f;
+    } else if (walked_before && serial_ - shown_serial_ <= kMostStepsApart) {
+        walk.t_prev = (shown_t_ - 1.0f) * span;
         counts_.history_carried += count ? 1u : 0u;
     } else {
         walk.reset = true;

@@ -100,9 +100,10 @@ int main() {
     for (const RtDiagnosticName& entry : kRtDiagnosticNames) {
         rt_every |= entry.what;
     }
-    ok &= expect(rt_every == (kRtDiagnoseLamps << 1u) - 1u, "every bit of the tracer's word has a name");
+    ok &= expect(rt_every == (kRtDiagnoseDroppedPictures << 1u) - 1u, "every bit of the tracer's word has a name");
     ok &= expect(parses_rt("rt-frame-counts", kRtDiagnoseFrameCounts) && (kRtDiagnoseFrameCounts & (kRtDiagnoseSignal | kRtDiagnoseSignalStage)) == 0u,
                  "the water's frame-by-frame counts have their name, apart from the signals' bits");
+    ok &= expect(parses_rt("rt-dropped-pictures", kRtDiagnoseDroppedPictures), "the planted drops have their name");
     ok &= expect(parses_rt("rt-signals", kRtDiagnoseSignals) &&
                      parses_rt("rt-signal-air,rt-signal-lost", (8u << kRtDiagnoseSignalShift) | (4u << kRtDiagnoseSignalStageShift)) &&
                      (kRtDiagnoseSignals & (kRtDiagnoseSignal | kRtDiagnoseSignalStage)) == 0u && (kRtDiagnoseSignal & kRtDiagnoseSignalStage) == 0u,
