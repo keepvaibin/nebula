@@ -13,6 +13,7 @@
 #include "galaxy/game_step.h"
 #include "galaxy/host_text.h"
 #include "galaxy/host_wait.h"
+#include "galaxy/input/event_slices.h"
 #include "galaxy/input/host_input.h"
 #include "galaxy/input/key_positions.h"
 #include "galaxy/input/mouse_look_hold.h"
@@ -737,8 +738,14 @@ void feed_pad_motion(std::size_t index, const float (&gyro)[3], const std::array
         imu.gyro[axis_index] = gyro[axis_index];
         imu.accel[axis_index] = accel[static_cast<std::size_t>(axis_index)];
     }
-    const galaxy::input::SchemeTuning& tuning =
-        galaxy::input::get_controls_config().tune(scheme_of(g_gamepads[index]));
+    // The whole table is copied when it changes, not for each of a pad's thousand samples a second.
+    static galaxy::input::ControlsConfig s_controls = galaxy::input::default_controls_config();
+    static std::uint64_t s_controls_generation = 0u;
+    if (const std::uint64_t generation = galaxy::input::controls_config_generation(); generation != s_controls_generation) {
+        s_controls = galaxy::input::get_controls_config();
+        s_controls_generation = generation;
+    }
+    const galaxy::input::SchemeTuning& tuning = s_controls.tune(scheme_of(g_gamepads[index]));
     sw::MotionSettings settings{};
     settings.shake = tuning.motion_shake != galaxy::input::MotionShake::Off;
     settings.shake_sensitivity = tuning.shake_sensitivity;
@@ -1199,6 +1206,7 @@ void open_gamepad(SDL_JoystickID id) {
 #endif
             if (slot != nullptr) {
                 // A new controller's motion starts from rest, never from the last one in this slot.
+                const std::lock_guard<std::mutex> lock(g_input_mutex);
                 g_motion[index] = {};
                 g_motion_ns[index] = 0u;
                 g_accel_valid[index] = false;
@@ -1707,6 +1715,12 @@ bool start() noexcept {
         return false;
     }
     g_wake_event.store(SDL_RegisterEvents(1), std::memory_order_release);
+    // Events nothing here reads, each a copy of another a controller's report already sent (the joystick's own axis event wakes the
+    // pump, which then reads the pad whole): at 1000 reports a second they were most of the queue. The joystick's events stay on:
+    // SDL's gamepads are fed by them.
+    for (const Uint32 unread : {SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_UPDATE_COMPLETE, SDL_EVENT_JOYSTICK_UPDATE_COMPLETE}) {
+        SDL_SetEventEnabled(unread, false);
+    }
 #if defined(__ANDROID__)
     // Every event pushed (touch, keys and pads from the activity's threads, the wake above) ends the pump's block.
     if (!SDL_AddEventWatch([](void*, SDL_Event*) -> bool { g_pump_wake.wake(); return true; }, nullptr)) {
@@ -1846,7 +1860,7 @@ void run_requests() {
 }
 
 void pump_events(int timeout_ms) noexcept {
-    SDL_Event event;
+    SDL_Event first;
 #if defined(NEBULA_SDL_DESKTOP)
     follow_display_settings();
     update_os_cursor();
@@ -1910,14 +1924,14 @@ void pump_events(int timeout_ms) noexcept {
     // what it was for; one after it ends the block at once.
     g_pump_wake.clear();
     SDL_PumpEvents();
-    bool any = SDL_PollEvent(&event);
+    bool any = SDL_PollEvent(&first);
     if (!any && timeout_ms > 0) {
         (void)g_pump_wake.wait_for(std::chrono::milliseconds(timeout_ms));
         SDL_PumpEvents();
-        any = SDL_PollEvent(&event);
+        any = SDL_PollEvent(&first);
     }
 #else
-    bool any = SDL_WaitEventTimeout(&event, timeout_ms);
+    const bool any = SDL_WaitEventTimeout(&first, timeout_ms);
 #endif
     wait_cpu += galaxy::render::vk::thread_cpu_ns() - wait_start;
     ++waits;
@@ -1979,9 +1993,9 @@ void pump_events(int timeout_ms) noexcept {
     }
 #endif
     bool luma_display = false;  // LumaCore's display snapshot changes (services-system 4), read after the events
-    {
-    std::lock_guard<std::mutex> lock(g_input_mutex);
-    while (any) {
+    const auto apply = [&](std::span<const SDL_Event> events) {
+    std::unique_lock<std::mutex> lock(g_input_mutex);
+    for (const SDL_Event& event : events) {
         luma_display = luma_display || galaxy::luma_system::sdl_display_event(event.type);
         switch (event.type) {
         case SDL_EVENT_QUIT:
@@ -2197,13 +2211,17 @@ void pump_events(int timeout_ms) noexcept {
                                      (event.key.mod & SDL_KMOD_SHIFT) != 0});
             }
             break;
+        // Opening or closing a controller talks to it (a Switch or DualSense's set-up takes tenths of a second): not with the
+        // lock the game's reads wait on.
         case SDL_EVENT_GAMEPAD_ADDED:
+            lock.unlock();
             open_gamepad(event.gdevice.which);
 #if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
             if (SDL_Gamepad* const pad = SDL_GetGamepadFromID(event.gdevice.which); pad != nullptr && !simulator_pad(pad)) {
                 ios_hide_controls_for_controller();  // a controller (GCController) connected: the on-screen controls stand aside
             }
 #endif
+            lock.lock();
             break;
         case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
             pad_sensor_event(event.gsensor);
@@ -2212,12 +2230,14 @@ void pump_events(int timeout_ms) noexcept {
             pad_button_down(event.gbutton);
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
+            lock.unlock();
             close_gamepad(event.gdevice.which);
 #if defined(__APPLE__) && TARGET_OS_IPHONE && defined(NEBULA_GPU_METAL)
             if (!pad_connected()) {
                 ios_reveal_controls();  // the last one gone: the on-screen controls come back
             }
 #endif
+            lock.lock();
             break;
 #if !defined(__ANDROID__)
         // Files dropped on the window: a save to the save import, mods to the importer, Mii files to the Mii import
@@ -2231,8 +2251,19 @@ void pump_events(int timeout_ms) noexcept {
         default:
             break;
         }
-        any = SDL_PollEvent(&event);
     }
+    };
+    if (any) {
+        // What is left past the most a pump takes stays in SDL's queue, and the next pump's wait ends on it at once.
+        (void)galaxy::input::drain_events(
+            first, [](SDL_Event& next) { return SDL_PollEvent(&next); },
+            [](const SDL_Event& taken) {
+                return taken.type == SDL_EVENT_TEXT_INPUT || taken.type == SDL_EVENT_TEXT_EDITING || taken.type == SDL_EVENT_DROP_FILE;
+            },
+            apply);
+    }
+    {
+    const std::lock_guard<std::mutex> lock(g_input_mutex);
 #if defined(__ANDROID__)
     drain_android_pad_sensors();
 #endif
