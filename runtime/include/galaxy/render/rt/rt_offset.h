@@ -63,6 +63,15 @@ struct OffsetVec {
     return lifted;
 }
 
+// The part of a lift a ray takes that leaves at the cosine `facing` to the facet's normal, `away` from the eye (rt_offset.hlsli lift_toward):
+// the whole along the facet and behind it, next to nothing from kLiftNone on, so what stands on a round thing's facet is met.
+inline constexpr float kLiftNone = 0.25f, kLiftLeast = 2.0f, kLiftFar = 1.0f / 1024.0f;
+[[nodiscard]] inline float lift_toward(float lift, float facing, float away) noexcept {
+    const float least = std::fmin(lift, kLiftLeast + away * kLiftFar);
+    const float x = std::fmin(std::fmax(facing / kLiftNone, 0.0f), 1.0f);
+    return lift + (least - lift) * (x * x * (3.0f - 2.0f * x));
+}
+
 // Chiang et al.'s factor for light from `wi` at a point of geometric normal ng and shading normal ns (unit vectors, ns
 // on ng's side): 1 where they agree, 0 where the light is behind the geometric surface.
 [[nodiscard]] inline float chiang_factor(OffsetVec ng, OffsetVec ns, OffsetVec wi) noexcept {
