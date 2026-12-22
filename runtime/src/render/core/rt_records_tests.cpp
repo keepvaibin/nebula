@@ -1063,6 +1063,21 @@ void the_star_festivals_night(const std::string& golden) {
            "the castle garden's night is its row's numbers");
 }
 
+// A light change (a `phase` row) is read by nothing until the game asks for it (celestial_set_phase has no caller), so
+// the table holds none: what it says of a stage is what the player sees.
+void no_unasked_light_change(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/celestial.tsv");
+    expect(static_cast<bool>(table), "the celestial table opens");
+    std::string line, unread;
+    while (std::getline(table, line)) {
+        const std::size_t tab = line.find('\t');
+        if (!line.empty() && line[0] != '#' && tab != std::string::npos && line.compare(tab + 1u, 6u, "phase\t") == 0) {
+            unread += line.substr(0u, tab) + " ";
+        }
+    }
+    expect(unread.empty(), "no light change stands in the table that the game never asks for: " + unread);
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -1082,6 +1097,7 @@ int main(int count, char** arguments) {
     the_air_is_thin(arguments[1]);
     no_hand_floor(arguments[1]);
     the_star_festivals_night(arguments[1]);
+    no_unasked_light_change(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
     a_ramp_between_two_colours();
