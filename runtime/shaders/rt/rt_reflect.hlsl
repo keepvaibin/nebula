@@ -102,7 +102,7 @@ bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out f
     next = h;
     o = sky = float3(0.0f, 0.0f, 0.0f);
     if (!rt_closest(from, dir, kReflectReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
-        sky = rt_sky_picture(dir);  // the miss rule
+        sky = rt_sky_light(dir);  // the miss rule, in the lighting sky
         return false;
     }
     rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, next);

@@ -168,9 +168,6 @@ std::size_t RtStageTable::read(std::string_view text) {
         if (number(cell("sun size"), v)) stage.sun_size = std::clamp(v, 0.0f, 0.2f);
         if (number(cell("ambient gain"), v)) stage.ambient_gain = std::clamp(v, 0.0f, 4.0f);
         if (number(cell("sky gain"), v)) stage.sky_gain = std::clamp(v, 0.0f, 4.0f);
-        if (number(cell("exposure low"), v)) stage.exposure_low = std::clamp(v, 1.0f, 10000.0f);
-        if (number(cell("exposure high"), v)) stage.exposure_high = std::clamp(v, 1.0f, 10000.0f);
-        stage.exposure_high = std::max(stage.exposure_high, stage.exposure_low);
         if (number(cell("air"), v)) stage.air = std::clamp(v, 0.0f, 0.01f);
         const std::string air_colour = cell("air colour");
         const std::vector<std::string_view> colour_parts = split(air_colour, ' ');
@@ -191,13 +188,6 @@ std::size_t RtStageTable::read(std::string_view text) {
         if (number(cell("water hue"), v)) stage.water_hue = std::clamp(v, 0.0f, 1.0f);
         if (number(cell("sky hue"), v)) stage.sky_hue = std::clamp(v, 0.0f, 1.0f);
         stage.shadow_sets_kept = cell("shadow sets") == "keep";
-        for (const RtStageLook& look : kRtStageLooks) {
-            if (name == look.stage) {
-                stage.ambient_gain = look.ambient_gain;
-                stage.sky_gain = look.sky_gain;
-                stage.sun_gain = look.sun_gain;
-            }
-        }
         rows_[rt_stage_hash(name)] = stage;
     }
     return rows_.size();
@@ -231,7 +221,7 @@ std::size_t RtEffectTable::read(std::string_view text) {
             head = std::move(cells);
             continue;
         }
-        std::string name, luminance, shape;
+        std::string name, luminance, shape, owner;
         for (std::size_t i = 0; i < head.size() && i < cells.size(); ++i) {
             if (head[i] == "effect") {
                 name = cells[i];
@@ -239,6 +229,8 @@ std::size_t RtEffectTable::read(std::string_view text) {
                 luminance = cells[i];
             } else if (head[i] == "shape") {
                 shape = cells[i];
+            } else if (head[i] == "owner") {
+                owner = cells[i];
             }
         }
         float v = 0.0f;
@@ -251,6 +243,7 @@ std::size_t RtEffectTable::read(std::string_view text) {
         RtEffect& row = rows_[rt_effect_hash(name)];
         row.luminance = lit ? std::min(v, 100000.0f) : 0.0f;
         row.bubble = bubble;
+        row.owned = !owner.empty();
     }
     return rows_.size();
 }

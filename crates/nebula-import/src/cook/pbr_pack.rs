@@ -91,6 +91,8 @@ pub struct StageSky {
     pub star_density: f32,
     /// Which body is the stage's one sun; u32::MAX: none has a disc.
     pub sun: u32,
+    /// The lighting sky's least mean, cd/m2 (celestial.tsv lighting); 0: the drawn sky as it is.
+    pub lighting: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -217,7 +219,7 @@ impl Pack {
             put3(out, s.sky.air_low);
             out.extend(s.sky.air_density.to_le_bytes());
             put3(out, s.sky.air_high);
-            out.extend([0; 4]);
+            out.extend(s.sky.lighting.to_le_bytes());
         }
         for s in &self.skies {
             let out = &mut parts[5];
@@ -312,7 +314,6 @@ impl Pack {
         };
         for b in rows(4) {
             let (record, sky) = b[NAME..].split_at(STAGE_BYTES);
-            ensure!(word(sky, 76) == 0, "a spare word of a stage is not zero");
             out.stages.push(StageRow {
                 name: name(b)?,
                 celestial: Box::new(record.try_into().expect("a record")),
@@ -326,6 +327,7 @@ impl Pack {
                     air_low: three(sky, 48),
                     air_density: real(sky, 60),
                     air_high: three(sky, 64),
+                    lighting: real(sky, 76),
                 },
             });
         }
@@ -373,7 +375,8 @@ impl Pack {
             celestial::check(&s.celestial, self.skies.len() as u32).map_err(|e| anyhow::anyhow!("{}: {e}", s.name))?;
             ensure!(s.sky.sun == celestial::sun_of(&s.celestial), "{}: its sun is not the one it names", s.name);
             let stars = s.sky.star_density.is_finite() && s.sky.star_density >= 0.0;
-            ensure!(light(s.sky.zenith) && light(s.sky.horizon) && light(s.sky.nadir) && stars, "{}: its sky is no light", s.name);
+            let lit = s.sky.lighting.is_finite() && s.sky.lighting >= 0.0;
+            ensure!(light(s.sky.zenith) && light(s.sky.horizon) && light(s.sky.nadir) && stars && lit, "{}: its sky is no light", s.name);
             let air = s.sky.air_low.iter().zip(s.sky.air_high).all(|(&low, high)| low > 0.0 && low <= 1.0 && high >= 1.0 && high.is_finite());
             ensure!(air && s.sky.air_density.is_finite() && s.sky.air_density >= 1.0, "{}: its air has no bounds", s.name);
         }
@@ -484,6 +487,7 @@ pub fn stage_sky(stage: &Stage, levels: Option<&[Sky]>, record: &[u8; STAGE_BYTE
         star_seed: star_seed(stage),
         star_density: levels.map_or(0.0, |l| (l[0].stars.len() as f64 / (4.0 * std::f64::consts::PI)) as f32),
         sun: celestial::sun_of(record),
+        lighting: stage.lighting as f32,
     }
 }
 

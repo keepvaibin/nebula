@@ -178,7 +178,7 @@ const char* PbrPak::fault() const {
             return "a stage's sun is not the one it names";
         }
         if (!light(s.sky.zenith) || !light(s.sky.horizon) || !light(s.sky.nadir) || !(std::isfinite(s.sky.star_density) && s.sky.star_density >= 0.0f) ||
-            s.sky.spare != 0) {
+            !(std::isfinite(s.sky.lighting) && s.sky.lighting >= 0.0f)) {
             return "a stage's sky is no light";
         }
         const auto bounds = [](float low, float high) { return low > 0.0f && low <= 1.0f && high >= 1.0f && std::isfinite(high); };

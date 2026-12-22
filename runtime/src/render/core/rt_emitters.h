@@ -13,6 +13,7 @@
 #include "render/core/rt_cone.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -83,6 +84,7 @@ struct RtLamp {
                                         // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
     bool own_body = false;              // a sphere inside its own body: lights none of its slot (kRtShapeOwnBody)
+    bool owned = false;                 // an effect's whose light its owner's surface gives (rt_drop_owned)
     float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
     float outer_degrees = 0.0f;
 };
@@ -124,6 +126,19 @@ inline float rt_lamp_score(const RtLamp& lamp, const float world_from_eye[3][4])
 // number, took one another's history. Empty where a place is not a number.
 inline constexpr float kRtGlowMostRadius = 400.0f, kRtGlowChainCell = 300.0f, kRtGlowChainNarrowest = 25.0f;
 inline constexpr std::size_t kRtGlowChainMost = 16u;
+// A round glow as a lamp: its true size (world units), the mean of its mesh's three half sides along the joint's axes (a
+// ball's own radius), and the candela a Lambert ball of that radius gives at a luminance (cd/m2): L pi r^2.
+[[nodiscard]] float rt_round_radius(const float lo[3], const float hi[3], const float (*rows)[4]) noexcept;
+[[nodiscard]] float rt_round_candela(float luminance, float radius_units) noexcept;
+
+// A thing of several parts that share a table's candela: `row` the row's candela for the whole thing, one a lamp. The
+// lamps of one body (RtLamp::slot) and one row divide it by their radius squared, so the thing gives it once.
+void rt_share_candela(std::span<RtLamp* const> lamps, std::span<const float> row) noexcept;
+
+// Effect lamps whose light their owner gives (RtLamp::owned) and that stand within a glowing body of the frame (its
+// bound: centre, radius) add no lamp: the body is the light. Returns how many were dropped.
+std::size_t rt_drop_owned(std::vector<RtLamp>& lamps, std::span<const std::array<float, 4>> glowing) noexcept;
+
 struct RtGlowLink {
     float at[3];
     float radius;
@@ -158,11 +173,6 @@ void rt_keep_strongest(std::vector<Lamp>& lamps, std::size_t room, Score score) 
     }
     lamps.resize(kept);
 }
-
-// The stage's exposure, lux: the light a fully lit surface of it stands in, from its ambient and key brightness
-// (0 to 1 each): 40 in the dark of space, where a glow carries far, to 150 on a bright day; or between a stage's own
-// limits (rt_stages.h exposure low, exposure high).
-[[nodiscard]] float rt_stage_exposure(float ambient, float key, float low = 40.0f, float high = 150.0f) noexcept;
 
 // A glowing draw's lamp, from one frame to the next: its object's lasting name (NebulaFrameBlock slot and generation), the mesh and
 // which lamp of it (`part`: a chain's link, a cone). Named by the block's place in the frame's list, every lamp behind a model
@@ -213,9 +223,10 @@ public:
     // A lamp, its place taken to the eye's space by `eye` (rows of a 3x4 matrix). False: not a light (no reach and no
     // candela, a value that is not finite, the list full).
     bool add_lamp(const RtLamp& lamp, const float eye[12]) noexcept;
-    // Each emitter's colour becomes the share of a surface's colour it adds at its radius at the stage's exposure,
-    // and its reach where it would add under a fiftieth.
-    void finish(float exposure_lux) noexcept;
+    // Each emitter's colour becomes the share of a surface's colour it adds at its radius, at the stage's white
+    // (cd/m2, rt_records.h RtStageLight::white): a lamp of I candela at d metres adds I / (pi white d^2). Its reach is
+    // where it would add under a fiftieth.
+    void finish(float white_nits) noexcept;
     // The screen's tiles for a picture `width` x `height` (`ray`: rt_eye_ray's terms, pixel to eye-space slope). Each
     // emitter enters every tile of the box its reach projects to (about the eye: every tile; behind it, off the screen,
     // not a number, or giving no light: none), in the list's order; past eight a tile's list starts with its four

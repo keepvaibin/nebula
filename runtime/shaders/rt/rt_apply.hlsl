@@ -125,7 +125,9 @@ bool rt_lens(float3 dir, float far_, uint2 pixel, out float3 seen, out float sha
         float3 behind = float3(0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < kLensDraws; ++k) {
             uint seed = rt_seed(uint2(0u, 0u), k, 71u);
+            g_look_eye = true;  // the eye's own view, bent: the drawn sky
             behind += rt_mirror_seen(source, bent, abs(g_ray.x), kRtShadeSunRay | kRtShadeLightRay, seed) / float(kLensDraws);
+            g_look_eye = false;
         }
         const float rim = (b - 1.5f * r) / (kLensRimWidth * r);
         seen = behind * (1.0f + kLensRimSheen * exp(-rim * rim)) * smoothstep(r, 1.1f * r, b);
@@ -353,15 +355,26 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             const float3 factor = hot * through / max(1.0f - fog.a, 0.05f);
             apply_put(id.xy, float4(factor, 1.0f), float4(medium - fog.rgb * fog.a * factor, 0.0f));
-        } else if ((flags & 15u) == kClassGloss && (g_pass.w & 8u) != 0u) {
-            // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
-            // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
-            const float4 coat = g_mirror.Load(pixel);
-            const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
-            const float through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * hot;
-            apply_put(id.xy, float4(through, through, through, 1.0f), float4(rt_tone(max(coat.rgb, 0.0f) * shine), 0.0f));
         } else {
-            apply_put(id.xy, float4(hot, hot, hot, 1.0f), float4(0.0f, 0.0f, 0.0f, 0.0f));
+            // Our air lies between the eye and a glow as it does every surface (rt_eye_medium): the picture by what it lets
+            // through, its own light added, exact for a glow as bright as white. Without it a far glow stood out of the
+            // haze at full strength.
+            float3 air_through = 1.0f.xxx, haze = 0.0f.xxx;
+            if ((g_pass.w & 16u) != 0u) {
+                const float4 air = rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -place_at(pixel.xy).z);
+                air_through = rt_enc(saturate(air.a).xxx);
+                haze = max(rt_enc(saturate(air.a) + max(air.rgb, 0.0f)) - air_through, 0.0f);
+            }
+            if ((flags & 15u) == kClassGloss && (g_pass.w & 8u) != 0u) {
+                // A painted surface under a clear coat (rt_surface.hlsl): its picture by the share the coat lets through (in
+                // the display's encoding), the coat's mirror over it, both by the row's shine (1 a plain coat).
+                const float4 coat = g_mirror.Load(pixel);
+                const float shine = hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
+                const float through = pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f) * hot;
+                apply_put(id.xy, float4(through * air_through, 1.0f), float4(rt_tone(max(coat.rgb, 0.0f) * shine) * air_through + haze, 0.0f));
+            } else {
+                apply_put(id.xy, float4(hot * air_through, 1.0f), float4(haze, 0.0f));
+            }
         }
         return;
     }
