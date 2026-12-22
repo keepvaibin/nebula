@@ -7,6 +7,7 @@
 // installed, a replayed older manifest refused, a corrupt download refused). Usage: galaxy_update_tests [key.xml]
 // (installer/release-public-key.xml: the built-in key must be its modulus).
 #include "update_internal.h"
+#include "galaxy/test_files.h"
 #include "galaxy/test_wait.h"
 
 #include <algorithm>
@@ -368,6 +369,30 @@ int main(int argc, char** argv) {
     write_cache(data, "{\"checkedUtc\": \"2099-01-01T00:00:00Z\", \"update_check\": false}");
     galaxy::update::begin(installed);
     check(!poll() && g_transport.requests == before_future + 1, "the check turned off offers nothing and asks nothing");
+
+    // Held by another program at the start: not read as the defaults (check on, nothing skipped), and so not written over by
+    // them once the other program has let go.
+    detail::reset_for_tests();
+    write_cache(data, "{\"checkedUtc\": \"2020-01-01T00:00:00Z\", \"update_check\": false, \"skipped\": \"9.9.9-beta.1\"}");
+    bool held_it = false;
+    {
+        const galaxy::test::Held held(data / "update-check.json");
+        held_it = held.ok();
+        if (held_it) {
+            galaxy::update::begin(installed);
+            finish();
+            check(g_transport.requests == before_future + 1 && !check_enabled(), "a held update-check.json is not read as check on");
+        }
+    }
+    if (held_it) {
+        skip("9.9.9-beta.2");
+        const std::string after = galaxy::test::bytes_of(data / "update-check.json");
+        check(after.find("\"update_check\": false") != std::string::npos && after.find("9.9.9-beta.2") != std::string::npos,
+              "what a held update-check.json said is not written over with the defaults");
+    }
+    detail::reset_for_tests();
+    write_cache(data, "{\"checkedUtc\": \"2099-01-01T00:00:00Z\", \"update_check\": false}");
+    galaxy::update::begin(installed);
 
     // The settings: the switch, CHECK NOW and the state they show.
     check(!check_enabled(), "the switch reads update-check.json");

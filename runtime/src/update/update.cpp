@@ -568,13 +568,19 @@ std::string format_time(std::int64_t seconds) {
 }
 
 // update-check.json as it is on disk. Called with the service's lock released: a read never holds it (P-307).
-Kept read_kept(const std::filesystem::path& path) {
+// Nothing when the file is there and cannot be read now (another program holds it): what it says (the check turned off, a
+// version skipped) is neither taken for the defaults nor written over, and it is read again when next asked for.
+std::optional<Kept> read_kept(const std::filesystem::path& path) {
     Kept kept;
     if (path.empty()) return kept;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return kept;
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (text.size() > kMaxListingBytes) return kept;
+    std::string text;
+    const io::ReadResult result = io::read_file(path, text);
+    if (result == io::ReadResult::Held) {
+        io::hold_writes(path);
+        return std::nullopt;
+    }
+    io::allow_writes(path);
+    if (result != io::ReadResult::Found || text.size() > kMaxListingBytes) return kept;
     if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);  // a byte order mark
     Json root;
     if (!JsonReader(text).read(root) || !std::holds_alternative<JsonObject>(root.value)) return kept;
@@ -608,7 +614,7 @@ void load_kept(Service& s) {
         if (s.kept) return;
         path = cache_path(s);
     }
-    Kept read = read_kept(path);
+    std::optional<Kept> read = read_kept(path);
     std::lock_guard lock(s.mutex);
     if (!s.kept) s.kept = std::move(read);
 }
@@ -736,12 +742,12 @@ void begin(std::string_view installed_version) {
         if (s.check) return;
         path = cache_path(s);
     }
-    Kept read = read_kept(path);  // the disk, with the lock released
+    std::optional<Kept> read = read_kept(path);  // the disk, with the lock released
     std::lock_guard lock(s.mutex);
     if (s.check) return;
     s.installed = std::string(installed_version);
     s.asset = detail::platform_asset(is_beta(installed_version));
-    if (s.asset.empty()) return;
+    if (s.asset.empty() || !read) return;  // held: whether the player turned the check off is not known, so none is made
     s.kept = std::move(read);
     const Kept& kept = *s.kept;
     const std::int64_t now = now_seconds();
@@ -781,7 +787,8 @@ void skip(std::string_view version) {
     Service& s = service();
     load_kept(s);
     std::unique_lock lock(s.mutex);
-    Kept kept = s.kept ? *s.kept : Kept{};
+    if (!s.kept) return;  // held: nothing is known to add the skip to, and nothing is written
+    Kept kept = *s.kept;
     if (!kept.readable) kept.checked = 0;  // no answer yet: the next start checks
     if (!kept.skipped.empty() && compare_versions(kept.skipped, version) >= 0) return;
     kept.skipped = std::string(version);
@@ -794,14 +801,13 @@ bool check_enabled() {
     Service& s = service();
     load_kept(s);
     std::lock_guard lock(s.mutex);
-    return !s.kept || s.kept->enabled;
+    return s.kept && s.kept->enabled;  // held: Nebula does not check by itself
 }
 
 namespace {
 // With s.mutex held. False: that is the answer already.
 bool take_check_enabled(Service& s, bool on) {
-    if (!s.kept) s.kept = Kept{};
-    if (s.kept->enabled == on) return false;
+    if (!s.kept || s.kept->enabled == on) return false;  // held: the file's switch stays as the player left it
     s.kept->enabled = on;
     if (!s.kept->readable) s.kept->checked = 0;  // no answer yet: the next start checks
     return true;
@@ -854,7 +860,6 @@ bool check_now(std::string_view installed_version) {
         s.asset = detail::platform_asset(is_beta(installed_version));
     }
     if (s.asset.empty()) return false;
-    if (!s.kept) s.kept = Kept{};  // load_kept above read the file; set again meanwhile (reset): an empty answer
     start_check(s);
     return true;
 }
