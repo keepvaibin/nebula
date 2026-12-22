@@ -1151,7 +1151,7 @@ std::vector<wstring> Register(const InstallLayout& layout, const wstring& versio
         Key schemeIcon(wstring(L"Software\\Classes\\") + kLinkScheme + L"\\DefaultIcon");
         schemeIcon.Set(nullptr, icon);
         Key open(wstring(L"Software\\Classes\\") + kLinkScheme + L"\\shell\\open\\command");
-        open.Set(nullptr, L"\"" + starter + L"\" --import \"%1\"");
+        open.Set(nullptr, LinkOpenCommand(starter));
     }
 #endif
     {

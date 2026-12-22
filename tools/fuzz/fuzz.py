@@ -5,7 +5,7 @@ section 3.3, "Fuzzing"). The long run's part `fuzz` (tools/gate/gate.py fuzz_par
 
 A target is a libFuzzer program, tools/fuzz/<name>.cpp. Each C++ target's second line is its build (`// clang++ ...`), run from the
 tree's root; cook_fuzz links the importer (crates/nebula-import) as a static library built with coverage counters, so libFuzzer is
-guided through the Rust cook too, and mod_import_fuzz links zlib, liblzma and libarchive from third_party/archive, built by the
+guided through the Rust cook too, library_fuzz the validator (crates/luma-validate) the same way, and mod_import_fuzz links zlib, liblzma and libarchive from third_party/archive, built by the
 game's own cmake/archive_deps.cmake (tools/fuzz/archive) with coverage counters and AddressSanitizer. A target starts from
 tests/fuzz/<name>/ (the inputs that once failed: they must pass now; for mod_import_fuzz also its seed-* archives) and, for
 cook_fuzz, every file of tests/hostile with its kind's byte first, for mod_import_fuzz every zip, 7z and rar of tests/hostile. An input that crashes, hangs (-timeout) or takes more memory than
@@ -110,22 +110,23 @@ def host_triple():
     return found.group(1)
 
 
-def rust_library(work, log):
-    """The importer as a static library with coverage counters: (library, the system libraries it needs)."""
+def rust_library(work, log, package="nebula-import"):
+    """`package` (the importer) as a static library with coverage counters: (library, the system libraries it needs)."""
     target = work / "cargo"
     triple = host_triple()
     # The C library as the C++ targets have it (on Windows the DLL one, which AddressSanitizer's runtime needs).
     # --cfg nebula_fuzz: the mod file budget a fuzz build has (luma_validate::budget::MOD_FILE), within -rss_limit_mb and -timeout.
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), RUSTFLAGS=" ".join(SANCOV + ["--cfg", "nebula_fuzz"]))
     out = work / "cargo.log"
-    code = run(["cargo", "rustc", "--release", "--locked", "--offline", "--target", triple, "-p", "nebula-import", "--lib", "--crate-type",
+    code = run(["cargo", "rustc", "--release", "--locked", "--offline", "--target", triple, "-p", package, "--lib", "--crate-type",
                 "staticlib", "--", "--print", "native-static-libs"], out, env=env)
     text = out.read_text(encoding="utf-8", errors="replace")
     with open(log, "a", encoding="utf-8") as f:
         f.write(text)
     if code != 0:
-        raise RuntimeError("the importer did not build as a static library (%s)" % out)
-    library = target / triple / "release" / ("nebula_import.lib" if WINDOWS else "libnebula_import.a")
+        raise RuntimeError("%s did not build as a static library (%s)" % (package, out))
+    stem = package.replace("-", "_")
+    library = target / triple / "release" / (stem + ".lib" if WINDOWS else "lib%s.a" % stem)
     found = re.findall(r"native-static-libs: (.*)", text)
     if not library.is_file() or not found:
         raise RuntimeError("no static library, or cargo named no system libraries (%s)" % out)
@@ -188,13 +189,13 @@ def build(name, llvm, work, log):
     # On Windows, libFuzzer's runtime is built without the C++ library's AddressSanitizer annotations, and the linker
     # refuses objects that differ (/failifmismatch annotate_string): the targets are built without them too.
     annotations = ["-D_DISABLE_STRING_ANNOTATION", "-D_DISABLE_VECTOR_ANNOTATION"] if WINDOWS else []
-    if name == "cook_fuzz":
-        library, system = rust_library(work, log)
+    if name in ("cook_fuzz", "library_fuzz"):
+        library, system = rust_library(work, log, "nebula-import" if name == "cook_fuzz" else "luma-validate")
         # The Rust library and the C code cargo builds in it (zstd) use the C library's DLL (/MD, rustc's default): the
         # program is linked against it too, with AddressSanitizer's runtime for it (the driver's default is the static one).
         runtime = ["-fms-runtime-lib=dll"] if WINDOWS else []
         cmd = ([clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address"] + runtime + annotations
-               + [FUZZ / "cook_fuzz.cpp", library] + system + ["-o", exe])
+               + [FUZZ / ("%s.cpp" % name), library] + system + ["-o", exe])
     elif name == "mod_import_fuzz":
         include, libraries = archive_libraries(llvm, work, log)
         cmd = ([clang, "-std=c++20", "-g", "-O1", "-fsanitize=fuzzer,address"] + annotations + include
@@ -211,7 +212,8 @@ def build(name, llvm, work, log):
 
 
 def seeds(name, folder):
-    """The target's corpus to start from: its stored inputs, and for cook_fuzz the hostile files with their kind's byte first."""
+    """The target's corpus to start from: its stored inputs, for cook_fuzz the hostile files with their kind's byte first, and
+    for library_fuzz the validator's test libraries."""
     folder.mkdir(parents=True, exist_ok=True)
     count = 0
     for f in sorted((STORED / name).glob("*")) if (STORED / name).is_dir() else []:
@@ -225,6 +227,11 @@ def seeds(name, folder):
                 continue
             (folder / ("hostile-%s-%s" % (f.parent.name, f.name))).write_bytes(bytes([COOK_KINDS.index(kind)]) + f.read_bytes())
             count += 1
+    if name == "library_fuzz":
+        for f in sorted((TREE / "crates" / "luma-validate" / "tests" / "data").glob("*/*")):
+            if f.suffix.lower() in (".dll", ".exe", ".so", ".dylib"):
+                shutil.copy2(f, folder / ("data-%s-%s" % (f.parent.name, f.name)))
+                count += 1
     if name == "mod_import_fuzz":
         for f in sorted(HOSTILE.glob("*/*")):
             if f.suffix.lower() in (".zip", ".7z", ".rar") and f.stat().st_size <= (1 << 20):

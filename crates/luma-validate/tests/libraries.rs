@@ -629,12 +629,25 @@ fn a_mach_o_library_that_loads_or_binds_from_another_names_it() {
 #[test]
 fn a_library_whose_offsets_pass_the_end_does_not_read() {
     // A section header table at 2^64 - 1: the library does not read. A program header's file offset of 2^64 - 1 on
-    // the segment that holds luma_mod: luma_mod does not read. A sum past the 64-bit range is never a panic.
+    // the segment that holds the dynamic table: the loader would not find its tables, so it does not read either. A
+    // luma_mod at an address near 2^64: luma_mod does not read. A sum past the 64-bit range is never a panic.
     let a = "android-x64";
     let r = check(&code_mod(a, &lib("elf-x64/sections_past_end.so"), &[], false), a, true);
     assert_eq!(codes(&r), vec![502], "{:?}", r.findings);
     assert_eq!(r.findings[0].args.iter().find(|(k, _)| *k == "found").map(|(_, v)| format!("{v:?}")), Some("Phrase(\"Lib.BadElf\")".to_string()));
     let r = check(&code_mod(a, &lib("elf-x64/segment_past_end.so"), &[], false), a, true);
+    assert_eq!(codes(&r), vec![502], "{:?}", r.findings);
+    // good.so with luma_mod's symbol, wherever it stands in the file, moved to the top of the address range.
+    let mut far = lib("elf-x64/good.so");
+    let (at, far_address) = (0x2b98u64.to_le_bytes(), (u64::MAX - 7).to_le_bytes());
+    let places: Vec<usize> = far.windows(8).enumerate().filter(|(_, w)| *w == at).map(|(i, _)| i).collect();
+    for i in places {
+        // A symbol's value is preceded by its name, binding and section: a defined global object's binding byte is 0x11.
+        if i >= 8 && far[i - 4] == 0x11 {
+            far[i..i + 8].copy_from_slice(&far_address);
+        }
+    }
+    let r = check(&code_mod(a, &far, &[], false), a, true);
     assert_eq!(codes(&r), vec![512], "{:?}", r.findings);
     assert_eq!(format!("{:?}", r.findings[0].args), "[(\"why\", Phrase(\"Lib.InfoUnreadable\"))]");
 }
