@@ -337,7 +337,7 @@ private:
     // The output shows black (FrameChunk::black): one black present per black
     // run, repeated while the settings overlay is open. `in_frame`: inside a render chunk's
     // begin_frame/end_frame.
-    void present_black_picture(bool in_frame);
+    bool present_black_picture(bool in_frame);  // drawn (in_frame: the frame's end presents it)
     bool black_shown_ = false;
     PointerResponseStamp producer_pointer_response_{}, render_pointer_response_{}, last_response_{};
     // --diagnostics pointer-latency: the stamp of the pointer drawn at a picture's moment (draw_walker.cpp) and of the

@@ -1858,6 +1858,30 @@ void test_refresh_proof() {
             check(question.proved() == RefreshKind::kUnknown && question.probing(true, true), what);
         }
     }
+    // Row 863: with a limit of 60 on a mode over 120 Hz the pacer holds the limit, not the probe's rate (paced_proof_rate):
+    // 2.4 mode periods at 144 Hz, 2.75 at 165. The proof still answers, both ways.
+    for (const double mode_hz : {90.0, 100.0, 144.0, 165.0, 200.0}) {
+        for (const bool variable : {false, true}) {
+            RefreshQuestion question;
+            ProofPresents presents;
+            presents.mode_hz = mode_hz;
+            presents.variable = variable;
+            question.ask(presents.mode(), std::llround(static_cast<double>(kFrequency) / kRangeLowestHz));
+            const float paced = paced_proof_rate(60.0f, question.probe_hz(kFrequency));
+            presents.held = std::llround(static_cast<double>(kFrequency) / paced);
+            presents.present(question, 200);
+            char what[160];
+            std::snprintf(what, sizeof what, "%.0f Hz %s at 60 pictures: the presents prove it", mode_hz,
+                          variable ? "variable" : "fixed");
+            check(question.proved() == (variable ? RefreshKind::kVariable : RefreshKind::kFixed), what);
+            // A limit under the range (30) says nothing: the answer held stands.
+            presents.variable = !variable;
+            presents.held = kFrequency / 30;
+            presents.present(question, 600);
+            std::snprintf(what, sizeof what, "%.0f Hz: presents under the range never count", mode_hz);
+            check(question.proved() == (variable ? RefreshKind::kVariable : RefreshKind::kFixed), what);
+        }
+    }
     // A composed window on a variable display: the compositor shows each picture at its own fixed refresh.
     {
         RefreshQuestion question;
@@ -2301,6 +2325,19 @@ void test_arbiter_pictures_alone() {
 }
 
 // The render thread's own work (display_wait.h): a wait for the display, held in a DisplayWait, is none of it.
+// Row 864: a black picture drawn inside a frame is handed to the display at that frame's end (read from the render
+// core's source: its renderers need a GPU).
+void test_black_pictures_are_presented() {
+#ifdef GALAXY_RENDER_SOURCES
+    std::ifstream file(std::string(GALAXY_RENDER_SOURCES) + "render_core.cpp", std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    check(text.find("black_drawn = present_black_picture(true);") != std::string::npos &&
+              text.find("present_swap_chain || black_drawn,") != std::string::npos,
+          "a black picture drawn in a frame is presented at its end");
+#endif
+}
+
 void test_own_work() {
     const auto ms = [](std::uint64_t ticks) { return static_cast<double>(ticks) * 1000.0 / static_cast<double>(galaxy::qpc_frequency()); };
     const auto busy = [](double for_ms) {
@@ -2935,6 +2972,7 @@ int main() {
     test_arbiter_returns_by_trial();
     test_arbiter_pressure();
     test_arbiter_pictures_alone();
+    test_black_pictures_are_presented();
     test_own_work();
     test_arbiter_before_a_miss();
     test_arbiter_warming();

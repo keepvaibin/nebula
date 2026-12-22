@@ -2071,10 +2071,10 @@ void RenderCore::render_loop() {
     }
 }
 
-void RenderCore::present_black_picture(bool in_frame) {
+bool RenderCore::present_black_picture(bool in_frame) {
     const DisplayTexture* layout = display_pictures_.latest();
     if (layout == nullptr || (black_shown_ && !native_settings_overlay_visible())) {
-        return;
+        return false;
     }
     const std::string snapshot_path = picture_snapshot_path(NEBULA_EXT_PICTURE_GAME);
     if (!snapshot_path.empty()) {
@@ -2095,6 +2095,7 @@ void RenderCore::present_black_picture(bool in_frame) {
     black_shown_ = true;
     // The frame shown next is new to the display, even when it repeats the last display picture.
     last_presented_picture_.store(~std::uint64_t{0}, std::memory_order_relaxed);
+    return true;
 }
 
 void RenderCore::present_cached_display_on_thread(
@@ -2933,6 +2934,7 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
         note_interp_real_present();
     }
     std::int64_t handed_qpc = 0;  // the picture handed to the renderer's present (the step's work ends here on Metal)
+    bool black_drawn = false;     // into this frame's swap chain image: the frame's end hands it over
     if (present_swap_chain) {
         const std::string snapshot_path = picture_snapshot_path(duplicate_display_present ? NEBULA_EXT_PICTURE_REPEAT : NEBULA_EXT_PICTURE_GAME);
         if (!snapshot_path.empty()) {
@@ -2958,10 +2960,12 @@ void RenderCore::render_frame_on_thread(FrameChunk& chunk) {
             renderer_.set_debug_capture_paths({});
         }
     } else if (present_black) {
-        present_black_picture(true);
+        black_drawn = present_black_picture(true);
     }
+    // A black picture is presented like any other: not handed over, the display kept the last picture, and on Vulkan the
+    // image taken for it was never given back, so after two or three the next one waited its whole second.
     (void)renderer_.end_frame(
-        present_swap_chain,
+        present_swap_chain || black_drawn,
         [](void*, std::uint64_t fence_value) {
             galaxy::timeline::record(galaxy::timeline::Event::RenderSubmitted, 0u, fence_value);
         },
