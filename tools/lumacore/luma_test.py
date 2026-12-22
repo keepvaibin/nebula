@@ -2224,9 +2224,9 @@ def described(bin_folder, name):
 
 def copy_companions(bin_folder, target):
     """What a player's copy has beside the program and a run must too, where the build has it: the shader compiler and the
-    Direct3D runtime the game was built for (without it Windows' own draws, with what that one lacks). No fonts: the disc's
-    draw every text."""
-    for folder in ("dxc", "D3D12"):
+    Direct3D runtime the game was built for (without it Windows' own draws, with what that one lacks); and a trial's own shaders
+    (dev/, read by a run with a diagnostic on: without it such a run measured the program's own). No fonts: the disc's draw every text."""
+    for folder in ("dxc", "D3D12", "dev"):
         if (pathlib.Path(bin_folder) / folder).is_dir():
             shutil.copytree(pathlib.Path(bin_folder) / folder, pathlib.Path(target) / folder, copy_function=shutil.copy2)
 
