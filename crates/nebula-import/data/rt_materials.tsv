@@ -1194,3 +1194,4 @@ ringbeamerrushplanet	z_beamering_v	dielectric									the white circle painted o
 forestbossplanet	soil09_v_x	dielectric									a soft edge of soil: drawn as the game blends it, a lit class, so it casts no shadow					
 reversekingdomplanet	gras02_v_x	dielectric									a soft edge of grass: drawn as the game blends it, a lit class, so it casts no shadow					
 darkhopperrotatestepa	Color01_v										the turning gratings: their paint is the picture's own pink, purple, grey and brown; fitted as one gain over its registers' mix they read olive and salmon-brown					1 1 1
+spacemine	Body_Mat										a spiked mine: green panels, khaki, grey caps and cream edges, its picture's own; fitted over its registers and its light's ×2 it was dark olive against space					1 1 1
