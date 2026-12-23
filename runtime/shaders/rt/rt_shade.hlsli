@@ -1030,6 +1030,7 @@ struct RtHit {
     bool listed;           // that light is one of the lamps' list: a ray that lights something takes it there
     bool glow_body;        // a lit body that glows (word 14 bit 25)
     bool being;            // a glowing body that is a being (item word 1 bit 30)
+    bool gold;             // a gold with a light of its own (rt_material.hlsli): seen, and lights nothing
     float through;         // the sun's share on its far side (a crown, a cloud, a thin sheet); its sun ray passes its own item
     float lift;            // how far over its facet its round surface stands (rt_lift): a ray toward a light leaves from there
     float bend;            // the radius of its surface's bend, units (rt_bend), where light wanders inside it; else kRtFlat
@@ -1056,6 +1057,7 @@ RtHit rt_hit_record(uint item, uint at, uint4 w0, uint4 w2, uint4 w3, float far_
     h.bend = kRtFlat;
     h.alpha = 1.0f;
     h.paint_alpha = -1.0f;
+    h.gold = false;
     h.emission = float3(0.0f, 0.0f, 0.0f);
     h.metal_kind = 0u;
     // A clear thing's index (word 15 bits 12-19, (n - 1) x 100; 0 its class's own) and thickness (word 17, units).
@@ -1154,12 +1156,14 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
-        h.base = rt_enc(p.colour);
+        const RtCoinLook coin = rt_coin_look(m, h.ns, h.view, f.vertex);
+        h.base = rt_enc(m.gold ? coin.takes : p.colour);
         h.alpha = p.alpha;
         h.paint_alpha = (w0.y & kItemSurface) != 0u && h.klass == kClassWaterFoam ? saturate(p.alpha * f.vertex_alpha) : -1.0f;
         h.roughness = p.rough;
         h.metal = p.metal;
-        h.emission = m.gold ? p.emission * rt_gold_shine(h.ns, h.view) : p.emission;
+        h.gold = m.gold;
+        h.emission = m.gold ? (rt_coin_plain(m) ? m.s.emission : p.emission) * coin.gives : p.emission;
         [branch] if (rt_lit_by_place(m)) {
             h.emission += rt_place_light(at, m, h.at, f.ng, direction, rt_cone_width(origin, far_, cone), kRtHitTaps);
         }
@@ -1350,7 +1354,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
         return h.emission * rt_hot_seen(h);
     }
-    if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
+    if (h.listed || h.gold || (g_more.z & kRtNoGlowLight) != 0u) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);

@@ -564,9 +564,9 @@ bool a_gold_collectible_shows_its_own_colour() {
     const std::string material = shader("rt_material.hlsli");
     bool ok = expect(holds(material, "static const float kRtGoldShareNits = 70.0f;") && holds(material, "return nits / kRtGoldShareNits * f0;"),
                      "a gold row's 0.5 (50 cd/m2 in the record) is seven tenths of the stage's white, in the gold's colour");
-    ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);") &&
+    ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_coin_metal(m.s.f0) ? rt_gold_glow(max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)).xxx, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);") &&
                      holds(material, "return f0.r > 2.0f * f0.b;"),
-                 "a gold metal takes it, every other record its share of white (rt_glow_shown)");
+                 "a coin's metal (gold, or the violet of a purple coin) takes it, every other record its share of white (rt_glow_shown)");
     return ok;
 }
 

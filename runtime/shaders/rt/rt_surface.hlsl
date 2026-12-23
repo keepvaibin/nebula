@@ -421,7 +421,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         }
 #endif
         // The decals pressed into the opaque ground: its colour, its roughness and its normal, before any light.
-        float3 colour = paint.colour;
+        float3 colour = m.gold && !second ? rt_coin_look(m, shading, normalize(-ray), f.vertex).takes : paint.colour;
         const uint decals = min(asuint(g_stage.y), kPbrDecalsMost);
         [branch] if (!second && decals != 0u && class_ != kClassWater) {
             PbrDecalSurface s;
