@@ -84,10 +84,9 @@ pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
 /// yellow, their whole hue in what passes.
 pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
 pub const STAR_BITS: [(&str, &str); 5] = [("rock", "IndTex_v"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
-pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
+pub const CLEAR_CRYSTALS: [(&str, &str); 6] = [
     ("crystalcage*", "CrackMat*"),
     ("capsulecage", "CrystalBackFace*"),
-    ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
     ("bosskameck", "StarEmptyMat"),
@@ -117,7 +116,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
     ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
@@ -140,7 +139,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
     ("capsulecage", "CrystalBackFace*"),
-    ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("heavensdoorinsideplanetpartsa", "CrystalBackFace*"),
     ("heavensdoormiddlerotatepartsb", "CrystalBackFace*"),
     ("bosskameck", "StickJewelIndTex_v"),
@@ -599,7 +597,9 @@ pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
 pub const CORE_SHELL_COATS: [(&str, &str); 2] = [("astrodecoratepartsa", "CrystalBackFace*"), ("astrodecoratepartsgeara", "CrystalBackFace*")];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
-pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
+/// The bell about Gateway's Grand Star is one too: as a cut stone every flat of its wall bent the star's room its own way, a dome of blocks.
+pub const GLASS_DOMES: [(&str, &str); 3] =
+    [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat"), ("heavensdoorinsidecage", "CrystalBackFace*")];
 /// Openings the game draws as a dark hole: matte (dielectric, roughness 1, metal 0), no reflection, their program kept:
 /// the warp pipe's inner cap (L-MTL-pipe1: its inside traced a glossy green bowl where the game draws black).
 pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v_x")];
