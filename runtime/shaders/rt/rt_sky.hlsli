@@ -59,6 +59,17 @@ float3 rt_sky_about(float3 n) {
     return rt_sky_mean() * share;
 }
 
+// What of the sky a lobe of `roughness` shows that mirrors `share` of what it meets (0 to 1), `sky` the lighting sky along its ray. A
+// smooth strong mirror shows the picture; the wider the lobe, or the weaker the mirror (paint under a clear coat, seen square), the more it
+// is light laid over the thing's own colour, in the hue the same sky's light has on every body (rt_sky_mean). The painted sky's own
+// blue is up to four times as blue as that light: with it brown wood in the shade is navy, and red-brown paint violet.
+float3 rt_sky_mirrored(float3 sky, float roughness, float share) {
+    const float3 mean = rt_sky_mean();
+    const float light = dot(mean, float3(0.2126f, 0.7152f, 0.0722f));
+    const float veil = light > 1e-5f ? max(smoothstep(0.2f, 0.5f, roughness), 1.0f - smoothstep(0.1f, 0.3f, share)) : 0.0f;
+    return lerp(sky, mean * (dot(sky, float3(0.2126f, 0.7152f, 0.0722f)) / max(light, 1e-5f)), veil);
+}
+
 // ---- The sky's picture.
 bool rt_sky_drawn() {
     return g_sky_faces.x > 0.0f;

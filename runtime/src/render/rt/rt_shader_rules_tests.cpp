@@ -2217,6 +2217,22 @@ bool a_highlight_is_no_speck() {
                   "rt_reflect.hlsl: nor on the brushed metal that mirrors it");
 }
 
+// What a dull surface mirrors of the sky has the hue of the sky's light, on the screen, in a mirror and in the reference; a polished one
+// shows the picture (rt_sky.hlsli rt_sky_mirrored). Planted: the picture for every lobe.
+bool a_dull_mirror_takes_the_skys_light() {
+    const auto one_rule = [](const std::string& mirror) {
+        return holds(mirror, "float3 end = rt_sky_mirrored(look_.shown, roughness, klass == kRtGlass || klass == kRtWater ? 1.0f : mirrors);") &&
+               holds(shader("rt_environment.hlsli"), "rt_sky_mirrored(rt_sky_lit(rt_sky_picture_by(linear_, dir), dir), roughness, 1.0f)") &&
+               holds(shader("rt_reference_paths.hlsli"), "sent = lighting ? rt_sky_lighting(l.shown) : rt_sky_mirrored(l.shown, roughness, 1.0f);") &&
+               holds(body(shader("rt_sky.hlsli"), "float3 rt_sky_mirrored("), "max(smoothstep(0.2f, 0.5f, roughness), 1.0f - smoothstep(0.1f, 0.3f, share))");
+    };
+    std::string plain = shader("rt_reflect.hlsl");
+    const std::string call = "rt_sky_mirrored(look_.shown, roughness, ";
+    const std::size_t at = plain.find(call);
+    plain = at == std::string::npos ? plain : plain.replace(at, call.size(), "(look_.shown, ");
+    return expect(one_rule(shader("rt_reflect.hlsl")) && !one_rule(plain), "rt_sky.hlsli: brown wood in the shade is not navy with the painted sky's blue");
+}
+
 // A metal in a metal shows what its own mirror ray met (rt_reflect.hlsl, rt_shade.hlsli rt_hit_lit kRtShadeMirrorGiven), once: the sky it
 // would have seen without that ray is not laid over it, and a lamp that ray meets is seen there, for no other way brings it.
 bool a_traced_mirror_takes_the_skys_place() {
@@ -2755,6 +2771,7 @@ int main(int argc, char** argv) {
     ok &= every_history_forgets_by_one_rule();
     ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
+    ok &= a_dull_mirror_takes_the_skys_light();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
