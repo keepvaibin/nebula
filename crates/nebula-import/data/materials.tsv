@@ -97,7 +97,7 @@ signature	only	substance	set	state	reason	seen on
 0458cbc1d46ca909		cream		verified		holebeltconveyerplanet/Cream01_v
 046707148713de81		wood		verified		beewallclimbpartsa/lambert4_v +3
 04791e155a4b41fb		glow-card	emission=45	verified		ghostshipcaveplanet/TeresaRoomGlaringLight01:LightMat_v_x +5
-047b291dddf5940e		lacquer	albedo=0.55,0.556,0.553 rough=0.35 coat_rough=0.2	verified	decision 36, row 623: the spring's coil is bright silver in the game; as bare chrome under the night sky it read near-black, so it is silver paint under a satin clear coat	hopperluigi/Snake_v +1
+047b291dddf5940e		chrome		verified		hopperluigi/Snake_v +1
 04cfd11748f35196		brick		verified		koopavs1partsbattlestage/block01_v +1
 04db7930a0260c8f		rock		verified		brokenholeplanet/rock06_v +10
 04f9739d61086ff6		glass-pane		verified		shockwavegenerator/glass_omote_v
