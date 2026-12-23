@@ -221,10 +221,12 @@ impl ArtColour {
 
     /// The art over `under` (linear): what it adds to a dark grey of the picture (UNDER_ON). A record adds its base to
     /// the map in the art's own encoded values, so the same step barely moves a bright colour (a yellow patch keeps its
-    /// hue) and turns a dark grey.
+    /// hue) and turns a dark grey. A base that takes much of the map away (a steep line) stays with the corners' colour, as the
+    /// map does: whole under a dark corner's map it took all of it (Freezeflame's snow terraces were black by their dark corners).
     pub fn over(&self, under: [f32; 3]) -> ArtColour {
+        let takes = (0..3).any(|k| -self.base[k] > 0.25 * self.gain[k].abs());
         let base = [0, 1, 2].map(|k| self.base[k] + (encoded(UNDER_ON + f64::from(under[k])) - encoded(UNDER_ON)) as f32);
-        ArtColour { base, vertex_on_base: false, ..*self }
+        ArtColour { base, vertex_on_base: self.vertex_on_base && takes, ..*self }
     }
 
     /// The colour where its map and its mesh are white: the albedo a furnace takes.
@@ -1365,6 +1367,20 @@ mod tests {
 
     /// A row's `under=` colours a grey picture and leaves its bright colours their hue (the penguin coach: a slate body,
     /// a yellow face patch).
+    #[test]
+    fn a_colour_under_a_steep_line_never_blackens_its_dark_corners() {
+        // Freezeflame's snow terrace as cooked: a steep line, map and base both times the corners' colour.
+        let snow = ArtColour { gain: [7.311, 7.577, 8.0], base: [-6.137, -6.356, -6.622], vertex_on_map: true, vertex_on_base: true, detail: 1.0 };
+        let over = snow.over([0.30, 0.22, 0.10]);
+        for corner in [1.0, 0.8, 0.6, 0.4] {
+            let (was, is) = (snow.at([0.94; 3], [corner; 3]), over.at([0.94; 3], [corner; 3]));
+            assert!((0..3).all(|k| is[k] >= was[k]), "corner {corner}: {was:?} fell to {is:?}");
+        }
+        // A base that adds is the same at every corner, as it was.
+        let plain = ArtColour { vertex_on_base: true, vertex_on_map: true, base: [0.1; 3], ..ArtColour::MAP };
+        assert!(!plain.over([0.1; 3]).vertex_on_base);
+    }
+
     #[test]
     fn a_colour_under_the_art_turns_grey_and_keeps_yellow() {
         let art = ArtColour { gain: [0.969; 3], ..ArtColour::MAP }.over([0.0, 0.004, 0.075]);

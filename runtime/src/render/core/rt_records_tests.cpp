@@ -532,6 +532,15 @@ void the_live_colour() {
     bomb.metalness = 0.0f;
     const pbr::SurfaceNumbers paint = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
     expect(near(paint.base.x, 0.6f) && near(paint.base.y, 0.0f) && near(paint.base.z, 0.0f), "a paint gains what is seen, not what lay under black");
+    // A steep line keeps its zero: Freezeflame's snow terraces (a gain near the range's end over a base of -6) stay white.
+    pbr::SurfaceNumbers snow{};
+    snow.gain = {7.311f, 7.577f, 8.0f};
+    snow.base = {-6.137f, -6.356f, -6.622f};
+    const float mid[3] = {0.5f, 0.5f, 0.5f}, light[3] = {0.7f, 0.7f, 0.7f};
+    const pbr::SurfaceNumbers white = pbr::unpack_surface(rt_record_live(pbr::pack_surface(snow), mid, light));
+    const float texel = 0.94f;
+    expect(white.gain.x * texel + white.base.x >= snow.gain.x * texel + snow.base.x - 0.05f && white.gain.z * texel + white.base.z >= snow.gain.z * texel + snow.base.z - 0.05f,
+           "a lighter colour never darkens a steep line: " + std::to_string(white.gain.x * texel + white.base.x) + " and " + std::to_string(white.gain.z * texel + white.base.z));
 }
 
 // The Toads' cap (Kinopio.bdl Clothes_v): its first stage, clamp(2 (C0 + map^2)) over map 0, C0 by ColorChange.brk. The
