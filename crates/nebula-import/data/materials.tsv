@@ -2525,7 +2525,7 @@ afaf6aa5f0f543d0		not-drawn		verified		tripodbossbodyabloom/Bloom_Allow
 afe144ed3d0b7471		painted-metal		verified		cannonfortressplanet/pipe_v
 b03fc93c22043aac		grass	through=0,0,0	verified		astrodometower/DGrass00_v
 b044dc424da6e0c0		wood		verified		choochootrain/Wood_v +5
-b04ff9f1ab808b28		cotton	albedo=0.55,0.22,0.01	verified	C-08: the library's door is an open orange curtain in the game; the split reads its picture black through the door's vanishing mask, and black cloth drew it dull grey	astrolibrary/DoorDummyMat_v
+b04ff9f1ab808b28		cotton	open=DisappearDoor	verified	C-08: the library's door is an open orange curtain in the game; its art is that picture times a mask the game moves to take the door away, which stands closed over all of it at rest	astrolibrary/DoorDummyMat_v
 b0531525ea68be29		wood		verified		relayplanetelow/wood_low_v
 b05494f93154edd5		not-drawn		verified		astrodomekitchen/Shadow01_v_x
 b05f04cf62d27c99		not-drawn		verified		fullmoonplanetbloom/BloomMat
