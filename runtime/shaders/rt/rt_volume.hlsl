@@ -196,7 +196,7 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // over the point (a Kingfin's swim bubbles, an air bubble) stood for the surface 1500 units up: bright spikes in
     // the water's light and a mottled ceiling (RTAAA-028).
     if ((g_more.z & 4096u) != 0u) {
-        const float3 toward = rt_sun_traced() ? g_sun.xyz : dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
+        const float3 toward = rt_sun_traced() ? rt_sun_axis() : dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : float3(0.0f, 0.0f, 0.0f);
         if (dot(toward, toward) > 0.25f) {
             uint met;
             uint surface_item, surface_triangle;
