@@ -240,7 +240,7 @@ static const float kRodDense = 3.0f;                     // how dense over a way
 static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
 static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
-void rod_bodies(float3 dir, float far_) {
+void rod_bodies(float3 dir, float far_, float3 normal) {  // `normal`: of the surface seen there, `far_` away
     [loop] for (uint n = 0u; n < g_grid.w; ++n) {
         const uint record = g_glow.x + n * 48u;
         const uint3 words = RT_WIDE3(g_drops, record + 32u);
@@ -261,9 +261,12 @@ void rod_bodies(float3 dir, float far_) {
                 continue;
             }
             const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f);
-            // What stands behind a surface is hidden, by its middle line: a rod on a disc's other side bulged through it as a leaf. What
-            // stands over one is as bright as the whole rod: it runs solid over the hub it ends in.
-            const float inside = (nearest + half_ - enters) * smoothstep(-0.5f * r * taper, -0.25f * r * taper, far_ - nearest);
+            // What stands behind a surface is hidden, and what stands over one is as bright as the whole rod: it runs solid over the hub
+            // its end sinks into. A rod from the surface's other side counts by its middle line, or it bulged through a disc as a leaf.
+            const bool other_side = dot(rod.middle - dir * far_, normal) < 0.0f;
+            const float over = other_side ? smoothstep(-0.5f * r * taper, -0.25f * r * taper, far_ - nearest)
+                                          : smoothstep(0.0f, max(0.25f * half_, 1e-3f), far_ - enters);
+            const float inside = (nearest + half_ - enters) * over;
             if (!(inside > 0.0f)) {
                 continue;
             }
@@ -437,7 +440,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     [branch] if (view == 0u && g_grid.w != 0u) {
         const float3 behind = guide.a != 0.0f || g_item_map.Load(pixel).x == 0u ? place_at(pixel.xy) : float3(0.0f, 0.0f, 0.0f);
         const float far_ = length(behind);
-        rod_bodies(far_ > 0.0f ? behind / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f)), far_ > 0.0f ? far_ : kRtFarAway);
+        rod_bodies(far_ > 0.0f ? behind / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f)), far_ > 0.0f ? far_ : kRtFarAway,
+                   far_ > 0.0f ? rt_unoct(g_normals.Load(pixel).rg) : float3(0.0f, 0.0f, 0.0f));
     }
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
