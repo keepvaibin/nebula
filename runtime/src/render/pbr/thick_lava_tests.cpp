@@ -155,6 +155,23 @@ void the_relief_is_the_pictures() {
     const ThickLook near_ = shown(place_of(kLavaWord, 150.0f, 40.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f));
     const ThickLook far_ = shown(place_of(kLavaWord, 150.0f, 40.0f, {0.0f, 1.0f, 0.0f}, 60.0f, 0.0f));
     expect(near_.slope_lost < 1e-3f && far_.slope_lost > 0.02f, "what a wide pixel cannot show goes into the roughness");
+    // A picture laid six times as wide keeps its shape: the plates' slopes shrink with the square root at most.
+    const auto steep = [&](float wide, uint word) {
+        float sum = 0.0f;
+        for (int i = 0; i < 400; ++i) {
+            const float x = float(i % 20) * kRepeat * wide / 20.0f, z = float(i / 20) * kRepeat * wide / 20.0f;
+            ThickPlace p = place_of(word, x, z, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f);
+            p.uv = {x / (kRepeat * wide), z / (kRepeat * wide)};
+            p.over_u = {1.0f / (kRepeat * wide), 0.0f, 0.0f};
+            p.over_v = {0.0f, 0.0f, 1.0f / (kRepeat * wide)};
+            const float up = shown(p).normal.y;
+            sum += (1.0f - up * up) / (up * up);
+        }
+        return std::sqrt(sum / 400.0f);
+    };
+    const float own = steep(1.0f, kLavaWord), wide = steep(3.0f, kLavaWord);
+    expect(wide > 0.7f * own, "lava laid wide is not flat: " + std::to_string(wide) + " against " + std::to_string(own));
+    expect(!(steep(3.0f, kSlimeWord) > 0.7f * steep(1.0f, kSlimeWord)), "a relief that does not grow is refused");
 }
 
 void the_swell_is_thick() {

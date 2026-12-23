@@ -366,6 +366,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         [branch] if (thick) {
             if (rt_is_lava(m)) {
                 rt_paint_lava(m, liquid, paint);
+                relief_shade *= kLavaSun;
             } else {
                 const ThickPaint own = thick_paint(m.height, liquid, paint.colour, paint.rough);
                 paint.colour = own.colour;
@@ -422,12 +423,13 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 
         // Every class but a light's takes light and mirrors at its own roughness; a surface the game drew with its light in
         // its art is a plain one, its art de-lit by the cook.
-        // Lava is a lit crust with its own light over it (rt_apply.hlsl own_light), however bright: never the game's picture.
+        // Lava is a lit crust with its own light over it (rt_apply.hlsl own_light), however bright: never the game's picture,
+        // nor where it is a sky's (Melty Molten's two suns, whose smaller levels the game paints flat yellow).
         const bool lava = thick && rt_is_lava(m);
         class_ = lava ? kClassGloss : class_;
         const float shines = lava ? 0.0f : max(paint.emission.r, max(paint.emission.g, paint.emission.b));
         const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
-        const bool shows_itself = rt_shows_itself(class_, shines, w3.w, w0.y);
+        const bool shows_itself = !lava && rt_shows_itself(class_, shines, w3.w, w0.y);
         const uint shine = (w0.y & kItemSky) != 0u ? 0u : g_items.Load(at + 92u) >> 16u & 255u;  // the dome takes no coat
         class_ = rt_surface_class(class_, shows_itself, shine);
         const uint flags = ((w0.y & kItemLit) != 0u ? kSurfaceLit : 0u) | (shows_itself ? kSurfaceEmissive : 0u) |

@@ -31,6 +31,7 @@ inline uint thick_kind(uint height_word) {
 // and sinks in place. How long its waves are, how slow and how high is chosen for the eye: slower the thicker, and slight.
 struct ThickKind {
     float relief;    // units from its hollows to its ridges
+    float grows;     // the share of a repeat its relief is at least, to kThickGrown: a picture laid wide has as much shape
     float finest;    // the finest level of its picture the relief is read at: how round its ridges are
     float slopes;    // its picture's squared slope at that level, the mean over it (heights of 0 to 1 a repeat)
     float2 fades;    // how its levels past the finest lose that slope (thick_slopes_kept)
@@ -40,9 +41,11 @@ struct ThickKind {
     float repeat;    // units: a picture laid finer than this has its relief and its swell lowered with it (a miniature)
     float carry;     // how far the swell carries the picture along, times its height
 };
+static const float kThickGrown = 70.0f;  // units
 inline ThickKind thick_kind_of(uint kind) {
     ThickKind k;
     k.relief = 13.0f;
+    k.grows = 0.0f;
     k.finest = 2.0f;
     k.slopes = 190.0f;
     k.fades = float2(1.9f, 0.45f);  // measured on the swamp's picture
@@ -68,16 +71,18 @@ inline ThickKind thick_kind_of(uint kind) {
     }
     if (kind == kThickLava) {
         k.relief = 16.0f;
+        k.grows = 0.016f;
         k.finest = 1.0f;
         k.slopes = 150.0f;
         k.fades = float2(0.3f, 0.25f);  // both on LavaSun's height
-        k.swell = 4.0f;
+        k.swell = 4.8f;
         k.length_ = 1700.0f;
         k.seconds = 30.0f;
         k.carry = 2.0f;
     }
     if (kind == kThickLavaCrust) {
         k.relief = 18.0f;
+        k.grows = 0.016f;
         k.finest = 1.0f;
         k.slopes = 150.0f;
         k.fades = float2(0.3f, 0.25f);
@@ -273,7 +278,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         ThickKind kind = thick_kind_of(named);
         const float density = 0.5f * (dot(p.over_u, p.over_u) + dot(p.over_v, p.over_v));
         const float fit = saturate(1.0f / (kind.repeat * sqrt(max(density, 1e-20f))));
-        kind.relief *= fit;
+        kind.relief = max(kind.relief * fit, min(kind.grows / sqrt(max(density, 1e-20f)), kThickGrown));
         kind.swell *= fit;
         const ThickSteps foot = thick_steps(p);
         const ThickSwell swell = thick_swell(kind, p.place, p.smooth_, foot.across, foot.along, p.seconds);
