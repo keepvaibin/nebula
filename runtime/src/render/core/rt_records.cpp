@@ -386,8 +386,14 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     }
     // A paint whose painted reflection leads from its dark end to its colour (a warp pipe's near black to its green) was
     // cooked at the reflection's own level, about a half, and not at the dark end (art_split.rs at_level).
+    // One whose stages take a half off for what its reflections add was cooked with them at their level, about a quarter.
     float seen = 0.0f;
-    if (cooked.metalness <= 0.0f && rt_program_ramp(words, count, env)) {
+    if (cooked.metalness <= 0.0f && rt_program_sunk(words, count, env)) {
+        seen = 0.25f;
+        if (!rt_program_evaluate(words, count, env, seen, nullptr, was)) {
+            return cooked_record;
+        }
+    } else if (cooked.metalness <= 0.0f && rt_program_ramp(words, count, env)) {
         constexpr float kRampDark = 0.5f;
         float half[4];
         if (rt_program_evaluate(words, count, env, 0.5f, nullptr, half) &&

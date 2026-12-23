@@ -703,6 +703,51 @@ void the_two_colour_blend() {
            "planted: words that are no program change nothing");
 }
 
+// Bowser's Star Reactor's tube: its corners' colour and register 0 toward register 1 by a painted reflection, then their colour again by a second,
+// and a half off. The cook reads the reflections at their level; a register the game moves is taken over from there, not from the near black
+// that is left without them.
+void a_half_taken_off_for_the_reflections() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    std::vector<std::uint32_t> tube(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    tube[0] = 2u | 1u << 16u;  // two stages, one colour channel
+    for (int t = 1; t <= 4; ++t) {
+        tube[t] = 0x03020100u;
+    }
+    tube[5] = halves(-60, 57);
+    tube[6] = halves(-60, 0);
+    tube[7] = halves(-24, 150);
+    tube[8] = halves(33, 0);
+    tube[19] = 2u;  // channel 0: the corners' colour, unlit
+    std::uint32_t* stage = tube.data() + kRtProgramHeadWords;
+    for (std::uint32_t n = 0; n < 2u; ++n, stage += kRtProgramStageWords) {
+        stage[0] = 0u | 4u << 8u;
+        stage[1] = n == 0u ? 2u | 4u << 8u | 8u << 16u | 10u << 24u : 15u | 10u << 8u | 8u << 16u | 0u << 24u;
+        stage[2] = (n == 0u ? 0u : 2u << 8u) | 1u << 16u;
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+    }
+    expect(rt_program_sunk(tube.data(), tube.size(), 0u) && !rt_program_sunk(tube.data(), tube.size(), 1u), "the tube takes a half off for its map");
+    std::vector<std::uint32_t> whole = tube;
+    whole[kRtProgramHeadWords + kRtProgramStageWords + 2u] = 1u << 16u;
+    expect(!rt_program_sunk(whole.data(), whole.size(), 0u) && !rt_program_sunk(tube.data(), kRtProgramHeadWords, 0u), "none taken off, and no program");
+    std::array<std::uint32_t, 15> moved{};
+    moved[0] = 1u;
+    moved[1] = halves(-60, 87);
+    moved[2] = halves(-60, 0);
+    float file[4], live[4], bare[4];
+    expect(rt_program_evaluate(tube.data(), tube.size(), 0u, 0.25f, nullptr, file) && rt_program_evaluate(tube.data(), tube.size(), 0u, 0.25f, moved.data(), live) &&
+               rt_program_evaluate(tube.data(), tube.size(), 0u, 0.0f, nullptr, bare) && bare[1] < 0.6f * file[1],
+           "the tube evaluates, far darker without its reflections");
+    pbr::SurfaceNumbers s;
+    s.gain = {file[0], file[1], file[2]};
+    s.roughness = 0.5f;
+    const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), tube.data(), tube.size(), 0u, moved.data()));
+    expect(std::fabs(turned.gain.y + turned.base.y - live[1]) < 0.02f,
+           "the tube's green goes where the game sets it: " + std::to_string(turned.gain.y + turned.base.y) + " for " + std::to_string(live[1]));
+}
+
 // A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
 // tracer has the colour at the reflection's own level, as the cook has the file's, and not the dark end's.
 void a_ramp_between_two_colours() {
@@ -1100,6 +1145,7 @@ int main(int count, char** arguments) {
     no_unasked_light_change(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
+    a_half_taken_off_for_the_reflections();
     a_ramp_between_two_colours();
     a_plain_colour_under_grey_maps();
     the_look_of_a_record();
