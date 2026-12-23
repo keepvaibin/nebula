@@ -79,8 +79,8 @@ static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.0
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
 // A deep stone's mirror keeps this share of its own colours, the rest in the stone's hue (a blue sky on a ruby made it violet); the
-// sun stands white on its round (kDeepSpark of it) and weaker in the faces turned to it (kDeepFlash), in the shade too.
-static const float kDeepMirror = 0.05f, kDeepGlint = 0.1f, kDeepSpark = 45.0f, kDeepFlash = 12.0f, kDeepSparkSharp = 40.0f;
+// sun stands white in the faces turned to it, as a broad light (kDeepSpark of it), in the shade too.
+static const float kDeepMirror = 0.1f, kDeepGlint = 0.1f, kDeepSpark = 30.0f, kDeepSparkSharp = 10.0f;
 static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is a pane of two faces (rt_transmit.hlsl kThinGlass)
 // A cut stone's edges: where a facet turns from the eye its mirror rises past Schlick's, the light caught by the
 // bevels and the facets behind it (a sparkle, (1 - n.v)^4 of the rest of the mirror at kCrystalSparkle).
@@ -319,7 +319,7 @@ void clear_pixel(uint3 id, bool lone) {
     // Crystal by its facet's own normal (cut: each facet one flat mirror, as rt_transmit.hlsl bends the view through it);
     // the rest by the smooth surface where it faces the eye.
     const float3 face = dot(s.normal, look) < 0.0f ? s.normal : -s.normal;
-    const bool deep = crystal && rt_deep_stone(at);  // the ruby: each of its triangles a cut face, its mirror in its own hue
+    const bool deep = crystal && rt_deep_stone(at);  // the ruby: cut finer than its mesh, its mirror in its own hue
     const float3 facet = deep ? rt_deep_cut(item - 1u, g_item_map.Load(here).y, s.at, face).xyz : face;
     // A fall's sheet by its smooth shape, not its coarse facets (rt_transmit.hlsl shape_eye): the mirror lifted over it
     // and its strands laid by it.
@@ -452,8 +452,7 @@ void clear_pixel(uint3 id, bool lone) {
         if (deep) {
             const float3 art = rt_clear_art(at);
             r = lerp(rt_lum(r) * (art * art) / max(rt_lum(art * art), 1e-4f), r, kDeepMirror);
-            const float3 round_ = reflect(look, dot(s.smooth_, look) < 0.0f ? s.smooth_ : -s.smooth_), to_sun = rt_sun_about(n);
-            r += sun * (kDeepSpark * pow(saturate(dot(round_, to_sun)), kDeepSparkSharp) + kDeepFlash * pow(saturate(dot(dir, to_sun)), kDeepSparkSharp));
+            r += sun * (kDeepSpark * pow(saturate(dot(dir, rt_sun_about(n))), kDeepSparkSharp));
         }
     } else if (mode == kOpticGlass && !under_look) {
         r = max(r, glass_rim(c, turn, sun + sky));
