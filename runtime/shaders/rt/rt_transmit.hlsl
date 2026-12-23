@@ -1559,7 +1559,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 RtGridWhole lamps = rt_grid_whole_begin(last.l.h.at, last.l.h.ns, true);
                 const bool one_lamp = way_kind == kWayWater;
                 const uint turns = lit ? 0u : one_lamp ? 1u : lamps.run.y;
-                const uint lamp_self = last.l.h.glow_body ? last.l.h.slot : 0xFFFFFFFFu;
+                const uint lamp_self = rt_hit_self(last.l.h);
                 [loop] for (uint k = 0u; k <= turns; ++k) {
                     const bool sun_turn = k == turns;
                     float3 light = float3(0.0f, 0.0f, 0.0f), ray_from = sun_from, ray_dir = toward;
