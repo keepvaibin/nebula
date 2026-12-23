@@ -2342,6 +2342,17 @@ void RenderCore::rt_water_vis() {
     for (const auto& draw : rt_->frame_clear_draws) {
         rt_water_vis_items_.push_back(draw.first);
     }
+    // A solid drawn after the tracer's point stands in no depth the tracer reads. It is drawn here with them and named as nothing: the
+    // glass behind it is not seen. Without it the clear layer lay over such a wall, and a caged globe showed through it (row 690).
+    // Only in a frame whose clear layer holds no water, falls or drops: a picture with water in it is as it was, to the pixel.
+    if (!rt_->frame_water_clear) {
+        for (const std::uint32_t solid : rt_->frame_later_solids) {
+            rt_water_vis_items_.push_back(solid);
+            if (solid < rt_->frame_vis_items.size()) {
+                rt_->frame_vis_items[solid] = 0u;
+            }
+        }
+    }
     std::sort(rt_water_vis_items_.begin(), rt_water_vis_items_.end());
     rt_water_vis_items_.erase(std::unique(rt_water_vis_items_.begin(), rt_water_vis_items_.end()), rt_water_vis_items_.end());
     walk_water_vis();
@@ -2677,6 +2688,21 @@ void RenderCore::rt_review_hidden() {
             rt_->frame_fades[1] += drawn == core::RtFadeDraw::Early ? 1u : 0u;
             return drawn;
         };
+        // A goo's body (a record of dark matter) drawn by its far wall: drawn by its near side (core::rt_near_side). With the flat
+        // lines in front of it left out, what stands in the goo was seen bare before that far wall (Bowser's drum, row 310).
+        const auto goo_hull = [&](const NebulaFrameItem& item) {
+            const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
+            if (core::rt_near_side(state) == state || (state & kRtDepthWrite) == 0u || (item.flags & kRtItemNotPlaced) != 0u ||
+                item.mesh >= registries_.mesh_count()) {
+                return false;
+            }
+            const std::uint32_t record = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh)).surface.record;
+            if (record == core::RtRecordUse::kNoRecord) {
+                return false;
+            }
+            const std::uint32_t height = core::rt_surfaces().record(record).words[15];
+            return (height & 0xFFFFu) == pbr::kNoHeight && (height >> 16u & 15u) == 3u;  // rt_thick.hlsli kThickDarkMatter
+        };
         const auto solid_ahead = [&](const NebulaFrameItem& item, std::uint32_t p) {
             const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
             const std::uint32_t camera = item.block < walk_.now->block_camera.size() ? walk_.now->block_camera[item.block] : NEBULA_NONE32;
@@ -2708,6 +2734,9 @@ void RenderCore::rt_review_hidden() {
                         }
                     } else if (draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u && solid_ahead(list.items[i], p)) {
                         rt_->frame_early_items.push_back(i);
+                    }
+                    if (draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u && goo_hull(list.items[i])) {
+                        rt_->frame_solid_site.push_back(i);
                     }
                     continue;
                 }
@@ -3200,7 +3229,7 @@ gpu::Pipeline* RenderCore::rt_solid_pipeline(std::uint32_t id, const core::Pipel
     auto [it, added] = rt_solid_ids_.try_emplace(id, NEBULA_NONE32);
     if (added) {
         NebulaPipelineDesc desc = entry.desc;
-        desc.state = core::rt_solid_state(desc.state);
+        desc.state = core::rt_solid_state(core::rt_near_side(desc.state));
         it->second = registries_.pipeline_register(desc, entry.inputs.data());
     }
     if (it->second >= registries_.pipeline_count()) {
@@ -4140,7 +4169,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_water_words.clear();
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
+    rt_->frame_later_solids.clear();
     rt_->frame_water_drawn = false;
+    rt_->frame_water_clear = false;
     rt_->frame_falls.clear();
     rt_->frame_hidden_traced.clear();
     rt_->frame_fur_shapes.clear();
@@ -4433,7 +4464,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // A surface blended only for a fade the game is not making now is a solid here as it is in the raster (rt_review_hidden).
             const core::PipelineEntry& drawn_by = registries_.pipeline(item.pipeline);
             const std::uint32_t drawn_state = !program_written(drawn_by.desc.vertex) && rt_solid_site(i)
-                                                  ? core::rt_solid_state(drawn_by.desc.state)
+                                                  ? core::rt_solid_state(core::rt_near_side(drawn_by.desc.state))
                                                   : drawn_by.desc.state;
             const bool blended = (drawn_state & kRtBlendBits) != 0u || (drawn_state & kRtDepthWrite) == 0u;
             // An opaque draw after the tracer's point is drawn by the game over the traced picture, but it is a solid of
@@ -4619,6 +4650,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                         rt_->frame_skins.push_back(skin);
                         rt_->frame_clear_draws.emplace_back(i, skin.key);  // its sprites left out once its structure is built
+                        rt_->frame_water_clear = true;
                         ++rt_->frame_blended;
                         ++rt_->frame_site_water;
                         ++rt_->frame_bubble_draws;
@@ -4673,6 +4705,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 continue;  // the sky's dome drawn again after the point (it stands once, from before it), water drawn
                            // opaque after it, or bare glass drawn opaque after it
+            }
+            if (later && !blended && !second) {
+                rt_->frame_later_solids.push_back(i);
             }
             if (second && ((state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u || (state >> 15u & 3u) == NEBULA_CULL_ALL)) {
                 ++rt_->frame_left[2];
@@ -5045,6 +5080,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // draws listed here alone (rt_water_vis), so one left out of them is traced nowhere the eye looks.
                     // No painted film is laid over a traced bubble.
                     rt_->frame_clear_draws.emplace_back(i, skin.key);
+                    rt_->frame_water_clear = true;
                     rt_->frame_water_drawn = rt_->frame_water_drawn || site_water;  // the sea by code is water as a mesh of it is: its waves run
                     ++rt_->frame_blended;
                     ++rt_->frame_site_water;
@@ -5214,6 +5250,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 solid_gem || core::rt_clear_layer_draw(second, blended, later_clear, water_body, framed_glass, rt_class_clear(look_class));
             if (clear_draw) {
                 rt_->frame_water_drawn = rt_->frame_water_drawn || look_class == kRtClassWater;
+                rt_->frame_water_clear = rt_->frame_water_clear || water_body || rt_class_water(look_class);
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
             }
@@ -6064,7 +6101,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 skin.mask |= solid_gem ? rt::kMaskBlended : 0u;
                 // Its faces as its material culls them, as a placed draw's below: a one-sided skinned leaf or cloth is
                 // met from its drawn side alone (101410: fluffleaf's cards folded back on themselves, both faces met).
-                skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, solid_gem || (second && rt_class_clear(look_class)));
+                skin.faces = rt::faces_of_cull((rt_solid_site(i) ? core::rt_near_side(program.state) : program.state) >> 15u & 3u, solid_gem || (second && rt_class_clear(look_class)));
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 skin.mirror_view = mirror_view;
@@ -6086,7 +6123,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // back of a one-sided draw, as Beach Bowl's ground seen from behind in front of the far sea.
             // Water, falling water and glass of the second layer are an interface a ray meets from either side (the
             // camera under the sea, a glass shell's far wall): both faces, their back-face twins left out (RtLook::twin).
-            instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, solid_gem || (second && rt_class_clear(look_class)));
+            instance.faces = rt::faces_of_cull((rt_solid_site(i) ? core::rt_near_side(program.state) : program.state) >> 15u & 3u, solid_gem || (second && rt_class_clear(look_class)));
             // A model's water (not falling water: no ring body is a fall) gives a pool's or an area's traced rings their
             // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body). A wall of the water's model is no
             // body's surface: it stays (Beach Bowl's cup, whose gaps the curtain round it was drawn over).
