@@ -156,10 +156,11 @@ inline float ice_lit_kept(float way) {
 inline float ice_lit(float kept) {
     return saturate(2.0f * kept - 1.0f);
 }
-// Frosted ice: pale in its register's hue, whiter where its streaks are light (`level` their picture, 0 to 1: most of it is light, dark
-// in its scratches). From the bare register up, its scratches stood dark in it and it read as grey marble.
+static const float kIceFrostMirror = 0.3f;  // the share of its light that frosted ice mirrors, as a slab does (kIceMirrorShown); the rest is its white
+// Frosted ice: its register's own colour, whiter where its streaks are light (`level` their picture, 0 to 1). White all over (from 0.45 up
+// to 0.95) it was a matt slab in which no mirror showed; from the bare register up its scratches read as grey marble.
 inline float3 ice_frost(float3 own, float level) {
-    const float white = 0.45f + 0.5f * sqrt(saturate(level));
+    const float white = 0.25f + 0.6f * saturate(level);
     const float most = max(max(own.x, max(own.y, own.z)), 1e-3f);
     const float3 pale = lerp(own / most, float3(1.0f, 1.0f, 1.0f), 0.6f) * 0.98f;
     return float3(ice_opened(lerp(own.x, pale.x, white)), ice_opened(lerp(own.y, pale.y, white)), ice_opened(lerp(own.z, pale.z, white)));
