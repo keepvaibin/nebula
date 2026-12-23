@@ -118,10 +118,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     // even light (rt_reflect_out.hlsl) and I by what its body and its far side send back of it (rt_apply.hlsl).
     PbrSurface made = shade_surface_of(shade_material(float3(0.5f, 0.5f, 0.5f), rough, 0.0f, kShadeIorDefault, float3(0.0f, 0.0f, 0.0f), kShadeBehindOpaque));
     const RtLook eye = rt_look(float3(0.0f, 0.0f, 0.0f), normalize(rt_eye_ray(g_ray, float2(id.xy) + 0.5f)), kRefReach, abs(g_ray.x), kClearFaces, false);
-    float eye_metal = 0.0f;
     if (eye.hit && eye.h.item + 1u == item) {
         made = rt_hit_surface(eye.h, false);
-        eye_metal = eye.h.metal;
     }
     const PbrLook on_mirror = rt_item_look(g_at.x + (max(item, 1u) - 1u) * kItemBytes, made, -dot(mirror_n, look_along), 0.0f, kRtFlat);
     const PbrLook on_body = rt_item_look(g_at.x + (max(item, 1u) - 1u) * kItemBytes, made, -dot(s.smooth_, look_along), 0.0f, kRtFlat);
@@ -189,7 +187,6 @@ void main(uint3 id : SV_DispatchThreadID) {
             mirror_choose(made, on_mirror, rt_random(seed), lobe, share);
             const float3 dir0 = lobe < 0.03f ? reflect(look_along, mirror_n) : rt_ggx_way_random(mirror_n, -look_along, s.normal, lobe * lobe, kRefLobeDraws, seed);
             const float3 dir = dot(dir0, s.normal) <= 0.0f ? reflect(dir0, s.normal) : dir0;
-            g_mirror_metal = eye_metal;
             r_sum += share * ref_path(s.at + mirror_n * s.skin, dir, lobe, false, 1.0f - shade_lamp_share(true, lobe), seed) +
                      lamp.mirrors / mirror_albedo;
         }

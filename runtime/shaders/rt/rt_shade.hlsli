@@ -16,7 +16,6 @@
 #include "rt_common.hlsli"
 #include "shade_core.hlsli"
 #include "rt_environment.hlsli"
-#include "rt_varnish.hlsli"
 #include "rt_offset.hlsli"
 #include "rt_grid_draw.hlsli"
 #include "../pbr/surface_record.hlsli"
@@ -1778,11 +1777,7 @@ float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, fl
     } else {
         lights += (pbr_light_coat(lit, wide, v, l) + pbr_light_mirror(lit, wide, v, l)) * square;
     }
-    float3 seen = o;
-    [branch] if (!given) {
-        const float3 way = reflect(-h.view, h.ns);
-        seen = d + (lighting ? o : rt_varnish_sky(rt_environment_sky(g_wrap, way, s.roughness), rt_sky_glow(way), h.metal) * rt_open_share(o));
-    }
+    const float3 seen = given ? o : d + (lighting ? o : rt_environment_sky(g_wrap, reflect(-h.view, h.ns), s.roughness) * rt_open_share(o));
     const float3 light = d + o;
     float3 rear = o;
     [branch] if (rt_has_rear(look)) {
