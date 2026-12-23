@@ -163,12 +163,14 @@ void its_light_is_the_games_and_never_more_than_came() {
     for (int i = 0; i <= 20; ++i) {
         const float a = float(i) / 20.0f, r = ice_skin_rough(a), turned = ice_crack(a);
         expect(r >= 0.03f && r <= 0.10f, "its skin is clear ice's");
-        expect(turned >= 0.0f && turned <= 0.334f, "a crack turns back a third at the most");
+        expect(turned >= 0.0f && turned + kIceMirrorShown <= 0.46f, "a crack turns back a half at the most");
     }
+    expect(ice_taken(0.0f) == 1.0f && ice_taken(kIceOpenReach) == 0.0f && ice_taken(60.0f) > 0.6f && ice_taken(150.0f) < 0.3f, "what stands on it is dark about its foot alone");
+    expect(ice_through_open(1.0f) == 1.0f && ice_through_open(0.5f) < 0.75f, "and the look through it with it");
     expect(ice_bend(0xFFFFu | kIceClear << 16u | 31u << 20u, 1.0f) == 2.0f && ice_bend(0xFFFFu, 1.0f) == 0.0f, "how far a level moves the read is the row's");
     const float3 shade = ice_light(float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), -1.0f);
     const float3 sun = ice_light(float3(1.0f, 1.0f, 1.0f), float3(1.0f, 1.0f, 1.0f), float3(0.0f, 0.0f, 0.0f), 1.0f);
-    expect(shade.x > 0.15f && near(sun.x, 1.0f, 1e-5f), "in shadow it is not black, in the sun it has the sun's light and no more");
+    expect(shade.x > 0.1f && shade.x < 0.25f && near(sun.x, 1.0f, 1e-5f), "in shadow it is not black, in the sun it has the sun's light and no more");
 }
 void only_ice_is_ice() {
     expect(ice_kind(0xFFFFu | kIceClear << 16u) == kIceClear && ice_kind(0xFFFFu | kIceWhite << 16u | 31u << 25u) == kIceWhite, "ice's words name ice");
