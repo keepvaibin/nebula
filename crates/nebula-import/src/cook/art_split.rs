@@ -293,30 +293,15 @@ impl Arena {
     }
 }
 
-/// A colour with the brightness of `held` (its strongest channel) and, where the console's clamp washed it out, the hue of
-/// `open`, the same colour before the clamp. The clamp stops a channel at a time: most programs of the game double the
-/// art, red reaches 1 first and green and blue catch up, so a skin painted bright came out even white, and gold silver.
-/// On the console the light is under full and the player sees the hue; a surface's own colour has to keep it. A colour the
-/// clamp leaves saturated is not washed out: it is the yellow the game shows, and its hue before the clamp is an orange it
-/// never does.
+/// A colour with the brightness of `held` (its strongest channel) and the hue of `open`, the same colour before the
+/// console's clamp. The clamp stops a channel at a time: most programs of the game double the art, red reaches 1 first
+/// and green and blue catch up, so a skin painted bright came out even white, and gold silver. On the console the light
+/// is under full and the player sees the hue; a surface's own colour has to keep it.
 pub fn hue_kept(held: [f64; 3], open: [f64; 3]) -> [f64; 3] {
     let strongest = |c: [f64; 3]| c[0].max(c[1]).max(c[2]);
     let (to, from) = (strongest(held), strongest(open));
-    if from <= 1.0 || to <= 0.0 {
-        return held;
-    }
-    let saturation = 1.0 - held[0].min(held[1]).min(held[2]) / to;
-    let seen = ((saturation - WASHED) / (PURE - WASHED)).clamp(0.0, 1.0);
-    std::array::from_fn(|c| {
-        let painted = open[c] * to / from;
-        painted + (held[c] - painted) * seen
-    })
+    if from <= 1.0 || to <= 0.0 { held } else { open.map(|v| v * to / from) }
 }
-
-/// A clamped colour under the one saturation has the hue it was painted, over the other the hue the clamp left, and
-/// between them part of each.
-const WASHED: f64 = 0.6;
-const PURE: f64 = 0.9;
 
 fn wrapped(v: f64) -> f64 {
     v - (v * 255.0 / 256.0).floor() * 256.0 / 255.0
@@ -1723,18 +1708,6 @@ mod tests {
     }
 
     const ART: [u8; 4] = [15, 8, 10, 15]; // map times light
-
-    #[test]
-    fn a_washed_out_clamp_gets_its_hue_back_and_a_saturated_one_keeps_it() {
-        // Skin painted bright: the clamp leaves it even, so the painted hue returns at the clamped brightness.
-        let skin = hue_kept([1.0, 1.0, 0.88], [1.6, 1.04, 0.88]);
-        assert!(skin[0] == 1.0 && (skin[1] - 0.65).abs() < 1e-9 && (skin[2] - 0.55).abs() < 1e-9, "{skin:?}");
-        // A yellow plate whose red passes white: the game shows yellow, never the orange under the clamp.
-        assert_eq!(hue_kept([1.0, 0.9, 0.0], [1.3, 0.9, 0.0]), [1.0, 0.9, 0.0]);
-        // Between the two, part of each.
-        let part = hue_kept([1.0, 1.0, 0.25], [2.0, 1.0, 0.25]);
-        assert!(part[1] > 0.5 && part[1] < 1.0, "{part:?}");
-    }
 
     #[test]
     fn an_added_reflection_leaves_the_art_alone() {
