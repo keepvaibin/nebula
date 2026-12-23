@@ -688,11 +688,11 @@ void the_decals() {
     const PbrDecalSurface left = pbr_decal_apply(d, at(-0.56f, 0.34f), s);
     expect(right.n.x < -0.2f && left.n.x > 0.2f && std::fabs(right.n.x + left.n.x) < 1e-5f && tip.n.z > 0.2f && std::fabs(dot(right.n, right.n) - 1.0f) < 1e-5f,
            "a print's walls lean toward its middle: " + std::to_string(right.n.x) + " " + std::to_string(left.n.x) + " " + std::to_string(tip.n.z));
-    // One sole with a notch at its heel's end, its floor standing up a little in the treads.
-    const float notch = pbr_decal_print(float2(0.0f, -0.85f)), by_it = pbr_decal_print(float2(0.45f, -0.7f)), beside = pbr_decal_print(float2(0.9f, -0.75f));
-    const float tread = pbr_decal_print(float2(0.0f, 0.0f)), groove = pbr_decal_print(float2(0.0f, 0.28f));
-    expect(notch == 0.0f && by_it > 0.0f && beside == 0.0f && tread > 0.65f && tread < 0.75f && groove > 0.999f,
-           "a notched sole with treads: " + std::to_string(notch) + " " + std::to_string(by_it) + " " + std::to_string(tread) + " " + std::to_string(groove));
+    // One sole, whole at its heel's end, its floor standing up a little in the line before the heel.
+    const float end = pbr_decal_print(float2(0.0f, -0.7f)), beside = pbr_decal_print(float2(0.9f, -0.75f));
+    const float line = pbr_decal_print(float2(0.0f, -0.4f)), floor_ = pbr_decal_print(float2(0.0f, 0.0f));
+    expect(end > 0.9f && beside == 0.0f && line > 0.65f && line < 0.75f && floor_ > 0.999f,
+           "a whole sole with a line before its heel: " + std::to_string(end) + " " + std::to_string(line) + " " + std::to_string(floor_));
     // What it leaves alone: outside its box, a wall the box reaches over, a print of no strength, one of no look.
     PbrDecalSurface wall = s;
     wall.n = {1.0f, 0.0f, 0.0f};
@@ -711,7 +711,7 @@ void the_decals() {
     half.look.w = 0.5f;
     const PbrDecalSurface halved = pbr_decal_apply(half, at(0.0f, 0.34f), s);
     expect(std::fabs(halved.albedo.x - 0.425f) < 1e-5f && std::fabs(halved.roughness - 0.625f) < 1e-5f, "half a print's strength makes half its change");
-    std::printf("the decals: the floor %.3f %.3f, the walls lean %.3f %.3f, the tip %.3f, a tread %.3f\n", floor.albedo.x, floor.roughness, right.n.x, left.n.x, tip.n.z, tread);
+    std::printf("the decals: the floor %.3f %.3f, the walls lean %.3f %.3f, the tip %.3f, the heel line %.3f\n", floor.albedo.x, floor.roughness, right.n.x, left.n.x, tip.n.z, line);
 }
 
 // Every written site material ends in native_ps (materials/native_material.hlsli): its light reaches a wide target
