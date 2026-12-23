@@ -232,6 +232,8 @@ void reflect_at(uint2 px, int2 size) {
     if (look_.hit) {
         float3 o = rt_sky_about(look_.h.ns), lamps = float3(0.0f, 0.0f, 0.0f);
         bool shown = false;  // `lamps` is known
+        s_rt_lobe_wide = roughness >= 0.03f ? 2.0f * roughness * roughness : 0.0f;  // a normal's turn turns the way by twice as much
+        s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 0.0f);
         if (look_.faces == 0u) {
             // A thing met first (no clear face before it) takes all the light the frame before's picture had on it, the lamps' and the
             // bounce's in one; else the radiance cache's or the open sky's, with the grid's lamps. The two are told apart by the cache's:
@@ -241,8 +243,12 @@ void reflect_at(uint2 px, int2 size) {
             if (rt_sharc_find(look_.h.at, look_.h.ns, seed, known)) {
                 o = known;
             }
-            shown = (g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, look_.h, known);
-            if (shown) {
+            // Where the lobe is wider at the thing than its cell, the pixel is a mean over more than the cell is: the sun and the lamps are the cell's.
+            // A smooth mirror shows a shadow's own edge, and casts its rays.
+            if (s_rt_lobe_wide * look_.far_ > rt_sharc_size(rt_sharc_level(rt_sharc_world(look_.h.at))) && rt_hit_direct_known(look_.h, lamps)) {
+                shown = true;
+            } else if ((g_pass.z & 1u) != 0u && rt_screen_cache_before(g_guide_before, g_shown_before, look_.h, known)) {
+                shown = true;
                 o = min(o, known);
                 lamps = known - o;
             }
@@ -267,12 +273,13 @@ void reflect_at(uint2 px, int2 size) {
                 o = sky;
             }
         }
-        s_rt_lobe_wide = roughness >= 0.03f ? 2.0f * roughness * roughness : 0.0f;  // a normal's turn turns the way by twice as much
+        const float4 sun_known = s_rt_sun_seen;  // (the thing met's, not that of what a metal of it mirrors)
         [loop] for (uint shade = first; shade < 2u; ++shade) {
             const bool metal_hit = shade == 1u;
             if (metal_hit) {
                 bounce = look_.h;  // (a struct is chosen by assignment: HLSL's ?: takes numbers alone)
             }
+            s_rt_sun_seen = metal_hit ? sun_known : float4(0.0f, 0.0f, 0.0f, 0.0f);
             const float3 sent = rt_hit_radiance_with(bounce, rt_sun_solid() | (metal_hit ? kRtShadeSunRay | kRtShadeLightRay | given : kRtShadeSunRay | kRtShadeLighting | kRtShadeLampsShown),
                                                      metal_hit ? o : bounce_o, metal_hit && shown, lamps, seed);
             if (metal_hit) {

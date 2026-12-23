@@ -2649,6 +2649,60 @@ bool the_strongest_lamps_are_kept() {
     return ok;
 }
 
+// The way the sky's mean is counted about (rt_sky_axis_step): the player runs round a small planet under a sky that is bright on one side, his up
+// turning once round the world. The mean counted (cosine-weighted, as rt_count_dome_directions) and with it the even light that is added to the drawn
+// sky's (rt_stage_light: what is wanting to the open stage's least) are the same all the way; about his up as it stands, the fault, they are not.
+bool the_sky_is_counted_about_one_axis(bool blind) {
+    constexpr std::uint32_t kStage = 0x2822383Eu, kSteps = 600u;
+    RtSkyAxis axis;
+    float least = 1e9f, most = 0.0f;
+    for (std::uint32_t step = 0u; step < kSteps; ++step) {
+        const float turn = 6.2831853f * static_cast<float>(step > kRtSkyAxisSteps ? step - kRtSkyAxisSteps : 0u) / static_cast<float>(kSteps - kRtSkyAxisSteps);
+        const float up[3] = {std::sin(turn), std::cos(turn), 0.0f};
+        rt_sky_axis_step(axis, kStage, step, up);
+        const float* about = blind ? up : axis.way;
+        // A sky of 0.2 over the level and black under it: what a face turned to `about` takes of it is that by (1 + its height) / 2.
+        const float glow = std::max(kRtOpenShare - 0.2f * (0.5f + 0.5f * about[1]), 0.0f);
+        least = std::min(least, glow);
+        most = std::max(most, glow);
+    }
+    std::printf("the sky's even light as he runs round a planet%s: %.3f to %.3f\n", blind ? " (the fault)" : "", static_cast<double>(least), static_cast<double>(most));
+    return most - least < 1e-5f;
+}
+// When it is taken: thirty steps into a stage, by the world's steps; from a new stage's own start though the list still named the last one's steps; one no
+// up is named on waits for it.
+bool the_skys_axis_is_the_stages_start() {
+    bool ok = true;
+    const float over[3] = {0.0f, 2.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f}, none[3] = {0.0f, 0.0f, 0.0f};
+    RtSkyAxis a;
+    rt_sky_axis_step(a, 7u, 0u, none);
+    ok &= expect(a.way[1] == 0.0f && !a.held, "no up is named: no axis, nothing is counted");
+    rt_sky_axis_step(a, 7u, 40u, none);
+    rt_sky_axis_step(a, 7u, 41u, over);
+    ok &= expect(a.held && a.way[1] == 1.0f, "the first up named after thirty steps is taken, to one's length");
+    rt_sky_axis_step(a, 7u, 900u, side);
+    ok &= expect(a.way[0] == 0.0f && a.way[1] == 1.0f, "and kept");
+    rt_sky_axis_step(a, 7u, 3u, side);
+    ok &= expect(a.way[1] == 1.0f, "a life lost on the stage: its sky is the same");
+    rt_sky_axis_step(a, 8u, 5000u, over);  // the last stage's steps and up
+    rt_sky_axis_step(a, 8u, 1u, side);
+    ok &= expect(!a.held && a.way[0] == 1.0f, "a new stage: its own, from its own first step");
+    for (std::uint32_t s = 2u; s <= 31u; ++s) {
+        rt_sky_axis_step(a, 8u, s, s < 20u ? over : side);
+    }
+    ok &= expect(a.held && a.way[0] == 1.0f, "held where he stands after thirty steps");
+    RtSkyAxis fast, slow;
+    for (std::uint32_t frame = 0u; frame < 400u; ++frame) {  // his up turns from the first step; 240 and 30 pictures a second
+        const auto at = [](std::uint32_t s, float (&way)[3]) { way[0] = std::sin(0.01f * static_cast<float>(s)); way[1] = std::cos(0.01f * static_cast<float>(s)); way[2] = 0.0f; };
+        float way[3];
+        at(frame / 4u, way);
+        rt_sky_axis_step(fast, 9u, frame / 4u, way);
+        at(frame * 2u, way);
+        rt_sky_axis_step(slow, 9u, frame * 2u, way);
+    }
+    return ok && expect(fast.held && slow.held && std::fabs(fast.way[0] - slow.way[0]) < 1e-6f, "the same at 30 and at 240 pictures a second");
+}
+
 // The traced water's time: it went nowhere, set by nothing, until a live run's judge told it (W5b).
 bool the_water_goes_by_the_stages_time() {
     bool ok = true;
@@ -3044,6 +3098,48 @@ bool the_guides_are_made_when_asked() {
     ++world.frame_index;
     const RtFrameReport after = walk.frame(world.input());
     ok &= expect(!after.guides && walk.image(RtRes::RrDiffuse) == rt::kNoImage, "no longer asked: its images go");
+    walk.stop();
+    return ok;
+}
+
+// The open sky's albedo for an outside denoiser is what stands in the finished picture there (rt_light_boundary.hlsl): the way to light
+// writes into the frame's own guide, which is handed over again as it was. A frame without guides binds none.
+bool the_open_sky_is_its_own_albedo() {
+    bool ok = true;
+    rt::fake::ScopedRtOn on;
+    rt::fake::reset_log();
+    World world;
+    RtWalk walk;
+    ok &= expect(walk.start(nullptr, nullptr), "the walk starts");
+    walk.want(1u, triangle_mesh(0x10000u));
+    walk.want(2u, triangle_mesh(0x20000u));
+    for (const bool asked : {true, false, true}) {
+        ++world.frame_index;
+        RtFrameInput in = world.input();
+        in.guides = asked;
+        const RtFrameReport report = walk.frame(in);
+        ok &= expect(report.factor && report.guides == asked, "the frame is traced");
+        std::vector<RtUpload> uploads;
+        RtLightInput light;
+        light.commands = in.commands;
+        light.descriptors = in.descriptors;
+        light.frame_slot = in.frame_slot;
+        light.frame_index = in.frame_index;
+        light.scene.picture.texture = &world.depth;
+        light.scene.width = light.scene.image_width = light.scene.output_width = in.width;
+        light.scene.height = light.scene.image_height = light.scene.output_height = in.height;
+        light.allocate = [&uploads, inner = in.allocate](std::size_t bytes, std::size_t alignment) {
+            uploads.push_back(inner(bytes, alignment));
+            return uploads.back();
+        };
+        rt::DenoiseGuides guides;
+        guides.diffuse_albedo = report.guide_textures[0];
+        ok &= expect(walk.light_to_denoiser(light, guides) && guides.light != nullptr && uploads.size() == 1u, "the picture goes to light");
+        RtPassConstants pc{};
+        std::memcpy(&pc, uploads.front().cpu, sizeof(pc));
+        ok &= expect(((pc.pass[1] & 8u) != 0u) == asked, "the albedo is bound where this frame made one");
+        ok &= expect(guides.diffuse_albedo == report.guide_textures[0], "and is handed over as it was");
+    }
     walk.stop();
     return ok;
 }
@@ -4960,6 +5056,9 @@ int main(int argc, char** argv) {
     ok &= a_still_view_is_held_anywhere();
     ok &= the_frame_before_is_found_from_this_frames_eye();
     ok &= the_water_goes_by_the_stages_time();
+    ok &= expect(the_sky_is_counted_about_one_axis(false), "what the sky gives is the sky's, wherever he stands");
+    ok &= expect(!the_sky_is_counted_about_one_axis(true), "counted about his up as it stands: refused");
+    ok &= the_skys_axis_is_the_stages_start();
     ok &= the_histories_hold_their_seconds_at_any_rate();
     ok &= the_clear_layer_is_checkered_below_high();
     ok &= the_cache_traces_1440ps_paths_at_4k();
@@ -4972,6 +5071,7 @@ int main(int argc, char** argv) {
     ok &= the_denoiser_reads_only_its_own_history();
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
+    ok &= the_open_sky_is_its_own_albedo();
     ok &= raw_signals_hold_no_filters_history();
     ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= the_signals_go_raw_only_with_the_guides();

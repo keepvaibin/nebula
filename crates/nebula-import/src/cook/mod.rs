@@ -92,6 +92,7 @@ pub mod surface_shader;
 pub mod table_columns;
 pub mod texture;
 pub mod thp;
+pub mod undither;
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};

@@ -1379,6 +1379,8 @@ if(Python3_EXECUTABLE)
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/rt_verify_test.py")
         add_test(NAME galaxy_rt_shimmer_judge_tests
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/shimmer_judge_test.py")
+        add_test(NAME galaxy_rt_patterns_tests
+            COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/patterns_test.py")
         add_test(NAME galaxy_rt_visual_loop_tests
             COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_verify/tests/visual_loop_test.py")
         add_test(NAME galaxy_rt_visual_audit_tests

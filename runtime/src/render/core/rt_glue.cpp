@@ -3369,6 +3369,22 @@ static bool rt_item_in_air(const NebulaFrameList& list, const NebulaFrameItem& i
            std::uint64_t{item.ring_at} + core::kParticleShapeRows <= list.instance_row_count && core::rt_run_in_air(list.instance_rows[item.ring_at]);
 }
 
+void RenderCore::rt_white_reset() noexcept {
+    if (rt_ != nullptr) {
+        rt_->frame_white.clear();
+    }
+}
+
+void RenderCore::rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const {
+    if (rt_ == nullptr || count < kRtParticleSubstanceRow + 4u ||
+        std::find(rt_->frame_white.begin(), rt_->frame_white.end(), index) == rt_->frame_white.end()) {
+        return;
+    }
+    lit.assign(rows, rows + count * 4u);
+    core::rt_white_water_rows(lit.data() + kRtParticleSubstanceRow * 4u, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+    rows = lit.data();
+}
+
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     rt_->frame_sprites.clear();
     rt_->frame_bubble_sprites.clear();
@@ -3406,6 +3422,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
             std::uint32_t alpha_mode = 0u, flags = 0u;
             core::RtSpriteLight light;
+            const bool white = effect != nullptr && effect->white;
             if (item.constants < list.constants_count && list.constants != nullptr) {
                 const NebulaFrameConstants& constants = list.constants[item.constants];
                 if (constants.rows != nullptr && constants.vertex_rows + constants.pixel_rows > kRtParticleParamsRow) {
@@ -3414,22 +3431,37 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                     flags = std::isfinite(params[2]) && params[2] > 0.0f ? static_cast<std::uint32_t>(params[2]) : 0u;
                 }
                 if (constants.rows != nullptr && constants.vertex_rows + constants.pixel_rows >= kRtParticleSubstanceRow + 4u) {
-                    light = core::rt_sprite_light(constants.rows[kRtParticleSubstanceRow], eye.data());
+                    float lit[16];
+                    std::memcpy(lit, constants.rows[kRtParticleSubstanceRow], sizeof(lit));
+                    if (white) {
+                        core::rt_white_water_rows(lit, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+                        rt_->frame_white.push_back(item.constants);  // the raster draws it by the same light
+                    }
+                    light = core::rt_sprite_light(lit, eye.data());
                 }
             }
             // A map of the draw's table at `slot`, kRtNoMap where it binds none or a target. The particles' passes are walked
             // after this point: a new effect's table, or one that came back after its idle frames, has no pairs before that,
             // and its particles were mirrored as plain white squares. So it is walked here (rt_draw_maps.h).
-            const core::TextureTable& maps = core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);
+            const core::TextureTable& maps = core::rt_walked_table(registries_, item.textures, walk_table);
             const auto map_at = [&](std::uint32_t slot) { return core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap); };
             const std::uint32_t map = map_at((flags & 8u) != 0u ? 1u : 0u);
             const std::uint32_t mask = (flags & 2u) != 0u ? map_at(3u) : kRtNoMap;
             const std::uint32_t look_bits = (adds ? kRtSpriteAdds : 0u) | (alpha_mode != 0u ? kRtSpriteAlphaPrm : 0u) |
                                             (mask != kRtNoMap ? kRtSpriteHasMask | (mask & kRtMapIndex) << 12u : 0u);
+            float middle[3] = {0.0f, 0.0f, 0.0f}, reach = 0.0f;  // the spray's particles in the world
+            std::uint32_t flying = 0u;
             for (std::uint32_t k = 0; k < item.ring_count; ++k) {
                 NebulaParticleShape s;
                 std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
                 s = core::rt_particle_at(s, walk_.time.t);
+                if (white && std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
+                    ++flying;
+                    for (unsigned c = 0; c < 3u; ++c) {
+                        middle[c] += (s.now[c] - middle[c]) / static_cast<float>(flying);
+                    }
+                    reach = std::max(reach, std::hypot(s.now[0] - middle[0], s.now[1] - middle[1], s.now[2] - middle[2]));
+                }
                 float r = 0.0f;
                 switch (s.kind & 255u) {
                 case NEBULA_PARTICLE_WORLD:
@@ -3461,6 +3493,15 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 } else {
                     rt_->frame_sprites.push_back(sprite);
                 }
+            }
+            // Water in air falls somewhere: its rings run below its middle (rt_sea.hlsli sea_falls).
+            if (flying >= 8u) {
+                float seen = 0.0f;
+                for (unsigned c = 0; c < 3u; ++c) {
+                    const float at = eye[c * 4u] * middle[0] + eye[c * 4u + 1u] * middle[1] + eye[c * 4u + 2u] * middle[2] + eye[c * 4u + 3u];
+                    seen += at * at;
+                }
+                rt_->frame_falls.push_back({middle[0], middle[1], middle[2], std::clamp(reach, 60.0f, 600.0f), std::sqrt(seen)});
             }
         }
     }
@@ -4438,16 +4479,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
                     std::vector<std::uint32_t>& water_words = rt_->frame_water_words;
                     std::uint32_t spheres = 0u, corners = 0u;
-                    float across = 0.0f;  // the drops' diameters, summed
-                    float middle[3] = {0.0f, 0.0f, 0.0f};
                     for (std::uint32_t k = 0; k < item.ring_count * each; ++k) {
                         float at[3], r = 0.0f, way = 0.0f;
                         if (sphere_of(item, k, at, r, way)) {
                             ++spheres;
-                            across += 2.0f * r;
-                            for (unsigned a = 0; a < 3u; ++a) {
-                                middle[a] += at[a];
-                            }
                             corners += static_cast<std::uint32_t>(rt_->bubble_spheres[core::rt_bubble_cuts(r / way)].size());
                         }
                     }
@@ -4459,16 +4494,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         std::uint32_t* const attributes = places + std::size_t{corners} * 3u;
                         std::uint32_t* const order = attributes + std::size_t{corners} * 6u;
                         std::uint32_t c = 0u;
-                        float reach = 0.0f;  // how far the drops stand from their middle
-                        for (unsigned a = 0; a < 3u; ++a) {
-                            middle[a] /= static_cast<float>(spheres);
-                        }
                         for (std::uint32_t k = 0; k < item.ring_count * each; ++k) {
                             float at[3], r = 0.0f, way = 0.0f;
                             if (!sphere_of(item, k, at, r, way)) {
                                 continue;
                             }
-                            reach = std::max(reach, std::hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2]));
                             for (const std::array<float, 3>& unit : rt_->bubble_spheres[core::rt_bubble_cuts(r / way)]) {
                                 const float place[3] = {at[0] + r * unit[0], at[1] + r * unit[1], at[2] + r * unit[2]};
                                 std::memcpy(places + std::size_t{c} * 3u, place, sizeof(place));
@@ -4478,10 +4508,6 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 order[c] = c;
                                 ++c;
                             }
-                        }
-                        // Water in air falls somewhere: its rings run below its middle (rt_sea.hlsli sea_falls).
-                        if (drops != 0u && effect->film && spheres >= 8u) {
-                            rt_->frame_falls.push_back({middle[0], middle[1], middle[2], std::clamp(reach, 60.0f, 600.0f), way_of(middle)});
                         }
                         const std::uint32_t add = item.matrix * core::kRowsPerMatrix;
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
@@ -4500,16 +4526,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         words[11] = kRtSiteBubbleLook;
                         words[12] = 0x00FFFFFFu;  // untinted: an air bubble or a film, as the hero bubble
                         words[13] = walk_previous_[item.block] + add;
-                        // A film, and a bubble clear of the water, is water's index in air; one in water is air's. A sprite drawn as
-                        // drops of water, with the eye under water, is air there.
+                        // A film, and a bubble clear of the water, is water's index in air; one in water is air's.
                         const bool eye_under = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
-                        words[15] = core::rt_bubble_index(!rt_item_in_air(list, item) &&
-                                                          (drops != 0u && effect->film ? eye_under : !effect->film && (eye_under || rt_->frame_water_drawn)));
-                        if (drops != 0u && effect->film) {
-                            // A drop is a ball of water, not a film: its thickness its diameter, so the walk refracts through it.
-                            const float thickness = std::max(across / static_cast<float>(spheres), 8.0f);
-                            std::memcpy(&words[17], &thickness, sizeof(float));
-                        }
+                        words[15] = core::rt_bubble_index(!rt_item_in_air(list, item) && !effect->film && (eye_under || rt_->frame_water_drawn));
                         words[20] = kRtNoMap;
                         words[23] = 255u;
                         items.insert(items.end(), std::begin(words), std::end(words));
@@ -4555,8 +4574,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // Junk's crystals and bubbles read no colour map and no painted reflection (the census: entry 0 past the draw's
             // list), its crystal a black-striped cylinder. And a solid, a cutout or a code-drawn part the raster culls, fades
             // out or draws after the tracer's point lost its map and its surface record in the same way.
-            const bool clear_layer = blended || water_body || (drawn_material.look.look & 255u) == kRtClassGlass;
-            (void)core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer, [this](std::uint32_t table) {
+            (void)core::rt_walked_table(registries_, item.textures, [this](std::uint32_t table) {
                 gpu::Address lists = 0u;
                 std::uint32_t list_first = 0u, list_targets = 0u;
                 walk_tables(table, lists, list_first, list_targets);
@@ -6268,6 +6286,19 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
             world[c] = in.world_from_eye[c][0] * eye[0] + in.world_from_eye[c][1] * eye[1] + in.world_from_eye[c][2] * eye[2];
         }
     };
+    // The way the sky's mean is counted about: the stage's one (rt_walk.h RtSkyAxis), told once.
+    {
+        const float up_now[3] = {in.up[0], in.up[1], in.up[2]};
+        float up_there[3];
+        to_world(up_now, up_there);
+        const bool held = rt_->sky_axis.held && rt_->sky_axis.stage == stage_hash;
+        core::rt_sky_axis_step(rt_->sky_axis, stage_hash, list.world_steps, up_there);
+        std::copy_n(rt_->sky_axis.way, 3u, in.sky_axis);
+        if (rt_->sky_axis.held && !held) {
+            std::fprintf(stderr, "[rt] the sky's mean is counted about %.3f %.3f %.3f on the stage %08x\n", static_cast<double>(in.sky_axis[0]),
+                         static_cast<double>(in.sky_axis[1]), static_cast<double>(in.sky_axis[2]), static_cast<unsigned>(stage_hash));
+        }
+    }
     float toward[3]{};
     const char* source = "none";
     in.sun_both_ways = record && record->key.both_ways;
@@ -6339,8 +6370,11 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     if (traced_sun) {
         in.sun[3] = record ? std::tan(record->key.angular_radius) : stage.sun_size;
     }
-    const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
+    rt_room(list, in);  // what the game lights the place by: a closed room's air, and the least of an open sky
+    const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr, in.room);
     std::copy_n(light.sun, 3u, in.sun_light);
+    std::copy_n(light.sun, 3u, rt_->light_sun);
+    std::copy_n(light.sky, 3u, rt_->light_sky);
     std::copy_n(light.sky, 3u, in.sky_light);
     in.sun_light[3] = rt_day_word(light);  // rt_frame.hlsli g_sun_light.w
     in.sky_light[3] = light.white;  // rt_frame.hlsli g_sky_light.w
@@ -6376,7 +6410,6 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     }
     in.sky_up[3] = light.held;  // rt_shade.hlsli rt_sky_lighting
     rt_set_fills(list, view_now, in);
-    rt_room(list, in);
     in.water_clear = stage.water_clear;
     in.wave_scale = stage.wave_scale;
     in.water_hue = stage.water_hue;

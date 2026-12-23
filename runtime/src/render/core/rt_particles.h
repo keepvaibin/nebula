@@ -103,6 +103,24 @@ inline float rt_bubble_size(std::uint32_t prm) noexcept {
 // water in water and all but gone.
 inline constexpr std::uint32_t rt_bubble_index(bool eye_under) noexcept { return (eye_under ? 1u : 33u) << 12u; }
 
+// Water in the air (rt_effects.tsv shapes drop and spray) is white water lit by the traced light: in its draw's sixteen
+// numbers from substance on, the traced sun (toward it in the stage's world, `way`; its light on a face square to it) and
+// the lighting sky's mean stand for the game's area light, at water's albedo, all of its colour lit, Henyey and
+// Greenstein's g 0.7 for the light scattered once, and its edge soft over 25 units at least. How much of the key light
+// reaches the emitter (the eighth number) stays the game's.
+constexpr float kRtWhiteAlbedo = 0.95f, kRtWhiteAsymmetry = 0.7f, kRtWhiteSoft = 25.0f;
+inline void rt_white_water_rows(float* rows, const float* way, const float* sun, const float* sky) noexcept {
+    rows[1] = 1.0f;
+    rows[2] = kRtWhiteAsymmetry;
+    rows[3] = std::max(rows[3], kRtWhiteSoft);
+    const bool traced = way[0] * way[0] + way[1] * way[1] + way[2] * way[2] > 0.5f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        rows[4u + c] = traced ? way[c] : rows[4u + c];
+        rows[8u + c] = traced ? sun[c] * kRtWhiteAlbedo : 0.0f;
+        rows[12u + c] = sky[c] * kRtWhiteAlbedo;
+    }
+}
+
 // The light a draw gives its particles, in four words: the light from all about and the key light with as much of it as
 // reaches the emitter (each ten bits a channel of its root over kRtSpriteLightMost), the way to the key light (each part
 // in ten bits), and the gain over white (sixteenths, 16 bits), Henyey and Greenstein's g (8 bits, 0 to 1) and the

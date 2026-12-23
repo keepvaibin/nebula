@@ -1014,12 +1014,14 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         // brightness was paint over the body the tracer draws (crystalbox HiLightMat, the pull-star bubble's halo).
         let (glow, rule) = if r.traced_hidden || r.traced_lens || r.traced_raster { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
         // Its colour program (program), where the colour is its stages' as read, and no restoration fade.
-        let count = if r.base == read_base && !restoration_fade(stem, m) { count } else { 0 };
+        let fades = restoration_fade(stem, m);
+        let count = if r.base == read_base && !fades { count } else { 0 };
         if r.keep_program && r.review_colour.is_none() {
             r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
         }
-        // Another colour's program goes along for what the game changes in play (RTMT_PROGRAM_RECORD_ONLY).
-        let held = if count == 0 && ir.pbr.get(i).is_none() { (m.pixel_stage_count as usize).min(m.stages.len()) } else { count };
+        // Another colour's program goes along for what the game changes in play (RTMT_PROGRAM_RECORD_ONLY). A restoration
+        // fade's never: by its register, wound down, the record itself went black.
+        let held = if count == 0 && !fades && ir.pbr.get(i).is_none() { (m.pixel_stage_count as usize).min(m.stages.len()) } else { count };
         let stages_at = if held == 0 { 0 } else { (after_records + stages.len()) as u32 };
         // Its warp (warp), after its stages: only with a program, which says where the block is.
         let warped = if count != 0 { warp(m, count) } else { None };
@@ -1241,8 +1243,15 @@ mod tests {
         m.pixel_stage_count = 1;
         assert!(restoration_fade("astrochildroom", &m));
         assert!(!restoration_fade("honeyqueenplanet", &m), "a model without the mark: a live register is the game's own colour");
+        // Its record has no stages along, not even for its own colour (RTMT_PROGRAM_RECORD_ONLY), which the register blackened too.
+        let along = |m: &MaterialIr| {
+            let r = rtmt(&ModelIr { materials: vec![m.clone()], ..Default::default() }, "astrochildroom", &[], 0).unwrap();
+            u32::from_le_bytes(r[48..52].try_into().unwrap()) != 0
+        };
+        assert!(!along(&m), "the fade's register reaches the record");
         m.stages[0].color_bias = 0;
         assert!(!restoration_fade("astrochildroom", &m), "no half taken off: not the fade");
+        assert!(along(&m), "a colour that is no fade keeps its program");
     }
 
     /// A level map (one value a level: CxSeaMat's TransparencyMM) read through a coordinate of the same source by

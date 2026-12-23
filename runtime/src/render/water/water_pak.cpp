@@ -230,7 +230,7 @@ FluidBodyDesc WaterStageData::body_desc(std::uint32_t index) const noexcept {
     d.up = {b.up[0], b.up[1], b.up[2]};
     d.front = {b.front[0], b.front[1], b.front[2]};
     d.size = {b.size[0], b.size[1], b.size[2]};
-    d.waves = b.waves;
+    d.waves = d.kind == FluidBodyKind::Sphere ? std::min(b.waves, kBallWaves) : b.waves;
     d.base_amplitude = d.kind == FluidBodyKind::Bowl ? kBowlBaseAmplitude : 0.0f;
     d.icestep = (b.flags & kNfldBodyIceStep) != 0u;
     d.has_physics_owner = (b.flags & kNfldBodyPhysicsOwner) != 0u;

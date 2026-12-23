@@ -155,7 +155,9 @@ void main(uint3 id : SV_DispatchThreadID) {
                 // and a thin sheet takes what the sheets over it let by (rt_sheets.hlsli: the nearest first, so not any hit).
                 const float clear = thin && (item_flags & kItemAlphaTested) != 0u ? kCardClear : 0.0f;
                 const uint own = (item - 1u) | ((g_items.Load(at + 56u) >> 26u) != 0u || clear > 0.0f ? kOwnWhole : 0u);
-                const float3 toward = rt_within(rt_sun_about(s.smooth_), g_sun.w, rt_random2(seed)), start = from + toward * clear;
+                const float2 on_disc = rt_random2(seed);
+                const float3 toward = rt_body_wide(g_sun.w) ? rt_sun_ray_about(s.smooth_, on_disc) : rt_within(rt_sun_about(s.smooth_), g_sun.w, on_disc);
+                const float3 start = from + toward * clear;
                 g_ray_own_slot = (item_flags & kItemSetCharacter) != 0u ? g_items.Load(at) : 0xFFFFFFFFu;
                 g_ray_own_reach = kCharacterSkin;
                 uint met;

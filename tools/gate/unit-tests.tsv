@@ -190,6 +190,7 @@ unit/windows	galaxy_rt_judge_run_rest_tests
 unit/windows	galaxy_rt_light_wide_tests
 unit/windows	galaxy_rt_particles_tests
 unit/windows	galaxy_rt_pass_times_tests
+unit/windows	galaxy_rt_patterns_tests
 unit/windows	galaxy_rt_raster_rows_tests
 unit/windows	galaxy_rt_records_tests
 unit/windows	galaxy_rt_reference_tests

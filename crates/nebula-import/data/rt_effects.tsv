@@ -1036,12 +1036,12 @@ KinipioSleepZ00	mark, emote or screen	0	steady
 KinokoLifeUpGlow00	pick-up glow	100	flash
 KinokoLifeUpGlow01	pick-up glow	50	flash
 KinokoOneUpAppear00	smoke, steam or dust	0	steady
-KinokoOneUpAppear01	pick-up glow	100	flash
-KinokoOneUpGet00	pick-up glow	100	flash
-KinokoOneUpGet01	pick-up glow	100	flash
-KinokoOneUpGlow00	pick-up glow	100	flash
-KinokoOneUpGlow01	pick-up glow	50	flash
-KinokoOneUpLight00	star sparkle	150	own
+KinokoOneUpAppear01	pick-up glow	100	flash		kinokooneup
+KinokoOneUpGet00	pick-up glow	100	flash		kinokooneup
+KinokoOneUpGet01	pick-up glow	100	flash		kinokooneup
+KinokoOneUpGlow00	pick-up glow	100	flash		kinokooneup
+KinokoOneUpGlow01	pick-up glow	50	flash		kinokooneup
+KinokoOneUpLight00	star sparkle	150	own		kinokooneup
 KinopioClistal00	ice or crystal sparkle	40	own
 KinopioClistal01	ice or crystal sparkle	40	own
 KinopioClistal02	ice or crystal sparkle	40	own

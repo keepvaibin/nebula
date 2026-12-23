@@ -21,6 +21,7 @@ ByteAddressBuffer g_items : register(t1);
 #endif
 #include "rt_sky.hlsli"
 #include "shade_core.hlsli"
+#include "rt_ice.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
 // Thirty-two uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
@@ -943,7 +944,7 @@ float rt_hg4pi(float cosine, float g) {
 // What a clear thing lets through at its own thickness ("everything clear"),
 // linear: lerp(white, its art's colour, k), k its record's tint keep (item word 15 bits 0-7: the review's share of its
 // art's colour the light through it keeps), else its class's as its index says: crystal (index 1.7 and over) 0.12;
-// ice (1.30 to 1.32) 0.15; other glass 0.1 and never under 0.85 luminance. `at`: the item's first byte in g_items.
+// ice its own absorption over its thickness (rt_ice.hlsli); other glass 0.1 and never under 0.85 luminance. `at`: the item's first byte in g_items.
 // A clear thing's index (item word 15 bits 12-19, (ior - 1) x 100; 0: glass's 1.5).
 float rt_clear_ior(uint at) {
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
@@ -996,7 +997,7 @@ float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
-// The art a clear thing's body shows (rt_clear.hlsl ice's frost, rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
+// The art a clear thing's body shows (rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
 // tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
 // whole colour), else the pixel's own where the layer knows it, else the record's.
 float3 rt_clear_body_art(uint at, float4 layer) {
@@ -1011,10 +1012,12 @@ float3 rt_clear_through_art(uint at, float3 art_given) {
     const float3 art = max(art_given, 0.002f);
     const float ior = rt_clear_ior(at);
     const uint keep = g_items.Load(at + 60u) & 255u;
-    const bool ice = ior >= 1.295f && ior <= 1.325f;
-    const float k = keep != 0u ? float(keep) / 255.0f : ior >= 1.7f ? 0.12f : ice ? 0.15f : 0.1f;
+    if (ice_by_index(ior)) {
+        return ice_through(clamp(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f, 1000.0f));  // ice takes what ice takes, whatever its paint
+    }
+    const float k = keep != 0u ? float(keep) / 255.0f : ior >= 1.7f ? 0.12f : 0.1f;
     float3 through = lerp(float3(1.0f, 1.0f, 1.0f), art, k);
-    if (keep == 0u && !ice && ior < 1.7f) {
+    if (keep == 0u && ior < 1.7f) {
         // Clear glass keeps at least 0.85 of white's luminance: what it takes, scaled down to that.
         const float lum = dot(through, float3(0.2126f, 0.7152f, 0.0722f));
         through = lum < 0.85f ? 1.0f - (1.0f - through) * (0.15f / max(1.0f - lum, 1e-4f)) : through;
@@ -1055,15 +1058,24 @@ float3 rt_clear_face(uint at) {
 // It fades in over the first 40 units (no lines on a wet shore) and out with the water's clear way (deep beds take
 // the light even). Waves shorter than the sun's disc at that depth focus nothing that shows (the footprint).
 static const float kCausticMost = 4.0f;
-// `at_ray`: the place met, by the ray (a ring's hit has no triangle of the item's to read: rt_hit_triangle).
-float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, float depth) {
+// Lines finer than kCausticDrawn of the finest wave drawn there are not drawn (rt_transmit.hlsl bed_caustic); kCausticShown of the
+// lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
+static const float kCausticDrawn = 1.2f;
+static const float kCausticShown = 0.75f;
+// Set where the sun's visibility goes on into a filter (rt_sun.hlsl): the waves' lines left out of it. They run, and what holds a share of
+// the light between 0 and 1 and averages it over its history made an even grey of them, dimmer than the sun they gather. Who
+// shades the pixel lays them on after, whole (rt_apply.hlsl sun_lines).
+static bool g_sun_even = false;
+// `at_ray`: the place met, by the ray (a ring's hit has no triangle of the item's to read: rt_hit_triangle). `drawn`: the width of the
+// pixel that sees the bed there (0: a ray's hit, not known).
+float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, float depth, float drawn) {
     const uint at = g_at.x + item * kItemBytes;
     const uint4 first = RT_WIDE(g_items, at), second = RT_WIDE(g_items, at + 16u);
     const bool ring = rt_ring_hit(triangle_);
     if ((!ring && first.z >= kMeshNone) || !(depth > 0.0f)) {
         return 1.0f;
     }
-    const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, 40.0f, depth);
+    const float fade = kCausticShown * exp(-depth / rt_water_clear()) * smoothstep(0.0f, 40.0f, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
@@ -1098,8 +1110,10 @@ float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, flo
         return 1.0f;
     }
     const float deep = depth;
+    g_sea_smooth = true;
     const float3 h = sea_curvature(sea_water(triangle_, g_items.Load(at + 60u), deep), rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)),
-                                   2.0f * g_sun.w * deep, deep);
+                                   max(2.0f * g_sun.w * deep, kCausticDrawn * drawn), deep);
+    g_sea_smooth = false;
     const float c = deep * (1.0f - 1.0f / 1.333f);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticMost), kCausticMost);
@@ -1186,9 +1200,9 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         }
     }
     // The caustics with the clear layer: the counted water face's.
-    if (caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
+    if (!g_sun_even && caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
         tint *= caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle), caustic_where,
-                              origin + direction * caustic_t, caustic_t);
+                              origin + direction * caustic_t, caustic_t, 0.0f);
     }
     // One layer: the point is under that water, the way is to it; two or more: the ray crosses a body of water.
     if (waters != 0u && !on_water) {

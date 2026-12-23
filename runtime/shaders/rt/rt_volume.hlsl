@@ -139,6 +139,11 @@ float3 air_lights(float3 at, bool shadowed, inout uint seed, out float most) {
     return estimate;
 }
 
+// A way to a point of the sun's disc; of a body that fills a part of the sky, to any part of it alike.
+float3 air_sun_way(float2 u) {
+    return rt_body_wide(g_sun.w) ? rt_body_any(g_sun.xyz, g_sun.w, u) : rt_within(g_sun.xyz, g_sun.w, u);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     const uint3 froxel = uint3(group.x * 8u + thread.x, (group.y % 7u) * 8u + thread.y, group.y / 7u);
@@ -158,9 +163,9 @@ void main(uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID) {
     // the shadow it continues; the history averages the disc).
     float3 v = float3(1.0f, 1.0f, 1.0f);
     if (rt_sun_traced()) {
-        v = rt_through_of(at, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true));
+        v = rt_through_of(at, air_sun_way(rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true));
         if (rt_part_ultra(kPartVolume)) {  // Ultra: a second point of the disc, the two averaged
-            v = 0.5f * (v + rt_through_of(at, rt_within(g_sun.xyz, g_sun.w, rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true)));
+            v = 0.5f * (v + rt_through_of(at, air_sun_way(rt_random2(seed)), kRtFarAway, 0xFFFFFFFFu, rt_sun_mask(true)));
         }
     }
     // The sky: what stops a gathered ray stops it (solid and cut-out things: rt_gather's mask; a crown of leaves hides
