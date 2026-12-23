@@ -515,6 +515,10 @@ const FIT_POINTS: usize = 1024;
 const FIT_WORTH: f64 = 0.005;
 /// Two fits this near each other are alike: the one that shows more of its map is taken.
 const FIT_ALIKE: f64 = 0.001;
+/// What colour a record adds that its art has not (the mean of its channels' spread past the art's own, over the art's mean luminance)
+/// counts this much beside the luminance it is off by. By luminance alone a blue costs next to nothing: Bonefin's coast, grey stone
+/// whose stages take a half off, was held by a form that left the dark of it vivid blue.
+const FIT_STAIN: f64 = 0.5;
 /// Paint on a mesh's corners this dark (the mean gain that takes it out, in stops: one and a half times) is not left to
 /// a record's own colour: the record reads the corners' colour, where the gains reach it (held_stops).
 const PAINT_DARK: f64 = 0.585;
@@ -672,6 +676,15 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         });
         each.sum::<f64>() / whole
     };
+    let spread = |c: &V3| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    let stain_of = |texels: Option<&[V3]>, own: ArtColour| -> f64 {
+        let each = target.iter().enumerate().map(|(n, t)| {
+            let texel = texels.map_or([1.0; 3], |x| x[n]);
+            let c = if lit { own.at(texel, vertex[n]) } else { own.light_at(texel, vertex[n]) };
+            (spread(&c) - spread(t)).max(0.0)
+        });
+        each.sum::<f64>() / whole
+    };
     // Every form of a record's art over the texels of one map at one strength, and what each leaves out.
     let forms = [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)];
     let each_form = |map: Option<&[V3]>, detail: f32, told: &mut dyn FnMut(f64, ArtColour, bool)| {
@@ -698,11 +711,17 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         }
     };
     let mut best: Option<(f64, Colour)> = None;
+    #[cfg(test)]
+    tests::FORMS.with(|f| f.borrow_mut().push((String::new(), None, 0.0, 0.0, ArtColour::MAP)));
     for map in std::iter::once(None).chain(maps.iter().copied().map(Some)) {
         let texels = map.map(texels_of);
         each_form(texels.as_deref(), 1.0, &mut |off, own, base| {
             let vertex = own.vertex_on_map || own.vertex_on_base;
-            let cost = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
+            let plain = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
+            let stain = stain_of(texels.as_deref(), own);
+            let cost = plain + FIT_STAIN * stain;
+            #[cfg(test)]
+            tests::FORMS.with(|f| f.borrow_mut().push((art.m.name.clone(), map, plain, stain, own)));
             if !matches!(&best, Some(b) if b.0 <= cost) {
                 best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, fit: Fit { off, map: map.is_some(), vertex } }));
             }
@@ -1725,6 +1744,46 @@ mod tests {
     use super::super::debake;
     use super::super::sky_hdr::{Random, Star};
     use super::*;
+
+    /// A form tried for a record's art: the material, its map, what it costs without its stain, its stain, the form.
+    pub type Tried = (String, Option<(u8, u8)>, f64, f64, ArtColour);
+    thread_local! {
+        /// Every form colour_over_forms tried on this thread, an empty name before each material's.
+        pub static FORMS: std::cell::RefCell<Vec<Tried>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The materials of a folder of the game's models (NEBULA_MODELS) whose record takes another form because of the colour the nearest
+    /// one adds (FIT_STAIN): both, with what they are off by.
+    #[test]
+    #[ignore = "NEBULA_MODELS names the models' folder"]
+    fn which_records_a_stain_decides() {
+        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
+        files.sort();
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let (next, told) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
+        std::thread::scope(|scope| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
+                    let Some(ir) = hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
+                    let laid = Laid::new(&ir).unwrap();
+                    FORMS.with(|f| f.borrow_mut().clear());
+                    let _ = made_of(&model, &laid, &tables, &Written::default());
+                    FORMS.with(|f| for forms in f.borrow().split(|t| t.0.is_empty()).filter(|t| !t.is_empty()) {
+                        let least = |cost: &dyn Fn(&Tried) -> f64| forms.iter().fold(&forms[0], |a, t| if cost(t) < cost(a) { t } else { a });
+                        let (old, new) = (least(&|t| t.2), least(&|t| t.2 + FIT_STAIN * t.3));
+                        if old != new {
+                            told.lock().unwrap().push(format!("{model}/{}\toff {:.3} stain {:.3} {:?} {:.2?} {:.2?} -> off {:.3} stain {:.3} {:?} {:.2?} {:.2?}", old.0, old.2, old.3, old.1, old.4.gain, old.4.base, new.2, new.3, new.1, new.4.gain, new.4.base));
+                        }
+                    });
+                });
+            }
+        });
+        let mut told = told.into_inner().unwrap();
+        told.sort();
+        println!("{} records\n{}", told.len(), told.join("\n"));
+    }
 
     /// A ball of eight faces `r` units about, of one material that light wanders `scatter` units inside of.
     fn ball(r: f32, scatter: [f32; 3], transport: Transport) -> u32 {
