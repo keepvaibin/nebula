@@ -403,7 +403,8 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     }
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
-    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u);
+    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u) |
+                 (!back && images.writes[1] != rt::kNoImage ? 8u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -431,7 +432,11 @@ bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides
     binds.reads[0] = traced_[0];
     binds.reads[1] = traced_[1];
     binds.writes[0] = light_images_[0].image;
+    binds.writes[1] = traced_[2];  // the guides' diffuse albedo: the open sky's is what stands in the picture there
     const bool done = traced && light_pass(in, false, binds, scene.width, scene.height);
+    if (traced && traced_[2] != rt::kNoImage) {
+        guides.diffuse_albedo = backend_.image_to_sample(traced_[2]);  // back in the use the guides are handed over in
+    }
     if (done) {
         guides.light = backend_.image_to_sample(light_images_[0].image);
         guides.light_out = backend_.image_to_write(light_images_[1].image);
@@ -882,7 +887,7 @@ void RtWalk::stop() noexcept {
     alias_plan_ = {};
     images_width_ = images_height_ = 0u;
     light_images_[0] = light_images_[1] = {};
-    traced_[0] = traced_[1] = rt::kNoImage;
+    traced_[0] = traced_[1] = traced_[2] = rt::kNoImage;
     std::fill(std::begin(sharc_hash_), std::end(sharc_hash_), rt::kNoBuffer);
     std::fill(std::begin(sharc_data_), std::end(sharc_data_), rt::kNoBuffer);
     sharc_rest_ = 0u;
@@ -2978,6 +2983,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     traced_frame_ = in.frame_index;
     traced_[0] = report.added_texture != nullptr ? image(RtRes::Added) : rt::kNoImage;
     traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearShown : RtRes::Clear) : rt::kNoImage;
+    traced_[2] = report.guides ? image(RtRes::RrDiffuse) : rt::kNoImage;
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     guides_before_ = plan.guides;

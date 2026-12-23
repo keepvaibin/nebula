@@ -348,6 +348,9 @@ target_compile_definitions(galaxy_walk_plan_tests PRIVATE WALK_PLAN_FIXTURES="${
 # Texture lists that live as long as their table (texture_lists.h, header-only; FRAME-MODEL 2.10).
 galaxy_test(galaxy_texture_lists_tests SOURCES ${render_src}/core/texture_lists_tests.cpp)
 target_include_directories(galaxy_texture_lists_tests PRIVATE "${galaxy_root}/runtime/src")
+# The pictures without their dither in what the raster draws beside the traced picture (clean_pictures.h, header-only).
+galaxy_test(galaxy_clean_pictures_tests SOURCES ${render_src}/core/clean_pictures_tests.cpp)
+target_include_directories(galaxy_clean_pictures_tests PRIVATE "${galaxy_root}/runtime/src")
 # What a renderer gives up while frames in flight read it, destroyed after its slot's fence (retire_ring.h, header-only).
 galaxy_test(galaxy_retire_ring_tests SOURCES ${render_src}/core/retire_ring_tests.cpp)
 target_include_directories(galaxy_retire_ring_tests PRIVATE "${galaxy_root}/runtime/src")

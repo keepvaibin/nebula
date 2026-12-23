@@ -12,6 +12,7 @@
 // the record's colour is known (S.base a 0: no triangle found, a mesh past the bound arenas) that colour is shaded the
 // same way: no pixel of the opaque layer takes the scene's colour by a factor. A glowing surface, the sky and a pixel
 // with no surface keep the scene's.
+// With the eye under water, the lines the waves overhead draw of the sun (sun_lines) are laid on here, over the filtered shadow.
 // Under the player, the landing cue (the menu's PLATFORMING LANDING SHADOW): airborne by default, a gentle soft disc
 // along his drop only while he is in the air, so where he will land shows; none while he stands on the ground, where
 // his boots' traced shadow is his only one. Where the traced sun does not reach the ground under him (below it, or no
@@ -305,6 +306,22 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     return sent;
 }
 
+// The sun gathered and spread by the waves over a place under water (rt_common.hlsli caustic_there), its mean 1: read at the pixel in every
+// frame, so it takes no filter. In the sun's visibility (rt_sun.hlsl g_sun_even) its running lines were averaged with where they had
+// been, blurred as a shadow's edge is, and cut at 1: Beach Bowl's and Bonefin's beds lay in an even, dim light.
+float3 sun_lines(float3 at, float3 normal) {
+    uint item, triangle_;
+    float2 where_;
+    float way;
+    const float3 toward = rt_sun_about(normal);
+    if (rt_part(kPartTransmit) < 2u || !rt_water_nearest(at + normal, toward, kWaterLayer, kRtFarAway, item, triangle_, where_, way)) {
+        return 1.0f.xxx;
+    }
+    // The pixel as it lies on the face, drawn out along a low look to four times its width at the most (rt_transmit.hlsl bed_sun).
+    const float drawn = -at.z * sea_drawn_angle() / max(abs(dot(normalize(at), normal)), 0.25f);
+    return caustic_there(item, triangle_, where_, at + normal + toward * way, way, drawn).xxx;
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint width, height;
@@ -453,7 +470,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float3 colour = rt_lin(base.rgb);
     // The sun on a face square to it, and what the body shows of it (its fur's strands between the sun and the skin).
-    const float3 square = sun_traced ? rt_sun_light() * v : float3(0.0f, 0.0f, 0.0f);
+    float3 square = sun_traced ? rt_sun_light() * v : float3(0.0f, 0.0f, 0.0f);
+    [branch] if (rt_eye_under() && any(square > 0.0f)) {
+        square *= sun_lines(eye_place, smooth_);
+    }
     float3 to_eye, to_sun;
     rt_in_frame(smooth_, eye_way, rt_sun_about(smooth_), to_eye, to_sun);
     const float3 sun_shown = furred ? shares.diffuse * rt_fur_facing(turned, dot(smooth_, eye_way)) : pbr_light_body(made, shares, to_sun) * kPbrPi;

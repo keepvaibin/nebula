@@ -1058,15 +1058,24 @@ float3 rt_clear_face(uint at) {
 // It fades in over the first 40 units (no lines on a wet shore) and out with the water's clear way (deep beds take
 // the light even). Waves shorter than the sun's disc at that depth focus nothing that shows (the footprint).
 static const float kCausticMost = 4.0f;
-// `at_ray`: the place met, by the ray (a ring's hit has no triangle of the item's to read: rt_hit_triangle).
-float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, float depth) {
+// Lines finer than kCausticDrawn of the finest wave drawn there are not drawn (rt_transmit.hlsl bed_caustic); kCausticShown of the
+// lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
+static const float kCausticDrawn = 1.2f;
+static const float kCausticShown = 0.75f;
+// Set where the sun's visibility goes on into a filter (rt_sun.hlsl): the waves' lines left out of it. They run, and what holds a share of
+// the light between 0 and 1 and averages it over its history made an even grey of them, dimmer than the sun they gather. Who
+// shades the pixel lays them on after, whole (rt_apply.hlsl sun_lines).
+static bool g_sun_even = false;
+// `at_ray`: the place met, by the ray (a ring's hit has no triangle of the item's to read: rt_hit_triangle). `drawn`: the width of the
+// pixel that sees the bed there (0: a ray's hit, not known).
+float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, float depth, float drawn) {
     const uint at = g_at.x + item * kItemBytes;
     const uint4 first = RT_WIDE(g_items, at), second = RT_WIDE(g_items, at + 16u);
     const bool ring = rt_ring_hit(triangle_);
     if ((!ring && first.z >= kMeshNone) || !(depth > 0.0f)) {
         return 1.0f;
     }
-    const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, 40.0f, depth);
+    const float fade = kCausticShown * exp(-depth / rt_water_clear()) * smoothstep(0.0f, 40.0f, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
@@ -1101,8 +1110,10 @@ float caustic_there(uint item, uint triangle_, float2 where_, float3 at_ray, flo
         return 1.0f;
     }
     const float deep = depth;
+    g_sea_smooth = true;
     const float3 h = sea_curvature(sea_water(triangle_, g_items.Load(at + 60u), deep), rt_wave_world(at_eye), rt_world_dir(normalize(n_eye)),
-                                   2.0f * g_sun.w * deep, deep);
+                                   max(2.0f * g_sun.w * deep, kCausticDrawn * drawn), deep);
+    g_sea_smooth = false;
     const float c = deep * (1.0f - 1.0f / 1.333f);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticMost), kCausticMost);
@@ -1189,9 +1200,9 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         }
     }
     // The caustics with the clear layer: the counted water face's.
-    if (caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
+    if (!g_sun_even && caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
         tint *= caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle), caustic_where,
-                              origin + direction * caustic_t, caustic_t);
+                              origin + direction * caustic_t, caustic_t, 0.0f);
     }
     // One layer: the point is under that water, the way is to it; two or more: the ray crosses a body of water.
     if (waters != 0u && !on_water) {
