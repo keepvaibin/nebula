@@ -453,15 +453,12 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     }
     const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
     // A plain paint whose stages take halves off its corners' colour (a Starshroom's hull) is cut to black at their mid grey: its
-    // red said nothing of the green the game gives it, which came out half as bright and with no red. It is measured at their
-    // white, where the record holds it, and a quarter under.
+    // red said nothing of the green the game gives it, which came out half as bright and with no red. Whether it is
+    // so is seen at their white, where the record holds it.
     if (!textured && cooked.metalness <= 0.0f && cooked.vertex_on_map && !cooked.vertex_on_base) {
-        constexpr float kUnder = 0.25f;
-        float file[4], now[4], now_under[4];
-        if (rt_program_evaluate(words, count, env, seen, nullptr, file, 0.5f, 1.0f) && rt_program_evaluate(words, count, env, seen_live, live, now, 0.5f, 1.0f) &&
-            rt_program_evaluate(words, count, env, seen_live, live, now_under, 0.5f, 1.0f - kUnder)) {
+        float file[4], now[4];
+        if (rt_program_evaluate(words, count, env, seen, nullptr, file, 0.5f, 1.0f) && rt_program_evaluate(words, count, env, seen_live, live, now, 0.5f, 1.0f)) {
             const float held[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
-            const auto shown = [](float v) { return std::clamp(v, 0.0f, 1.0f); };
             bool cut = false, other = false;
             for (int c = 0; c < 3; ++c) {
                 cut = cut || (was[c] < kDark && file[c] >= kDark && held[c] >= kDark);
@@ -471,14 +468,21 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
                 pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, was, is));  // a light that follows the colour
                 float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
                 float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
-                // What the cook made of the file's brightest and darkest channel is made of the game's: one line through the two.
-                const auto [low, high] = std::minmax_element(file, file + 3);
-                const float from = shown(*low), over = shown(*high) - from, held_from = held[low - file], held_over = held[high - file] - held_from;
-                const float lift = over >= kDark ? std::clamp(held_over / over, 0.25f, 4.0f) : 1.0f;
+                // Its hue is the one it shows where its brightest channel is nearly full (at white the others catch up and it is
+                // pale), at every corner alike, and that channel is as bright as the cook held the file's.
+                float hue[4]{};
+                for (float corner = 0.5f; corner <= 1.0f && std::max({hue[0], hue[1], hue[2]}) < 0.9f; corner += 1.0f / 32.0f) {
+                    rt_program_evaluate(words, count, env, 1.0f, live, hue, 0.25f, corner);
+                }
+                for (float& v : hue) {
+                    v = v <= 0.04045f ? std::max(v, 0.0f) / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+                }
+                const float most = std::max({hue[0], hue[1], hue[2], kDark}), bright = std::clamp(std::max({held[0], held[1], held[2]}), 0.0f, 1.0f);
+                constexpr float kByCorner = 0.4f;  // of it: how far a dark corner is under a white one
                 for (int c = 0; c < 3; ++c) {
-                    const float slope = lift * (shown(now[c]) - shown(now_under[c])) / kUnder;
-                    *gain[c] = std::clamp(slope, -kMostTimes, kMostTimes);
-                    *base[c] = std::clamp(std::max(held_from + lift * (shown(now[c]) - from), 0.0f) - slope, -kMostTimes, kMostTimes);
+                    const float colour = bright * std::max(hue[c], 0.0f) / most;
+                    *gain[c] = kByCorner * colour;
+                    *base[c] = (1.0f - kByCorner) * colour;
                 }
                 return pbr::pack_surface(s);
             }

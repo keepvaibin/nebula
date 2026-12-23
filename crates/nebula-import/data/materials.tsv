@@ -956,6 +956,12 @@ signature	only	substance	set	state	reason	seen on
 44c07bca4424ce9b		painted-metal		verified		quarterrollgravityroomarrow/sanakakutekkotu_v
 44db954110b6e2b1		sand		verified		sandcolumn/Dummy01(3)
 44ebbb2fce09435c		plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.092,0.092,0.092	verified	the joined balls are glossy, as pool balls, in the full colour the game has under its painted shade, with the grey it lays over them	jointballsplaneta/JointBall1_v +7
+44ebbb2fce09435c	jointballsplaneta/JointBall1_v	plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.09,0.264,0.197	verified	the red joined ball as light as the game paints it: the light and the reflection it lays over the paint are pale, and their mean is in its colour	jointballsplaneta/JointBall1_v
+44ebbb2fce09435c	jointballsplaneta/JointBall2_v	plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.09,0.176,0.273	verified	the yellow joined ball as light as the game paints it: the light and the reflection it lays over the paint are pale, and their mean is in its colour	jointballsplaneta/JointBall2_v
+44ebbb2fce09435c	jointballsplaneta/JointBall4_v	plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.195,0.273,0.176	verified	the blue joined ball as light as the game paints it: the light and the reflection it lays over the paint are pale, and their mean is in its colour	jointballsplaneta/JointBall4_v
+44ebbb2fce09435c	jointballsplanetalow/JointBall1_v	plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.09,0.264,0.197	verified	the red joined ball as light as the game paints it: the light and the reflection it lays over the paint are pale, and their mean is in its colour	jointballsplanetalow/JointBall1_v
+44ebbb2fce09435c	jointballsplanetalow/JointBall2_v	plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.09,0.176,0.273	verified	the yellow joined ball as light as the game paints it: the light and the reflection it lays over the paint are pale, and their mean is in its colour	jointballsplanetalow/JointBall2_v
+44ebbb2fce09435c	jointballsplanetalow/JointBall4_v	plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.195,0.273,0.176	verified	the blue joined ball as light as the game paints it: the light and the reflection it lays over the paint are pale, and their mean is in its colour	jointballsplanetalow/JointBall4_v
 44f0c1f7f8362642		painted-metal		verified		koopavs2parts2dmovestepbara/iron_v +5
 44fdda9b4ff612e4		steel		verified		floaterlandplanet/whiteneji_v +1
 450d66ef52313c2c		chitin		verified		stinkbugsmall/Body_Mat_v +4
@@ -2015,6 +2021,7 @@ signature	only	substance	set	state	reason	seen on
 8a43ede9da18bf06		petal		verified		heavensdoormysteriousplanet/flowerP_v +5
 8a4666aa628f540d		brick		verified		sandupdowntowerbottom/lambert13_v
 8a477b88dfa775ed		chitin	under=0,0.35,0.004	verified		kanina/KaninaArmor_Mat_v +1
+8a477b88dfa775ed	kaninared/KaninaArmor_Mat_v	chitin	rough=0.22 under=0,0.17,0	verified	the red crab is deep red: the green under the colour is the green crab's, and it made this one orange	kaninared/KaninaArmor_Mat_v
 8a488e09fdf97157		petal		verified		trapeze/FlowerMat_v
 8a56278194dbf6a8		skin		verified		koopajrmiddle/Body_Mat_v +2
 8a776f0f1783bbd2		skin-smooth		verified		packunpetit/PackunPetitMat_v
@@ -3477,7 +3484,7 @@ ec392b90e68ff5fb		painted-metal		verified		minibattleshipgalaxy/partsO_v
 ec3a0da1a902d915		plastic		verified		oceanringplanetlowinwater/WhiteA_v
 ec52f9e3504e648e		grass	through=0,0,0	verified		foresthomeplanet/moss_v +1
 ec52f9e3504e648e	reversekingdomplanet/moss_v	grass	through=0,0,0	verified	C-08 C-05: painted into near darkness on the disc; its colour is what the shade is taken out of
-ec5cff03a4dea130		painted-metal		verified		purplecoin/lambert3_v
+ec5cff03a4dea130		gold	f0=0.62,0.13,0.95	verified	the purple coin is a coin: the same polished metal in violet, not varnished paint	purplecoin/lambert3_v
 ec5cff03a4dea130	coin/lambert3_v	gold		verified	one plain colour on many models; on this one it is gold
 ec5f698e37186a98		brick		verified		gravestoneb/lambert21_v +3
 ec645c716fadc16d		chitin		verified		shellfish/ShellFishBody_m_v +2

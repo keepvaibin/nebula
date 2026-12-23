@@ -989,6 +989,52 @@ void a_register_added_under_the_corners() {
     }
 }
 
+// A Gearmo's body: twice its atlas in its light over register 0, and its soot taken off by a second map. The game sets the
+// file's yellow register for a pink one: the atlas stays in it.
+void a_body_under_soot() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    std::vector<std::uint32_t> body(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    body[0] = 2u | 1u << 16u;
+    for (int t = 1; t <= 4; ++t) {
+        body[t] = 0x03020100u;
+    }
+    body[5] = halves(45, 40);
+    body[6] = halves(-31, 0);
+    body[9] = halves(1023, 1023);
+    body[10] = halves(1023, 255);
+    body[19] = 2u;
+    std::uint32_t* const paint = body.data() + kRtProgramHeadWords;
+    std::uint32_t* const soot = paint + kRtProgramStageWords;
+    paint[0] = 0u | 4u << 8u;
+    paint[1] = 15u | 8u << 8u | 10u << 16u | 2u << 24u;  // the atlas by the corners' colour, over C0
+    paint[2] = 1u << 12u | 1u << 16u;
+    soot[0] = 1u | 4u << 8u;
+    soot[1] = 15u | 6u << 8u | 8u << 16u | 0u << 24u;  // white by the soot's map, off what is there
+    soot[2] = 1u | 1u << 16u;
+    for (std::uint32_t* const stage : {paint, soot}) {
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+    }
+    std::array<std::uint32_t, 15> pink{};
+    pink[0] = 1u;
+    pink[1] = halves(50, -5);
+    pink[2] = halves(-5, 0);
+    pbr::SurfaceNumbers s;  // the yellow one as cooked
+    s.gain = {1.840f, 1.879f, 0.611f};
+    s.base = {0.372f, 0.329f, -0.051f};
+    s.vertex_on_map = true;
+    s.texture[0] = s.texture[3] = 0x26fu;
+    const pbr::SurfaceNumbers n = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), body.data(), body.size(), 7u, pink.data()));
+    const auto shown = [&n](float seen) {
+        return std::array<float, 3>{n.gain.x * seen + n.base.x, n.gain.y * seen + n.base.y, n.gain.z * seen + n.base.z};
+    };
+    const std::array<float, 3> at = shown(0.25f);
+    expect(at[0] > 0.7f && at[1] > 0.3f && at[2] > 0.3f && at[1] < 0.6f,
+           "a pink body: " + std::to_string(at[0]) + " " + std::to_string(at[1]) + " " + std::to_string(at[2]));
+}
+
 // A Starshroom's hull, C0 to C1 by a map and the corners' colour less a half, twice: black at their mid grey. The game makes the
 // file's red one light green, as bright as the red was.
 void a_hull_cut_at_grey_corners() {
@@ -1030,7 +1076,7 @@ void a_hull_cut_at_grey_corners() {
     const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
     const pbr::SurfaceNumbers n = pbr::unpack_surface(rt_record_program(cooked, hull.data(), hull.size(), 0u, green.data()));
     const float shown[3] = {n.gain.x + n.base.x, n.gain.y + n.base.y, n.gain.z + n.base.z};
-    expect(shown[1] > 0.95f && shown[0] > 0.4f && shown[0] < 0.7f && shown[2] > 0.3f && shown[2] < 0.6f,
+    expect(shown[1] > 0.95f && shown[0] > 0.08f && shown[0] < 0.3f && shown[2] > 0.05f && shown[2] < 0.25f,
            "a light green hull: " + std::to_string(shown[0]) + " " + std::to_string(shown[1]) + " " + std::to_string(shown[2]));
     std::array<std::uint32_t, 15> red{};
     red[0] = 3u;
@@ -1675,6 +1721,7 @@ int main(int count, char** arguments) {
     a_half_taken_off_for_the_reflections();
     a_register_added_under_the_corners();
     a_hull_cut_at_grey_corners();
+    a_body_under_soot();
     a_ramp_between_two_colours();
     a_hue_the_record_lacks();
     a_plain_colour_under_grey_maps();

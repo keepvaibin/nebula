@@ -129,7 +129,9 @@ inline bool rt_program_sunk(const std::uint32_t* words, std::size_t count, std::
 // the map numbered `env` at `env_value` (white 1, black 0), every other map the grey `texel` (mid grey unless given) and
 // each colour channel as the rasteriser hands it over under full light with a mid-grey vertex colour (hit_record.rs
 // raster_colour). `live`: the draw's block (rt_glue.cpp rt_program_live: word 0 its mask, words 1-14 head words 5-18),
-// or null. False where the words are not a program.
+// or null. A second map a stage takes off the colour is dirt over it and read as none: a Gearmo's soot, taken off at the
+// grey its paint was read at, left nothing of that paint and only its register, and the pink one was red. False where the
+// words are not a program.
 inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, std::uint32_t env, float env_value, const std::uint32_t* live,
                                 float out[4], float texel = 0.5f, float vertex = 0.5f) {
     using namespace program_tint;
@@ -185,13 +187,16 @@ inline bool rt_program_evaluate(const std::uint32_t* words, std::size_t count, s
         }
         return o;
     };
+    std::uint32_t first_map = 255u;
     for (std::uint32_t i = 0; i < stages; ++i) {
         const std::uint32_t* s = words + kRtProgramHeadWords + std::size_t{i} * kRtProgramStageWords;
         const std::uint32_t sx = s[0], sy = s[1], sz = s[2], sw = s[3], s4 = s[4];
         const std::uint32_t map_n = sx & 255u;
+        first_map = first_map == 255u && map_n != env ? map_n : first_map;
         Rgba t{{0.0f, 0.0f, 0.0f, 0.0f}};
         if (map_n != 255u) {
-            const Rgba read = map_n == env ? Rgba{{env_value, env_value, env_value, 1.0f}} : mapped;
+            const bool dirt = map_n != env && map_n != first_map && (sz & 255u) == 1u && (sy >> 16u & 255u) == 8u && (sy >> 24u) == 0u;
+            const Rgba read = map_n == env ? Rgba{{env_value, env_value, env_value, 1.0f}} : dirt ? Rgba{{0.0f, 0.0f, 0.0f, 1.0f}} : mapped;
             t = swapped(read, swaps[sx >> 20u & 3u]);
         }
         const Rgba ras = swapped(raster(sx >> 8u & 255u), swaps[sx >> 16u & 3u]);
