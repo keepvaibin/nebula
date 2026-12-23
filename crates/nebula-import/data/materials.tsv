@@ -787,7 +787,7 @@ signature	only	substance	set	state	reason	seen on
 38315eb67cf04820		chitin		verified		tombspider/lambert35_v
 385124962065934b		painted-metal		verified		jumpguarderhead/JumpGuarderHead_m_v
 38a89334322e8c87		brick		verified		mshaperelayplanet/StoneWall_v +2
-38ad487899cb4411		wood		verified		ghostshipbrokenhead/WoodDark_v
+38ad487899cb4411		wood	art=whole	verified	C-05 C-06: the ship's dark boards are dark by the paint on their corners: taken out as shade, they stood as light as the yellow ones	ghostshipbrokenhead/WoodDark_v
 38b07ddca0e7b258		grass	through=0,0,0	verified		pukupukugambolplanetlow/meisaigrass_v
 38cc60289e3af841		rock		verified		twilightair/GroundMat_v
 38cc920cc17f3a35		painted-metal		verified		minikoopajrshiplv1galaxy/KoopaShipB_0509:k_komono01_v +1
@@ -2999,7 +2999,7 @@ ce5ae24514e81053		petal		verified		packunflower/PackunFlower_Mat_v
 ce6eaaf93d8f6493		fruit-flesh		verified		planetdisk/lambert23 +7
 ceb0abeb6f6eac00		painted-metal		verified		koopajrnormalshipalow/k_komono01_v
 cebc171578618e82		wood		verified		phantomshipalow/wood_parts_mat_low_v +1
-ced88d7a478a5f6f		rock		verified	the Observatory's stone is stone, not a polished mirror	astrobasea/StoneWallMat_v
+ced88d7a478a5f6f		rock	art=whole	verified	C-05 C-06: the Observatory's stone is stone, not a polished mirror; the cream disc and the blue ring under Mario are its corners' paint, and lost over a third of it as painted light	astrobasea/StoneWallMat_v
 cf0576856240c6b9		fur		verified		dodoryu/DodoryuBody_Mat_v
 cf1f41ccf5f21e51		painted-metal		verified		bossbegomanhead/BossBegomanHead_m1_v
 cf28a86fc4319652		earth		verified		reversekingdomplanet/ground01_v
