@@ -218,8 +218,14 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseOutBefore, RtRes::GuideBefore},
+      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunRaw},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true},
+    // The same with the signals raw (RtPlan::raw): the sun as traced stands in SunOut there. (Never the filtered sun: the bounce would wait
+    // for the whole of its filter, five passes one after another.)
+    {RtShader::Indirect, "indirect-raw",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
+      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunOut},
+     {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
     // cache, which run for them whatever the sky and bounce light's part).
     {RtShader::Reflect, "reflect",
@@ -419,7 +425,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
     return (node.shader == RtShader::Apply && (raw || denoised || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
            (node.shader == RtShader::DenoisePreblur && raw) ||
-           (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
+           (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::Transmit && (raw || denoised)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||
@@ -555,8 +561,8 @@ bool rt_pose_joints_at(const NebulaFrameBlock& block, std::uint32_t block_index,
     return std::uint64_t{pipeline} << 32u | mesh;
 }
 
-// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29 its ring of water, 30-31 spare: a
-// row of whole 16-byte steps).
+// The item table's row (t1, rt_frame.hlsli kItemBytes): 32 words an item (word 28 its cutout states, 29 its ring of water, 30-31 the paint it
+// is: rt_paint.h; a row of whole 16-byte steps).
 inline constexpr std::size_t kRtItemWords = 32u;
 
 // Fur (FurCtrl::drawFur): a fur's shells are drawn as its model's object (the item's slot), each layer a part past the
@@ -591,6 +597,15 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 [[nodiscard]] inline bool rt_items_hold_water(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
         if ((items[at] & 255u) == kRtItemClassWater) {
+            return true;
+        }
+    }
+    return false;
+}
+// Whether an item of the table is a bubble no raster word names (kRtItemRinged, class glass): an effect's sphere, or a cut bubble.
+[[nodiscard]] inline bool rt_items_hold_bubbles(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
+        if ((items[at + 1u] & kRtItemRinged) != 0u && (items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass) {
             return true;
         }
     }
@@ -698,6 +713,10 @@ inline constexpr std::uint32_t kRtNoGlowLight = 1u << 24u;
 inline constexpr std::uint32_t kRtLongGap = 1u << 25u;
 // The frame's items hold water, or the water's rings stand in the scene: a gathered ray looks for it (rt_shade.hlsli rt_water_way).
 inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
+// The frame's items hold paint of a surface (rt_paint.h): the surface pass and a mirror's look lay it (rt_shade.hlsli rt_paint_layers).
+inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
+// The frame's items hold a bubble only a ray finds (rt_items_hold_bubbles): a ray bent into water looks for one on its way.
+inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
@@ -1676,6 +1695,11 @@ public:
         std::uint32_t words[12];
     };
     std::vector<MirrorSprite> frame_sprites;
+    // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
+    // (`traced`: frame_clear_draws) join the mirrors' after all: past kRtBubblesMost bubbles they were in the picture and in no mirror.
+    std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
+                                  const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the
     // largest half side, two spare, then the box every square lies in however it turns (its corner stands sqrt 2 half sides off):
     // its low corner, a spare, its high one, a spare. A ray clear of the box meets none, and asks nothing of the structure.

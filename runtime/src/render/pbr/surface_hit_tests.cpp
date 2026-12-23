@@ -302,7 +302,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     }
     expect(bent > 1000 && away > 500, "planted: without it mirrors look into the liquid: " + std::to_string(away));
     // The look settles on a relief as steep as the swamp's picture is a level softer than its normal (21 a repeat): one more step moves
-    // it less than 4.5 units, whatever its slant. As steep as its normal's own level (42) it does not: planted.
+    // it less than one unit, whatever its slant. Three times as steep it does not: planted.
     float worst = 0.0f;
     const auto astray = [&](float steep) {
         const Bumps bumps{steep};
@@ -319,15 +319,15 @@ void thick_liquids_have_depth_and_a_slow_swell() {
             const float2 found = thick_look(bumps, p).uv;
             const float2 step = rest + way * ((thick_level_of(p.word, bumps.light(found, 0.0f)) - 0.5f) * slime.relief + s.height) - found;
             const float far_ = std::sqrt(dot(step, step)) * 2011.0f;
-            worst = std::fmax(worst, far_), off += far_ > 4.5f ? 1 : 0;
+            worst = std::fmax(worst, far_), off += far_ > 1.0f ? 1 : 0;
         }
         return off;
     };
     const int settled = astray(21.0f);
     const std::string farthest = std::to_string(worst);
-    const int planted = astray(42.0f);
+    const int planted = astray(63.0f);
     expect(settled == 0 && planted > 100, "the look settles on the relief: " + std::to_string(settled) + " of 4000 do not, " + farthest + " units at most; planted " + std::to_string(planted));
-    std::printf("thick liquids: the look ends within %s units of the relief (planted, too steep: %d of 4000 past 4.5)\n", farthest.c_str(), planted);
+    std::printf("thick liquids: the look ends within %s units of the relief (planted, too steep: %d of 4000 past 1)\n", farthest.c_str(), planted);
     // A slant look moves over the relief no farther than its height over the least slant.
     for (int n = 0; n < 2000; ++n) {
         ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);

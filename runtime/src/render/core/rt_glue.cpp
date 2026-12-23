@@ -22,6 +22,7 @@
 #include "render/core/pipeline_workers.h"
 #include "render/core/present_gate.h"
 #include "render/core/rt_draw_maps.h"
+#include "render/core/rt_paint.h"
 #include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_mends.h"
@@ -912,6 +913,34 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
         return out;
     }
     return out;
+}
+
+// Item words 30 and 31 of a draw that is paint (core::rt_paint_blend): its cover by its colour program as the draw has it (`live`:
+// rt_program_live's block, or null), and the picture that program takes its alpha from, the one its head names (rt_measure.rs program:
+// the map of its colour, else of its alpha: a landing ring's).
+void rt_paint_words(core::Registries& registries, const NebulaFrameItem& item, const core::GpuMesh& material, const DrawMap& draw,
+                    const std::uint32_t* live, core::RtPaintBlend blend, bool weighed, std::uint32_t (&words)[core::kRtItemWords]) {
+    std::uint32_t cover = 0xFFFFFFFFu, map = pbr::kNoTexture, wrap_s = 0u, wrap_t = 0u;
+    const core::RtLook& look = material.look;
+    if (weighed && look.program_at != 0u && material.material != NEBULA_MODEL_NONE) {
+        const core::GpuModel& model = registries.model(material.model);
+        const std::size_t first = look.program_at >= model.programs_from ? (look.program_at - model.programs_from) / 4u : model.programs.size();
+        if (first < model.programs.size()) {
+            const std::uint32_t* const stages = model.programs.data() + first;
+            cover = core::rt_paint_cover(stages, model.programs.size() - first, look.environment, live);
+            const std::uint32_t slot = stages[0] >> 8u & 255u;
+            const std::uint32_t entry = draw.entries_known && slot < 8u ? draw.entries[slot] : 0xFFu;
+            const core::TextureTable& table = registries.table(item.textures);
+            const std::size_t at = std::size_t{entry} * 2u;
+            if (entry < table.count && entry < table.list.size() && at + 1u < table.list_pairs.size() && (table.list_pairs[at] & core::kTargetMap) == 0u) {
+                map = table.list_pairs[at];
+                wrap_s = table.list[entry].wrap_s;
+                wrap_t = table.list[entry].wrap_t;
+            }
+        }
+    }
+    words[core::kRtItemPaintCoverWord] = cover;
+    words[core::kRtItemPaintWord] = core::rt_paint_word(blend, map, wrap_s, wrap_t);
 }
 
 // Why draw_map_of found no painted reflection's map for a draw whose look names one (`environment`, the material's
@@ -3280,6 +3309,7 @@ static bool rt_item_in_air(const NebulaFrameList& list, const NebulaFrameItem& i
 
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     rt_->frame_sprites.clear();
+    rt_->frame_bubble_sprites.clear();
     if (list.instance_rows == nullptr || pass.scene_camera >= walk_cameras_.size()) {
         return;
     }
@@ -3306,9 +3336,11 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
-            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced || rt_item_in_air(list, item)))) {
-                continue;  // no colour, or bubbles: traced as spheres (rt_scene_items), which every ray meets
+            if ((state & kRtColourWrite) == 0u) {
+                continue;  // no colour
             }
+            // Bubbles that rt_scene_items may take as spheres, which every ray meets: put aside until it has (keep_left_sprites).
+            const bool spheres = effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced || rt_item_in_air(list, item));
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
             std::uint32_t alpha_mode = 0u, flags = 0u;
             core::RtSpriteLight light;
@@ -3362,7 +3394,11 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 sprite.words[6] = (s.colour_mode & 255u) | look_bits;
                 sprite.words[7] = map;
                 std::copy_n(light.words, 4u, &sprite.words[8]);
-                rt_->frame_sprites.push_back(sprite);
+                if (spheres) {
+                    rt_->frame_bubble_sprites.emplace_back(i, sprite);
+                } else {
+                    rt_->frame_sprites.push_back(sprite);
+                }
             }
         }
     }
@@ -4115,7 +4151,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     // The particles' structure (RtWalk::pose_particles: the mirror sprites as quads facing the eye) in the scene as one
     // item of its own: no mesh the tracer reads, no map, untinted; its instance takes kMaskParticles alone.
     rt_->frame_particles_item = core::RtWalk::kNoParticlesItem;
-    if (!rt_->frame_sprites.empty() && items.size() / core::kRtItemWords < rt::kItemsMost) {
+    if (!(rt_->frame_sprites.empty() && rt_->frame_bubble_sprites.empty()) && items.size() / core::kRtItemWords < rt::kItemsMost) {
         rt_->frame_particles_item = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
         std::uint32_t words[core::kRtItemWords]{};
         words[1] = kRtItemSurface | kRtItemDynamic;
@@ -5188,9 +5224,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
             }
-            // The dome's lava has its record too (Melty Molten's suns, a sea of lava at the player's feet): lit lava, never the
-            // game's picture (rt_surface.hlsl). The rays that look for the sky keep to the game's.
-            if (slot != kRtMeshNone && (!dome || !blended)) {
+            // A face of the sky keeps the game's picture, lava or not: Melty Molten's two suns are its whole sky, and by their record
+            // one flat red brown stood there.
+            if (slot != kRtMeshNone && !dome) {
                 const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
                                                    : !record_live.empty() ? record_live.data()
                                                                           : nullptr;
@@ -5209,8 +5245,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         made = renderer_.texture_slot(handle) & pbr::kNoTexture;
                     }
                 }
-                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made);
-                    record && (!dome || core::rt_record_is_lava(*record))) {
+                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     pbr::SurfaceRecord shown = *record;
                     words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
                     if (!second && core::rt_gem_stone(words[11], words[15], shown)) {
@@ -5221,6 +5256,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                     words[18] = kRtRecordFlag | rt_->frame_records.add(shown);  // its place, set after the items
                     words[11] = core::rt_look_of_record(words[11], shown);
+                }
+                // Paint on the surface under it: how it lies there and how much of that it covers (item words 30 and 31).
+                const core::RtPaintBlend paint =
+                    second ? core::rt_paint_blend(state, look_class, !later, (program.vertex & NEBULA_PROGRAM_SITE) != 0u) : core::RtPaintBlend::None;
+                if (paint != core::RtPaintBlend::None) {
+                    rt_paint_words(registries_, item, material, cut, given, paint, core::rt_paint_weighed(state), words);
+                    tell_left(item, "paint: laid on the surface under it");
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
@@ -5554,11 +5596,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye), std::max(strength, 0.0f)});
                 } else if (lamp_strength < 0.0f && !second && pane_rows != nullptr) {
-                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most. The
-                    // whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
+                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most
+                    // with the others' light on them (rt_keep_panes). The whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
                     // its light a second time, nor a far window's that has no lamp now.
                     words[14] |= 1u << 24u;
-                    std::vector<core::RtWalk::GlowCandidate> panes;
+                    std::vector<core::RtLamp> panes;
                     panes.reserve(mesh.panes.size());
                     for (std::size_t n = 0; n < mesh.panes.size(); ++n) {
                         core::RtLamp lamp;
@@ -5566,11 +5608,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(n));
                             std::copy_n(colour, 3u, lamp.colour);
                             lamp.slot = item.block;
-                            panes.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
+                            panes.push_back(lamp);
                         }
                     }
-                    core::rt_keep_strongest(panes, core::kRtPaneLampsMost, [](const core::RtWalk::GlowCandidate& c) { return c.score; });
-                    rt_->frame_glow_candidates.insert(rt_->frame_glow_candidates.end(), panes.begin(), panes.end());
+                    core::rt_keep_panes(panes, core::kRtPaneLampsMost, in.world_from_eye);
+                    for (const core::RtLamp& pane : panes) {
+                        rt_->frame_glow_candidates.push_back({pane, kRtGlowNoItem, core::rt_lamp_score(pane, in.world_from_eye)});
+                    }
                     ++rt_->frame_glow_chains;
                 } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
                     // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)
@@ -6004,7 +6048,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
         items.insert(items.end(), fogs.begin(), fogs.end());
     }
-    // The mirror sprites (rt_mirror_sprites): the head (RtWalk::sprite_head), then kRtSpriteWords each.
+    // The mirror sprites (rt_mirror_sprites, and the bubbles left as sprites): the head (RtWalk::sprite_head), then kRtSpriteWords each.
+    core::RtWalk::keep_left_sprites(rt_->frame_sprites, rt_->frame_bubble_sprites, rt_->frame_clear_draws);
     if (!rt_->frame_sprites.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
         in.clip[3] = static_cast<std::uint32_t>(items.size() * 4u);

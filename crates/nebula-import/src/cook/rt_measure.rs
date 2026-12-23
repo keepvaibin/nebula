@@ -840,6 +840,16 @@ pub fn base_coordinate(m: &MaterialIr) -> u8 {
     stage.coord + 1
 }
 
+/// The coordinate the game reads an `art=warp` material's bend map through, from 1, where it is the mesh's first
+/// coordinate (as base_coordinate, which it falls back to).
+fn warp_picture_coordinate(m: &MaterialIr) -> u8 {
+    let bend = m.warp_orders.first().map(|o| o[0]);
+    match bend.and_then(|c| m.coords.get(usize::from(c)).map(|at| (c, at))) {
+        Some((c, at)) if at.source == 4 && at.kind == 1 => c + 1,
+        _ => base_coordinate(m),
+    }
+}
+
 /// The warp of the colour map's stage (GX's indirect stage, programs.rs: Honeyhive's and the beach's falls, their fine
 /// streaks the Fall map moved by WaterIndirect's offsets): the record's byte 119, the coordinate its warp map is read
 /// through (from 1) with its matrix's number (1 to 3) in bits 4-5, and
@@ -930,6 +940,14 @@ pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_
     (r, read_base)
 }
 
+/// The Observatory before its light is back: its models (marked `fades`, rt_marks.tsv) add a register less one half to
+/// their paint, and the game winds the register down, to black at nothing (the flower beds, the tiled domes, the walls).
+/// Traced, our own light carries that darkness, so these keep no colour program and show their paint as the file holds it.
+pub fn restoration_fade(stem: &str, m: &MaterialIr) -> bool {
+    let stages = m.stages.iter().take(m.pixel_stage_count as usize);
+    super::rt_marks::model(stem).has(super::rt_marks::FADES) && stages.into_iter().any(|s| matches!(s.color_in[3], 2 | 4 | 6) && s.color_op == 0 && s.color_bias == 2)
+}
+
 /// A model's RTMT section: a record a material, then every material's stage copy. `at` is where the section starts
 /// in the model (4-aligned; the records' stages_at count from the model's start); None for a model with no materials. `meshes`
 /// are the model's meshes as write() flattens them (their bounds and triangles give each material's thickness).
@@ -995,8 +1013,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         // A layer the tracer leaves out (a painted sheen or highlight shell, a black hole's core) is no light: its
         // brightness was paint over the body the tracer draws (crystalbox HiLightMat, the pull-star bubble's halo).
         let (glow, rule) = if r.traced_hidden || r.traced_lens || r.traced_raster { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
-        // Its colour program (program), where the colour is its stages' as read.
-        let count = if r.base == read_base { count } else { 0 };
+        // Its colour program (program), where the colour is its stages' as read, and no restoration fade.
+        let count = if r.base == read_base && !restoration_fade(stem, m) { count } else { 0 };
         if r.keep_program && r.review_colour.is_none() {
             r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
         }
@@ -1018,7 +1036,10 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let env = env_coordinate(m, r.env_map);
         let added = if env_added(m, r.env_map) { RTMT_ENV_ADDED } else { 0 };
-        let mut coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c) | added];
+        // A bend map that stands for the picture (art=warp) is read where the game reads it, not where it reads the
+        // colour: through the colour's rows Melty Molten's rock was smeared (2 by 1.36 for the bend's 2 by 2).
+        let bent = tables.get(i).and_then(Option::as_ref).is_some_and(|t| t.art_warp);
+        let mut coords = [env[0], env[1], if bent { warp_picture_coordinate(m) } else { base_coordinate(m) }, warped.map_or(0, |(c, _)| c) | added];
         // A spot lamp's cone (RTMT_SPOT_STEP), in the painted reflection's bytes a lamp with none never reads.
         if glow[3] != 0.0 && r.env_map == 0xFF {
             if let Some((inner, outer)) = hit_record::glow_spot(stem, &m.name) {
@@ -1206,6 +1227,20 @@ mod tests {
         assert!(!marked(3), "a map through another coordinate keeps its mean");
         assert!(!marked(4), "an environment map keeps its own path");
         assert_eq!(w(28 + 5) & 0xFF, 1, "the mark leaves the map's number");
+    }
+
+    /// The Observatory's fade (a picture times the corner colour plus C0 less one half) is known by its form; a stage
+    /// that adds no register less one half, and the same form on a model elsewhere, keep their programs.
+    #[test]
+    fn the_observatorys_restoration_fade_is_known_by_its_form() {
+        use super::super::model_ir::StageIr;
+        let mut m = white("yellowflower_v");
+        m.stages = vec![StageIr { color_in: [15, 8, 10, 2], color_bias: 2, ..Default::default() }];
+        m.pixel_stage_count = 1;
+        assert!(restoration_fade("astrochildroom", &m));
+        assert!(!restoration_fade("honeyqueenplanet", &m), "a model without the mark: a live register is the game's own colour");
+        m.stages[0].color_bias = 0;
+        assert!(!restoration_fade("astrochildroom", &m), "no half taken off: not the fade");
     }
 
     /// A level map (one value a level: CxSeaMat's TransparencyMM) read through a coordinate of the same source by
@@ -1406,6 +1441,11 @@ mod tests {
         m.matrices = vec![matrix(1)];
         m.coords = vec![CoordIr { kind: 1, source: 4, matrix: NONE }, CoordIr { kind: 1, source: 4, matrix: 1 }];
         assert_eq!(base_coordinate(&m), 2, "the first colour stage's coordinate 1, from 1");
+        // A bend map standing for the picture is read through its own coordinate; with none it is the colour map's.
+        assert_eq!(warp_picture_coordinate(&m), 2, "no bend map");
+        m.warp_orders = vec![[0, 1, 0, 0]];
+        assert_eq!(warp_picture_coordinate(&m), 1, "the bend map's coordinate 0, from 1");
+        m.warp_orders.clear();
         m.coords[1].matrix = NONE;
         assert_eq!(base_coordinate(&m), 2, "no matrix in the file: an animation gives it one");
         m.coords[1] = CoordIr { kind: 0, source: 4, matrix: 1 };

@@ -24,8 +24,8 @@ static const float kLavaSun = 0.1f;
 // How much more a lava gives to what lies `far_` units from it than to what is far off, by the length of the ray that meets it:
 // rock within a few metres is warm, and where it dips in it is hot (the melt heats it; a camera sees the rim glow). No light at
 // a distance: a cave's stone keeps its own colour.
-static const float kLavaShoreWarm = 1.5f, kLavaShoreWide = 250.0f;  // units
-static const float kLavaRimHot = 4.0f, kLavaRimWide = 45.0f;
+static const float kLavaShoreWarm = 3.0f, kLavaShoreWide = 200.0f;  // units
+static const float kLavaRimHot = 16.0f, kLavaRimWide = 50.0f;
 inline float lava_shore(float far_) {
     const float d = max(far_, 0.0f);
     return 1.0f + kLavaShoreWarm * exp(-d / kLavaShoreWide) + kLavaRimHot * exp(-d / kLavaRimWide);
@@ -34,7 +34,7 @@ inline float lava_shore(float far_) {
 // What it mirrors, by the same rule: a melt's own light outshines the sky's on it, and here its light is taken down to the game's
 // red, so what lies on it is taken down too. Whole, the pale sky (a mirror rises to 1 at a flat look) was a milky veil over
 // every lava seen along its surface, and a grid of pale specks over one seen through a bubble.
-static const float kLavaMirror = 0.1f;
+static const float kLavaMirror = 0.05f;
 template <typename Look>
 inline Look lava_outshines(Look o) {
     o.mirror = o.mirror * kLavaMirror;

@@ -79,6 +79,17 @@ PbrArt rt_plain_art(float3 gain, float vertex) {
     return a;
 }
 
+// Gold with a glow of its own is a thing to collect (a coin, a ? coin, a Power Star): the game paints it shining, and
+// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white (0.5, held as
+// 50 cd/m2) in the gold's own colour, so it is as bright in the dark of space as on a beach, beside what it mirrors.
+static const float kRtGoldShareNits = 100.0f;  // the record's cd/m2 that stand for the whole of the stage's white
+bool rt_gold(float3 f0) {
+    return f0.r > 2.0f * f0.b;  // gold mirrors little blue; a coin plate's steel does not
+}
+float3 rt_gold_glow(float3 nits, float3 f0) {
+    return nits / kRtGoldShareNits * f0;
+}
+
 RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     RtMaterial m;
     const uint named = g_items.Load(at + 72u);
@@ -102,7 +113,8 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         if (pbr_light_is_art(r)) {
             m.light = m.art;
         }
-        m.s.emission /= rt_white();  // the record's cd/m2, in the scene's units
+        // The record's cd/m2 in the scene's units; a gold's own glow a share of the stage's white (rt_gold_glow).
+        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : m.s.emission / rt_white();
         // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance over the stage's white (word 14:
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
