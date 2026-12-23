@@ -735,6 +735,8 @@ bool cutout_there(uint item, uint triangle_, float2 where_, float3 at_eye) {
 // itself (an arm over the chest). Within that reach only the faces a ray leaves the body by (back faces: it started
 // inside the traced body) are passed over, and the faces it meets from outside nearer than kCharacterSkinFront: a
 // 12-unit hole passed through a whole arm (thinner than that), and a backlit arm shaded nothing of itself.
+// The faces a look passes (rt_transmit.hlsl: a look through glass sees what the raster draws there); none for every other ray.
+static uint g_ray_cull = RAY_FLAG_NONE;
 static uint g_ray_own_slot = 0xFFFFFFFFu;
 static float g_ray_own_reach = 0.0f;
 static const float kCharacterSkin = 12.0f, kCharacterSkinFront = 3.0f;
@@ -753,7 +755,7 @@ bool nearest_on_ray(float3 origin, float3 direction, float reach, uint mask, boo
     const uint own_id = own & ~kOwnWhole;
     const uint flags = (own_whole ? RAY_FLAG_FORCE_NON_OPAQUE
                         : (mask & kMaskCutout) != 0u || own != 0xFFFFFFFFu ? RAY_FLAG_NONE : RAY_FLAG_FORCE_OPAQUE) |
-                       (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | cull;
+                       (any ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE) | cull | g_ray_cull;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(g_scene, flags, mask, ray);
     while (query.Proceed()) {
