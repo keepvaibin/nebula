@@ -2663,22 +2663,33 @@ bool a_miss_in_water_is_deep_water() {
         return at == std::string::npos ? std::string() : text.replace(at, from.size(), to);
     };
     // A bed that ends stands against no-bed with no border: at the depth where the game's shores end, black rock shows the deep's own light, a lit
-    // bed itself. Planted: the bed alone.
+    // bed itself; a ball of water's core is no shore. Planted: the bed alone, and the shore's rule on a core.
     const auto deep_over = [](const std::string& text, double through, double endless, double down) {
         const double from = constant(text, "kDeepFrom"), whole_ = constant(text, "kDeepWhole"), a = std::clamp((down - from) / (whole_ - from), 0.0, 1.0);
         return through + (endless - through) * a * a * (3.0 - 2.0 * a) * std::clamp(1.0 - through / endless, 0.0, 1.0);
     };
     const auto no_border = [&](const std::string& text) {
-        return holds(text, "through = deep_over(through, endless, bed_down);") && deep_over(text, 0.004, 0.2, 1000.0) > 0.19 && deep_over(text, 0.004, 0.2, 60.0) < 0.005 &&
+        return holds(text, "if (bed && !rt_eye_under() && !water_ball(rt_item_ring(at))) {\n                through = deep_over(through, endless, bed_down);") && deep_over(text, 0.004, 0.2, 1000.0) > 0.19 && deep_over(text, 0.004, 0.2, 60.0) < 0.005 &&
                deep_over(text, 0.35, 0.2, 3400.0) == 0.35;
     };
     const std::string alone = planted("through = deep_over(through, endless, bed_down);", ""), far_down = planted("kDeepWhole = 900.0f", "kDeepWhole = 4000.0f");
+    const std::string core_gone = planted(" && !water_ball(rt_item_ring(at))) {\n                through", ") {\n                through");
     const std::string left = planted("                deep = true;\n", "                deep = own_met;\n"), through = planted("deep || (turned_back && open_end) ? 1.0f :", "deep ? 1.0f :");
-    return expect(whole(walk), "a look in water that meets nothing is deep water, never the sky") &
+    // Seen from under water the open sky is bent by every wave that is drawn, what stands before it by the calm face. Planted: the sky by the calm face too,
+    // and the surface from below was a blurred pane with no wave in it.
+    const auto waves_below = [](const std::string& text) {
+        return holds(text, "const float3 sky_bent = refract(eye_dir, sun_face, water_ior);") &&
+               holds(text, "if (out_ && !k.l.hit && dot(sky_bent, sky_bent) > 0.0f) {\n                met = k.l.added + k.l.tint * rt_sky_picture(sky_bent);");
+    };
+    const std::string calm = planted("refract(eye_dir, sun_face, water_ior)", "refract(eye_dir, un, water_ior)");
+    return expect(waves_below(walk), "the sky from under water runs with the waves") &
+           expect(!calm.empty() && !waves_below(calm), "planted: a sky seen through the calm face is refused") &
+           expect(whole(walk), "a look in water that meets nothing is deep water, never the sky") &
            expect(!left.empty() && !whole(left), "planted: a miss left to the game's picture is refused") &
            expect(!through.empty() && !whole(through), "planted: a look thrown back inside that sees the sky is refused") &
            expect(no_border(walk), "a dark bed's end is not seen against the deep") &
-           expect(!alone.empty() && !no_border(alone) && !far_down.empty() && !no_border(far_down), "planted: a black bed alone, or water dark for forty metres, is refused");
+           expect(!alone.empty() && !no_border(alone) && !far_down.empty() && !no_border(far_down) && !core_gone.empty() && !no_border(core_gone),
+                  "planted: a black bed alone, water dark for forty metres, or a ball's core taken for a shore, is refused");
 }
 
 int main(int argc, char** argv) {
