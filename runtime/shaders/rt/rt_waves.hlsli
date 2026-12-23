@@ -254,10 +254,11 @@ static const uint kStreakOctaves = 3u;
 static const float kStreakWide[kStreakOctaves] = {1.1f, 0.45f, 0.16f}, kStreakTime[kStreakOctaves] = {0.24f, 0.18f, 0.24f},
                    kStreakShare[kStreakOctaves] = {0.40f, 0.32f, 0.28f};
 static const int kStreakCells[kStreakOctaves] = {15000, 20000, 15000};  // 3600 s (g_stage.z's hour) / kStreakTime
-static const float kStreakGrain = 0.2f, kStreakGrainLeast = 12.0f, kStreakGrainMost = 40.0f;  // of half the lip's width; units
+static const float kStreakGrain = 0.2f, kStreakGrainLeast = 5.0f, kStreakGrainMost = 40.0f;  // of half the lip's width; units
 static const float kStreakLip = 0.57f, kStreakAir = 0.50f, kStreakFoot = 0.24f, kStreakSide = 0.14f, kStreakSoft = 0.03f;
 static const float kStreakHeart = 0.62f, kStreakEdge = 0.95f, kStreakBehind = 0.38f, kStreakSpread = 0.12f;
 static const float kFallSideWide = 40.0f;  // how far in from its sides a torn sheet frays, units
+static const float kStreakTall = 0.12f;  // of a fall's drop, at most, in place of half its width: a low fall's slow water lays blots, not streaks
 static const float kJetRimFrom = 0.4f, kJetRimTo = 0.8f;  // a jet's white edge, by its face's cosine to the eye
 // sea_noise with its second axis closing on itself every `period` cells.
 float fall_strand_noise(float2 p, int period) {
@@ -328,7 +329,7 @@ float fall_plunge(float3 p) {
 FallWater fall_water_of(FallPlace f, float across, float pixel, float facing) {
     const float s = max(f.at.z, 0.0f);
     const float tear = kFallWholeShare * f.breakup;
-    const float grain = f.jet ? kJetGrain : clamp(kStreakGrain * f.half_width, kStreakGrainLeast, kStreakGrainMost);
+    const float grain = f.jet ? kJetGrain : clamp(kStreakGrain * min(f.half_width, kStreakTall * f.drop), kStreakGrainLeast, kStreakGrainMost);
     const float x = fall_braided(float2(across, fall_launch(f))) / (grain * (1.0f + kStreakSpread * s / f.drop));
     const float2 n = fall_streaks(x, f.launched, pixel / grain), behind = fall_streaks(1.3f * x + 41.7f, f.launched, pixel / grain);
     FallWater w;
