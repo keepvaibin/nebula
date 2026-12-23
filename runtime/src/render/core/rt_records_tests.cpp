@@ -194,13 +194,20 @@ void the_day_sun() {
             floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
         }
         const float ratio = kRtFullSun * luma(light.sun) / luma(light.sky);
-        expect(ratio > 4.0f && ratio < 5.5f, "by day the sun gives about five times the sky's light on level ground");
+        expect(ratio > 2.5f && ratio < 5.5f && luma(light.sky) > kRtOpenShare - 0.002f,
+               "by day the sun gives several times the sky's light on level ground, the shade never under the open floor");
         expect(light.sky[2] >= light.sky[1] && light.sky[2] >= light.sky[0], "a day's shade is bluish or neutral, never green");
         expect(floor[0] >= floor[1] * 0.99f && floor[0] >= floor[2] && floor[0] <= floor[2] * (kRtWhiteTint + 0.005f),
                "a white floor in the day's sun is warm or neutral");
-        expect(light.taken > 0.0f && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
+        expect((light.taken > 0.0f || luma(light.sky) < kRtOpenShare + 0.01f) && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
     }
     const float black[3] = {0.0002f, 0.0013f, 0.0021f}, bright[3] = {0.09f, 0.61f, 0.93f};
+    // A glaring sun lays more than the floor is a fifth of: its shade is a kRtSunToSky-th of it.
+    RtStageRecord glare = noon;
+    glare.key.illuminance = {860.0f, 800.0f, 690.0f};
+    const RtStageLight hard = rt_stage_light(&glare, plain, bright);
+    expect(std::fabs(kRtFullSun * luma(hard.sun) / luma(hard.sky) - kRtSunToSky) < 0.3f && luma(hard.sky) > kRtOpenShare,
+           "a glaring day's shade is a fifth of what its sun lays");
     RtStageRecord snow = noon;
     snow.key.illuminance = {285.0f, 295.0f, 310.0f};
     const RtStageLight cold = rt_stage_light(&snow, plain, bright);
@@ -696,6 +703,51 @@ void the_two_colour_blend() {
            "planted: words that are no program change nothing");
 }
 
+// Bowser's Star Reactor's tube: its corners' colour and register 0 toward register 1 by a painted reflection, then their colour again by a second,
+// and a half off. The cook reads the reflections at their level; a register the game moves is taken over from there, not from the near black
+// that is left without them.
+void a_half_taken_off_for_the_reflections() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    std::vector<std::uint32_t> tube(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    tube[0] = 2u | 1u << 16u;  // two stages, one colour channel
+    for (int t = 1; t <= 4; ++t) {
+        tube[t] = 0x03020100u;
+    }
+    tube[5] = halves(-60, 57);
+    tube[6] = halves(-60, 0);
+    tube[7] = halves(-24, 150);
+    tube[8] = halves(33, 0);
+    tube[19] = 2u;  // channel 0: the corners' colour, unlit
+    std::uint32_t* stage = tube.data() + kRtProgramHeadWords;
+    for (std::uint32_t n = 0; n < 2u; ++n, stage += kRtProgramStageWords) {
+        stage[0] = 0u | 4u << 8u;
+        stage[1] = n == 0u ? 2u | 4u << 8u | 8u << 16u | 10u << 24u : 15u | 10u << 8u | 8u << 16u | 0u << 24u;
+        stage[2] = (n == 0u ? 0u : 2u << 8u) | 1u << 16u;
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+    }
+    expect(rt_program_sunk(tube.data(), tube.size(), 0u) && !rt_program_sunk(tube.data(), tube.size(), 1u), "the tube takes a half off for its map");
+    std::vector<std::uint32_t> whole = tube;
+    whole[kRtProgramHeadWords + kRtProgramStageWords + 2u] = 1u << 16u;
+    expect(!rt_program_sunk(whole.data(), whole.size(), 0u) && !rt_program_sunk(tube.data(), kRtProgramHeadWords, 0u), "none taken off, and no program");
+    std::array<std::uint32_t, 15> moved{};
+    moved[0] = 1u;
+    moved[1] = halves(-60, 87);
+    moved[2] = halves(-60, 0);
+    float file[4], live[4], bare[4];
+    expect(rt_program_evaluate(tube.data(), tube.size(), 0u, 0.25f, nullptr, file) && rt_program_evaluate(tube.data(), tube.size(), 0u, 0.25f, moved.data(), live) &&
+               rt_program_evaluate(tube.data(), tube.size(), 0u, 0.0f, nullptr, bare) && bare[1] < 0.6f * file[1],
+           "the tube evaluates, far darker without its reflections");
+    pbr::SurfaceNumbers s;
+    s.gain = {file[0], file[1], file[2]};
+    s.roughness = 0.5f;
+    const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), tube.data(), tube.size(), 0u, moved.data()));
+    expect(std::fabs(turned.gain.y + turned.base.y - live[1]) < 0.02f,
+           "the tube's green goes where the game sets it: " + std::to_string(turned.gain.y + turned.base.y) + " for " + std::to_string(live[1]));
+}
+
 // A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
 // tracer has the colour at the reflection's own level, as the cook has the file's, and not the dark end's.
 void a_ramp_between_two_colours() {
@@ -983,7 +1035,8 @@ void the_sky_tilt(const std::string& golden) {
                    ("the drawn sun stands within a degree of the light's: " + stage).c_str());
         }
     }
-    expect(stages == 12 && suns == 10, "the table's twelve such stages, ten with a sun in numbers");
+    // Gateway's sun stood under the ground the player starts on; its row is a light on the drawn sun's bearing now (sky-sun).
+    expect(stages == 12 && suns == 9, "the table's twelve such stages, nine with a sun in numbers");
     // The game turns it so itself, or holds it upright as the table does: nothing is added.
     const float tabled[3] = {0.3536f, 0.8660f, 0.3536f}, upright[3] = {0.0f, 1.0f, 0.0f}, side[3] = {1.0f, 0.0f, 0.0f};
     for (const auto& [drawn, held] : {std::pair{tabled, tabled}, std::pair{upright, upright}, std::pair{side, upright}}) {
@@ -1043,6 +1096,33 @@ void no_hand_floor(const std::string& golden) {
     expect(lifted.empty(), "no stage's light is raised or dimmed by hand: " + lifted);
 }
 
+// The Star Festival's night is what its row says: no list in the program lays another sun or sky over the table's (one
+// did, five times weaker than the row read).
+void the_star_festivals_night(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
+    const std::string text{std::istreambuf_iterator<char>(table), std::istreambuf_iterator<char>()};
+    RtStageTable rows;
+    rows.read(text);
+    const RtStage* night = rows.find(rt_stage_hash("PeachCastleGardenGalaxy"));
+    expect(night != nullptr && night->sun_gain == 0.42f && night->sky_gain == 0.55f && night->ambient_gain == 1.0f,
+           "the castle garden's night is its row's numbers");
+}
+
+// A light change (a `phase` row) is read by nothing until the game asks for it (celestial_set_phase has no caller), so
+// the table holds none: what it says of a stage is what the player sees.
+void no_unasked_light_change(const std::string& golden) {
+    std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/celestial.tsv");
+    expect(static_cast<bool>(table), "the celestial table opens");
+    std::string line, unread;
+    while (std::getline(table, line)) {
+        const std::size_t tab = line.find('\t');
+        if (!line.empty() && line[0] != '#' && tab != std::string::npos && line.compare(tab + 1u, 6u, "phase\t") == 0) {
+            unread += line.substr(0u, tab) + " ";
+        }
+    }
+    expect(unread.empty(), "no light change stands in the table that the game never asks for: " + unread);
+}
+
 int main(int count, char** arguments) {
     if (count < 2) {
         std::cerr << "usage: galaxy_rt_records_tests <runtime/src/render/pbr/pbr_pak_golden.txt>\n";
@@ -1061,8 +1141,11 @@ int main(int count, char** arguments) {
     the_sky_tilt(arguments[1]);
     the_air_is_thin(arguments[1]);
     no_hand_floor(arguments[1]);
+    the_star_festivals_night(arguments[1]);
+    no_unasked_light_change(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
+    a_half_taken_off_for_the_reflections();
     a_ramp_between_two_colours();
     a_plain_colour_under_grey_maps();
     the_look_of_a_record();

@@ -62,6 +62,8 @@ void SnowFloor::init(const TableIter& rIter) {
     }
 
     initLocalPoint(rIter);
+    // The enhanced look's snow takes the floor's lights (draw): a planet's, as its neighbours' surfaces take.
+    MR::initLightCtrlNoDrawMapObj(this);
     drawSetup();
     mTextures[0] = new GameTexture(::sTextureSize, ::sTextureSize, NEBULA_TEXTURE_LINEAR_LA8);
     mTextures[1] = new GameTexture(::sTextureSize, ::sTextureSize, NEBULA_TEXTURE_LINEAR_LA8);
@@ -622,6 +624,8 @@ void SnowFloor::draw() const {
     const bool field = SnowFields::drawsField(NebulaHost::option(NEBULA_OPTION_LOOK));
     if (field) {
         mField.press(mTexture);
+        // snow_surface.hlsl is lit by lights 0 and 1: without this, by whatever the last draw left in them.
+        MR::loadActorLight(this);
     }
     SiteMaterial material;
     TDDraw::setupNative(&material, 1, 1, false);

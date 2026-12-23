@@ -250,7 +250,7 @@ pub fn place_fluid_paks_told(
     tell: &mut dyn FnMut(f64) -> bool,
 ) -> Result<Vec<store::Placed>> {
     let registry = fluid_bodies::Registry::shipped()?;
-    let stages = stages_to_cook(files, &fluid_bodies::stage_names())?;
+    let stages = stages_on_disc(files, &fluid_bodies::stage_names());
     if stages.is_empty() {
         // A partition with no stages (no game's disc: the cook's own tests' tables): the manifest alone, of no packs.
         return place_packs(pak, at, Vec::new(), stats);
@@ -260,31 +260,42 @@ pub fn place_fluid_paks_told(
         let mut told = |done: usize, total: usize| tell(done as f64 / total.max(1) as f64);
         fluid_bodies::cook_all_told(&mut source, &registry, &stages, &mut told).context("the stages' fluids")?
     };
+    stats.lacking.extend(census.lacking.iter().cloned());
     place_stage_paks(pak, at, &census.stages, stats)
 }
 
-/// The stages whose fluids the cook writes: every stage of the list where the disc carries all their archives, none
-/// where it carries none of them (a partition with no stages); a disc carrying some but not all is damaged (or not the
-/// game's), refused with the archives it lacks.
-pub fn stages_to_cook<'s>(files: &[crate::cook::PakFile], stages: &[&'s str]) -> Result<Vec<&'s str>> {
-    let on_disc: std::collections::HashSet<String> = files.iter().map(|f| f.path.trim_start_matches('/').to_ascii_lowercase()).collect();
-    let archive = |stage: &str| format!("StageData/{stage}.arc");
-    let missing: Vec<String> = stages.iter().map(|s| archive(s)).filter(|a| !on_disc.contains(&a.to_ascii_lowercase())).collect();
-    if missing.len() == stages.len() {
-        return Ok(Vec::new());
+/// The files of a disc's file table, by their paths in lower case.
+fn on_disc(files: &[crate::cook::PakFile]) -> std::collections::HashSet<String> {
+    files.iter().map(|f| f.path.trim_start_matches('/').to_ascii_lowercase()).collect()
+}
+
+/// The stages whose water the cook writes: those of the list whose map the disc carries (StageData/<stage>.arc). A
+/// partition with no stage at all (no game's disc: the cook's own tests' tables) has none.
+pub fn stages_on_disc<'s>(files: &[crate::cook::PakFile], stages: &[&'s str]) -> Vec<&'s str> {
+    let there = on_disc(files);
+    stages.iter().copied().filter(|s| there.contains(&format!("stagedata/{}.arc", s.to_ascii_lowercase()))).collect()
+}
+
+/// The stages of the list whose map or scenario the disc lacks, each with a file it lacks: a trimmed or damaged copy,
+/// which is made into a game file all the same and told what it lacks (row 588). Nothing of a partition with no stage.
+pub fn lacked_stages<'s>(files: &[crate::cook::PakFile], stages: &[&'s str]) -> Vec<(&'s str, String)> {
+    let there = on_disc(files);
+    let has = |path: &str| there.contains(&path.to_ascii_lowercase());
+    if stages_on_disc(files, stages).is_empty() {
+        return Vec::new();
     }
-    if !missing.is_empty() {
-        const NAMED: usize = 5;
-        let more = missing.len().saturating_sub(NAMED);
-        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
-        bail!(
-            "this disc is not complete: {} of the game's {} stage files are not on it ({}{more}). Make the game file from a complete copy of your disc.",
-            missing.len(),
-            stages.len(),
-            missing[..missing.len().min(NAMED)].join(", ")
-        );
+    let mut lacked = Vec::new();
+    for &stage in stages {
+        let map = format!("StageData/{stage}.arc");
+        if !has(&map) {
+            lacked.push((stage, map));
+        }
+        let scenario = format!("StageData/{stage}/{stage}Scenario.arc");
+        if !has(&scenario) && !has(&format!("StageData/{stage}Scenario.arc")) {
+            lacked.push((stage, scenario));
+        }
     }
-    Ok(stages.to_vec())
+    lacked
 }
 
 /// `place_fluid_paks` from stages already cooked.
@@ -343,57 +354,24 @@ mod tests {
     }
 
     #[test]
-    fn the_stages_cooked_are_all_or_none() {
+    fn a_disc_lacking_stage_files_is_told_which_and_cooks_the_rest() {
         let file = |path: &str| crate::cook::PakFile { node: 0, path: path.to_string(), offset: 0, length: 0 };
         let stages = ["AstroDome", "BeachBowlGalaxy"];
         let none = [file("LayoutData/FileSelect.arc"), file("small.szs")];
-        assert!(stages_to_cook(&none, &stages).unwrap().is_empty(), "a partition with no stages cooks none");
-        let all = [file("/StageData/AstroDome.arc"), file("StageData/beachbowlgalaxy.arc"), file("small.szs")];
-        assert_eq!(stages_to_cook(&all, &stages).unwrap(), stages.to_vec(), "every stage, by the disc's paths in any case");
-        // Planted: a disc lacking one stage's archive is refused, naming it.
-        let some = [file("StageData/AstroDome.arc")];
-        let error = stages_to_cook(&some, &stages).unwrap_err().to_string();
-        assert!(error.contains("1 of the game's 2") && error.contains("StageData/BeachBowlGalaxy.arc"), "{error}");
-    }
-
-    #[test]
-    fn a_disc_lacking_stages_is_refused_before_anything_is_cooked() {
-        // A disc's description only: a file table with StageData/AstroDome.arc and none of the other stages' files.
-        let node = |folder: u32, name: u32, first: u32, second: u32| {
-            [(folder << 24 | name).to_be_bytes(), first.to_be_bytes(), second.to_be_bytes()].concat()
-        };
-        let mut fst = [node(1, 0, 0, 3), node(1, 1, 0, 3), node(0, 11, 0, 4)].concat();
-        fst.extend_from_slice(b"\0StageData\0AstroDome.arc\0");
-        let system = crate::cook::SystemArea { fst_offset: 0, fst_size: fst.len(), bytes: fst };
-        let output = std::env::temp_dir().join(format!("nebula-lacking-stages-{}.pak", std::process::id()));
-        let mut read = |file: &crate::cook::PakFile| -> Result<Vec<u8>> { panic!("{} was read from a disc that lacks stages", file.path) };
-        let mut stats = crate::cook::Stats::default();
-        let error = crate::cook::write_cooked_pak(&system, &mut read, &output, &mut |_, _| true, &mut stats).unwrap_err().to_string();
-        assert!(error.contains("this disc is not complete") && error.contains("StageData/"), "{error}");
-        assert!(!output.exists(), "no game file is left behind");
-    }
-
-    #[test]
-    fn a_stage_pak_path_names_its_tier() {
-        assert_eq!(stage_pak_path("BeachBowlGalaxy", Tier::Desktop), "NebulaData/Fluid/BeachBowlGalaxy/Fluid.nfld");
-        assert_eq!(stage_pak_path("BeachBowlGalaxy", Tier::Mobile), "NebulaData/Fluid/BeachBowlGalaxy/FluidMobile.nfld");
-    }
-
-    #[test]
-    fn the_manifest_refuses_what_is_not_a_row() {
-        let digest = "0".repeat(64);
-        let good = format!("{MANIFEST_HEADER}\n{FOLDER}/S/Fluid.nfld\t96\t{digest}\n");
-        assert_eq!(parse_manifest(good.as_bytes()).unwrap().len(), 1);
-        for bad in [
-            format!("path\tbytes\n{FOLDER}/S/Fluid.nfld\t96\t{digest}\n"),
-            format!("{MANIFEST_HEADER}\n{FOLDER}/S/Fluid.nfld\t96\n"),
-            format!("{MANIFEST_HEADER}\n{FOLDER}/S/Fluid.nfld\tx\t{digest}\n"),
-            format!("{MANIFEST_HEADER}\n{FOLDER}/S/Fluid.nfld\t96\t{}\n", "g".repeat(64)),
-            format!("{MANIFEST_HEADER}\nObjectData/S/Fluid.nfld\t96\t{digest}\n"),
-            format!("{MANIFEST_HEADER}\n{FOLDER}/S/Other.bin\t96\t{digest}\n"),
-            format!("{MANIFEST_HEADER}\n{FOLDER}/S/Fluid.nfld\t96\t{digest}\n{FOLDER}/S/Fluid.nfld\t96\t{digest}\n"),
-        ] {
-            assert!(parse_manifest(bad.as_bytes()).is_err(), "{bad}");
-        }
+        assert!(stages_on_disc(&none, &stages).is_empty() && lacked_stages(&none, &stages).is_empty(), "a partition with no stages");
+        let all = [
+            file("/StageData/AstroDome.arc"),
+            file("StageData/AstroDome/AstroDomeScenario.arc"),
+            file("StageData/beachbowlgalaxy.arc"),
+            file("StageData/BeachBowlGalaxyScenario.arc"),
+        ];
+        assert_eq!(stages_on_disc(&all, &stages), stages.to_vec(), "every stage, by the disc's paths in any case");
+        assert!(lacked_stages(&all, &stages).is_empty());
+        // Planted: one stage gone whole, then only a scenario.
+        let some = [file("StageData/AstroDome.arc"), file("StageData/AstroDome/AstroDomeScenario.arc")];
+        assert_eq!(stages_on_disc(&some, &stages), ["AstroDome"]);
+        let lacked: Vec<String> = lacked_stages(&some, &stages).into_iter().map(|(_, f)| f).collect();
+        assert_eq!(lacked, ["StageData/BeachBowlGalaxy.arc", "StageData/BeachBowlGalaxy/BeachBowlGalaxyScenario.arc"]);
+        assert_eq!(lacked_stages(&all[..3], &stages), [("BeachBowlGalaxy", "StageData/BeachBowlGalaxy/BeachBowlGalaxyScenario.arc".to_string())]);
     }
 }

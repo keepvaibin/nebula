@@ -223,7 +223,7 @@ constexpr std::uint32_t kRtSiteCornerBytes = 12u + 24u + 4u;
 constexpr std::size_t kRtSiteWaterBytes = std::size_t{8} << 20u;
 // A bubble effect's particles (rt_effects.tsv shape bubble) as traced spheres of the clear layer, each at its place and
 // half side (rt_scene_items): the most of them a frame (the nearest to the eye), 240 corners each in the water arena
-// (some 1.2 MB at the most). A drawn effect with one past them stays the game's sprites.
+// (960 when the frame has few, rt_sphere.h rt_bubble_cuts: some 1.2 MB at the most either way). A drawn effect with one past them stays the game's sprites.
 constexpr std::uint32_t kRtBubblesMost = 128u;
 // Their structures' names: a code-drawn part's (kRtSiteWaterKey, so the arena's failure path takes them too) with this bit.
 constexpr std::uint64_t kRtSiteBubblesKey = kRtSiteWaterKey | std::uint64_t{1} << 61u;
@@ -3283,8 +3283,9 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 continue;
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
-            if ((state & kRtColourWrite) == 0u) {
-                continue;
+            const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
+            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && rt_->frame_bubbles_traced)) {
+                continue;  // no colour, or bubbles: traced as spheres (rt_scene_items), which every ray meets
             }
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
             std::uint32_t alpha_mode = 0u, flags = 0u;
@@ -3890,6 +3891,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_water_words.clear();
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
+    rt_->frame_bubbles_traced = core::rt_bubbles_traced((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u, rt_->frame_water_drawn);  // the last frame's water
     rt_->frame_water_drawn = false;
     rt_->frame_hidden_traced.clear();
     rt_->frame_fur_shapes.clear();
@@ -4111,8 +4113,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     // The bubbles traced as spheres this frame, and the farthest of them from the eye (below 0: not yet found).
     std::uint32_t bubbles_taken = 0u;
     float bubble_reach = -1.0f;
+    std::size_t bubble_count = 0u;  // the frame's, once its reach is found
     if (rt_->bubble_sphere.empty()) {
         rt_->bubble_sphere = core::rt_sphere_corners(core::kRtBubbleCuts);
+        rt_->bubble_sphere_fine = core::rt_sphere_corners(core::kRtBubbleCuts + 1u);
     }
     // rt-items: the scene's draws the tracer leaves out, by name and why (a draw of another target or layer, a glow, a
     // shadow drawn by hand, another camera's, a mesh with no structure): what a picture misses that the game draws.
@@ -4172,7 +4176,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // A band of the programs the tracer takes stands on its record's corners (core::rt_band_corner).
             const bool band = (item.flags & kRtItemNotPlaced) == NEBULA_ITEM_BAND && item.mesh < registries_.mesh_count() &&
                               core::rt_site_band(rt_site_shader(registries_.pipeline(item.pipeline).desc.vertex));
-            if (((item.flags & kRtItemNotPlaced) != 0u && !band) || item.block >= list.block_count) {
+            const core::RtEffect* const effect = (item.flags & NEBULA_ITEM_INSTANCES) != 0u ? core::rt_effect_row(item.source_hash) : nullptr;
+            const bool of_bubbles = core::rt_item_bubbles(item.flags, item.mesh, effect != nullptr && effect->bubble);
+            const bool bubbles = of_bubbles && rt_->frame_bubbles_traced;
+            rt_->frame_bubbles_left += of_bubbles && !bubbles ? item.ring_count : 0u;
+            if (core::rt_item_unplaced(item.flags & kRtItemNotPlaced, band, bubbles) || item.block >= list.block_count) {
                 tell_left(item, "not placed");
                 continue;
             }
@@ -4246,12 +4254,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // painted disc. Their corners are written as a code-drawn part's (the water arena, posed by the skin pass
             // through the draw's own row: the camera's, its particles' places in the world) and take the hero bubble's
             // record (kRtSiteBubbleLook): rt_clear.hlsl reads an air bubble with the eye under water, a film in air.
-            // The draw is left out once their structure is built (frame_clear_draws). The nearest kRtBubblesMost of the
-            // frame are traced; a draw with one past them stays the game's whole.
-            if ((item.flags & NEBULA_ITEM_INSTANCES) != 0u && item.mesh == core::kParticleShapeRows && blended &&
-                std::uint64_t{item.ring_at} + std::uint64_t{item.ring_count} * core::kParticleShapeRows <= list.instance_row_count) {
-                const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
-                if (effect != nullptr && effect->bubble) {
+            // The raster draws no sphere, so no visibility word of the clear layer names one: the eye's ray finds them
+            // (kRtItemRinged, rt_water_vis.hlsli). The draw is left out once their structure is built (frame_clear_draws).
+            // The nearest kRtBubblesMost of the frame are traced; a draw with one past them stays the game's whole.
+            if (bubbles) {
+                if (blended && std::uint64_t{item.ring_at} + std::uint64_t{item.ring_count} * core::kParticleShapeRows <= list.instance_row_count) {
                     const Affine34& eye = walk_cameras_[pass.scene_camera];
                     const auto way_of = [&](const float* at) {
                         float seen[3];
@@ -4272,7 +4279,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         case NEBULA_PARTICLE_D_BILLBOARD: r = kRtParticleQuadHalf * std::max(std::abs(s.a[0]), std::abs(s.a[1])); break;
                         default: return false;  // a line, a stripe or a point is no bubble's shape
                         }
-                        std::copy_n(s.now, 3u, at);
+                        const NebulaParticleShape shown = core::rt_particle_at(s, walk_.time.t);  // where the picture shows it
+                        std::copy_n(shown.now, 3u, at);
                         way = way_of(at);
                         return (s.prm & 255u) != 0u && r > 0.0f && std::isfinite(r + way + at[0] + at[1] + at[2]);
                     };
@@ -4306,6 +4314,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 }
                             }
                         }
+                        bubble_count = ways.size();
                         bubble_reach = std::numeric_limits<float>::max();
                         if (ways.size() > kRtBubblesMost) {
                             std::nth_element(ways.begin(), ways.begin() + (kRtBubblesMost - 1u), ways.end());
@@ -4325,7 +4334,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             }
                         }
                     }
-                    const std::uint32_t corners = spheres * static_cast<std::uint32_t>(rt_->bubble_sphere.size());
+                    const std::vector<std::array<float, 3>>& sphere =
+                        core::rt_bubble_cuts(bubble_count) == core::kRtBubbleCuts ? rt_->bubble_sphere : rt_->bubble_sphere_fine;
+                    const std::uint32_t corners = spheres * static_cast<std::uint32_t>(sphere.size());
                     if (spheres != 0u && past == 0u && id < rt::kItemsMost &&
                         water_words.size() * 4u + std::size_t{corners} * kRtSiteCornerBytes <= kRtSiteWaterBytes) {
                         const auto water_at = static_cast<std::uint32_t>(water_words.size() * 4u);
@@ -4339,7 +4350,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             if (!sphere_of(item, k, at, r, way)) {
                                 continue;
                             }
-                            for (const std::array<float, 3>& unit : rt_->bubble_sphere) {
+                            for (const std::array<float, 3>& unit : sphere) {
                                 const float place[3] = {at[0] + r * unit[0], at[1] + r * unit[1], at[2] + r * unit[2]};
                                 std::memcpy(places + std::size_t{c} * 3u, place, sizeof(place));
                                 std::uint32_t corner[6] = {0u, 0u, 0u, 0xFFFFFFFFu, 0u, 0u};  // its normal, white, no coordinate
@@ -4354,7 +4365,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
                         std::uint32_t words[core::kRtItemWords]{};
                         words[0] = item.block;
-                        words[1] = kRtItemSurface | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
+                        words[1] = kRtItemSurface | core::rt_piece_flags(true) | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                                    (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
                                    item_set_kind(item) | kRtItemDynamic;
                         words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
@@ -4392,7 +4403,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         continue;
                     }
                     rt_->frame_bubbles_left += spheres + past;
+                } else {
+                    rt_->frame_bubbles_left += item.ring_count;
                 }
+                continue;
             }
             const std::uint32_t state = drawn_state;
             // The second layer's: a blended draw, and water however it is drawn (a shore's shallows drawn opaque before
@@ -4426,7 +4440,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // traced picture, not a solid of the world (Good Egg's capsule, RTQA-005); a silvered sheet or glass over a
             // frame copy is a body of the clear layer, its raster draw left out (Freezeflame's lake, RTAAA-022).
             const core::RtLaterGlass later_kind = core::rt_later_glass(later, blended, dome, (drawn_material.look.look & 255u) == kRtClassGlass,
-                                                                       drawn_material.look.look >> 24u, framed_glass);
+                                                                       drawn_material.look.look >> 24u, framed_glass,
+                                                                       drawn_material.opaque_material);
             const bool later_clear = later_kind == core::RtLaterGlass::Clear;
             const bool later_glass = later_kind == core::RtLaterGlass::LeftOut;
             const bool second = (blended || water_body || framed_glass || later_clear) && !dome;
@@ -4592,7 +4607,14 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                                 std::memcpy(attributes, from + normal_at, 12u);
                             }
                             if (colour_at != NEBULA_NONE32) {
-                                std::memcpy(attributes + 3, band ? reinterpret_cast<const std::byte*>(&band_colour) : from + colour_at, 4u);
+                                std::uint32_t colour = band_colour;
+                                if (!band) {
+                                    std::memcpy(&colour, from + colour_at, 4u);
+                                }
+                                if (site_prop && !site_snow) {
+                                    colour = core::rt_prop_colour(colour);
+                                }
+                                std::memcpy(attributes + 3, &colour, 4u);
                             }
                             if (coordinate_at != NEBULA_NONE32) {
                                 std::memcpy(attributes + 4, from + coordinate_at, 8u);
@@ -4612,6 +4634,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                     continue;
                 }
+                // The big soap bubble's own surface has 24 sides around: cut once more and bent out, a circle.
+                const bool round = site_bubble && normal_at != NEBULA_NONE32 &&
+                                   water_words.size() * 4u + std::size_t{corners} * 3u * kRtSiteCornerBytes <= kRtSiteWaterBytes;
+                const bool renumbered = core::rt_make_piece(water_words, water_at / 4u, corners, round);
                 const std::uint32_t water_mesh = water_at;
                 const std::uint32_t row = base + walk_block_rows_[item.block];
                 std::uint32_t words[core::kRtItemWords]{};
@@ -4621,7 +4647,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                            (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                            ((site.desc.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
                            (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
-                           item_set_kind(item) | kRtItemDynamic;
+                           item_set_kind(item) | kRtItemDynamic | core::rt_piece_flags(renumbered);
                 words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
                 words[3] = water_mesh + corners * 12u;
                 words[4] = water_mesh + corners * 36u;
@@ -4695,6 +4721,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     words[11] = core::kRtSnowLook;
                     words[12] = snow.colour;
                 } else if (site_prop) {
+                    words[11] |= colour_at != NEBULA_NONE32 ? core::kRtLookVertexColour : 0u;
                     // A lit prop takes the traced lights as a lit program's surface does (its raster program, unlit, laid
                     // the game's vertex light on it).
                     words[1] |= (words[8] != kRtNoMap ? kRtItemAlphaTested : 0u) | (prop_lit ? kRtItemLit : 0u);
@@ -4791,14 +4818,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                 rt_->frame_skins.push_back(skin);
                 if (site_clear) {
-                    // Its raster draw left out once its structure is built, but a bubble's: a soap film sends back a few
-                    // parts in a hundred of what stands round it, not seen in a dim stage, so the game's painted film is
-                    // drawn over the traced one, as a crystal cage's highlight is (RtLook::raster).
-                    if (site_bubble) {
-                        rt_->frame_raster_over.push_back(i);
-                    } else {
-                        rt_->frame_clear_draws.emplace_back(i, skin.key);
-                    }
+                    // Its raster draw left out once its structure is built: the clear layer's visibility names the
+                    // draws listed here alone (rt_water_vis), so one left out of them is traced nowhere the eye looks.
+                    // No painted film is laid over a traced bubble.
+                    rt_->frame_clear_draws.emplace_back(i, skin.key);
                     ++rt_->frame_blended;
                     ++rt_->frame_site_water;
                 } else {

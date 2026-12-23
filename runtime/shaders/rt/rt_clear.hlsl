@@ -59,14 +59,26 @@ static const float kGlassIor = 1.5f;  // water's index: water_common.hlsli kWate
 // shows it: a bright soft box about the sun (kGlassKey of the sun's light), a fill brighter from above (kGlassFill) and
 // one crisp strip just over the horizon (kGlassStrip), all laid by the face's Fresnel share, so they grow toward the rim.
 // A brighter sky stands; nothing of the game's paint.
+// Only an empty sky takes it: a drawn sky with any light of its own is what the face mirrors (the drawn sky's mean, of the
+// scene's white: Space Junk's black space 0.001, the Observatory's dark blue 0.033), or the studio lay white over it. On a
+// floor the fill and the strip would show as one white plate over the whole pane: it takes the key's soft box alone.
 static const float kGlassKey = 8.0f, kGlassKeySharp = 24.0f, kGlassFill = 0.7f, kGlassStrip = 2.0f;
+static const float kGlassSkyEmpty = 0.004f, kGlassSkyDrawn = 0.012f;
+float glass_empty_sky(float3 dir) {
+    float drawn = rt_dome_mean_lum();
+    if (g_shade.look.z <= 0.0f && rt_sky_drawn()) {  // no mean measured (or under 0.001): the sky along the mirror
+        drawn = max(drawn, rt_lum(rt_sky_picture_by(g_wrap, dir)));
+    }
+    return 1.0f - smoothstep(kGlassSkyEmpty, kGlassSkyDrawn, drawn);
+}
 float3 glass_surround(float3 dir, float3 n) {
     const float3 sun_way = rt_sun_about(n);
     const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
     const float high = dot(dir, up);
-    const float light = kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) + kGlassFill * smoothstep(-0.4f, 0.9f, high) +
-                        kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f);
-    return max(g_sun_light.rgb, 0.0f) * light;
+    const float floor_ = smoothstep(0.995f, 0.999f, dot(n, up));
+    const float light = kGlassKey * pow(saturate(dot(dir, sun_way)), kGlassKeySharp) +
+                        (1.0f - floor_) * (kGlassFill * smoothstep(-0.4f, 0.9f, high) + kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f));
+    return max(g_sun_light.rgb, 0.0f) * light * glass_empty_sky(dir);
 }
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
@@ -77,6 +89,7 @@ static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is
 static const float kCrystalSparkle = 0.25f;
 static const float kMirrorReach = 4000000.0f;
 static const float kRtFilmThick = 4.0f;  // units: a film's shell, as rt_transmit.hlsl's kThinGlass
+static const uint kRtSiteBubbleIndex = 33u << 12u;  // item word 15 of a code-drawn bubble (rt_glue.cpp kRtSiteBubbleIndex)
 
 // The clear layer's optical modes, each one physical model, chosen by the record alone (class, index, thickness):
 //   water and a fall (kOpticWater, kOpticFall): the surface's Fresnel mirror (the meniscus at the waterline) over the
@@ -132,6 +145,9 @@ static const float kMirrorLift = 0.02f;
 // With the pixel's spread alone a wave's mirror read the sky's and the shore's maps at their finest level where the
 // waves turn it by many pixels' worth: the far sea's reflections sparkled and crawled as the waves moved.
 static const float kMirrorConeTurns = 8.0f;
+// The far sea (from kSeaFarFrom units, wholly at kSeaFarTo): its mirror's normal kSeaFarCalm of the way back to the
+// still surface's, the open sky in it as a rough face holds it. Near water as it is.
+static const float kSeaFarFrom = 3000.0f, kSeaFarTo = 12000.0f, kSeaFarCalm = 0.8f, kSeaFarRough = 0.7f;
 // Ice: the share of its frost body (light scattered by the ice's own crystals and bubbles) over the view through, where
 // its record gives less. Its art says where it is rough: dark ice stays clear over what lies under it (kIceFrost), white
 // ice is frosted through (kIcePaintedFrost), between kIceArtFrom and kIceArtWhite of the art's linear luminance. At one
@@ -337,7 +353,10 @@ void clear_pixel(uint3 id, bool lone) {
     // skylight's pane from inside, its normals outward), and by it every mirror ray there was "under" the face and lifted
     // to graze its far side, where the sky picture's bright horizon laid a grey veil over the Observatory's skylight and
     // hid its stars (RTAAA-055, m17: the window 2.9 times m15's and the path tracer's).
-    float3 dir = reflect(look, n);
+    // Far water: waves under a pixel turn each mirror ray to another bit of the sky, white specks all over the far sea
+    // under clouds. With distance their slopes leave the mirror's normal and go into the sky's blur below (the owner).
+    const float far_sea = water && !rt_eye_under() ? smoothstep(kSeaFarFrom, kSeaFarTo, length(s.at)) : 0.0f;
+    float3 dir = reflect(look, normalize(lerp(n, shape_eye, kSeaFarCalm * far_sea)));
     if (dot(dir, over) <= 0.0f) {
         dir = normalize(dir - over * (dot(dir, over) - kMirrorLift));
     }
@@ -404,12 +423,18 @@ void clear_pixel(uint3 id, bool lone) {
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
-    if ((crystal || mode == kOpticGlass || mode == kOpticIce) && !under_look && !l.hit) {
+    if ((crystal || mode == kOpticGlass || mode == kOpticIce || mode == kOpticFilm) && !under_look && !l.hit) {
         // First the sky the player sees there, as the opaque mirrors take it; the studio light only where that is darker.
-        r = max(r, max(rt_environment_sky(g_wrap, dir, kGlassGlint), glass_surround(dir, n)));
+        // A soap film's takes the drawn sky alone: by the lighting sky a bubble against a bright day mirrored it dimmer
+        // than what is seen through it, and its rim was lost.
+        const float3 studio = mode == kOpticFilm ? float3(0.0f, 0.0f, 0.0f) : glass_surround(dir, n);
+        r = max(r, max(rt_environment_sky(g_wrap, dir, kGlassGlint), studio));
     }
     if (water && !rt_eye_under() && ring_on_rail(ring)) {
         r = channel_water(r, rt_sky_mean());
+    }
+    if (far_sea > 0.0f && !l.hit) {
+        r = lerp(r, rt_environment_sky(g_wrap, dir, kSeaFarRough), far_sea);
     }
     // The sun's glint, by its visibility at the surface (all of it where no sun is traced: then no sun's light either).
     const float material_rough = g_material.Load(here).r;
@@ -431,6 +456,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float plunge = saturate(struck + wave_foam * (1.0f - struck));
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
+        r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
     }
     const float rough = polished ? clamp(material_rough, crystal ? kCrystalGlint : kGlassGlint, kPolishedMost)
                                  : foam ? fall_sheet_roughness(fall_w)  // the water's own: the row's is its paint's (0.40, 1.00 on Beach Bowl's: a matte fall)
@@ -459,12 +485,17 @@ void clear_pixel(uint3 id, bool lone) {
     // A film's reflectance, each colour (rt_film_airy over its two faces' interference, rt_film_swing), tinted by the hue
     // its record carries (a code-drawn bubble's warning pulse, the item's colour word; white for a bubble of no colour);
     // what it lets through the rest. `film_gain` its glints against one face's.
-    float3 film_r = f.xxx, film_gain = float3(1.0f, 1.0f, 1.0f);
+    float3 film_r = f.xxx, film_gain = float3(1.0f, 1.0f, 1.0f), film_dye = float3(1.0f, 1.0f, 1.0f);
     if (film) {
         const uint colour_word = g_items.Load(at + 48u);
         const float3 hue = rt_lin(float3(float(colour_word & 255u), float(colour_word >> 8u & 255u), float(colour_word >> 16u & 255u)) / 255.0f);
         film_r = rt_film_airy(f, rt_film_swing(c, n, s.at)) * hue / max(max(hue.r, max(hue.g, hue.b)), 0.002f);
         film_gain = film_r / max(f, 1e-4f);
+        // A code-drawn bubble's warning (its colour word, white until it is about to burst) dyes what is seen through
+        // it too: in its few parts of mirror alone the game's warning could not be seen.
+        if (g_items.Load(at + 60u) == kRtSiteBubbleIndex) {
+            film_dye = hue / max(max(hue.r, max(hue.g, hue.b)), 0.002f);
+        }
     }
     // A crystal's glints never under the class's own (a cut stone's facets flash the sun whole); a bubble's whole.
     const float shine = !glass || air_body || film ? 1.0f : crystal ? max(optics.shine, 1.0f) : optics.shine;
@@ -546,7 +577,7 @@ void clear_pixel(uint3 id, bool lone) {
     // not have and the clear water twice (TO-PEER Batch A).
     // A pool's white water leaves the liquid 1 - plunge of the pixel: that share of its mirror (mirror_rgb) and of the rest.
     const float3 keep_rgb = foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;
-    const float3 below = keep_rgb * under + froth;
+    const float3 below = keep_rgb * under * film_dye + froth;
     float3 colour = view == 2u ? below : view == 5u ? mirrored + glint : mirrored + glint + below;
     // Over the opaque layer by its share (a shore's edge, thin water over ground); white water lies whole over it.
     float cover = saturate(through.a);

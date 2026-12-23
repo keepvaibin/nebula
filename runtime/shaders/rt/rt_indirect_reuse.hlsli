@@ -47,6 +47,14 @@ bool gi_sure(uint x, uint y, uint frame, bool halved) {
     return (((x >> 3u) + (y >> 3u) * 2u + (halved ? frame >> 1u : frame)) & 3u) != 0u;
 }
 
+// Where a sample of the sky stands: along the ray that found it, as far as a gathered ray looks. The dome is drawn around the EYE and met by a ray of its own
+// from there (rt_gather); a place taken from it lies, seen from the receiver, another way than the one that was looked along: by the receiver's distance
+// from the eye over the dome's. Where the sky showed through a gap the next frames asked along that other way, met the gap's edge, and took the sky for
+// hidden: a reservoir of twenty samples said dark, and hard shapes with no light of the sky lay on the ground, more of them the longer the view stood.
+float3 gi_sky_at(float3 from, float3 dir, float reach) {
+    return from + dir * reach;
+}
+
 // The target at a receiver: the sample's light by the receiver's facing to it.
 float gi_target(float3 light, float3 sample_at, float3 x, float3 n) {
     const float3 to = sample_at - x;

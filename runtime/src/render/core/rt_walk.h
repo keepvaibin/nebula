@@ -568,7 +568,8 @@ inline constexpr std::uint32_t kRtFurPartFirst = 0x1000u, kRtFurPartStep = 64u;
 // word 15's other bits: rt_record.h's looks, a clear thing's index and tint keep, a water's wave scale).
 inline constexpr std::uint32_t kRtLookFur = 1u << 31u;
 // Item word 1 bit 25 (rt_frame.hlsli kItemRinged): a water draw whose body the traced rings take this frame
-// (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). Set by the
+// (RtWalk::find_water_items): the clear layer's visibility names the rings, never it (rt_water_vis.hlsli). A glass item
+// marked so is an effect's bubbles (rt_glue.cpp): no raster draws them, the eye's ray finds their own triangles. Set by the
 // walk on its copy of the table; the light set (bits 8-24) stays under it.
 inline constexpr std::uint32_t kRtItemRinged = 1u << 25u;
 // Item word 11's low byte: the item's class (rt_frame.hlsli kClassGlass and the rest; rt_transmit.hlsl transmit_kind).
@@ -590,6 +591,20 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 [[nodiscard]] inline bool rt_items_hold_water(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = kRtItemClassWord; at < items.size(); at += kRtItemWords) {
         if ((items[at] & 255u) == kRtItemClassWater) {
+            return true;
+        }
+    }
+    return false;
+}
+// The flag of an item whose structure does not hold its drawn triangles under their numbers (`renumbered`: cut, or made
+// anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
+// numbers, the big soap bubble cut in four was drawn as coloured shards.
+[[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
+// Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
+// effect's bubbles, which no raster draws as spheres).
+[[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = 1u; at < items.size(); at += kRtItemWords) {
+        if ((items[at] & kRtItemRinged) != 0u) {
             return true;
         }
     }
@@ -793,14 +808,17 @@ inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
 //            traced as the clear layer's and its raster draw left out (frame_clear_draws), the layer's colour laid at
 //            its place in the draws instead. Left to the raster, the lake laid the game's mirror picture over both the
 //            real time and the path tracer: an upright Mario beside him, and no traced mirror under his boots (RTAAA-022).
+//            The same for a `shell`: glass whose own material is opaque, a crystal's inner face that a screen-warp layer
+//            draws over in the game. That layer is hidden while tracing, and left to the raster the face stood as a flat
+//            lilac slab: Battlerock's bell over the caged star and the Gateway's capsule.
 //   NotGlass: any other draw (before the point, blended, the dome, not glass): the walk's other rules.
 enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
 [[nodiscard]] constexpr RtLaterGlass rt_later_glass(bool later, bool blended, bool dome, bool glass, std::uint32_t metal_byte,
-                                                    bool framed) noexcept {
+                                                    bool framed, bool shell) noexcept {
     if (!later || blended || dome || !glass) {
         return RtLaterGlass::NotGlass;
     }
-    return metal_byte != 0u || framed ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
+    return metal_byte != 0u || framed || shell ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
 }
 
 // A draw of the second layer the clear layer traces in its place (frame_clear_draws: its raster draw left out, its pixels
@@ -974,6 +992,17 @@ inline void rt_band_colour(std::uint32_t corner, std::uint32_t& brightest) noexc
         out |= std::max(corner >> shift & 255u, brightest >> shift & 255u) << shift;
     }
     brightest = out;
+}
+
+// A code-drawn prop's corner colour as its traced surface takes it (item word 11's kRtLookVertexColour, read against the
+// mid grey of rt_material.hlsli kVertexGrey, so halved). A grey corner is light the game painted (a flag's cloth by the
+// wind), which the traced light gives: white. A coloured one is the prop's paint, which its map does not hold: a flag
+// pole is one texel of its cloth's map times green corners, and drawn without them it was the cloth's blue.
+inline constexpr std::uint32_t kRtLookVertexColour = 8u << 8u;  // rt_material.hlsli kRtHitVertexColour
+[[nodiscard]] constexpr std::uint32_t rt_prop_colour(std::uint32_t corner) noexcept {
+    const std::uint32_t r = corner & 255u, g = corner >> 8u & 255u, b = corner >> 16u & 255u;
+    const std::uint32_t paint = r == g && g == b ? 0x808080u : (r + 1u) / 2u | (g + 1u) / 2u << 8u | (b + 1u) / 2u << 16u;
+    return (corner & 0xFF000000u) | paint;
 }
 
 // A snow floor's layer as the tracer reads it (SnowFloor, SnowFloorTile, snow_surface.hlsl), from its draw's table and its
@@ -1540,6 +1569,7 @@ public:
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
+    bool frame_bubbles_traced = true;  // effects' bubbles are spheres this frame (rt_particles.h rt_bubbles_traced)
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1613,6 +1643,7 @@ public:
     std::uint32_t frame_bubble_draws = 0u, frame_bubbles = 0u, frame_bubbles_left = 0u;
     // The unit sphere a bubble is drawn as (rt_sphere.h rt_sphere_corners), its corners in threes; made once.
     std::vector<std::array<float, 3>> bubble_sphere;
+    std::vector<std::array<float, 3>> bubble_sphere_fine;  // one cut more, for a frame of few (rt_bubble_cuts)
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.

@@ -768,4 +768,35 @@ mod tests {
         assert!(under_the_start(&below, &[("One", [0.0, 0.0, 1.0], None)])[0].contains("-0.62"), "planted: Bubble Blast's old sun");
         assert!(under_the_start(&below, &[])[0].contains("no start"), "planted: a stage nobody measured");
     }
+
+    /// A lamp of rt_glow.tsv at the level that floods its hall (Ghostly's blue candle stands: walls and tiles lost their
+    /// colours, the stone Bowser black).
+    fn floods(table: &str) -> bool {
+        table.lines().filter(|l| l.starts_with("phantomcandlestand\t")).all(|l| l.split('\t').nth(2).is_none_or(|v| v.trim().parse::<f32>().is_ok_and(|cd| cd > 60.0)))
+    }
+
+    #[test]
+    fn the_blue_candle_stands_do_not_flood_their_hall() {
+        assert!(!floods(include_str!("../../data/rt_glow.tsv")), "phantomcandlestand is above 60 candela, or has no row");
+        assert!(floods("phantomcandlestand\t0.55 0.75 1.0\t150\n"), "planted: the level that flooded the hall");
+    }
+
+    /// Matter Splatter's light from above comes aslant from a small source: straight above and wide, a body's shadow lay
+    /// under its own feet and hardly darkened the stone.
+    fn hides_the_shadow(table: &str) -> bool {
+        table.lines().filter(|l| l.starts_with("DarkRoomGalaxy\tportal\t")).any(|l| {
+            let mut cells = l.split('\t').skip(2);
+            let up = cells.next().and_then(|v| v.split_whitespace().nth(1)).and_then(|v| v.parse::<f32>().ok());
+            let wide = cells.next().and_then(|v| v.trim().parse::<f32>().ok());
+            up.is_none_or(|y| y > 0.9) || wide.is_none_or(|r| r > 10.0)
+        })
+    }
+
+    #[test]
+    fn matter_splatters_light_casts_a_shadow_that_reads() {
+        let table = include_str!("../../data/celestial.tsv");
+        assert!(table.contains("DarkRoomGalaxy\tportal\t"), "the room has its light from above");
+        assert!(!hides_the_shadow(table), "the light from above stands too high or is too wide for a shadow to read");
+        assert!(hides_the_shadow("DarkRoomGalaxy\tportal\t0 0.97 0.2431\t20\t14 15 14\n"), "planted: the soft light straight above");
+    }
 }

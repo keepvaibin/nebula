@@ -71,16 +71,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint2 word = named ? uint2(item + 1u, primitive) : uint2(0u, kItemNoTriangle);
     [branch] if (g_pass.x == 1u && g_pass.y == 1u && in_viewport(centre)) {
         // The water the rings take: a draw of it is never named; the rings are, where nothing the raster drew of the
-        // clear layer stands nearer.
+        // clear layer stands nearer. An effect's bubbles, which no raster draws as spheres, are found the same way.
         if (named && (g_items.Load(g_at.x + item * kItemBytes + 4u) & kItemRinged) != 0u) {
             word = uint2(0u, kItemNoTriangle);
             named = false;
         }
-        uint ring_item;
+        uint ring_item, ring_triangle;
         float ring_t;
-        if (water_rings_seen(centre, water_vis_reach(-place_at(int2(id.xy)).z), table_items(), ring_item, ring_t) &&
+        if (water_rings_seen(centre, water_vis_reach(-place_at(int2(id.xy)).z), table_items(), ring_item, ring_triangle, ring_t) &&
             (!named || ring_t < water_vis_drawn_t(centre, item, primitive))) {
-            word = uint2(ring_item + 1u, kVisRingHit | asuint(ring_t));
+            word = uint2(ring_item + 1u, ring_triangle == kItemNoTriangle ? kVisRingHit | asuint(ring_t) : ring_triangle);
         }
     }
     g_vis[id.xy] = word;

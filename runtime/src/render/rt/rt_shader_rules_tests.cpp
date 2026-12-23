@@ -321,6 +321,29 @@ bool a_traced_glow_is_light() {
     return ok & expect(lamp < 8.0f && sun > 3.0f * lamp && was > 10.0f * lamp, "a lamp glows a little, the sun a lot");
 }
 
+// Our air lies between the eye and a thing that shows itself as it does every surface: the game's picture of lava, a lamp
+// or a lit sign by what the air lets through, the air's own light added. Without it a far glow stood out of the haze at
+// full strength.
+bool the_air_lies_before_a_glow() {
+    const std::string apply = shader("rt_apply.hlsl");
+    const std::size_t at = apply.find("if ((flags & kSurfaceEmissive) != 0u) {");
+    bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
+    const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
+    ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "float4(through * air_through, 1.0f)") &&
+                     holds(branch, "float4(hot * air_through, 1.0f), float4(haze"),
+                 "a glow's picture is dimmed by the air and takes the air's light");
+    return ok;
+}
+
+// What lights a wall is what a metal mirrors: a ray that meets no surface takes the lighting sky (the drawn sky and the
+// soft glow where that sky is too dim to light by), mirror rays too, so no metal mirrors black space.
+bool the_mirrors_meet_the_lit_sky() {
+    const std::string shade = shader("rt_shade.hlsli");
+    return expect(holds(shade, "float3 rt_sky_light(float3 dir) {") && holds(shade, "return rt_sky_lit(rt_sky_picture(dir), dir);") &&
+                      holds(shade, "return rt_sky_lit(rt_dome_drawn(h), "),
+                  "a mirror ray's sky is the lighting sky");
+}
+
 // A painted material whose light is painted into its art (rt_record.h kRtLookShowsItself, item word 15 bit 28: no
 // HIT2_PAINTED_LIT) shows itself in the real-time surface pass (rt_surface.hlsl rt_shows_itself), as the reference's
 // (rt_reference.hlsl) does, and so does every draw of the sky's dome (item flag kItemSky, rt_glue.cpp's dome: the
@@ -1449,7 +1472,7 @@ bool a_pools_froth_is_beside_its_mirror() {
     const std::string text = shader("rt_clear.hlsl");
     bool ok = expect(holds(text, "const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;") &&
                          holds(text, "foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;") &&
-                         holds(text, "const float3 below = keep_rgb * under + froth;") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
+                         holds(text, "const float3 below = keep_rgb * under * film_dye + froth;") && holds(text, "film_dye = float3(1.0f, 1.0f, 1.0f);") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
                      "rt_clear.hlsl: white water's light is laid whole on its own share of the pixel");
     for (const double p : {0.0, 0.1, 0.5, 0.9, 1.0}) {
         for (const double f : {0.0, 0.02, 0.5, 1.0}) {
@@ -1905,6 +1928,10 @@ bool the_hot_passes_ask_for_less() {
         return holds(text, "neighbours = (g_more.z >> 16u & 7u) == 7u ? 0u : ultra ? 2u : 1u;") && holds(text, "o.sure = own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u);") &&
                holds(text, "gi_add(sums, fresh, o, x, n, seed);");
     };
+    const auto stands = [](const std::string& text) {
+        return holds(text, "fresh.at = gi_sky_at(from, dir, kIndirectReach);") && holds(text, "fresh.at = met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at;");
+    };
+    ok &= expect(stands(indirect) && !stands(changed(indirect, "met == 1u ? gi_sky_at(from, dir, kIndirectReach) : h.at", "h.at")), "a sky sample stands along its own ray, not where the eye's meets the dome");
     ok &= expect(asks(indirect) && !asks(changed(indirect, "ultra ? 2u : 1u;", "0u;")) && !asks(changed(indirect, "own && !ultra && gi_sure(id.x, id.y, g_more.y, (g_pass.z & 8u) != 0u)", "own")) &&
                      holds(shade, "if (!(rt_lum(light * glint) > 0.0f)) {"),
                  "the bounce's two neighbours at Ultra, one below, and the faint glints stay");
@@ -2032,6 +2059,8 @@ int main(int argc, char** argv) {
     ok &= the_mirror_copy_is_not_traced();
     ok &= the_air_is_the_one_fog();
     ok &= a_traced_glow_is_light();
+    ok &= the_air_lies_before_a_glow();
+    ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();

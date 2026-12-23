@@ -156,6 +156,7 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
             for item in &left_out {
                 println!("LEFT OUT {}: {}", item.path, luma_validate::phrase(item.why, "UsEnglish"));
             }
+            say_left_out(&stats);
             println!("{}", stats.summary());
             Ok(ExitCode::SUCCESS)
         }
@@ -168,6 +169,15 @@ fn run(arguments: &[OsString]) -> Result<ExitCode> {
 fn say_left_out(stats: &cook::Stats) {
     if let Some(why) = &stats.surfaces {
         println!("LEFT OUT the surfaces' section: {why}");
+    }
+    if !stats.lacking.is_empty() {
+        let files: Vec<&str> = stats.lacking.iter().map(String::as_str).collect();
+        println!(
+            "LEFT OUT {} stage files this disc does not have: {}. Those places have no water or sky and cannot be played. \
+             Make the game file again from a complete copy of your disc.",
+            files.len(),
+            files.join(", ")
+        );
     }
 }
 
