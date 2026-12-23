@@ -3323,7 +3323,8 @@ bool RenderCore::rt_clear_over_in(const NebulaFramePass& pass) const noexcept {
 // flags): a child particle reads map 1, not map 0 (flags 8); alpha mode 1 is prm's alpha alone, not the map's by it
 // (kRtSpriteAlphaPrm); a second map (flags 2, map 3) multiplies colour and alpha, its index in word 6's bits 12-31
 // (kRtSpriteHasMask). Map 0 alone, unmasked, Rosalina's bubble's sparkles mirrored as some 25 opaque rainbow squares.
-constexpr std::uint32_t kRtSpriteWords = 12u, kRtSpriteAdds = 1u << 8u, kRtSpriteAlphaPrm = 1u << 9u, kRtSpriteHasMask = 1u << 10u;
+constexpr std::uint32_t kRtSpriteWords = 12u, kRtSpriteAdds = 1u << 8u, kRtSpriteAlphaPrm = 1u << 9u, kRtSpriteHasMask = 1u << 10u,
+                        kRtSpriteMist = 1u << 11u;
 constexpr std::uint32_t kRtParticleParamsRow = 21u, kRtParticleSubstanceRow = 23u;
 static_assert(sizeof(core::RtWalk::MirrorSprite) == kRtSpriteWords * 4u);
 // Whether a particle draw's run is of bubbles clear of the water (rt_particles.h rt_run_in_air), its first row in range.
@@ -3388,14 +3389,14 @@ void RenderCore::rt_white_rows(std::uint32_t index, const float*& rows, std::siz
     if (rt_ == nullptr || count < kRtParticleSubstanceRow + 4u) {
         return;
     }
-    const auto found = std::find_if(rt_->frame_white.begin(), rt_->frame_white.end(), [index](const auto& w) { return w.first == index; });
+    const auto found = std::find_if(rt_->frame_white.begin(), rt_->frame_white.end(), [index](const auto& w) { return w.constants == index; });
     if (found == rt_->frame_white.end()) {
         return;
     }
     lit.assign(rows, rows + count * 4u);
     float* const light = lit.data() + kRtParticleSubstanceRow * 4u;
-    core::rt_white_water_rows(light, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
-    rt_white_lamps(found->second.data(), light);
+    core::rt_white_water_rows(light, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky, found->mist);
+    rt_white_lamps(found->middle.data(), light);
     rows = lit.data();
 }
 
@@ -3448,7 +3449,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                     float lit[16];
                     std::memcpy(lit, constants.rows[kRtParticleSubstanceRow], sizeof(lit));
                     if (white) {
-                        core::rt_white_water_rows(lit, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+                        core::rt_white_water_rows(lit, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky, effect->mist);
                         // Its middle in the eye's space: the lamps about it light it, and the raster draws it by the same.
                         std::array<float, 3> middle{};
                         std::uint32_t n = 0u;
@@ -3464,7 +3465,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                                 middle[c] += (at - middle[c]) / static_cast<float>(n);
                             }
                         }
-                        rt_->frame_white.emplace_back(item.constants, middle);
+                        rt_->frame_white.push_back({item.constants, middle, effect->mist});
                         rt_white_lamps(middle.data(), lit);
                     }
                     light = core::rt_sprite_light(lit, eye.data());
@@ -3477,7 +3478,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             const auto map_at = [&](std::uint32_t slot) { return core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap); };
             const std::uint32_t map = map_at((flags & 8u) != 0u ? 1u : 0u);
             const std::uint32_t mask = (flags & 2u) != 0u ? map_at(3u) : kRtNoMap;
-            const std::uint32_t look_bits = (adds ? kRtSpriteAdds : 0u) | (alpha_mode != 0u ? kRtSpriteAlphaPrm : 0u) |
+            const std::uint32_t look_bits = (adds ? kRtSpriteAdds : 0u) | (alpha_mode != 0u ? kRtSpriteAlphaPrm : 0u) | (white && effect->mist == core::kRtMistSpray ? kRtSpriteMist : 0u) |
                                             (mask != kRtNoMap ? kRtSpriteHasMask | (mask & kRtMapIndex) << 12u : 0u);
             float middle[3] = {0.0f, 0.0f, 0.0f}, reach = 0.0f;  // the spray's particles in the world
             std::uint32_t flying = 0u;
@@ -3514,6 +3515,10 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 std::memcpy(&sprite.words[0], at, sizeof(at));
                 std::memcpy(&sprite.words[3], &r, sizeof(r));
                 sprite.words[4] = s.prm;
+                if (white && effect->mist == core::kRtMistVeil) {
+                    const auto a = static_cast<std::uint32_t>(static_cast<float>(s.prm & 255u) * core::kRtVeilShare + 0.5f);
+                    sprite.words[4] = (s.prm & ~255u) | a;
+                }
                 sprite.words[5] = s.env;
                 sprite.words[6] = (s.colour_mode & 255u) | look_bits;
                 sprite.words[7] = map;

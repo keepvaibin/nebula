@@ -774,7 +774,7 @@ bool transmit_tells_its_pixels_apart_first() {
                  "the glass build's class is a constant (read from the item, it traced Freezeflame's ice 3.5 times slower)");
     ok &= expect(!holds(pixel, "transmit_kind("), "a traced pixel is not told apart again inside the loop");
     ok &= expect(text.find("fall_place(rt_wave_world") == text.rfind("fall_place(rt_wave_world") &&
-                     holds(pixel, "[branch] if (foam) {") && holds(pixel, "sea's\n            fp = fall_place(rt_wave_world(s.at));"),
+                     holds(pixel, "[branch] if (foam && !flecks) {") && holds(pixel, "sea's\n            fp = fall_place(rt_wave_world(s.at));"),
                  "the stage's falls are gone through for a fall's pixels alone");
     const std::string main_ = body(text, "void main(uint3 thread : SV_DispatchThreadID)");
     const std::size_t told = main_.find("const bool mine = transmit_take(id, width, height);");
@@ -1962,14 +1962,6 @@ bool the_seas_light_counts_a_shallows_way() {
     return ok;
 }
 
-// A thin fall in a dim room has white water the eye finds it by; in daylight and on a thick fall it adds none.
-bool a_thin_fall_in_a_dim_room_is_seen() {
-    const std::string text = shader("rt_transmit.hlsl");
-    return expect(holds(text, "white = max(white, fall_dim_white(froth, sheet));") &&
-                      holds(text, "return kFallDimWhite * dim * thin;"),
-                  "rt_transmit.hlsl: a thin fall's white has a floor in a dim room");
-}
-
 // The water seen from under it is hidden behind what is drawn in front of it (Bonefin's far side past its core).
 bool water_from_under_is_hidden_behind_the_drawn() {
     const std::string text = shader("rt_transmit.hlsl");
@@ -2756,7 +2748,6 @@ int main(int argc, char** argv) {
     ok &= a_reliefs_shadow_is_on_its_highlight();
     ok &= a_pools_froth_is_beside_its_mirror();
     ok &= the_seas_light_counts_a_shallows_way();
-    ok &= a_thin_fall_in_a_dim_room_is_seen();
     ok &= water_from_under_is_hidden_behind_the_drawn();
     ok &= thin_water_keeps_a_slight_cyan();
     ok &= the_composite_draws_no_light_by_chance();

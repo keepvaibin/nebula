@@ -1734,7 +1734,12 @@ public:
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
     // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
-    std::vector<std::pair<std::uint32_t, std::array<float, 3>>> frame_white;  // the spray and drop draws: constants, middle in the eye's space
+    struct WhiteDraw {
+        std::uint32_t constants;
+        std::array<float, 3> middle;  // in the eye's space
+        std::uint8_t mist;  // core/rt_particles.h kRtMistSpray, kRtMistVeil
+    };
+    std::vector<WhiteDraw> frame_white;  // the draws of water in air
     float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);

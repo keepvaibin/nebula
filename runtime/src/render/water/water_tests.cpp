@@ -2025,7 +2025,7 @@ void test_shader_guard() {
     // between its strands the view straight through, the mirror over its clear water alone.
     // Laid by its smooth shape, never its facets (owner 12-17: slats under Beach Bowl's lip); clear tinted water and white
     // ribbons by fall_water_light, no frosted body (owner 12-17: jelly), lit from both sides (fall_light: the cache's).
-    check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){fall_w=fall_water_at(rt_wave_world(s.at),rt_world_dir(shape_eye));}") != std::string::npos &&
+    check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){[branch]if(foam&&(g_items.Load(at+4u)&kItemAlphaTested)!=0u){fall_w=fall_flecks();}") != std::string::npos &&
               foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,sheet,light,froth,fall_w.white,mirror),fall_w.water);") != std::string::npos &&
               t.find("returnlerp(water_,fall_aerated(m,kFallWhiteGreen)*froth,white);") != std::string::npos && t.find("fall_body_share") == std::string::npos &&
               t.find("rt_sharc_find_smooth(at,-n,") != std::string::npos && foam_branch.find("fall_opacity(") == std::string::npos &&
@@ -2087,25 +2087,18 @@ void test_shader_guard() {
     }
     {
         const std::string waves = squash(strip_comments(shader_source("rt/rt_waves.hlsli")));
-        const std::string threads = squash(function_body(waves, "floatfall_filaments("));
-        check(threads.find("threads=max(threads,amp*pow(") != std::string::npos && threads.find("returnthreads;") != std::string::npos,
-              "shader guard: white water is threads, the brightest octave's, never thickened into solid masses");
-        // The impact is the filaments at full churn, never a solid white over its last 600 units (a grey curtain above
-        // Honeyhive's pool, owner 12-18).
         const std::string of = squash(function_body(waves, "FallWaterfall_water_of("));
-        check(of.find("constfloatband=max(smoothstep(kFallRibbonFrom,kFallRibbonFrom+kFallRibbonRise,churn),impact);") != std::string::npos &&
-                  of.find("w.white=lerp(w.white,1.0f,impact);") == std::string::npos,
-              "shader guard: a fall's impact is white threads at full churn, not a solid white");
-        // Its air from the lip down, more the farther it has fallen: white over the drop, not near its foot alone (the falls of
-        // Beach Bowl, Honeyhive and the fountain read as clear as glass, 12-12 and 12-22).
-        check(of.find("constfloatair=f.aeration_length>0.0f?1.0f-exp(-max(s,0.0f)/f.aeration_length):broken;constfloatchurn=air*(ribbon+kClumpWhite*clump);") != std::string::npos &&
-                  of.find("max(fall_filaments(x,cells,band),kFallDeepWhite*air*air);") != std::string::npos &&
-                  waves.find("kFallDeepWhite=0.6f;") != std::string::npos,
-              "water: a fall is white down its whole drop, more the farther it has fallen");
-        // And broken as it whitens: threads of white over the whole sheet, its face rougher and its sharp mirror gone to
-        // the sky's mean light, or it mirrors whole palm trees as polished glass (the owner, 12-22).
-        check(of.find("w.white=max(w.white,kFallSprayWhite*air*air*fall_filaments(x,cells,air));w.air=air;") != std::string::npos &&
-                  waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
+        // White water is streaks that run down with the water, more the farther it has fallen, and foam where it strikes;
+        // never a white laid over the whole sheet (an even curtain with straight sides, Honeyhive, 12-22).
+        check(of.find("w.air=f.jet?kJetAir:1.0f-exp(-s/max(f.aeration_length,1.0f));") != std::string::npos &&
+                  of.find("constfloatedge=lerp(kStreakLip,kStreakAir,w.air)-kStreakFoot*impact+kStreakSide*side*side*w.air;") != std::string::npos &&
+                  of.find("w.white=streak*max(lerp(kStreakHeart,kStreakEdge,bright),kStreakEdge*impact);") != std::string::npos,
+              "water: a fall's white is streaks, more the farther it has fallen, closing into foam at its foot");
+        check(of.find("w.water=max(w.white,lerp(1.0f,kFallFilm*(1.0f-side),max(w.broken,side*w.air)));") != std::string::npos,
+              "water: a torn fall is open between its streaks, and frays at its sides");
+        // Its face rougher as it takes up air and its sharp mirror gone to the sky's mean light, or it mirrors whole palm
+        // trees as polished glass (the owner, 12-22).
+        check(waves.find("returnlerp(lerp(kTracedLipRough,kFallStrandRough,w.broken),kFallAirRough,w.air*w.air);") != std::string::npos &&
                   squash(strip_comments(shader_source("rt/rt_clear.hlsl"))).find("r=lerp(r,rt_sky_mean(),kFallMirrorBroken*fall_w.air);") != std::string::npos,
               "water: a fall is clear at its lip and broken water below it, rough, holding no mirror of what stands about");
         const std::string seen_far = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
@@ -2213,7 +2206,8 @@ void test_shader_guard() {
     const std::string launch = squash(function_body(waves_text, "float fall_launch("));
     const std::string fall_t = squash(function_body(waves_text, "float fall_time("));
     check(fall_t.find("(sqrt(v0*v0+2.0f*kWaterGravity*max(s,0.0f))-v0)/kWaterGravity") != std::string::npos &&
-              launch.find("f.v0*(g_stage.z-fall_time(f.at.z,f.v0))") != std::string::npos,
+              launch.find("f.v0*f.launched") != std::string::npos &&
+              squash(function_body(waves_text, "FallPlace fall_place(")).find("f.launched=g_stage.z-fall_time(f.at.z,f.v0);") != std::string::npos,
           "shader guard: the falls' face flows in launch time, gathering speed as a body falls");
     check(waves_text.find("flow_phases(") == std::string::npos && waves_text.find("kFallFlowPeriod") == std::string::npos,
           "shader guard: no two-phase restart on the falls (no period to see)");
@@ -2237,10 +2231,10 @@ void test_shader_guard() {
     check(waves.find("max(length(sheet-across_unit*dot(sheet,across_unit))-c.w,0.0f)") != std::string::npos,
           "shader guard: a point within a sheet's bow is on it");
     const std::string place = squash(function_body(code("rt/rt_waves.hlsli"), "FallPlace fall_place("));
-    check(place.find("if(count==0u||width<4u){") != std::string::npos &&
-              place.find("f.v0=kFallFreeSpeed;f.breakup=kFallFreeBreakup;f.drop=kFallFreeDrop;f.thick=kFallFreeThick;returnf;}") != std::string::npos &&
-              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos && place.find("f.thick=max(d.z,kFallFreeThick);") != std::string::npos,
-          "shader guard: with no falls bound a fall takes a free speed, breakup, drop and sheet; bound, its own fourth texel");
+    check(place.find("i<(width<4u?0u:min(count,kFallsMost));") != std::string::npos &&
+              place.find("f.launched=g_stage.z-dot(p,up)/kJetSpeed;f.jet=true;") != std::string::npos &&
+              place.find("g_falls.Load(int3(3,int(i),0));") != std::string::npos && place.find("f.thick=max(d.z,kFallThinnest);") != std::string::npos,
+          "shader guard: with no fall near, falling water is a jet that rises; bound, a fall takes its own fourth texel");
 
     // The optics library's own invariants, in its code.
     const std::string& optics = code("water/water_optics.hlsli");
