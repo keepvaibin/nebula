@@ -4,8 +4,16 @@
 //!
 //! The disc's pictures hold 5 or 6 bits a channel (or 4), and were dithered to fit them: a flat floor is a fine checker of
 //! two neighbour values, and blocks of 4 by 4 texels stand a step apart. A television did not show it; a large, sharp
-//! picture close by does. What a stored texel says is only that the drawn colour lay within a step of it. So the smoothest
-//! picture within that step is found (`solve`: the least sum of squares of the differences between neighbours that are one
+//! picture close by does.
+//!
+//! What marks a dither is not its strength but that it comes again, texel for texel, over a whole surface. The strongest part
+//! of every ordered dither is the checker of single texels, and the disc's stand up to five steps high (four colours a block
+//! had to do for a lawn). So that part goes first (`checker`), wherever it stands out from the patterns of nearly its period,
+//! at any strength: grain, grass or stone hold as much of the ones as of the other. A few pictures were drawn twice as large
+//! after they were dithered: theirs is a checker of squares of two, and goes the same way (`checker_of_pairs`).
+//!
+//! Of what is left, a stored texel says only that the drawn colour lay within a step of it. So the smoothest picture within
+//! that step is found (`solve`: the least sum of squares of the differences between neighbours that are one
 //! step apart, each texel held to its step), and what lies between it and the stored one is looked at for what it is:
 //!
 //! * the part that comes again every two or four texels (`comb`) is ordered dither, and is taken away wherever there is one,
@@ -42,6 +50,19 @@ const SHAPE: [f32; 2] = [0.34, 0.46];
 const LINE: [f32; 2] = [0.15, 0.28];
 /// A dither: how much of it comes again two or four texels on.
 const AGAIN: [f32; 2] = [0.08, 0.2];
+/// The checker of single texels: how many times its strength (squared) is that of the patterns beside it, and its height in
+/// steps, the three channels together.
+const STANDS_OUT: [f32; 2] = [8.0, 14.0];
+const HEIGHT: [f32; 2] = [0.12, 0.2];
+/// How much of all that turns from texel to texel is the checker: 0.15 and more in the disc's, 0.04 at the most by chance
+/// in a grain.
+const PART: [f32; 2] = [0.04, 0.08];
+/// From one texel to the next, in steps, the picture under a checker: a surface, or an edge of the drawing.
+const SLOPE: [f32; 2] = [1.5, 3.0];
+/// How high the checker stands over all texels, against over the plain ones alone. A dither was laid over the finished
+/// picture and runs on across its edges (0.7 to 1.2 on the disc); what small drawn tiles leak beside their edges does not
+/// (0.13 to 0.53).
+const RUNS_ON: [f32; 2] = [0.55, 0.7];
 /// Rounding alone, by its strength (steps, squared, the three channels together): beside an ordered dither, and without one.
 const REST: [f32; 2] = [0.07, 0.12];
 const FAINT: [f32; 2] = [0.25, 0.33];
@@ -53,7 +74,8 @@ const MOVED: u8 = 2;
 
 /// What one step of a format is, a channel, in 255ths; and how far from a stored texel the drawn colour may have lain, in
 /// steps: a CMPR texel is a mix of two rounded colours, the others the nearest value (half a step, and a byte's own rounding
-/// of it). None: eight bits, or a palette's.
+/// of it). Eight bits a channel round nothing off, but a few such pictures were dithered before they were stored: a step of
+/// five bits for them, and no bound. None: a palette's.
 fn step_of(format: Format) -> Option<(C3, f32)> {
     const FIVE: f32 = 255.0 / 31.0;
     const SIX: f32 = 255.0 / 63.0;
@@ -62,6 +84,7 @@ fn step_of(format: Format) -> Option<(C3, f32)> {
         Format::Rgb565 => Some(([FIVE, SIX, FIVE], 0.625)),
         Format::Rgb5a3 => Some(([FIVE; 3], 0.625)),
         Format::I4 | Format::Ia4 => Some(([17.0; 3], 0.5)),
+        Format::I8 | Format::Ia8 | Format::Rgba8 => Some(([FIVE; 3], 0.0)),
         _ => None,
     }
 }
@@ -161,6 +184,12 @@ impl Field {
         self.mean(&self.mean(a, 5), 2)
     }
 
+    /// The mean a checker is looked for over: some 20 texels about each. What comes again stands the clearer over chance the
+    /// more texels say so.
+    fn wide(&self, a: &[f32]) -> Vec<f32> {
+        self.mean(&self.mean(a, 7), 3)
+    }
+
     /// The smoothest picture within `bound` of `d`, in steps: its channels are d's.
     fn solve(&self, d: &[C3], bound: f32) -> Vec<C3> {
         let [w, h] = self.size;
@@ -232,6 +261,85 @@ impl Field {
         }
     }
 
+    /// A small filter along both ways: `taps` about the middle one.
+    fn soft(&self, a: &[C3], taps: &[f32]) -> Vec<C3> {
+        let along = |way: [isize; 2]| -> Vec<([isize; 2], f32)> { taps.iter().enumerate().map(|(n, &share)| (way.map(|v| v * (n as isize - taps.len() as isize / 2)), share)).collect() };
+        self.gather(&self.gather(a, &along([1, 0])), &along([0, 1]))
+    }
+
+    /// The checker of single texels in `d`: what turns its sign from each texel to the next, as high as it stands about each
+    /// place, where there is far more of it than of the four patterns whose period is an eighth off.
+    fn checker(&self, d: &[C3]) -> Vec<C3> {
+        let w = self.size[0];
+        // One small filter holds nothing of a checker, so all of it is in what the filter takes away; and what the filter
+        // leaves shows the picture's own edges, whose texels say nothing of a checker.
+        let under_it = self.soft(d, &[0.25, 0.5, 0.25]);
+        let mut edge = vec![0.0f32; d.len()];
+        for by in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+            self.pairs(by, |a, b| edge[a] = (0..3).fold(edge[a], |r, k| r.max((under_it[b][k] - under_it[a][k]).abs())));
+        }
+        let plain: Vec<f32> = edge.iter().map(|&e| under(e, SLOPE)).collect();
+        let detail = less(d, &under_it);
+        let fine: Vec<C3> = detail.iter().zip(&plain).map(|(c, p)| c.map(|v| v * p)).collect();
+        let turned = |by: &dyn Fn(usize, usize) -> f32| -> Vec<C3> { fine.iter().enumerate().map(|(i, c)| c.map(|v| v * by(i % w, i / w))).collect() };
+        let strength = |a: &[C3]| -> Vec<f32> {
+            let mut all = vec![0.0f32; a.len()];
+            for k in 0..3 {
+                let mean = self.wide(&a.iter().map(|c| c[k]).collect::<Vec<_>>());
+                all.iter_mut().zip(&mean).for_each(|(all, m)| *all += m * m);
+            }
+            all
+        };
+        let sign = |x: usize, y: usize| if (x + y) % 2 == 0 { 1.0 } else { -1.0 };
+        let own = turned(&sign);
+        let is = strength(&own);
+        // The cosine at each eighth of a turn; its sine is the one two eighths back.
+        const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        const COS: [f32; 8] = [1.0, H, 0.0, -H, -1.0, -H, 0.0, H];
+        let mut beside = vec![0.0f32; d.len()];
+        for [across, down] in [[3, 4], [4, 3], [3, 3], [3, 5]] {
+            for back in [0, 6] {
+                let part = strength(&turned(&|x, y| COS[(across * x + down * y + back) % 8]));
+                beside.iter_mut().zip(&part).for_each(|(all, p)| *all += p * 0.25);
+            }
+        }
+        let surface = self.wide(&plain);
+        let over_all = strength(&detail.iter().enumerate().map(|(i, c)| c.map(|v| v * sign(i % w, i / w))).collect::<Vec<_>>());
+        let all = self.wide(&squares(&fine));
+        let stands = |i: usize| {
+            let part = is[i] / (surface[i] * all[i] + 1e-4);
+            let runs_on = over_all[i].sqrt() * surface[i] / (is[i].sqrt() + 1e-4);
+            (1.0 - under(is[i] / (beside[i] + 1e-4), STANDS_OUT)) * (1.0 - under(is[i].sqrt(), HEIGHT)) * (1.0 - under(part, PART)) * (1.0 - under(runs_on, RUNS_ON))
+        };
+        let share = self.mean(&(0..d.len()).map(stands).collect::<Vec<f32>>(), 2);
+        const WIDE: [f32; 5] = [0.0625, 0.25, 0.375, 0.25, 0.0625];
+        let near = |a: &[C3]| self.soft(&self.soft(a, &WIDE), &WIDE);
+        let (height, of) = (near(&own), near(&plain.iter().map(|&p| [p; 3]).collect::<Vec<_>>()));
+        (0..d.len())
+            .map(|i| {
+                let one = height[i].map(|v| v / of[i][0].max(0.02) * sign(i % w, i / w));
+                // A texel that stands off by itself, far past the checker's own height, is ink on the surface: it keeps all it has.
+                let off = (0..3).fold(0.0f32, |r, k| r.max((detail[i][k] - one[k]).abs() - 2.0 * one[k].abs()));
+                one.map(|v| v * share[i] * under(off, SLOPE))
+            })
+            .collect()
+    }
+
+    /// The same of squares of two texels, in a picture that was dithered and then drawn twice as large: the checker of the
+    /// picture at half its size. Squares more than some steps apart are a drawing's.
+    fn checker_of_pairs(&self, d: &[C3]) -> Vec<C3> {
+        let half = Field { size: self.size.map(|n| n / 2), again: self.again };
+        if half.size.iter().any(|&n| n < 2 * LEAST) {
+            return vec![[0.0; 3]; d.len()];
+        }
+        let w = self.size[0];
+        let of = |i: usize| i / w / 2 * half.size[0] + i % w / 2;
+        let mut small = vec![[0.0f32; 3]; half.len()];
+        d.iter().enumerate().for_each(|(i, c)| (0..3).for_each(|k| small[of(i)][k] += c[k] * 0.25));
+        let squares: Vec<C3> = half.checker(&small).into_iter().map(|c| c.map(|v| v * under(c.iter().fold(0.0, |r, v| r.max(v.abs())), PAIR))).collect();
+        (0..d.len()).map(|i| squares[of(i)]).collect()
+    }
+
     /// How far a texel's surroundings hold nothing over a step: of the texels about it that are of its own part of the
     /// picture, few are detail.
     fn ground(&self, d: &[C3]) -> Vec<f32> {
@@ -273,14 +381,18 @@ impl Field {
 
     /// `d` (in steps) without its dither.
     fn clean(&self, d: &[C3], bound: f32) -> Vec<C3> {
+        let d = &less(d, &self.checker(d))[..];
+        let d = &less(d, &self.checker_of_pairs(d))[..];
+        if bound == 0.0 {
+            return d.to_vec();
+        }
         let mut u = self.solve(d, bound);
         self.give_back(d, &mut u);
         let e = less(d, &u);
         let whole = self.about(&squares(&e));
 
         // One small filter: a pattern of single texels is gone, a shape is not.
-        let taps = |way: [isize; 2]| [(way.map(|v| -v), 0.25), ([0, 0], 0.5), (way, 0.25)];
-        let soft = self.gather(&self.gather(&e, &taps([1, 0])), &taps([0, 1]));
+        let soft = self.soft(&e, &[0.25, 0.5, 0.25]);
         let left = self.about(&squares(&soft));
 
         // Along eight ways, how like the mean of the texels 3 to 8 off to either side a texel is.
@@ -314,7 +426,8 @@ impl Field {
     }
 }
 
-/// A level's texels without their dither, their alpha as it was; None where it is too small to have any.
+/// A level's texels without their dither, their alpha as it was (a picture of brightness alone has it for its alpha too, and
+/// keeps the two one); None where it is too small to have any.
 fn level(texels: &[[u8; 4]], size: [usize; 2], again: [bool; 2], step: C3, bound: f32) -> Option<Vec<[u8; 4]>> {
     let field = Field { size, again };
     if size.iter().any(|&n| n < LEAST || n % 4 != 0) || texels.len() != field.len() {
@@ -322,7 +435,12 @@ fn level(texels: &[[u8; 4]], size: [usize; 2], again: [bool; 2], step: C3, bound
     }
     let d: Vec<C3> = texels.iter().map(|t| [0, 1, 2].map(|k| f32::from(t[k]) / step[k])).collect();
     let byte = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-    Some(field.clean(&d, bound).iter().zip(texels).map(|(u, t)| [byte(u[0] * step[0]), byte(u[1] * step[1]), byte(u[2] * step[2]), t[3]]).collect())
+    let bright = texels.iter().all(|t| t[..3] == [t[3]; 3]);
+    let own = |u: &C3, t: &[u8; 4]| {
+        let c = [0, 1, 2].map(|k| byte(u[k] * step[k]));
+        [c[0], c[1], c[2], if bright { c[0] } else { t[3] }]
+    };
+    Some(field.clean(&d, bound).iter().zip(texels).map(|(u, t)| own(u, t)).collect())
 }
 
 /// A picture of the game's without its dither.
