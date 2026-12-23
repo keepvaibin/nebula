@@ -431,7 +431,7 @@ lavatransparentplanetlow	FaceMat	glass	0.015	0	1.333	1000	0.30	0			Water globe (
 koopaball	BuckFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 tamakoro	BuckFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 watersphereobj	InsideMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
-shockwavegenerator	glass_ura_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
+shockwavegenerator	glass_ura_v	emissive								0.550 0.780 1.000	the Gateway capsule's inside (row 626): the game draws it lit blue-white round the Luma; taken for a screen-warp and hidden, the capsule was a faint clear pane. Self-lit, inside the glass_omote_v pane
 glassbottletall	in1_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 capsulecage	IndMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 heavensdoorinsidecage	IndMat										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
