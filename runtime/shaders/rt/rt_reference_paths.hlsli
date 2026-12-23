@@ -38,7 +38,8 @@ struct RefLit {
 RefLit ref_line(PbrSurface s, PbrLook o, uint index, float3 at, float3 from, float3 n, float3 to_eye, uint self, uint count, float2 u, float along) {
     RefLit r;
     r.light = r.body = r.mirrors = float3(0.0f, 0.0f, 0.0f);
-    const uint record = g_glow.x + index * 48u, slot = g_drops.Load(record + 32u), shape = g_drops.Load(record + 40u), pieces = g_drops.Load(record + 36u) >> 16u;
+    const uint record = g_glow.x + index * 48u, slot = g_drops.Load(record + 32u), shape = g_drops.Load(record + 40u), pieces = g_drops.Load(record + 36u) >> 16u & 0x7FFFu;
+    const bool met = (g_drops.Load(record + 36u) >> 31u) == 0u;  // a ray meets its body: rt_strand.hlsli kRtStrandBare
     if (slot == self) {
         return r;
     }
@@ -75,7 +76,7 @@ RefLit ref_line(PbrSurface s, PbrLook o, uint index, float3 at, float3 from, flo
         float3 v, l;
         rt_in_frame(n, to_eye, to / far_, v, l);
         const PbrLook wide = pbr_look_lit(lit, o);
-        r.mirrors = (pbr_light_mirror(lit, wide, v, l) * shade_lamp_share(true, s.roughness) + pbr_light_coat(lit, wide, v, l) * shade_lamp_share(true, s.coat_roughness)) *
+        r.mirrors = (pbr_light_mirror(lit, wide, v, l) * shade_lamp_share(met, s.roughness) + pbr_light_coat(lit, wide, v, l) * shade_lamp_share(met, s.coat_roughness)) *
                     (light * (kPbrPi / facing));
     }
     return r;

@@ -930,7 +930,7 @@ void test_chain_turns_with_its_part() {
 }
 
 // The strand's numbers are the shader's (rt_strand.hlsli, compiled above).
-static_assert(galaxy::pbr::kRtEmitterStrand == galaxy::render::core::kRtEmitterStrand);
+static_assert(galaxy::pbr::kRtEmitterStrand == galaxy::render::core::kRtEmitterStrand && galaxy::pbr::kRtStrandBare == galaxy::render::core::kRtStrandBare);
 static_assert(sizeof(galaxy::pbr::RtSegment) == sizeof(galaxy::render::core::RtSegment));
 
 // A frame's emitters with their segments: a glowing ring's light on a floor (SH4: the red ring round a mine lit the battleship's deck as
@@ -1459,6 +1459,7 @@ void test_strand_in_the_list() {
         lamp.radius = 20.0f;
         const float length = rt_lay_strand(line, chain);
         line.id = 9u;
+        line.bare = true;
         std::copy_n(lamp.colour, 3u, line.colour);
         line.candela = 30.0f * length / kRtUnitsPerMetre;
         for (const RtLamp* const next : {strand_first ? &line : &lamp, strand_first ? &lamp : &line}) {
@@ -1492,7 +1493,9 @@ void test_strand_in_the_list() {
                 static_cast<double>(share), static_cast<double>(e.reach), static_cast<double>(e.shape >> 16u) * static_cast<double>(kRtStrandBoundStep),
                 static_cast<double>(list.places_before()[0]), static_cast<double>(list.places_before()[1]), static_cast<double>(list.places_before()[2]));
     expect(list.strands() == 1u && (e.kind & 0xFFFFu) == kRtEmitterStrand && (list.emitters()[1].kind & 0xFFFFu) == 0u, "the strands stand first in the list");
-    expect(e.kind >> 16u == list.segments().size() && std::fabs(share - 1.0f) < 1e-3f, "a strand's segments share its light once");
+    expect(galaxy::pbr::rt_strand_count(e.kind) == list.segments().size() && (e.kind & kRtStrandBare) != 0u && (e.kind >> 16u & 0x7FFFu) != 0u && std::fabs(share - 1.0f) < 1e-3f, "a strand's segments share its light once");
+    const double lit_to = 100.0 * std::sqrt(30.0 * 0.01 * 2.0 * 3.14159265 * 600.0 / (0.02 * 3.14159265 * 100.0));  // a fiftieth of a white face at 100 cd/m2
+    expect(std::fabs(static_cast<double>(e.reach) - static_cast<double>(e.shape >> 16u) * static_cast<double>(kRtStrandBoundStep) - lit_to) < 0.02 * lit_to, "a strand reaches as far from its line as a lamp from its middle");
     expect(!tiled && others && celled, "no tile lists a strand; the light grid's cells do");
     expect(static_cast<float>(e.shape >> 16u) * kRtStrandBoundStep >= 599.0f && list.places_before()[3] == e.reach && list.remap()[0] == 0u, "a strand is linked to its frame before");
     // A chain of one round link is a lamp.

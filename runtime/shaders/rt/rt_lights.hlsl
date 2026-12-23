@@ -201,6 +201,7 @@ struct LampLine {
     float3 colour;
     float r2, reach2, bound;
     bool reaches;  // near enough to light `at`
+    bool met;      // a mirror's ray meets its body
 };
 LampLine lamp_line(uint index, float3 at) {
     const uint record = g_glow.x + index * 48u;
@@ -211,7 +212,8 @@ LampLine lamp_line(uint index, float3 at) {
     [branch] if (line_.reaches) {
         const uint4 words = RT_WIDE(g_drops, record + 32u);
         line_.slot = words.x;
-        line_.count = words.y >> 16u;
+        line_.count = rt_strand_count(words.y);
+        line_.met = (words.y & kRtStrandBare) == 0u;
         line_.first = words.z & 0xFFFFu;
         line_.bound = float(words.z >> 16u) * kRtStrandBoundStep;
         line_.colour = colour.rgb;
@@ -243,7 +245,6 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
     on.turn = mirror_turn(g_guide, g_normals, pixel, guide, s.smooth_);
     on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);
     on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
-    const float2 shares = float2(shade_lamp_share(true, on.s.roughness), shade_lamp_share(true, on.s.coat_roughness));
     const bool under = (g_more.z & 4096u) != 0u;
     float2 u = rt_sample(uint2(pixel), g_more.y, kSampleLightDisc | kSampleSecond);
     float3 light = float3(0.0f, 0.0f, 0.0f), shine = light;
@@ -262,6 +263,7 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
         const float3 colour = line_.colour * (under ? rt_water_absorb(way) : float3(1.0f, 1.0f, 1.0f));
         float3 mirrors = float3(0.0f, 0.0f, 0.0f);
         [branch] if (on.shines) {
+            const float2 shares = float2(shade_lamp_share(line_.met, on.s.roughness), shade_lamp_share(line_.met, on.s.coat_roughness));
             const PbrLook lobes = pbr_look_lit(pbr_lit_on(on.s, sqrt(line_.r2) / way, on.turn.by), on.look);
             mirrors = colour * rt_strand_shine(line_.first, line_.count, s.at, s.smooth_, -look, on.s, lobes, on.turn, shares, line_.r2, line_.reach2);
         }

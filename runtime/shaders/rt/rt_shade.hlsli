@@ -1513,7 +1513,7 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
             const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
             const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
             light = colour.rgb;
-            glint = rt_strand_glint(shape & 0xFFFFu, kind_word >> 16u, at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+            glint = rt_strand_glint(shape & 0xFFFFu, rt_strand_count(kind_word), at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
         }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {

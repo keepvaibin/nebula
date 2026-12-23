@@ -10,6 +10,10 @@
 #define NEBULA_RT_STRAND_HLSLI
 
 static const uint kRtEmitterStrand = 5u;          // rt_emitters.h
+static const uint kRtStrandBare = 1u << 31u;      // of its kind's word: no ray meets its body (a line the game draws itself, a fence's spark)
+uint rt_strand_count(uint kind_word) {
+    return kind_word >> 16u & 0x7FFFu;
+}
 static const float kRtStrandBoundStep = 0.5f;  // its shape word's bits 16-31: its bound, units a step
 
 struct RtSegment {

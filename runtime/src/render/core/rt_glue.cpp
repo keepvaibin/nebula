@@ -4974,6 +4974,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, 0u);
                             std::copy_n(glow_colour, 3u, lamp.colour);
                             lamp.candela = per_metre * (length / core::kRtUnitsPerMetre);
+                            lamp.bare = true;
                             lamp.slot = item.block;
                             rt_->frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
                         }
