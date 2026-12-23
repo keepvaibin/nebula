@@ -62,6 +62,7 @@
     "save-slow-exit-again",
     "save-stuck-game",
     "save-stuck-exit",
+    "save-opened",
     "text-layout",
     "text-layout-pal",
     "text-layout-jp",

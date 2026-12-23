@@ -345,7 +345,8 @@ void GameSystem::updateSceneController() {
     // The cutscene skip's question and its fade out, and the settings menu, hold the scene still as the HOME Menu does
     // (a movie resumes in step after them).
     const bool isSkipPrompt = NebulaCutsceneSkip::isFreezingScene();
-    const bool isSettingsMenu = NebulaSettingsMenu::isFreezingScene();
+    // But not while a save import waits for the start's save read, which the held scene would never make (SI1).
+    const bool isSettingsMenu = NebulaSettingsMenu::isFreezingScene() && !NebulaSaveImport::waitsForSaveRead();
     if (isSkipPrompt || isSettingsMenu) {
         isSceneUpdate = false;
     }
