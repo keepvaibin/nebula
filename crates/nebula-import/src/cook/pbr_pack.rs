@@ -1186,6 +1186,22 @@ fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
 }
 
+/// The material's own first picture read by a coordinate of the mesh, held as the record's map with its light and dark
+/// taken `contrast` times about its mean, the colour there the record's level (`flat`: gain at white paint, over the
+/// picture's mean, and base). None where no stage reads a picture by the mesh.
+fn grain_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast: f32) -> Option<(u32, ArtColour)> {
+    let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
+    let (stage, source) = stages.iter().filter(|s| s.map != 0xFF).find_map(|s| {
+        let source = m.coords.get(usize::from(s.coord))?.source;
+        (4..=11).contains(&source).then_some((s, source))
+    })?;
+    let (picture, wrap) = laid.picture(m, stage.map)?;
+    let level = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * picture.mean[k] as f32);
+    let gain = [0, 1, 2].map(|k| (level[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
+    let base = [0, 1, 2].map(|k| level[k] * (1.0 - contrast));
+    Some((texture_slot(u32::from(stage.map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
+}
+
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
 fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
@@ -1261,7 +1277,14 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if row.set.f0_paint {
             s.art = own_by_paint(s.f0);
         }
-        let warped = if row.set.art_warp { warp_picture(laid, m, s.art, row.set.warp_contrast.unwrap_or(1.0)) } else { None };
+        let contrast = row.set.warp_contrast.unwrap_or(1.0);
+        let warped = if row.set.art_warp {
+            warp_picture(laid, m, s.art, contrast)
+        } else if row.set.art_grain {
+            grain_picture(laid, m, s.art, contrast)
+        } else {
+            None
+        };
         if let Some((_, art)) = warped {
             s.art = art;
         }
@@ -2649,6 +2672,19 @@ pub(super) mod tests {
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
         assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
+        // Its own picture as grain, from a record that held one flat colour: the mean still shows it.
+        let mut own = ir.materials[0].clone();
+        own.pixel_stage_count = 1;
+        (own.stages[0].map, own.stages[0].coord) = (0, 0);
+        own.coords = vec![super::super::model_ir::CoordIr { kind: 1, source: 4, matrix: 30 }];
+        let level = ArtColour { gain: [0.0; 3], base: [0.4; 3], ..ArtColour::MAP };
+        let (_, grain) = grain_picture(&laid, &own, level, 2.0).expect("it reads a picture by the mesh");
+        for k in 0..3 {
+            let shown = |texel: f64| f64::from(grain.gain[k]) * texel + f64::from(grain.base[k]);
+            assert!((shown(mean[k]) - 0.4).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.32).abs() < 1e-5, "{grain:?} {mean:?}");
+        }
+        own.coords[0].source = 1;
+        assert!(grain_picture(&laid, &own, level, 2.0).is_none(), "a sphere picture is no grain");
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains

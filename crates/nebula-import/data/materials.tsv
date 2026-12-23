@@ -1340,9 +1340,9 @@ signature	only	substance	set	state	reason	seen on
 5e2bcd89fdac1b94	ufobattlestagec/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
 5e2bcd89fdac1b94	ufobattlestaged/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
 5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
-5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)
+5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072 art=grain:2	verified	Battlerock's saucers: dark steel with sharp mirrors, its concentric brush lines the metal's grain, as the game draws them
+5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072 art=grain:2	verified	Battlerock's saucers: dark steel with sharp mirrors, its concentric brush lines the metal's grain, as the game draws them
+5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.05 tint=0.038,0.039,0.044 art=grain:2	verified	Battlerock's saucers: dark steel with sharp mirrors, its concentric brush lines the metal's grain, as the game draws them
 5e2bcd89fdac1b94	biribiribegomanspikeplanet/MetalMat_v	steel	f0=art rough=0.25 tint=0.07,0.072,0.08	verified	Battlerock's domed table: a dark brushed floor in the art; as plain steel it mirrored the sky near white	biribiribegomanspikepistona/MetalMat_v +15
 5e2bcd89fdac1b94	lavabegomanplanetmiddle/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)	lavabegomanplanetmiddle/MetalMat
 5e2bcd89fdac1b94	lavabegomanplanet/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)	lavabegomanplanet/MetalMat
