@@ -4446,9 +4446,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         words[11] = kRtSiteBubbleLook;
                         words[12] = 0x00FFFFFFu;  // untinted: an air bubble or a film, as the hero bubble
                         words[13] = walk_previous_[item.block] + add;
-                        // A film, and a bubble clear of the water, is water's index in air; one in water is air's.
-                        words[15] = core::rt_bubble_index(!effect->film && !rt_item_in_air(list, item) &&
-                                                          ((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u || rt_->frame_water_drawn));
+                        // A film, and a bubble clear of the water, is water's index in air; one in water is air's. A sprite drawn as
+                        // drops of water, with the eye under water, is air there.
+                        const bool eye_under = (list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u;
+                        words[15] = core::rt_bubble_index(!rt_item_in_air(list, item) &&
+                                                          (drops != 0u && effect->film ? eye_under : !effect->film && (eye_under || rt_->frame_water_drawn)));
                         if (drops != 0u && effect->film) {
                             // A drop is a ball of water, not a film: its thickness its diameter, so the walk refracts through it.
                             const float thickness = std::max(across / static_cast<float>(spheres), 8.0f);
