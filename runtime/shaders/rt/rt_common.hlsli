@@ -1039,6 +1039,15 @@ float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
+// How much of its hue a clear cut stone shows (x) and its tint keep with that (y): kGemTinted of it for every crystal, so that what it
+// holds is plain; a row that keeps more of its tint than kGemKeep / kGemTinted shows its hue whole, and a dyed stone (from kGemDyed up:
+// the ruby, a Star Bit) stands as it is.
+static const float kGemTinted = 0.7f, kGemKeep = 0.10f, kGemDyed = 0.2f;
+float2 rt_gem_tinted(uint at) {
+    const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
+    const float part = keep < kGemDyed ? kGemTinted : 1.0f, shown = clamp(keep * part / kGemKeep, part, 1.0f);
+    return float2(shown, keep * part / shown);
+}
 // The art a clear thing's body shows (rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
 // tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
 // whole colour), else the pixel's own where the layer knows it, else the record's.
