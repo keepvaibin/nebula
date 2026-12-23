@@ -5224,9 +5224,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
             }
-            // The dome's lava has its record too (Melty Molten's suns, a sea of lava at the player's feet): lit lava, never the
-            // game's picture (rt_surface.hlsl). The rays that look for the sky keep to the game's.
-            if (slot != kRtMeshNone && (!dome || !blended)) {
+            // A face of the sky keeps the game's picture, lava or not: Melty Molten's two suns are its whole sky, and by their record
+            // one flat red brown stood there.
+            if (slot != kRtMeshNone && !dome) {
                 const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
                                                    : !record_live.empty() ? record_live.data()
                                                                           : nullptr;
@@ -5245,8 +5245,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         made = renderer_.texture_slot(handle) & pbr::kNoTexture;
                     }
                 }
-                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made);
-                    record && (!dome || core::rt_record_is_lava(*record))) {
+                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     pbr::SurfaceRecord shown = *record;
                     words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
                     if (!second && core::rt_gem_stone(words[11], words[15], shown)) {
@@ -5597,11 +5596,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye), std::max(strength, 0.0f)});
                 } else if (lamp_strength < 0.0f && !second && pane_rows != nullptr) {
-                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most. The
-                    // whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
+                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most
+                    // with the others' light on them (rt_keep_panes). The whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
                     // its light a second time, nor a far window's that has no lamp now.
                     words[14] |= 1u << 24u;
-                    std::vector<core::RtWalk::GlowCandidate> panes;
+                    std::vector<core::RtLamp> panes;
                     panes.reserve(mesh.panes.size());
                     for (std::size_t n = 0; n < mesh.panes.size(); ++n) {
                         core::RtLamp lamp;
@@ -5609,11 +5608,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(n));
                             std::copy_n(colour, 3u, lamp.colour);
                             lamp.slot = item.block;
-                            panes.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
+                            panes.push_back(lamp);
                         }
                     }
-                    core::rt_keep_strongest(panes, core::kRtPaneLampsMost, [](const core::RtWalk::GlowCandidate& c) { return c.score; });
-                    rt_->frame_glow_candidates.insert(rt_->frame_glow_candidates.end(), panes.begin(), panes.end());
+                    core::rt_keep_panes(panes, core::kRtPaneLampsMost, in.world_from_eye);
+                    for (const core::RtLamp& pane : panes) {
+                        rt_->frame_glow_candidates.push_back({pane, kRtGlowNoItem, core::rt_lamp_score(pane, in.world_from_eye)});
+                    }
                     ++rt_->frame_glow_chains;
                 } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
                     // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)

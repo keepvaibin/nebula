@@ -429,6 +429,26 @@ bool no_pass_veils_lava() {
     return ok & expect(!whole("    const PbrLook shares = pbr_look(made, nv, 0.0f, kRtFlat);"), "a pass that takes the closure's whole mirror is refused");
 }
 
+// A face of the sky never takes a record, whatever it is made of: it is the game's picture, all of it (its records hold one layer
+// of several). Melty Molten's two suns are its sky; as lit lava they stood there as one flat red brown.
+bool the_sky_has_no_record() {
+    const auto kept = [](const std::string& text) {
+        const std::size_t at = text.find("if (slot != kRtMeshNone && !dome) {");
+        const std::size_t made = text.find("rt_record_of(registries_, item, material, cut, given, made)");
+        return at != std::string::npos && made != std::string::npos && at < made && text.find("slot != kRtMeshNone", at + 30) > made;
+    };
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string glue = text.str();
+    const bool ok = expect(kept(glue), "a draw of the sky's dome is given no record");
+    const std::size_t at = glue.find("if (slot != kRtMeshNone && !dome) {");
+    if (at != std::string::npos) {
+        glue.replace(at, 35, "if (slot != kRtMeshNone && (!dome || !blended)) {");
+    }
+    return ok & expect(!kept(glue), "one that gives the sky's lava its record is refused");
+}
+
 // A sea of lava is seen as bright as it is, but what it gives to other things is bounded and orange: its own radiance, 2.75
 // of the stage's white at Freezeflame, flooded the cave's stone salmon pink. Every taker of a hit's light sees the same
 // number (the gathered rays, the radiance cache, the far look and the path tracer), or the picture would pump.
@@ -2339,6 +2359,7 @@ int main(int argc, char** argv) {
     ok &= a_bounce_reads_the_sun_the_screen_shows();
     ok &= a_sea_of_lava_gives_bounded_light();
     ok &= no_pass_veils_lava();
+    ok &= the_sky_has_no_record();
     ok &= a_gold_collectible_shows_its_own_colour();
     ok &= a_gem_takes_the_light_about_it();
     ok &= a_bent_ray_starts_on_its_own_way();

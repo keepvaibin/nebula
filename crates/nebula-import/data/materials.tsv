@@ -85,7 +85,7 @@ signature	only	substance	set	state	reason	seen on
 03e7765da88b01f9		painted-metal		verified		doughnutplanetlow/whitepla_lod_v
 03eba9c8d1f67f8f		wood		verified		cocoonstepa/TeresaMansionGatePlanet0412:lambert20_v +1
 03f43f09151b6ca2		painted-metal		verified		koopabattlemapplanetvs2/MetalSideMat_v
-03f8c98d75576300		rock	albedo=0.14,0.14,0.115 art=warp:4	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavadomedplanet/Floor2Mat_v +4
+03f8c98d75576300		rock	albedo=0.14,0.14,0.115 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavadomedplanet/Floor2Mat_v +4
 040051cd3824aeab		wood		verified		darknessroomdoora/lambert4_v +21
 0423615f2df4d314		skin		verified		beemario/EyeLid_v
 04261f49d18a0072		glass-pane		verified		phantomshipa/shipwindow_v +2
@@ -332,9 +332,9 @@ signature	only	substance	set	state	reason	seen on
 172254c1ad5c6bb6		gem		verified	a Star Bit: a clear coloured gem	kinopiogoodsstarpiece/StarPiece1_v +14
 172254c1ad5c6bb6	bluestarcupsuleplanet/RingMat_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
 172254c1ad5c6bb6	capsulecage/MetalEnvMapMat_v	steel		verified	one plain colour on many models; on this one it is steel
-172254c1ad5c6bb6	lavastepalow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:4	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
-172254c1ad5c6bb6	lavastepblow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:4	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
-172254c1ad5c6bb6	lavastepclow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:4	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
+172254c1ad5c6bb6	lavastepalow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
+172254c1ad5c6bb6	lavastepblow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
+172254c1ad5c6bb6	lavastepclow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
 172254c1ad5c6bb6	superspindriver/lambert2_v	star	albedo=0.85,0.6,0.08 emission=400	verified	a gold star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 172254c1ad5c6bb6	superspindriver/lambert2_v(2)	star	albedo=0.85,0.6,0.08 emission=400	verified	a gold star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 17225f3edc37c48f		plastic		verified		mechakoopapartscaterpillar/lambert37_v +1
@@ -1112,7 +1112,7 @@ signature	only	substance	set	state	reason	seen on
 4fc8efb298269026		painted-metal		verified		cannonfortressrotatebreakstepb/akacylinder_v
 4fca7e9d234226ba		wood		verified		sandupdowntowerbreakablewallbreak/WhiteWoodMat_v +38
 4fd121123fd13dcc		painted-metal		verified		spaceshipstep/step_orange_v +1
-4fd7cea11b130d45		lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:4	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavastepa/MeltMat +2
+4fd7cea11b130d45		lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavastepa/MeltMat +2
 50107a5b7b0e5213		fruit-flesh		verified		kabokuri/KabokuriHeadInner_v
 501be6e0d61b675b		skin		verified		beemario/Face_v +3
 501ea563b80ddfee		painted-metal		verified		breakabletrash/pipe1_v +6
@@ -1457,7 +1457,7 @@ signature	only	substance	set	state	reason	seen on
 665de6ff4baf8e38		hair		verified		penguinmaster/PenguinMstHair_Mat_v
 6669a71a17e7cff8		water		verified		floaterlandplanetwater/BxCupMatBackFace +1
 6669a71a17e7cff8	crossringtransparentplanetlow/lambert4_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
-6692550aadd652ad		rock	albedo=0.14,0.14,0.115 art=warp:4	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavadomedplanetlow/FloorMat_v +1
+6692550aadd652ad		rock	albedo=0.14,0.14,0.115 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavadomedplanetlow/FloorMat_v +1
 66b025a6de2813f0		painted-metal		verified		mechakoopapartsarmright/HonyComb_v +2
 66b0398b84fecee4		wing-scales		verified		butterfly/ButterflyMat_v
 66b7015c0661b30c		wood		verified		ghostshipcaveplanet/Yashi00_v
@@ -3169,7 +3169,7 @@ dbe1770df1f3f3f6		ice		verified		icecannonplanet/IceFlame_v +1
 dbec29664807aceb		earth		verified		tripodplanet/lambert18_v
 dbeeed47d5ff0c64		skin		verified		rosetta/eyeLid_v +1
 dbf1405b4255b051		skin		verified		rosettamiddle/RosettaSkinMat_v
-dc28d1a6db7a1da0		iron		verified		koopavs1partsmovestepb/saku00_v +2
+dc28d1a6db7a1da0		painted-metal		verified	the same black fence art as koopavs2partsreststepa/saku00_v: blackened iron, as bare iron its spikes shone silver	koopavs1partsmovestepb/saku00_v +2
 dc3135a9d805165e		paper		verified		electricbazookaplanetlow/cloth02Low_v
 dc3b211a2b8723dc		paint-matte		verified		neostarmanfort/Gray_v
 dc8abfd884418bac		brick		verified		minieggstargalaxy/Low_f_v
@@ -3518,7 +3518,7 @@ ee7dc43de4e8a9a7		rock		verified		ghostshipcaveplanet/meisai_v
 ee8b517faeeeeae4		painted-metal		verified	its art is painted in colours no bare metal has	kinopiogoodspickel/lambert23_v +1
 ee8dfbd75b36ff4a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossguardwall/Wire +1
 eea359f887c8518b		brick		verified		diskflowerplanetlow/RengaMat_v(3)
-eed2f4f480c02337		rock	albedo=0.14,0.14,0.115 art=warp:4	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavarotateplanetmiddle/FloorMat_v
+eed2f4f480c02337		rock	albedo=0.14,0.14,0.115 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavarotateplanetmiddle/FloorMat_v
 eedb556a0ef10a9e		sky		verified		cometnearorbitsky/Sun_Mat_v +1
 eee6f9abfb647c0f		rock		verified		icemountainplanet/PICT1354_v
 eee8873d14b721c8		painted-metal		verified		electricbazookabreak/WaterBazooka1_v +25
@@ -3579,7 +3579,7 @@ f35bee073cdd25ec		glow-card	emission=45	verified		deathpromenade2dplanet/lambert
 f36e0999aa31d1d5		painted-metal		verified		questionboxmovestepa/Orange01_v +5
 f39baf15cca8b4b2		grass	through=0,0,0	verified		tridentplanet/grass_v
 f3a5cf90ebd5d958		honey	thick=slime:0:1	verified		minihoneybeeexgalaxy/honey_v_x
-f3b66bff269734ec		iron		verified		koopavs2partsrestclipc/saku00_v +1
+f3b66bff269734ec		painted-metal		verified	the same black fence art as koopavs2partsreststepa/saku00_v: blackened iron, as bare iron its spikes shone silver	koopavs2partsrestclipc/saku00_v +1
 f3b917a14c91a52c		steel		verified		questionboxmovestepa/MetalMat_v +4
 f3bf0f48b0a0ae06		rock		verified		tsukidashikunbig/lambert2
 f3fa863a13f4c0a2		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplanetd/Blue_v
