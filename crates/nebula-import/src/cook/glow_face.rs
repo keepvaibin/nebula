@@ -9,7 +9,7 @@
 //! source is a luminance on its face and an intensity to what is about it, one from the other by the face's size. A stage's white
 //! is WHITE_CD here; the renderer shows a record's emission as that share of the stage's own white, in the dark of space as on a beach.
 //!
-//! No surface's own numbers: a lava with a picture of its own (Thick), a glowing line's light (rt_strand.hlsli), a blended sprite.
+//! Not here: a lava with a picture of its own (Thick), and the light of a glowing line (rt_strand.hlsli).
 
 use super::hit_record::Class;
 use super::materials_table::{Family, Substance, Surface, Transport};
@@ -46,14 +46,19 @@ pub enum Face {
     Body,
     /// What only holds a light: stone, wood, cloth and metal do not glow, and through a clear body its light is seen.
     Holder,
-    /// Its glow is another rule's (lava's own picture, a sprite).
+    /// A sprite, a spark, a beam's skin: the game draws it over the finished picture, where it is white at most.
+    Blended,
+    /// Its glow is another rule's (lava's own picture).
     Own,
 }
 
 pub fn face(kin: Kin, class: Class, s: &Surface) -> Face {
     let family = kin.family;
-    if s.thick.is_some() || s.cover >= 2 || matches!(family, Family::None | Family::Sky | Family::Mark) {
+    if s.thick.is_some() || matches!(family, Family::None | Family::Sky | Family::Mark) {
         return Face::Own;
+    }
+    if s.cover >= 2 {
+        return Face::Blended;
     }
     // (A substance whose light ends under white, a Luma's, is a soft body by its own row.)
     if matches!(family, Family::Lava | Family::Star | Family::Light) && kin.top >= WHITE_CD {
@@ -84,6 +89,7 @@ pub fn shown(face: Face, class: Class, strength: f32, area: f64, given: f32) -> 
     let bright = luminance(strength, area) / WHITE_CD;
     match face {
         Face::Own | Face::Holder => given,
+        Face::Blended => given.min(1.0),
         Face::Source if strength != 0.0 => bright.clamp(1.0, SOURCE_MOST),
         // The eye sees the game's picture of a painted or an unlit thing whole, at white: so do the mirrors.
         _ if matches!(class, Class::Emissive | Class::Painted) && (strength != 0.0 || given > 0.0) => 1.0,
@@ -106,6 +112,7 @@ pub fn fault(s: &Surface, kin: Kin, class: Class, strength: f32) -> Option<Strin
     let most = s.emission.into_iter().fold(0.0, f32::max) / WHITE_CD;
     match face(kin, class, s) {
         Face::Own | Face::Holder => None,
+        Face::Blended if most > 1.01 => Some(format!("shows {most:.2} of white in a mirror and is drawn at white at most")),
         Face::Source if strength != 0.0 && most < 0.99 => Some(format!("lights what is about it by {strength} and shows {most:.2} of white")),
         Face::Body if strength != 0.0 && most <= 0.0 => Some(format!("lights what is about it by {strength} and is dark itself")),
         _ if strength == 0.0 && most > 1.01 => Some(format!("shows {most:.2} of white and is in no lamp list")),
@@ -155,6 +162,11 @@ mod tests {
         let mut hot = Surface { emission: [400.0, 200.0, 40.0], ..Surface::default() };
         lay(&mut hot, LIGHT, Class::Gloss, 0.0, 100.0);
         assert_eq!(hot.emission, [100.0, 50.0, 10.0]);
+        // A fence's sparks: 30 candela a metre from its line, and white at most in a mirror, as the eye sees them.
+        let mut sparks = Surface { cover: 3, ..surface(2000.0) };
+        assert!(fault(&sparks, LIGHT, Class::Emissive, 30.0).is_some(), "a sprite brighter in a mirror than to the eye is refused");
+        lay(&mut sparks, LIGHT, Class::Emissive, 30.0, 1.0e4);
+        assert_eq!((sparks.emission, fault(&sparks, LIGHT, Class::Emissive, 30.0)), ([WHITE_CD; 3], None));
     }
 
     #[test]

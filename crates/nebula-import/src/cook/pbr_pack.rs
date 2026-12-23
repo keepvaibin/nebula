@@ -1050,6 +1050,8 @@ struct Made {
     fit: Fit,
     /// Dark paint on its corners (paint_is_dark).
     painted: bool,
+    /// It is a light by its substance or its row, and not only a body lit from inside (glow_face.rs).
+    shines: bool,
 }
 
 impl Made {
@@ -1267,6 +1269,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         };
         // What its face shows of the light it gives: one number for the two (glow_face.rs).
         let glow = hit_record::glow_with_rule(model, &m.name, reading).0[3];
+        let shines = s.emission != [0.0; 3];
         super::glow_face::lay(&mut s, super::glow_face::Kin::of(substance), reading.class, glow, Art { laid, m, split }.points(i, 0).1);
         let hashes = |slot: u32| -> Option<[u64; 2]> {
             let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
@@ -1296,7 +1299,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
-        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted, shines });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
@@ -1504,7 +1507,7 @@ impl Gathered {
             let i = one.material as usize;
             let (Some(split), Some(substance), Some((_, level, over))) = (&splits[i], substance, kept.get(i)) else { continue };
             // Only a lit surface with no light of its own: the corners' words are the surface's colour's.
-            if one.fit.off <= TINT_OFF || pictured_here.contains(&one.material) || albedo_range(substance).is_none() || (one.surface.emission != [0.0; 3] && !one.lit_by_place()) {
+            if one.fit.off <= TINT_OFF || pictured_here.contains(&one.material) || albedo_range(substance).is_none() || (one.shines && !one.lit_by_place()) {
                 continue;
             }
             let m = &ir.materials[i];
@@ -2061,7 +2064,7 @@ pub(super) mod tests {
         let thick = Some(materials_table::Thick { kind: materials_table::ThickKind::DarkMatter, hollow: 1.0, ridge: 0.47 });
         let slot = texture_slot(0, 0, [1, 1]);
         let surface = materials_table::Surface { thick, art: ArtColour::even([0.03, 0.02, 0.04]), texture: [NO_TEXTURE, NO_TEXTURE, NO_TEXTURE, slot], ..Default::default() };
-        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false };
+        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false };
         assert!(has_lines_elsewhere(&body));
 
         let mut one = body.clone();
@@ -2113,7 +2116,7 @@ pub(super) mod tests {
             let texture = [slot, slot, NO_TEXTURE, if light { slot } else { NO_TEXTURE }];
             let surface = materials_table::Surface { texture, cover, art: ArtColour::MAP, ..Default::default() };
             let own = maps[usize::from(map)];
-            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false }
+            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false }
         };
 
         let mut gathered = Gathered::default();
@@ -2213,7 +2216,7 @@ pub(super) mod tests {
         let posed = debake::Posed { positions: corners.map(|c| c.map(|v| v * f64::from(r))).to_vec(), normals: corners.to_vec(), indices };
         let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
         let surface = materials_table::Surface { scatter, transport, ..Default::default() };
-        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false }])[0]
+        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false }])[0]
     }
 
     #[test]
