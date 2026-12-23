@@ -1016,7 +1016,7 @@ float rt_map_bias(core::Registries& registries, const NebulaFrameItem& item, std
         if (first_only) {
             return warped ? kRtFirstLevelBias : 0.0f;
         }
-        float bias = core::game_lod_bias(std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f, true);
+        float bias = core::game_lod_bias(std::isfinite(table.list[n].lod_bias) ? table.list[n].lod_bias : 0.0f, true, false);
         if (table.list_pairs[std::size_t{n} * 2u + 1u] >> gpu::kTableBiasShift == static_cast<std::uint32_t>(SamplerFrameBias::lines)) {
             bias += std::isfinite(lines) ? lines : 0.0f;
         }
