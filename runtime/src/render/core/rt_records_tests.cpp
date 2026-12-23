@@ -1146,6 +1146,16 @@ void the_sky_tilt(const std::string& golden) {
 // Haze is our air alone, as thin as the real world's (rt_stages.tsv `air`, per unit): 0 in space and rooms, 5e-7 a clear
 // day, 1.5e-6 over a sea, a desert or lava. Thirty to a hundred times that greyed whatever stood far off (Dusty Dune's
 // cacti and platforms one flat grey-brown).
+// A lamp's light takes the hue of its bright core: a white flame with a blue rim lights white, not blue.
+void a_lamp_takes_its_cores_hue() {
+    const double prm[3] = {0.95, 0.97, 1.0}, env[3] = {0.0, 0.1, 1.0};
+    for (unsigned mode : {2u, 4u}) {
+        const double red = rt_lamp_hue(mode, prm[0], env[0], 0.5, 0.5), blue = rt_lamp_hue(mode, prm[2], env[2], 0.5, 0.5);
+        expect(red > 0.9 * blue, "the core's hue, not the rim's");
+    }
+    expect(rt_particle_seen(4u, prm[0], env[0], 0.5) < 0.6 * rt_particle_seen(4u, prm[2], env[2], 0.5), "the mean is the rim's blue");
+}
+
 void the_air_is_thin(const std::string& golden) {
     std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
     expect(static_cast<bool>(table), "the stages' table opens");
@@ -1249,6 +1259,7 @@ int main(int count, char** arguments) {
     a_gem_wears_its_records_colour();
     a_gem_drawn_solid_is_a_stone_of_its_colour();
     the_observatory_pipes();
+    a_lamp_takes_its_cores_hue();
     the_list();
     if (g_failed == 0) {
         std::cout << "PASS\n";

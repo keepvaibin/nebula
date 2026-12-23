@@ -83,6 +83,24 @@ struct RtWhiteHeld {
 // By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it, where that stays
 // over kRtOpenShare: the shade is never under the open stage's floor.
 inline constexpr float kRtSunToSky = 4.5f;
+// A particle's colour in one channel where its map reads `map` (particle.hlsl's colour modes). A lamp's light takes the
+// hue at its bright core (the map whole), not the map's mean, where a coloured rim rules: the ghost candles' white
+// flames lit their halls saturated blue.
+[[nodiscard]] constexpr double rt_particle_seen(unsigned mode, double prm, double env, double map) noexcept {
+    switch (mode) {
+    case 1u: return map;                                               // the texture's own
+    case 2u: return map * prm;                                         // prm by it
+    case 3u: return prm + (1.0 - prm) * map;                           // prm to white by it
+    case 4u: return env + (prm - env) * map;                           // env to prm by it
+    case 5u: return env + map * prm < 1.0 ? env + map * prm : 1.0;     // env and prm by it
+    default: return prm;                                               // prm (not given)
+    }
+}
+// A lamp's hue at one particle: its colour where its map is whole (`map` over `top`, the map's brightest channel), so
+// the bright core gives the light its colour and not the mean of core and rim.
+[[nodiscard]] constexpr double rt_lamp_hue(unsigned mode, double prm, double env, double map, double top) noexcept {
+    return rt_particle_seen(mode, prm, env, top > 0.0 ? map / top : 1.0);
+}
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
 // is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none

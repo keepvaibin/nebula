@@ -111,25 +111,28 @@ astrobasecentertop/whitemetalmat_v	own	0
 astrobasecenterb/pinkmetalmat_v	own	0
 astrobasecenterb/purplemetalmat_v	own	0
 astrobasecenterb/whitemetalmat_v	own	0
-fireball	1.0 0.50 0.15	500
-firebubble	1.0 0.50 0.15	400
-firebarball	1.0 0.50 0.15	120
-firebarcore	1.0 0.50 0.15	60
-firebullet	1.0 0.50 0.15	400
-koopafire	1.0 0.50 0.15	3000
-dinopackunfireball	1.0 0.50 0.15	800
-bosskameckfireball	1.0 0.45 0.20	800
+# A flame's or lamp's light takes the hue of its drawn bright core, a pale one, never its coloured rim's: a saturated
+# orange flooded white tiles salmon and a blue rim turned the ghost candles' halls blue (rows 342 and 335). A fire
+# ball is faint: near it a warm patch, and a white tile under it still reads white.
+fireball	1.0 0.82 0.50	125
+firebubble	1.0 0.82 0.50	100
+firebarball	1.0 0.82 0.50	30
+firebarcore	1.0 0.82 0.50	15
+firebullet	1.0 0.82 0.50	100
+koopafire	1.0 0.82 0.50	3000
+dinopackunfireball	1.0 0.82 0.50	200
+bosskameckfireball	1.0 0.82 0.55	200
 meteorstrike	1.0 0.50 0.15	4000
-elementblockfire	1.0 0.50 0.15	300
+elementblockfire	1.0 0.82 0.50	100
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
 electricrail	own	10
 electricrailmoving	own	10
 electricrailpoint	own	8
 jellyfishelectric	0.60 0.80 1.0	400
-candlestandicevolcano	1.0 0.60 0.25	150
-phantomcandlestand	0.55 0.75 1.0	50
-teresamansioncandlestand	1.0 0.60 0.25	150
+candlestandicevolcano	1.0 0.85 0.55	150
+phantomcandlestand	0.82 0.90 1.0	50
+teresamansioncandlestand	1.0 0.85 0.55	150
 gravitylighta	own	500
 spotmarklight	own	300
 torpedolight	1.0 0.90 0.70	600
@@ -147,7 +150,7 @@ dashring	own	100
 prizering	own	120
 # `model/material`: that material alone.
 meramera	1.0 0.55 0.20	400
-mariofireball	1.0 0.50 0.15	500
+mariofireball	1.0 0.82 0.50	125
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	800
 jumpbeamerbody/ray_v	1.0 0.90 0.77	800
@@ -256,7 +259,7 @@ class:crystal	own	40
 # Lights that would flood what is near them, each set so a surface 3 m away takes rho x D 0.35 at its stage's low
 # exposure.
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
-koopafire/fire	1.0 0.50 0.15	539
+koopafire/fire	1.0 0.82 0.50	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
 # Lava: its picture (cook/lava_picture.rs) is the colour the game draws, white at a third of the row's luminance: with 300 a lava
 # gives the light it is seen by, and no more (its row's whole light on the stone beside it outshone the sun).
@@ -302,11 +305,11 @@ lavarotateplanetmiddle/lavamat_v	1.0 0.40 0.10	-300
 lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
-koopafire/fire_v_x	1.0 0.50 0.15	903
+koopafire/fire_v_x	1.0 0.82 0.50	903
 koopaplatedamage/lavamat_v	1.0 0.40 0.10	-300
 electricball/lightmat	0.60 0.80 1.0	399
 electricball/envmapmat	0.60 0.80 1.0	439
-bosskameckfireball/lambert1	1.0 0.45 0.20	463
+bosskameckfireball/lambert1	1.0 0.82 0.55	115
 # Rosalina's wand alone (its star and stick, one material): a soft light of its own. As whole models (250 cd) her
 # dress, skin and hair glowed and showed solid white in glass and mirrors; the reading pose holds no wand.
 rosetta/rosettastickmat_v	own	60
@@ -361,7 +364,7 @@ astroroomlibrary/light_v_x	own	0
 # The pickups (m17 review): the Rainbow Star a star's light in its live rainbow colour, the Red Star its red glow.
 powerupinvincible	own	400
 powerupfoo/gcapture	1.0 0.30 0.25	300
-astrobaseb/bedroomflame_v	1.0 0.55 0.20	400
+astrobaseb/bedroomflame_v	1.0 0.85 0.55	400
 teresamansionlighta/omote_v	1.0 0.90 0.60	300
 teresamansionlightb/omote_v	1.0 0.90 0.60	300
 sandriverlighta/lightkasainside_v	1.0 0.95 0.50	300
@@ -428,7 +431,7 @@ quarterrollgravityroomarrow/sankakulamp_v	own	60
 mirrormodelpeachcastle/madolight_v	own	150
 lavabegomanplanet/glowlightline	own	60
 lavabegomanplanetmiddle/glowlightline	own	60
-nearfire	1.0 0.50 0.15	400
+nearfire	1.0 0.82 0.50	400
 # The ? block (rt_census.rs TIER_C): a hero collectible, a mild light of its own colour as a coin's.
 itemblock	own	40
 # Good Egg capsule's Power Star (rt_census.rs TIER_C_PROGRAM): lit as every Power Star.

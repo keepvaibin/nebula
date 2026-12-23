@@ -3444,6 +3444,8 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                 return std::isfinite(face + s.now[0] + s.now[1] + s.now[2]) && face > 0.0f ? face : 0.0f;
             };
             std::uint32_t shown = 0u;
+            double bright_core[3] = {0.0, 0.0, 0.0};
+            const double sprite_top = std::max({sprite[0], sprite[1], sprite[2], 1.0 / 255.0});
             for (std::uint32_t k = 0; k < item.ring_count; ++k) {
                 const NebulaParticleShape s = shape_of(k);
                 float r = 0.0f;
@@ -3459,16 +3461,9 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                     const double prm = static_cast<double>(s.prm >> (24u - 8u * c) & 255u) / 255.0;
                     const double env = static_cast<double>(s.env >> (24u - 8u * c) & 255u) / 255.0;
                     const double t = sprite[c];
-                    double seen = prm;
-                    switch (s.colour_mode) {
-                    case 1u: seen = t; break;                                  // the texture's own
-                    case 2u: seen = t * prm; break;                            // prm by it
-                    case 3u: seen = prm + (1.0 - prm) * t; break;              // prm to white by it
-                    case 4u: seen = env + (prm - env) * t; break;              // env to prm by it
-                    case 5u: seen = std::min(env + t * prm, 1.0); break;       // env and prm by it
-                    default: break;                                             // prm (not given)
-                    }
-                    colour[c] += face * seen;
+                    // How bright by the map's mean, which hue by its bright core (rt_particle_seen).
+                    colour[c] += face * core::rt_particle_seen(s.colour_mode, prm, env, t);
+                    bright_core[c] += face * core::rt_lamp_hue(s.colour_mode, prm, env, t, sprite_top);
                 }
             }
             rt_->frame_effect_particles += shown;
@@ -3499,8 +3494,9 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
             if (!(most > 0.0)) {
                 continue;
             }
+            const double core_most = std::max({bright_core[0], bright_core[1], bright_core[2]});
             for (unsigned c = 0; c < 3u; ++c) {
-                lamp.colour[c] = static_cast<float>(colour[c] / faces / most);
+                lamp.colour[c] = static_cast<float>(core_most > 0.0 ? bright_core[c] / core_most : colour[c] / faces / most);
             }
             lamp.radius = static_cast<float>(std::max(std::sqrt(spread / faces), size / faces));
             lamp.candela = static_cast<float>(effect->luminance * faces * most);
