@@ -83,6 +83,7 @@ struct RtEffect {
     float luminance = 0.0f;
     bool bubble = false;
     bool owned = false;
+    bool flame = false;  // its class is fire or lava
 };
 
 class RtEffectTable {
