@@ -387,8 +387,10 @@ void clear_pixel(uint3 id, bool lone) {
                               0.5f * g_material.Load(here).r;
     RtLook l = (RtLook)0;
     if (mirror_traced) {
+        g_look_eye = mode == kOpticIce;  // a true mirror shows the sky the eye sees: the lighting sky's grey glow lay on all ice as milk
         l = rt_look(mirror_from, dir, kMirrorReach, mirror_cone, kClearFaces, true);
     }
+    g_look_eye = false;
     g_look_under = false;
     g_look_shells = false;
     g_look_shells_own = 0xFFFFFFFFu;
@@ -407,7 +409,7 @@ void clear_pixel(uint3 id, bool lone) {
         // clear face passed) a sprite behind glass was cut short, and one past the dome or the water laid over them.
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
-    if ((crystal || mode == kOpticGlass || mode == kOpticIce || mode == kOpticFilm) && !under_look && !l.hit) {
+    if ((crystal || mode == kOpticGlass || mode == kOpticFilm) && !under_look && !l.hit) {
         // First the sky the player sees there, as the opaque mirrors take it; the studio light only where that is darker.
         // A soap film's takes the drawn sky alone: by the lighting sky a bubble against a bright day mirrored it dimmer
         // than what is seen through it, and its rim was lost.
@@ -543,7 +545,7 @@ void clear_pixel(uint3 id, bool lone) {
         // from all about: the sun that comes into ice wanders, so a shadow on it is soft and never black.
         if (slab) {
             const float3 glow = rt_lin(g_layer_base.Load(here).rgb);
-            under = t * (ice_through_open(open_) * (1.0f - 0.5f * max(glow.r, max(glow.g, glow.b)))) +
+            under = t * ice_through_open(open_) +
                     glow * ice_light(v, sun, sky * open_, dot(n, rt_sun_about(n)));
         }
     } else if (glass && !air_body && !film && !crystal) {
