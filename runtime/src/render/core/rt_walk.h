@@ -934,13 +934,6 @@ inline constexpr std::uint8_t kRtFillPhase = 6u;
     return RtStandsFor::None;
 }
 
-// Whether a pipeline's vertex program is a written shader (nebula_frame_list.h NEBULA_PROGRAM_SITE: that bit and the shader's number).
-// A model's program is the hash of its text, and every second hash has that bit too: by the bit alone the walls of the Observatory's dome
-// rooms (98aed290959e64ee) and half of all painted markings were taken for draws of the game's own code, and left out as such.
-[[nodiscard]] constexpr bool rt_written_shader(std::uint64_t vertex_program) noexcept {
-    return (vertex_program & NEBULA_PROGRAM_SITE) != 0u && (vertex_program & ~NEBULA_PROGRAM_SITE) >> 1u < std::uint64_t{NEBULA_SHADER_COUNT};
-}
-
 // A code-drawn prop while tracing (the eight the game builds itself: Flag, Creeper, PlantStalk, SpaceCocoon, SwingRope and
 // Trapeze, NEBULA_SHADER_TEX_MODULATE; WaterPlant, WATER_PLANT; SpiderThread, SPIDER_THREAD; and a snow floor's layers,
 // SNOW_SURFACE, each a sheet there where the snow stands above it: rt_snow_layer), by how the game draws it

@@ -812,13 +812,49 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     const std::string glue = text.str();
     const std::size_t judged = glue.find("fading_solid(list.items[i], p < tracer_at)) {\n                        rt_->frame_solid_site.push_back(i);");
     const std::size_t scene = glue.find("void RenderCore::rt_scene_items("), end = glue.find("\n}\n", scene);
-    const std::size_t taken = glue.find("!core::rt_written_shader(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
+    const std::size_t taken = glue.find("!program_written(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
     ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
-    ok &= expect(glue.find("& NEBULA_PROGRAM_SITE)") == std::string::npos,
-                 "a written shader is told from a model's program by its number (rt_written_shader), never by the bit half of all hashes have");
+    return ok;
+}
+
+// A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes
+// have the bit as well. Every file of the renderer is read; the bit may be set in a new name, or taken off where the number is wanted.
+bool the_written_shaders_bit_is_asked_for_in_one_place() {
+    std::size_t files = 0u, helpers = 0u;
+    bool ok = true;
+    for (const char* folder : {"/runtime/include/galaxy", "/runtime/src", "/native/host"}) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(g_root + folder)) {
+            const std::string name = entry.path().filename().string(), kind = entry.path().extension().string();
+            if (!entry.is_regular_file() || (kind != ".h" && kind != ".cpp" && kind != ".mm" && kind != ".hpp") || name == "rt_shader_rules_tests.cpp") {
+                continue;
+            }
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::ostringstream text;
+            text << in.rdbuf();
+            const std::string all = text.str();
+            ++files;
+            for (std::size_t at = all.find("& NEBULA_PROGRAM_SITE"); at != std::string::npos; at = all.find("& NEBULA_PROGRAM_SITE", at + 1u)) {
+                if (name == "program_table.h") {
+                    ++helpers;
+                } else {
+                    std::cerr << name << " asks for the bit alone\n";
+                    ok = false;
+                }
+            }
+        }
+    }
+    ok = expect(ok, "a written shader is told from a model's program by program_written, never by the bit two in five hashes have");
+    ok &= expect(files > 100u && helpers == 1u, "and the renderer's files were read, the one place that asks among them");
+    std::ifstream in(g_root + "/runtime/src/render/core/pipelines_d3d12.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::string drawn = text.str();
+    const std::size_t key = drawn.find("std::uint64_t cache_hash("), old = drawn.find("if (desc.vertex >> 63u != 0u && !program_written(desc.vertex)) {", key);
+    ok &= expect(key != std::string::npos && old != std::string::npos && old < drawn.find("\n}\n", key),
+                 "a pipeline whose layout grew shorter by that has a name of its own in the driver's library, which never replaces one");
     return ok;
 }
 
@@ -2536,6 +2572,7 @@ int main(int argc, char** argv) {
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
     ok &= a_surface_that_fades_is_one_solid_for_both();
+    ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();
     ok &= an_upscalers_textures_are_read_at_the_shown_size();
