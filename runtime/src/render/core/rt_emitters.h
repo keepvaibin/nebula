@@ -414,6 +414,12 @@ struct RtLandmarkLight {
 };
 bool rt_landmark_light(std::vector<RtLamp>& lamps, const RtLandmarkLight& drawn, RtLandmarkLight& last);
 
+// The light a landmark's body gives, from the colours the game draws it in now (`seen`). It shines far past white, so its middle is white and only
+// its rim shows its hue: its light is white with kRtLandmarkHue of that hue. Pure in its hue it took every thing about it into one colour (the core's
+// cyan the drapes and the dome, its cooked red the wood, the floors and the painted ring).
+inline constexpr float kRtLandmarkHue = 0.15f;
+void rt_landmark_hue(const float seen[3], float light[3]) noexcept;
+
 // The held lamps to light this frame besides `drawn` (this frame's), into `unseen`; `held` made this frame's: every drawn
 // lamp at step `now`, and the held ones still out of the view. Returns how many it adds.
 std::uint32_t rt_hold_unseen_lamps(const std::vector<RtLamp>& drawn, std::vector<RtHeldLamp>& held, std::uint32_t now,

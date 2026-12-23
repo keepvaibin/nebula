@@ -5496,7 +5496,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 float colour[3];
                 float strength = core::rt_live_glow(look, live_glow, colour);
-                // The one live colour and light, kept for the star core: its lamp lights the whole plaza.
+                // Its row's own colour and light, kept for the star core: how bright its lamp is over the whole plaza.
                 float one_colour[3] = {colour[0], colour[1], colour[2]};
                 const float one_strength = strength;
                 if (live_block != 0u && !skinned && material.material != NEBULA_MODEL_NONE) {
@@ -5530,12 +5530,15 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 if (star_core) {
-                    // Not through its program: the core's colours together light the dome, its stem and the drapes cyan,
-                    // where the game draws them pink; its one live colour leaves them their own.
-                    const float candela = core::rt_round_candela(-(one_strength < 0.0f ? one_strength : strength), round_radius);
+                    // White with a little of the hue the game draws it in now (rt_landmark_hue), as bright to the eye as its row
+                    // makes it in the row's own colour.
+                    float light[3];
+                    core::rt_landmark_hue(colour, light);
+                    const auto bright = [](const float c[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+                    const float candela = core::rt_round_candela(-(one_strength < 0.0f ? one_strength : strength), round_radius) * bright(one_colour) / bright(light);
                     if (!rt_->frame_core_found || candela > rt_->frame_core_candela) {
                         rt_->frame_core_found = true;
-                        std::copy_n(one_colour, 3u, rt_->frame_core_colour);
+                        std::copy_n(light, 3u, rt_->frame_core_colour);
                         std::copy_n(bound.data(), 4u, rt_->frame_core_body);
                         rt_->frame_core_candela = candela;
                     }
