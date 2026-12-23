@@ -5353,9 +5353,9 @@ void test_clear_bodies() {
     check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
           "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");
     check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
-              clear.find("if(mode!=kOpticFilm&&!crystal){r=max(r,rt_studio(dir,n,kStudioSmooth)*glass_empty_sky(dir));}") != std::string::npos,
+              clear.find("if(mode!=kOpticFilm&&!crystal){r=max(r,rt_studio(dir,n)*glass_empty_sky(dir));}") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
-    check(clear.find("if(crystal&&!under_look){r=max(r,(rt_studio(dir,n,kStudioSmooth)+glass_rim(c,turn,sun+sky))*sqrt(rt_clear_art(at)));}") != std::string::npos,
+    check(clear.find("if(crystal&&!under_look){r=max(r,(rt_studio(dir,n)+glass_rim(c,turn,sun+sky))*sqrt(rt_clear_art(at)));}") != std::string::npos,
           "crystal: its facets take the studio's light everywhere, indoors and under a drawn sky too");
     // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
     // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.

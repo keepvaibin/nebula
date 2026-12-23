@@ -1829,7 +1829,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
                 if (rt_gem_solid(g_at.x + last.l.h.item * kItemBytes)) {
                     const float facet = saturate(dot(last.l.h.ns, last.l.h.view));
-                    seen += last.l.tint * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns, kStudioCut) * (0.08f + 0.92f * pow(1.0f - facet, 5.0f));
+                    seen += last.l.tint * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns) * (0.08f + 0.92f * pow(1.0f - facet, 5.0f));
                 }
                 if (bed) {
                     seen *= net;
