@@ -880,6 +880,12 @@ const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::
     return registries.mesh(source);
 }
 
+// Whether its record is a metal's (word 3 bits 8-15). Nothing is seen through one: the frame's copy its program lays on it (the Grand
+// Star's gold) is a painted reflection, which the traced one stands for.
+bool rt_metal(const core::GpuMesh& mesh) {
+    return mesh.surface.record != core::RtRecordUse::kNoRecord && (core::rt_surfaces().record(mesh.surface.record).words[3] >> 8u & 255u) >= 128u;
+}
+
 // The draw's form (core::FormMap, by its pipeline's programs) and the texture slot its table holds for the form's
 // colour map, as the walk wrote the table for this draw (texture_lists.h walk_list). A target's picture or a table
 // without slots (Vulkan without descriptor indexing) gives no map: the draw is met whole and coloured by its record.
@@ -2712,10 +2718,8 @@ void RenderCore::rt_review_hidden() {
                 return false;
             }
             const core::GpuMesh& material = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh));
-            const std::uint32_t record = material.surface.record;
-            const bool metal = record != core::RtRecordUse::kNoRecord && core::rt_copy_is_shine(core::rt_surfaces().record(record).words[3]);
             return !material.look.hidden && !material.look.lens && !material.look.raster && !rt_class_clear(material.look.look & 255u) &&
-                   (metal || !draw_map_of(registries_, item, material).map_target);
+                   (rt_metal(material) || !draw_map_of(registries_, item, material).map_target);
         };
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {
             const NebulaFramePass& draws = list.passes[p];
@@ -4332,7 +4336,6 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     // The opaque scene draws after the tracer's point: drawn by the game over the traced picture, in the traced scene as
     // solids (below; counted for the audit; under rt-items named, their material and category, when the list changes).
     std::string later_names;
-    const std::uint32_t scene_to = core::rt_scene_reach({list.passes, list.pass_count}, static_cast<std::uint32_t>(&pass - list.passes));
     for (std::uint32_t p = static_cast<std::uint32_t>(&pass - list.passes) + 1u; p < list.pass_count; ++p) {
         const NebulaFramePass& later = list.passes[p];
         if (later.kind == NEBULA_PASS_SCENE_BEGIN) {
@@ -4355,20 +4358,6 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         name += " (model " + std::to_string(mesh.model) + ")";
                     }
                     name += " category " + std::to_string((item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT);
-                    // What core::rt_solid_ahead asks, so the line says why it was not drawn before the point.
-                    const std::uint32_t camera = item.block < walk_.now->block_camera.size() ? walk_.now->block_camera[item.block] : NEBULA_NONE32;
-                    char asked[96];
-                    std::snprintf(asked, sizeof asked, " state %08x pass %u of %u camera %u of %u%s", state, p, scene_to, camera, pass.scene_camera,
-                                  program_written(registries_.pipeline(item.pipeline).desc.vertex) ? " written" : "");
-                    name += asked;
-                    if ((item.flags & kRtItemNotPlaced) == 0u) {
-                        const core::GpuMesh& of = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh));
-                        name += of.look.hidden ? " hidden" : "";
-                        name += of.look.lens ? " lens" : "";
-                        name += of.look.raster ? " raster" : "";
-                        name += rt_class_clear(of.look.look & 255u) ? " clear" : "";
-                        name += draw_map_of(registries_, item, of).map_target ? " shows the frame's copy" : "";
-                    }
                     later_names += later_names.empty() ? name : "; " + name;
                 }
             }
@@ -5563,11 +5552,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 if (skinned && strength > look.glow[3] && look.glow[3] > 0.0f) {
                     strength = look.glow[3];
                 }
-                // A gold thing with a lamp of its own is one lamp up to the Grand Star's size: as an area light it lit nothing, no ray takes a
-                // gold's light by chance (rt_shade.hlsli rt_hit_emission).
-                const std::uint32_t glow_record = material.surface.record;
-                const float lamp_most = core::rt_glow_lamp_most(
-                    strength, glow_record != core::RtRecordUse::kNoRecord ? core::rt_surfaces().record(glow_record).words[3] : 0u);
+                // A gold with candela of its own is one lamp up to the Grand Star's 480: no ray takes its light by chance (rt_hit_emission).
+                const float lamp_most = strength > 0.0f && rt_metal(material) ? 600.0f : core::kRtGlowMostRadius;
                 const bool lamp_fits = bound[3] > 0.0f && bound[3] <= lamp_most && std::isfinite(bound[0] + bound[1] + bound[2]);
                 // What a sparkle's owner lights by (rt_drop_owned): a body that shines now and is a lamp, by its true
                 // size. A wide mesh's bound took in the sparkles of everything near it, and left floors unlit.

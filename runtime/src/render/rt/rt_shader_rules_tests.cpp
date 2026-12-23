@@ -567,12 +567,9 @@ bool a_gold_collectible_shows_its_own_colour() {
     ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_coin_metal(m.s.f0) ? rt_gold_glow(max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)).xxx, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);") &&
                      holds(material, "return f0.r > 2.0f * f0.b;"),
                  "a coin's metal (gold, or the violet of a purple coin) takes it, every other record its share of white (rt_glow_shown)");
-    // The Grand Star and the star in a ball are such golds, the first as bright as a lamp: it glows from every side and stays a mirror
-    // (past 0.99 of white any other thing is the game's own picture, which was brown), and a coin's two fifths stand as they were.
+    // The Grand Star is such a gold, as bright as a lamp.
     ok &= expect(holds(material, "- 0.5f) / 0.7f);") && holds(material, "const float even = violet ? 0.4f : 0.15f + 0.5f * lamp;"),
                  "a gold past half the stage's white glows on all its sides, a coin by its lamp from above");
-    ok &= expect(holds(shader("rt_surface.hlsl"), "const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f :"),
-                 "a gold never shows the game's picture for the brightness of its own light");
     return ok;
 }
 
@@ -598,7 +595,7 @@ bool a_glow_is_one_number_seen_and_mirrored() {
     ok &= expect(holds(apply, "brighter = max(rt_tone(own) - rt_tone(own / over), 0.0f);") &&
                      holds(apply, "float4((laid + brighter) * air_through + haze, 0.0f)"),
                  "a lamp's picture gets what its light is over white, by the display's curve");
-    ok &= expect(holds(surface, "const float shines = lava || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));"),
+    ok &= expect(holds(surface, "const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));"),
                  "whether a surface shows itself is its material's, one answer for all its pixels");
     ok &= expect(holds(shader("rt_shade.hlsli"), "return h.emission * rt_hot_seen(h);") &&
                      holds(body(shader("rt_shade.hlsli"), "float rt_hot_seen(RtHit h)"), "max(1.0f / (most * most * kRtEmissionMost), 1.0f)"),
