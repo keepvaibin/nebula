@@ -134,36 +134,25 @@ bool lamp_reaches(float3 leaves, float4 place, uint slot, uint point_) {
 
 // ---- The group's lamps. A tile lists every lamp whose reach covers it in the picture, at any depth: hundreds in the Observatory, of which a few
 // reach the wall behind. The lamps near the eye's way were its four strongest and laid nothing there, and the one that lit the wall was tried
-// by chance. So the group's 64 threads hold each of them once against the ball about what its pixels show, and the glowing lines too.
+// by chance. So the group's 64 threads hold each of them once against the ball about what its pixels show.
 static const uint kMostTries = 16u;
 uint lamp_tries(uint lights, uint level) {
     return min(lights, level >= 2u ? (rt_part_ultra(kPartLights) ? 16u : 8u) : 4u);
 }
 groupshared uint s_reach[16];  // a bit for each of the tile's lamps (kRtMostEmitters at most)
-groupshared uint s_lines[16];  // and for each glowing line (lines_at)
-static const float kLineLeast = 0.0005f;  // of a white face's light: under it a line's light is none
 groupshared uint s_nearest, s_farthest;  // the eye's distances of what the group shows, a float's bits
 uint2 lamp_run(uint2 pixel) {
     const uint2 tile = pixel / max(g_grid.z, 1u);
     return g_glow.w != 0u && tile.x < g_grid.x && tile.y < g_grid.y ? g_tiles.Load2(g_glow.y + (tile.y * g_grid.x + tile.x) * 8u) : uint2(0u, 0u);
 }
-void group_lamps(uint thread, uint2 first, uint2 across, uint lamps, uint2 run) {
+void group_lamps(uint thread, uint2 first, uint2 across, uint2 run) {
     // The ball about the piece of the eye's view between the nearest and the farthest: its eight corners'.
     const float near_ = asfloat(s_nearest), far_ = asfloat(s_farthest);
     const float3 low = rt_eye_ray(g_ray, float2(first)), high = rt_eye_ray(g_ray, float2(first + across));
     const float3 middle = 0.5f * (low + high) * (0.5f * (near_ + far_));
     const float room = max(length(high * far_ - middle), length(high * near_ - middle));
     const float ball = max(room, max(length(low * far_ - middle), length(low * near_ - middle))) * 1.02f + 0.01f * far_ + 4.0f;
-    [loop] for (uint n = thread; n < min(g_grid.w, 512u); n += 64u) {
-        const uint at = g_glow.x + n * 48u;
-        const float4 place = asfloat(RT_WIDE(g_drops, at)), colour = asfloat(RT_WIDE(g_drops, at + 16u));
-        const float way = length(place.xyz - middle) - ball, r2 = place.w * place.w;
-        const float clear_ = max(way - float(g_drops.Load(at + 40u) >> 16u) * kRtStrandBoundStep, 0.0f);
-        if (way < colour.w && dot(colour.rgb, kLuminance) * r2 > kLineLeast * (clear_ * clear_ + r2)) {
-            InterlockedOr(s_lines[n >> 5u], 1u << (n & 31u));
-        }
-    }
-    [loop] for (uint k = thread; k < min(lamps, 512u); k += 64u) {
+    [loop] for (uint k = thread; k < min(run.y, 512u); k += 64u) {
         const uint at = g_glow.x + g_tiles.Load(g_glow.z + (run.x + k) * 4u) * 48u;
         const float4 place = asfloat(RT_WIDE(g_drops, at));
         const float reach = place.w + asfloat(g_drops.Load(at + 28u)) + ball;
@@ -205,6 +194,7 @@ float lamp_weighs(LampSurface on, uint record, float3 at, float3 n, float3 v, fl
 // ---- The glowing lines (rt_strand.hlsli): the list's first g_grid.w emitters. No tile lists them and no reservoir holds one: each that reaches a
 // pixel is added whole, its light and its highlight in closed form, so nothing of a ring's light is a matter of chance but its shadow, the share
 // of all of it one ray finds open: to a line drawn by what it shows there and a point of it drawn by what it lays (rt_strand_point).
+static const float kLineLeast = 0.0005f;  // of a white face's light: under it a line's light is none
 static const float kLineAsks = 0.02f;     // of the pixel's other lamps' light: under it all lines together ask no ray
 struct LampLine {
     uint first, count, slot;
@@ -233,12 +223,14 @@ LampLine lamp_line(uint index, float3 at) {
     }
     return line_;
 }
-bool lines_reach() {
-    uint any_ = 0u;
-    [unroll] for (uint word = 0u; word < 16u; ++word) {
-        any_ |= s_lines[word];
+bool lines_reach(float3 at) {
+    bool reached = false;
+    [loop] for (uint n = 0u; n < g_grid.w && !reached; ++n) {
+        const float3 to = asfloat(RT_WIDE3(g_drops, g_glow.x + n * 48u)) - at;
+        const float reach = asfloat(g_drops.Load(g_glow.x + n * 48u + 28u));
+        reached = dot(to, to) < reach * reach;
     }
-    return any_ != 0u;
+    return reached;
 }
 // What the lines add at a pixel: `added` its lamps' light, `shown` their highlight and its way (g_lights_spec's), `wide` g_lights' a.
 void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout float4 shown, inout float wide) {
@@ -258,10 +250,7 @@ void lines_at(int2 pixel, float4 guide, uint level, inout float3 added, inout fl
     float3 light = float3(0.0f, 0.0f, 0.0f), shine = light;
     float sum = 0.0f, near_ = 0.0f, shine_near = 0.0f, kept_share = 0.0f;
     uint kept = 0u;
-    [loop] for (uint word = 0u, bits = s_lines[0]; word < 16u; bits = ++word < 16u ? s_lines[word] : 0u)
-    [loop] while (bits != 0u) {
-        const uint n = word * 32u + firstbitlow(bits);
-        bits &= bits - 1u;
+    [loop] for (uint n = 0u; n < g_grid.w; ++n) {
         const LampLine line_ = lamp_line(n, s.at);
         if (!line_.reaches || line_.slot == self) {  // (not on itself)
             continue;
@@ -613,7 +602,7 @@ void lights_at(uint3 id, out float4 held) {
         held = lamp_kept(kept.index, kept.point_, kept.weight, kept.count);
         wide = g_lamp_penumbra > 0.0f ? min(wide, max(g_lamp_penumbra / 0.3f, 1.0f)) : wide;  // (rt_diffuse_radius then blurs by half of the penumbra)
     }
-    [branch] if (g_grid.w != 0u && guide.a != 0.0f && lines_reach()) {
+    [branch] if (g_grid.w != 0u && guide.a != 0.0f && lines_reach(rt_eye_ray(g_ray, float2(id.xy) + 0.5f) * guide.r)) {
         lines_at(pixel, guide, level, added, shown, wide);
     }
     g_lights_spec[id.xy] = shown;
@@ -630,7 +619,6 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     // The group's lamps, where the tile lists more than a pixel tries.
     if (flat < 16u) {
         s_reach[flat] = 0u;
-        s_lines[flat] = 0u;
     }
     if (flat == 0u) {
         s_nearest = 0x7F7FFFFFu;
@@ -640,7 +628,7 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
     const uint2 across = uint2(pairs ? 16u : 8u, 8u), first = thread.xy / 8u * across;
     const uint2 run = lamp_run(first);
     const bool crowded = run.y > lamp_tries(run.y, rt_part(kPartLights));
-    if (crowded || g_grid.w != 0u) {
+    if (crowded) {
         [loop] for (uint p = 0u; p < (pairs ? 2u : 1u); ++p) {
             const float4 shows = g_guide.Load(int3(pairs ? int2(thread.x * 2u + p, thread.y) : int2(thread.xy), 0));
             if (shows.a != 0.0f) {
@@ -650,8 +638,8 @@ void main(uint3 thread : SV_DispatchThreadID, uint flat : SV_GroupIndex) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if ((crowded || g_grid.w != 0u) && s_farthest >= s_nearest) {
-        group_lamps(flat, first, across, crowded ? run.y : 0u, run);
+    if (crowded && s_farthest >= s_nearest) {
+        group_lamps(flat, first, across, run);
     }
     GroupMemoryBarrierWithGroupSync();
     uint width, height;

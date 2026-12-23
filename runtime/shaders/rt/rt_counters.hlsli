@@ -20,7 +20,7 @@ void rt_count(uint counter) {
 }
 void rt_count_sum(uint counter, uint value) {
     const uint sum = WaveActiveSum(value);
-    if (WaveIsFirstLane() && sum != 0u) {  // (all waves of a picture queue on the one address: only with something to add)
+    if (WaveIsFirstLane()) {
         InterlockedAdd(g_counters[counter], sum);
     }
 }
