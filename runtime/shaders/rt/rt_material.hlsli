@@ -91,6 +91,15 @@ float3 rt_gold_glow(float3 nits, float3 f0) {
     return nits / kRtGoldShareNits * f0;
 }
 
+// A record's own light in the scene's units: the cook writes it as a share of white, kGlowWhite for the whole (glow_face.rs), so a lamp
+// is one brightness in the dark of space and on a beach. By the stage's cd/m2 a sign shone twenty times white in space, and an item
+// block was the game's flat picture there and a lit block elsewhere. A being shows its art's colour at most.
+static const float kGlowWhite = 100.0f, kGlowMost = 3.0f;
+float3 rt_glow_shown(float3 nits, uint item_flags) {
+    const float most = (item_flags & kRtItemBeing) != 0u ? 1.0f : kGlowMost, bright = max(nits.r, max(nits.g, nits.b)) / kGlowWhite;
+    return nits / kGlowWhite * min(1.0f, most / max(bright, 1e-6f));
+}
+
 RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     RtMaterial m;
     const uint named = g_items.Load(at + 72u);
@@ -114,8 +123,8 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         if (pbr_light_is_art(r)) {
             m.light = m.art;
         }
-        // The record's cd/m2 in the scene's units; a gold's own glow a share of the stage's white (rt_gold_glow).
-        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : m.s.emission / rt_white();
+        // What its face shows of its own light (glow_face.rs), a share of the stage's white; a gold's own glow in its own colour.
+        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);
         // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance over the stage's white (word 14:
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30

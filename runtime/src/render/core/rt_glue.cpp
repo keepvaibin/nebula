@@ -711,6 +711,7 @@ struct DrawMap {
     std::uint32_t map = kRtNoMap;
     float from = 0.5f;
     bool cutout = false;
+    bool holed = false;  // its program leaves pixels out by their alpha (core::FormMap::holed)
     std::uint32_t environment = kRtNoMap;
     std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
     bool map_target = false;  // its colour map is a target's picture (the frame's copy a crystal's IndTex warps)
@@ -898,6 +899,7 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
             out.environment_wrap = (static_cast<std::uint32_t>(t.wrap_s) & 3u) | (static_cast<std::uint32_t>(t.wrap_t) & 3u) << 2u;
         }
         out.map = slot(form.map);
+        out.holed = form.holed;
         std::copy(std::begin(form.entries), std::end(form.entries), std::begin(out.entries));
         out.entries_known = true;
         const std::size_t map_at = std::size_t{form.map} * 2u;
@@ -3032,17 +3034,19 @@ bool RenderCore::rt_hides_light(std::uint32_t slot) const noexcept {
 }
 
 // The game's lamp beams (VolumeModelDrawer, a LightCylinder's: GravityLight's spotlights, the mansion's and the sand
-// river's lamps): a closed model inside which the game brightens every surface by its colour at its alpha squared, added
-// (its last draw: stencil set, colour added at the source's alpha, NEBULA_STATE 00f20051). While tracing, its draws are
-// left out (rt_hides, rt_hides_light) and the beam is a light of the frame's list (kRtEmitterBeam): a disc as wide as
-// the model at its end nearest the model's origin (the lamp's), its light along the model's long axis, soft at its edge
-// and shadowed as any lamp's, its share kRtBeamShare times the game's alpha (the Galaxy Reactor's (170, 170, 255) at
-// 140: linear 0.40, 0.40, 1.0 at the share 5.5, 0.56 of it where the beam ends, about 1.3 on its wall: what the game's
-// added 0.37 makes of the de-baked stone, 0.1 to 0.2; at 4 times its alpha the spot was a faint blue ring on dark
-// stone). With the tracer off the game's draws stand.
+// river's lamps, an eye beamer's sweep): a closed model inside which the game brightens every surface by its colour at its
+// alpha squared, added (its last draw: stencil set, colour added at the source's alpha, NEBULA_STATE 00f20051). While
+// tracing, its draws are left out (rt_hides, rt_hides_light), whichever way it points, and the beam is a light of the
+// frame's list (kRtEmitterBeam): a disc as wide as the model at its end nearest the model's origin (the lamp's), its light
+// along the model's long axis, soft at its edge and shadowed as any lamp's, its share kRtBeamShare times the game's alpha
+// (the Galaxy Reactor's (170, 170, 255) at 140: linear 0.40, 0.40, 1.0 at the share 5.5, 0.56 of it where the beam ends,
+// about 1.3 on its wall: what the game's added 0.37 makes of the de-baked stone, 0.1 to 0.2; at 4 times its alpha the spot
+// was a faint blue ring on dark stone). A beam with a glowing body of its own along it (an eye beamer's, the beam that goes
+// round a planet: rt_glow.tsv names their models) is that body's light and no second one: rt_beam_has_body. Its painted draws
+// stood beside both, and the beam lay on Cannon Fleet's disc as a flat yellow cut-out (row 413). With the tracer off the
+// game's draws stand.
 void RenderCore::rt_light_volumes() {
     constexpr float kRtBeamShare = 10.0f;
-    constexpr float kRtLampDown = 0.5f;  // the sine of 30 degrees under level
     constexpr std::uint32_t kAddedWhereMarked = NEBULA_STATE_BLEND(1, NEBULA_FACTOR_SRC_ALPHA, NEBULA_FACTOR_ONE) | NEBULA_STATE_COLOR_WRITE |
                                                 NEBULA_STATE_STENCIL(NEBULA_STENCIL_IF_SET, NEBULA_STENCIL_ZERO);
     constexpr std::uint32_t kStateRead = kRtBlendBits | NEBULA_STATE_COLOR_WRITE | 0xFu << 20u | NEBULA_STATE_STENCIL_VOLUME;
@@ -3051,32 +3055,10 @@ void RenderCore::rt_light_volumes() {
     beams.clear();
     lights.clear();
     std::vector<std::uint64_t> lit_beams;  // every slot and mesh made a beam this walk, its draws hidden or not
-    std::vector<std::uint32_t> across_slots;  // the slots with a beam that runs across: their draws stand
     if (walk_.now == nullptr || walk_.now->list == nullptr) {
         return;
     }
     const NebulaFrameList& list = *walk_.now->list;
-    // The scene's camera, as its opaque end names it (a draw pass names none): the eye the player's up is in.
-    std::uint32_t scene_camera = NEBULA_NONE32;
-    for (std::uint32_t p = 0; p < list.pass_count && scene_camera == NEBULA_NONE32; ++p) {
-        scene_camera = list.passes[p].kind == NEBULA_PASS_OPAQUE_END ? list.passes[p].scene_camera : NEBULA_NONE32;
-    }
-    // The player's up in the world: the eye's up through the view's rotation (eye from world), its transpose.
-    float sky_up_world[3]{};
-    bool sky_up_world_known = false;
-    if (list.sky_up_known != 0u && scene_camera < walk_cameras_.size()) {
-        const Affine34& view = walk_cameras_[scene_camera];
-        for (unsigned c = 0; c < 3u; ++c) {
-            sky_up_world[c] = view[c] * list.sky_up[0] + view[4u + c] * list.sky_up[1] + view[8u + c] * list.sky_up[2];
-        }
-        const float size = vector_length(sky_up_world);
-        if (size > 1e-6f && std::isfinite(size)) {
-            for (float& v : sky_up_world) {
-                v /= size;
-            }
-            sky_up_world_known = true;
-        }
-    }
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
@@ -3145,29 +3127,11 @@ void RenderCore::rt_light_volumes() {
             lamp.candela = kRtBeamShare * std::min(colour[3], 1.0f);
             beams.push_back(lamp);
             lit_beams.push_back(std::uint64_t{item.slot} << 32u | item.mesh);
-            // A lamp shines down onto what it lights (a swinging lamp's, a spotlight's cone): its draws give way to the
-            // traced beam. A beam that runs across the ground (Dreadnought's eye beamers sweeping the disc, a reactor's
-            // beams) is a glowing beam the game shows by brightening what lies in it: by its light alone, along a disc
-            // it lies on, the yellow beams went to a faint orange streak (e60). Its draws stand; its light is added.
-            // Down by the player's up: kRtLampDown below level at least. The block's rows place the beam in its camera's
-            // eye (the game's position matrices), the player's up is in the scene camera's: a block of another camera
-            // keeps the lamp's way.
-            // The beam's way is the world's (its block's rows: camera x joint, the joint's own), the player's up the
-            // scene camera's eye's (NebulaFrameList::sky_up): that up is taken to the world by the view's rotation. Read
-            // against the eye's up, a beam's slant from level was the camera's pitch, not the beam's (C6).
-            bool shines_down = true;
-            if (sky_up_world_known) {
-                const float rise = lamp.direction[0] * sky_up_world[0] + lamp.direction[1] * sky_up_world[1] + lamp.direction[2] * sky_up_world[2];
-                shines_down = -rise >= kRtLampDown;
-            }
-            // A slot's draws give way only where every beam of it shines down: one that runs across stands, its slot's
-            // draws with it (two beams of one slot: one was dropped, its light lost).
-            (shines_down ? lights : across_slots).push_back(item.slot);
+            lights.push_back(item.slot);
         }
     }
     std::sort(lights.begin(), lights.end());
     lights.erase(std::unique(lights.begin(), lights.end()), lights.end());
-    std::erase_if(lights, [&](std::uint32_t slot) { return std::find(across_slots.begin(), across_slots.end(), slot) != across_slots.end(); });
     std::vector<std::uint32_t>& hidden = rt_->frame_hidden_volumes;
     hidden.insert(hidden.end(), lights.begin(), lights.end());
     std::sort(hidden.begin(), hidden.end());
@@ -5213,7 +5177,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // Its colour map, and for an alpha-tested draw (a leaf, a fence, a flower card) its cutout: a ray asks the
             // map at each hit (rt_common.hlsli cutout_there, rt_shade.hlsli rt_hit_read).
             const DrawMap cut = slot != kRtMeshNone ? draw_map_of(registries_, item, material) : DrawMap{};
-            words[1] |= cut.cutout ? kRtItemAlphaTested : 0u;
+            const bool froth = (look.optics >> 8u & 255u) > 1u;  // water laid over other water by its alpha (RtLook::optics' body)
+            const bool whole_water = second && core::rt_water_whole(look_class, froth);
+            words[1] |= second ? core::rt_holed_flags(look_class, froth, cut.holed, cut.cutout ? kRtItemAlphaTested : 0u)
+                               : cut.cutout ? kRtItemAlphaTested : 0u;
             const bool clipped = rt_->frame_clip_active && !second &&
                                  (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT == NEBULA_CATEGORY_CLIPPED_MAP_PARTS;
             words[1] |= clipped ? kRtItemClipped : 0u;
@@ -5228,7 +5195,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // the mesh's own.
             {
                 const gpu::Address states = curved ? mesh.refined_cutout_states : mesh.cutout_states;
-                words[28] = cut.cutout && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
+                words[28] = cut.cutout && !whole_water && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
                                     rt_states_stand(item.mesh, texture_store_, rt_->micromap_pack_key)
                                 ? offset(states) + 1u
                                 : 0u;
@@ -6071,6 +6038,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                      static_cast<unsigned long long>(frame_index_), rt_->frame_bubbles, rt_->frame_bubble_draws, rt_->frame_bubbles_left);
     }
     rt_hold_unseen_glows(*rt_, in);
+    // A lamp beam that has a glowing body along it is that body's light (rt_light_volumes).
+    std::erase_if(rt_->frame_beam_lamps, [&](const core::RtLamp& beam) {
+        return std::any_of(rt_->frame_glow_candidates.begin(), rt_->frame_glow_candidates.end(),
+                           [&](const core::RtWalk::GlowCandidate& c) { return core::rt_beam_has_body(beam, c.lamp); });
+    });
     rt_keep_glow_lamps(*rt_, items);
     // A sparkle on a thing that shines already (a Power Star, a lava sea) is its picture, not a second light.
     core::rt_drop_owned(rt_->frame_effect_lamps, rt_->frame_glow_bodies);

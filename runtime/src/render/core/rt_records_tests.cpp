@@ -1044,7 +1044,7 @@ void a_gem_drawn_solid_is_a_stone_of_its_colour() {
     expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
            "opaque and polished");
     expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
-    expect(made.emission.x > 20.0f && made.emission.x < 90.0f, "with a glint of its own, under the old glow's");
+    expect(std::fabs(made.emission.x - 50.0f) < 1.0f, "with a glint of its own, a lit body's half of white: its facets still show");
     s.gain = {0.5f, 0.5f, 0.5f};
     pbr::SurfaceRecord grey = pbr::pack_surface(s);
     expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");

@@ -683,11 +683,11 @@ teardropplanet	lambert7_v	gloss	0.14	0							a painted metal under a crisp clear
 teardropplanet	wawa:lambert7_v	metal	0.14	1							the Starshroom, a window rim: chrome (Toxic Box's Starshroom, part of teardropplanet: RTAAA-005, Agent 3 12-10 01:16) Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.15).		chrome
 teardropplanet	wawa:lambert8_v	metal	0.14	1							the Starshroom, a window rim: chrome (Toxic Box's Starshroom, part of teardropplanet: RTAAA-005, Agent 3 12-10 01:16) Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.15).		chrome
 teardropplanet	lambert13_v	gloss	0.20	0							a painted metal under a crisp clearcoat (AAA 12-10): gloss, metal 0, roughness 0.20, its paint's own colour: the Starshroom's hull, skirt, bands and bolts
-iceringiceplanet	CrackMat_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icesliproad	CrackMat_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icecannonplanet	CrackMat_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icemountainseesawslipa	CIceCrack01_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icelavaislandicemovablestepa	Ice01_v										the flat lid the game lays over the island's crystal and paints its facets on (rt_census.rs ICE_LIDS): left out while tracing, or it hid them	hidden
+iceringiceplanet	CrackMat_v	painted				0					the frozen lake's crack lines (Freezeflame's shards), an added overlay, not a glass body (the transmit pass bent rays through it)
+icesliproad	CrackMat_v	painted				0					an ice road's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
+icecannonplanet	CrackMat_v	painted				0					an ice planet's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
+icemountainseesawslipa	CIceCrack01_v	painted				0					an ice seesaw's crack lines, an added overlay, not a glass body (the transmit pass bent rays through it)
+icelavaislandicemovablestepa	Ice02_v	painted				0					an ice step's added layer, an added overlay, not a glass body (the transmit pass bent rays through it)
 coinblock	FireBarCore_Mat_v	gloss	0.15	0						0.5 0.5 0.5	the ? block's body (named for the fire bars' pivot): Tier C, as itemblock's		art
 coinblock	Question_Mat_v	gloss	0.15	0						0.5 0.5 0.5	the ? block's marks: Tier C, as its body		art
 cubebubbleexrotatewalll	PowerStarKeeperA_0406:metalami_v	metal	0.14	1							a bare metal (AAA 12-10, the owner: physical truth, never a satin coat to match RT-off): metal, its art's colour: a steel wire grating (kanaami), roughness 0.14 Finish (TIER_A_FINISH, 12-11): polished at 0.14 (was 0.24).		art
@@ -719,11 +719,11 @@ waterbazooka	WaterBazooka2_v	gloss	0.05	0							water the game draws opaque (rt_
 # Space Junk's crystal pillars: both of a pillar's materials one clear crystal (CryB_v was opaque grey paint).
 # Ice: planets' ice index 1.31, roughness 0.03, 0.06 of its tint; ice beings 0.04 and 0.12 (a cyan body, its glow a
 # rt_glow row); Mario frozen in a block 0.06 so he reads through it; the block's and a rock's painted highlights left out.
-icemountainplanet	BIceCrack01_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icemountainseesawslipb	CIceCrack01_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icemountainseesawslipc	CIceCrack01_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-icemountainseesawslipd	CIceCrack01_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
-iceringfireplanet	Ice_02_v										the straight white sheets the game draws in its ice for cracks (rt_census.rs ICE_CRACKS): left out while tracing, the ice has its own (rt_ice.hlsli ice_within)	hidden
+icemountainplanet	BIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light
+icemountainseesawslipb	CIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light
+icemountainseesawslipc	CIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light
+icemountainseesawslipd	CIceCrack01_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light
+iceringfireplanet	Ice_02_v	painted				0					census: ice crack lines, an added overlay as on the seesaw a and Freezeflame's lake: no glass body and no light
 icemeramera	MiniIga23:MiniIga7:lambert20_v	glass	0.04	0	1.31		0.12	0.5			ice being: was metal; loses a little tint, half clear, glows (rt_glow row); census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)
 icemerameraking	BodyMat_v	glass	0.04	0	1.31		0.12	0.5			ice being: was gloss; loses a little tint, half clear, glows (rt_glow row); census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)
 icemerameraking	CrownMat_v	glass	0.04	0	1.31		0.12	0.5			ice being: was gloss; loses a little tint, half clear, glows (rt_glow row); census: an ice being, index 1.31, 0.12 of its cyan through it (0.7 read as tinted plastic)

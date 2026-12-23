@@ -619,6 +619,14 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 // anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
 // numbers, the big soap bubble cut in four was drawn as coloured shards.
 [[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
+// The flags of a body of water by its draw's: water has no holes. The game leaves pixels of its water out by their alpha to draw ripples as
+// lines (the Star Festival's moat between 40 and 160 of 255: patches of the night sky under the world stood in it), so no ray asks that test, and
+// where the program makes one (`holed`) no raster word names the water: the eye's ray finds its whole face. A fall's torn edge and a
+// froth's (kRtItemClassWaterFoam, or `froth`: water with a body of its own, laid over other water by its alpha) keep theirs.
+[[nodiscard]] inline constexpr bool rt_water_whole(std::uint32_t look_class, bool froth) noexcept { return look_class == kRtItemClassWater && !froth; }
+[[nodiscard]] inline constexpr std::uint32_t rt_holed_flags(std::uint32_t look_class, bool froth, bool holed, std::uint32_t tested) noexcept {
+    return !rt_water_whole(look_class, froth) ? tested : holed ? kRtItemRinged : 0u;
+}
 // Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
 // effect's bubbles, which no raster draws as spheres).
 [[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {

@@ -2027,6 +2027,30 @@ float rt_lay_strand(RtLamp& lamp, const std::vector<RtGlowLink>& chain) {
     return length;
 }
 
+bool rt_beam_has_body(const RtLamp& beam, const RtLamp& body) noexcept {
+    if (beam.kind != kRtEmitterBeam || body.kind != kRtEmitterStrand || body.strand == nullptr) {
+        return false;
+    }
+    const float length = 0.5f * beam.reach;
+    float inside = 0.0f;
+    for (const RtSegment& s : *body.strand) {
+        float to[3], along = 0.0f, way = 0.0f;
+        for (unsigned a = 0; a < 3u; ++a) {
+            to[a] = s.middle[a] - beam.position[a];
+            along += to[a] * beam.direction[a];
+            way += s.way[a] * beam.direction[a];
+        }
+        float off2 = 0.0f;
+        for (unsigned a = 0; a < 3u; ++a) {
+            off2 += (to[a] - along * beam.direction[a]) * (to[a] - along * beam.direction[a]);
+        }
+        if (along >= 0.0f && along <= length && off2 <= beam.radius * beam.radius) {
+            inside += 2.0f * s.half * std::fabs(way);
+        }
+    }
+    return inside >= 0.5f * length;
+}
+
 void rt_keep_panes(std::vector<RtLamp>& panes, std::size_t most, const float world_from_eye[3][4]) {
     const auto score = [&](const RtLamp& lamp) { return rt_lamp_score(lamp, world_from_eye); };
     double all = 0.0, kept = 0.0, candela = 0.0, whole = 0.0;

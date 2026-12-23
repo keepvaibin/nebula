@@ -1175,6 +1175,31 @@ bool water_is_told_by_the_items() {
     return ok;
 }
 
+// Water has no holes: a water draw whose program leaves pixels out by their alpha is found by the eye's ray, whole, and no ray asks that test;
+// a fall's torn edge, a froth's and a grating keep theirs. The Star Festival's moat keeps the game's test, 'at most 160 or else at least 40'.
+bool water_has_no_holes() {
+    constexpr std::uint32_t kTested = 128u, kFoam = 10u;
+    const auto moat = [](unsigned alpha) { return (alpha <= 160u) != (alpha >= 40u); };
+    unsigned holes = 0u;
+    for (unsigned a = 0u; a < 256u; ++a) {
+        holes += moat(a) ? 0u : 1u;
+    }
+    bool ok = expect(holes == 121u, "the moat's own test leaves out every alpha from 40 to 160");
+    ok &= expect(rt_holed_flags(kRtItemClassWater, false, true, 0u) == kRtItemRinged && rt_holed_flags(kRtItemClassWater, false, true, kTested) == kRtItemRinged,
+                 "a body of water drawn with holes is found whole by the eye's ray, and no ray asks its test");
+    ok &= expect(rt_holed_flags(kRtItemClassWater, false, false, 0u) == 0u, "water drawn whole is named by the raster");
+    ok &= expect(rt_holed_flags(kRtItemClassWater, true, true, kTested) == kTested && rt_holed_flags(kFoam, false, true, kTested) == kTested &&
+                     rt_holed_flags(kRtItemClassGlass, false, true, kTested) == kTested && rt_holed_flags(0u, false, true, kTested) == kTested,
+                 "a froth, a fall's torn edge, a pane and a grating keep their test");
+    std::vector<std::uint32_t> items(kRtItemWords, 0u);
+    items[kRtItemClassWord] = kRtItemClassWater;
+    items[1] = kTested;  // planted: the test taken over, as it was
+    ok &= expect(!rt_items_ray_found(items), "planted: water left to its draw's test is not looked for");
+    items[1] = rt_holed_flags(kRtItemClassWater, false, true, kTested);
+    ok &= expect(rt_items_ray_found(items) && !rt_items_hold_bubbles(items), "and with its flags it is, as water");
+    return ok;
+}
+
 // The build of its shader each node takes (rt_node_shader): the waves' normals in the clear layer's surfaces, or the opaque's where no clear
 // layer takes the water; the lens where a black hole is in view; every other node its own.
 bool each_layer_takes_its_own_build() {
@@ -5046,6 +5071,7 @@ int main(int argc, char** argv) {
     ok &= the_timed_passes_tile_the_walk();
     ok &= the_first_traced_frame_finds_its_things_made();
     ok &= water_is_told_by_the_items();
+    ok &= water_has_no_holes();
     ok &= each_layer_takes_its_own_build();
     ok &= the_water_rings_are_traced_under_their_draw();
     ok &= an_instance_waits_for_its_structure();

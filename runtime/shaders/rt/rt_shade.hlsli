@@ -1267,9 +1267,25 @@ static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
 float3 rt_sea_given(float3 emission, float far_) {
     return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
 }
+// What a looking ray sees of a hot body whose glow lies under white (a sun of 12 cd/m2, so that it does not flood its stage): the art
+// whole, as the eye sees the game's picture of it. By its glow alone Bowser's sun was a dark ball in a mirror. Lava with a picture of
+// its own shows that one (lava_look), whatever its glow.
+float rt_hot_seen(RtHit h) {
+    float seen = 1.0f;
+    [branch] if ((h.item_flags & kRtItemHot) != 0u) {
+        const uint at = g_at.x + h.item * kItemBytes, named = g_items.Load(at + 72u);
+        const uint height = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 60u) : 0u;
+        if ((height & kPbrNoHeight) != kPbrNoHeight || !thick_is_lava(height)) {
+            const float3 root = rt_bytes3(g_items.Load(at + 56u));
+            const float most = max(root.r, max(root.g, root.b));
+            seen = most > 0.0f ? max(1.0f / (most * most * kRtEmissionMost), 1.0f) : 1.0f;
+        }
+    }
+    return seen;
+}
 float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
-        return h.emission;
+        return h.emission * rt_hot_seen(h);
     }
     if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
         return float3(0.0f, 0.0f, 0.0f);
