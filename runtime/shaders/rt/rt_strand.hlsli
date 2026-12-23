@@ -242,7 +242,7 @@ void rt_strand_lay(RT_INOUT(RtStrandLight) sum, RtSeen seen, float3 facing, floa
         sum.to = rt_segment_place(seen, facing, lit.brightest, sqrt(r2));
     }
 }
-RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float fine) {
+RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float fine = kRtStrandFine) {
     RtStrandLight sum = rt_strand_none();
     RtStrandWalk walk = rt_strand_walk(first, count, facing, kRtStrandDull, fine);
     while (walk.piece < count) {
@@ -250,9 +250,6 @@ RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, 
         rt_strand_lay(sum, seen, facing, r2, reach2);
     }
     return sum;
-}
-RtStrandLight rt_strand_light(uint first, uint count, float3 at, float3 facing, float r2, float reach2) {
-    return rt_strand_light(first, count, at, facing, r2, reach2, kRtStrandFine);
 }
 // Its light in the air, which faces no way: r^2 / (d^2 + r^2) averaged over the line. `to`: the way to its nearest place.
 RtStrandLight rt_strand_air(uint first, uint count, float3 at, float r2, float reach2) {
