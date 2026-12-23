@@ -1783,7 +1783,9 @@ void transmit_pixel(uint3 id, bool lone) {
             // a thick heart a deep glowing colour, lit by gem_in_scatter. Ice's body
             // is the share its bubbles take of a straight look over its thickness, by the same law; a body of no body clear whole.
             const float gem_body = (gem || ice) && !air_bubble ? rt_optics(at).body : 0.0f;
-            const float scatter_w = (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
+            // Ice's is the slide's own body: what is frozen near its skin is seen, and by the metre it goes into light blue, never dark.
+            const bool ice_own = ice && gem_body < kIcePainted;
+            const float scatter_w = ice_own ? 1.0f - exp(-inside / kIceSeenDeep) : (1.0f - exp(-inside / max(body_thick, 1.0f))) * gem_body;
             // Its record's tint keep where it gives one (a clear cut crystal's 0.06, a jade's 0.14), else kGemInteriorKeep.
             // Held to kGemInteriorKeep and kGemCastLeast at least, the coin cages and Star Bit boxes asked 0.06 of their
             // hue and showed 0.35 of it at full strength, compounded over every way inside: a green stone (owner 12-17).
@@ -1802,10 +1804,11 @@ void transmit_pixel(uint3 id, bool lone) {
             // pale, kGemCastOut) Space Junk's teal crystal scattered a milky grey.
             // Ice's is what its bubbles send back, white with the blue of its depth; a creature's (half a body or more) has the
             // creature's paint in it.
-            const float gem_paint = ice && gem_body < kIcePainted ? 0.0f : 1.0f;
+            const float gem_paint = ice_own ? 0.0f : 1.0f;
             const float3 own_art = scatter_w * gem_paint > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
-            const float3 own = scatter_w > 0.0f ? own_body * gem_in_scatter(s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
+            const float3 own = ice_own ? ice_seen_deep() * ice_light(sun_v, max(g_sun_light.rgb, 0.0f), max(g_sky_light.rgb, 0.0f), dot(n_eye, rt_sun_about(n_eye)))
+                               : scatter_w > 0.0f ? own_body * gem_in_scatter(s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
             // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
             // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the
