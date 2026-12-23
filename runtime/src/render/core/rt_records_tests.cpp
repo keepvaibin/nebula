@@ -989,6 +989,58 @@ void a_register_added_under_the_corners() {
     }
 }
 
+// A Starshroom's hull, C0 to C1 by a map and the corners' colour less a half, twice: black at their mid grey. The game makes the
+// file's red one light green, as bright as the red was.
+void a_hull_cut_at_grey_corners() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    std::vector<std::uint32_t> hull(kRtProgramHeadWords + 2u * kRtProgramStageWords, 0u);
+    hull[0] = 2u | 1u << 16u;  // two stages, one colour channel: the corners'
+    for (int t = 1; t <= 4; ++t) {
+        hull[t] = 0x03020100u;
+    }
+    hull[5] = halves(220, 50);
+    hull[6] = halves(30, 255);
+    hull[7] = halves(121, 32);
+    hull[8] = halves(36, 255);
+    hull[19] = 2u;
+    std::uint32_t* const first = hull.data() + kRtProgramHeadWords;
+    std::uint32_t* const second = first + kRtProgramStageWords;
+    first[0] = 1u | 4u << 8u;                              // its light and dark, the corners
+    first[1] = 2u | 4u << 8u | 8u << 16u | 10u << 24u;     // C0 to C1 by the map, over the corners' colour
+    second[0] = 0u | 4u << 8u;                             // its painted reflection
+    second[1] = 15u | 10u << 8u | 8u << 16u | 0u << 24u;   // times the corners' colour, over what is there
+    for (std::uint32_t* const stage : {first, second}) {
+        stage[2] = 2u << 8u | 1u << 16u;  // less a half, held to 0 and 1
+        stage[3] = 0x07070707u;
+        stage[4] = 1u << 16u;
+    }
+    std::array<std::uint32_t, 15> green{};
+    green[0] = 3u;
+    green[1] = halves(80, 220);
+    green[2] = halves(60, 255);
+    green[3] = halves(52, 121);
+    green[4] = halves(56, 255);
+    pbr::SurfaceNumbers s;  // the hull as cooked
+    s.gain = {1.233f, 0.681f, 0.599f};
+    s.base = {-0.231f, -0.274f, -0.250f};
+    s.vertex_on_map = true;
+    s.coat = 1.0f;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    const pbr::SurfaceNumbers n = pbr::unpack_surface(rt_record_program(cooked, hull.data(), hull.size(), 0u, green.data()));
+    const float shown[3] = {n.gain.x + n.base.x, n.gain.y + n.base.y, n.gain.z + n.base.z};
+    expect(shown[1] > 0.95f && shown[0] > 0.4f && shown[0] < 0.7f && shown[2] > 0.3f && shown[2] < 0.6f,
+           "a light green hull: " + std::to_string(shown[0]) + " " + std::to_string(shown[1]) + " " + std::to_string(shown[2]));
+    std::array<std::uint32_t, 15> red{};
+    red[0] = 3u;
+    red[1] = halves(220, 50);
+    red[2] = halves(30, 255);
+    red[3] = halves(121, 32);
+    red[4] = halves(36, 255);
+    expect(rt_record_program(cooked, hull.data(), hull.size(), 0u, red.data()) == cooked, "the file's own colours: the record as it is");
+}
+
 // A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
 // tracer has the colour at the reflection's own level, as the cook has the file's, and not the dark end's.
 void a_ramp_between_two_colours() {
@@ -1294,6 +1346,11 @@ void a_gem_drawn_solid_is_dyed_through() {
            "opaque and polished");
     expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
     expect(std::fabs(made.emission.x - 50.0f) < 1.0f, "with a glint of its own, a lit body's half of white: its facets still show");
+    s.gain = {0.503f, 0.503f, 0.503f};  // a silver Star Bit, over the orange of its file
+    std::uint32_t silver = 0x140B33BEu, silver_index = 55u << 12u | 153u, silver_optics = 255u;
+    pbr::SurfaceRecord grey = pbr::pack_surface(s);
+    rt_gem(true, silver, silver_index, silver_optics, grey);
+    expect(silver == 0x14FFFFFFu, "a silver one is clear, not its file's orange");
     s.gain = {1.0f, 0.0f, 1.0f};  // a door's jewel: its colour in a map and its vertices
     s.vertex_on_map = true;
     s.texture[0] = s.texture[3] = 0x4cdu;
@@ -1617,6 +1674,7 @@ int main(int count, char** arguments) {
     a_colour_added_to_a_picture();
     a_half_taken_off_for_the_reflections();
     a_register_added_under_the_corners();
+    a_hull_cut_at_grey_corners();
     a_ramp_between_two_colours();
     a_hue_the_record_lacks();
     a_plain_colour_under_grey_maps();

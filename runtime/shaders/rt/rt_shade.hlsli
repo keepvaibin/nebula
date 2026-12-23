@@ -1158,7 +1158,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         h.paint_alpha = (w0.y & kItemSurface) != 0u && h.klass == kClassWaterFoam ? saturate(p.alpha * f.vertex_alpha) : -1.0f;
         h.roughness = p.rough;
         h.metal = p.metal;
-        h.emission = p.emission;
+        h.emission = m.gold ? p.emission * rt_gold_shine(h.ns, h.view) : p.emission;
         [branch] if (rt_lit_by_place(m)) {
             h.emission += rt_place_light(at, m, h.at, f.ng, direction, rt_cone_width(origin, far_, cone), kRtHitTaps);
         }
