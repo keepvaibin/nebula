@@ -6,6 +6,9 @@
 //!    from the joint walk the game makes, Model.cpp Skeleton), an envelope's corner as it is. Places are positions equal
 //!    by value in that space, so two joints' local points that happen to share numbers are never welded (CS-08).
 //!  - **One tolerance a model.** τ = max(0.4, extent / 800) over the whole model's bind-space extent, never a group's.
+//!    Falling water alone (ModelIr::falls) takes 1 / 400 of its triangle's longest side where that is finer: Beach Bowl's
+//!    hangs in a model 44,000 units tall, and by that model's 55 its lip was three flat rows. The strands and the view
+//!    through it broke at each. An edge takes the finest of its faces', so two that share it still bend it as one.
 //!  - **Per-edge decisions (I-5).** An edge is decided once, from its own data in canonical order (lower place first),
 //!    and every face holding it reads that decision:
 //!     - smooth (two faces whose corner normals agree within 2° at both ends; faces within 62°; both ends' averaged
@@ -43,6 +46,8 @@ use std::collections::HashMap;
 
 pub const TAU_FLOOR: f64 = 0.4;
 pub const TAU_OF_EXTENT: f64 = 1.0 / 800.0;
+/// Falling water's, of its triangle's longest side: no piece of a bend turns more than about four degrees.
+pub const TAU_OF_FALL: f64 = 1.0 / 400.0;
 pub const MOST_LEVELS: u32 = 5;
 pub const BOW_SAMPLES: u32 = 16;
 /// N_s · N_g at or below this folds.
@@ -831,7 +836,9 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
     match options.tolerance {
         Tolerance::Model => {
             for f in faces.iter_mut() {
-                f.tau = out.tau;
+                let side = (0..3).map(|k| length(sub(f.pos[k], f.pos[(k + 1) % 3]))).fold(0.0, f64::max);
+                let falls = ir.falls.get(f.shape as usize) == Some(&true);
+                f.tau = if falls { out.tau.min(TAU_FLOOR.max(TAU_OF_FALL * side)) } else { out.tau };
             }
         }
         Tolerance::PerGroup => {
@@ -864,6 +871,7 @@ pub fn refine_model_with(ir: &ModelIr, options: Options) -> Result<ModelRefine> 
                 edges.push(Edge { a: key.0, b: key.1, faces: Vec::new(), class: EdgeClass::Locked, curve: Curve::Straight, level: 0, bow: 0.0, aen: None, lean: [1.0; 2], crease: false, tau: f.tau });
             }
             edges[e as usize].faces.push((fi as u32, k as u8));
+            edges[e as usize].tau = edges[e as usize].tau.min(f.tau);
         }
     }
     if options.tolerance == Tolerance::PerGroup {
@@ -2113,6 +2121,29 @@ mod tests {
         assert!(planted.stats.cs01 > 0, "the planted per-group tolerance must crack the cap's rim: {:?}", planted.stats);
         let (unexplained, _) = watertight_violations(&ir, &planted);
         assert!(unexplained > 0, "and the geometric check must see the crack");
+    }
+
+    /// Falling water is refined by its own size in a model of any height, and where it meets the rest no crack opens.
+    #[test]
+    fn a_fall_is_round_in_a_model_of_any_height() {
+        let mut ir = two_group_sphere(1000.0, 3, 0.93);
+        let far = ir.arrays.positions.len() as u32;
+        ir.arrays.positions.extend([[0.0, -90000.0, 0.0], [1.0, -90000.0, 0.0], [0.0, -90000.0, 1.0]]);
+        let mut below = ir.shapes[0].clone();
+        below.groups.truncate(1);
+        below.groups[0].corners.truncate(3);
+        below.groups[0].indices = vec![0, 1, 2];
+        for (k, c) in below.groups[0].corners.iter_mut().enumerate() {
+            c.position = far + k as u32;
+        }
+        ir.shapes.push(below);
+        let flat = refine_model(&ir).unwrap();
+        assert_eq!(flat.stats.refined_triangles, flat.stats.plain_triangles, "by the tall model's tolerance nothing bends");
+        ir.falls = vec![true];
+        let r = refine_model(&ir).unwrap();
+        assert!(r.stats.refined_triangles > 3 * r.stats.plain_triangles, "{:?}", r.stats);
+        assert_eq!((r.stats.cs01, r.stats.cs05, r.stats.cs08), (0, 0, 0));
+        assert_eq!(watertight_violations(&ir, &r), (0, 0));
     }
 
     /// CS-08: two joints' triangles whose local positions are equal but lie apart in bind space are never welded; the

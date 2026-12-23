@@ -282,6 +282,16 @@ pub struct RegistryRow {
     pub note: String,
 }
 
+/// ModelIr::falls: each shape of a model that is a fall's body.
+pub fn fall_shapes(model: &str, ir: &model_ir::ModelIr) -> Vec<bool> {
+    static SHIPPED: std::sync::LazyLock<Registry> = std::sync::LazyLock::new(|| Registry::shipped().expect("data/fluid.tsv"));
+    if !SHIPPED.lists_model(model) {
+        return Vec::new();
+    }
+    let body = |material: u32| SHIPPED.lookup(model, &ir.materials.get(material as usize)?.name)?.body.as_ref();
+    ir.shapes.iter().map(|s| body(s.material).is_some_and(|b| b.0 == BodyKind::Fall)).collect()
+}
+
 /// A name against a pattern: equal, or a pattern ending in * that the name begins with.
 fn pattern_matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {

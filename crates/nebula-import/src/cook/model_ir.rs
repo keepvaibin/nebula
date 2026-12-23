@@ -411,6 +411,8 @@ pub struct ModelIr {
     pub record_hashes: Vec<u64>,
     /// What the surfaces' section knows the model by (pbr_pack.rs model_key); 0 for a model never on the disc.
     pub surfaces: u64,
+    /// By shape: falling water (fluid_bodies.rs fall_shapes), whose surface is refined by its own size. Empty where none is.
+    pub falls: Vec<bool>,
     /// `light_stops`, once known: set by the cook of a model the surfaces' tables know.
     pub stops: std::sync::OnceLock<Vec<Vec<f64>>>,
     /// Each shape's corner tints, a linear colour a vertex, empty where its record holds its art by itself: set with
