@@ -2010,7 +2010,8 @@ void test_shader_guard() {
     // deep-water test, the fall's follows it, the walls' close it.
     const std::string water_branch = between(t, "if(way_kind==kWayWater){if(deep_test){", "}elseif(foam){");
     const std::string foam_branch = between(t, "}elseif(foam){constWaterMediummedium", "}elseif(way_kind==kWayWalls){");
-    const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(glass");
+    // (Ice's branch follows the fall's: its rime and its cracks are its own colour. Ice is no water: rime and froth never meet.)
+    const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(ice){");
     check(!water_branch.empty() && !foam_branch.empty() && !clear_fall.empty(),
           "shader guard: the water and fall branches are found");
     for (const char* paint : {"g_layer_base", "rt_clear_art", "rt_lin(", "layer.", "layer_base", "rt_water_paint"}) {

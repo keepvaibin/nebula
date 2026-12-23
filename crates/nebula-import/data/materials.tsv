@@ -1365,7 +1365,7 @@ signature	only	substance	set	state	reason	seen on
 5f07cbc34980fb3e	koopavs3rotatestepd/lava00_v	lava	emission=950	verified	the stages of a rock of another model; on this one it is the lava about the step (fluid.tsv)	koopavs3rotatestepd/lava00_v
 5f14fa85c72771c8		wood		verified		deathpromenade2dplanet/lambert14_v
 5f15ccfef14a0798		eye		verified		honeyqueen/Eye_v +2
-5f325113f768bfd3		rock		verified		miniskullsharkgalaxy/CutStoneB_v
+5f325113f768bfd3		rock		verified	C-08: a deep blue, full in colour and low in luminance; lifted no further than where its bright parts reach white	miniskullsharkgalaxy/CutStoneB_v
 5f3a4b1bd5bd0328		steel		verified		tripodbossbodya/IronEdge_v
 5f3c2944b66fab46		rock		verified		peanutplanet/GroundMat01_v +1
 5f60268a11b541f7		paint-matte		verified		begomanroomplanet/___e___A__2_ +1
@@ -1769,7 +1769,7 @@ signature	only	substance	set	state	reason	seen on
 7b25de0be9262869	neckdragon/Hane_v	bone		verified	C-05: one side is painted darker than the four stops a gain may lift
 7b2c447e52d9ab72		painted-metal		verified		bigfan/FanMat1_v +2
 7b3f21e0eb959f89		painted-metal		verified		koopajrmiddle/Armor_Mat_v +1
-7b41add6867a9452		chitin		verified		bossstinkbug/Shell_v
+7b41add6867a9452		chitin		verified	C-08: a deep red, full in colour and low in luminance; lifted no further than where its bright parts reach white	bossstinkbug/Shell_v
 7b49755a9e682da2		lava	emission=950	verified		minifloaterotakinggalaxy/SmallMat_v +1
 7b4b216a29c415e8		painted-metal		verified		dorayakifortressplanetlow/low_a_v
 7b52c30a29195e7d		painted-metal		verified	its art is brown paint	relayplaneth/bolt1_v
@@ -3019,7 +3019,7 @@ d293027f136e0a96	koopavs1partsrotatemovestepa/nut_v	steel		verified	one plain co
 d293027f136e0a96	koopavs1partsrotatemovestepb/nut_v	steel		verified	one plain colour on many models; on this one it is steel
 d293027f136e0a96	powerstarkeepera/redplastic_v	plastic		verified	one plain colour on many models; on this one it is plastic
 d293027f136e0a96	powerstarkeeperb/plastic_v	plastic		verified	one plain colour on many models; on this one it is plastic
-d293027f136e0a96	powerstarkeeperc/plastic_v	plastic		verified	one plain colour on many models; on this one it is plastic
+d293027f136e0a96	powerstarkeeperc/plastic_v	plastic		verified	C-08: a deep blue, lifted no further than where its bright parts reach white; one plain colour on many models; on this one it is plastic
 d293027f136e0a96	rollingovalplanetparts/whitemetal_v	steel		verified	one plain colour on many models; on this one it is steel
 d293027f136e0a96	stardustrollingstepa/Madara_v	wood-varnished		verified	one plain colour on many models; on this one it is wood varnished
 d293027f136e0a96	stardustrollingstepa/lambert13_v	wood-varnished		verified	one plain colour on many models; on this one it is wood varnished
@@ -3108,6 +3108,8 @@ d63ff6de5651fbcf		grass	through=0,0,0	verified		twinpeanutsplanetalow/kokedama_b
 d643f7a410c3aae7		brick		verified		neckdragon/Renga_v
 d649d514be10a94a		silver	rough=0.02	verified		mirror/MirrorMat +1
 d64f3bf1552e3916		painted-metal		verified	C-08: its art and its drawn colour are near black: blackened or painted iron, not bare steel	koopavs2partsreststepa/saku00_v +6
+d64f3bf1552e3916	koopavs2partsreststepf/saku00_v	painted-metal	albedo=0.02,0.02,0.02	verified	C-08: blackened iron fence: black on the disc and no live colour here, so it is given the hair of colour iron has	koopavs2partsreststepf/saku00_v
+d64f3bf1552e3916	koopavs2partsreststepd/saku00_v	painted-metal	albedo=0.02,0.02,0.02	verified	C-08: blackened iron fence: black on the disc and no live colour here, so it is given the hair of colour iron has	koopavs2partsreststepd/saku00_v
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
