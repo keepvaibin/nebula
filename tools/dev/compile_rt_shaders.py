@@ -54,6 +54,9 @@ SOURCES = os.path.join(ROOT, "runtime", "shaders", "rt")
 HOST_BINDINGS = os.path.join(ROOT, "runtime", "src", "render", "rt", "rt_bindings.hlsli")
 PROFILE = "cs_6_6"
 RASTER_PROFILE = "ps_6_6"
+# DXC inlines a whole shader before it packs the ids again, and the reference picture's passes the 4,194,303 ids it allows
+# by default ("ID overflow"). This raises that limit for the compile alone; the module written is compact (129,225 ids).
+SPIRV_ROOM = ["-fspv-max-id", "16000000"]
 USES = ("table", "extra", "raster")
 QUERY_HEADER = os.path.join(SOURCES, "rt_query.hlsli")
 
@@ -335,7 +338,7 @@ def check_gate(dxc, spirv_val):
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(kernel)
         units.append((name, path, "main", "cs"))
-    vulkan = ["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
+    vulkan = ["-spirv", *SPIRV_ROOM, "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
               "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
     compiled = 0
     for name, path, entry, stage in units:
@@ -409,7 +412,7 @@ def units_of(backend, rows, work, nonce):
         if backend == "spirv":
             # Every module's entry point is `main` in SPIR-V, whatever its HLSL name (rt_vk_backend.cpp makes each pipeline
             # with pName "main"; the SHaRC passes' entries are named sharc_clear, sharc_update, sharc_resolve).
-            options += ["-spirv", "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
+            options += ["-spirv", *SPIRV_ROOM, "-fspv-entrypoint-name=main", "-fspv-target-env=vulkan1.2", "-fvk-t-shift", "0", "all", "-fvk-s-shift", "100", "all",
                         "-fvk-u-shift", "200", "all", "-fvk-b-shift", "300", "all", "-DNEBULA_VULKAN=1"]
         units.append(("%s %s (%s)" % (file, entry, backend), os.path.join(SOURCES, file), options,
                       os.path.join(work, name + (".dxil" if backend == "dxil" else ".spv"))))
