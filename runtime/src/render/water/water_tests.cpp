@@ -2001,7 +2001,7 @@ void test_shader_guard() {
     }
     check(found_forbidden == 0, "shader guard: no paint machinery in the water's passes");
 
-    // No paint multiplies the water's light: the branch that shades it reads no colour of the game's. A fall reads one, as its water's own (fall_own).
+    // No paint multiplies the water's light or a fall's: the branches that shade them read no colour of the game's.
     const std::string& transmit = code("rt/rt_transmit.hlsl");
     const std::string& clear = code("rt/rt_clear.hlsl");
     const std::string t = squash(transmit);
@@ -2012,15 +2012,11 @@ void test_shader_guard() {
     const std::string foam_branch = between(t, "}elseif(foam){constWaterMediummedium", "}elseif(way_kind==kWayWalls){");
     // (Ice's branch follows the fall's: its rime and its cracks are its own colour. Ice is no water: rime and froth never meet.)
     const std::string clear_fall = between(c, "floatfall_matte=0.0f;", "}elseif(ice){");
-    const std::string painted = "constfloat4painted=fall_own(g_layer_base.Load(here));";
-    const std::size_t painted_at = foam_branch.find(painted);
-    check(painted_at != std::string::npos, "shader guard: a fall's water has the colour the game paints it in");
-    const std::string fall_unpainted = painted_at == std::string::npos ? foam_branch : std::string(foam_branch).erase(painted_at, painted.size());
     check(!water_branch.empty() && !foam_branch.empty() && !clear_fall.empty(),
           "shader guard: the water and fall branches are found");
     for (const char* paint : {"g_layer_base", "rt_clear_art", "rt_lin(", "layer.", "layer_base", "rt_water_paint"}) {
         check(water_branch.find(paint) == std::string::npos, "shader guard: rt_transmit's water branch multiplies no paint");
-        check(fall_unpainted.find(paint) == std::string::npos, "shader guard: rt_transmit's fall branch multiplies no paint");
+        check(foam_branch.find(paint) == std::string::npos, "shader guard: rt_transmit's fall branch multiplies no paint");
         check(clear_fall.find(paint) == std::string::npos, "shader guard: rt_clear's fall multiplies no paint");
     }
     check(water_branch.find("water_through(") != std::string::npos && water_branch.find("water_glow(") != std::string::npos,
@@ -2030,7 +2026,7 @@ void test_shader_guard() {
     // Laid by its smooth shape, never its facets (owner 12-17: slats under Beach Bowl's lip); clear tinted water and white
     // ribbons by fall_water_light, no frosted body (owner 12-17: jelly), lit from both sides (fall_light: the cache's).
     check(t.find("FallWaterfall_w=(FallWater)0;[branch]if(fall){[branch]if(foam&&(g_items.Load(at+4u)&kItemAlphaTested)!=0u){fall_w=fall_flecks();}") != std::string::npos &&
-              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,sheet,light,froth,fall_w.white,mirror,painted),lerp(fall_w.water,1.0f,painted.w));") != std::string::npos &&
+              foam_branch.find("t=lerp(seen,fall_water_light(medium,seen,sheet,light,froth,fall_w.white,mirror),fall_w.water);") != std::string::npos &&
               t.find("returnlerp(water_,fall_aerated(m,kFallWhiteGreen)*froth,white);") != std::string::npos && t.find("fall_body_share") == std::string::npos &&
               t.find("rt_sharc_find_smooth(at,-n,") != std::string::npos && foam_branch.find("fall_opacity(") == std::string::npos &&
               foam_branch.find("g_sky_light") == std::string::npos,
@@ -2042,7 +2038,7 @@ void test_shader_guard() {
     // mirror and takes nothing more from a fall's T; the sheet's optics are its kind's authored medium over its own way,
     // the medium's light (water_glow) not added again, no fixed tint or glow by its deep colour.
     check(foam_branch.find("constfloatmirror=meniscus_fresnel(saturate(-dot(n_eye,look)),ior,1.0e4f);") != std::string::npos &&
-              t.find("constfloat3water_=(1.0f-mirror)*fall_sheet(seen,sheet,light,own);") != std::string::npos &&
+              t.find("constfloat3water_=(1.0f-mirror)*fall_sheet(seen,sheet,light);") != std::string::npos &&
               c.find("constfloat3keep_rgb=foam?float3(1.0f,1.0f,1.0f):1.0f-plunge-mirror_rgb;") != std::string::npos &&
               c.find("paths.fresnel=water&&rt_eye_under()?0.0f:water||foam?meniscus_fresnel(c,seen_ior,water?waterline_seen(int2(id.xy),guide.r):1.0e4f):f;") != std::string::npos,
           "shader guard: a fall's mirror and its sheet share its clear water once (energy kept)");
@@ -3899,18 +3895,9 @@ void test_choppiness() {
     check(bay.white < 0.0015 && bay.turned == 0, "whitecaps: a calm bay has none");
 }
 
-// A fall painted blue is a body of water in that colour, one painted white stays clear; and the light far water sends over a finite way.
-void test_fall_own_and_far_light() {
-    const std::string transmit = strip_comments(shader_source("rt/rt_transmit.hlsl")), common = strip_comments(shader_source("rt/rt_common.hlsli"));
-    const std::string own = squash(function_body(transmit, "float4 fall_own("));
-    const float deep = shader_constant(transmit, "kFallOwnDeep")[0], thick = shader_constant(transmit, "kFallOwn")[0];
-    const auto share = [&](Vec3 paint) {
-        const float x = std::clamp((1.0f - std::pow(paint.x / std::max({paint.x, paint.y, paint.z}), deep) - 0.25f) / 0.45f, 0.0f, 1.0f);
-        return x * x * (3.0f - 2.0f * x);
-    };
-    check(own.find("smoothstep(0.25f,0.7f,1.0f-hue.r)") != std::string::npos && share({0.045f, 0.30f, 0.58f}) > 0.95f && share({0.83f, 0.87f, 0.83f}) < 0.01f,
-          "fall: Beach Bowl's blue is its water's own, a spring's white none");
-    check(std::exp(-thick) < 0.2f && std::exp(-thick) > 0.05f, "fall: a painted sheet hides the rock behind it, all but a trace");
+// The light far water sends over a finite way.
+void test_far_light() {
+    const std::string common = strip_comments(shader_source("rt/rt_common.hlsli"));
     const float down = shader_constant(common, "kUnderDown")[0];
     check(squash(function_body(common, "float rt_under_sent(")).find("return1.0f-pow(max(sight,0.0f),1.0f-kUnderDown*rise);") != std::string::npos, "far light: the sum over the way");
     for (const float rise : {-1.0f, 0.0f, 1.0f}) {
@@ -5752,7 +5739,7 @@ int main() {
     test_sea_wander();
     test_choppiness();
     test_water_light();
-    test_fall_own_and_far_light();
+    test_far_light();
 #if defined(GALAXY_WATER_RT_DEVICE_TESTS)
     test_rt_device();
     test_rt_scene();

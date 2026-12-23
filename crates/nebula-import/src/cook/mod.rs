@@ -379,6 +379,7 @@ pub fn cook_file(name: &str, bytes: Vec<u8>, stats: &mut Stats) -> Result<Option
         let mut ir = model_ir::read_file(&bytes, source, stats).with_context(|| format!("{name}: model"))?;
         let hash = texture::xxh64(&bytes);
         ir.surfaces = pbr_pack::model_key(&census_invariants::stem(name), hash);
+        ir.falls = fluid_bodies::fall_shapes(&census_invariants::stem(name), &ir);
         // A material table draws on others' meshes, by its draws' own words.
         if let Some(tables) = surface_tables().filter(|_| source != model_ir::Source::Table) {
             if let Some((stops, wraps)) = stats.gathered.model(name, hash, &ir, &tables, &programs::written_or_unknown()) {

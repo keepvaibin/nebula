@@ -880,6 +880,12 @@ const core::GpuMesh& rt_material_mesh(const core::Registries& registries, core::
     return registries.mesh(source);
 }
 
+// Whether its record is a metal's (word 3 bits 8-15). Nothing is seen through one: the frame's copy its program lays on it (the Grand
+// Star's gold) is a painted reflection, which the traced one stands for.
+bool rt_metal(const core::GpuMesh& mesh) {
+    return mesh.surface.record != core::RtRecordUse::kNoRecord && (core::rt_surfaces().record(mesh.surface.record).words[3] >> 8u & 255u) >= 128u;
+}
+
 // The draw's form (core::FormMap, by its pipeline's programs) and the texture slot its table holds for the form's
 // colour map, as the walk wrote the table for this draw (texture_lists.h walk_list). A target's picture or a table
 // without slots (Vulkan without descriptor indexing) gives no map: the draw is met whole and coloured by its record.
@@ -2713,7 +2719,7 @@ void RenderCore::rt_review_hidden() {
             }
             const core::GpuMesh& material = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh));
             return !material.look.hidden && !material.look.lens && !material.look.raster && !rt_class_clear(material.look.look & 255u) &&
-                   !draw_map_of(registries_, item, material).map_target;
+                   (rt_metal(material) || !draw_map_of(registries_, item, material).map_target);
         };
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {
             const NebulaFramePass& draws = list.passes[p];
@@ -5546,7 +5552,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 if (skinned && strength > look.glow[3] && look.glow[3] > 0.0f) {
                     strength = look.glow[3];
                 }
-                const bool lamp_fits = bound[3] > 0.0f && bound[3] <= core::kRtGlowMostRadius && std::isfinite(bound[0] + bound[1] + bound[2]);
+                // A gold with candela of its own is one lamp up to the Grand Star's 480: no ray takes its light by chance (rt_hit_emission).
+                const float lamp_most = strength > 0.0f && rt_metal(material) ? 600.0f : core::kRtGlowMostRadius;
+                const bool lamp_fits = bound[3] > 0.0f && bound[3] <= lamp_most && std::isfinite(bound[0] + bound[1] + bound[2]);
                 // What a sparkle's owner lights by (rt_drop_owned): a body that shines now and is a lamp, by its true
                 // size. A wide mesh's bound took in the sparkles of everything near it, and left floors unlit.
                 if (lamp_fits && strength != 0.0f) {

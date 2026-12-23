@@ -439,13 +439,16 @@ void a_backlit_sheet_keeps_its_colour(const std::map<std::string, SurfaceRecord>
     for (const float nv : {0.05f, 0.3f, 0.7f, 1.0f}) {
         const PbrLook o = pbr_look(s, nv, 0.0f, 1e6f);
         const float3 passed = o.behind + o.straight;
-        float3 left;
+        // By value: indexing a float3 through &v.x reads past one member, which an optimising clang answers otherwise.
+        const auto part = [](const float3& v, int k) { return k == 0 ? v.x : k == 1 ? v.y : v.z; };
+        float lit[3];
         for (int k = 0; k < 3; ++k) {
-            const float a = (&pink.x)[k], t = (&s.through.x)[k];
-            (&left.x)[k] = (&o.diffuse.x)[k] / (a * (1.0f - t * a));
-            worst_law = max(worst_law, std::fabs((&passed.x)[k] - (&left.x)[k] * t * a) / max((&left.x)[k], 1e-6f));
-            most = max(most, ((&o.diffuse.x)[k] + (&passed.x)[k]) / max((&left.x)[k], 1e-6f));
+            const float a = part(pink, k), t = part(s.through, k);
+            lit[k] = part(o.diffuse, k) / (a * (1.0f - t * a));
+            worst_law = max(worst_law, std::fabs(part(passed, k) - lit[k] * t * a) / max(lit[k], 1e-6f));
+            most = max(most, (part(o.diffuse, k) + part(passed, k)) / max(lit[k], 1e-6f));
         }
+        const float3 left{lit[0], lit[1], lit[2]};
         // Its hue behind: the art's, by the share of light past the mirror (petal's `through` is grey).
         hue_off = max(hue_off, std::fabs(passed.x / left.x / (passed.y / left.y) - pink.x / pink.y) / (pink.x / pink.y));
         const PbrLook c = pbr_look(clear, nv, 0.0f, 1e6f), g = pbr_look(grey, nv, 0.0f, 1e6f);
