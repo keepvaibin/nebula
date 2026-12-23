@@ -258,8 +258,9 @@ void rod_bodies(float3 dir, float far_) {
                 continue;
             }
             const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f);
-            // What stands behind a surface is hidden. What stands over one is as bright as the whole rod: it runs solid over the hub it ends in.
-            const float inside = (nearest + half_ - enters) * smoothstep(0.0f, max(0.25f * half_, 1e-3f), far_ - enters);
+            // What stands behind a surface is hidden, by its middle line: a rod on a disc's other side bulged through it as a leaf. What
+            // stands over one is as bright as the whole rod: it runs solid over the hub it ends in.
+            const float inside = (nearest + half_ - enters) * smoothstep(-0.5f * r * taper, -0.25f * r * taper, far_ - nearest);
             if (!(inside > 0.0f)) {
                 continue;
             }
