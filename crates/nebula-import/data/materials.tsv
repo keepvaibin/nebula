@@ -1671,8 +1671,8 @@ signature	only	substance	set	state	reason	seen on
 74109c92f99b62f0		painted-metal		verified		koopajr/Armor_Mat_v +1
 741cc241e1f79531		rock		verified		minihellprominencegalaxy/RockRed_m_v
 7435989afc4f34de		steel		verified		eyebeamercubeplanet/Gutter_v +11
-7435989afc4f34de	eyebeamercubeplanet/Gutter_v(4)	painted-metal		verified	its art is pale cyan: paint	eyebeamercubeplanet/Gutter_v(4)
-7435989afc4f34de	eyebeamercubeplanetlow/Gutter_v(4)	painted-metal		verified	its art is pale cyan: paint	eyebeamercubeplanetlow/Gutter_v(4)
+7435989afc4f34de	eyebeamercubeplanet/Gutter_v(4)	painted-metal	albedo=0.08,0.60,0.48	verified	the cube is turquoise paint: its pale art by the light alone read grey-green	eyebeamercubeplanet/Gutter_v(4)
+7435989afc4f34de	eyebeamercubeplanetlow/Gutter_v(4)	painted-metal	albedo=0.08,0.60,0.48	verified	the cube is turquoise paint: its pale art by the light alone read grey-green	eyebeamercubeplanetlow/Gutter_v(4)
 744bdae8d2374519		brick		verified		astrodomeentrancekitchen/BrickMat_v
 7450cf706d8e7401		grass	through=0,0,0	verified		reversekingdomplanet/kusa1_v
 7471ecd9a126aa37		rock		verified		ghostshipcaveclosedrocka/Rock00_v

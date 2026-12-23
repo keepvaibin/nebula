@@ -706,6 +706,18 @@ mod tests {
         assert!(shines.is_some_and(|v| v <= 150.0), "{line}");
     }
 
+    /// Dreadnought's beam cube is a turquoise box: by its pale cyan art under the traced light it was a grey-green one.
+    #[test]
+    fn the_beam_cube_is_turquoise() {
+        let table = include_str!("../../data/materials.tsv");
+        for planet in ["eyebeamercubeplanet/Gutter_v(4)", "eyebeamercubeplanetlow/Gutter_v(4)"] {
+            let line = table.lines().find(|l| l.ends_with(planet)).unwrap_or("");
+            let paint = line.split("albedo=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).unwrap_or("");
+            let paint: Vec<f32> = paint.split(',').filter_map(|v| v.parse().ok()).collect();
+            assert!(paint.len() == 3 && paint[1] > 4.0 * paint[0] && paint[2] > 4.0 * paint[0] && paint[1] >= 0.5, "{planet}: {line}");
+        }
+    }
+
     #[test]
     fn each_stage_names_its_water() {
         assert_eq!(shipped_water("heavenlybeachgalaxy"), "lagoon");
