@@ -227,6 +227,7 @@ static bool g_look_bare = false;
 // Where a look begins its search for bubbles: past the water's surface for a ray from above it (nearer, the eye saw them).
 static float g_bubble_from = 0.0f;
 static bool g_bubble_water = false;  // the water's own walk: its bubbles are air in water
+static bool g_bubble_seek = false;   // a walk that is no bubble's own (a bubble's look starts inside it and met its own far side)
 // A bubble on a look's way, met from outside and laid over what lies past it: what it mirrors, its share of the light, and the sun's
 // point on it. In water it is air (rt_bubble.hlsli): past 48.6 degrees its rim mirrors whole, and that ring is how it is seen.
 void transmit_bubble(float3 from, float3 dir, float reach, bool in_water, inout float3 added, inout float3 tint) {
@@ -246,7 +247,14 @@ void transmit_bubble(float3 from, float3 dir, float reach, bool in_water, inout 
     if (rt_sun_traced()) {
         glint = max(g_sun_light.rgb, 0.0f) * (pow(saturate(dot(mirrored, rt_sun_about(n))), 300.0f) * (in_water ? 2.0f : 4.0f));
     }
-    added = f * rt_sky_light(mirrored) + glint + (1.0f - f) * added;
+    // In water what a rim mirrors is the water itself, lighter toward the sky: the whole sky there ringed every bubble in white.
+    float3 seen = rt_sky_light(mirrored);
+    if (in_water) {
+        const float upness = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(mirrored, normalize(g_up.xyz)) : 0.0f;
+        const float3 deep = rt_water_body() * (g_sky_light.rgb + max(g_sun_light.rgb, 0.0f) * 0.25f);
+        seen = lerp(deep, 0.6f * seen, smoothstep(-0.2f, 0.9f, upness));
+    }
+    added = f * seen + glint + (1.0f - f) * added;
     tint *= 1.0f - f;
 }
 
@@ -298,7 +306,7 @@ TransmitLook transmit_look(float3 from, float3 dir, float reach, float cone, boo
     k.moving = k.l.hit && (g_items.Load(g_at.x + k.l.h.item * kItemBytes + 4u) & kItemMoves) != 0u;
     k.far_ = k.l.far_;
     // Bubbles stand in the blended layer, which this look's solid walk passes: the nearest before what it ended on.
-    if (!g_look_shells && !g_look_bare) {
+    if (g_bubble_seek && !g_look_shells && !g_look_bare) {
         // With the eye under water a look is in it, but for the one out through the surface (it leaves a water item).
         transmit_bubble(from, dir, k.far_ > 0.0f ? k.far_ : whole, g_bubble_water || g_look_under || (rt_eye_under() && g_water_left == 0xFFFFFFFFu),
                         k.l.added, k.l.tint);
@@ -1372,9 +1380,11 @@ void transmit_pixel(uint3 id, bool lone) {
                 // From over the surface (`above`) a bubble counts past it; what stands nearer the eye's ray met.
                 g_bubble_from = way_kind == kWayWater && q_solid && all(q_from == above) ? s.skin / max(-dot(q_dir, n), 1e-4f) : 0.0f;
                 g_bubble_water = way_kind == kWayWater;
+                g_bubble_seek = g_bubble_water || !rt_item_is_bubble(at);
                 const TransmitLook got = transmit_look(q_from, q_dir, q_reach, cone, q_solid, q_waters);
                 g_bubble_from = 0.0f;
                 g_bubble_water = false;
+                g_bubble_seek = false;
                 g_look_under = false;
                 if (stage == 0u) {
                     k = got;
