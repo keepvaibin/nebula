@@ -115,8 +115,8 @@ void a_facet_leans_by_its_picture() {
         for (int k = 0; k <= 10; ++k) {
             const float level = 0.1f * float(k);
             const float3 a = ice_facet(n, u, v, level, 1.0f), next = ice_facet(n, u, v, level + 0.05f, 1.0f);
-            expect(dot(a, n) > 0.96f && dot(a, n) < 0.995f, "a facet leans 6 to 16 degrees: a slab stays a slab");
-            expect(dot(a, next) < 0.99f, "two facets of near lights mirror two ways");
+            expect(dot(a, n) > 0.993f && dot(a, n) < 0.999f, "a facet leans 3 to 7 degrees: a slab stays a slab, and what is seen in it whole");
+            expect(dot(a, next) < 0.998f, "two facets of near lights mirror two ways");
             expect(near(dot(ice_facet(n, u, v, level, 0.0f), n), 1.0f, 1e-5f), "too far off to be told apart, the face is even");
         }
         // A coordinate that gives no way over the face (a mesh with none) leaves it as it is.
@@ -165,6 +165,7 @@ void its_light_is_the_games_and_never_more_than_came() {
         expect(dye.x < last.x && dye.z < last.z && dye.x < dye.y && dye.y < dye.z, "the deeper the look goes in it, the bluer and dimmer what comes back");
         last = dye;
     }
+    expect(ice_lit(1.0f) == 1.0f && ice_lit(ice_lit_kept(0.0f)) == 0.0f && ice_lit_kept(0.0f) > 0.0f && near(ice_lit(ice_lit_kept(kIceLitAt)), 0.632f, 1e-3f), "its light stands before what is deep in it, not before what is at its skin");
     expect(ice_glow(island, 0.3f, 0.0f).x < 0.5f * ice_glow(lake, 0.3f, 0.0f).x, "an island is a deeper blue than the lake");
     expect(ice_frost(slide, 0.0f).x > 0.2f && ice_frost(slide, 1.0f).x > 0.55f && ice_frost(slide, 1.0f).z < 0.97f && ice_frost(slide, 1.0f).x < 0.8f * ice_frost(slide, 1.0f).y, "the slide is pale in its own teal, in its scratches too");
     for (int i = 0; i <= 20; ++i) {

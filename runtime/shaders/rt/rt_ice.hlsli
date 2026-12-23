@@ -82,7 +82,7 @@ static const float kIceFacetSkin = 0.415f;  // repeats of the facets a repeat of
 static const float kIceFacetDeep = -0.21f;  // and deeper in it (BackFaceMat's)
 static const float kIceDeep = 45.0f;        // units under the skin at which the deeper facets lie
 static const float kIceUnder = 12.0f;       // and the streaks of frosted ice
-static const float kIceTilt = 0.19f;        // how far a facet leans: 11 degrees
+static const float kIceTilt = 0.08f;        // how far a facet leans: 5 degrees; at 11 the look through it curled like water
 static const float kIceStreakRise = 1.6f;   // units a streak stands up, and the most it may lean
 static const float kIceStreakLean = 0.12f;
 static const float kIceFacetTexels = 10.0f; // a facet's width in its picture
@@ -92,9 +92,10 @@ static const float kIceOver = 0.12f;        // the light behind it over which th
 static const float kIceWhitens = 0.6f;      // the white in a facet's light where it is all there: much light added is pale
 static const float3 kIceDyed = float3(0.1f, 0.3f, 0.5f);  // what the game's far wall leaves of what lies behind it: blue
 static const float kIceDepthAt = 40.0f;     // and after how many units two thirds of that is done
+static const float kIceLitAt = 80.0f;       // after how many units of it two thirds of its light stand before what lies in it
 static const float kIceCrack = 0.1f;        // the most a facet with air behind it turns back whole
-static const float kIceMirrorLean = 0.15f;  // of a facet's lean, for its mirror: 2 degrees, so what is mirrored is still known
-static const float kIceMirrorShown = 0.35f;  // what a slab mirrors beside its Fresnel share: its picture's second face
+static const float kIceMirrorLean = 0.4f;   // of a facet's lean, for its mirror: 2 degrees, so what is mirrored is still known
+static const float kIceMirrorShown = 0.35f; // what a slab mirrors beside its Fresnel share: its picture's second face
 
 // How open ice is to the sky about what stands on it (rt_clear.hlsl): what a thing `far_` along a ray takes of the ray's share, all
 // of it at its foot and nothing at the reach.
@@ -135,7 +136,8 @@ inline float3 ice_hue(float3 own) {
 // picture over what is behind; as much light here, all of the ice's hue. Its grey parts, laid evenly, stood over the ice as milk.
 inline float3 ice_glow(float3 own, float picture, float even_) {
     const float added = max(own.x, max(own.y, own.z)) * (2.0f * picture) + even_;
-    const float light = min(ice_opened(added + kIceOver) - ice_opened(kIceOver), 0.9f);
+    const float all = ice_opened(added + kIceOver) - ice_opened(kIceOver);
+    const float light = all / (1.0f + all);  // eased: left whole, its light facets were white and it stood as a crackle
     return lerp(ice_hue(own), float3(1.0f, 1.0f, 1.0f), kIceWhitens * light * light) * light;
 }
 // What of the look through a body of ice comes back after `way` units in it: dyed in ice's blue and dimmed, as the game's far wall does
@@ -144,6 +146,14 @@ inline float3 ice_glow(float3 own, float picture, float even_) {
 inline float3 ice_dye(float way) {
     const float deep = 1.0f - exp(-max(way, 0.0f) / kIceDepthAt);
     return lerp(float3(1.0f, 1.0f, 1.0f), kIceDyed, deep);
+}
+// The share of its light that stands before what lies `way` units in it, as rt_transmit.hlsl leaves it to rt_clear.hlsl beside the
+// look (a half and more: 0 is no look at all), and back: a stone rim close under the skin shows through less of it than the ground.
+inline float ice_lit_kept(float way) {
+    return 1.0f - 0.5f * exp(-max(way, 0.0f) / kIceLitAt);
+}
+inline float ice_lit(float kept) {
+    return saturate(2.0f * kept - 1.0f);
 }
 // Frosted ice: pale in its register's hue, whiter where its streaks are light (`level` their picture, 0 to 1: most of it is light, dark
 // in its scratches). From the bare register up, its scratches stood dark in it and it read as grey marble.
