@@ -3,6 +3,7 @@
 // The place of a pixel on the triangle the raster drew, and the parallax hit on a height map: the shaders' own texts
 // (runtime/shaders/pbr/exact_hit.hlsli, height_core.hlsli) against the visibility buffer's and the height tiers' own
 // (rt/vis_buffer.h, rt/height_displace.h), over many triangles, looks and fields, and each against a fault planted in it.
+// Then the thick liquids (runtime/shaders/rt/rt_thick.hlsli): swamp, goo, mud, lava.
 #include "pbr_tests.h"
 
 #include <array>
@@ -17,6 +18,7 @@
 namespace galaxy::pbr {
 #include "../../../shaders/pbr/exact_hit.hlsli"
 #include "../../../shaders/pbr/height_core.hlsli"
+#include "../../../shaders/rt/rt_thick.hlsli"
 }  // namespace galaxy::pbr
 
 using namespace galaxy::pbr;
@@ -171,11 +173,121 @@ void the_parallax_is_the_height_tiers() {
     }
 }
 
+// ---- Thick liquids. A picture of dark rings on white, 256 texels wide, as the swamp's.
+struct Rings {
+    uint* reads;
+    float2 size(uint level) const { return {float(256u >> level), float(256u >> level)}; }
+    uint levels() const { return 9u; }
+    float at(float u, float v) const {
+        ++*reads;
+        const float d = std::fabs(std::sin(6.2831853f * 3.0f * u) * std::sin(6.2831853f * 2.0f * v));
+        return 1.0f - 0.85f * std::clamp(1.0f - std::fabs(d - 0.5f) * 5.0f, 0.0f, 1.0f);
+    }
+    float texel(int x, int y, uint level) const { return at((float(x) + 0.5f) / size(level).x, (float(y) + 0.5f) / size(level).y); }
+    float light(float2 uv, float) const { return at(uv.x, uv.y); }
+};
+uint thick_word(uint kind, uint hollow, uint ridge) { return 0xFFFFu | kind << 16u | hollow << 20u | ridge << 25u; }
+// A floor in the plane y = 0, its picture 2,011 units a repeat, seen from straight above.
+ThickPlace floor_at(float x, float z, float seconds, float width) {
+    ThickPlace p;
+    p.word = thick_word(kThickSlime, 31u, 5u);
+    p.over_u = {1.0f / 2011.0f, 0.0f, 0.0f}, p.over_v = {0.0f, 0.0f, 1.0f / 2011.0f};
+    p.uv = {x / 2011.0f, z / 2011.0f};
+    p.steps = {width / 2011.0f, 0.0f, 0.0f, width / 2011.0f};
+    p.place = {x, 0.0f, z};
+    p.facet = p.smooth_ = p.view = {0.0f, 1.0f, 0.0f};
+    p.sun = normalize(float3(0.8f, 0.6f, 0.0f));
+    p.width = width, p.seconds = seconds;
+    return p;
+}
+
+void thick_liquids_have_depth_and_a_slow_swell() {
+    std::mt19937 random(23);
+    std::uniform_real_distribution<float> one(0.0f, 1.0f);
+    uint reads = 0;
+    const Rings field{&reads};
+    // Any other surface: its own coordinate and normal to the bit, and its picture never read.
+    for (const uint word : {0x2000FFFFu, 0xFFFFu, 0x2005002Au, 0x7FF10003u}) {
+        ThickPlace p = floor_at(700.0f, 300.0f, 12.0f, 2.0f);
+        p.word = word, p.smooth_ = {0.1f, 0.99f, 0.05f};
+        for (const ThickLook& l : {thick_look(field, p), thick_hit(field, p)}) {
+            expect(reads == 0 && l.uv.x == p.uv.x && l.uv.y == p.uv.y && l.normal.x == p.smooth_.x && l.normal.y == p.smooth_.y && l.normal.z == p.smooth_.z &&
+                       l.shade == 1.0f && l.slope_lost == 0.0f,
+                   "a surface that is no thick liquid is as it was");
+        }
+    }
+    // The normal is that of the height: the picture's by its own light, dark ridges here, and the swell's.
+    const ThickKind slime = thick_kind_of(kThickSlime);
+    int wrong = 0, refused = 0, tilted = 0;
+    float ridge = 0.0f, hollow = 1.0f;
+    for (int n = 0; n < 4000; ++n) {
+        const float x = 9000.0f * one(random) - 4500.0f, z = 9000.0f * one(random) - 4500.0f, t = 3600.0f * one(random);
+        const auto up = [&](float dx, float dz) {
+            const ThickPlace p = floor_at(x + dx, z + dz, t, 1.0f);
+            const ThickSteps foot = thick_steps(p);
+            const ThickSwell s = thick_swell(slime, p.place, p.smooth_, foot.across, foot.along, t);
+            const float2 still = p.uv - float2(dot(s.shift, p.over_u), dot(s.shift, p.over_v));
+            return thick_relief(field, p.word, still, slime.finest).height * slime.relief + s.height;
+        };
+        const float sx = (up(2.0f, 0.0f) - up(-2.0f, 0.0f)) / 4.0f, sz = (up(0.0f, 2.0f) - up(0.0f, -2.0f)) / 4.0f;
+        const float3 want = normalize(float3(-sx, 1.0f, -sz));
+        const ThickLook l = thick_look(field, floor_at(x, z, t, 1.0f));
+        wrong += near(l.normal, want, 0.02f) ? 0 : 1;
+        if (std::fabs(sx) + std::fabs(sz) > 0.06f) {
+            ++tilted;
+            refused += near(float3(-l.normal.x, l.normal.y, -l.normal.z), want, 0.02f) ? 0 : 1;
+        }
+        const float light = field.light(l.uv, slime.finest);
+        ridge = std::fmax(ridge, light < 0.2f ? l.height : 0.0f), hollow = std::fmin(hollow, light > 0.99f ? l.height : 1.0f);
+    }
+    expect(wrong <= 8 && tilted > 500, "a thick liquid's normal is its height's: " + std::to_string(wrong) + " of 4000 differ, " + std::to_string(tilted) + " tilted");
+    expect(refused == tilted, "planted: hollows for ridges is seen at each: " + std::to_string(refused));
+    expect(ridge > 0.6f && hollow < 0.05f, "the picture's dark lines are the ridges");
+    // The clock comes round once an hour, and every wave with it.
+    const auto still = [](const ThickKind& kind, float t) { return thick_swell(kind, {310.0f, 20.0f, -90.0f}, {0.0f, 1.0f, 0.0f}, {}, {}, t); };
+    for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter, kThickLava, kThickLavaCrust}) {
+        const ThickKind kind = thick_kind_of(name);
+        const float before = still(kind, 3599.9995f).height, after = still(kind, 0.0f).height;
+        expect(near(before, after, 0.02f), "no jump where the clock comes round: " + std::to_string(before) + " and " + std::to_string(after));
+        // Slight: its slopes never near a wave's of open water that is about to break (0.44), and seldom a tenth of it.
+        double slopes = 0.0;
+        float most = 0.0f, fastest = 0.0f;
+        for (int n = 0; n < 20000; ++n) {
+            const float3 at = {8000.0f * one(random), 8000.0f * one(random), 8000.0f * one(random)};
+            const float t = 3600.0f * one(random);
+            const ThickSwell s = thick_swell(kind, at, {0.0f, 1.0f, 0.0f}, {}, {}, t);
+            slopes += double(dot(s.rise, s.rise)) / 20000.0;
+            most = std::fmax(most, std::sqrt(dot(s.rise, s.rise)));
+            fastest = std::fmax(fastest, std::fabs(thick_swell(kind, at, {0.0f, 1.0f, 0.0f}, {}, {}, t + 0.05f).height - s.height) / 0.05f);
+        }
+        expect(std::sqrt(slopes) < 0.044 && most < 0.13f && slopes > 0.0, "the swell is slight: " + std::to_string(std::sqrt(slopes)) + ", at most " + std::to_string(most));
+        expect(fastest < 12.0f, "and slow: " + std::to_string(fastest) + " units a second at most");
+    }
+    // A wave that does not come round whole in the hour jumps (planted: a clock that wraps elsewhere).
+    expect(!near(still(slime, 3591.0f).height, still(slime, 0.0f).height, 0.05f), "planted: a wrap in the middle of a wave is seen");
+    // From afar the surface is even, and what it no longer shows is in its roughness: no sparkle.
+    const ThickLook afar = thick_look(field, floor_at(100.0f, 200.0f, 5.0f, 4000.0f)), close = thick_look(field, floor_at(100.0f, 200.0f, 5.0f, 1.0f));
+    expect(near(afar.normal, {0.0f, 1.0f, 0.0f}, 2e-3f) && afar.slope_lost > 50.0f * close.slope_lost && close.slope_lost < 1e-4f,
+           "a footprint wider than the waves sees none: " + std::to_string(afar.slope_lost) + " lost, near by " + std::to_string(close.slope_lost));
+    // A slant look moves over the relief no farther than its height over the least slant.
+    for (int n = 0; n < 2000; ++n) {
+        ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
+        const float a = 6.2831853f * one(random), up = 0.02f + 0.98f * one(random), flat = std::sqrt(1.0f - up * up);
+        const float2 straight = thick_look(field, p).uv;
+        p.view = {flat * std::cos(a), up, flat * std::sin(a)};
+        const ThickLook l = thick_look(field, p);
+        const float2 moved = l.uv - straight;
+        expect(std::sqrt(dot(moved, moved)) * 2011.0f < (0.5f * slime.relief + 30.0f) / kThickSlant && l.shade >= 0.0f && l.shade <= 1.0f && std::isfinite(l.normal.x),
+               "a grazing look stays near its place");
+    }
+}
+
 }  // namespace
 
 void the_exact_hit() {
     the_hit_is_the_visibility_buffers();
     the_parallax_is_the_height_tiers();
+    thick_liquids_have_depth_and_a_slow_swell();
 }
 
 }  // namespace pbr_tests

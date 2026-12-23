@@ -799,8 +799,9 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             RtFace raised = f;
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
-            thick_paint(m.height, thick, p.colour, p.rough);
-            p.rough = rt_rough_with(p.rough, thick.slope_lost);
+            const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
+            p.colour = own.colour;
+            p.rough = rt_rough_with(own.rough, thick.slope_lost);
             thick_lava(m.height, thick, g_stage.z, p.colour, p.emission, p.rough);
         } else {
             p = rt_paint(at, m, f, steps);
