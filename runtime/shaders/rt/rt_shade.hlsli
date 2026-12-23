@@ -598,6 +598,10 @@ RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
 // The record's colour map as their relief's field: its light by its own wraps.
 struct RtThickField {
     uint map;
+    bool alpha;  // lava's: the height the cook gave its picture, not the picture's light
+    float of(float4 texel) {
+        return alpha ? texel.a : dot(texel.rgb, kLuminance);
+    }
     float2 size(uint level) {
         uint width, height, count;
         g_textures[NonUniformResourceIndex(pbr_texture_index(map))].GetDimensions(level, width, height, count);
@@ -617,18 +621,23 @@ struct RtThickField {
         const int2 across = int2(size(level));
         const uint2 wraps = pbr_texture_wraps(map);
         const int3 at = int3(wrapped(x, across.x, wraps.x), wrapped(y, across.y, wraps.y), int(level));
-        return dot(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].Load(at).rgb, kLuminance);
+        return of(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].Load(at));
     }
     float light(float2 uv, float lod) {
         const float2 held = clamp(uv, 0.002f, 0.998f);
         const float2 mirrored = 1.0f - abs(frac(uv * 0.5f) * 2.0f - 1.0f);
         const uint2 wraps = pbr_texture_wraps(map);
         const float2 at = select(wraps == 0u, held, select(wraps == 2u, mirrored, uv));
-        return dot(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].SampleLevel(g_wrap, at, lod).rgb, kLuminance);
+        return of(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].SampleLevel(g_wrap, at, lod));
     }
 };
+// The whole of a thick liquid's look for the hit being read (thick_look), as the surface pass has it: rt_apply.hlsl own_light.
+static bool g_thick_whole = false;
 bool rt_is_thick(RtMaterial m) {
     return thick_kind(m.height) != kThickNone && pbr_texture_index(m.maps.x) != kPbrNoTexture;
+}
+bool rt_is_lava(RtMaterial m) {
+    return rt_is_thick(m) && thick_is_lava(m.height);
 }
 // How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
 // (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
@@ -658,9 +667,19 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     p.seconds = g_stage.z;
     RtThickField field;
     field.map = m.maps.x;
+    field.alpha = thick_is_lava(m.height);
     ThickLook l = thick_seen(field, p, whole);
     l.normal = rt_eye_dir(l.normal);
     return l;
+}
+// Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
+void rt_paint_lava(RtMaterial m, ThickLook l, inout RtPaint p) {
+    const LavaLook s = lava_look(l, m.s.emission, p.emission);
+    p.colour = s.colour;
+    p.emission = s.emission;
+    p.rough = s.rough;
+    p.metal = 0.0f;
+    p.alpha = 1.0f;
 }
 // A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
 float rt_rough_with(float rough, float slope_lost) {
@@ -790,12 +809,15 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         [branch] if (rt_is_thick(m)) {
             const float4 own_steps = steps;
             const float2 uv = rt_moved(at, f.uv, steps);
-            const ThickLook thick = rt_thick_seen(at, m, f, uv, steps, h.at, h.view, rt_cone_width(origin, far_, cone), false);
+            const ThickLook thick = rt_thick_seen(at, m, f, uv, steps, h.at, h.view, rt_cone_width(origin, far_, cone), g_thick_whole);
             RtFace raised = f;
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
             p.rough = rt_rough_with(p.rough, thick.slope_lost);
-            thick_lava(m.height, thick, g_stage.z, p.colour, p.emission, p.rough);
+            if (rt_is_lava(m)) {
+                rt_paint_lava(m, thick, p);
+                h.glow_body = true;  // its crust takes light, its melt gives it
+            }
         } else {
             p = rt_paint(at, m, f, steps);
         }

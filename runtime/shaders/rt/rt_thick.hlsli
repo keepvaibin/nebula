@@ -33,6 +33,7 @@ struct ThickKind {
     float relief;    // units from its hollows to its ridges
     float finest;    // the finest level of its picture the relief is read at: how round its ridges are
     float slopes;    // its picture's squared slope at that level, the mean over it (heights of 0 to 1 a repeat)
+    float2 fades;    // how its levels past the finest lose that slope (thick_slopes_kept)
     float swell;     // units: the height of each of the swell's seven waves over its own wave number (thick_swell)
     float length_;   // units: the longest wave
     float seconds;   // the slowest wave's time up and down
@@ -44,6 +45,7 @@ inline ThickKind thick_kind_of(uint kind) {
     k.relief = 13.0f;
     k.finest = 2.0f;
     k.slopes = 190.0f;
+    k.fades = float2(1.9f, 0.45f);  // measured on the swamp's picture
     k.swell = 5.0f;
     k.length_ = 1500.0f;
     k.seconds = 17.0f;
@@ -65,14 +67,20 @@ inline ThickKind thick_kind_of(uint kind) {
         k.seconds = 23.0f;
     }
     if (kind == kThickLava) {
-        k.relief = 14.0f;
-        k.swell = 3.5f;
+        k.relief = 16.0f;
+        k.finest = 1.0f;
+        k.slopes = 150.0f;
+        k.fades = float2(0.3f, 0.25f);  // both on LavaSun's height
+        k.swell = 4.0f;
         k.length_ = 1700.0f;
-        k.seconds = 32.0f;
+        k.seconds = 30.0f;
         k.carry = 2.0f;
     }
     if (kind == kThickLavaCrust) {
         k.relief = 18.0f;
+        k.finest = 1.0f;
+        k.slopes = 150.0f;
+        k.fades = float2(0.3f, 0.25f);
         k.swell = 2.0f;
         k.length_ = 2400.0f;
         k.seconds = 48.0f;
@@ -213,9 +221,9 @@ inline ThickRelief thick_relief(Field field, uint word, float2 uv, float lod) {
     }
     return r;
 }
-// What a level `over` steps past the finest keeps of the relief's squared slope (measured on the swamp's picture).
-inline float thick_slopes_kept(float over) {
-    return exp2(-(1.9f + 0.45f * over) * over);
+// What a level `over` steps past the finest keeps of the relief's squared slope.
+inline float thick_slopes_kept(float2 fades, float over) {
+    return exp2(-(fades.x + fades.y * over) * over);
 }
 
 // The surface's footprint on it: a step across the look and one along it, units.
@@ -273,7 +281,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         l.normal = normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_)));
         // Slopes a repeat to slopes a unit, each way of the map by its own.
         const float unit = density * kind.relief * kind.relief;
-        l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(lod - kind.finest));
+        l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(kind.fades, lod - kind.finest));
         const float up = dot(p.sun, p.facet);
         if (whole && up > 0.0f) {
             // The ridges between here and the sun: how far the highest stands over the way to it.

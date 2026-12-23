@@ -974,6 +974,7 @@ int main(int argc, char** argv) {
     a_picture_goes_through_light_unchanged();
     the_cooked_section(folder);
     the_exact_hit();
+    lava();
     the_decals();
     a_turned_lobe_keeps_both_widths();
     the_sites_reach_hdr(folder);

@@ -26,7 +26,7 @@ const POWER_MOST: f64 = 4.0;
 /// sun does (Freezeflame, white there 110 cd/m2), and the stone went a flat pink. With 60 a wall that sees nothing but lava
 /// in its lower half takes about a quarter of what the sun gives, warm near the shore and its own grey a few metres off.
 pub const MEAN_LIGHT: f64 = 0.20;
-/// The light a channel at 255 is, over its row's (rt_thick.hlsli kThickLightMost).
+/// The light a channel at 255 is, over its row's (rt_thick_lava.hlsli kLavaLightMost).
 pub const LIGHT_MOST: f64 = 4.0;
 /// Texels across the picture for one of the game's: its height bends light, and a height of straight ramps shows facets.
 const FINER: usize = 2;
@@ -228,6 +228,14 @@ mod tests {
         assert!(of_colours([4, 4], &[[1.0, 0.5, 0.0]; 16]).is_none());
         let light = mean_light(&far().texels) / MEAN_LIGHT;
         assert!((light - 1.0).abs() < 0.03, "the far lava gives {light:.3} of it");
+    }
+
+    /// The tracer opens the picture by the same light (rt_thick_lava.hlsli).
+    #[test]
+    fn the_shader_reads_the_pictures_light() {
+        let shader = include_str!("../../../../runtime/shaders/rt/rt_thick_lava.hlsli");
+        assert!(shader.contains(&format!("kLavaLightMost = {LIGHT_MOST:.1}f;")));
+        assert!(!shader.contains(&format!("kLavaLightMost = {:.1}f;", LIGHT_MOST * 2.0)));
     }
 
     /// Every lava's picture from the game's own models, beside the drawn art, for the eye: MODEL-MATERIAL.ppm (light at its gain
