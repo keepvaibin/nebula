@@ -421,7 +421,9 @@ pub const TIER_A_WEATHERED: f32 = 0.22;
 pub const TIER_A_POLISHED_RANGE: (f32, f32) = (0.12, 0.16);
 /// Bare metals the owner gave a finish of their own (model, material, roughness): Battlerock's disks an industrial iron
 /// deck (12-17: darker metallic grey, its roughness and highlights), which polished mirrored its bright sky as cream.
-pub const OWNER_FINISHES: [(&str, &str, f32); 6] = [
+pub const OWNER_FINISHES: [(&str, &str, f32); 7] = [
+    // The sand planet's thorns: a dull grey steel; polished they mirrored black space and stood blue-black (ours, 12-22).
+    ("flexiblesandplanet", "TogeMat_v", 0.45),
     ("hugebattleshipplanet", "partsY_v", 0.30),
     // Battlerock's saucers: mirror-polished chrome (the owner's Wii reference, 12-18: the starfield, the nebula's streaks
     // and Mario sharp in them; at 0.40 the nebula smeared into cream over their tops).
@@ -462,9 +464,13 @@ pub const CAPTAIN_TOAD_SPOT: (f32, f32) = (20.0, 38.0);
 pub const GLINTS: [&str; 8] =
     ["coin", "coinflower", "koopaplatecoin", "starpiece", "starpiececluster", "starpiecemother", "kinopiogoodsstarpiece", "ticofatgoodsstarpiece"];
 pub const GLINT: (f32, f32) = (45.0, 60.0);
+/// The electric rails' light on what they run beside, candela a metre (their posts' balls: a lamp): a faint even glow in the rail's own
+/// colour (the owner, 12-22; at 200 it lit a sunless stage's ground several times past its exposure).
+pub const RAILS: [&str; 3] = ["electricrail", "electricrailmoving", "electricrailpoint"];
+pub const RAIL: (f32, f32) = (4.0, 20.0);
 /// The heroes' and hazards' lights (rt_glow.tsv key, least candela): the spec's values (AAA 12-10).
 /// The player's forms are FORM_LIGHTS (their light split over their materials).
-pub const HERO_LIGHTS: [(&str, f32); 17] = [
+pub const HERO_LIGHTS: [(&str, f32); 15] = [
     ("powerstar", 1000.0),
     ("grandstar", 2500.0),
     ("tico", 650.0),
@@ -473,8 +479,6 @@ pub const HERO_LIGHTS: [(&str, f32); 17] = [
     ("ticocomet", 650.0),
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
-    ("electricrail", 200.0),
-    ("electricrailmoving", 200.0),
     ("beamgoroundbeam/sparkmat", 800.0),
     ("jumpbeamerbeam/beam", 800.0),
     ("ringbeamer/ray_v", 800.0),

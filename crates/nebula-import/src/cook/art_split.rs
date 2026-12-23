@@ -443,6 +443,9 @@ pub struct Split {
     /// Whether a painted reflection leads from one plain colour to another (`Keeps::Ramp`); `art` has the first
     /// (`at_level` says when a paint has not).
     pub ramp: bool,
+    /// Whether a stage takes a half off a colour that holds a painted reflection: the reflection gives it back, and `art`,
+    /// without the one and with the other, is darker than the paint (`at_level`).
+    pub sunk: bool,
     /// Every tag the colour (and, where used, the alpha) holds.
     pub tags: u8,
     /// The maps read by the view (removed), and those of the surface (kept).
@@ -488,6 +491,9 @@ struct Splitter<'a> {
     /// Whether a ramp is read at `under` too, and not at its first colour; and whether there is one.
     climb: bool,
     ramp: bool,
+    /// Whether `art` reads every painted reflection at `under`, and not as none.
+    raised: bool,
+    sunk: bool,
 }
 
 /// What a stage's mix keeps of its two sides once the painted reflection is out.
@@ -571,6 +577,7 @@ impl Splitter<'_> {
             Atom::Lit(..) => self.full.number(1.0),
             Atom::Vertex(n, c) => self.full.put(Node::Vertex(n, c)),
             Atom::Seen { fetch, tag } if tag & (VIEW | SCREEN) == 0 => self.full.put(Node::RampTop(fetch.map, fetch.channel)),
+            Atom::Seen { tag, .. } if self.raised && tag & VIEW != 0 => self.full.number(self.under),
             Atom::Seen { .. } | Atom::Gate { .. } => 0,
         };
         Value { whole, kept, art }
@@ -712,6 +719,7 @@ impl Splitter<'_> {
             }
         };
         let sign = if op == 1 { -1.0 } else { 1.0 };
+        self.sunk |= bias % 3 == 2 && inputs.iter().any(|v| tags_of(&v.whole) & VIEW != 0);
         let offset = match bias % 3 {
             1 => 128.0 / 255.0,
             2 => -128.0 / 255.0,
@@ -846,7 +854,7 @@ pub fn split(m: &MaterialIr) -> Result<Split, String> {
 /// brown plate to white, where the game shows it dark (Battlerock's dark metal, a saucer's brown hull). The sums, and so
 /// the signature, are the same whatever `under` is.
 pub fn split_under(m: &MaterialIr, under: f64) -> Result<Split, String> {
-    split_with(m, under, false)
+    split_with(m, under, false, false)
 }
 
 /// How much of a ramp's brightness at its reflection's level the first colour must have to be the paint's own.
@@ -856,14 +864,22 @@ const RAMP_DARK: f64 = 0.5;
 /// a sheen (an orange plate that pales toward its edge), but where it is under half as bright as the ramp is at that
 /// level it is the ramp's dark end, a shade the artists painted and no colour of the thing (a warp pipe's near black):
 /// then the paint has the colour at the level. rt_records.cpp rt_record_program does the same to a colour the game sets.
+/// A paint whose stages take a half off for what its reflections add (Bowser's Star Reactor's green tube: its corners'
+/// colour, two reflections, and a half less) is read with them at the level: without the ones and with the other it was
+/// near black, and the tracer's own mirror over it grey.
 pub fn at_level(m: &MaterialIr, x: Split, level: f64) -> Split {
     let bright = |s: &Split| {
         let inputs = Numbers { m, maps: &|_| [1.0; 4], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 };
         (0..3).map(|c: usize| s.full.run(s.art[c], &inputs).max(0.0)).sum::<f64>()
     };
+    if x.sunk {
+        if let Ok(raised) = split_with(m, level, true, true) {
+            return raised;
+        }
+    }
     let again = split_under(m, level).unwrap_or(x);
     if again.ramp {
-        if let Ok(climbed) = split_with(m, level, true) {
+        if let Ok(climbed) = split_with(m, level, true, false) {
             if bright(&again) < RAMP_DARK * bright(&climbed) {
                 return climbed;
             }
@@ -872,7 +888,7 @@ pub fn at_level(m: &MaterialIr, x: Split, level: f64) -> Split {
     again
 }
 
-fn split_with(m: &MaterialIr, under: f64, climb: bool) -> Result<Split, String> {
+fn split_with(m: &MaterialIr, under: f64, climb: bool, raised: bool) -> Result<Split, String> {
     let mut s = Splitter {
         m,
         arena: Arena::default(),
@@ -887,6 +903,8 @@ fn split_with(m: &MaterialIr, under: f64, climb: bool) -> Result<Split, String> 
         under_read: false,
         climb,
         ramp: false,
+        raised,
+        sunk: false,
     };
     // Node 0, the empty value's.
     s.full.number(0.0);
@@ -1129,6 +1147,7 @@ fn finish(mut s: Splitter, out: [Value; 4], cover: Cover) -> Result<Split, Strin
         shade: s.shade,
         under_read: s.under_read,
         ramp: s.ramp,
+        sunk: s.sunk,
         tags: used | if surface_maps.is_empty() { 0 } else { SURFACE },
         view_maps,
         surface_maps,
@@ -1152,18 +1171,17 @@ impl Split {
     /// itself, and then it takes that much less (a Hungry Luma came out black by its register alone); it never takes more:
     /// what a picture takes off a lit picture is the art itself, shading and seams, and no hue of a register (grass, wood
     /// and moss came out black by it).
-    /// Only what a channel loses more than the least of the three counts: that is the hue. What all three lose alike is dark
-    /// and no hue, `art` holds it already, and how dark a thing is seen is the light's: a spiked mine, green and cream less
-    /// (30, 30, 30), was black in the shade by losing it twice.
+    /// Only what the registers take off a channel beyond the least they take off the three counts: that is the hue. What all
+    /// three lose alike is dark and no hue, `art` holds it already, and how dark a thing is seen is the light's: a spiked
+    /// mine, green and cream less (30, 30, 30), was black in the shade by losing it twice. The least is told before any
+    /// picture lifts it: a picture lifts red more than blue by its own hue, and wood less (70, 70, 70) came out brick red.
     pub fn taken(&self, inputs: &dyn Inputs) -> [f64; 3] {
         if !self.lit {
             return [0.0; 3];
         }
-        let less = [0, 1, 2].map(|c: usize| {
-            self.run(&self.glow[c], &NoPicture(inputs)).max(self.run(&self.glow[c], inputs)).min(0.0)
-        });
+        let less = [0, 1, 2].map(|c: usize| self.run(&self.glow[c], &NoPicture(inputs)).min(0.0));
         let alike = less[0].max(less[1]).max(less[2]);
-        less.map(|v| (v - alike) * (1.0 / SEEN_LIGHT - 1.0))
+        [0, 1, 2].map(|c| (less[c] - alike).max(self.run(&self.glow[c], inputs).min(0.0)) * (1.0 / SEEN_LIGHT - 1.0))
     }
 
     /// A sum's value.
@@ -1851,6 +1869,36 @@ mod tests {
     }
 
     #[test]
+    fn a_paint_that_takes_a_half_off_for_its_reflections_keeps_its_colour() {
+        // Bowser's Star Reactor's tube: vertex colour + lerp(register 0, register 1, a map by the normal), then
+        // + vertex colour * a second such map - 1/2.
+        let mut first = stage(1, 1, [2, 4, 8, 10], [7, 7, 7, 7]);
+        first.channel = 4;
+        let mut second = stage(1, 1, [15, 10, 8, 0], [7, 7, 7, 7]);
+        (second.channel, second.color_bias) = (4, 2);
+        let mut m = material(vec![first, second]);
+        m.registers[0] = [57, 57, 57, 190];
+        m.registers[1] = [93, 150, 150, 255];
+        m.channels[0].enable = 0;
+        m.channels[0].material_source = 1;
+        let read = |m: &MaterialIr, s: &Split| {
+            let inputs = Numbers { m, maps: &|_| [0.9; 4], lit: &|_, _| 1.0, vertex: &|_, c| [44.0, 155.0, 60.0, 255.0][c as usize] / 255.0 };
+            [0, 1, 2].map(|c: usize| (s.full.run(s.art[c], &inputs) * 255.0).round())
+        };
+        let whole = split(&m).unwrap();
+        assert!(whole.sunk);
+        // At a quarter: 155 + 80 + 39 - 128, as the game shows it over its turns.
+        assert_eq!(read(&m, &at_level(&m, split(&m).unwrap(), 0.25)), [0.0, 146.0, 27.0]);
+        assert_eq!(read(&m, &whole), [0.0, 84.0, 0.0], "with the half off and the reflections out");
+        let raised = at_level(&m, split(&m).unwrap(), 0.25);
+        assert_eq!((&raised.base, &raised.glow, &raised.whole), (&whole.base, &whole.glow, &whole.whole), "the sums, and so the signature, stay");
+        // The half taken off a picture alone, the reflection added after it, is the picture's own contrast.
+        let mut picture = stage(0, 0, ART, [7, 7, 7, 7]);
+        picture.color_bias = 2;
+        assert!(!split(&material(vec![picture, stage(1, 1, [15, 14, 8, 0], [7, 7, 7, 0])])).unwrap().sunk);
+    }
+
+    #[test]
     fn what_is_taken_off_a_lit_colour_is_read_at_the_light_it_is_seen_in() {
         // A penguin's body: map * light + register, the register (-50, -42, 2).
         let mut m = material(vec![stage(0, 0, [15, 8, 10, 2], [7, 7, 7, 7])]);
@@ -1890,6 +1938,19 @@ mod tests {
         shaded.pixel_stage_count = 2;
         let maps = |n: u8| if n == 1 { [0.1, 0.3, 0.3, 1.0] } else { [0.55; 4] };
         assert_eq!(split(&shaded).unwrap().taken(&Numbers { m: &shaded, maps: &maps, lit: &|_, _| 1.0, vertex: &|_, _| 1.0 }), [0.0; 3], "what a picture takes off");
+        // Good Egg's wood (diskflowerplanet/WoodMat_v): its colour is the mesh's own, its lit alpha is laid over it less 70 of
+        // 255 in all three. Its picture, warm, lifts red the most, and that is the wood's own hue.
+        let mut wood = m.clone();
+        (wood.registers, wood.constants) = ([[28, 8, 8, -70]; 4], [[36, 31, 25, 255]; 4]);
+        wood.channels[0] = ChannelIr { enable: 0, material_source: 1, ..Default::default() };
+        wood.channels[1] = ChannelIr { enable: 1, light_mask: 4, ..Default::default() };
+        wood.stages = vec![stage(0, 0, [14, 2, 10, 15], [4, 6, 5, 1]), stage(0, 0, [15, 0, 8, 1], [7, 7, 7, 0])];
+        wood.pixel_stage_count = 2;
+        let split_wood = split(&wood).unwrap();
+        let wood_inputs = Numbers { m: &wood, maps: &|_| [0.7, 0.2, 0.05, 0.1], lit: &|_, _| 1.0, vertex: &|_, _| 1.0 };
+        let without_light = [0, 1, 2].map(|c: usize| split_wood.run(&split_wood.glow[c], &wood_inputs));
+        assert!(split_wood.lit && without_light[0] > without_light[2] + 0.05 && without_light[2] < 0.0, "the picture lifts red alone: {without_light:?}");
+        assert_eq!(split_wood.taken(&wood_inputs), [0.0; 3], "warm wood keeps its green and blue");
         // A thing no light falls on is shown as it is.
         let mut shown = m.clone();
         shown.channels[0].enable = 0;

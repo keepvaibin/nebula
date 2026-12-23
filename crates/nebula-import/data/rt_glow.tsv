@@ -17,7 +17,7 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 200 a metre (a neon sign's arc), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# rail 10 a metre (a faint glow on the ground beside it), the beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
 # orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
@@ -123,9 +123,9 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.50 0.15	300
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	200
-electricrailmoving	own	200
-electricrailpoint	own	160
+electricrail	own	10
+electricrailmoving	own	10
+electricrailpoint	own	8
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.60 0.25	150
 phantomcandlestand	0.55 0.75 1.0	50
@@ -151,7 +151,7 @@ mariofireball	1.0 0.50 0.15	500
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	800
 jumpbeamerbody/ray_v	1.0 0.90 0.77	800
-icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
+icelavaislandlavamovablestepa/lava_v	1.0 0.40 0.10	-300
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
 # Mario over it and the water around it; 1200, as the water between takes much of it on its way.
@@ -232,7 +232,7 @@ lavahomevolcanoinnerflow/lavaedgemat_v	own	-300
 lavameteoplanetlow/graund_m_v	own	-300
 lavashelltower/facemat_v	own	-300
 lavashelltower/facemat_v(2)	own	-300
-lavabegomanplanet/electricraildroplight_v_x	own	-150
+lavabegomanplanet/electricraildroplight_v_x	own	-8
 smallmazeplanet/torchlightmat	own	-1000
 smallmazeplanet/torchlightmat(2)	own	-1000
 smallmazeplanet/torchlightmat(3)	own	-1000
@@ -259,7 +259,8 @@ class:crystal	own	40
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-# Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
+# Lava: its own picture (cook/lava_picture.rs) gives a fifth of the row's luminance in the mean, 60 cd/m2 for 300, its lines many
+# times that and its skin little: with more, a lava sea lit the stone beside it brighter than the sun did.
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
@@ -274,7 +275,7 @@ hellballrotatepartse/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsf/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsg/lava_v	1.0 0.40 0.10	-300
 iceringfireplanet/lava_01_v	1.0 0.40 0.10	-300
-koopabattlemapplanet/lavamat_v	own	-27.2
+koopabattlemapplanet/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-300
 koopabattlesunplanet/sunmat	own	-27.2
@@ -303,7 +304,7 @@ lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
 koopafire/fire_v_x	1.0 0.50 0.15	903
-koopaplatedamage/lavamat_v	own	-9.8
+koopaplatedamage/lavamat_v	1.0 0.40 0.10	-300
 electricball/lightmat	0.60 0.80 1.0	399
 electricball/envmapmat	0.60 0.80 1.0	439
 bosskameckfireball/lambert1	1.0 0.45 0.20	463
@@ -317,7 +318,7 @@ fullmoonplanet	own	3000
 lavajambosunplanet	1.0 0.62 0.22	5000
 lavaprominenceenvironment	own	600
 lavaprominencetriple	own	600
-otakingmagma	1.0 0.45 0.10	1500
+otakingmagma	1.0 0.40 0.10	-300
 koopashockwave	own	1200
 teresamansionglaringlightb	own	400
 tripodbosscore/core_v	own	479

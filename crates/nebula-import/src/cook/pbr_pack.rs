@@ -163,6 +163,8 @@ pub struct SkyStream {
 
 /// Takes each sky's texels as they are cooked, half a gigabyte of them at the most: no two skies are held at once.
 pub type TakeSky<'a> = dyn FnMut(SkyStream) -> Result<()> + 'a;
+/// Told the share of the section's skies done, 0 to 1; an error stops the cook.
+pub type Tell<'a> = dyn FnMut(f64) -> Result<()> + 'a;
 
 fn put_name(out: &mut Vec<u8>, name: &str) {
     let mut cell = [0u8; NAME];
@@ -807,8 +809,11 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let slot = s.texture[0];
     let named = if slot & NO_TEXTURE == NO_TEXTURE { None } else { Some(*maps.get((slot & NO_TEXTURE) as usize)?) };
     // The art as the cook split it: a paint's picture keeps its painted reflection (art_split::split_under).
-    let under = cooked.filter(|c| art.split.under_read && c.made.surface.metalness == 0.0);
-    let under = under.and_then(|_| reflection_level(laid, m, art.split).and_then(|level| art_split::split_under(m, level).ok()));
+    let under = cooked.filter(|c| (art.split.under_read || art.split.sunk) && c.made.surface.metalness == 0.0);
+    let under = under.and_then(|_| {
+        let level = reflection_level(laid, m, art.split)?;
+        if art.split.sunk { Some(art_split::at_level(m, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
+    });
     let split = under.as_ref().unwrap_or(art.split);
     let cooks = Art { laid, m, split };
 
@@ -1059,6 +1064,11 @@ fn row_on_paint(art: &Art, material: usize, row: ArtColour, drawn: &Colour) -> A
 #[path = "surface_census.rs"]
 mod surface_census;
 
+/// `f0=paint`: the metal's reflectance `f0` times the paint on each corner (Marble planet's gold frame, its ring red).
+fn own_by_paint(f0: [f32; 3]) -> ArtColour {
+    ArtColour { gain: [0.0; 3], base: f0.map(|v| encoded(f64::from(v)) as f32), vertex_on_base: true, ..ArtColour::MAP }
+}
+
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
 fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
@@ -1100,7 +1110,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         .zip(&made)
         .zip(&ir.materials)
         .map(|((split, made), m)| match (split, made) {
-            (Some(x), Some((_, s))) if (x.under_read || x.ramp) && s.metalness == 0.0 => {
+            (Some(x), Some((_, s))) if (x.under_read || x.ramp || x.sunk) && s.metalness == 0.0 => {
                 let level = reflection_level(laid, m, &x);
                 Some(if let Some(level) = level { art_split::at_level(m, x, level) } else { x })
             }
@@ -1124,6 +1134,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Some(_) => row_on_paint(&Art { laid, m, split }, i, s.art, &colour),
             None => colour.art,
         };
+        if row.set.f0_paint {
+            s.art = own_by_paint(s.f0);
+        }
         if let Some(tint) = row.set.tint {
             s.art = s.art.tinted(tint);
         }
@@ -1171,7 +1184,7 @@ impl Gathered {
             .map(|(i, m)| {
                 let split = art_split::split(m).ok()?;
                 let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
-                let level = if (split.under_read || split.ramp) && !metal { reflection_level(laid, m, &split) } else { None };
+                let level = if (split.under_read || split.ramp || split.sunk) && !metal { reflection_level(laid, m, &split) } else { None };
                 Some(if let Some(level) = level { art_split::at_level(m, split, level) } else { split })
             })
             .collect();
@@ -1425,6 +1438,8 @@ pub struct Report {
 pub struct Gathered {
     models: Vec<(String, u64, Vec<Made>)>,
     stages: BTreeSet<String>,
+    /// Stages of the tables whose files this disc does not carry (Gathered::lack): no sky record of theirs is made.
+    lacked: BTreeSet<String>,
     /// The files of the sky models the stages name.
     skies: BTreeMap<String, Vec<u8>>,
     /// The first model the tables do not know, and why: there is no section without it.
@@ -1529,14 +1544,28 @@ impl Gathered {
         self.tinted.extend(after.tinted);
     }
 
+    /// Says which stages the disc lacks files of (a trimmed or damaged copy): the section is made without them.
+    pub fn lack(&mut self, stages: impl IntoIterator<Item = String>) {
+        self.lacked.extend(stages);
+    }
+
     /// The section, each sky's texels to `take`.
     pub fn cook(self, tables: &Tables, side_most: usize, take: &mut TakeSky) -> Result<(Pack, Report)> {
+        self.cook_told(tables, side_most, take, &mut |_| Ok(()))
+    }
+
+    /// `cook`, telling `tell` the share done (0 to 1) as the skies' models are read and after each step of each sky; an
+    /// error from it stops the cook.
+    pub fn cook_told(self, tables: &Tables, side_most: usize, take: &mut TakeSky, tell: &mut Tell) -> Result<(Pack, Report)> {
         if let Some(why) = self.unknown {
             bail!("{why}");
         }
         let (mut pack, mut report) = (Pack::default(), Report::default());
         surfaces(&mut pack, &self.models, &mut report);
-        skies(&mut pack, &self.stages, &self.skies, tables, side_most, take, &mut report)?;
+        // What the disc lacks files of is left out of both, or the tables' check would refuse every stage's sky.
+        let stages: BTreeSet<String> = self.stages.difference(&self.lacked).cloned().collect();
+        let celestial: Vec<celestial::Stage> = tables.celestial.iter().filter(|s| !self.lacked.contains(&s.name)).cloned().collect();
+        skies(&mut pack, &stages, &celestial, &self.skies, side_most, take, tell, &mut report)?;
         pack.check()?;
         Ok((pack, report))
     }
@@ -1612,38 +1641,48 @@ fn skies_of(stages: &[Stage]) -> BTreeMap<Shared, Vec<&Stage>> {
     groups
 }
 
-/// How many skies a cook by these tables makes, for who tells how far it is.
-pub fn sky_count(tables: &Tables) -> usize {
-    skies_of(&tables.celestial).len()
-}
-
 /// Every sky's cube and every stage's record.
+/// The share of the skies' time their models' reading takes, before the first sky (one timed import, row 588).
+const SKY_PREPARATION: f64 = 0.2;
+
+#[allow(clippy::too_many_arguments)]
 fn skies(
     pack: &mut Pack,
     stages: &BTreeSet<String>,
-    models: &BTreeMap<String, Vec<u8>>,
-    tables: &Tables,
+    celestial: &[celestial::Stage],
+    files: &BTreeMap<String, Vec<u8>>,
     side_most: usize,
     take: &mut TakeSky,
+    tell: &mut Tell,
     report: &mut Report,
 ) -> Result<()> {
     let read = |(name, bytes): (&String, &Vec<u8>)| -> Result<(String, ModelIr)> {
         Ok((name.clone(), model_ir::read_file(bytes, model_ir::Source::of(bytes), &mut Stats::default()).with_context(|| name.clone())?))
     };
-    let models: BTreeMap<String, ModelIr> = models.iter().map(read).collect::<Result<_>>()?;
-    let laid: BTreeMap<&str, Laid> = models.iter().map(|(n, ir)| Ok((n.as_str(), Laid::new(ir).with_context(|| n.clone())?))).collect::<Result<_>>()?;
+    let steps = (2 * files.len()).max(1) as f64;
+    let mut models: BTreeMap<String, ModelIr> = BTreeMap::new();
+    for file in files {
+        let (name, ir) = read(file)?;
+        models.insert(name, ir);
+        tell(SKY_PREPARATION * models.len() as f64 / steps)?;
+    }
+    let mut laid: BTreeMap<&str, Laid> = BTreeMap::new();
+    for (n, ir) in &models {
+        laid.insert(n.as_str(), Laid::new(ir).with_context(|| n.clone())?);
+        tell(SKY_PREPARATION * (models.len() + laid.len()) as f64 / steps)?;
+    }
     let model = |name: &str| laid.get(name).with_context(|| format!("the disc has no sky {name}"));
     let mut bodies = SkyBodies::new();
-    for p in tables.celestial.iter().flat_map(|s| &s.bodies).filter_map(|b| b.painted.as_ref()) {
+    for p in celestial.iter().flat_map(|s| &s.bodies).filter_map(|b| b.painted.as_ref()) {
         let sky = model(&p.model)?;
         if let Some(seen) = sky.ir.materials.iter().position(|m| m.name == p.material).and_then(|i| celestial::seen(sky, i)) {
             bodies.insert(p.clone(), seen);
         }
     }
-    let faults = celestial::faults(&tables.celestial, stages, &bodies);
+    let faults = celestial::faults(celestial, stages, &bodies);
     ensure!(faults.is_empty(), "{}", faults.join("\n"));
 
-    let groups = skies_of(&tables.celestial);
+    let groups = skies_of(celestial);
     // A sky is called by its outermost model, and numbered where two would be alike.
     let mut names: BTreeMap<String, &Shared> = BTreeMap::new();
     for key in groups.keys() {
@@ -1652,16 +1691,21 @@ fn skies(
         names.insert(called, key);
     }
     let mut rows: BTreeMap<String, StageRow> = BTreeMap::new();
-    for (called, key) in names {
+    let count = names.len().max(1) as f64;
+    for (nth, (called, key)) in names.into_iter().enumerate() {
+        // Where the bar stands after `part` of this sky.
+        let at = |part: f64| SKY_PREPARATION + (1.0 - SKY_PREPARATION) * (nth as f64 + part) / count;
         let parts: Vec<(&str, &Laid)> = key.0.iter().map(|m| Ok((m.as_str(), model(m)?))).collect::<Result<_>>()?;
         let drawn = Drawn::new(&parts);
         let (under, side) = (&groups[key], drawn.side());
         let mut sky = drawn.cook(under[0], side.min(side_most));
+        tell(at(0.55))?;
         let own = sky.stars.len();
         let faint = sky.add_faint_stars(star_seed(under[0]));
         report.skies.push((called.clone(), side, own, faint));
         let number = pack.skies.len() as u32;
         let levels = sky.levels();
+        tell(at(0.7))?;
         let finder = levels.iter().find(|l| l.side <= SKY_SUN_SIDE);
         for s in under {
             // Over the stage's horizon, turned as its sky: its suns light from above its ground's plane.
@@ -1681,9 +1725,11 @@ fn skies(
             let record = celestial::record(s, Some(number), &bodies).map_err(anyhow::Error::msg)?;
             rows.insert(s.name.clone(), StageRow { name: s.name.clone(), sky: stage_sky(s, Some(&levels), &record), celestial: Box::new(record) });
         }
+        tell(at(0.85))?;
         take(pack.add_sky(&called, &levels))?;
+        tell(at(1.0))?;
     }
-    for s in tables.celestial.iter().filter(|s| s.sky.is_empty()) {
+    for s in celestial.iter().filter(|s| s.sky.is_empty()) {
         let record = celestial::record(s, None, &bodies).map_err(anyhow::Error::msg)?;
         rows.insert(s.name.clone(), StageRow { name: s.name.clone(), sky: stage_sky(s, None, &record), celestial: Box::new(record) });
     }
@@ -1928,6 +1974,16 @@ mod tests {
         let (lit, shade) = (painted.at([1.0; 3], [1.0; 3]).map(materials_table::encoded), painted.at([1.0; 3], [0.4; 3]).map(materials_table::encoded));
         assert!((0..3).all(|k| lit[k] >= f64::from(plain.gain[k]) - 1e-3 && shade[k] <= f64::from(plain.gain[k]) + 1e-3), "{lit:?} {shade:?} about {:?}", plain.gain);
         assert!(lit[2] > shade[2] + 0.1, "{lit:?} {shade:?}");
+    }
+
+    /// Marble planet's frame draws a gold reflection alone: by `f0=paint` it is the metal's gold on a white corner and
+    /// redder on an orange one, never the black its art is.
+    #[test]
+    fn a_metal_by_its_paint_is_never_black() {
+        let art = own_by_paint([1.0, 0.66, 0.15]);
+        let (white, orange) = (art.at([1.0; 3], [1.0; 3]), art.at([1.0; 3], [1.0, 0.36, 0.0]));
+        assert!(white[0] > 0.9 && (white[1] - 0.66).abs() < 0.02 && (white[2] - 0.15).abs() < 0.02, "{white:?}");
+        assert!(orange[0] > 0.9 && orange[1] < 0.2 && orange[2] < 0.01, "{orange:?}");
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains
