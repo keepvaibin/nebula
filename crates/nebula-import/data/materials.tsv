@@ -5,7 +5,8 @@
 # signature    sixteen hex digits
 # only         empty: every surface of the signature; else the one model, or the one model/material, the row is for
 # substance    a row of substances.tsv
-# set          what it changes of the substance: rough= coat= under=r,g,b (a colour under a grey picture) tint=r,g,b albedo=r,g,b through=r,g,b emission= f0=art wet=mask proxy=...
+# set          what it changes of the substance: rough= coat= under=r,g,b (a colour under a grey picture) tint=r,g,b albedo=r,g,b through=r,g,b emission= f0=art wet=mask
+#              thick=KIND:HOLLOW:RIDGE (slime mud dark-matter lava lava-crust; how light its picture is in its hollows and on its ridges: rt_thick.hlsli) proxy=...
 # state        proposed, or verified: the surface was looked at on its contact sheet
 # reason       why, where it is not plain from the art; "C-nn:" in front excuses the row from that rule alone
 # seen on      a model/material that has it, and how many more
@@ -630,7 +631,7 @@ signature	only	substance	set	state	reason	seen on
 2db4418c703e52a4		rock		verified		tombspiderplanet/RockMat2_v +4
 2dce75c6c4798c6a		wood		verified		diskgardenplanet/Wood_v
 2ddd4deaa10f9828		fruit-skin		verified		cocotree/CocoTree_Coconut_Mat_v
-2de1ac1a6fe53a7a		slime		verified		minicubebubbleexlv1galaxy/numa_v
+2de1ac1a6fe53a7a		slime	thick=slime:1:0.15	verified		minicubebubbleexlv1galaxy/numa_v
 2decaffad0da019c		brick		verified		koopavs1partsbattlestage/koopa02_v +1
 2e0898f4430827b3		wood-varnished		verified	its picture is mostly wood; its gold trim is painted on it	teresamansioncandlestand/komonoS_v +1
 2e59f8aef02b8801		sky		verified		aurorasky/UniMat_v
@@ -1483,7 +1484,7 @@ signature	only	substance	set	state	reason	seen on
 689cd6b0d2583693		chitin		verified		shellfish/ShellFishBodyUra_m1_v +1
 68c367f607caa294		rubber		verified		cannonstormspaceshipplanet/cable_v
 68c367f607caa294	cannonstormspaceshipplanet/cable_v	rubber		verified	C-05: one side is painted darker than the four stops a gain may lift
-68d73cf16d1aef65		slime		verified		asteroidblockplanet/Marsh_v +1
+68d73cf16d1aef65		slime	thick=slime:1:0.15	verified		asteroidblockplanet/Marsh_v +1
 68d8e985641a0e64		leaf		verified		coconuttree/LeafMat_v
 68dbf3479b74d2cb		brick		verified		astrodomewell/jimen_v
 68ddb378d3d51ad0		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanetlow/BeanFace_low_v +2
@@ -1904,7 +1905,7 @@ signature	only	substance	set	state	reason	seen on
 862cc8fba49428f6		painted-metal		verified		togebegoman/lambert80_v
 863b209b7ec6e17d		painted-metal		verified		killergunnersingle/KillerGunnerMat_v(2)
 868e263685c19477		feather		verified		seagull/Kamome_m_v
-86907e80dfdd0c93		mud-wet	wet=mask	verified	its painted gloss is where the mud is wet and the rest is dry soil	peanutmudplanet/MudMat_v
+86907e80dfdd0c93		mud-wet	wet=mask thick=mud:0.19:0.35	verified	its painted gloss is where the mud is wet and the rest is dry soil	peanutmudplanet/MudMat_v
 869634ff0b8aa81e		eye		verified		metbo/EyeMat_v
 86a700bf60a8eebb		steel		verified		heavensdoorinsideplanet/metalwall_v +1
 86ab032925ca4838		snow		verified		snowman/SnowManBodyMat_v +1

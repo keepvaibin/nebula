@@ -36,20 +36,23 @@ struct ThickKind {
     float swell;     // units: the height of each of the swell's seven waves over its own wave number (thick_swell)
     float length_;   // units: the longest wave
     float seconds;   // the slowest wave's time up and down
+    float repeat;    // units: a picture laid finer than this has its relief and its swell lowered with it (a miniature)
     float carry;     // how far the swell carries the picture along, times its height
 };
 inline ThickKind thick_kind_of(uint kind) {
     ThickKind k;
     k.relief = 13.0f;
     k.finest = 2.0f;
-    k.slopes = 500.0f;
+    k.slopes = 190.0f;
     k.swell = 5.0f;
     k.length_ = 1500.0f;
     k.seconds = 17.0f;
+    k.repeat = 800.0f;
     k.carry = 2.5f;
     if (kind == kThickMud) {
         k.relief = 9.0f;
-        k.slopes = 700.0f;
+        k.finest = 1.0f;
+        k.slopes = 60.0f;
         k.swell = 3.0f;
         k.length_ = 1300.0f;
         k.seconds = 26.0f;
@@ -240,7 +243,11 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
     ThickLook l = thick_flat(p);
     const uint named = thick_kind(p.word);
     if (named != kThickNone) {
-        const ThickKind kind = thick_kind_of(named);
+        ThickKind kind = thick_kind_of(named);
+        const float density = 0.5f * (dot(p.over_u, p.over_u) + dot(p.over_v, p.over_v));
+        const float fit = saturate(1.0f / (kind.repeat * sqrt(max(density, 1e-20f))));
+        kind.relief *= fit;
+        kind.swell *= fit;
         const ThickSteps foot = thick_steps(p);
         const ThickSwell swell = thick_swell(kind, p.place, p.smooth_, foot.across, foot.along, p.seconds);
         // The picture came from where the swell carried it.
@@ -265,7 +272,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         const float3 rise = (p.over_u * r.slope.x + p.over_v * r.slope.y) * kind.relief + swell.rise;
         l.normal = normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_)));
         // Slopes a repeat to slopes a unit, each way of the map by its own.
-        const float unit = 0.5f * (dot(p.over_u, p.over_u) + dot(p.over_v, p.over_v)) * kind.relief * kind.relief;
+        const float unit = density * kind.relief * kind.relief;
         l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(lod - kind.finest));
         const float up = dot(p.sun, p.facet);
         if (whole && up > 0.0f) {
