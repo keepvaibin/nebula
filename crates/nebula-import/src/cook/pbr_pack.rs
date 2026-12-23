@@ -367,6 +367,8 @@ impl Pack {
         for (n, r) in self.records.iter().enumerate() {
             let held = |w: u32| w & NO_TEXTURE == NO_TEXTURE || ((w & NO_TEXTURE) as usize) < self.maps.len();
             ensure!(r.words[11..15].iter().all(|&w| held(w)), "record {n} names a map the table does not hold");
+            let height = r.words[15] as u16;
+            ensure!(height == materials_table::NO_HEIGHT || usize::from(height) < self.maps.len(), "record {n} names a height the table does not hold");
         }
         ensure!(self.uses.windows(2).all(|w| (w[0].model, w[0].material) < (w[1].model, w[1].material)), "the uses are out of their order");
         ensure!(self.uses.iter().all(|u| (u.record as usize) < self.records.len()), "a material of a record that is not there");
@@ -1075,6 +1077,8 @@ struct Made {
     surface: materials_table::Surface,
     /// What each map of `surface` is: the two hashes of its record.
     maps: [Option<[u64; 2]>; 4],
+    /// What its height map is, likewise.
+    height: Option<[u64; 2]>,
     fit: Fit,
     /// Dark paint on its corners (paint_is_dark).
     painted: bool,
@@ -1199,6 +1203,21 @@ fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast
     let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
+}
+
+/// `relief=warp`: the map that warps the material's reflections, as the relief of `s`, `units` from its lowest to its
+/// highest with its mean on the mesh: its slot. The height lies by the colour map's coordinate and wraps: None where no
+/// picture warps, and where the surface has no colour map or one that lies by another coordinate.
+fn relief(laid: &Laid, m: &model_ir::MaterialIr, s: &mut materials_table::Surface, units: f32) -> Option<u32> {
+    let &[coord, map, ..] = m.warp_orders.first()?;
+    let source = m.coords.get(usize::from(coord))?.source;
+    let (picture, wrap) = laid.picture(m, map)?;
+    let colour = s.texture[0];
+    if colour & NO_TEXTURE == NO_TEXTURE || colour & !NO_TEXTURE != texture_slot(0, source.checked_sub(4)?.min(7), wrap) {
+        return None;
+    }
+    s.height = materials_table::Height { slot: u16::from(map), scale: units, mid: picture.mean[0] as f32, mode: materials_table::HeightMode::Parallax };
+    Some(u32::from(map))
 }
 
 /// The material's own first picture read by a coordinate of the mesh, held as the record's map with its light and dark
@@ -1336,6 +1355,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
             Some([long(record, 32), long(record, 40)])
         };
+        let height = row.set.relief.and_then(|units| relief(laid, m, &mut s, units)).and_then(hashes);
         let mut maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
         // A thick liquid whose lines the game draws on another layer: their picture is in the emission's place, on the
         // mesh's first coordinate and repeated, until the model's pictures are finished (lines_given). It must give no
@@ -1362,7 +1382,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
-        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted, shines });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, height, fit: colour.fit, painted, shines });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
@@ -1919,7 +1939,7 @@ pub fn gather(disc: &Path, tables: &Tables) -> Result<Gathered> {
 /// The record table: one record for every one that is different, by signature and then by words.
 fn surfaces(pack: &mut Pack, made: &[(String, u64, Vec<Made>)], report: &mut Report) {
     let each = || made.iter().flat_map(|(model, key, made)| made.iter().map(move |m| (model, *key, m)));
-    let maps: BTreeSet<[u64; 2]> = each().flat_map(|(_, _, m)| m.maps).flatten().collect();
+    let maps: BTreeSet<[u64; 2]> = each().flat_map(|(_, _, m)| m.maps.into_iter().chain([m.height])).flatten().collect();
     pack.maps = maps.into_iter().collect();
     let record = |m: &Made| -> SurfaceRecord {
         let mut s = m.surface;
@@ -1928,6 +1948,10 @@ fn surfaces(pack: &mut Pack, made: &[(String, u64, Vec<Made>)], report: &mut Rep
                 Some(n) => *slot & !NO_TEXTURE | n as u32,
                 None => NO_TEXTURE,
             };
+        }
+        if s.height.slot != materials_table::NO_HEIGHT {
+            let named = m.height.and_then(|h| pack.maps.binary_search(&h).ok()).and_then(|n| u16::try_from(n).ok());
+            s.height.slot = named.unwrap_or(materials_table::NO_HEIGHT);
         }
         SurfaceRecord::pack(&s)
     };
@@ -2164,7 +2188,7 @@ pub(super) mod tests {
         let thick = Some(materials_table::Thick { kind: materials_table::ThickKind::DarkMatter, hollow: 1.0, ridge: 0.47 });
         let slot = texture_slot(0, 0, [1, 1]);
         let surface = materials_table::Surface { thick, art: ArtColour::even([0.03, 0.02, 0.04]), texture: [NO_TEXTURE, NO_TEXTURE, NO_TEXTURE, slot], ..Default::default() };
-        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false };
+        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], height: None, fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false };
         assert!(has_lines_elsewhere(&body));
 
         let mut one = body.clone();
@@ -2216,7 +2240,7 @@ pub(super) mod tests {
             let texture = [slot, slot, NO_TEXTURE, if light { slot } else { NO_TEXTURE }];
             let surface = materials_table::Surface { texture, cover, art: ArtColour::MAP, ..Default::default() };
             let own = maps[usize::from(map)];
-            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false }
+            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], height: None, fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false }
         };
 
         let mut gathered = Gathered::default();
@@ -2316,7 +2340,7 @@ pub(super) mod tests {
         let posed = debake::Posed { positions: corners.map(|c| c.map(|v| v * f64::from(r))).to_vec(), normals: corners.to_vec(), indices };
         let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
         let surface = materials_table::Surface { scatter, transport, ..Default::default() };
-        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false }])[0]
+        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], height: None, fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false }])[0]
     }
 
     #[test]
@@ -2735,6 +2759,22 @@ pub(super) mod tests {
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
         assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
+        // The same map as the relief: its mean on the mesh, by the colour's own coordinate or not at all.
+        let mut skin = materials_table::Surface { art, ..Default::default() };
+        assert!(relief(&laid, &ir.materials[0], &mut skin, 32.0).is_none() && skin.height.slot == materials_table::NO_HEIGHT, "no colour map to lie by");
+        skin.texture[0] = slot;
+        assert_eq!(relief(&laid, &ir.materials[0], &mut skin, 32.0), Some(0));
+        assert!(skin.height.scale == 32.0 && (f64::from(skin.height.mid) - mean[0]).abs() < 1e-5, "{:?} {mean:?}", skin.height);
+        let made = |height| Made { material: 0, signature: 1, surface: skin, maps: [Some([9, 9]), None, None, None], height, fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false };
+        let mut pack = Pack::default();
+        surfaces(&mut pack, &[("slab".into(), 1, vec![made(Some([4, 4]))])], &mut Report::default());
+        let shown = pack.records[0].unpack();
+        assert_eq!((pack.maps.clone(), shown.texture[0] & NO_TEXTURE, shown.height.slot), (vec![[4, 4], [9, 9]], 1, 0), "its height is named in the pack's maps, beside its colour");
+        let mut bare = Pack::default();
+        surfaces(&mut bare, &[("slab".into(), 1, vec![made(None)])], &mut Report::default());
+        assert_eq!(bare.records[0].unpack().height.slot, materials_table::NO_HEIGHT, "a height that is no picture of the model's is none");
+        skin.texture[0] = slot ^ 1 << 20;
+        assert!(relief(&laid, &ir.materials[0], &mut skin, 32.0).is_none(), "a colour that lies by another coordinate");
         // Its own picture as grain, from a record that held one flat colour: the mean still shows it.
         let mut own = ir.materials[0].clone();
         own.pixel_stage_count = 1;

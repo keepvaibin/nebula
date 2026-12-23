@@ -631,7 +631,7 @@ mod tests {
             let mut surface = super::super::super::materials_table::Surface::default();
             surface.texture[0] = texture;
             surface.art.vertex_on_map = vertex;
-            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], fit: super::super::Fit { off: 0.0, map: true, vertex }, painted: false, shines: false }]
+            vec![Made { material: 0, signature: 0, surface, maps: [None; 4], height: None, fit: super::super::Fit { off: 0.0, map: true, vertex }, painted: false, shines: false }]
         };
         let kept = |made: &[Made], done: &[u32]| {
             let mut stops = vec![vec![1.0; 4]];
