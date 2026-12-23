@@ -496,6 +496,14 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
     const uint index = pbr_texture_index(word);
     float4 read = none;
     [branch] if (index != kPbrNoTexture) {
+        // A made picture over several tiles of the coordinate (art=still: bricks and the arrows over them) says wrap 3
+        // that way, and the coordinate's bits the tiles less one: read over that many, repeated.
+        uint2 wraps = pbr_texture_wraps(word);
+        const float tiled = float(pbr_texture_coordinate(word) + 1u);
+        const float2 per = select(wraps == 3u, float2(tiled, tiled), float2(1.0f, 1.0f));
+        uv /= per;
+        steps /= per.xyxy;
+        wraps = select(wraps == 3u, uint2(1u, 1u), wraps);
         uint width, height;
         g_textures[NonUniformResourceIndex(index)].GetDimensions(width, height);
         const float2 size = float2(width, height);
@@ -510,7 +518,6 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
         const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
         // A footprint within a texel is one read, however long it is.
         const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;
-        const uint2 wraps = pbr_texture_wraps(word);
         float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < min(reads, taps); ++k) {
             const float2 here = uv + axis * ((float(k) + 0.5f) / float(reads) - 0.5f);
@@ -982,8 +989,23 @@ float3 rt_air_share(float s, float3 v) {
 // ---- What a hit sends back.
 // Its own light, for a ray that looks; a ray that lights something takes a listed glow's through the lamps alone, never
 // again by meeting it, and none at all where the glows light nothing (kRtNoGlowLight: rt-no-glow's matched captures).
+// What a sea of lava or a sun gives to other things (a hot area light) is bounded, however bright it is seen: at most
+// kRtSeaGives of the stage's white in luminance, and in the orange a black body near 1500 K shows on a camera (kRtSeaHue,
+// of luminance 1). Its own radiance (2.75 of white at Freezeflame) flooded the cave's stone and Mario salmon pink.
+static const float kRtSeaGives = 0.25f;
+static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
+float3 rt_sea_given(float3 emission) {
+    return kRtSeaHue * min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives);
+}
 float3 rt_hit_emission(RtHit h, bool lighting) {
-    return lighting && (h.listed || (g_more.z & kRtNoGlowLight) != 0u) ? float3(0.0f, 0.0f, 0.0f) : h.emission;
+    if (!lighting) {
+        return h.emission;
+    }
+    if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
+    return sea ? rt_sea_given(h.emission) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
