@@ -1335,8 +1335,8 @@ signature	only	substance	set	state	reason	seen on
 5e05bcd377fbec82		brick		verified		koopastatue/StatueStone_v +2
 5e061a03ddd8600d		eye		verified		trickrabbit/TrickRabbitEye_m_v +1
 5e2bcd89fdac1b94		steel		verified		biribiribegomanspikepistona/MetalMat_v +15
-5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
-5e2bcd89fdac1b94	lavabegomanufoplanet/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
+5e2bcd89fdac1b94	lavabegomanufoplanetmiddle/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	the Dreadnought's saucer: the dark mirroring steel of Battlerock's saucers, its painted plates and rivets kept
+5e2bcd89fdac1b94	lavabegomanufoplanet/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	the Dreadnought's saucer: the dark mirroring steel of Battlerock's saucers, its painted plates and rivets kept
 5e2bcd89fdac1b94	ufobattlestagec/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	Battlerock's great saucers: the dark steel of the small ones beside them, with sharp mirrors; as brushed steel they stood near white
 5e2bcd89fdac1b94	ufobattlestaged/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	Battlerock's great saucers: the dark steel of the small ones beside them, with sharp mirrors; as brushed steel they stood near white
 5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	Battlerock's great saucers: the dark steel of the small ones beside them, with sharp mirrors; as brushed steel they stood near white
@@ -2208,7 +2208,7 @@ signature	only	substance	set	state	reason	seen on
 98391973e7e14ccb		painted-metal		verified	its art is dark teal: paint	ufobluestarcupsule/InnerMat_v
 98517640f31af2fd		painted-metal		verified		spinleverswitch/Bolt03_v +3
 98519134e846f240		painted-metal		verified		screwswitchreverse/Screw1_v
-98795aedbf845e11		steel-brushed		verified	the saucer: bare brushed steel, mirroring	lavabegomanufoplanetlow/MetalMat
+98795aedbf845e11		steel	f0=art rough=0.08 tint=0.063,0.065,0.072	verified	the Dreadnought's saucer: the dark mirroring steel of Battlerock's saucers, its painted plates and rivets kept	lavabegomanufoplanetlow/MetalMat
 988606e895ab7e01		plastic		verified		floaterlandpartsframe/___e___A__1_ +4
 988dccb1e564a5b9		ghost		verified		teresaracer/body_m_v
 989256b41ab11c0b		painted-metal		verified		bosscrabcannonswitch/Switch +1
@@ -3573,7 +3573,7 @@ f1029c816c76db00		glass-pane		verified		astrodomekitchen/Window01_v
 f1029c816c76db00	astrodomekitchen/Window01_v	lacquer		verified	a window with nothing modelled behind it (rt_census.rs BACKED_WINDOWS), drawn opaque: a clear coat over its pale pane, no glass
 f102a755c0244967		paint-matte		verified		neostarmanfort/Yellow_v
 f12c6075a49bbce5		brick		verified		diskgardenplanet/StoneWall2Mat_v
-f132526a097ae05b		painted-metal		verified		metbo/MetMat_v
+f132526a097ae05b		steel	f0=art rough=0.22 tint=0.12,0.125,0.14	verified	the Goombeetle's helmet: dark steel with true reflections, its painted plates and rivets its mirror's colour	metbo/MetMat_v
 f1722ea979ecbc2f		steel		verified		astrodomemachine/BoltMat_v +1
 f1859ee96ecdc536		lacquer		verified	a window with nothing modelled behind it, drawn opaque: a clear coat, no glass	lavabegomanplanetlow/WindowMat +1
 f1cbbf73d6438420		painted-metal		verified		mechanickoopamini/BodyMat2_v
