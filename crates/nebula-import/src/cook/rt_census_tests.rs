@@ -1445,6 +1445,11 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("{model} {:?}: not a collectible's glint", glows.get(model)));
         }
     }
+    for key in RAILS {
+        if !glows.get(key).is_some_and(|g| (RAIL.0..=RAIL.1).contains(g)) {
+            faults.push(format!("{key} {:?}: not an electric rail's faint light", glows.get(key)));
+        }
+    }
     for (key, least) in HERO_LIGHTS {
         if !glows.get(key).is_some_and(|g| *g >= least) {
             faults.push(format!("{key} {:?}: under its {least} cd", glows.get(key)));
