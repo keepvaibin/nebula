@@ -26,13 +26,14 @@ inline uint thick_kind(uint height_word) {
     return (height_word & 0xFFFFu) == 0xFFFFu ? (height_word >> 16u) & 15u : kThickNone;
 }
 
-// What a kind is. The physics says what moves how (D:/NebulaWork/g7/notes/THICK-RESEARCH.md): in a thick liquid a hump shorter
-// than 2 pi (0.58 nu^2 / g)^(1/3) does not run as a wave but sinks where it stands, the longer ones first; so the swell here
-// rises and sinks in place, has no short waves, and is the slower the thicker. How high it is, is chosen to be seen.
+// What a kind is. From the physics (D:/NebulaWork/g7/notes/THICK-RESEARCH.md): in a thick liquid a hump shorter than
+// 2 pi (0.58 nu^2 / g)^(1/3) does not run as a wave but sinks where it stands, so the swell here has no short waves and rises
+// and sinks in place. How long its waves are, how slow and how high is chosen for the eye: slower the thicker, and slight.
 struct ThickKind {
     float relief;    // units from its hollows to its ridges
     float finest;    // the finest level of its picture the relief is read at: how round its ridges are
     float slopes;    // its picture's squared slope at that level, the mean over it (heights of 0 to 1 a repeat)
+    float2 fades;    // how its levels past the finest lose that slope (thick_slopes_kept)
     float swell;     // units: the height of each of the swell's seven waves over its own wave number (thick_swell)
     float length_;   // units: the longest wave
     float seconds;   // the slowest wave's time up and down
@@ -44,6 +45,7 @@ inline ThickKind thick_kind_of(uint kind) {
     k.relief = 13.0f;
     k.finest = 2.0f;
     k.slopes = 190.0f;
+    k.fades = float2(1.9f, 0.45f);  // measured on the swamp's picture
     k.swell = 5.0f;
     k.length_ = 1500.0f;
     k.seconds = 17.0f;
@@ -65,14 +67,20 @@ inline ThickKind thick_kind_of(uint kind) {
         k.seconds = 23.0f;
     }
     if (kind == kThickLava) {
-        k.relief = 14.0f;
-        k.swell = 3.5f;
+        k.relief = 16.0f;
+        k.finest = 1.0f;
+        k.slopes = 150.0f;
+        k.fades = float2(0.3f, 0.25f);  // both on LavaSun's height
+        k.swell = 4.0f;
         k.length_ = 1700.0f;
-        k.seconds = 32.0f;
+        k.seconds = 30.0f;
         k.carry = 2.0f;
     }
     if (kind == kThickLavaCrust) {
         k.relief = 18.0f;
+        k.finest = 1.0f;
+        k.slopes = 150.0f;
+        k.fades = float2(0.3f, 0.25f);
         k.swell = 2.0f;
         k.length_ = 2400.0f;
         k.seconds = 48.0f;
@@ -114,6 +122,25 @@ inline ThickLook thick_flat(ThickPlace p) {
     l.shade = 1.0f;
     l.slope_lost = 0.0f;
     return l;
+}
+
+// What the look does to the surface's own paint, after its maps are read at `l.uv`: colour linear. Dark matter alone: the game
+// draws its lines on flat layers over a black body; here they are the body's ridges, and it is as wet as slime.
+static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
+static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
+struct ThickPaint {
+    float3 colour;
+    float rough;
+};
+inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough) {
+    ThickPaint p;
+    p.colour = colour;
+    p.rough = rough;
+    if (thick_kind(word) == kThickDarkMatter) {
+        p.colour = lerp(kThickDarkBody, kThickDarkRidge, l.height * l.height);
+        p.rough = 0.16f;
+    }
+    return p;
 }
 
 // ---- The swell: seven waves that stand, each along a way of its own through the world, so that a floor, a wall and a ball
@@ -213,9 +240,9 @@ inline ThickRelief thick_relief(Field field, uint word, float2 uv, float lod) {
     }
     return r;
 }
-// What a level `over` steps past the finest keeps of the relief's squared slope (measured on the swamp's picture).
-inline float thick_slopes_kept(float over) {
-    return exp2(-(1.9f + 0.45f * over) * over);
+// What a level `over` steps past the finest keeps of the relief's squared slope.
+inline float thick_slopes_kept(float2 fades, float over) {
+    return exp2(-(fades.x + fades.y * over) * over);
 }
 
 // The surface's footprint on it: a step across the look and one along it, units.
@@ -235,7 +262,7 @@ inline ThickSteps thick_steps(ThickPlace p) {
 }
 
 static const uint kThickLooks = 3u;       // how often the look is taken to the relief under it
-static const float kThickSlant = 0.42f;   // a grazing look moves over the relief no farther than this lets it (Welsh 2004)
+static const float kThickSlant = 0.42f;   // added to the look's slant: a grazing one moves over the relief no farther than this lets it
 static const uint kThickShadeSteps = 5u;
 
 template <typename Field>
@@ -273,7 +300,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         l.normal = normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_)));
         // Slopes a repeat to slopes a unit, each way of the map by its own.
         const float unit = density * kind.relief * kind.relief;
-        l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(lod - kind.finest));
+        l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(kind.fades, lod - kind.finest));
         const float up = dot(p.sun, p.facet);
         if (whole && up > 0.0f) {
             // The ridges between here and the sun: how far the highest stands over the way to it.

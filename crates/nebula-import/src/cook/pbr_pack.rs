@@ -515,6 +515,10 @@ const FIT_POINTS: usize = 1024;
 const FIT_WORTH: f64 = 0.005;
 /// Two fits this near each other are alike: the one that shows more of its map is taken.
 const FIT_ALIKE: f64 = 0.001;
+/// What colour a record adds that its art has not (the mean of its channels' spread past the art's own, over the art's mean luminance)
+/// counts this much beside the luminance it is off by. By luminance alone a blue costs next to nothing: Bonefin's coast, grey stone
+/// whose stages take a half off, was held by a form that left the dark of it vivid blue.
+const FIT_STAIN: f64 = 0.5;
 /// Paint on a mesh's corners this dark (the mean gain that takes it out, in stops: one and a half times) is not left to
 /// a record's own colour: the record reads the corners' colour, where the gains reach it (held_stops).
 const PAINT_DARK: f64 = 0.585;
@@ -550,10 +554,40 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
     [gain, alone(bb, by - gain * ab)]
 }
 
+/// A paint's split `x` with its painted reflections at `level` (art_split::at_level). One whose stages take a half off is read there with
+/// its reflections in, which saves a paint that stands on them; Bonefin's coast stands on its corners' colour, and read so it was
+/// black but for a blue the half leaves. Over the mesh the brighter of the two readings is the paint.
+fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Split, level: f64) -> Split {
+    if !x.sunk {
+        return art_split::at_level(m, x, level);
+    }
+    let bright = |split: &Split| {
+        let art = Art { laid, m, split };
+        let (points, _) = art.points(material, 256);
+        points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>()
+    };
+    let raised = art_split::at_level(m, x, level);
+    match art_split::split_under(m, level) {
+        Ok(plain) if bright(&plain) > bright(&raised) => plain,
+        _ => raised,
+    }
+}
+
+fn three_luma(c: [f64; 4]) -> f64 {
+    luma([c[0], c[1], c[2]].map(|v| srgb_to_linear(v.clamp(0.0, 1.0))))
+}
+
+/// Whether a coordinate is one of the mesh's own. The game makes others from the place, the normal or a colour; a record reads its map
+/// by the mesh's own alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp laid it
+/// round them by the mesh's coordinates: half yellow, half black.
+fn lies_on_the_mesh(m: &model_ir::MaterialIr, coord: u8) -> bool {
+    m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source))
+}
+
 /// Whether a map of an art is a picture on the surface: its texels differ (Picture::varies), and the mesh says where they lie. One
 /// read by the normal or the look is a reflection: a record reads its map by the mesh's own coordinates alone.
 fn pictures(laid: &Laid, m: &model_ir::MaterialIr, map: u8, coord: u8) -> bool {
-    m.coords.get(usize::from(coord)).is_some_and(|c| (4..=11).contains(&c.source)) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
+    lies_on_the_mesh(m, coord) && laid.picture(m, map).is_some_and(|(p, _)| p.varies())
 }
 
 /// Water shows what lies under and over it by its own optics; its art is the console's foam and shine, read where it has a
@@ -672,6 +706,15 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         });
         each.sum::<f64>() / whole
     };
+    let spread = |c: &V3| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    let stain_of = |texels: Option<&[V3]>, own: ArtColour| -> f64 {
+        let each = target.iter().enumerate().map(|(n, t)| {
+            let texel = texels.map_or([1.0; 3], |x| x[n]);
+            let c = if lit { own.at(texel, vertex[n]) } else { own.light_at(texel, vertex[n]) };
+            (spread(&c) - spread(t)).max(0.0)
+        });
+        each.sum::<f64>() / whole
+    };
     // Every form of a record's art over the texels of one map at one strength, and what each leaves out.
     let forms = [(false, false, false), (true, false, false), (false, false, true), (true, false, true), (false, true, true), (true, true, true)];
     let each_form = |map: Option<&[V3]>, detail: f32, told: &mut dyn FnMut(f64, ArtColour, bool)| {
@@ -698,12 +741,19 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         }
     };
     let mut best: Option<(f64, Colour)> = None;
+    #[cfg(test)]
+    tests::FORMS.with(|f| f.borrow_mut().push((String::new(), None, 0.0, 0.0, ArtColour::MAP)));
     for map in std::iter::once(None).chain(maps.iter().copied().map(Some)) {
         let texels = map.map(texels_of);
+        let held = made.is_some() || map.is_none_or(|(_, coord)| lies_on_the_mesh(art.m, coord));
         each_form(texels.as_deref(), 1.0, &mut |off, own, base| {
             let vertex = own.vertex_on_map || own.vertex_on_base;
-            let cost = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
-            if !matches!(&best, Some(b) if b.0 <= cost) {
+            let plain = off + FIT_WORTH * f64::from(u8::from(map.is_some()) + u8::from(vertex) + u8::from(base));
+            let stain = stain_of(texels.as_deref(), own);
+            let cost = plain + FIT_STAIN * stain;
+            #[cfg(test)]
+            tests::FORMS.with(|f| f.borrow_mut().push((art.m.name.clone(), map, plain, if held { stain } else { f64::MAX }, own)));
+            if held && !matches!(&best, Some(b) if b.0 <= cost) {
                 best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, fit: Fit { off, map: map.is_some(), vertex } }));
             }
         });
@@ -723,18 +773,24 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     // By what the record holds of it: a map that hardly changes under the points can be told from the base only by numbers
     // past the record's (8 at the most).
     let held = |own: ArtColour| SurfaceRecord::pack(&materials_table::Surface { art: own, ..materials_table::Surface::default() }).unpack().art;
-    let mut kept: Vec<(f64, (u8, u8), ArtColour)> = Vec::new();
+    let mut kept: Vec<(f64, f64, (u8, u8), ArtColour)> = Vec::new();
     for &map in &drawn {
         let texels = texels_of(map);
         for step in 1..=materials_table::DETAIL_STEPS {
-            each_form(Some(&texels), step as f32 / materials_table::DETAIL_STEPS as f32, &mut |_, own, _| kept.push((off_of(&texels, held(own)), map, own)));
+            each_form(Some(&texels), step as f32 / materials_table::DETAIL_STEPS as f32, &mut |_, own, _| {
+                let own_held = held(own);
+                let (off, stain) = (off_of(&texels, own_held), stain_of(Some(&texels), own_held));
+                #[cfg(test)]
+                tests::FORMS.with(|f| f.borrow_mut().push((format!("{} faintly", art.m.name), Some(map), off, stain, own)));
+                kept.push((off + FIT_STAIN * stain, off, map, own));
+            });
         }
     }
     let least_off = kept.iter().fold(f64::MAX, |a, k| a.min(k.0));
-    let (off, map, own) = kept
+    let (_, off, map, own) = kept
         .into_iter()
         .filter(|k| k.0 <= least_off + FIT_ALIKE)
-        .max_by(|a, b| a.2.detail.total_cmp(&b.2.detail).then(b.0.total_cmp(&a.0)))
+        .max_by(|a, b| a.3.detail.total_cmp(&b.3.detail).then(b.0.total_cmp(&a.0)))
         .expect("a form at least");
     Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
@@ -812,12 +868,21 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let under = cooked.filter(|c| (art.split.under_read || art.split.sunk) && c.made.surface.metalness == 0.0);
     let under = under.and_then(|_| {
         let level = reflection_level(laid, m, art.split)?;
-        if art.split.sunk { Some(art_split::at_level(m, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
+        if art.split.sunk { Some(read_at_level(laid, m, material, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
     });
     let split = under.as_ref().unwrap_or(art.split);
     let cooks = Art { laid, m, split };
 
     let finished = named.filter(|n| n[1] & !0xFF == finished::MADE_MARK);
+    if s.thick.is_some_and(|t| t.is_lava()) {
+        // Its map is the cook's picture of the lava, and what it shows of the scene's light is none of the picture's.
+        let own = cooked?.made.surface.texture[0] & NO_TEXTURE;
+        let picture = super::lava_picture::of(laid, material, split, (own != NO_TEXTURE).then_some(own as u8));
+        let count = picture.texels.len() as f64;
+        let light = picture.texels.iter().fold([0.0; 3], |sum, t| std::array::from_fn(|c| sum[c] + srgb_to_linear(f64::from(t[c]) / 255.0) / count));
+        let record = super::texture::glow_record(picture.size[0], picture.size[1], picture.texels).ok()?;
+        return (finished.map(|n| n[0]) == Some(long(&record, 32))).then_some(light);
+    }
     let picture_of_its_own = match (finished, cooked) {
         (Some(n), Some(c)) => {
             let plan = finished::plan(laid, material, split, rt_measure::base_coordinate(m), finished::Moves::default()).ok()?;
@@ -963,7 +1028,9 @@ const WHITE_CD: f32 = 100.0;
 /// The surfaces that are a light of their own behind a shell (data/rt_face.tsv: an assembly block's cores).
 const FACE_TABLE: &str = include_str!("../../data/rt_face.tsv");
 
-/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives.
+/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives: white here, for
+/// the tracer takes the light of a record with no emission map times its art (surface_record.hlsli pbr_light_is_art). Times
+/// the gain here as well, an assembly block's core was its colour twice over: a dark blue square behind the glass.
 fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
     let one = format!("{model}/{}", material.to_ascii_lowercase());
     let share = FACE_TABLE.lines().filter(|line| !line.starts_with('#')).find_map(|line| {
@@ -971,7 +1038,7 @@ fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
         (key == one).then(|| share.trim().parse::<f32>().ok()).flatten()
     });
     if let Some(share) = share {
-        s.emission = s.art.gain.map(|v| v * WHITE_CD * share);
+        s.emission = [WHITE_CD * share; 3];
     }
 }
 
@@ -1060,6 +1127,16 @@ fn own_by_paint(f0: [f32; 3]) -> ArtColour {
     ArtColour { gain: [0.0; 3], base: f0.map(|v| encoded(f64::from(v)) as f32), vertex_on_base: true, ..ArtColour::MAP }
 }
 
+/// `art=warp`: the map that warps the material's reflections, as the record's picture about the surface's own colour
+/// `flat`: its slot, and the art with its gain over the picture's mean. None where no picture warps.
+fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour) -> Option<(u32, ArtColour)> {
+    let &[coord, map, ..] = m.warp_orders.first()?;
+    let source = m.coords.get(usize::from(coord))?.source;
+    let (picture, wrap) = laid.picture(m, map)?;
+    let gain = [0, 1, 2].map(|k| flat.gain[k] / picture.mean[k].max(0.05) as f32);
+    Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, detail: 1.0, ..flat }))
+}
+
 /// A model's surfaces by the tables, and each shape's `vertex_stops`.
 fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Result<(Vec<Made>, Vec<Vec<f64>>)> {
     let ir = laid.ir;
@@ -1099,11 +1176,11 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     let splits: Vec<Option<Split>> = splits
         .into_iter()
         .zip(&made)
-        .zip(&ir.materials)
-        .map(|((split, made), m)| match (split, made) {
+        .zip(ir.materials.iter().enumerate())
+        .map(|((split, made), (i, m))| match (split, made) {
             (Some(x), Some((_, s))) if (x.under_read || x.ramp || x.sunk) && s.metalness == 0.0 => {
                 let level = reflection_level(laid, m, &x);
-                Some(if let Some(level) = level { art_split::at_level(m, x, level) } else { x })
+                Some(if let Some(level) = level { read_at_level(laid, m, i, x, level) } else { x })
             }
             (split, _) => split,
         })
@@ -1128,13 +1205,17 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if row.set.f0_paint {
             s.art = own_by_paint(s.f0);
         }
+        let warped = if row.set.art_warp { warp_picture(laid, m, s.art) } else { None };
+        if let Some((_, art)) = warped {
+            s.art = art;
+        }
         if let Some(tint) = row.set.tint {
             s.art = s.art.tinted(tint);
         }
         if let Some(under) = row.set.under {
             s.art = s.art.over(under);
         }
-        s.texture[0] = if flat { NO_TEXTURE } else { colour.slot };
+        s.texture[0] = if flat { NO_TEXTURE } else { warped.map_or(colour.slot, |w| w.0) };
         s.texture[3] = s.texture[0];
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
@@ -1149,7 +1230,16 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
             Some([long(record, 32), long(record, 40)])
         };
-        let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
+        let mut maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
+        // A thick liquid whose lines the game draws on another layer: their picture is in the emission's place, on the
+        // mesh's first coordinate and repeated. It must give no light there, and be one of the model's.
+        if let Some(name) = &row.set.thick_picture {
+            let picture = ir.textures.iter().find(|t| t.name == *name).and_then(|t| ir.records.get(t.record)).filter(|r| r.len() >= super::texture::HEADER);
+            let Some(picture) = picture.filter(|_| s.emission == [0.0; 3]) else {
+                bail!("{model}/{}: thick= names {name:?}, and the model has no such picture or the surface gives light", m.name);
+            };
+            (s.texture[3], maps[3]) = (texture_slot(0, 0, [1, 1]), Some([long(picture, 32), long(picture, 40)]));
+        }
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
@@ -1176,7 +1266,7 @@ impl Gathered {
                 let split = art_split::split(m).ok()?;
                 let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
                 let level = if (split.under_read || split.ramp || split.sunk) && !metal { reflection_level(laid, m, &split) } else { None };
-                Some(if let Some(level) = level { art_split::at_level(m, split, level) } else { split })
+                Some(if let Some(level) = level { read_at_level(laid, m, i, split, level) } else { split })
             })
             .collect();
         let substances: Vec<_> = made
@@ -1191,9 +1281,42 @@ impl Gathered {
         let mut plain = Vec::new();
         let mut pictured_here = BTreeSet::new();
         let unfinished_from = self.unfinished.len();
+        for one in made.iter_mut().filter(|one| one.surface.thick.is_some_and(|t| t.is_lava())) {
+            let i = one.material as usize;
+            // Its picture's alpha is its height, so what covers by its own alpha stays the game's picture.
+            let split = splits[i].as_ref().filter(|_| one.surface.cover == 0 && one.surface.height.slot == materials_table::NO_HEIGHT);
+            let Some((split, record)) = split.and_then(|split| {
+                let slot = one.surface.texture[0] & NO_TEXTURE;
+                let picture = super::lava_picture::of(laid, i, split, (slot != NO_TEXTURE).then_some(slot as u8));
+                Some((split, super::texture::glow_record(picture.size[0], picture.size[1], picture.texels).ok()?))
+            }) else {
+                one.surface.thick = None;
+                continue;
+            };
+            let hash = long(&record, 32);
+            self.pictures.entry(hash).or_insert(record);
+            pictured_here.insert(one.material);
+            let mut was = one.clone();
+            was.surface.thick = None;
+            plain.push(was);
+            let slot = one.surface.texture[0];
+            one.surface.art = ArtColour::MAP;
+            one.surface.texture[0] = if slot & NO_TEXTURE == NO_TEXTURE { materials_table::texture_slot(0, 0, [1, 1]) } else { slot };
+            one.surface.texture[3] = one.surface.texture[0];
+            let sources = split.art[..3].iter().fold(BTreeSet::new(), |mut all, &id| {
+                split.full.maps(id, &mut all);
+                all
+            });
+            one.maps[0] = Some([hash, finished::MADE_MARK | sources.iter().fold(0u64, |bits, f| bits | 1 << (f.map & 7))]);
+            one.maps[3] = one.maps[0];
+            one.fit = Fit { off: 0.0, map: true, vertex: false };
+        }
         for (one, substance) in made.iter_mut().zip(&substances) {
             let i = one.material as usize;
             let (Some(split), Some(substance)) = (&splits[i], substance) else { continue };
+            if pictured_here.contains(&one.material) {
+                continue;
+            }
             let m = &ir.materials[i];
             let art = Art { laid, m, split };
             let Some((cleaned_map, level, over)) = kept.get(i) else { continue };
@@ -1701,6 +1824,52 @@ mod tests {
     use super::super::sky_hdr::{Random, Star};
     use super::*;
 
+    /// A form tried for a record's art: the material, its map, what it costs without its stain, its stain, the form.
+    pub type Tried = (String, Option<(u8, u8)>, f64, f64, ArtColour);
+    thread_local! {
+        /// Every form colour_over_forms tried on this thread, an empty name before each material's.
+        pub static FORMS: std::cell::RefCell<Vec<Tried>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The materials of a folder of the game's models (NEBULA_MODELS) whose record takes another form because of the colour the nearest
+    /// one adds (FIT_STAIN): both, with what they are off by.
+    #[test]
+    #[ignore = "NEBULA_MODELS names the models' folder"]
+    fn which_records_a_stain_decides() {
+        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
+        files.sort();
+        // NEBULA_ONLY: words, a comma between; every record of the models whose names hold one is told, changed or not.
+        let only: Vec<String> = std::env::var("NEBULA_ONLY").map(|w| w.split(',').map(str::to_owned).collect()).unwrap_or_default();
+        files.retain(|p| only.is_empty() || only.iter().any(|w| p.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase().contains(w.as_str())));
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let (next, told) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
+        std::thread::scope(|scope| {
+            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
+                    let Some(ir) = hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
+                    let laid = Laid::new(&ir).unwrap();
+                    FORMS.with(|f| f.borrow_mut().clear());
+                    if let Err(why) = made_of(&model, &laid, &tables, &Written::default()) {
+                        told.lock().unwrap().push(format!("{model}\tNOT MADE: stain {why:#}"));
+                    }
+                    // The faint forms of a material are a choice of their own (its map kept at a strength).
+                    FORMS.with(|f| for forms in f.borrow().split(|t| t.0.is_empty()).flat_map(|t| t.chunk_by(|a, b| a.0 == b.0)).filter(|t| !t.is_empty()) {
+                        let least = |cost: &dyn Fn(&Tried) -> f64| forms.iter().fold(&forms[0], |a, t| if cost(t) < cost(a) { t } else { a });
+                        let (old, new) = (least(&|t| t.2), least(&|t| t.2 + FIT_STAIN * t.3));
+                        if old != new || !only.is_empty() {
+                            told.lock().unwrap().push(format!("{model}/{}\toff {:.3} stain {:.3} {:?} {:.2?} {:.2?} -> off {:.3} stain {:.3} {:?} {:.2?} {:.2?}", old.0, old.2, old.3.min(99.0), old.1, old.4.gain, old.4.base, new.2, new.3, new.1, new.4.gain, new.4.base));
+                        }
+                    });
+                });
+            }
+        });
+        let mut told = told.into_inner().unwrap();
+        told.sort();
+        println!("{} records\n{}", told.len(), told.join("\n"));
+    }
+
     /// A ball of eight faces `r` units about, of one material that light wanders `scatter` units inside of.
     fn ball(r: f32, scatter: [f32; 3], transport: Transport) -> u32 {
         let ir = ModelIr {
@@ -1728,7 +1897,7 @@ mod tests {
         for model in ["assemblyblockpartsa", "assemblyblockpartse", "assemblyblockpartstimera"] {
             for material in ["coreA_v", "coreE_v"] {
                 let e = core(model, material);
-                assert!(e[0] == 0.0 && (e[1] - 104.0).abs() < 0.01 && (e[2] - 65.0).abs() < 0.01, "{model}/{material}: a light inside the glass, {e:?}");
+                assert!(e.iter().all(|&v| (v - 130.0).abs() < 0.01), "{model}/{material}: white, the tracer takes it times the core's art, {e:?}");
             }
         }
         assert_eq!(core("assemblyblockpartsa", "crystal_v"), [0.0; 3], "its shell is glass, not a light");
@@ -1942,6 +2111,25 @@ mod tests {
         let (white, orange) = (art.at([1.0; 3], [1.0; 3]), art.at([1.0; 3], [1.0, 0.36, 0.0]));
         assert!(white[0] > 0.9 && (white[1] - 0.66).abs() < 0.02 && (white[2] - 0.15).abs() < 0.02, "{white:?}");
         assert!(orange[0] > 0.9 && orange[1] < 0.2 && orange[2] < 0.01, "{orange:?}");
+    }
+
+    /// A surface drawn as a painted reflection that a picture pushes about holds no map: with `art=warp` its record
+    /// holds that picture, about the same colour.
+    #[test]
+    fn the_picture_that_warps_a_reflection_is_the_pattern() {
+        use super::super::census_invariants::tests::{asset, ball};
+        let what = asset("slab", [[90, 90, 90], [160, 160, 160]], |_| 1.0, "marble", "");
+        let (mut ir, pictures, mesh, posed) = ball(&what);
+        ir.materials[0].warp_orders = vec![[0, 0, 0, 0]];
+        let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+        let flat = ArtColour { gain: [0.5; 3], ..ArtColour::MAP };
+        let (slot, art) = warp_picture(&laid, &ir.materials[0], flat).expect("a picture warps");
+        assert_eq!(slot & NO_TEXTURE, 0, "the warp's map");
+        let mean = laid.picture(&ir.materials[0], 0).expect("its picture").0.mean;
+        assert!((0..3).all(|k| (f64::from(art.gain[k]) * mean[k] - 0.5).abs() < 1e-5), "{art:?} {mean:?}");
+        let mut none = ir.materials[0].clone();
+        none.warp_orders.clear();
+        assert!(warp_picture(&laid, &none, flat).is_none());
     }
 
     /// Dark paint on a mesh's corners (an egg shell's shade) is not left to the record's own colour: there the gains

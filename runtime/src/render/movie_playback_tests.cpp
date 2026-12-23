@@ -16,7 +16,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -400,6 +402,25 @@ const MovieFrame* frame_shown(MoviePlayback& playback, const MovieFrameMark& mar
 }
 #endif
 
+// The movie thread may be done with the job before the call that gave it comes back: even then the decoder ends there.
+void test_ended_in_the_job() {
+    struct Decoder {
+        std::thread::id* ended_on;
+        ~Decoder() { *ended_on = std::this_thread::get_id(); }
+    };
+    std::thread::id ended_on, movie_thread;
+    galaxy::render::end_in_job(std::unique_ptr<Decoder>(new Decoder{&ended_on}), [&](std::function<void()> job) {
+        std::thread other([&] {
+            movie_thread = std::this_thread::get_id();
+            job();
+            job = nullptr;
+        });
+        other.join();
+    });
+    expect(ended_on == movie_thread && ended_on != std::this_thread::get_id(),
+           "ST9: a closed movie's decoder ends on the movie thread, however fast its job is done");
+}
+
 // ST9: the render thread never waits on the movie's file work. A closed movie's decoder ends on the movie thread: with
 // its decoder stuck in an upload buffer, closing the movie (and opening the next) returns at once, where the old close
 // joined the decoder's thread on the render thread. The replacement folders are read and the .nmov is read whole on
@@ -575,6 +596,7 @@ int main() {
     test_find();
     test_ten_bits();
     test_index();
+    test_ended_in_the_job();
     test_movie_thread();
     test_overtaken();
     if (failures == 0) std::cout << "movie playback tests passed\n";

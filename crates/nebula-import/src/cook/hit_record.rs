@@ -1740,8 +1740,9 @@ fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
         let nearest = METAL_KINDS.iter().enumerate().min_by(|a, b| off(a.1 .1).total_cmp(&off(b.1 .1)));
         r.metal_kind = if t.surface.f0_from_art { 255 } else { nearest.map_or(255, |(k, _)| k as u8 + 1) };
     }
-    // What the shipped row decided of the numbers is the table's now; its colour stays decided.
-    r.decided = Decided { colour: r.decided.colour, ..Default::default() };
+    // What the shipped row decided of the numbers is the table's now; its colour stays decided, and so does the light it
+    // gives a surface whose substance has none (pbr_pack.rs by_review: a coin, a ? block, a Launch Star).
+    r.decided = Decided { colour: r.decided.colour, emission: r.decided.emission, ..Default::default() };
 }
 
 pub const TABLE_RULE: &str = "what it is made of (materials.tsv)";
@@ -2636,6 +2637,24 @@ lake	Body	painted				0.24 0.51 0.68
         let pack = ReviewTable::parse(&format!("{head}pipe\tMat_v\tmetal\t0.22\t1\n"), "a pack").unwrap();
         let r = read_over(&[&shipped, &pack]);
         assert_eq!((r.class, r.metal, r.roughness), (Class::Metal, 1.0, 0.22), "a mod's row no longer lies on top");
+    }
+
+    /// The light a shipped row gives a surface is still decided after the real table's last word: a coin is gold by the
+    /// table, and shines by its row. Lost, every coin, ? block and Launch Star was as dark as its room.
+    #[test]
+    fn the_real_table_keeps_the_light_a_shipped_row_gives() {
+        let tables = super::super::census_invariants::shipped().unwrap();
+        let gold = tables.substances.get("gold").unwrap();
+        let of = OfTable { surface: gold.surface, family: gold.family };
+        for (model, material, light) in [("coin", "lambert3_v", [0.5; 3]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(r.decided.emission, "{model}/{material}: the light its row gives is lost");
+            assert_eq!(r.emission, light, "{model}/{material}");
+        }
+        let mut r = read(&painted());
+        finish_with_table(Some(&of), "no such model", "Mat_v", 0.0, &Default::default(), &mut r);
+        assert!(!r.decided.emission, "no row, no light");
     }
 
     #[test]

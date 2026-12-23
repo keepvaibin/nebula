@@ -360,6 +360,28 @@ float rt_bulge(float3 apart, float3 turn) {
 float rt_bulge_of(float one, float other) {
     return min(one, other);
 }
+// How the ray mirrored at a point goes elsewhere a step beside it, by the place it reaches `far_` on (across its own way `way`): `look` the eye's way to
+// the point, `away` its distance, `n` its normal; `step_` along the surface, over which the normal turns by `turn` (Igehy 1999, "Tracing Ray
+// Differentials").
+float3 rt_mirror_step(float3 look, float away, float3 n, float3 step_, float3 turn, float3 way, float far_) {
+    const float3 looks = (step_ - look * dot(look, step_)) / away;
+    const float3 goes = step_ + (looks - (n * (dot(looks, n) + dot(look, turn)) + turn * dot(look, n)) * 2.0f) * far_;
+    return goes - way * dot(way, goes);
+}
+// How far beside its own place the surface showed `seen` in the frame before, in steps (`across`, `down`: a pixel's, along the surface), whatever way it
+// bends: round one way and flat the other as a ring, a hollow as a ring's inner wall. The steps whose mirrored ray meets `seen` again. All in the frame before's eye
+// space: `on` the point's place then, `n` its normal, `turn_across` and `turn_down` how that turns over a step. One distance for the image
+// (rt_image_distance) holds for a plane and for a ball: in a hollow it stands before the surface or past its focus, and read as a plane's the gold rings'
+// inner walls were smeared round as the eye went by.
+float2 rt_image_steps(float3 on, float3 n, float3 across, float3 down, float3 turn_across, float3 turn_down, float3 seen) {
+    const float away = max(length(on), 1e-3f), far_ = length(seen - on);
+    const float3 look = on / away, way = look - n * (2.0f * dot(look, n));
+    const float3 a = rt_mirror_step(look, away, n, across, turn_across, way, far_), b = rt_mirror_step(look, away, n, down, turn_down, way, far_);
+    const float3 miss = seen - on - way * far_;
+    const float aa = dot(a, a), ab = dot(a, b), bb = dot(b, b), am = dot(a, miss), bm = dot(b, miss);
+    const float det = max(aa * bb - ab * ab, 1e-6f * aa * bb + 1e-20f);
+    return float2(am * bb - bm * ab, bm * aa - am * ab) * (1.0f / det);
+}
 // The mirror image of the point `seen` in a surface through `on` facing `normal` with a bulge of `curve`: the plane's image, drawn
 // toward the surface as it is nearer there (rt_image_distance).
 float3 rt_mirrored(float3 seen, float3 on, float3 normal, float curve) {

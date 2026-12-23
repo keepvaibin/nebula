@@ -166,6 +166,12 @@ void the_stage_light() {
     room.sky = {0.0f, 0.0f, 0.0f};
     const RtStageLight closed = rt_stage_light(&room, plain, nullptr);
     expect(luma(closed.sun) == 0.0f && near(luma(closed.sky), kRtRoomShare), "a room has no sun, its own light the middle of the display's scale");
+    // Row 352 (1637e13a28): one even share was every room's light whatever its record said. The share is only for a record
+    // that says nothing; one that says how much lights its room is taken at its word.
+    RtStageRecord lit_room = room;
+    lit_room.lighting = 40.0f;
+    const RtStageLight own = rt_stage_light(&lit_room, plain, nullptr);
+    expect(near(luma(own.sky), 40.0f / own.white), "a room's light is what its record gives, not one share for every room");
     expect(closed.white == 80.0f && rt_stage_light(nullptr, plain, nullptr).white == kRtWhiteDefault,
            "a room's white is the least its eye settles to; a stage with no record has the sky picture's unit");
     const RtStageLight mod = rt_stage_light(nullptr, plain, nullptr);
@@ -175,8 +181,9 @@ void the_stage_light() {
     expect(near(luma(rt_stage_light(nullptr, lifted, nullptr).sky), 0.5755f), "an ambient gain is on the display's encoding");
 }
 
-// By day the sun carries the light: on level ground about five to one, a white floor warm or neutral in the sun and never
-// green or warm in the shade, under any colour of painted sky. Space, a moon and lava keep their sky.
+// By day the shade has the light of the sky it is seen under, never more than the sun lays on level ground: a white floor
+// warm or neutral in the sun and never green or warm in the shade, under any colour of painted sky. Space, a moon and
+// lava keep their sky.
 void the_day_sun() {
     const auto luma = [](const float (&c)[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
     const RtStage plain;
@@ -194,20 +201,28 @@ void the_day_sun() {
             floor[c] = kRtFullSun * light.sun[c] + light.sky[c];
         }
         const float ratio = kRtFullSun * luma(light.sun) / luma(light.sky);
-        expect(ratio > 2.5f && ratio < 5.5f && luma(light.sky) > kRtOpenShare - 0.002f,
-               "by day the sun gives several times the sky's light on level ground, the shade never under the open floor");
+        const float shown = std::max(luma(dome), kRtOpenShare);
+        expect(ratio > kRtSunToSky - 0.01f && std::fabs(luma(light.sky) - std::min(shown, kRtFullSun * luma(light.sun) / kRtSunToSky)) < 0.01f,
+               "by day the shade has the drawn sky's light, never more than the sun lays, never under the open floor");
+        expect(luma(light.sky) < 0.75f * luma(floor), "a day's shadow is at least a quarter darker than the ground about it");
+        expect(light.day == (luma(dome) > kRtOpenShare) && rt_day_word(light) == (light.day ? 1.0f + light.taken : 0.0f),
+               "the shaders are told of a day whether or not the sun keeps a share of its sky");
         expect(light.sky[2] >= light.sky[1] && light.sky[2] >= light.sky[0], "a day's shade is bluish or neutral, never green");
         expect(floor[0] >= floor[1] * 0.99f && floor[0] >= floor[2] && floor[0] <= floor[2] * (kRtWhiteTint + 0.005f),
                "a white floor in the day's sun is warm or neutral");
-        expect((light.taken > 0.0f || luma(light.sky) < kRtOpenShare + 0.01f) && light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
+        expect(light.drawn == 1.0f, "mirrors keep the sky as it is drawn");
     }
     const float black[3] = {0.0002f, 0.0013f, 0.0021f}, bright[3] = {0.09f, 0.61f, 0.93f};
-    // A glaring sun lays more than the floor is a fifth of: its shade is a kRtSunToSky-th of it.
+    // A glaring sun leaves the sky as it is drawn; a sky drawn brighter than the sun's light on the ground gives no more
+    // than that.
     RtStageRecord glare = noon;
     glare.key.illuminance = {860.0f, 800.0f, 690.0f};
     const RtStageLight hard = rt_stage_light(&glare, plain, bright);
-    expect(std::fabs(kRtFullSun * luma(hard.sun) / luma(hard.sky) - kRtSunToSky) < 0.3f && luma(hard.sky) > kRtOpenShare,
-           "a glaring day's shade is a fifth of what its sun lays");
+    expect(hard.day && hard.taken == 0.0f && std::fabs(luma(hard.sky) - luma(bright)) < 0.01f, "a glaring day's shade has its sky's whole light");
+    const float white_sky[3] = {0.95f, 0.95f, 1.0f};
+    const RtStageLight pale = rt_stage_light(&noon, plain, white_sky);
+    expect(pale.taken > 0.2f && std::fabs(kRtFullSun * luma(pale.sun) / luma(pale.sky) - kRtSunToSky) < 0.05f,
+           "a sky drawn brighter than the sun's light on the ground gives as much and no more");
     RtStageRecord snow = noon;
     snow.key.illuminance = {285.0f, 295.0f, 310.0f};
     const RtStageLight cold = rt_stage_light(&snow, plain, bright);
@@ -219,7 +234,7 @@ void the_day_sun() {
     for (const pbr::CelestialKind kind : {pbr::CelestialKind::Moon, pbr::CelestialKind::LavaSun, pbr::CelestialKind::PlanetShine}) {
         RtStageRecord other = noon;
         other.key.kind = kind;
-        expect(rt_stage_light(&other, plain, bright).taken == 0.0f, "a moon's, a lava sun's and a planet's stage keep their sky");
+        expect(rt_day_word(rt_stage_light(&other, plain, bright)) == 0.0f, "a moon's, a lava sun's and a planet's stage keep their sky");
     }
 }
 
@@ -467,6 +482,19 @@ void the_live_colour() {
     const float dim[3] = {0.25f, 0.25f, 0.0f};
     const pbr::SurfaceNumbers pulsed = pbr::unpack_surface(rt_record_live(pbr::pack_surface(s), was, dim));
     expect(std::fabs(pulsed.emission.x - 50.0f) < 0.5f, "a light that follows the colour is dimmed with it");
+    // A bomb: dark metal of its own colour over a program that shows next to nothing until the game turns its register red.
+    pbr::SurfaceNumbers bomb;
+    bomb.gain = {0.5f, 0.5f, 0.5f};
+    bomb.base = {0.0f, 0.0f, 0.0f};
+    bomb.metalness = 1.0f;
+    const float off[3] = {-0.35f, -0.35f, -0.35f}, hot[3] = {0.6f, 0.0f, -0.3f}, grey[3] = {0.6f, 0.6f, 0.6f};
+    const pbr::SurfaceNumbers burst = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
+    expect(near(burst.gain.x, 0.5f) && near(burst.gain.y, 0.0f) && near(burst.gain.z, 0.0f), "a dark metal the game turns red is red");
+    const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, grey));
+    expect(near(lit.gain.x, 0.5f) && near(lit.gain.y, 0.5f) && near(lit.gain.z, 0.5f), "one it turns grey stays the metal it is");
+    bomb.metalness = 0.0f;
+    const pbr::SurfaceNumbers paint = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
+    expect(near(paint.base.x, 0.6f) && near(paint.base.y, 0.0f) && near(paint.base.z, 0.0f), "a paint gains what is seen, not what lay under black");
 }
 
 // The Toads' cap (Kinopio.bdl Clothes_v): its first stage, clamp(2 (C0 + map^2)) over map 0, C0 by ColorChange.brk. The
@@ -950,6 +978,39 @@ void a_gem_wears_its_records_colour() {
     expect(rt_gem_colour(glass, plain, index, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
 }
 
+// A floating Star Bit is drawn solid: nothing is traced through it, so as glass of no depth it had no colour at all.
+void a_gem_drawn_solid_is_a_stone_of_its_colour() {
+    pbr::SurfaceNumbers s;
+    s.gain = {0.188f, 0.503f, 0.0f};
+    s.transport = pbr::Transport::Solid;
+    s.through = {0.5f, 0.5f, 0.5f};
+    s.ior = 1.55f;  // a Star Bit as cooked: the gem substance, a body 40 units deep
+    s.depth = 40.0f;
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 55u << 12u | 153u;
+    pbr::SurfaceRecord record = pbr::pack_surface(s);
+    const pbr::SurfaceRecord cooked = record;
+    expect(rt_gem_stone(glass, index, record), "a solid gem of a hue is made a stone");
+    const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
+    expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
+           "opaque and polished");
+    expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
+    expect(made.emission.x > 20.0f && made.emission.x < 90.0f, "with a glint of its own, under the old glow's");
+    s.gain = {0.5f, 0.5f, 0.5f};
+    pbr::SurfaceRecord grey = pbr::pack_surface(s);
+    expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");
+    s.gain = {1.0f, 0.0f, 1.0f};  // a door's jewel: its colour in a map and its vertices
+    s.vertex_on_map = true;
+    s.texture[0] = s.texture[3] = 0x4cdu;
+    pbr::SurfaceRecord jewel = pbr::pack_surface(s);
+    expect(rt_gem_stone(glass, index, jewel), "a gem painted by its art is a stone too");
+    const pbr::SurfaceNumbers worn = pbr::unpack_surface(jewel);
+    expect(worn.transport == pbr::Transport::Opaque && worn.vertex_on_map && worn.texture[0] == 0x4cdu && worn.texture[3] == 0x4cdu,
+           "with its art kept, and its light times it");
+    pbr::SurfaceRecord pane = cooked, water = cooked;
+    expect(!rt_gem_stone(glass, 50u << 12u, pane) && !rt_gem_stone(kRtmtWater | 13u << 16u, index, water) && pane == cooked && water == cooked,
+           "a window and water are no gem");
+}
+
 void the_list() {
     pbr::SurfaceNumbers s;
     const pbr::SurfaceRecord one = pbr::pack_surface(s);
@@ -1121,6 +1182,16 @@ void the_sky_tilt(const std::string& golden) {
 // Haze is our air alone, as thin as the real world's (rt_stages.tsv `air`, per unit): 0 in space and rooms, 5e-7 a clear
 // day, 1.5e-6 over a sea, a desert or lava. Thirty to a hundred times that greyed whatever stood far off (Dusty Dune's
 // cacti and platforms one flat grey-brown).
+// A lamp's light takes the hue of its bright core: a white flame with a blue rim lights white, not blue.
+void a_lamp_takes_its_cores_hue() {
+    const double prm[3] = {0.95, 0.97, 1.0}, env[3] = {0.0, 0.1, 1.0};
+    for (unsigned mode : {2u, 4u}) {
+        const double red = rt_lamp_hue(mode, prm[0], env[0], 0.5, 0.5), blue = rt_lamp_hue(mode, prm[2], env[2], 0.5, 0.5);
+        expect(red > 0.9 * blue, "the core's hue, not the rim's");
+    }
+    expect(rt_particle_seen(4u, prm[0], env[0], 0.5) < 0.6 * rt_particle_seen(4u, prm[2], env[2], 0.5), "the mean is the rim's blue");
+}
+
 void the_air_is_thin(const std::string& golden) {
     std::ifstream table(golden.substr(0, golden.find("runtime")) + "crates/nebula-import/data/rt_stages.tsv");
     expect(static_cast<bool>(table), "the stages' table opens");
@@ -1222,7 +1293,9 @@ int main(int count, char** arguments) {
     a_glow_of_two_colours();
     the_look_of_a_record();
     a_gem_wears_its_records_colour();
+    a_gem_drawn_solid_is_a_stone_of_its_colour();
     the_observatory_pipes();
+    a_lamp_takes_its_cores_hue();
     the_list();
     if (g_failed == 0) {
         std::cout << "PASS\n";

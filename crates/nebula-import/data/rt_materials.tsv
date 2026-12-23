@@ -403,11 +403,11 @@ poltarightarm	BodyMat_v	translucent									a ghost: drawn as the game, dims the
 jellyfish	JellyFish1_v	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
 jellyfish	JellyFish3_v	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
 jellyfish	JellyFish4_v	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmattera	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmatterb	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmatterc	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmatterd	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmattere	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
+koopavs2partsdarkmattera	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmatterb	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmatterc	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmatterd	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmattere	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
 bosskameck2barrier	Kekkai_v_x	glass	0.02	0	1.5	0	0				Kamek's barrier: clear glass; unlit and warped, which the rule leaves translucent
 astrodomeentranceobservatory	glass_v_x	glass	0.02	0	1.5	0	0				the Observatory entrance's pane, as the Kitchen's and the Well's (lit, glass by the rule): this one is unlit and warped, which the rule leaves translucent
 # Honey and quicksand.
@@ -422,6 +422,7 @@ minihoneybeekingdomgalaxy	BeeWallClimbPlanetA_0406e_honey_v_x	gloss	0.1	0	1.5		1
 sandstreamsmallplanet	QuickSandMat_v	dielectric	1	0			1				quicksand (the quicksand flow): matte
 quicksand2dplanet	lambert2_v	dielectric	1	0			1				quicksand (the 2D quicksand flow): matte
 quicksand2dplanet	lambert5_v_x	dielectric	1	0			1				quicksand (the 2D quicksand flow's second layer): matte
+lavabegomanplanet	ElectricRailDropLight_v_x										the light an electric fence throws, painted on the ground under it: the fence is a lamp of its own while tracing (rt_glow.tsv), so the painted one is left out	hidden
 lavabreakcolumn	BackFaceMat_v										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 lavashelltower	BackFaceMat_v*										a screen-warp layer (IndDummy, the fake refraction): hidden while tracing	hidden
 lavatransparentplanet	BackMat										the glass planet's inner warp shell (Snow Cap's globe, Space Junk's water planets): the game's tinted frame warp, left out while tracing (spec 4, AAA 12-10): the traced water sphere and the outer glass are the globe; at ior 1.0 the clear pass read it as air, its cyan laid over the island	hidden

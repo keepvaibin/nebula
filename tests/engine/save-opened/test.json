@@ -24,10 +24,19 @@
       }
     },
     {
-      "press": "S.IMPORT"
+      "press": "S.CANCEL"
     },
     {
-      "at": 600,
+      "press": "SettingsBack"
+    },
+    {
+      "wait": {
+        "closed": true,
+        "limit_ms": 10000
+      }
+    },
+    {
+      "at": 30,
       "end": true
     }
   ],

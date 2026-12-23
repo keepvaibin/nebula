@@ -337,14 +337,21 @@ const THICK_KINDS: [(&str, ThickKind); 5] = [
 ];
 
 impl Thick {
-    /// `KIND:HOLLOW:RIDGE`.
-    fn parse(text: &str) -> Option<Thick> {
+    /// Lava, whose colour map is the cook's own picture of it (lava_picture.rs).
+    pub fn is_lava(&self) -> bool {
+        matches!(self.kind, ThickKind::Lava | ThickKind::LavaCrust)
+    }
+    /// `KIND:HOLLOW:RIDGE`, then the picture of the model that is its relief where that is no map of its own material (a
+    /// body whose lines lie on another layer over it).
+    fn parse(text: &str) -> Option<(Thick, Option<String>)> {
         let mut parts = text.split(':');
         let (name, hollow, ridge) = (parts.next()?, parts.next()?, parts.next()?);
+        let picture = parts.next().map(str::to_string);
         let light = |t: &str| t.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
         let of = Thick { kind: THICK_KINDS.iter().find(|k| k.0 == name)?.1, hollow: light(hollow)?, ridge: light(ridge)? };
         // Two lights that fall on one step give no relief.
-        (parts.next().is_none() && unorm(of.hollow, 5) != unorm(of.ridge, 5)).then_some(of)
+        let whole = parts.next().is_none() && picture.as_ref().is_none_or(|p| !p.is_empty());
+        (whole && unorm(of.hollow, 5) != unorm(of.ridge, 5)).then_some((of, picture))
     }
     fn word(&self) -> u32 {
         u32::from(NO_HEIGHT) | (self.kind as u32) << 16 | unorm(self.hollow, 5) << 20 | unorm(self.ridge, 5) << 25
@@ -734,10 +741,15 @@ pub struct Overrides {
     /// The metal's own reflectance by the paint on its corners, for one whose only picture is its reflection
     /// (`f0=paint`): taken as its art it was traced black.
     pub f0_paint: bool,
+    /// The picture that pushes the painted reflection about is the surface's pattern (`art=warp`): Freezeflame's
+    /// slabs showed their tiles only by that push, and the reflection goes with the tracer.
+    pub art_warp: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// Its own picture is its relief, under a slow swell.
     pub thick: Option<Thick>,
+    /// The model's picture that is the relief: in the record's place for the emission's map, whose light is 0.
+    pub thick_picture: Option<String>,
     /// A tube, a ring or a spot stands for the surface when its light is sampled.
     pub proxy: Option<Proxy>,
 }
@@ -781,11 +793,13 @@ impl Overrides {
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
+                "art" if value == "warp" => out.art_warp = true,
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
-                    out.thick = Some(Thick::parse(value).ok_or_else(|| {
+                    let (thick, picture) = Thick::parse(value).ok_or_else(|| {
                         format!("{word:?}: not a thick liquid's kind, then how light its picture is in its hollows and on its ridges, two lights that differ")
-                    })?)
+                    })?;
+                    (out.thick, out.thick_picture) = (Some(thick), picture);
                 }
                 "proxy" => {
                     out.proxy = Some(match value {
@@ -1237,9 +1251,10 @@ mod tests {
         assert_eq!(SurfaceRecord::pack(&mapped), SurfaceRecord::pack(&Surface { thick: None, ..mapped }));
         for (name, kind) in THICK_KINDS {
             let t = Thick { kind, hollow: 0.0, ridge: 1.0 };
-            assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some(t), Some(t)));
+            assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some((t, None)), Some(t)));
         }
-        for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:1", "thick=slime:NaN:1"] {
+        assert_eq!(Overrides::parse("thick=dark-matter:1:0.47:B_Numa").unwrap().thick_picture.as_deref(), Some("B_Numa"));
+        for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:", "thick=slime:0:1:a:b", "thick=slime:NaN:1"] {
             assert!(Overrides::parse(bad).is_err(), "{bad} is taken");
         }
     }
