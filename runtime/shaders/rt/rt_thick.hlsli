@@ -29,6 +29,7 @@ inline uint thick_kind(uint height_word) {
 // What a kind is. From the physics (D:/NebulaWork/g7/notes/THICK-RESEARCH.md): in a thick liquid a hump shorter than
 // 2 pi (0.58 nu^2 / g)^(1/3) does not run as a wave but sinks where it stands, so the swell here has no short waves and rises
 // and sinks in place. How long its waves are, how slow and how high is chosen for the eye: slower the thicker, and slight.
+// The swamp's ridges stand 42 units over a picture laid 2,011 a repeat; the others' as steep, by how their own pictures are laid.
 struct ThickKind {
     float relief;    // units from its hollows to its ridges
     float finest;    // the finest level of its picture the relief is read at: how round its ridges are
@@ -42,27 +43,27 @@ struct ThickKind {
 };
 inline ThickKind thick_kind_of(uint kind) {
     ThickKind k;
-    k.relief = 28.0f;
+    k.relief = 42.0f;
     k.finest = 2.0f;
     k.slopes = 190.0f;
     k.fades = float2(1.9f, 0.45f);  // measured on the swamp's picture
-    k.swell = 8.0f;
+    k.swell = 9.0f;
     k.length_ = 1500.0f;
-    k.seconds = 17.0f;
+    k.seconds = 20.0f;
     k.repeat = 800.0f;
     k.carry = 2.5f;
     if (kind == kThickMud) {
-        k.relief = 18.0f;
+        k.relief = 32.0f;
         k.finest = 1.0f;
         k.slopes = 60.0f;
-        k.swell = 4.5f;
+        k.swell = 6.0f;
         k.length_ = 1300.0f;
         k.seconds = 26.0f;
         k.carry = 2.0f;
     }
     if (kind == kThickDarkMatter) {
-        k.relief = 28.0f;
-        k.swell = 6.0f;
+        k.relief = 26.0f;
+        k.swell = 8.0f;
         k.length_ = 1300.0f;
         k.seconds = 23.0f;
     }
@@ -267,10 +268,12 @@ inline ThickSteps thick_steps(ThickPlace p) {
 
 static const uint kThickLooks = 3u;       // how often the look is taken to the relief under it
 // The look's slant is never taken as less than this: a grazing look moves over the relief no farther, and each of its steps comes
-// nearer to the place (the step's gain is the relief's slope over this: under 1 for every kind; at 0.42 added it was past 1 on
-// steep ridges, and neighbouring pixels ended on either side of them: ragged specks behind the ridges, 12-22).
+// nearer to the place. That holds while the relief's slope over this is under 1, so the steps read it a level softer than its
+// normal: on the swamp's picture they then end within 3.2 units of the place, and no pixel's place runs back behind its
+// neighbour's; at the normal's own level they ended up to 24 away, ragged specks behind the ridges (12-22).
 static const float kThickSlant = 0.8f;
-static const float kThickLeast = 0.3f;    // a mirror's way off the surface, of the flat surface's: never less, so never into it
+static const float kThickSofter = 1.0f;   // levels
+static const float kThickLeast = 0.4f;    // a mirror's way off the surface, of the flat surface's: never less, so never into it
 static const float kThickFoot = 0.35f;    // how much of the light about the foot of a ridge loses, for a ridge all round it
 static const float kThickWide = 3.0f;     // levels up: what stands about a point
 static const uint kThickShadeSteps = 5u;
@@ -318,7 +321,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
             const float slant = 1.0f / sqrt(facing * facing + kThickSlant * kThickSlant);
             const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * slant;
             for (uint i = 0u; i < kThickLooks; ++i) {
-                const float h = thick_level_of(p.word, field.light(l.uv, lod));
+                const float h = thick_level_of(p.word, field.light(l.uv, lod + kThickSofter));
                 l.uv = still + way * ((h - 0.5f) * kind.relief + swell.height);
             }
         }
