@@ -1222,6 +1222,10 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             let reading = rt_measure::reading_of(ir, model, i, Some(&table), &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
             let mut s = table.surface;
             by_review(&mut s, &reading, &metal);
+            // The review names the kind of metal; a row's own reflectance is of this one surface.
+            if let Some(f0) = row.set.f0.filter(|_| s.metalness > 0.0) {
+                (s.f0, s.f0_from_art) = (f0, false);
+            }
             Some((reading, s))
         })
         .collect();

@@ -728,7 +728,7 @@ signature	only	substance	set	state	reason	seen on
 34984e0fa45cd96c		painted-metal		verified		neostarmanfort/Dokan_v
 34a08c618719f996		sky		verified		halfgalaxysky/UniverseMat_v
 34c86a017fba3a9c		plastic		verified		choconveyorplanetclow/Pla_v
-34d14e078992d3d3		bone		verified		dinopackuneggshell/DinoPackunEggShell_Mat_v +23
+34d14e078992d3d3		bone	tint=1.88,1.88,1.88 under=0.41,0.41,0.43	verified		dinopackuneggshell/DinoPackunEggShell_Mat_v +23
 34e89dd6bda1744e		cotton		verified		ghostshipbrokenhead/rope_v +1
 34ff87d151aad9b8		painted-metal		verified		floaterlandpartsb/meisaiwall_v
 351b3a7c176275b0		brick		verified		teresamansionplanetc/naka_017_v
@@ -849,6 +849,8 @@ signature	only	substance	set	state	reason	seen on
 3ccc09120e126f1c		rock		verified		phantomdecoratepartshole/lambert3_v
 3cd6321344ee5f20		lacquer		verified		surfboard/GridMat
 3cd9ccc141f9e1da		gold		verified		questioncoin/lambert10_v +1
+3cd9ccc141f9e1da	questioncoin/lambert10_v	gold	f0=0.40,0.24,0.02	verified	row 1037: dark face, bright gold rim and mark	questioncoin/lambert10_v
+3cd9ccc141f9e1da	questioncoin/lambert6_v	gold	f0=1.0,0.72,0.03	verified	row 1037: dark face, bright gold rim and mark	questioncoin/lambert6_v
 3cf26b32ba267203		painted-metal		verified		waterbazooka/WaterBazooka2_v
 3cf68a7d8ba4c6b9		painted-metal		verified		cannonstormspaceshipplanet/duct03_v
 3d15d5eff1f79143		felt		verified		luiginpcmiddle/Cap_v
@@ -1266,6 +1268,7 @@ signature	only	substance	set	state	reason	seen on
 5a04171b0cf0a142		chocolate	under=0.000,0.008,0.006	verified	the cake's swirl from afar	choconveyorplanetalow/cream06_v
 5a0a8b8083528bbb		painted-metal		verified		hugebattleshipplanet/KillerGunnerMat_v
 5a131d930d0a75e4		gold		verified		questioncoin/lambert9_v
+5a131d930d0a75e4	questioncoin/lambert9_v	gold	f0=1.0,0.72,0.03	verified	row 1037: dark face, bright gold rim and mark	questioncoin/lambert9_v
 5a21c7c505c5b9a3		water		verified		icewaterupdownparts/Mizu01
 5a4c1e43da3262b8		paint-matte		verified		teresamansionplanetb/Wall00_v +1
 5a5777cb62b8024c		not-drawn		verified		deathpromenade2dplanet/lambert4_v +9
@@ -1444,6 +1447,7 @@ signature	only	substance	set	state	reason	seen on
 6432e3b481485980		painted-metal		verified		planetrocket/Col:Stone_v
 643e9bf45f512df3		petal		verified		beeflowerhover/PetalMat_v +2
 645dd0e2ee93e673		painted-metal		verified		beamgoroundplanet/whitepla_v +6
+645dd0e2ee93e673	beamgoroundplanet/whitepla_v	painted-metal	art=warp	verified	row 1035: the cloudy tile is the painted reflection	beamgoroundplanet/whitepla_v
 646e75887569197a		bone		verified		koopathorn/ThronMat_v +1
 648afc3a004cca1a		skin-smooth		verified		polta/MouthMat_v
 6493d2e49aee71af		leaf	through=0,0,0	verified		lavamazecubeplanetlow/LeefMat_v
@@ -1933,6 +1937,8 @@ signature	only	substance	set	state	reason	seen on
 86907e80dfdd0c93		mud-wet	wet=mask thick=mud:0.19:0.35	verified	its painted gloss is where the mud is wet and the rest is dry soil	peanutmudplanet/MudMat_v
 869634ff0b8aa81e		eye		verified		metbo/EyeMat_v
 86a700bf60a8eebb		steel		verified		heavensdoorinsideplanet/metalwall_v +1
+86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	steel	rough=0.25 f0=0.36,0.42,0.27	verified	row 627: a green metal in the game; as plain steel the room was grey	heavensdoorinsideplanet/metalwall_v
+86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	steel	rough=0.25 f0=0.36,0.42,0.27	verified	row 627: a green metal in the game; as plain steel the room was grey	heavensdoorinsideplanet/wallfuti_v
 86ab032925ca4838		snow		verified		snowman/SnowManBodyMat_v +1
 86c29b14777a6ee8		grass	through=0,0,0	verified		poihanamazeplanet/Turf_v
 86c7b3c4ea45cf33		wood		verified		oceanringplanet/TreeB_v
@@ -2312,6 +2318,7 @@ signature	only	substance	set	state	reason	seen on
 9f014063ce9660a9		skin-smooth		verified		greencaterpillarbigbodylow/GreenCaterpillarBigBody1_v +1
 9f1fa02d2cf2a0f4		rock		verified		hipdroprock/HipDropRock_v +1
 9f3292e1557af83e		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/tethu_v +11
+9f3292e1557af83e	breakablecage/tethu_v	paint-matte	tint=0.3,0.3,0.3	verified	row 312: the cage is dark iron in the game, its rust picture alone read copper	breakablecage/tethu_v
 9f445c7944177e4e		wood		verified		diskflowerplanet/WoodPanelMat1_v +1
 9f445c7944177e4e	diskflowerplanet/WoodPanelMat1_v	wood	tint=1,0.75,0.15	verified	Good Egg's orange sand star: its lit end adds a flat pale floor to the wood picture and washed it beige; the game shows it deep orange sand	diskflowerplanet/WoodPanelMat1_v
 9f5411abc1665970		brick		verified		mshaperelayplanetlow/StoneWall_v +1
@@ -3008,6 +3015,7 @@ d2524e73231a29f4		fruit-flesh		verified		choconveyorplaneta/kiwi00_v +1
 d25a07522c80ce4d		gold		verified		wanwanrollinggold/WanwanRollingBody
 d27eb67603f6c573		brick	art=still	verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs1partsreversegroad/wall00_v
 d286cd64ac481e43		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/sabi_v +29
+d286cd64ac481e43	breakablecage/sabi_v	paint-matte	tint=0.35,0.35,0.35	verified	row 312: the cage is dark iron in the game	breakablecage/sabi_v
 d293027f136e0a96		painted-metal		verified		jumpbeamerroomplanet/yellowline_v +31
 d293027f136e0a96	assemblyblockplanet/MetalA_v	painted-metal	albedo=0.06,0.04,0.08	verified	its dark purple was in its painted reflection; one plain colour on many models; this one's numbers are its own
 d293027f136e0a96	cubebubbleexhomestep/redplastic_v	plastic		verified	one plain colour on many models; on this one it is plastic
@@ -3050,6 +3058,8 @@ d293027f136e0a96	ufokinoko/lambert8_v	lacquer		verified	one plain colour on many
 d293027f136e0a96	ufokinokolanding/lambert8_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
 d293027f136e0a96	ufokinokolandingastro/lambert8_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
 d293027f136e0a96	ufokinokolow/lambert8_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
+d293027f136e0a96	beamgoroundplanet/bluemetal_v	painted-metal	art=warp	verified	row 1035: the cloudy tile is the painted reflection	beamgoroundplanet/bluemetal_v
+d293027f136e0a96	beamgoroundplanet/redmetal_v	painted-metal	art=warp	verified	row 1035: the cloudy tile is the painted reflection	beamgoroundplanet/redmetal_v
 d2a5b8d3ed1bbcd4		painted-metal		verified		kameckshiplv1/k_komono02_v
 d2ab409ac751033b		iron		verified		lavablackufolow/BurnMetal
 d2b9b2cf506ff7ae		petal		verified		flowerblue/FlowerMat

@@ -771,11 +771,14 @@ pub struct Overrides {
     /// A colour under the art's own (linear), for a grey picture whose colour the game gave by its coloured lights alone
     /// (ArtColour::over).
     pub under: Option<[f32; 3]>,
-    /// What the art's own colour is multiplied by (linear), before `under` (ArtColour::tinted).
+    /// What the art's own colour is multiplied by (linear, 4 at most: a pale art under a dark base, the boss's egg), before `under`
+    /// (ArtColour::tinted).
     pub tint: Option<[f32; 3]>,
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
     pub f0_from_art: bool,
+    /// The metal's own reflectance (linear), for one that is a coloured metal of its own: a coin's dark face, a green wall.
+    pub f0: Option<[f32; 3]>,
     /// The metal's own reflectance by the paint on its corners, for one whose only picture is its reflection
     /// (`f0=paint`): taken as its art it was traced black.
     pub f0_paint: bool,
@@ -822,10 +825,11 @@ impl Overrides {
                     _ => Err(format!("{word:?}: not a number between {low} and {high}")),
                 }
             };
-            let colour = || -> Result<Option<[f32; 3]>, String> {
-                let v: Vec<f32> = value.split(',').filter_map(|w| w.parse().ok()).filter(|v| (0.0..=1.0).contains(v)).collect();
-                <[f32; 3]>::try_from(v).map(Some).map_err(|_| format!("{word:?}: not three numbers between 0 and 1"))
+            let colour_to = |most: f32| -> Result<Option<[f32; 3]>, String> {
+                let v: Vec<f32> = value.split(',').filter_map(|w| w.parse().ok()).filter(|v| (0.0..=most).contains(v)).collect();
+                <[f32; 3]>::try_from(v).map(Some).map_err(|_| format!("{word:?}: not three numbers between 0 and {most}"))
             };
+            let colour = || colour_to(1.0);
             match key {
                 "rough" => out.roughness = number(0.0, 1.0)?,
                 "aniso" => out.anisotropy = number(-1.0, 1.0)?,
@@ -838,10 +842,11 @@ impl Overrides {
                 "emission" => out.emission = number(0.0, 65408.0)?,
                 "albedo" => out.albedo = colour()?,
                 "under" => out.under = colour()?,
-                "tint" => out.tint = colour()?,
+                "tint" => out.tint = colour_to(4.0)?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
+                "f0" => out.f0 = colour()?,
                 "art" if value == "warp" => out.art_warp = true,
                 "art" if value.starts_with("warp:") => match value[5..].parse::<f32>() {
                     // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
@@ -1009,6 +1014,7 @@ pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
         s.transport = Transport::Opaque;
     }
     s.f0_from_art = set.f0_from_art;
+    s.f0 = set.f0.unwrap_or(s.f0);
     s.wet_mask = set.wet;
     s.thick = set.thick;
     if let Some(ice) = s.thick.filter(Thick::is_ice) {
