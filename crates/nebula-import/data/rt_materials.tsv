@@ -745,6 +745,7 @@ mariofreezeice	Break_IndTex*	glass	0.025	0	1.31		0.06				census: the block Mario
 mariofreezeice	HiLightMat										census: a painted highlight added over the body, the traced Fresnel mirror instead	hidden
 mariofreezeice	Break_HiLightMat*										census: a painted highlight added over the body, the traced Fresnel mirror instead	hidden
 rock	HiLightMat_v										census: a painted highlight added over the body, the traced Fresnel mirror instead	hidden
+rock	IndTex_v	glass	0.015	0	1.78		0.14	0.28			the rolling rock's ruby: a cut red stone (the cook's gem law), mirrored and bent by the tracer; its light is materials.tsv's and rt_glow.tsv's
 # Fire and lamps: a fire being and the lamps the art shows lit, self-lit surfaces (each its rt_glow light).
 meramera	MiniIga23:MiniIga7:lambert20_v	emissive		0							census: a fire being (Li'l Cinder): self-lit fire, not a metal (its painted reflection read as one)
 lavabegomanplanet	GlowLightLine	emissive		0							census: the planet's glowing seam lines, self-lit

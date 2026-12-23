@@ -1261,9 +1261,6 @@ fn what_is_drawn_opaque_is_opaque_to_both_records() {
     opaque("icewaterupdownplanet", "Amarb01L_v", Some(Class::Gloss));
     opaque("icewaterupdownplanet", "Surface_093_C_v", Some(Class::Gloss));
     opaque("icewaterupdownplanet", "Rock_015_C_v", Some(Class::Dielectric));
-    // Its own reading tells the rays (painted, drawn opaque): a review row here was the rock's most common class, and the
-    // eleven pieces it breaks into took its polish.
-    opaque("rock", "IndTex_v", None);
     for pipe in ["EarthenPipeMat_v", "EarthenPipeMat_v(2)"] {
         opaque("earthenpipestream", pipe, None);
     }
@@ -1274,6 +1271,8 @@ fn what_is_drawn_opaque_is_opaque_to_both_records() {
         ("crystalswitch", "lambert4", Some(Class::Metal)),
         ("crystalswitch", "lambert2", Some(Class::Glass)),
         ("crystalswitch", "lambert3", Some(Class::Glass)),
+        // The rolling rock's ruby is a cut stone; a clear class never spreads to the pieces the rock breaks into.
+        ("rock", "IndTex_v", Some(Class::Glass)),
         ("assemblyblockplanet", "CryA_v", Some(Class::Glass)),
         ("tshapeplanetlow", "MaterialCode:Ice_v", Some(Class::Gloss)),
         ("tshapeplanet", "crystal_v", Some(Class::Glass)),

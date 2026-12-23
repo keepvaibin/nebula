@@ -117,7 +117,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
     ("starpiececluster", "StarPieceClusterMat_v"),
@@ -147,6 +147,7 @@ pub const CRYSTAL_BODIES: [(&str, &str); 29] = [
     ("bosskameck", "StarEmptyMat"),
     ("superspindriverempty", "lambert2_v*"),
     ("starwand", "WandHead_v"),
+    ("rock", "IndTex_v"),
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
