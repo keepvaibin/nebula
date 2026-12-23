@@ -350,12 +350,9 @@ float water_entry(float mu) {
 }
 
 // A still pool (rt_sea.hlsli still_pool). Its net is drawn as its waves gather light kPoolFocus units down: over its few metres they gather it
-// nowhere, and the net was an even grain. The light its water sends back is gathered as the floor's is (kPoolNet of it): on a dark floor
-// (Freezeflame's) the net shows in the water alone. Its water sends kPoolOwn of the deep water's own light at least, and what lies in it leans
-// further toward the water's hue the less clear the stage's water is.
+// nowhere, and the net was an even grain. The light its water sends back is gathered as the floor's is (kPoolNet of it).
 static const float kPoolFocus = 800.0f;  // by no disc: where the sky lights a stage its sun is as wide as the sky, and blurred the net away
 static const float kPoolNet = 1.0f;
-static const float kPoolOwn = 0.35f;
 
 #if !RT_TRANSMIT_REFERENCE
 // A bed under water as the light there meets it (bed_light). Everything that enters the water travels within Snell's
@@ -495,29 +492,13 @@ float3 water_sun_toward(float3 n, float ior) {
 float3 water_through(WaterMedium m, float way) {
     return rt_water_hue(exp(-m.sigma_a * max(way, 0.0f))) * exp(-m.sigma_s * max(way, 0.0f));
 }
-// Water the eye looks down through reads with a slight cyan however thin it is (the owner: totally clear, a slight cyan
-// tint): its absorption is taken over kThinWaterWay units at least. Beer-Lambert alone left a shore's last metres, Gold
-// Leaf's pond and a fall's strand with no colour at all, so a player could not tell water was there. Red alone goes, by a
-// sixth to a quarter; green and blue stay.
-static const float kThinWaterWay = 1600.0f;
-float3 thin_water_tint(WaterMedium m, float way) {
-    return rt_water_hue(exp(-m.sigma_a * max(kThinWaterWay - max(way, 0.0f), 0.0f)));
-}
-// What stands under water, seen from the air, leans toward the water's own hue as the way to it grows, as bright as it was: up to kBedLeanMost
-// of it, by kBedLeanWay units. The absorption alone takes red, and yellow sand holds little blue: with its red gone Beach Bowl's shallows
-// were beige to steel and Sea Slide's olive, where clear water over pale sand is a light turquoise. A swimmer just under the surface and
-// the last hand's breadth at a shore keep their colour (by the square of the way).
-static const float kBedLeanMost = 0.55f;
-static const float kBedLeanWay = 135.0f;
-// A ball of water has no shallows: what lies in it is seen by a way of metres everywhere, and keeps its own colour near by (this part of that way).
-// By the shore's rule Good Egg's sand was mint.
-static const float kBallLean = 0.2f;
-static const float kMoverLean = 0.3f;  // what moves keeps its own colours: this share of it
-float3 water_leaned(float3 seen, float way, bool still, bool moving) {
-    const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), body = rt_water_body();
-    const float ways = max(way, 0.0f) / kBedLeanWay;
-    const float most = (still ? lerp(1.0f, kBedLeanMost, exp(-2.0f * kThinWaterWay / rt_water_clear())) : kBedLeanMost) * (moving ? kMoverLean : 1.0f);
-    return lerp(seen, dot(seen, weight) * body / max(dot(body, weight), 1e-4f), most * rt_water_hue_share() * (1.0f - exp(-ways * ways)));
+// Water the eye looks down through reads with a slight cyan however thin it is (the owner: totally clear, a slight cyan tint): its absorption is taken over
+// kThinWaterWay units at least, a fall's sheet over kThinFallWay. Beer-Lambert alone left Gold Leaf's pond and a fall's strand with no colour at all, so
+// a player could not tell water was there.
+static const float kThinWaterWay = 150.0f;
+static const float kThinFallWay = 600.0f;
+float3 thin_water_tint(WaterMedium m, float way, float least) {
+    return rt_water_hue(exp(-m.sigma_a * max(least - max(way, 0.0f), 0.0f)));
 }
 // A fall's white water's colour: light scattered among a strand's bubbles crosses some kFallWhitePaths strands of its
 // water before it leaves (a strand's water, kFallStrand, a few times over: bubbles scatter, the water between them takes
@@ -609,7 +590,6 @@ static const float kFallFootFloorFrom = 0.5f, kFallFootFloorWhole = 0.8f;
 // the sky's light alone and drew a nearly black band. The face's own shadow counts as far as the face lies level.
 // A low sun, or one that stands beside a ball of water, still lights a body of water by kSunInWaterLeast of it: what goes in through a wave's face.
 static const float kSunInWaterLeast = 0.5f;
-static const float kSunRoundShade = 0.35f;  // what of it wanders in under a thing's shadow from the lit water about it
 static const float kWaterSideFrom = 0.3f, kWaterSideLevel = 0.8f;  // a face's height (n.up): a side wall, level water
 float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v, float sunlit) {
     const float3 toward = water_sun_toward(n, m.ior);
@@ -617,7 +597,7 @@ float3 water_glow(WaterMedium m, float3 dir, float3 n, float way, float3 sun_v, 
     const float3 sun_in = dot(toward, toward) > 0.0f ? sun : float3(0.0f, 0.0f, 0.0f);
     const float level = dot(g_up.xyz, g_up.xyz) > 0.25f ? smoothstep(kWaterSideFrom, kWaterSideLevel, dot(n, normalize(g_up.xyz))) : 1.0f;
     // How much light wanders in it, not its colour: the water gives that light its own (rt_water_body). A warm sun's turned the cyan to a dull green.
-    const float3 about = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), lerp(kSunRoundShade, 1.0f, sun_v), level) * (sunlit * max(rt_sun_into_water(), kSunInWaterLeast));
+    const float3 about = max(g_sky_light.rgb, 0.0f) + max(g_sun_light.rgb, 0.0f) * lerp(float3(1.0f, 1.0f, 1.0f), sun_v, level) * (sunlit * max(rt_sun_into_water(), kSunInWaterLeast));
     const float3 diffuse = dot(about, float3(0.2126f, 0.7152f, 0.0722f)).xxx;
     return water_light(m.sigma_a, m.sigma_s, m.g, dot(toward, dir), sun_in, saturate(-dot(dir, n)), saturate(dot(toward, n)),
                        diffuse, rt_water_body(), way);
@@ -642,7 +622,7 @@ float wave_sunlit(uint at, float3 place, float3 n, float3 shape) {
 // + L_scatter)]: rt_clear.hlsl adds W (1 - Q) F L_mirror and takes nothing more from T (by taking its Fresnel share of
 // the whole of T it dimmed the air gaps and the white water twice, the clear water twice over: TO-PEER Batch A).
 float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror, float4 own) {
-    seen *= thin_water_tint(m, sheet);
+    seen *= thin_water_tint(m, sheet, kThinFallWay);
     const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light, own);
     white *= lerp(1.0f, smoothstep(0.2f, 0.6f, white), own.w);  // the faint second layer of streaks lay on a coloured body as a wash
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
@@ -1919,14 +1899,13 @@ void transmit_pixel(uint3 id, bool lone) {
             const WaterMedium medium = water_medium();
             const float sunlit = wave_sunlit(at, s.at, n, shape_eye);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sun_v, sunlit);
-            const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
+            const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way, kThinWaterWay);
             const bool ball = !rt_eye_under() && water_ball(rt_item_ring(at));
-            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, ball ? kBallLean * way : way, still, straight);
             float3 own = water_glow(medium, dir, n, way, sun_v, sunlit);
             if (still) {
-                own = max(own, kPoolOwn * endless) * lerp(1.0f, net_whole, kPoolNet);
+                own *= lerp(1.0f, net_whole, kPoolNet);
             }
-            float3 through = leaned * water_through(medium, way) * thin + own;
+            float3 through = seen * water_through(medium, way) * thin + own;
             if (bed && !rt_eye_under() && !ball) {
                 through = deep_over(through, endless, bed_down);
             }
