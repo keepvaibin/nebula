@@ -262,22 +262,26 @@ static const float kFallSideWide = 40.0f;  // how far in from its sides a torn s
 static const float kStreakTall = 0.12f;  // of a fall's drop, at most, in place of half its width: a low fall's slow water lays blots, not streaks
 static const float kJetRimFrom = 0.4f, kJetRimTo = 0.8f;  // a jet's foamed rim, by its face's cosine to the eye
 static const float kJetFrayFrom = 0.15f, kJetFrayTo = 0.6f;  // and where that rim frays, as a fall's sides do
-// sea_noise with its second axis closing on itself every `period` cells.
+// sea_noise with its second axis closing on itself every `period` cells, each column's cells begun at a time of its own: begun all at once,
+// the streaks across a whole sheet ended in rows.
 float fall_strand_noise(float2 p, int period) {
-    const float2 cell = floor(p);
-    float2 f = p - cell;
-    f = f * f * (3.0f - 2.0f * f);
-    const int2 c = int2(cell);
-    float corner[4];
-    [loop] for (uint k = 0u; k < 4u; ++k) {
-        const int y = ((c.y + int(k >> 1u)) % period + period) % period;
-        uint h = uint(c.x + int(k & 1u)) * 0x8DA6B343u ^ uint(y) * 0xD8163841u;
-        h ^= h >> 15u;
-        h *= 0x2C1B3C6Du;
-        h ^= h >> 12u;
-        corner[k] = float(h & 0xFFFFu) / 65535.0f;
+    const float column = floor(p.x);
+    float side[2];
+    [loop] for (uint k = 0u; k < 2u; ++k) {
+        const uint seed = uint(int(column) + int(k)) * 0x8DA6B343u;
+        const float y = p.y + float((seed >> 8u) & 0xFFFFu) / 65536.0f, cell = floor(y), f = y - cell;
+        float corner[2];
+        [loop] for (uint j = 0u; j < 2u; ++j) {
+            uint h = seed ^ uint(((int(cell) + int(j)) % period + period) % period) * 0xD8163841u;
+            h ^= h >> 15u;
+            h *= 0x2C1B3C6Du;
+            h ^= h >> 12u;
+            corner[j] = float(h & 0xFFFFu) / 65535.0f;
+        }
+        side[k] = lerp(corner[0], corner[1], f * f * (3.0f - 2.0f * f));
     }
-    return lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
+    const float x = p.x - column;
+    return lerp(side[0], side[1], x * x * (3.0f - 2.0f * x));
 }
 // The streaks' field at `x` grains across the sheet, water that left its lip at `launched` seconds: x its value, 0 to 1 with 0.5 its
 // middle, y its fibre. An octave under two pixels wide (`pixel` grains each) goes to its middle: a far fall neither crawls nor sparkles. Those left
