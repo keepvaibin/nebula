@@ -849,10 +849,11 @@ bool every_surface_takes_the_sun_it_faces() {
     walk_text << walk_in.rdbuf();
     const std::string walk = walk_text.str();
     bool ok = expect(holds(frame, "static const uint kSunBothWays = 1u << 23u;") && holds(walk, "kRtSunBothWays = 1u << 23u;"), "one bit on both sides");
+    ok &= expect(holds(shader("rt_common.hlsli"), "static const uint kRtHasBubbles = 1u << 28u;") && holds(walk, "kRtHasBubbles = 1u << 28u;"), "the bubbles' bit on both sides");
     // The frame word's (g_more.z) named bits are each their own, over the files that name them: on bit 22 the flag was
     // rt_tone.hlsli's kRtSceneLinear too, and Melty Molten's picture went to the target without its display curve.
     const std::string named = frame + shader("rt_tone.hlsli") + shader("rt_common.hlsli") + walk;
-    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight", "kRtLongGap"};
+    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight", "kRtLongGap", "kRtHasWater", "kRtHasPaint", "kRtHasBubbles"};
     std::set<unsigned long> bits;
     for (const std::string_view name : names) {
         const std::string head = std::string(name) + " = 1u << ";

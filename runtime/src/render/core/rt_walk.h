@@ -596,6 +596,15 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
     }
     return false;
 }
+// Whether an item of the table is a bubble no raster word names (kRtItemRinged, class glass): an effect's sphere, or a cut bubble.
+[[nodiscard]] inline bool rt_items_hold_bubbles(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
+        if ((items[at + 1u] & kRtItemRinged) != 0u && (items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass) {
+            return true;
+        }
+    }
+    return false;
+}
 // The flag of an item whose structure does not hold its drawn triangles under their numbers (`renumbered`: cut, or made
 // anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
 // numbers, the big soap bubble cut in four was drawn as coloured shards.
@@ -700,6 +709,8 @@ inline constexpr std::uint32_t kRtLongGap = 1u << 25u;
 inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
 // The frame's items hold paint of a surface (rt_paint.h): the surface pass and a mirror's look lay it (rt_shade.hlsli rt_paint_layers).
 inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
+// The frame's items hold a bubble only a ray finds (rt_items_hold_bubbles): a ray bent into water looks for one on its way.
+inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
