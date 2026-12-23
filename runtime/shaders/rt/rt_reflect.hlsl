@@ -102,7 +102,7 @@ bool rt_metal_next(RtHit h, inout uint seed, out RtHit next, out float3 o, out f
     float far_;
     next = h;
     o = sky = float3(0.0f, 0.0f, 0.0f);
-    if (!rt_closest(from, dir, kReflectReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
+    if (!rt_closest(from, dir, kReflectReach, kMaskSeen, item, triangle_, where_, far_)) {
         sky = rt_sky_light(dir);  // the miss rule, in the lighting sky
         return false;
     }
@@ -130,7 +130,7 @@ float3 stood_before(RtHit h, float3 dir, float far_, out bool own) {
         uint item, triangle_;
         float2 where_;
         float t;
-        if (rt_closest(h.at - dir * skin, dir, 2.0f * skin, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t) && item == h.item &&
+        if (rt_closest(h.at - dir * skin, dir, 2.0f * skin, kMaskSeen, item, triangle_, where_, t) && item == h.item &&
             !rt_ring_hit(triangle_)) {
             const uint4 w0 = RT_WIDE(g_items, at);
             if (w0.z < kMeshNone) {

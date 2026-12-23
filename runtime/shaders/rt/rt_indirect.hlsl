@@ -93,7 +93,7 @@ bool gi_hidden(float3 origin, float3 sample_at) {
     const float3 way = to / max(far_, 1e-4f);
     const float reach = min(far_, kIndirectReach) - max(0.002f * far_, 1.0f);
     uint met;
-    return reach > 1.0f && blocked(origin, way, reach, kMaskSolid | kMaskCutout | kMaskGlow, true, met);
+    return reach > 1.0f && blocked(origin, way, reach, kMaskSeen, true, met);
 }
 
 // Whether a sample is in sight of a surface at `at` (eye space, normal `n`), as the ray that could have drawn it starts.
@@ -161,7 +161,7 @@ void indirect_at(int2 pixel, int2 size) {
         uint item, triangle_;
         float2 where_;
         float far_;
-        const bool hit = rt_closest(origin, dir, kSkyReach, kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_);
+        const bool hit = rt_closest(origin, dir, kSkyReach, kMaskSeen, item, triangle_, where_, far_);
         const float3 light = hit ? float3(0.0f, 0.0f, 0.0f) : rt_sky_mean();
         g_reservoirs[id] = uint4(0u, 0u, 0u, 0u);
         g_weights[id] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -192,7 +192,7 @@ void indirect_at(int2 pixel, int2 size) {
         float far_t = 0.0f;
         const float3 past = from + dir * kIndirectReach;
         const bool far_met = met != 2u && (g_more.z & kRtFarGlow) != 0u &&
-                             rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSolid | kMaskCutout | kMaskGlow, far_item, far_triangle, far_where, far_t);
+                             rt_closest(past, dir, kRtFarAway - kIndirectReach, kMaskSeen, far_item, far_triangle, far_where, far_t);
         [loop] for (uint look = far_met ? 0u : 1u; look < 2u; ++look) {
             const bool far_look = look == 0u;
             if (!far_look && met == 0u) {

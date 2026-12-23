@@ -22,7 +22,7 @@ cbuffer FrameConstants : register(b0) {
                         // lamp, the drops, the second layer: g_pass.x; the motion and sky views of the old light pass's
                         // compose, NEBULA_RT_VIEW now). w: ray tracing's parts as the
                         // player set them (rt_part), bit 12 the reference preset.
-    uint4 g_grid;       // tiles across, tiles down, pixels a tile
+    uint4 g_grid;       // tiles across, tiles down, pixels a tile, how many of the emitters are strands (the first ones, in no tile)
     float4 g_sun;       // xyz: the direction to the shadow sun; w: the tangent of its half angle
     float4 g_stage;     // x y: the surfaces' decals (a uint's bits each: their first byte in the items' buffer, sixteen
                         // words each, and how many; rt_surface.hlsl, pbr/surface_decal_core.hlsli); z: the game's time at the frame in seconds, wrapped at an hour (the caustics'

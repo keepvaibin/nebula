@@ -2260,11 +2260,17 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::uint32_t items_at = 0u, sets_at = 0u;
     common.buffers[0] = backend_.view_of(items.gpu, item_bytes, items_at);
     common.buffers[1] = backend_.view_of(sets.gpu, set_bytes, sets_at);
-    // t3: the emitters, then where the frame before's are in this list (a word each, at least one), then where this
+    // t3: the emitters, the strands' segments (rt_common.hlsli rt_segment), then where the frame before's are in this list (a word each, at least one), then where this
     // list's were (four floats each, at least one); t4: the tiles' runs, then their entries (rt_frame.hlsli g_glow, g_kept).
     // The passes that shade hits (the sky and bounce light, the cache's update) find the shading frame (RtShadeFrame) and
     // the world light grid after the tiles' entries in t4, at `shade_at` (g_pass.w).
     const RtEmitterList* const lamps = in.emitters != nullptr && !in.emitters->emitters().empty() ? in.emitters : nullptr;
+    const auto lay_emitters = [](std::uint8_t* d, const RtEmitterList& list) {
+        std::memcpy(d, list.emitters().data(), list.emitters().size_bytes());
+        if (!list.segments().empty()) {
+            std::memcpy(d + list.emitters().size_bytes(), list.segments().data(), list.segments().size_bytes());
+        }
+    };
     std::uint32_t drops_at = 0u, tiles_at = 0u, remap_at = 0u, entries_at = 0u, shade_at = 0u;
     // The shading frame (t4) for every part that shades what its rays meet.
     const bool shades = plan.indirect || plan.reflect || plan.clear || plan.volume || plan.paths;
@@ -2278,7 +2284,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         std::size_t drop_bytes = 16u;
         if (lamps != nullptr) {
             const std::size_t remap_words = std::max<std::size_t>(lamps->remap().size(), 1u);
-            drop_bytes = lamps->emitters().size_bytes() + remap_words * 4u + lamps->places_before().size_bytes();
+            drop_bytes = lamps->emitters().size_bytes() + lamps->segments().size_bytes() + remap_words * 4u + lamps->places_before().size_bytes();
             drops = in.allocate(drop_bytes, 256u);
         }
         if (tiles.cpu != nullptr && (lamps == nullptr || drops.cpu != nullptr)) {
@@ -2286,11 +2292,11 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             std::memset(t, 0, tile_bytes);
             RtShadeFrame frame{};
             if (lamps != nullptr) {
-                const std::size_t emitter_bytes = lamps->emitters().size_bytes();
+                const std::size_t emitter_bytes = lamps->emitters().size_bytes() + lamps->segments().size_bytes();
                 const std::size_t remap_words = std::max<std::size_t>(lamps->remap().size(), 1u);
                 auto* const d = static_cast<std::uint8_t*>(drops.cpu);
                 std::memset(d, 0, drop_bytes);
-                std::memcpy(d, lamps->emitters().data(), emitter_bytes);
+                lay_emitters(d, *lamps);
                 if (!lamps->remap().empty()) {
                     std::memcpy(d + emitter_bytes, lamps->remap().data(), lamps->remap().size_bytes());
                 }
@@ -2326,7 +2332,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                          static_cast<unsigned long long>(in.frame_index));
         }
     } else if (lamps != nullptr) {
-        const std::size_t emitter_bytes = lamps->emitters().size_bytes();
+        const std::size_t emitter_bytes = lamps->emitters().size_bytes() + lamps->segments().size_bytes();
         const std::size_t remap_words = std::max<std::size_t>(lamps->remap().size(), 1u);
         const std::size_t drop_bytes = emitter_bytes + remap_words * 4u + lamps->places_before().size_bytes();
         const std::size_t tile_bytes = lamps->tiles().size_bytes() + lamps->entries().size_bytes();
@@ -2335,7 +2341,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         if (drops.cpu != nullptr && tiles.cpu != nullptr) {
             auto* const d = static_cast<std::uint8_t*>(drops.cpu);
             std::memset(d, 0, drop_bytes);
-            std::memcpy(d, lamps->emitters().data(), emitter_bytes);
+            lay_emitters(d, *lamps);
             if (!lamps->remap().empty()) {
                 std::memcpy(d + emitter_bytes, lamps->remap().data(), lamps->remap().size_bytes());
             }
@@ -2380,6 +2386,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
         fc.grid[0] = lamps->across();
         fc.grid[1] = lamps->down();
         fc.grid[2] = kRtEmitterTile;
+        fc.grid[3] = lamps->strands();
         fc.kept[0] = drops_at + remap_at;
         fc.kept[1] = history ? lamps->count_before() : 0u;
     }
