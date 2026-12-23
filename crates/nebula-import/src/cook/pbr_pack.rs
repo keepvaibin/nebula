@@ -1068,8 +1068,8 @@ impl Made {
     }
 }
 
-/// What white paper gives under the game's light, cd/m2 (substances.tsv): a review row's emission of 1.
-const WHITE_CD: f32 = 100.0;
+/// A review row's emission of 1.
+use super::glow_face::WHITE_CD;
 
 /// The surfaces that are a light of their own behind a shell (data/rt_face.tsv: an assembly block's cores).
 const FACE_TABLE: &str = include_str!("../../data/rt_face.tsv");
@@ -1282,6 +1282,9 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Cover::Blend | Cover::Modulate => 2,
             Cover::Add => 3,
         };
+        // What its face shows of the light it gives: one number for the two (glow_face.rs).
+        let glow = hit_record::glow_with_rule(model, &m.name, reading).0[3];
+        super::glow_face::lay(&mut s, super::glow_face::Kin::of(substance), reading.class, glow, Art { laid, m, split }.points(i, 0).1);
         let hashes = |slot: u32| -> Option<[u64; 2]> {
             let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
@@ -2655,6 +2658,7 @@ pub(super) mod tests {
         let tables = super::super::census_invariants::shipped().unwrap();
         let (next, lines) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(BTreeMap::<String, Vec<String>>::new()));
         let broken = std::sync::Mutex::new(Vec::<String>::new());
+        let glows = std::sync::Mutex::new(Vec::<String>::new());
         let (facts, judged) = (std::sync::Mutex::new(BTreeMap::new()), std::env::var_os("NEBULA_RULES").is_some());
         std::thread::scope(|scope| {
             for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(4).max(1)) {
@@ -2680,6 +2684,10 @@ pub(super) mod tests {
                         let r = rt_measure::reading_of(ir, model, i, of[i].as_ref(), &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
                         let glow = hit_record::glow_with_rule(model, &m.name, &r).0;
                         broken.lock().unwrap().extend(fault_of(model, m, one, r.class, &tables));
+                        let kin = super::super::glow_face::Kin::of(tables.materials.row(one.signature, model, &m.name).and_then(|row| tables.substances.get(&row.substance)).unwrap());
+                        if !r.traced_hidden {
+                            glows.lock().unwrap().extend(super::super::glow_face::fault(s, kin, r.class, glow[3]).map(|why| format!("{model}/{} {why}", m.name)));
+                        }
                         format!(
                             "{model}/{}\t{i}\t{:016x}\t{}\t{:?}\t{:.2}\t{:.3}\t{}\t{}\t{:?}\t{:.2}\t{:.3}\t{:.2}\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{},{:.1}\t{}\t{:.3}",
                             m.name, one.signature, tables.materials.row(one.signature, model, &m.name).unwrap().substance,
@@ -2708,6 +2716,8 @@ pub(super) mod tests {
         std::fs::write(out, format!("{head}{}\n", lines.values().flatten().cloned().collect::<Vec<_>>().join("\n"))).unwrap();
         let broken = broken.into_inner().unwrap();
         assert!(broken.is_empty(), "{} uses are ground read as metal:\n{}", broken.len(), broken.join("\n"));
+        let glows = glows.into_inner().unwrap();
+        assert!(glows.is_empty(), "{} uses glow by two numbers (glow_face.rs):\n{}", glows.len(), glows.join("\n"));
         let unread: Vec<&String> = lines.values().flatten().filter(|l| l.contains("\tUNREAD ")).collect();
         assert!(unread.is_empty(), "a model the tables do not know, or a picture lost: {unread:?}");
     }
