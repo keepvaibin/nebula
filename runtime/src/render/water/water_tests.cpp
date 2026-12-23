@@ -5445,7 +5445,7 @@ void test_clear_bodies() {
     check(clear.find("if((crystal||mode==kOpticGlass||mode==kOpticFilm)&&!under_look&&!l.hit){") != std::string::npos &&
               clear.find("r=max(r,rt_studio(dir,n)*glass_empty_sky(dir));") != std::string::npos,
           "glass: in an empty sky a polished face still mirrors the stage's key light, so it reads as glass");
-    check(clear.find("if(crystal&&!under_look&&rt_optics(at).body>0.0f){constfloat3art=sqrt(rt_clear_art(at));r=max(r,(rt_studio(dir,n)+glass_rim(c,turn,sun+sky))*lerp(max(art.r,max(art.g,art.b)).xxx,art,rt_gem_shown(at)));") != std::string::npos,
+    check(clear.find("if(crystal&&!under_look&&rt_optics(at).body>0.0f){constfloat3art=sqrt(rt_clear_art(at));r=max(r,(rt_studio(dir,n)+glass_rim(c,turn,sun+sky))*art);") != std::string::npos,
           "crystal: its facets take the studio's light everywhere, indoors and under a drawn sky too");
     // The studio stands in for a sky only where there is none. By the shader's own two bounds: a flat pane under a dark
     // blue sky (the Observatory's, its drawn mean 0.033) mirrors that sky alone, black space (Space Junk's, 0.001) the studio.

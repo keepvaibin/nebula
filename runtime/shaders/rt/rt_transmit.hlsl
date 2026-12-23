@@ -2138,15 +2138,20 @@ void transmit_pixel(uint3 id, bool lone) {
             // A deep stone (core::kRtGemDeep, the ruby): of its own hue too only kGemDeep passes.
             // A dyed stone (a Star Bit) has its own colour as it is: made pure, its blue was violet.
             float3 cast = silver ? kSilverPasses.xxx : deep_stone ? gem_hue(placed_cast) * kGemDeep : clear_cut ? lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share) : crystal ? placed_cast : colour;
+            // What a clear stone lets through takes the share shown; the light it sends back itself has its whole hue: by the share too it
+            // was a grey haze over what stands behind.
+            float3 own_cast = cast;
             if (clear_cut && !hueless && !silver && !deep_stone) {
-                cast.g *= lerp(1.0f, gem_place_blue(look), tint_share);
+                const float whole = tint_share / max(shown, 1e-3f), place = gem_place_blue(look);
+                own_cast = lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), whole) * float3(1.0f, lerp(1.0f, place, whole), 1.0f);
+                cast.g *= lerp(1.0f, place, tint_share);
             }
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
             // what lights it inside.
             // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
-            const float3 own_art = crystal ? 0.9f * (silver ? 1.0f.xxx : cast) * (deep_stone ? lerp(kDeepDark, kDeepBright, cut.w * cut.w) / kGemDeep : 1.0f) : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
+            const float3 own_art = crystal ? 0.9f * (silver ? 1.0f.xxx : own_cast) * (deep_stone ? lerp(kDeepDark, kDeepBright, cut.w * cut.w) / kGemDeep : 1.0f) : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
             const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (crystal ? gem_shine(n_eye, dir) : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
