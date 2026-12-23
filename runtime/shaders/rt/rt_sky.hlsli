@@ -49,6 +49,12 @@ float3 rt_sky_lit(float3 drawn, float3 dir) {
     return float3(rt_sky_body(sky.r, toward, g_sky_body_way.w, g_sky_body.r), rt_sky_body(sky.g, toward, g_sky_body_way.w, g_sky_body.g),
                   rt_sky_body(sky.b, toward, g_sky_body_way.w, g_sky_body.b));
 }
+// The drawn sky alone, out of the lighting sky `lit` along `dir`.
+float3 rt_sky_unglowed(float3 lit, float3 dir) {
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f), glow = rt_sky_glow(dir);
+    const float even = dot(max(g_sky_glow.rgb, 0.0f), luma), own = dot(max(g_sky_light.rgb, 0.0f), luma) - even;
+    return max(lit - glow * rt_sky_glow_lit(dot(lit, luma), dot(glow, luma), own, even), 0.0f);
+}
 // What a white surface open to the whole sky shows: the lighting sky's mean (the host's, rt_records.h rt_stage_light).
 float3 rt_sky_mean() {
     return max(g_sky_light.rgb, 0.0f);

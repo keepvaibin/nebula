@@ -2244,7 +2244,7 @@ bool a_highlight_is_no_speck() {
 // shows the picture (rt_sky.hlsli rt_sky_mirrored). Planted: the picture for every lobe.
 bool a_dull_mirror_takes_the_skys_light() {
     const auto one_rule = [](const std::string& mirror) {
-        return holds(mirror, "max(look_.shown - rt_sky_glow(dir) * (clear_ ? 0.0f : 1.0f - made.metalness), 0.0f);") &&
+        return holds(mirror, "lerp(look_.shown, rt_sky_unglowed(look_.shown, dir), clear_ ? 0.0f : 1.0f - made.metalness);") &&
                holds(mirror, "float3 end = rt_sky_mirrored(there, roughness, clear_ ? 1.0f : mirrors);") &&
                holds(shader("rt_environment.hlsli"), "rt_sky_mirrored(rt_sky_lit(rt_sky_picture_by(linear_, dir), dir), roughness, 1.0f)") &&
                holds(shader("rt_reference_paths.hlsli"), "sent = lighting ? rt_sky_lighting(l.shown) : rt_sky_mirrored(l.shown, roughness, 1.0f);") &&
@@ -2256,9 +2256,9 @@ bool a_dull_mirror_takes_the_skys_light() {
     plain = at == std::string::npos ? plain : plain.replace(at, call.size(), "(there, ");
     // The glow a dim stage is lit by lies on no paint as a mirrored veil. Planted: it does.
     std::string veiled = shader("rt_reflect.hlsl");
-    const std::string bare = " - rt_sky_glow(dir) * (clear_ ? 0.0f : 1.0f - made.metalness)";
+    const std::string bare = "rt_sky_unglowed(look_.shown, dir)";
     const std::size_t glow = veiled.find(bare);
-    veiled = glow == std::string::npos ? veiled : veiled.erase(glow, bare.size());
+    veiled = glow == std::string::npos ? veiled : veiled.replace(glow, bare.size(), "look_.shown");
     return expect(one_rule(shader("rt_reflect.hlsl")) && !one_rule(plain) && !one_rule(veiled), "rt_sky.hlsli: brown wood in the shade is not navy with the painted sky's blue");
 }
 

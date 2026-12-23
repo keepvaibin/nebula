@@ -24,6 +24,12 @@ float rt_sky_glow_drawn(float shown, float own, float even) {
     const float mean = max(own, 1e-4f);
     return 1.0f + (min(shown / mean, kRtGlowStar) - 1.0f) * saturate(kRtGlowOver * mean / max(even, 1e-4f));
 }
+// The other way round: the same number read back from the lighting sky's light `lit` along a way whose glow is `glow` (the drawn
+// sky's light plus `glow` times that number), for a mirror that shows the drawn sky alone.
+float rt_sky_glow_lit(float lit, float glow, float own, float even) {
+    const float mean = max(own, 1e-4f), follows = saturate(kRtGlowOver * mean / max(even, 1e-4f));
+    return rt_sky_glow_drawn(max(lit - glow * (1.0f - follows), 0.0f) / (1.0f + glow * follows / mean), own, even);
+}
 
 // One channel of the sky along a way with the stage's second body in it: `toward` the cosine to the body's middle, `rim`
 // that of its radius, `body` the body's light there. Within it the sky is at least the body's light (what the picture

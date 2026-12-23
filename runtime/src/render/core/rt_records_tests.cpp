@@ -319,6 +319,14 @@ void the_sky_glow() {
     expect(std::abs(0.5f * (dark + bright) - 1.0f) < 1e-4f && bright > 5.0f * dark, "metal under a night sky mirrors its light and dark");
     expect(rt_sky_glow_drawn(9.0f, 0.04f, 0.3f) == 4.0f, "a star is no lamp in a mirror");
     expect(rt_sky_glow_drawn(0.0f, 0.0f, 0.3f) > 0.99f, "a black sky's glow is even");
+    // Read back from the sum, for paint that mirrors the drawn sky alone: under a night sky, a dim one, a day's.
+    using shader_text::rt_sky_glow_lit;
+    for (const auto& [own, even] : {std::pair{0.04f, 0.3f}, std::pair{0.01f, 0.35f}, std::pair{0.5f, 0.05f}, std::pair{0.0f, 0.3f}}) {
+        for (const float shown : {0.0f, 0.3f * own, own, 2.5f * own, 3.9f * own, 4.0f * own, 20.0f * own}) {
+            const float glow = 1.4f * even, part = rt_sky_glow_drawn(shown, own, even);
+            expect(std::abs(rt_sky_glow_lit(shown + glow * part, glow, own, even) - part) < 1e-3f, "the glow in a sky's light is read back");
+        }
+    }
 }
 
 // White stays white: under every sun colour (every hue, pale to strong, and none) and every sky colour (every hue, pale
