@@ -158,8 +158,15 @@ void its_light_is_the_games_and_never_more_than_came() {
         }
         expect(near(ice_glow(own, 0.0f, 0.0f).z, 0.0f, 1e-6f), "between its facets it is clear");
     }
+    float3 last = ice_dye(0.0f);
+    expect(near(last.x, 1.0f, 1e-6f) && near(last.z, 1.0f, 1e-6f), "at its skin it takes nothing");
+    for (int i = 1; i <= 20; ++i) {
+        const float3 dye = ice_dye(25.0f * float(i));
+        expect(dye.x < last.x && dye.z < last.z && dye.x < dye.y && dye.y < dye.z, "the deeper the look goes in it, the bluer and dimmer what comes back");
+        last = dye;
+    }
     expect(ice_glow(island, 0.3f, 0.0f).x < 0.5f * ice_glow(lake, 0.3f, 0.0f).x, "an island is a deeper blue than the lake");
-    expect(near(ice_opened(75.0f / 255.0f), ice_frost(slide, 0.0f).x, 1e-5f) && ice_frost(slide, 1.0f).x > 0.8f && ice_frost(slide, 1.0f).z < 0.97f, "the slide goes from its own teal to white");
+    expect(ice_frost(slide, 0.0f).x > 0.2f && ice_frost(slide, 1.0f).x > 0.55f && ice_frost(slide, 1.0f).z < 0.97f && ice_frost(slide, 1.0f).x < 0.8f * ice_frost(slide, 1.0f).y, "the slide is pale in its own teal, in its scratches too");
     for (int i = 0; i <= 20; ++i) {
         const float a = float(i) / 20.0f, r = ice_skin_rough(a), turned = ice_crack(a);
         expect(r >= 0.03f && r <= 0.10f, "its skin is clear ice's");

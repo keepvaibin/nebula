@@ -88,10 +88,13 @@ static const float kIceStreakLean = 0.12f;
 static const float kIceFacetTexels = 10.0f; // a facet's width in its picture
 static const float kIceMean = 0.433f;       // the picture's mean light
 static const float kIceDeepShare = 0.6f;    // of the deeper facets' light, over the skin's
-static const float kIceOver = 0.25f;        // the light behind it over which the game adds a facet's, encoded
-static const float kIceCrack = 0.25f;       // the most a facet with air behind it turns back whole
-static const float kIceMirrorLean = 0.25f;  // of a facet's lean, for its mirror: 3 degrees, so what is mirrored is still known
-static const float kIceMirrorShown = 0.2f;  // what a slab mirrors beside its Fresnel share: its picture's second face
+static const float kIceOver = 0.12f;        // the light behind it over which the game adds a facet's, encoded
+static const float kIceWhitens = 0.6f;      // the white in a facet's light where it is all there: much light added is pale
+static const float3 kIceDyed = float3(0.1f, 0.3f, 0.5f);  // what the game's far wall leaves of what lies behind it: blue
+static const float kIceDepthAt = 40.0f;     // and after how many units two thirds of that is done
+static const float kIceCrack = 0.1f;        // the most a facet with air behind it turns back whole
+static const float kIceMirrorLean = 0.15f;  // of a facet's lean, for its mirror: 2 degrees, so what is mirrored is still known
+static const float kIceMirrorShown = 0.35f;  // what a slab mirrors beside its Fresnel share: its picture's second face
 
 // How open ice is to the sky about what stands on it (rt_clear.hlsl): what a thing `far_` along a ray takes of the ray's share, all
 // of it at its foot and nothing at the reach.
@@ -122,19 +125,33 @@ inline float ice_ring(float level) {
 inline float ice_opened(float shown) {
     return shown <= 0.04045f ? shown / 12.92f : pow((shown + 0.055f) / 1.055f, 2.4f);
 }
-// The light in the ice's facets as a surface's colour (linear), that our own light then lights: the game adds `own` (its register,
-// halved, encoded) twice times the picture over what is behind.
-inline float3 ice_glow(float3 own, float picture, float even_) {
-    const float3 added = own * (2.0f * picture) + float3(even_, even_, even_);
-    const float none = ice_opened(kIceOver);
-    return float3(min(ice_opened(added.x + kIceOver) - none, 0.9f), min(ice_opened(added.y + kIceOver) - none, 0.9f),
-                  min(ice_opened(added.z + kIceOver) - none, 0.9f));
+// A body of ice has one hue, its blue whole: its red as deep as its register's (`own`: halved, encoded), its green what as much pure
+// ice leaves beside that red. By the register's green an island was violet, which no ice is.
+inline float3 ice_hue(float3 own) {
+    const float red = pow(clamp(own.x / max(max(own.x, max(own.y, own.z)), 1e-3f), 0.02f, 1.0f), 3.0f);
+    return float3(red, pow(red, (kIceTakes.y - kIceTakes.z) / (kIceTakes.x - kIceTakes.z)), 1.0f);
 }
-// Frosted ice: its register where its painted sky is black, white where it is light. `level` its streaks' picture, 0 to 1: most
-// of it is light, dark in its scratches.
+// The light in the ice's facets as a surface's colour (linear), that our own light then lights: the game adds `own` twice times the
+// picture over what is behind; as much light here, all of the ice's hue. Its grey parts, laid evenly, stood over the ice as milk.
+inline float3 ice_glow(float3 own, float picture, float even_) {
+    const float added = max(own.x, max(own.y, own.z)) * (2.0f * picture) + even_;
+    const float light = min(ice_opened(added + kIceOver) - ice_opened(kIceOver), 0.9f);
+    return lerp(ice_hue(own), float3(1.0f, 1.0f, 1.0f), kIceWhitens * light * light) * light;
+}
+// What of the look through a body of ice comes back after `way` units in it: dyed in ice's blue and dimmed, as the game's far wall does
+// both, the more of it the deeper; what lies close under the skin (a stone rim) keeps its colour. By what pure ice takes alone, every
+// slab showed the white frost under it, the lake the sky's cyan and Toy Time's the room.
+inline float3 ice_dye(float way) {
+    const float deep = 1.0f - exp(-max(way, 0.0f) / kIceDepthAt);
+    return lerp(float3(1.0f, 1.0f, 1.0f), kIceDyed, deep);
+}
+// Frosted ice: pale in its register's hue, whiter where its streaks are light (`level` their picture, 0 to 1: most of it is light, dark
+// in its scratches). From the bare register up, its scratches stood dark in it and it read as grey marble.
 inline float3 ice_frost(float3 own, float level) {
-    const float white = 0.95f * sqrt(saturate(level));
-    return float3(ice_opened(lerp(own.x, 0.98f, white)), ice_opened(lerp(own.y, 0.98f, white)), ice_opened(lerp(own.z, 0.98f, white)));
+    const float white = 0.45f + 0.5f * sqrt(saturate(level));
+    const float most = max(max(own.x, max(own.y, own.z)), 1e-3f);
+    const float3 pale = lerp(own / most, float3(1.0f, 1.0f, 1.0f), 0.6f) * 0.98f;
+    return float3(ice_opened(lerp(own.x, pale.x, white)), ice_opened(lerp(own.y, pale.y, white)), ice_opened(lerp(own.z, pale.z, white)));
 }
 // How much of its facets a look still tells apart whose footprint on their picture is `texels` wide.
 inline float ice_told(float texels) {
