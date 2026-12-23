@@ -77,12 +77,15 @@ private:
 // ParticleNames.bcsv name), class, luminance (cd/m^2 of a particle's face at full colour; 0: no light), behaviour (how
 // its light moves: the game's own particles move it, so the renderer reads none), and shape where it has the column
 // ("bubble": each particle a gas bubble, which the tracer draws as a sphere of the clear layer, rt_glue.cpp
-// rt_scene_items; any other value or none: the game's sprite). `owner`: the models whose own surface gives the effect's
+// rt_scene_items; "film": a soap bubble that lives in air alone, a sphere on a stage with water too; any other value or
+// none: the game's sprite). `owner`: the models whose own surface gives the effect's
 // light already (particles_substances.tsv): on one of them it adds no lamp (rt_emitters.h rt_drop_owned).
 struct RtEffect {
     float luminance = 0.0f;
     bool bubble = false;
+    bool film = false;  // a bubble of the air (shape "film")
     bool owned = false;
+    bool flame = false;  // its class is fire or lava
 };
 
 class RtEffectTable {

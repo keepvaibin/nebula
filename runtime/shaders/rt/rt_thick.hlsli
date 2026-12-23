@@ -32,6 +32,7 @@ inline uint thick_kind(uint height_word) {
 // The swamp's ridges stand 42 units over a picture laid 2,011 a repeat; the others' as steep, by how their own pictures are laid.
 struct ThickKind {
     float relief;    // units from its hollows to its ridges
+    float grows;     // the share of a repeat its relief is at least, to kThickGrown: a picture laid wide has as much shape
     float finest;    // the finest level of its picture the relief is read at: how round its ridges are
     float slopes;    // its picture's squared slope at that level, the mean over it (heights of 0 to 1 a repeat)
     float2 fades;    // how its levels past the finest lose that slope (thick_slopes_kept)
@@ -41,9 +42,11 @@ struct ThickKind {
     float repeat;    // units: a picture laid finer than this has its relief and its swell lowered with it (a miniature)
     float carry;     // how far the swell carries the picture along, times its height
 };
+static const float kThickGrown = 70.0f;  // units
 inline ThickKind thick_kind_of(uint kind) {
     ThickKind k;
     k.relief = 42.0f;
+    k.grows = 0.0f;
     k.finest = 2.0f;
     k.slopes = 190.0f;
     k.fades = float2(1.9f, 0.45f);  // measured on the swamp's picture
@@ -69,16 +72,18 @@ inline ThickKind thick_kind_of(uint kind) {
     }
     if (kind == kThickLava) {
         k.relief = 16.0f;
+        k.grows = 0.016f;
         k.finest = 1.0f;
         k.slopes = 150.0f;
         k.fades = float2(0.3f, 0.25f);  // both on LavaSun's height
-        k.swell = 4.0f;
+        k.swell = 4.8f;
         k.length_ = 1700.0f;
         k.seconds = 30.0f;
         k.carry = 2.0f;
     }
     if (kind == kThickLavaCrust) {
         k.relief = 18.0f;
+        k.grows = 0.016f;
         k.finest = 1.0f;
         k.slopes = 150.0f;
         k.fades = float2(0.3f, 0.25f);
@@ -257,6 +262,31 @@ inline ThickRelief thick_relief(Field field, uint word, float2 uv, float lod) {
     }
     return r;
 }
+// A picture that lies on its surface twice (the word's bit 30): the game draws its lavas so, one layer sliding over the other.
+// The second is turned an eighth and laid finer by the root of two: whole numbers, so that it meets itself wherever the first
+// does, on a ball too. Height and slope are the two layers' mean, and so is the light (rt_thick_lava.hlsli).
+static const uint kThickTwice = 1u << 30u;
+inline float2 thick_second(float2 uv) {
+    return float2(uv.x + uv.y + 0.31f, uv.y - uv.x + 0.17f);
+}
+inline float4 thick_second_steps(float4 s) {
+    return float4(s.x + s.y, s.y - s.x, s.z + s.w, s.w - s.z);
+}
+template <typename Field>
+inline ThickRelief thick_relief_whole(Field field, uint word, float2 uv, float lod) {
+    ThickRelief r = thick_relief(field, word, uv, lod);
+    if ((word & kThickTwice) != 0u) {
+        const ThickRelief s = thick_relief(field, word, thick_second(uv), lod + 0.5f);
+        r.height = 0.5f * (r.height + s.height);
+        r.slope = float2(0.5f * (r.slope.x + s.slope.x - s.slope.y), 0.5f * (r.slope.y + s.slope.x + s.slope.y));
+    }
+    return r;
+}
+template <typename Field>
+inline float thick_height_at(Field field, uint word, float2 uv, float lod) {
+    const float h = thick_level_of(word, field.light(uv, lod));
+    return (word & kThickTwice) == 0u ? h : 0.5f * (h + thick_level_of(word, field.light(thick_second(uv), lod + 0.5f)));
+}
 // What a level `over` steps past the finest keeps of the relief's squared slope.
 inline float thick_slopes_kept(float2 fades, float over) {
     return exp2(-(fades.x + fades.y * over) * over);
@@ -316,7 +346,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         ThickKind kind = thick_kind_of(named);
         const float density = 0.5f * (dot(p.over_u, p.over_u) + dot(p.over_v, p.over_v));
         const float fit = saturate(1.0f / (kind.repeat * sqrt(max(density, 1e-20f))));
-        kind.relief *= fit;
+        kind.relief = max(kind.relief * fit, min(kind.grows / sqrt(max(density, 1e-20f)), kThickGrown));
         kind.swell *= fit;
         const ThickSteps foot = thick_steps(p);
         const ThickSwell swell = thick_swell(kind, p.place, p.smooth_, foot.across, foot.along, p.seconds);
@@ -337,7 +367,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
             const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * slant;
             float at = swell.height, before = 0.0f, found = 0.0f;
             for (uint i = 0u; i < kThickLooks; ++i) {
-                const float h = thick_level_of(p.word, field.light(still + way * at, lod + kThickSofter));
+                const float h = thick_height_at(field, p.word, still + way * at, lod + kThickSofter);
                 const float here = (h - 0.5f) * kind.relief + swell.height, moved = at - before;
                 const float rise = i > 0u && abs(moved) > 1e-3f ? clamp((here - found) / moved, -1.0f, kThickRise) : 0.0f;
                 before = at;
@@ -346,15 +376,15 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
             }
             l.uv = still + way * at;
         }
-        const ThickRelief r = thick_relief(field, p.word, l.uv, lod);
+        const ThickRelief r = thick_relief_whole(field, p.word, l.uv, lod);
         l.height = r.height;
         const float3 rise = (p.over_u * r.slope.x + p.over_v * r.slope.y) * kind.relief + swell.rise;
         l.normal = thick_faced(normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_))), p.view, p.smooth_);
         if (named == kThickDarkMatter) l.sheen = thick_sheen(l.normal, p.view);
-        const float about = thick_level_of(p.word, field.light(l.uv, lod + kThickWide));
+        const float about = thick_height_at(field, p.word, l.uv, lod + kThickWide);
         l.open_ = 1.0f - kThickFoot * fit * saturate(about - r.height);
         // Slopes a repeat to slopes a unit, each way of the map by its own.
-        const float unit = density * kind.relief * kind.relief;
+        const float unit = density * kind.relief * kind.relief * ((p.word & kThickTwice) != 0u ? 0.75f : 1.0f);  // two layers' mean
         l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(kind.fades, lod - kind.finest));
         const float up = dot(p.sun, p.facet);
         if (whole && up > 0.0f) {
@@ -364,7 +394,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
             float over = 0.0f;
             for (uint i = 1u; i <= kThickShadeSteps; ++i) {
                 const float at = reach * float(i) / float(kThickShadeSteps);
-                const float h = thick_level_of(p.word, field.light(l.uv + toward * at, lod));
+                const float h = thick_height_at(field, p.word, l.uv + toward * at, lod);
                 over = max(over, (h - r.height) * kind.relief - at * up);
             }
             l.shade = 1.0f - saturate(over / (0.25f * kind.relief));

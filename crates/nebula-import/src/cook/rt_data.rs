@@ -47,7 +47,9 @@ pub const EFFECT_CLASSES: [&str; 23] = [
 pub const EFFECT_BEHAVIOURS: [&str; 6] = ["steady", "flicker", "pulse", "flash", "streak", "own"];
 /// The words of an effect's `shape`: what the tracer draws its particles as (empty: the game's flat sprite). A bubble:
 /// a round air or soap bubble the renderer draws, while tracing, as a refractive sphere in place of its flat quad.
-pub const EFFECT_SHAPES: [&str; 1] = ["bubble"];
+/// Film: a soap bubble, never under water, a sphere on a stage with water too. Flat: named for a bubble and rightly the
+/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble).
+pub const EFFECT_SHAPES: [&str; 3] = ["bubble", "film", "flat"];
 /// The words of a stage's `sun`, besides a direction of three numbers (empty: auto).
 pub const SUN_WORDS: [&str; 4] = ["auto", "object", "key", "none"];
 
@@ -514,6 +516,29 @@ mod tests {
         }
     }
 
+    /// No bubble of the game is left unclassed: an effect made of bubbles (particles_substances.tsv, which names every
+    /// effect of the game) or named for one (Bubble, or the Japanese Awa and Shabon) has a row in rt_effects.tsv that
+    /// says whether the tracer draws it as a sphere (bubble, film) or as the game's sprite (flat).
+    #[test]
+    fn every_effect_named_for_a_bubble_has_its_shape() {
+        let table = |text: &'static str| text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
+        let mut rows = table(include_str!("../../data/rt_effects.tsv"));
+        let head = rows.next().expect("a header");
+        let column = |want: &str| head.iter().position(|c| *c == want).unwrap();
+        let (name, shape) = (column("effect"), column("shape"));
+        let classed: std::collections::HashSet<&str> = rows.filter(|row| row.get(shape).is_some_and(|s| !s.is_empty())).map(|row| row[name]).collect();
+        let unclassed: Vec<&str> = table(include_str!("../../data/particles_substances.tsv"))
+            .skip(1)
+            .filter(|row| {
+                let n = row[0];
+                row.get(1) == Some(&"bubbles") || n.contains("Bubble") || n.contains("Shabon") || (n.contains("Awa") && !n.contains("Away"))
+            })
+            .map(|row| row[0])
+            .filter(|n| !classed.contains(n))
+            .collect();
+        assert!(unclassed.is_empty(), "bubble effects with no shape: {}", unclassed.join(", "));
+    }
+
     /// Each rule of the effect parser. A pack's table (`partial`) may leave a luminance out; a whole table may not.
     #[test]
     fn an_effect_table_with_a_fault_is_refused_naming_its_file_and_line() {
@@ -657,6 +682,17 @@ mod tests {
         let row = |signature: &str| -> Vec<&str> { table.lines().find(|l| l.starts_with(signature)).map_or(Vec::new(), |l| l.split('\t').collect()) };
         assert_eq!(row("5e323eb5af0e3810").get(2), Some(&"gold"), "the shell's substance");
         assert!(row("4130fea5bd81c675").get(3).is_some_and(|set| set.contains("f0=art")), "the band mirrors its own drawn colour");
+    }
+
+    /// Both kinds of ? block give a mild light of their own colour: unlit in the game, one was a dim brown block with a
+    /// purple ? wherever the traced sun did not reach it.
+    #[test]
+    fn the_question_blocks_show_their_yellow_in_shade() {
+        let table = include_str!("../../data/rt_glow.tsv");
+        for name in ["itemblock", "coinblock/question_mat_v"] {
+            let row: Vec<&str> = table.lines().find(|l| l.split('\t').next() == Some(name)).map_or(Vec::new(), |l| l.split('\t').collect());
+            assert!(row.get(1) == Some(&"own") && row.get(2).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v >= 20.0), "{name}: {row:?}");
+        }
     }
 
     #[test]

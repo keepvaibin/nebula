@@ -62,7 +62,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 smooth_ = unoct(normals.rg);
     const float3 n = dot(smooth_, look) < 0.0f ? smooth_ : unoct(normals.ba);
     const PbrSurface made = mirror_surface(g_item_map.Load(here).x, material, g_base.Load(here).rgb);
-    const PbrLook shares = pbr_look(made, -dot(n, look), 0.0f, kRtFlat);
+    const PbrLook shares = mirror_look(g_item_map.Load(here).x, made, -dot(n, look), 0.0f, kRtFlat);
     const float3 mirrors = pbr_mirrors(shares);
     // What the faces see, and the light from every side.
     float3 seen = float3(0.0f, 0.0f, 0.0f), i = max(g_sky_light.rgb, 0.0f);

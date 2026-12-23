@@ -890,6 +890,45 @@ void a_plain_colour_under_grey_maps() {
     expect(rt_record_program(bright, program.data(), program.size(), 255u, dim.data()) == rt_record_live(bright, was, is), "one share of the whole stays one");
 }
 
+// The spin lever's base (SpinLeverSwitch Bolt03_v(2) as cooked: C0 x the vertex colour x its map, plus a highlight; the record
+// its C0 as gain, teal). SpinLeverSwitch on.brk turns C0 from (0, 210, 150) to (255, 80, 0): a red the record holds nothing
+// of, which no share of it can give. The planted one takes the gain times the colours' shares here too: red stays 0.
+void a_hue_the_record_lacks() {
+    const std::vector<std::uint32_t> program = {
+        0x50050003u, 0x03020100u, 0x03020100u, 0x03020100u, 0x03020100u, 0x00D20000u, 0x00FF0096u, 0x00000000u, 0x01700000u, 0x00FF00FFu,
+        0x00FF00FFu, 0xB4000000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFCBCBCBu, 0xFFCBCBCBu, 0xC3646464u, 0x00000000u, 0x00E00172u,
+        0xFFA9A3B6u, 0xFF000000u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0xFF808080u, 0x0C0004FFu, 0x0F0A020Eu,
+        0x1C010000u, 0x07050706u, 0x00011000u, 0x0C000400u, 0x0108000Fu, 0x1C010000u, 0x07040507u, 0x00010000u, 0x0D000401u, 0x00080E0Fu,
+        0x1C010000u, 0x07070700u, 0x00000000u};
+    pbr::SurfaceNumbers s;
+    s.gain = {0.0f, 210.0f / 255.0f, 150.0f / 255.0f};
+    s.base = {0.0f, 0.0f, 0.0f};
+    s.vertex_on_map = true;
+    s.texture[0] = 5u;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    const auto live_of = [](std::uint32_t r, std::uint32_t g, std::uint32_t b) {
+        std::array<std::uint32_t, 15> live{};
+        live[0] = 1u;  // C0
+        live[1] = r | g << 16u;
+        live[2] = b | 255u << 16u;
+        return live;
+    };
+    const auto at_file = live_of(0u, 210u, 150u), orange = live_of(255u, 80u, 0u), dim = live_of(0u, 105u, 75u);
+    const auto turned = [&](const std::array<std::uint32_t, 15>& live) {
+        return rt_record_program(cooked, program.data(), program.size(), 1u, live.data());
+    };
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    expect(turned(at_file) == cooked, "the file's own C0: the record as it is");
+    const pbr::SurfaceNumbers lit = pbr::unpack_surface(turned(orange));
+    expect(near(lit.gain.x, 1.0f) && near(lit.gain.y, 80.0f / 255.0f) && near(lit.gain.z, 0.0f) && near(lit.base.x, 0.0f) &&
+               near(lit.base.y, 0.0f) && near(lit.base.z, 0.0f),
+           "the teal lever turned orange is orange: " + std::to_string(lit.gain.x) + " " + std::to_string(lit.gain.y) + " " +
+               std::to_string(lit.gain.z));
+    const pbr::SurfaceNumbers faded = pbr::unpack_surface(turned(dim));
+    expect(near(faded.gain.x, 0.0f) && near(faded.gain.y, 105.0f / 255.0f) && near(faded.gain.z, 75.0f / 255.0f),
+           "one only dimmed keeps its share: " + std::to_string(faded.gain.y) + " " + std::to_string(faded.gain.z));
+}
+
 // An electric rail's light (electricrail SparkMat as cooked, ElectricRail.brk): the file holds the red rail's two colours, and the game gives
 // a yellow one both of its own. Its light is what the rail then shows: yellow-green, no red and no blue.
 void a_glow_of_two_colours() {
@@ -1190,6 +1229,11 @@ void a_lamp_takes_its_cores_hue() {
         expect(red > 0.9 * blue, "the core's hue, not the rim's");
     }
     expect(rt_particle_seen(4u, prm[0], env[0], 0.5) < 0.6 * rt_particle_seen(4u, prm[2], env[2], 0.5), "the mean is the rim's blue");
+    double cool[3] = {0.2, 0.35, 1.0}, warm[3] = {1.0, 0.45, 0.1};
+    rt_pale_cool_flame(cool);
+    rt_pale_cool_flame(warm);
+    expect(cool[0] >= 0.75 && cool[1] >= 0.75 && cool[2] == 1.0, "a ghost candle's light is a pale blue-white");
+    expect(warm[1] == 0.45 && warm[2] == 0.1, "a warm fire keeps its orange");
 }
 
 void the_air_is_thin(const std::string& golden) {
@@ -1289,6 +1333,7 @@ int main(int count, char** arguments) {
     the_two_colour_blend();
     a_half_taken_off_for_the_reflections();
     a_ramp_between_two_colours();
+    a_hue_the_record_lacks();
     a_plain_colour_under_grey_maps();
     a_glow_of_two_colours();
     the_look_of_a_record();

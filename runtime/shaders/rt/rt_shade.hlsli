@@ -63,6 +63,10 @@ void rt_shade_begin(uint at) {
 // nebula_model.h NEBULA_HIT_* (the item table's word 11, low byte) and its flags (the next byte).
 static const uint kRtDielectric = 0u, kRtGloss = 1u, kRtMetal = 2u, kRtGlass = 3u, kRtCutoutClass = 4u, kRtRamp = 5u,
                   kRtEmissive = 6u, kRtPainted = 7u, kRtTranslucent = 8u, kRtWater = 9u;
+// RT_LOOK_PAINT 1 (a pass that defines it before this file): its sharp mirrors (g_look_shells) show the paint on what they show.
+#ifndef RT_LOOK_PAINT
+#define RT_LOOK_PAINT 0
+#endif
 static const float kRtFarAway = 200000.0f;
 
 // How many frames a history holds, as a share of what it holds at 60 a second (rt_history_scale, rt_frame.hlsli:
@@ -150,9 +154,16 @@ static const float kIndirectReach = 20000.0f, kDomeReach = 4000000.0f;
 bool rt_dome_ray(float3 direction, out uint item, out uint triangle_, out float2 where_, out float far_) {
     return rt_closest(float3(0.0f, 0.0f, 0.0f), direction, kDomeReach, kMaskSky, item, triangle_, where_, far_);
 }
-// The two rays as two legs of one loop (one ray query in the pass, not two): the thing, then the dome (rt_dome_ray's).
+// The two rays as two legs of one loop (one ray query in the pass, not two): the thing, then the dome (rt_dome_ray's). Where the sky's
+// picture is drawn it tells what lies past everything (3, kGatherSky: rt_sky_light along the ray), as it does a mirror's ray and the
+// path-traced reference (rt_look): the dome's ray met the dome only for its place to be turned back into the ray's own direction, and the
+// whole of what it met was read, corners and maps, for nothing.
+static const uint kGatherSky = 3u;
 uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle_, out float2 where_, out float far_) {
     [loop] for (uint leg = 0u; leg < 2u; ++leg) {
+        if (leg != 0u && rt_sky_drawn()) {
+            return kGatherSky;
+        }
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
                        dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
@@ -602,6 +613,126 @@ RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
     return rt_paint_at(at, m, face, uv, steps, own_steps, kRtHitTaps);
 }
 
+// ---- Paint a surface wears (runtime/src/render/core/rt_paint.h): the game's markings, each a blended mesh laid a few units over a surface
+// (Dreadnought's landing rings and stripes, the grass over a planet's stone, the cracks in ice). They have no light of their own: what they
+// make of the surface's colour, roughness and metalness is laid on it before any light, as each one's blend lays it over the picture, in
+// the display's encoding as the raster does.
+static const uint kPaintOver = 1u, kPaintTimes = 2u, kPaintPlus = 3u;  // RtPaintBlend
+static const uint kPaintMost = 3u;  // layers at one point: the nearest
+static const uint kPaintTaps = 4u;
+// Together: the surface's colour x keep + add, its roughness and metalness x keep_shine + shine.
+struct RtPainted {
+    float3 keep, add;
+    float2 shine;
+    float keep_shine;
+};
+RtPainted rt_unpainted() {
+    RtPainted p;
+    p.keep = float3(1.0f, 1.0f, 1.0f);
+    p.add = float3(0.0f, 0.0f, 0.0f);
+    p.shine = float2(0.0f, 0.0f);
+    p.keep_shine = 1.0f;
+    return p;
+}
+// One more layer, over those laid: `base` its colour (encoded), `shine` its roughness and metalness.
+void rt_painted_lay(inout RtPainted p, uint blend, float cover, float3 base, float2 shine) {
+    if (blend == kPaintTimes) {
+        const float3 by = lerp(float3(1.0f, 1.0f, 1.0f), base, cover);
+        p.keep *= by;
+        p.add *= by;
+    } else if (blend == kPaintPlus) {
+        p.add += base * cover;
+    } else {
+        p.keep *= 1.0f - cover;
+        p.add = lerp(p.add, base, cover);
+        p.shine = lerp(p.shine, shine, cover);
+        p.keep_shine *= 1.0f - cover;
+    }
+}
+// A surface with it on: `base` its colour, encoded; no more sent back than a surface does.
+void rt_painted_on(RtPainted p, inout float3 base, inout float rough, inout float metal) {
+    const float3 all_ = base * p.keep + p.add;
+    base = all_ / max(1.0f, max(all_.r, max(all_.g, all_.b)));
+    rough = rough * p.keep_shine + p.shine.x;
+    metal = metal * p.keep_shine + p.shine.y;
+}
+// How much of what is under it a layer covers: by its picture's alpha at `uv` (`steps` the footprint there) and its corners', between
+// the four values its item holds.
+float rt_paint_cover(uint at, uint word, float2 uv, float4 steps, float corner_alpha) {
+    const uint four = g_items.Load(at + kItemPaintCover);
+    const float4 c = float4(uint4(four, four >> 8u, four >> 16u, four >> 24u) & 255u) / 255.0f;
+    const uint map = (word >> 8u & kPbrNoTexture) | (word >> 2u & 15u) << 23u;
+    const float t = rt_map(map, uv, steps, 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), kPaintTaps).a;
+    return lerp(lerp(c.x, c.y, t), lerp(c.z, c.w, t), saturate(corner_alpha));
+}
+// The paint on the surface that a ray meets at `reach`: every layer before it, as the raster laid them there (the eye's ray: a one-sided
+// layer from its front alone). `cone` the ray's spread. Nothing in a frame that holds none.
+RtPainted rt_paint_layers(float3 origin, float3 dir, float reach, float cone) {
+    RtPainted p = rt_unpainted();
+    uint n = 0u;
+    uint item_[kPaintMost], triangle_[kPaintMost];
+    float2 where_[kPaintMost];
+    float t_[kPaintMost];
+    [unroll] for (uint z = 0u; z < kPaintMost; ++z) {
+        item_[z] = 0u;
+        triangle_[z] = 0u;
+        where_[z] = float2(0.0f, 0.0f);
+        t_[z] = 0.0f;
+    }
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = dir;
+    ray.TMin = 0.0f;
+    ray.TMax = reach + reach * (1.0f / 32768.0f);  // one laid on the surface itself is on it, by the floats' steps
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+    query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, kMaskBlended, ray);
+    while (query.Proceed()) {
+        const uint item = rt_hit_item(query.CandidateInstanceID());
+        if (g_items.Load(g_at.x + item * kItemBytes + kItemPaint) == 0u) {
+            continue;
+        }
+        // Kept nearest first; past the last place the farthest is let go.
+        uint c_item = item, c_triangle = query.CandidatePrimitiveIndex();
+        float2 c_where = query.CandidateTriangleBarycentrics();
+        float c_t = query.CandidateTriangleRayT();
+        [unroll] for (uint k = 0u; k < kPaintMost; ++k) {
+            if (k >= n || c_t < t_[k]) {
+                const uint o_item = item_[k], o_triangle = triangle_[k];
+                const float2 o_where = where_[k];
+                const float o_t = t_[k];
+                item_[k] = c_item;
+                triangle_[k] = c_triangle;
+                where_[k] = c_where;
+                t_[k] = c_t;
+                c_item = o_item;
+                c_triangle = o_triangle;
+                c_where = o_where;
+                c_t = k < n ? o_t : 3.0e38f;
+            }
+        }
+        n = min(n + 1u, kPaintMost);
+    }
+    // The farthest first, each over those before it.
+    [loop] for (uint left = n; left != 0u; --left) {
+        const uint k = left - 1u;
+        const uint at = g_at.x + item_[k] * kItemBytes;
+        const uint4 w0 = RT_WIDE(g_items, at), w1 = RT_WIDE(g_items, at + 16u), w2 = RT_WIDE(g_items, at + 32u), w3 = RT_WIDE(g_items, at + 48u);
+        if (w0.z >= kMeshNone) {
+            continue;
+        }
+        const uint word = g_items.Load(at + kItemPaint);
+        const RtMaterial m = rt_material(at, w0, w2, w3);
+        const RtCorners c = rt_corners(w0, w1, w2.z, g_items.Load(at + 76u), triangle_[k]);
+        const RtFace f = rt_face(c, float3(1.0f - where_[k].x - where_[k].y, where_[k]), -dir, m.grey);
+        float4 steps = rt_footprint(f, dir, rt_cone_width(origin, t_[k], cone));
+        const float4 own_steps = steps;
+        const float2 uv = rt_moved(at, f.uv, steps);
+        const RtPaint look = rt_paint_at(at, m, f, uv, steps, own_steps, kPaintTaps);
+        rt_painted_lay(p, word & 3u, rt_paint_cover(at, word, uv, steps, f.vertex_alpha), rt_enc(look.colour), float2(look.rough, look.metal));
+    }
+    return p;
+}
+
 // ---- Thick liquids (rt_thick.hlsli): swamp, goo, mud, lava.
 // The record's colour map as their relief's field: its light by its own wraps.
 struct RtThickField {
@@ -652,6 +783,10 @@ bool rt_is_thick(RtMaterial m) {
 bool rt_is_lava(RtMaterial m) {
     return rt_is_thick(m) && thick_is_lava(m.height);
 }
+// The game lays most of its lavas' picture on them twice (rt_thick.hlsli kThickTwice): one that repeats both ways can be.
+bool rt_lava_twice(RtMaterial m) {
+    return thick_kind(m.height) == kThickLava && all(pbr_texture_wraps(rt_thick_map(m)) == 1u);
+}
 // How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
 // (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
 // The normal comes back in the eye's space.
@@ -666,7 +801,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     rt_moved(at, face.uv, xy);
     rt_moved(at, face.uv, z);
     ThickPlace p;
-    p.word = m.height;
+    p.word = m.height | (whole && rt_lava_twice(m) ? kThickTwice : 0u);
     p.uv = uv;
     p.steps = steps;
     p.over_u = float3(xy.x, xy.z, z.x);
@@ -686,7 +821,11 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     return l;
 }
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
-void rt_paint_lava(RtMaterial m, ThickLook l, inout RtPaint p) {
+void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
+    if (rt_lava_twice(m)) {
+        const float4 second = rt_map(m.maps.w, thick_second(l.uv), thick_second_steps(steps), 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps);
+        p.emission = 0.5f * (p.emission + m.s.emission * pbr_srgb_decode(second.rgb));
+    }
     const LavaLook s = lava_look(l, m.s.emission, p.emission);
     p.colour = s.colour;
     p.emission = s.emission;
@@ -710,7 +849,7 @@ struct RtHit {
     uint item_flags;       // the item table's word 1
     float3 base;           // its albedo, or a metal's reflectance, in the display's encoding as the surface images hold it
     float alpha;           // its first map's alpha
-    float paint_alpha;     // the alpha the game blends it by; -1 where nothing blends it
+    float paint_alpha;     // the alpha the game blends it by (of paint, its cover, where the pass lays it: RT_LOOK_PAINT); -1 where nothing blends it
     float3 emission;       // its own light, linear
     float roughness, metal, share, ior, thickness;
     uint metal_kind;       // 0: a metal's colour is `base`
@@ -827,7 +966,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
             if (rt_is_lava(m)) {
-                rt_paint_lava(m, thick, p);
+                rt_paint_lava(m, thick, steps, kRtHitTaps, p);
                 h.glow_body = true;  // its crust takes light, its melt gives it
             } else {
                 const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
@@ -845,6 +984,14 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         h.roughness = p.rough;
         h.metal = p.metal;
         h.emission = p.emission;
+#if RT_LOOK_PAINT
+        const uint painted = (g_more.z & kRtHasPaint) != 0u ? g_items.Load(at + kItemPaint) : 0u;
+        [branch] if (painted != 0u) {
+            float4 moved = rt_footprint(f, direction, rt_cone_width(origin, far_, cone));
+            const float2 there = rt_moved(at, f.uv, moved);
+            h.paint_alpha = rt_paint_cover(at, painted, there, moved, f.vertex_alpha);
+        }
+#endif
     }
 }
 // A hit's record and its face's shape, no map read (`base` the record's colour, no emission): what a walk that steers by
@@ -967,6 +1114,11 @@ void rt_count_dome_directions(uint2 id) {
 float3 rt_emitter_light(uint index, float3 at, float3 n, uint self, out float4 place, out uint slot) {
     return emitter_light(g_glow.x + index * 48u, at, n, self, place, slot);
 }
+// The slot whose lamps a hit takes none of (emitter_light's `self`), as the eye's pixel has it (rt_lights.hlsl): its own where
+// it glows; a being's other parts take its lamps but the one inside its body.
+uint rt_hit_self(RtHit h) {
+    return h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody;
+}
 
 // Where a light's shadow ray goes: to a point of its disc facing the surface (8.5 R-3), stopping short of its body.
 float3 rt_toward_light(float4 place, float3 from, float2 u, out float reach) {
@@ -994,8 +1146,8 @@ float3 rt_air_share(float s, float3 v) {
 // of luminance 1). Its own radiance (2.75 of white at Freezeflame) flooded the cave's stone and Mario salmon pink.
 static const float kRtSeaGives = 0.25f;
 static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
-float3 rt_sea_given(float3 emission) {
-    return kRtSeaHue * min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives);
+float3 rt_sea_given(float3 emission, float far_) {
+    return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
 }
 float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
@@ -1005,7 +1157,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
-    return sea ? rt_sea_given(h.emission) : h.emission;
+    return sea ? rt_sea_given(h.emission, h.far) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
@@ -1531,7 +1683,7 @@ static float s_rt_lobe_wide = 0.0f;
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide);
@@ -1553,6 +1705,19 @@ float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, fl
     return pbr_gather(s, look, light, rear, seen, seen, rear, lights);
 }
 
+// The sun at a hit the screen shows this very frame: what the sun's own pass found there (`sun_v`, as traced), so no ray asks again. Only where
+// that pixel's surface faces the sun by kSunSeenTurn: turned away it holds 1, no ray having been cast (rt_sun.hlsl). rgb V, a 1: known.
+static float4 s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 0.0f);
+static const float kSunSeenTurn = 0.05f;
+float4 rt_sun_on_screen(Texture2D<float4> guide, Texture2D<float4> sun_v, RtHit h) {
+    int3 p;
+    if (!rt_sun_traced() || !rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    const float3 n = rt_unpack_normal(guide.Load(p).a);
+    return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
     const bool lighting = (options & kRtShadeLighting) != 0u;
@@ -1567,9 +1732,12 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         // Where light wanders inside, the edge of the shade takes some too (pbr_wrapped), so its ray is asked as well.
         const bool edge = h.bend < kRtFlat && dot(h.ns, rt_sun_about(h.ns)) > -kPbrWrapMost;
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
-            v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+            v = s_rt_sun_seen.rgb;
+            [branch] if (!(s_rt_sun_seen.a > 0.0f)) {
+                v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+            }
         }
-        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
+        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
         sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
@@ -1601,7 +1769,7 @@ float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, flo
     return sent;
 }
 float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float3 v, inout uint seed) {
-    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
+    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed),
                                  seed);
 }
 
@@ -1644,6 +1812,16 @@ static bool g_look_shells = false;
 static bool g_look_eye = false;
 // The item a shell look leaves from (rt_clear.hlsl: a glass dome's own mirror ray), never met as a shell on its way.
 static uint g_look_shells_own = 0xFFFFFFFFu;
+// Paint over a surface or a stain on it, met on a mirror ray's way (RT_LOOK_PAINT): no shell with light of its own but part of what the leg
+// ends on. (Paint that is added stays a shell that adds.)
+bool rt_shell_paints(uint at) {
+#if RT_LOOK_PAINT
+    const uint blend = (g_more.z & kRtHasPaint) != 0u ? g_items.Load(at + kItemPaint) & 3u : 0u;
+    return blend == kPaintOver || blend == kPaintTimes;
+#else
+    return false;
+#endif
+}
 static const uint kLookShellsMost = 4u;
 // The shells on [from_t, to_t) of a ray (water and a fall's veil left to the walk's own water): `added` the light they
 // lay over what lies past them, `passes` what they let through. A shell that adds (kItemAdds: a bubble's sheen, a
@@ -1712,7 +1890,7 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
         const uint at = g_at.x + item * kItemBytes;
         const uint class_ = g_items.Load(at + 44u) & 255u;
         const bool adds = (g_items.Load(at + 4u) & kItemAdds) != 0u;
-        if (!adds && class_ != kClassGlass && class_ != kClassTranslucent) {
+        if (!adds && class_ != kClassGlass && class_ != kClassTranslucent && !rt_shell_paints(at)) {
             continue;
         }
         s.item[s.n] = item;
@@ -1825,6 +2003,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
     bool water_known = false;  // `shells` holds the leg's water too (its walk asked for it)
     uint shell = 0u;
     float3 shell_light = float3(0.0f, 0.0f, 0.0f), shell_passes = float3(1.0f, 1.0f, 1.0f);
+#if RT_LOOK_PAINT
+    RtPainted painted = rt_unpainted();  // the paint on the leg being walked
+#endif
     [loop] for (uint step = 0u; step < clear_faces + 3u + (clear_faces + 2u) * (kLookShellsMost + 1u); ++step) {
         const bool reading_shell = shell < shells.n;
         const bool resumed = resume || reading_shell;
@@ -1852,6 +2033,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
             shell = 0u;
             shell_light = float3(0.0f, 0.0f, 0.0f);
             shell_passes = float3(1.0f, 1.0f, 1.0f);
+#if RT_LOOK_PAINT
+            painted = rt_unpainted();
+#endif
             if (shells.n != 0u) {
                 kept_origin = origin;  // the leg resumed once its shells are read
                 kept_met = met;
@@ -1910,7 +2094,16 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         rt_hit_read(read_item, read_triangle, read_where, read_t, origin, dir, cone, h);
 #endif
         if (reading_shell) {
+#if RT_LOOK_PAINT
+            const uint shell_at = g_at.x + shells.item[shell] * kItemBytes;
+            if (rt_shell_paints(shell_at)) {
+                rt_painted_lay(painted, g_items.Load(shell_at + kItemPaint) & 3u, max(h.paint_alpha, 0.0f), h.base, float2(h.roughness, h.metal));
+            } else {
+                rt_look_shell_lay(h, shells.item[shell], dir, shell_light, shell_passes);
+            }
+#else
             rt_look_shell_lay(h, shells.item[shell], dir, shell_light, shell_passes);
+#endif
             if (++shell == shells.n) {
                 l.added += l.tint * shell_light;
                 l.tint *= shell_passes;
@@ -1990,6 +2183,9 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         }
         if (h.klass != kRtGlass || h.glows || h.glow_body || leg == clear_faces || g_look_no_glass) {
             l.hit = true;
+#if RT_LOOK_PAINT
+            rt_painted_on(painted, h.base, h.roughness, h.metal);
+#endif
             l.h = h;
 #if RT_LOOK_SHAPE
             rt_look_keep(l, item, triangle_, where_, t, origin, dir, cone, false);

@@ -9,12 +9,39 @@
 
 #include "rt_thick.hlsli"
 
-// The light a texel of 1 stands for, over the light the surface's row sets (lava_picture.rs LIGHT_MOST).
-static const float kLavaLightMost = 1.0f;
-// Fresh basalt, its glassy skin whole, and the melt where it lies open: a liquid's own even face. Albedos linear.
-static const float3 kLavaCrustColour = float3(0.040f, 0.036f, 0.034f);
-static const float3 kLavaMeltColour = float3(0.020f, 0.016f, 0.014f);
-static const float kLavaCrustRough = 0.62f, kLavaMeltRough = 0.34f;
+// The light a texel of 1 stands for, over the stage's white (lava_picture.rs SHOWN): a lava is as bright as the game draws it
+// in every stage, however dark the stage is. What it gives to other things is bounded apart (rt_shade.hlsli rt_sea_given).
+static const float kLavaShown = 3.0f;
+// Fresh basalt, its glassy skin whole, and the melt where it lies open: a liquid's own even face. Albedos linear; the melt's
+// is nearly none, or the sun lays a pale veil over the red with a hard edge where a shadow begins.
+static const float3 kLavaCrustColour = float3(0.028f, 0.021f, 0.018f);
+static const float3 kLavaMeltColour = float3(0.006f, 0.002f, 0.001f);
+static const float kLavaCrustRough = 0.70f, kLavaMeltRough = 0.26f;
+// The sun's share on it. Real melt outshines the sun's light on it; the game's lavas give 8 to 60 cd/m2, so that they are red
+// and light the stone beside them softly, and the sun is taken down with them.
+static const float kLavaSun = 0.1f;
+
+// How much more a lava gives to what lies `far_` units from it than to what is far off, by the length of the ray that meets it:
+// rock within a few metres is warm, and where it dips in it is hot (the melt heats it; a camera sees the rim glow). No light at
+// a distance: a cave's stone keeps its own colour.
+static const float kLavaShoreWarm = 3.0f, kLavaShoreWide = 200.0f;  // units
+static const float kLavaRimHot = 16.0f, kLavaRimWide = 50.0f;
+inline float lava_shore(float far_) {
+    const float d = max(far_, 0.0f);
+    return 1.0f + kLavaShoreWarm * exp(-d / kLavaShoreWide) + kLavaRimHot * exp(-d / kLavaRimWide);
+}
+
+// What it mirrors, by the same rule: a melt's own light outshines the sky's on it, and here its light is taken down to the game's
+// red, so what lies on it is taken down too. Whole, the pale sky (a mirror rises to 1 at a flat look) was a milky veil over
+// every lava seen along its surface, and a grid of pale specks over one seen through a bubble.
+static const float kLavaMirror = 0.05f;
+template <typename Look>
+inline Look lava_outshines(Look o) {
+    o.mirror = o.mirror * kLavaMirror;
+    o.mirror_f0 = o.mirror_f0 * kLavaMirror;
+    o.mirror_f90 = o.mirror_f90 * kLavaMirror;
+    return o;
+}
 
 // Whether a record's height word names lava, whose colour map holds light and height.
 inline bool thick_is_lava(uint word) {
@@ -39,11 +66,10 @@ struct LavaLook {
 inline LavaLook lava_look(ThickLook l, float3 light, float3 given) {
     LavaLook s;
     const float3 kept = max(light, float3(1e-6f, 1e-6f, 1e-6f));
-    // The row says how much light, the picture its colour.
-    s.emission = given / kept * (kLavaLightMost * dot(light, float3(0.2126f, 0.7152f, 0.0722f)));
+    s.emission = given / kept * kLavaShown;
     const float open = lava_open(l.height);
     s.colour = lerp(kLavaCrustColour, kLavaMeltColour, open);
-    const float own = lerp(kLavaCrustRough, kLavaMeltRough, open);
+    const float own = lerp(kLavaCrustRough, kLavaMeltRough, saturate(2.0f * open));  // dull on the plates alone
     s.rough = sqrt(sqrt(saturate(own * own * own * own + l.slope_lost)));
     return s;
 }
