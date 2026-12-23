@@ -323,16 +323,20 @@ float3 water_sun(float3 up) {
 // kCausticShore units (a wet shore shows none) and fades with the water's clear way (a deep bed takes the light even).
 // Seen through the surface from above, the bed took the sun with no caustics at all: only beds the eye met under water
 // showed them (RT-AAA spec, Subsystem 4.1).
-// `pixel`: how wide a pixel is on the bed. Lines finer than kCausticPixels of it are not drawn: read through, each pixel took one place
-// of a net it could not hold, and Beach Bowl's far shallows were a field of bright dots and scratches.
+// `drawn`: how wide the finest wave drawn there is (sea_drawn_angle). Lines finer than kCausticDrawn of it are not drawn: read through,
+// each pixel took one place of a net it could not hold, and Beach Bowl's shallows were a field of bright dots and scratches.
+// kCausticShown of the lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
 static const float kCausticShore = 40.0f, kCausticPeak = 4.0f;
-static const float kCausticPixels = 2.0f;
-float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, float pixel) {
-    const float fade = exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
+static const float kCausticDrawn = 1.2f;
+static const float kCausticShown = 0.6f;
+float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, float drawn) {
+    const float fade = kCausticShown * exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
     if (!(fade > 1e-3f)) {
         return 1.0f;
     }
-    const float3 h = sea_curvature(water, rt_wave_world(surface_at), rt_world_dir(up), max(2.0f * g_sun.w * depth, kCausticPixels * pixel), depth);
+    g_sea_smooth = true;
+    const float3 h = sea_curvature(water, rt_wave_world(surface_at), rt_world_dir(up), max(2.0f * g_sun.w * depth, kCausticDrawn * drawn), depth);
+    g_sea_smooth = false;
     const float c = depth * (1.0f - 1.0f / kWaterIndex);
     const float det = (1.0f + c * h.x) * (1.0f + c * h.z) - c * c * h.y * h.y;
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticPeak), kCausticPeak);
@@ -357,8 +361,8 @@ float3 bed_sun(float3 at, float3 up, float3 toward, float depth, float3 v, float
     }
     const float mu = dot(rt_sun_about(up), up);
     // The pixel as it lies on the bed, drawn out along a low look to four times its width at the most.
-    const float pixel = -h_at.z * abs(g_ray.x) / max(abs(dot(normalize(h_at), up)), 0.25f);
-    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water, pixel);
+    const float drawn = -h_at.z * sea_drawn_angle() / max(abs(dot(normalize(h_at), up)), 0.25f);
+    return v * (mu * water_entry(mu) / rise) * bed_caustic(h_at + toward * to_surface, up, max(depth, 0.0f), water, drawn);
 }
 // The bed's normal as the water's light meets it (kBedLean). For the bed's shading alone: where a ray leaves the bed and which of the
 // radiance cache's cells is its own go by the bed's own normal. Put in its place before those, the lean read the cache for
@@ -715,30 +719,47 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
     return turn;
 }
 
-// The face water bends a look by: the pixel's own with its neighbours' of the same sheet, to a 90th of the picture's height each
-// way (kBendPixelsLeast at least, so a smaller picture wavers no finer). What lies under it wavers as a whole. By each pixel's own
-// face the finest ripples bent every pixel its own way, and a stone's outline under Sea Slide's shore came apart into shreds a few
-// pixels long (the ripples themselves show in the mirror and the glints, by each pixel's face); by neighbours 6 pixels off, fish
-// under the surface were still torn into rings at 1440p.
-static const int kBendPixelsLeast = 8, kBendLinesEach = 90;
-float3 water_bend_face(int2 px, uint item, float3 n) {
-    uint w_, h_;
-    g_out.GetDimensions(w_, h_);
-    const int2 last = int2(w_ - 1u, h_ - 1u);
-    const int whole = max(kBendPixelsLeast, int(h_) / kBendLinesEach);
-    float3 sum = n;
-    [unroll] for (uint k = 0u; k < 16u; ++k) {
-        const int reach = k < 8u ? whole : whole / 2;  // eight directions at the whole reach, eight at half
-        const uint way = k & 7u;
-        const int2 side = way < 4u ? int2((way & 1u) != 0u ? reach : -reach, (way & 2u) != 0u ? reach : -reach)
-                                   : (way & 1u) != 0u ? int2((way & 2u) != 0u ? reach : -reach, 0) : int2(0, (way & 2u) != 0u ? reach : -reach);
-        const int2 q = clamp(px + side, int2(0, 0), last);
-        if (g_item_map.Load(int3(q, 0)).x == item) {
-            const float3 there = rt_unoct(g_normals.Load(int3(q, 0)).rg);
-            sum += dot(there, n) < 0.0f ? -there : there;
-        }
+// The face water bends the view of its bed by. A look bent by a slope is thrown over the bed by gain x depth x slope; where waves throw it
+// farther than they are long, the map from the surface to the bed folds over itself and what lies there is seen in shards (a stone's
+// outline under Sea Slide's shore, fish torn into rings). So the waves shorter than twice that throw are left out, as the light on the bed
+// leaves them out (sea_curvature's `thrown`), with the look's own gain: d/d(slope) of the bent look's place on the bed over the depth,
+// (1 - cos a / (ior cos t)) / cos2 t by Snell's law: 0.25 straight down, 2.3 at a low look. In the shallows the pixel's own face serves.
+static const float kBendThrown = 2.0f;
+float3 water_bend_face(int2 px, uint at, RtSurface s, float3 look, float3 n, float ior) {
+    const uint words = sea_words();
+    if (words == 0u) {
+        return n;
     }
-    return normalize(sum);
+    const uint ring = rt_item_ring(at);
+    const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : rt_unoct(g_shape.Load(int3(px, 0)));
+    const float3 up = dot(still, look) < 0.0f ? still : -still;
+    const float3 at_world = rt_wave_world(s.at);
+    const float3 drawn = place_at(px);
+    const float straight = dot(drawn, drawn) > 0.0f ? max(dot(s.at - drawn, up), 0.0f) : kDeepDepth;
+    SeaWater w = sea_water(ring, g_items.Load(at + 60u), straight);
+    float depth = straight, waves = w.waves;
+    [branch] if (w.body != 0u) {
+        const SeaBody b = g_items.Load<SeaBody>(w.body);
+        const float3 d = at_world - b.origin;
+        const float bed = sea_bed(b, float2(dot(d, b.side), dot(d, b.front)));
+        waves = b.waves;
+        depth = bed < kDeepDepth ? bed : straight;
+    }
+    depth = clamp(depth, 0.0f, rt_water_clear());
+    const float ca = saturate(-dot(look, up)), ct = sqrt(1.0f - (1.0f - ca * ca) / (ior * ior));
+    const float gain = (1.0f - ca / (ior * ct)) / (ct * ct);
+    const float3 share = sea_share(waves, depth);
+    const float width = kBendThrown * gain * depth * sqrt(kSeaSteep * dot(share * share, sea_whole(words)));
+    if (width <= -s.at.z * sea_drawn_angle()) {
+        return n;
+    }
+    float variance;
+    g_sea_smooth = true;
+    float3 rise = sea_rise(w, at_world, rt_world_dir(up), float3(0.0f, 0.0f, 0.0f), width / kSeaFootprint, 1.0f, variance);
+    g_sea_smooth = false;
+    rise = ring != 0u ? rise + sea_swell(w, ring, at_world) : rise * sea_kept(waves, depth);
+    const float3 face = water_tilted(up, rise);
+    return dot(face, look) < 0.0f ? face : up;
 }
 
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
@@ -1125,8 +1146,8 @@ void transmit_pixel(uint3 id, bool lone) {
             // sqrt(1 - 1/ior^2).
             // Snell's law at the surface's own face, its waves and its round shape alike: a ball of water is a strong lens,
             // a bed stands nearer than it is, and the way under it is the bent one (straight on, a low look took its
-            // colour over up to 3.9 times the way). The face is the pixel's with its neighbours' (water_bend_face).
-            dir = refract(look, water_bend_face(int2(id.xy), item, n), 1.0f / c_ior);
+            // colour over up to 3.9 times the way). The face is without the waves that would tear the bed apart (water_bend_face).
+            dir = refract(look, water_bend_face(int2(id.xy), at, s, look, n, c_ior), 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;
             to_surface = s.skin / max(-dot(dir, n), 1e-4f);
