@@ -560,9 +560,11 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 
 namespace {
 
-// A gem (glass of index 1.7 up, item word 15) all of whose colour is its record's gain: that gain, where it has a hue.
-std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t index, const pbr::SurfaceNumbers& s, const pbr::SurfaceRecord& record) {
-    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 70u) {
+// A gem (glass of index 1 + `least_index` / 100 up, item word 15) all of whose colour is its record's gain: that gain, where
+// it has a hue.
+std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t index, std::uint32_t least_index, const pbr::SurfaceNumbers& s,
+                                             const pbr::SurfaceRecord& record) {
+    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < least_index) {
         return std::nullopt;
     }
     if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
@@ -580,12 +582,14 @@ std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t i
 
 bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept {
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
-    if (s.transport == pbr::Transport::Opaque || s.depth > 0.0f || !gem_gain(look, index, s, record)) {
+    // 1.55: the gem substance (substances.tsv), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
+    if (s.transport == pbr::Transport::Opaque || !gem_gain(look, index, 55u, s, record)) {
         return false;
     }
     constexpr float kGlint = 40.0f;  // cd/m2, times the stone's colour: the game's Star Bits sparkle
     s.transport = pbr::Transport::Opaque;
     s.through = {0.0f, 0.0f, 0.0f};
+    s.depth = 0.0f;
     s.roughness = 0.08f;
     s.metalness = 0.0f;
     s.emission = {kGlint, kGlint, kGlint};
@@ -602,7 +606,7 @@ std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint3
     if (most - least > 8u || most < 16u || least >= 0xF0u) {
         return colour;  // a row with a colour of its own, or a black or white one (the clear layer takes the pixel's paint)
     }
-    const std::optional<std::array<float, 3>> gain = gem_gain(look, index, pbr::unpack_surface(record), record);
+    const std::optional<std::array<float, 3>> gain = gem_gain(look, index, 70u, pbr::unpack_surface(record), record);
     if (!gain) {
         return colour;
     }

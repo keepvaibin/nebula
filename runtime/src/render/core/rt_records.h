@@ -138,10 +138,10 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 // record alone; by the row's grey every Star Bit was grey, seen directly and through a crystal. Any other: `colour`.
 std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept;
 
-// A clear gem of a hue that the game draws solid (a floating Star Bit, one inside a crystal cage: not a clear-layer draw,
-// so nothing is traced through it) is a polished stone of its colour, shining with a little of its own light; the caller
-// then gives it the painted class under a clear coat. As solid glass of no depth it took no colour from anything: every
-// Star Bit was a grey pebble.
+// A clear gem the game draws solid (glass of the gem substance's index 1.55 up, hued, all its colour in its record: a Star
+// Bit, floating or in a crystal; drawn solid, so nothing is traced through it) is a polished stone of its colour, shining
+// with a little of its own light; the caller then gives it the painted class under a clear coat. As solid glass it took
+// no colour from anything: every Star Bit was a grey pebble.
 // True where `record` was made so.
 bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept;
 

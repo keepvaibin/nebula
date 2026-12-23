@@ -956,13 +956,15 @@ void a_gem_drawn_solid_is_a_stone_of_its_colour() {
     s.gain = {0.188f, 0.503f, 0.0f};
     s.transport = pbr::Transport::Solid;
     s.through = {0.5f, 0.5f, 0.5f};
-    s.ior = 1.78f;
-    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 78u << 12u | 153u;
+    s.ior = 1.55f;  // a Star Bit as cooked: the gem substance, a body 40 units deep
+    s.depth = 40.0f;
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 55u << 12u | 153u;
     pbr::SurfaceRecord record = pbr::pack_surface(s);
     const pbr::SurfaceRecord cooked = record;
     expect(rt_gem_stone(glass, index, record), "a solid gem of a hue is made a stone");
     const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
-    expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.roughness < 0.1f, "opaque and polished");
+    expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
+           "opaque and polished");
     expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
     expect(made.emission.x > 20.0f && made.emission.x < 90.0f, "with a glint of its own, under the old glow's");
     s.gain = {0.5f, 0.5f, 0.5f};
