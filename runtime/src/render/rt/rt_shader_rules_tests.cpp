@@ -1545,14 +1545,14 @@ bool a_thin_fall_in_a_dim_room_is_seen() {
 // The water seen from under it is hidden behind what is drawn in front of it (Bonefin's far side past its core).
 bool water_from_under_is_hidden_behind_the_drawn() {
     const std::string text = shader("rt_transmit.hlsl");
-    return expect(holds(text, "-u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f"),
+    return expect(holds(text, "if (dot(before_it, before_it) > 0.0f && -u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f) {"),
                   "rt_transmit.hlsl: the surface from below is hidden behind what is drawn");
 }
 
 // Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
-    bool ok = expect(holds(text, "static const float kThinWaterWay = 800.0f;") &&
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 1600.0f;") &&
                          holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
                          holds(text, "seen *= thin_water_tint(m, sheet);"),
                      "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
