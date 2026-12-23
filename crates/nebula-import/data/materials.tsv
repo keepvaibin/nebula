@@ -3169,7 +3169,7 @@ dbe1770df1f3f3f6		ice		verified		icecannonplanet/IceFlame_v +1
 dbec29664807aceb		earth		verified		tripodplanet/lambert18_v
 dbeeed47d5ff0c64		skin		verified		rosetta/eyeLid_v +1
 dbf1405b4255b051		skin		verified		rosettamiddle/RosettaSkinMat_v
-dc28d1a6db7a1da0		iron		verified		koopavs1partsmovestepb/saku00_v +2
+dc28d1a6db7a1da0		painted-metal		verified	the same black fence art as koopavs2partsreststepa/saku00_v: blackened iron, as bare iron its spikes shone silver	koopavs1partsmovestepb/saku00_v +2
 dc3135a9d805165e		paper		verified		electricbazookaplanetlow/cloth02Low_v
 dc3b211a2b8723dc		paint-matte		verified		neostarmanfort/Gray_v
 dc8abfd884418bac		brick		verified		minieggstargalaxy/Low_f_v
@@ -3579,7 +3579,7 @@ f35bee073cdd25ec		glow-card	emission=45	verified		deathpromenade2dplanet/lambert
 f36e0999aa31d1d5		painted-metal		verified		questionboxmovestepa/Orange01_v +5
 f39baf15cca8b4b2		grass	through=0,0,0	verified		tridentplanet/grass_v
 f3a5cf90ebd5d958		honey	thick=slime:0:1	verified		minihoneybeeexgalaxy/honey_v_x
-f3b66bff269734ec		iron		verified		koopavs2partsrestclipc/saku00_v +1
+f3b66bff269734ec		painted-metal		verified	the same black fence art as koopavs2partsreststepa/saku00_v: blackened iron, as bare iron its spikes shone silver	koopavs2partsrestclipc/saku00_v +1
 f3b917a14c91a52c		steel		verified		questionboxmovestepa/MetalMat_v +4
 f3bf0f48b0a0ae06		rock		verified		tsukidashikunbig/lambert2
 f3fa863a13f4c0a2		paint-matte		verified	Gusty Garden's flag discs are plain paint: under a clear coat they mirrored the clouds like thick varnish	flagdiscplanetd/Blue_v
