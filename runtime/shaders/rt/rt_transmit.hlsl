@@ -608,6 +608,9 @@ float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, f
 float3 transmit_light(RtHit h, bool screen, out bool lit) {
     float3 o;
     lit = false;
+    if (rt_gem_solid(g_at.x + h.item * kItemBytes)) {
+        return rt_sky_about(h.ns);  // one even light: the cache's small cells, seldom filled about a small stone, lay on it as grain
+    }
     if (screen && (g_pass.z & 1u) != 0u && rt_screen_cache(g_screen_guide, g_screen_light, h, o)) {
         lit = (g_more.z & 2048u) == 0u;
         return max(o, 0.0f);
@@ -714,6 +717,13 @@ static const uint kWayWater = 0u, kWayWalls = 1u, kWayBody = 2u;
 // their shading with a painted sphere map the tracer does not draw; taken whole as their light, Space Junk's
 // octagonal tube read a flat matte teal with no facet lit apart from the next.
 static const float kGemWrap = 0.28f, kGemForward = 0.55f;
+// The light that comes into a cut stone from every side, in shade too, or over dark ground nothing shows its hue: kGemShine of what the
+// stage lays on a white thing, half as much again through a facet that looks up and half as little through one that looks down.
+static const float kGemShine = 1.2f;
+float gem_shine(float3 n) {
+    const float up = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(n, normalize(g_up.xyz)) : 0.0f;
+    return kGemShine * (1.0f + 0.5f * up) * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f));
+}
 float3 gem_in_scatter(float3 at, float3 n, float3 look, float3 sun_v) {
     const float3 sun = max(g_sun_light.rgb, 0.0f) * sun_v;
     const float wrap = kGemWrap + (1.0f - kGemWrap) * saturate(dot(n, rt_sun_about(n)));
@@ -1707,6 +1717,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     bed_sun_way(last.l.h, up, toward, bed_depth, sun_from, sun_reach);
                 } else {
                     o = transmit_light(last.l.h, true, lit);
+                    options |= rt_gem_solid(g_at.x + last.l.h.item * kItemBytes) ? kRtShadeMirrorGiven : 0u;  // its mirror: rt_studio below
                     toward = rt_sun_about(last.l.h.ns);
                     sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
                     rt_hit_sun_way(last.l.h, sun_from, sun_self);
@@ -1759,6 +1770,10 @@ void transmit_pixel(uint3 id, bool lone) {
                     last.l.h.ns = bed_leaned(last.l.h.ns, up);  // every ray and read by its own normal is behind it
                 }
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
+                if (rt_gem_solid(g_at.x + last.l.h.item * kItemBytes)) {
+                    const float facet = saturate(dot(last.l.h.ns, last.l.h.view));
+                    seen += last.l.tint * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns) * (0.08f + 0.92f * pow(1.0f - facet, 5.0f));
+                }
                 if (bed) {
                     // The swash's band under the waterline: sand the game's art paints dry, wet (water_meniscus.hlsli);
                     // deeper beds' art is painted as the game shows them under water.
@@ -1862,10 +1877,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float scatter_w = ice_own ? 0.0f : (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
             const float3 placed_cast = colour * saturate(placement);
-            // A gem whose row and record give it no hue takes the game's paint at the pixel (a Star Bit that fades).
-            const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
-            const float3 dye = cast_high - cast_low < 0.05f * cast_high ? rt_clear_body_art(at, g_layer_base.Load(here)) : placed_cast;
-            const float3 cast = crystal ? gem_hue(dye) : colour;
+            const float3 cast = crystal ? gem_hue(placed_cast) : colour;
             const float3 sigma = ice_own ? kIceTakes / kIceMetre : -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
@@ -1873,8 +1885,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
             const float3 own_art = crystal ? 0.9f * cast : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
-            // A dyed gem shines a little of itself, as it does to every other ray (core::rt_gem): in open space nothing else shows its hue.
-            const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (dyed ? 1.0f : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
+                        const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (crystal ? gem_shine(n_eye) : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
             // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
             // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the
