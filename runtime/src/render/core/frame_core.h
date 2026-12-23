@@ -12,11 +12,13 @@
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/renderer_common.h"
 #include "render/core/rt_spine.h"
+#include "render/core/clean_pictures.h"
 #include "render/core/compose.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
 #include "render/core/rt_cone.h"
+#include "render/core/rt_map_places.h"
 #include "render/core/rt_panes.h"
 #include "render/core/rt_pictures.h"
 #include "render/core/rt_record.h"
@@ -89,6 +91,7 @@ struct FormMap {
     std::uint64_t vertex = 0u, pixel = 0u;
     float cutoff = 0.0f;
     std::uint8_t alpha = 0u;  // NEBULA_FORM_ALPHA_*; NEBULA_FORM_ALPHA_NONE where the form is not alpha-tested
+    bool holed = false;       // its program leaves pixels out by their alpha, by whatever test, blended or not (rt_water_unnamed)
     std::uint8_t map = 0xFFu;          // the draw's texture table entry the first stage reads as its colour; 0xFF none
     std::uint8_t environment = 0xFFu;  // the entry of the map it reads through the normal (RtLook::environment); 0xFF none
     // The entry of each of the material's maps 0-7 (0xFF: the form samples it not): its map numbers (FTEX) are in the
@@ -160,6 +163,7 @@ struct GpuMesh {
     float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on
     std::uint32_t site_stride = 0u;     // nonzero: one stream at `positions`
     std::uint32_t further_stride = 0u;
+    RtLaterCoordinates later{};  // where the further stream has each coordinate past the first
     std::uint32_t single_matrix = NEBULA_MODEL_NONE;
     std::uint8_t index_bytes = 4u;
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)
@@ -185,6 +189,7 @@ struct GpuMesh {
     std::uint32_t model = 0u;
     std::uint32_t material = NEBULA_MODEL_NONE;  // its model's material (NebulaModelMesh.material); none on its own
     bool opaque_material = false;  // that material is not translucent by its own data (NebulaModelMatl.flags bit 0 clear)
+    std::uint8_t fades = 0u;       // the value that fades it, of a material blended for that alone (NEBULA_MATL_FADES_SHIFT)
     // A mesh registered on its own (mesh_register): its place in `arena`, given back when it retires. Zero for a model's
     // meshes, whose place is the model's.
     std::size_t arena_offset = 0u, arena_size = 0u;
@@ -218,6 +223,8 @@ struct GpuModel {
     std::uint32_t generation = 0u;
     // The model's geometry in `arena`: where, and how many bytes (zero: none placed), given back when the model retires.
     std::size_t arena_offset = 0u, arena_size = 0u;
+    // Its surfaces' pictures without their dither, by the image each stands for (clean_pictures.h).
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> clean;
 };
 
 // One registered list of textures: what it names, and what the draws read it through (this walk's texture list of
@@ -233,20 +240,22 @@ struct TextureTable {
     std::vector<std::uint32_t> list_pairs;
     bool clamp_logged = false;  // a bound table drew fewer maps than the list names (told once)
     std::uint64_t key = 0u;
+    // The tables a draw binds where the programs read no array of every texture, their maps' SamplerFrameBias
+    // (gpu::DrawRoot::maps) and what they were made from.
     gpu::Table textures{};
     gpu::Table samplers{};
+    std::uint32_t map_bias = 0u;
+    BoundMarks bound{};
+    // What the list was made from (walk_list).
     std::uint64_t textures_revision = ~0ull;
     std::uint32_t samplers_generation = 0u;
-    std::uint32_t map_bias = 0u;  // a bound table's maps' SamplerFrameBias (gpu::DrawRoot::maps)
     bool has_target = false;
     std::uint64_t walk_stamp = 0u;
-    std::uint64_t pictures_moved = 0u;  // RenderCore::pictures_moved_ when its target's pictures were named
     // The last game frame (the walked list's serial) a walk named the table; a table idle for kTableIdleFrames gives up what
     // was built for it (retire_idle_tables) and is `retired` until a walk names it again. Game frames, not pictures: the
     // pictures a game frame is shown in vary with the rate (without bound at Unlimited).
     std::uint64_t last_frame = 0u;
     bool retired = false;
-    std::uint64_t touched_walk = 0u;  // the walk (RenderCore::walk_.serial) that last named its textures to the store (bound tables)
 };
 
 struct StaticSlot {
@@ -419,6 +428,11 @@ public:
     // The store the finished pictures of surfaces are loaded into (rt_pictures.h); before the first model.
     void set_textures(TextureStore& textures) noexcept { pictures_.set_textures(&textures); }
     [[nodiscard]] const RtPictures& pictures() const noexcept { return pictures_; }
+    // The game registered `texture` for `image`, or freed it: which picture of the file it shows (clean_pictures.h). Any thread.
+    void note_picture(std::uint32_t texture, const NebulaTextureImage& image);
+    void forget_picture(std::uint32_t texture);
+    // Render thread.
+    [[nodiscard]] CleanPictures& clean_pictures() noexcept { return clean_pictures_; }
     void shutdown() noexcept;
     // A lost card: its memory goes, then everything live is queued again under its id, read from the game's files.
     void lose_device() noexcept;
@@ -638,12 +652,15 @@ private:
         std::uint32_t material = 0u;
         RtRecordUse surface{};
         RtMadeUse made{};
+        std::uint64_t clean_of = 0u;  // the image the picture is the clean copy of; 0: it is a finished one
     };
     [[nodiscard]] std::vector<MadeSurface> acquire_pictures(const void* file);
     static void give_pictures(const std::vector<MadeSurface>& made, std::vector<GpuMesh>& meshes);
+    static void give_clean(const std::vector<MadeSurface>& made, GpuModel& model);
 
     DeviceGate* gate_ = nullptr;
     RtPictures pictures_;
+    CleanPictures clean_pictures_;
     std::unordered_map<std::uint32_t, std::vector<MadeSurface>> model_pictures_;  // by model id; under lock_
     std::mutex lock_;
     std::vector<Arena> arenas_;

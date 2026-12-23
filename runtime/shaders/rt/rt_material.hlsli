@@ -7,6 +7,7 @@
 #ifndef NEBULA_RT_MATERIAL_HLSLI
 #define NEBULA_RT_MATERIAL_HLSLI
 
+#include "rt_ice.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_offset.hlsli"
 #include "rt_falloff.hlsli"
@@ -80,14 +81,23 @@ PbrArt rt_plain_art(float3 gain, float vertex) {
 }
 
 // Gold with a glow of its own is a thing to collect (a coin, a ? coin, a Power Star): the game paints it shining, and
-// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white (0.5, held as
-// 50 cd/m2) in the gold's own colour, so it is as bright in the dark of space as on a beach, beside what it mirrors.
-static const float kRtGoldShareNits = 100.0f;  // the record's cd/m2 that stand for the whole of the stage's white
+// by mirroring alone it was olive under a night sky. Its row's glow is a share of the stage's white in the gold's own
+// colour (the row's 0.5, held as 50 cd/m2, is seven tenths), so it is as bright in the dark of space as on a beach.
+static const float kRtGoldShareNits = 70.0f;  // the record's cd/m2 that stand for the whole of the stage's white
 bool rt_gold(float3 f0) {
     return f0.r > 2.0f * f0.b;  // gold mirrors little blue; a coin plate's steel does not
 }
 float3 rt_gold_glow(float3 nits, float3 f0) {
     return nits / kRtGoldShareNits * f0;
+}
+
+// A record's own light in the scene's units: the cook writes it as a share of white, kGlowWhite for the whole (glow_face.rs), so a lamp
+// is one brightness in the dark of space and on a beach. By the stage's cd/m2 a sign shone twenty times white in space, and an item
+// block was the game's flat picture there and a lit block elsewhere. A being shows its art's colour at most.
+static const float kGlowWhite = 100.0f, kGlowMost = 3.0f;
+float3 rt_glow_shown(float3 nits, uint item_flags) {
+    const float most = (item_flags & kRtItemBeing) != 0u ? 1.0f : kGlowMost, bright = max(nits.r, max(nits.g, nits.b)) / kGlowWhite;
+    return nits / kGlowWhite * min(1.0f, most / max(bright, 1e-6f));
 }
 
 RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
@@ -113,13 +123,15 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         if (pbr_light_is_art(r)) {
             m.light = m.art;
         }
-        // The record's cd/m2 in the scene's units; a gold's own glow a share of the stage's white (rt_gold_glow).
-        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : m.s.emission / rt_white();
+        // What its face shows of its own light (glow_face.rs), a share of the stage's white; a gold's own glow in its own colour.
+        m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);
         // A hot body (kRtItemHot: lava, a sun by its name) shines at its glow's luminance over the stage's white (word 14:
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
         // cd/m2 or at 500, and the rock at its shore took none (owner 12-17, lava a genuine light).
-        if ((w0.y & kRtItemHot) != 0u) {
+        // Not a lava with a picture of its own (rt_thick_lava.hlsli): that word is empty where its glow is a lamp's, and a geyser's
+        // column at Bowser's last fight was black rock.
+        if ((w0.y & kRtItemHot) != 0u && !((r.d.w & kPbrNoHeight) == kPbrNoHeight && thick_is_lava(r.d.w))) {
             const float3 root = rt_bytes3(w3.z);
             m.s.emission = root * root * kRtEmissionMost;
             m.light = rt_plain_art(float3(1.0f, 1.0f, 1.0f), 0.0f);
@@ -201,6 +213,16 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
     s.anisotropy = 0.0f;
     s.coat = m.wet ? 0.0f : s.coat;
     s.emission = emission;
+    // Ice the game draws as solid is one body whatever its row's stuff is called: its paint holds the light it gives back
+    // (rt_ice.hlsli), under one clear skin. By two stuffs a slide and the ice at its top met at a line of another blue.
+    if (ice_kind(m.height) != 0u) {
+        s.transport = kPbrOpaque;
+        s.ior = kIceIndex;
+        s.scatter = kIceWanders;
+        s.coat = 0.0f;
+        s.sheen = float3(0.0f, 0.0f, 0.0f);
+        s.film_nm = 0.0f;
+    }
     return s;
 }
 

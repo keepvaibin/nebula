@@ -110,12 +110,12 @@ def step(a: np.ndarray, b: np.ndarray) -> tuple:
 
 def coverage(log: str):
     """(% of drawn scene pixels the surface buffer names, % of them left out) of the log's last coverage line, or None."""
-    said = re.findall(r"coverage [\d.]+% \((\d+) of (\d+) drawn scene pixels named; the sky's \d+; left out (\d+), other surface (\d+)\)", log)
+    said = re.findall(r"coverage [\d.]+% \((\d+) of (\d+) drawn scene pixels named; the sky's \d+; left out (\d+)\)", log)
     said = [s for s in said if int(s[1])]
     if not said:
         return None
-    named, drawn, left, other = map(int, said[-1])
-    return 100.0 * named / drawn, 100.0 * (left + other) / drawn
+    named, drawn, left = map(int, said[-1])
+    return 100.0 * named / drawn, 100.0 * left / drawn
 
 
 def white_in_sun(log: str):

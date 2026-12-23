@@ -304,6 +304,9 @@ pub struct Surface {
     pub pulse: bool,
     /// Bindless slots (TextureSlot words): albedo, mask, normal, emission.
     pub texture: [u32; 4],
+    /// The material's coordinate the albedo's map is read through, from 1, where that is not the first its stages read a colour through
+    /// (rt_measure.rs base_coordinate, which the tracer moves a picture by); 0: that one.
+    pub read_by: u8,
     pub height: Height,
     /// A thick liquid, whose own picture is its relief (rt_thick.hlsli); with a height map of a pack's there it is none.
     pub thick: Option<Thick>,
@@ -324,14 +327,26 @@ pub enum ThickKind {
     Slime = 1,
     Mud = 2,
     DarkMatter = 3,
+    Honey = 4,
+    /// Ice the game draws as solid (rt_ice.hlsli): the clear and the white, full of bubbles. Its hollows and ridges say how
+    /// light its picture is where it is bare and where it is frosted; it may have none.
+    Ice = 5,
+    IceWhite = 6,
     Lava = 8,
     LavaCrust = 9,
 }
 
-const THICK_KINDS: [(&str, ThickKind); 5] = [
+/// Ice's index, and its skin's roughness where nothing lies on it (rt_ice.hlsli gives each place its own).
+const ICE_INDEX: f32 = 1.31;
+const ICE_SKIN: f32 = 0.15;
+
+const THICK_KINDS: [(&str, ThickKind); 8] = [
     ("slime", ThickKind::Slime),
     ("mud", ThickKind::Mud),
     ("dark-matter", ThickKind::DarkMatter),
+    ("honey", ThickKind::Honey),
+    ("ice", ThickKind::Ice),
+    ("ice-white", ThickKind::IceWhite),
     ("lava", ThickKind::Lava),
     ("lava-crust", ThickKind::LavaCrust),
 ];
@@ -341,14 +356,34 @@ impl Thick {
     pub fn is_lava(&self) -> bool {
         matches!(self.kind, ThickKind::Lava | ThickKind::LavaCrust)
     }
-    /// `KIND:HOLLOW:RIDGE`, then the picture of the model that is its relief where that is no map of its own material (a
+    /// Ice, which is one body with a picture or without.
+    pub fn is_ice(&self) -> bool {
+        matches!(self.kind, ThickKind::Ice | ThickKind::IceWhite)
+    }
+    /// Ice the game draws as solid is one body whatever the row's substance: opaque (its depth is in its colour, rt_ice.hlsli),
+    /// of ice's index, no second skin, and light that wanders in it: red the least and blue the most. By its bubbles and its
+    /// own spectrum light goes 54, 94 and 306 units in the clear ice (1 / sqrt(3 taken (taken + turned back)), rt_ice.hlsli);
+    /// the closure's wrap about a bend stands for less, so these are held short.
+    fn settles(&self, s: &mut Surface) {
+        (s.transport, s.through, s.depth, s.thin_spread) = (Transport::Opaque, [0.0; 3], 0.0, 0.0);
+        (s.ior, s.roughness, s.metalness, s.coat, s.coat_roughness) = (ICE_INDEX, ICE_SKIN, 0.0, 0.0, 0.0);
+        s.scatter = if self.kind == ThickKind::IceWhite { [6.0, 12.0, 20.0] } else { [8.0, 22.0, 55.0] };
+        s.g = 0.0;
+    }
+    /// `KIND:HOLLOW:RIDGE`, or an ice's KIND alone, whose frost no picture says; then the picture of the model that is its relief where that is no map of its own material (a
     /// body whose lines lie on another layer over it).
     fn parse(text: &str) -> Option<(Thick, Option<String>)> {
         let mut parts = text.split(':');
-        let (name, hollow, ridge) = (parts.next()?, parts.next()?, parts.next()?);
+        let name = parts.next()?;
+        let kind = THICK_KINDS.iter().find(|k| k.0 == name)?.1;
+        let bare = Thick { kind, hollow: 0.0, ridge: 0.0 };
+        if bare.is_ice() && !text.contains(':') {
+            return Some((bare, None));
+        }
+        let (hollow, ridge) = (parts.next()?, parts.next()?);
         let picture = parts.next().map(str::to_string);
         let light = |t: &str| t.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
-        let of = Thick { kind: THICK_KINDS.iter().find(|k| k.0 == name)?.1, hollow: light(hollow)?, ridge: light(ridge)? };
+        let of = Thick { kind, hollow: light(hollow)?, ridge: light(ridge)? };
         // Two lights that fall on one step give no relief.
         let whole = parts.next().is_none() && picture.as_ref().is_none_or(|p| !p.is_empty());
         (whole && unorm(of.hollow, 5) != unorm(of.ridge, 5)).then_some((of, picture))
@@ -431,6 +466,7 @@ impl Default for Surface {
             fibre: false,
             pulse: false,
             texture: [NO_TEXTURE; 4],
+            read_by: 0,
             height: Height { slot: NO_HEIGHT, scale: 0.0, mid: 0.5, mode: HeightMode::Auto },
             thick: None,
         }
@@ -517,6 +553,7 @@ impl SurfaceRecord {
         w[10] = shared_exponent(s.emission);
         w[11..15].copy_from_slice(&s.texture);
         w[11] = w[11] & SLOT_BITS | bit(s.art.vertex_on_map, 27) | step << 28 | bit(s.art.vertex_on_base, 30);
+        w[12] = w[12] & SLOT_BITS | u32::from(s.read_by & 15) << 27;
         w[13] = w[13] & SLOT_BITS | unorm(1.0 - s.art.detail, 5) << 27;
         w[15] = u32::from(s.height.slot)
             | unorm((s.height.scale.max(0.0) / 64.0).sqrt(), 8) << 16
@@ -569,7 +606,8 @@ impl SurfaceRecord {
             film_nm: (w[8] >> 16) as f32 / 16.0,
             scatter: from_shared_exponent(w[9]),
             emission: from_shared_exponent(w[10]),
-            texture: [w[11] & SLOT_BITS, w[12], w[13] & SLOT_BITS, w[14]],
+            texture: [w[11] & SLOT_BITS, w[12] & SLOT_BITS, w[13] & SLOT_BITS, w[14]],
+            read_by: (w[12] >> 27 & 15) as u8,
             height: if thick.is_some() { Surface::default().height } else {
                 Height {
                     slot: w[15] as u16,
@@ -745,7 +783,11 @@ pub struct Overrides {
     /// slabs showed their tiles only by that push, and the reflection goes with the tracer.
     pub art_warp: bool,
     /// How many times that picture's light and dark is taken about its mean (`art=warp:4`): a bending map is faint.
+    /// Below none (`art=warp:-2`) the two are turned over.
     pub warp_contrast: Option<f32>,
+    /// Its own picture is the surface's grain (`art=grain`, `art=grain:2` at twice the contrast): a saucer's brushed lines,
+    /// read through a coordinate the record cannot move and so left out of it as a flat colour.
+    pub art_grain: bool,
     /// Its layers are one picture standing still (`art=still`, finished.rs plan): bricks and the arrows over them.
     pub art_still: bool,
     /// The painted reflection's own mask says where the surface is wet.
@@ -754,6 +796,9 @@ pub struct Overrides {
     pub thick: Option<Thick>,
     /// The model's picture that is the relief: in the record's place for the emission's map, whose light is 0.
     pub thick_picture: Option<String>,
+    /// `open=PICTURE`: a mask the game moves over the surface to take it away (the library's door). At the game's rest it
+    /// hides nothing, and the art is read as if the mask were white.
+    pub open: Option<String>,
     /// A tube, a ring or a spot stands for the surface when its light is sampled.
     pub proxy: Option<Proxy>,
 }
@@ -799,10 +844,17 @@ impl Overrides {
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
                 "art" if value == "warp" => out.art_warp = true,
                 "art" if value.starts_with("warp:") => match value[5..].parse::<f32>() {
-                    Ok(v) if (1.0..=8.0).contains(&v) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
-                    _ => return Err(format!("{word:?}: not a contrast between 1 and 8")),
+                    // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
+                    Ok(v) if (0.2..=8.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
+                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8, either way")),
+                },
+                "art" if value == "grain" => out.art_grain = true,
+                "art" if value.starts_with("grain:") => match value[6..].parse::<f32>() {
+                    Ok(v) if (0.2..=8.0).contains(&v) => (out.art_grain, out.warp_contrast) = (true, Some(v)),
+                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
+                "open" if !value.is_empty() => out.open = Some(value.to_string()),
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
                     let (thick, picture) = Thick::parse(value).ok_or_else(|| {
@@ -959,6 +1011,9 @@ pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
     s.f0_from_art = set.f0_from_art;
     s.wet_mask = set.wet;
     s.thick = set.thick;
+    if let Some(ice) = s.thick.filter(Thick::is_ice) {
+        ice.settles(&mut s);
+    }
     // With none given, the middle of what the substance gives, by its steps and not its sum.
     let give = set.emission.unwrap_or((substance.emission[0] * substance.emission[1]).sqrt());
     s.emission = [give; 3];
@@ -1262,7 +1317,13 @@ mod tests {
             let t = Thick { kind, hollow: 0.0, ridge: 1.0 };
             assert_eq!((Thick::parse(&format!("{name}:0:1")), Thick::of_word(t.word())), (Some((t, None)), Some(t)));
         }
+        for (text, kind) in [("ice", ThickKind::Ice), ("ice-white", ThickKind::IceWhite)] {
+            let bare = Thick { kind, hollow: 0.0, ridge: 0.0 };
+            assert_eq!((Thick::parse(text), Thick::of_word(bare.word())), (Some((bare, None)), Some(bare)), "ice needs no picture");
+        }
         assert_eq!(Overrides::parse("thick=dark-matter:1:0.47:B_Numa").unwrap().thick_picture.as_deref(), Some("B_Numa"));
+        let honey = Overrides::parse("thick=honey:0.58:0.77").unwrap().thick.unwrap();
+        assert_eq!((honey.kind, honey.word() >> 16 & 15, Thick::of_word(honey.word()).unwrap().kind), (ThickKind::Honey, 4, ThickKind::Honey));
         for bad in ["thick=water:0:1", "thick=slime", "thick=slime:0:2", "thick=slime:0.5:0.51", "thick=slime:0:1:", "thick=slime:0:1:a:b", "thick=slime:NaN:1"] {
             assert!(Overrides::parse(bad).is_err(), "{bad} is taken");
         }

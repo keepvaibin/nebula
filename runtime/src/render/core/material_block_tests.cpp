@@ -557,8 +557,9 @@ void made_levels_follow_the_look() {
         }
         return count;
     };
-    // The raster's two sampler builders and the tracer's list pairs where the draws bind tables of their own.
-    check(count_of("take_made_levels(mode, handle.generated_mips, native_look);") >= 3u,
+    // The walker's sampler builders: the tables a draw binds, and the list the draws and the tracer read.
+    check(count_of("TextureSampler mode;") >= 2u &&
+              count_of("take_made_levels(mode, handle.generated_mips, native_look);") == count_of("TextureSampler mode;"),
           "every sampler builder asks take_made_levels with the look");
     check(count_of("handle.generated_mips") == count_of("take_made_levels(mode, handle.generated_mips, native_look);"),
           "no sampler judges made levels by itself");
@@ -578,13 +579,17 @@ void the_consoles_sharpening_is_the_originals_alone() {
     std::ifstream file(GALAXY_DRAW_WALKER_CPP, std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     check(!text.empty(), "draw_walker.cpp is read");
-    std::size_t biased = 0, at = 0;
-    while ((at = text.find("mode.lod_bias = game_lod_bias(t.lod_bias, native_look);", at)) != std::string::npos) {
-        ++biased;
-        ++at;
-    }
-    check(biased == 3u && text.find("mode.lod_bias = t.lod_bias;") == std::string::npos,
-          "the walker's three sampler builders take the game's bias through game_lod_bias, none as it is");
+    const auto count_of = [&](const char* needle) {
+        std::size_t n = 0;
+        for (std::size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1u)) {
+            ++n;
+        }
+        return n;
+    };
+    const std::size_t builders = count_of("TextureSampler mode;");
+    check(builders >= 2u && count_of("mode.lod_bias = game_lod_bias(t.lod_bias, native_look);") == builders &&
+              count_of("mode.lod_bias =") == builders,
+          "each of the walker's sampler builders takes the game's bias through game_lod_bias, none as it is");
 #endif
 }
 

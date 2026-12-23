@@ -22,6 +22,8 @@ pub const MESH_COORD_BYTES: usize = 4;
 pub const MATL_BYTES: usize = 64;
 /// NEBULA_MATL_WRAP_SHIFT: a material's wrap above its flags.
 pub const MATL_WRAP_SHIFT: u32 = 8;
+/// NEBULA_MATL_FADES_SHIFT: the value a material blended for a fade alone is faded by (MaterialIr fade_value), four bits.
+pub const MATL_FADES_SHIFT: u32 = 3;
 /// MSRC: a material's sources (NebulaModelSources).
 pub const SOURCES_BYTES: usize = 252;
 /// COOR: a coordinate (NebulaModelCoordinate).
@@ -742,7 +744,7 @@ fn write_model(ir: &ModelIr, stem: &str, written: &Written, pipelines: &mut pipe
         matl.u32(u32::from(m.same_as));
         matl.u32(m.mesh);
         matl.u32(m.joint);
-        matl.u32(u32::from(translucent) | u32::from(m.has_scale != 0) << 1 | u32::from(m.on_billboard) << 2 | ir.wraps.get(index).copied().unwrap_or(0) << MATL_WRAP_SHIFT);
+        matl.u32(u32::from(translucent) | u32::from(m.has_scale != 0) << 1 | u32::from(m.on_billboard) << 2 | u32::from(m.fade_value & 15) << MATL_FADES_SHIFT | ir.wraps.get(index).copied().unwrap_or(0) << MATL_WRAP_SHIFT);
         matl.u32(pipeline_state(m));
         let mut light_masks = [0u8; 4];
         for (mask, c) in light_masks.iter_mut().zip(&m.channels) {

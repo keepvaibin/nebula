@@ -154,6 +154,17 @@ void the_stage_light() {
     RtStageRecord space = moon;
     space.lighting = 0.0f;
     expect(near(luma(rt_stage_light(&space, plain, black).sky), kRtOpenShare), "a black sky in the open is raised to the one least share");
+    // The far side of a planet, which the game lights as it does the near one: no darker than that, and never as bright as a day. A
+    // place the game keeps dim keeps the least; a sky that lights by itself, and a room, take nothing of it.
+    const float lit[3] = {0.27f, 0.30f, 0.36f}, dim_place[3] = {0.05f, 0.05f, 0.06f}, glaring[3] = {0.9f, 0.9f, 0.9f}, bright_sky[3] = {0.3f, 0.35f, 0.5f};
+    const auto sky_at = [&](const float* dome, const float* place) { return luma(rt_stage_light(&space, plain, dome, place).sky); };
+    expect(near(sky_at(black, lit), luma(lit)) && sky_at(black, lit) > 1.3f * kRtOpenShare, "a place the game lights is lit under a black sky");
+    expect(near(sky_at(black, dim_place), kRtOpenShare) && std::fabs(sky_at(black, glaring) - kRtPlaceMost) < 0.003f, "between the least and the most");
+    expect(sky_at(bright_sky, glaring) == sky_at(bright_sky, nullptr), "a sky that lights by itself stays as drawn");
+    RtStageRecord indoors = space;
+    indoors.room = true;
+    indoors.lighting = 10.0f;
+    expect(luma(rt_stage_light(&indoors, plain, black, lit).sky) == luma(rt_stage_light(&indoors, plain, black).sky), "a room has its own air");
     const RtStageLight dim = rt_stage_light(&moon, [] { RtStage r; r.sun_gain = 0.5f; return r; }(), black);
     expect(near(luma(dim.sun), 0.5f * luma(night.sun)) && near(luma(dim.sky), luma(night.sky)), "a row's sun gain is the sun's alone");
     const RtStageLight less = rt_stage_light(&moon, [] { RtStage r; r.sky_gain = 0.55f; return r; }(), black);
@@ -629,6 +640,39 @@ void the_two_colour_blend() {
     expect(shares(dimmed.gain, kept.gain) && shares(dimmed.base, kept.base),
            "a half fade: every gain and base half the cook's, " + std::to_string(dimmed.gain.y) + " " + std::to_string(dimmed.base.y));
 
+    // What the game's values turn wholly black is black at every look: its shine and its metal go too, all of it at black and
+    // none of it from a quarter up (the Observatory's locked floors and its gold trim). A paint black in the file keeps its lacquer.
+    {
+        pbr::SurfaceNumbers gold = pbr::unpack_surface(cooked);
+        gold.metalness = 1.0f;
+        gold.f0 = {1.0f, 0.66f, 0.15f};
+        std::vector<std::uint32_t> dark = faded;  // C1 none in the file: black there, and black now
+        dark[7] = halves(0, 0);
+        dark[8] = halves(0, 0);
+        const auto shine_of = [&](const pbr::SurfaceRecord& record, const std::vector<std::uint32_t>& words, int level) {
+            auto block = half;
+            block[3] = halves(level, level);
+            block[4] = halves(level, 0);
+            return pbr::unpack_surface(rt_record_program(record, words.data(), words.size(), 7u, block.data()));
+        };
+        const pbr::SurfaceNumbers whole = pbr::unpack_surface(cooked), black = shine_of(cooked, faded, 0), dim = shine_of(cooked, faded, 32);
+        const pbr::SurfaceNumbers lit = shine_of(cooked, faded, 128), paint = shine_of(cooked, dark, 0), trim = shine_of(pbr::pack_surface(gold), faded, 0);
+        expect(black.ior == 1.0f && black.coat == 0.0f && black.metalness == 0.0f, "held black by the game: nothing mirrors, index " + std::to_string(black.ior));
+        expect(dim.ior > 1.1f && dim.ior < whole.ior - 0.1f, "half way to black its shine is half gone, index " + std::to_string(dim.ior));
+        expect(lit.ior == whole.ior, "at half its light all its shine is there, index " + std::to_string(lit.ior));
+        expect(trim.metalness == 0.0f && trim.ior == 1.0f, "gold the game turns black is no gold, metal " + std::to_string(trim.metalness));
+        expect(paint.ior == whole.ior, "a paint black in the file keeps its shine, index " + std::to_string(paint.ior));
+        // One the cook marks as kept dark until its light is back: its shine has the share its paint has, all the way.
+        std::vector<std::uint32_t> locked = faded;
+        locked[0] |= 1u << 19u;
+        const pbr::SurfaceNumbers part = shine_of(cooked, locked, 128), all = shine_of(cooked, locked, 255);
+        const float kept_shine = (part.ior - 1.0f) / (whole.ior - 1.0f);
+        expect(kept_shine > 0.4f && kept_shine < 0.6f, "a locked part at half its light has half its shine, " + std::to_string(kept_shine));
+        expect(all.ior == whole.ior && all.coat == whole.coat, "with its light back it is as it was cooked");
+        locked[0] |= 1u << 20u;  // another coordinate: the bit is that coordinate's
+        expect(shine_of(cooked, locked, 128).ior == whole.ior, "a program with another coordinate is no locked part");
+    }
+
     // From one value the game gives to the next nothing steps: C0 walked out from the file's, a channel or all three, up and down, by
     // one part in 255 at a time. At the texels the cap uses, what is shown moves by no more than 8 parts in 255 over the program's
     // own change there (a record's gain and base are held to 4, times 8 over ten bits). The planted one takes the file's gain and base
@@ -1033,7 +1077,7 @@ void a_gem_drawn_solid_is_a_stone_of_its_colour() {
     expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
            "opaque and polished");
     expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
-    expect(made.emission.x > 20.0f && made.emission.x < 90.0f, "with a glint of its own, under the old glow's");
+    expect(std::fabs(made.emission.x - 50.0f) < 1.0f, "with a glint of its own, a lit body's half of white: its facets still show");
     s.gain = {0.5f, 0.5f, 0.5f};
     pbr::SurfaceRecord grey = pbr::pack_surface(s);
     expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");

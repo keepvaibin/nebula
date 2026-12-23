@@ -2655,7 +2655,7 @@ lake	Body	painted				0.24 0.51 0.68
         let tables = super::super::census_invariants::shipped().unwrap();
         let gold = tables.substances.get("gold").unwrap();
         let of = OfTable { surface: gold.surface, family: gold.family, art_warp: false };
-        for (model, material, light) in [("coin", "lambert3_v", [0.5; 3]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
+        for (model, material, light) in [("coin", "lambert3_v", [0.6, 0.45, 0.005]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
             let mut r = read(&painted());
             finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
             assert!(r.decided.emission, "{model}/{material}: the light its row gives is lost");
@@ -2705,7 +2705,7 @@ lake	Body	painted				0.24 0.51 0.68
             r
         };
         for (signature, model, material, silver) in
-            [(0xd013081766b878bcu64, "astrobasea", "glass_v_x", 0.3f32), (0x6ae8ced5251b01ab, "astrorotatestepa", "Ice_v", 0.85)]
+            [(0xd013081766b878bcu64, "astrobasea", "glass_v_x", 0.3f32), (0x6ae8ced5251b01ab, "astrorotatestepa", "Ice_v", 0.1)]
         {
             let r = cooked(signature, model, material);
             assert!(r.class == Class::Glass && (r.metal - silver).abs() < 1e-6, "{model}/{material}: cooked {:?}, silvering {}", r.class, r.metal);
@@ -2713,6 +2713,23 @@ lake	Body	painted				0.24 0.51 0.68
         for (signature, model, material) in [(0x3ca38ad91670fa39u64, "grandstar", "GrandStarEmpty"), (0x8419a4ea1dfad51e, "capsulecage", "CrystalBackFace")] {
             let r = cooked(signature, model, material);
             assert!(r.class == Class::Glass && r.ior >= 1.7 && r.roughness <= 0.02, "{model}/{material}: a cut shell cooked index {}, roughness {}", r.ior, r.roughness);
+        }
+    }
+
+    /// Space Junk's domes over the maze planet are clear glass (rt_census.rs GLASS_DOMES). Taken as ice they cooked at
+    /// ice's index, drew with ice's frost body and lay over the planet inside as a milky veil.
+    #[test]
+    fn a_glass_dome_is_glass_to_the_substance_table_too() {
+        let tables = super::super::materials_table::shipped().unwrap();
+        for (model, material) in super::super::rt_census::GLASS_DOMES {
+            let row = tables.materials.row(0x84b22feef4b19929, model, material).unwrap_or_else(|| panic!("{model}/{material}: no row"));
+            let of = OfTable::new(row, tables.substances.get(&row.substance).unwrap());
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(
+                r.class == Class::Glass && (r.ior - 1.5).abs() < 0.01 && r.roughness <= 0.02,
+                "{model}/{material}: a glass dome cooked {:?}, index {}, roughness {}", r.class, r.ior, r.roughness
+            );
         }
     }
 

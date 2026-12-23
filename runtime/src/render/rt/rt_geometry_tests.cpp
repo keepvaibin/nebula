@@ -448,7 +448,7 @@ bool no_structure_is_named_before_it_is_built() {
     run.geometry.want(1u, mesh(1000u));
     log.refuse_scratch = true;
     run.step();
-    bool ok = expect(run.geometry.name(1u) == 0u && log.builds == 0u && log.structures == 0u && run.geometry.stats().waiting == 1u,
+    bool ok = expect(run.geometry.name(1u) == 0u && log.builds == 0u && log.structures == 0u && run.geometry.stats().refused_waiting == 1u,
                      "with no scratch nothing is made, and the mesh waits");
     log.refuse_scratch = false;
     run.step();
@@ -548,13 +548,11 @@ bool a_skinned_draw_keeps_its_material_faces() {
     return ok;
 }
 
-// While the tracer runs its structures hold every curved mesh refined (rt_geometry.cpp), and the raster may not stand
-// on a different surface: detail_deepest_level stops the governor at level 4, where the refined triangles are still
-// drawn, however long the GPU is over its budget (100329 / 100358 / 101205: the black diamonds and neon grass of a
-// raster dropped to plain triangles under curved structures). The resolution answers for the rest (lowest() at level
-// 4). Off, every level is reached as before. Planted fault: set_deepest ignored, or the traced limit set to the last
-// level, fails the first expectation.
-bool traced_detail_stops_at_level_four() {
+// While the tracer runs the raster draws all of the far scenery whole (detail_deepest_level 0): a level thins it by a stipple, which
+// stood in the traced picture for as long as the GPU was over its budget. The resolution answers for the budget at once
+// (lowest() from the first picture). Off, every level is reached as before. Planted fault: set_deepest ignored, or
+// the traced limit back at level 4, fails the first expectation.
+bool traced_scenery_is_never_thinned() {
     using galaxy::render::DetailGovernor;
     using galaxy::render::detail_deepest_level;
     using galaxy::render::kDetailLevelCount;
@@ -570,11 +568,15 @@ bool traced_detail_stops_at_level_four() {
     bool ok = expect(backend.start(nullptr) && rt_active(), "the tracer runs");
     DetailGovernor detail;
     detail.set_deepest(detail_deepest_level(rt_active()));
-    ok &= expect(detail.deepest() == 4u, "while it runs the deepest level is 4");
-    ok &= expect(overloaded(detail, 2000u) == 4u && detail.level() == 4u && detail.lowest(),
-                 "far over budget the detail stops at level 4, and the resolution takes over there");
+    ok &= expect(detail.lowest(), "the resolution answers from the first picture");
+    ok &= expect(overloaded(detail, 2000u) == 0u && detail.lowest(), "far over budget it is still drawn whole");
+    bool whole = true;
+    for (float span = 0.25f; span < 200.0f; span *= 1.1f) {
+        whole &= detail_fade(eased_detail_share(kDetailFarPixels, span, static_cast<float>(detail.deepest()))) == kFadeSteps;
+    }
+    ok &= expect(whole, "no far object of any size is left out or stippled at the deepest level it has");
     detail.set_level(kDetailLevelCount - 1u);
-    ok &= expect(detail.level() == 4u, "a test's level past it is held at it");
+    ok &= expect(detail.level() == 0u, "a test's level past it is held at it");
     backend.stop();
     ok &= expect(!rt_active(), "the tracer stopped");
     detail.set_deepest(detail_deepest_level(rt_active()));
@@ -582,7 +584,7 @@ bool traced_detail_stops_at_level_four() {
                  "without it every level is reached, the last drawing the console's lists");
     ok &= expect(backend.start(nullptr) && rt_active(), "the tracer starts again");
     detail.set_deepest(detail_deepest_level(rt_active()));
-    ok &= expect(detail.level() == 4u, "and the level past the limit is left at once, without the settle wait");
+    ok &= expect(detail.level() == 0u, "and the level past the limit is left at once, without the settle wait");
     backend.stop();
     return ok;
 }
@@ -606,6 +608,98 @@ bool a_ceiling_releases_the_least_recently_named() {
     run.geometry.want(1u, mesh(1000u, 0x10000u));
     run.step();
     ok &= expect(log.builds == builds + 1u && run.geometry.name(1u) != 0u, "a released mesh is built again when wanted");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// A structure released past the ceiling is asked for by nobody but the draw that meets it gone (a mesh is wanted once, when it
+// arrives): the draw has it built again, in the next frame. Freezeflame on a Mac: 311 of 604 things in no reflection, shadow or
+// bounced light for the rest of the stage.
+bool a_draw_brings_a_released_structure_back() {
+    Run run;
+    fake::Log& log = fake::log();
+    log.memory_budget = fake::structure_bytes(1000u) * Geometry::kBudgetShare;  // a ceiling of one mesh's structure
+    for (std::uint64_t key = 1u; key <= 5u; ++key) {
+        run.geometry.want(key, mesh(1000u, key * 0x10000u));
+    }
+    for (unsigned i = 0; i < 12u; ++i) {
+        run.step();
+        (void)run.geometry.name(5u);
+    }
+    bool ok = expect(run.geometry.stats().released >= 3u && run.geometry.name(1u) == 0u && run.geometry.stats().waiting == 0u,
+                     "a mesh nothing drew was released, and waits for nothing");
+    const std::uint32_t builds = log.builds;
+    run.step();
+    ok &= expect(log.builds == builds, "undrawn, it stays gone");
+    run.geometry.drawn_at(1u, 0.0f);
+    run.geometry.drawn_at(1u, 0.0f);  // two draws of it in one frame
+    run.step();
+    ok &= expect(log.builds == builds + 1u && run.geometry.name(1u) != 0u && run.geometry.stats().wanted_again == 1u,
+                 "drawn, it is built again in the next frame, once");
+    run.geometry.forget(2u);
+    run.geometry.drawn_at(2u, 0.0f);
+    run.step();
+    ok &= expect(run.geometry.name(2u) == 0u && log.builds == builds + 1u, "a mesh that is gone is not brought back by a late draw");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// The ceiling counts what can go: a stage's moving meshes (its water's rings), however large, send no standing mesh away.
+bool moving_meshes_send_no_standing_one_away() {
+    Run run;
+    fake::Log& log = fake::log();
+    log.memory_budget = fake::structure_bytes(1000u) * 3u * Geometry::kBudgetShare;  // a ceiling of three meshes' structures
+    run.geometry.want(1u, mesh(1000u, 0x10000u));
+    run.geometry.want(2u, mesh(1000u, 0x20000u));
+    for (unsigned i = 0; i < 12u; ++i) {
+        for (std::uint64_t key = 101u; key <= 104u; ++key) {
+            run.geometry.move_refitted(key, mesh(4000u, key * 0x10000u));
+        }
+        run.step();
+    }
+    bool ok = expect(run.geometry.stats().structure_bytes > 4u * run.geometry.stats().ceiling, "the moving meshes alone are past the ceiling");
+    ok &= expect(run.geometry.stats().released == 0u && run.geometry.name(1u) != 0u && run.geometry.name(2u) != 0u,
+                 "and the standing ones, under it, stay though nothing named them");
+    ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
+    return ok;
+}
+
+// A build the device refuses holds up no other: those behind it are built in the same frame, it is tried again after 1, 2, 4
+// frames and so on, and it is built once the device gives it.
+bool a_refused_build_holds_up_no_other() {
+    Run run;
+    fake::Log& log = fake::log();
+    log.refuse_triangles = 3000u;
+    run.geometry.want(1u, mesh(3000u, 0x10000u));
+    run.geometry.want(2u, mesh(1000u, 0x20000u));
+    run.geometry.want(3u, mesh(1000u, 0x30000u));
+    run.step();
+    bool ok = expect(run.geometry.name(1u) == 0u && run.geometry.name(2u) != 0u && run.geometry.name(3u) != 0u,
+                     "the meshes behind a refused one are built in the same frame");
+    ok &= expect(run.geometry.stats().waiting == 0u && run.geometry.stats().refused_waiting == 1u, "it alone still waits, told apart");
+    for (unsigned i = 1u; i < 32u; ++i) {
+        run.step();
+    }
+    ok &= expect(log.refused_structures == 6u && run.geometry.stats().refused == 6u, "in 32 frames it is tried six times: in the 1st, 2nd, 4th, 8th, 16th, 32nd");
+    log.refuse_triangles = 0u;
+    for (unsigned i = 0; i < 32u; ++i) {
+        run.step();
+    }
+    ok &= expect(run.geometry.name(1u) != 0u && run.geometry.stats().refused_waiting == 0u && run.geometry.stats().waiting == 0u && log.structures == 3u,
+                 "and it is built once the device gives it");
+    // A device that gives no page at all: a few are met in a frame, not every waiting mesh.
+    log.refuse_pages = true;
+    const std::uint32_t before = log.refused_structures;
+    for (std::uint64_t key = 10u; key < 30u; ++key) {
+        run.geometry.want(key, mesh(200000u, key * 0x10000u));
+    }
+    run.step();
+    ok &= expect(log.refused_structures == before + Geometry::kMostRefusals, "a full device is asked a few times a frame");
+    log.refuse_pages = false;
+    for (unsigned i = 0; i < 8u; ++i) {
+        run.step();
+    }
+    ok &= expect(run.geometry.stats().structures == 23u && run.geometry.stats().refused_waiting == 0u, "and all are built when it has room again");
     ok &= expect(log.faults == 0u, "and nothing a back end refuses was recorded");
     return ok;
 }
@@ -1612,6 +1706,9 @@ int main() {
     const fake::ScopedRtOn on;
     bool ok = ranges_fit_and_merge();
     ok &= a_ceiling_releases_the_least_recently_named();
+    ok &= a_draw_brings_a_released_structure_back();
+    ok &= moving_meshes_send_no_standing_one_away();
+    ok &= a_refused_build_holds_up_no_other();
     ok &= the_ceiling_is_a_share_of_the_budget();
     ok &= a_mesh_is_built_compacted_and_released();
     ok &= a_queued_mesh_is_built_from_its_last_form();
@@ -1645,7 +1742,7 @@ int main() {
     ok &= a_cooked_micromap_is_chosen_by_its_triangles();
     ok &= cooked_micromaps_reach_the_structures();
     ok &= a_skinned_draw_keeps_its_material_faces();
-    ok &= traced_detail_stops_at_level_four();
+    ok &= traced_scenery_is_never_thinned();
     if (ok) {
         std::cout << "rt geometry tests passed\n";
     }

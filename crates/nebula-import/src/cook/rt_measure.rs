@@ -41,6 +41,9 @@ pub const RTMT_STAGE_OTHER_COORD: u32 = 1 << 19;
 /// first coordinate as it is (no matrix moves it).
 pub const RTMT_PROGRAM_OTHER_SHIFT: u32 = 20;
 pub const RTMT_PROGRAM_OTHER_OWN: u32 = 1 << 19;
+/// The same bit in a program with no other coordinate: a part of the Observatory the game keeps dark until its light is back
+/// (rt_marks.tsv `fades`): its mirror, its coat and its shine go down with its paint (rt_records.cpp rt_record_program).
+pub const RTMT_PROGRAM_DIMS: u32 = RTMT_PROGRAM_OTHER_OWN;
 /// A program's head, word 0: its material's colour is not its stages' (a rule or a review gave it), so no hit runs it. It is there for
 /// the colours the game changes in play: what they do to the stages' colour is done to the material's record (rt_records.cpp
 /// rt_record_program). Without it a bomb never turned red before it burst, nor the spin lever orange.
@@ -712,8 +715,8 @@ pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
 /// 103 u8 through (share of the sun x 255)
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
-/// 118 u8 base_coord (the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
-///        another)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
+/// 118 u8 base_coord (bits 0-3: the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
+///        another; bits 4-7: the coordinate that lays a light by the place, from 1, place_light.rs placed)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
 ///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5; bit 6 RTMT_ENV_ADDED)
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
@@ -842,7 +845,7 @@ pub fn base_coordinate(m: &MaterialIr) -> u8 {
 
 /// The coordinate the game reads an `art=warp` material's bend map through, from 1, where it is the mesh's first
 /// coordinate (as base_coordinate, which it falls back to).
-fn warp_picture_coordinate(m: &MaterialIr) -> u8 {
+pub(super) fn warp_picture_coordinate(m: &MaterialIr) -> u8 {
     let bend = m.warp_orders.first().map(|o| o[0]);
     match bend.and_then(|c| m.coords.get(usize::from(c)).map(|at| (c, at))) {
         Some((c, at)) if at.source == 4 && at.kind == 1 => c + 1,
@@ -942,7 +945,8 @@ pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_
 
 /// The Observatory before its light is back: its models (marked `fades`, rt_marks.tsv) add a register less one half to
 /// their paint, and the game winds the register down, to black at nothing (the flower beds, the tiled domes, the walls).
-/// Traced, our own light carries that darkness, so these keep no colour program and show their paint as the file holds it.
+/// The hits run no program of theirs; their record follows the register (rtmt), so a locked part is black in the picture and in
+/// every mirror, and has its paint as the file holds it once the game lights it.
 pub fn restoration_fade(stem: &str, m: &MaterialIr) -> bool {
     let stages = m.stages.iter().take(m.pixel_stage_count as usize);
     super::rt_marks::model(stem).has(super::rt_marks::FADES) && stages.into_iter().any(|s| matches!(s.color_in[3], 2 | 4 | 6) && s.color_op == 0 && s.color_bias == 2)
@@ -1018,7 +1022,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if r.keep_program && r.review_colour.is_none() {
             r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
         }
-        // Another colour's program goes along for what the game changes in play (RTMT_PROGRAM_RECORD_ONLY).
+        // Another colour's program goes along for what the game changes in play (RTMT_PROGRAM_RECORD_ONLY). So does a restoration
+        // fade's: the Observatory's locked parts are black until the game gives them their light.
         let held = if count == 0 && ir.pbr.get(i).is_none() { (m.pixel_stage_count as usize).min(m.stages.len()) } else { count };
         let stages_at = if held == 0 { 0 } else { (after_records + stages.len()) as u32 };
         // Its warp (warp), after its stages: only with a program, which says where the block is.
@@ -1028,6 +1033,10 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
             if count == 0 {
                 let head = u32::from_le_bytes(bytes[..4].try_into().unwrap()) | RTMT_PROGRAM_RECORD_ONLY;
                 bytes[..4].copy_from_slice(&head.to_le_bytes());
+            }
+            let head = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            if head >> RTMT_PROGRAM_OTHER_SHIFT & 15 == 0 && super::rt_marks::model(stem).has(super::rt_marks::FADES) {
+                bytes[..4].copy_from_slice(&(head | RTMT_PROGRAM_DIMS).to_le_bytes());
             }
             stages.extend_from_slice(&bytes);
         }
@@ -1039,7 +1048,9 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         // A bend map that stands for the picture (art=warp) is read where the game reads it, not where it reads the
         // colour: through the colour's rows Melty Molten's rock was smeared (2 by 1.36 for the bend's 2 by 2).
         let bent = tables.get(i).and_then(Option::as_ref).is_some_and(|t| t.art_warp);
-        let mut coords = [env[0], env[1], if bent { warp_picture_coordinate(m) } else { base_coordinate(m) }, warped.map_or(0, |(c, _)| c) | added];
+        let base = if bent { warp_picture_coordinate(m) } else { base_coordinate(m) };
+        let by_place = super::place_light::placed(m).map_or(0, |(_, coord)| coord + 1);
+        let mut coords = [env[0], env[1], base | by_place << 4, warped.map_or(0, |(c, _)| c) | added];
         // A spot lamp's cone (RTMT_SPOT_STEP), in the painted reflection's bytes a lamp with none never reads.
         if glow[3] != 0.0 && r.env_map == 0xFF {
             if let Some((inner, outer)) = hit_record::glow_spot(stem, &m.name) {
@@ -1239,8 +1250,22 @@ mod tests {
         m.pixel_stage_count = 1;
         assert!(restoration_fade("astrochildroom", &m));
         assert!(!restoration_fade("honeyqueenplanet", &m), "a model without the mark: a live register is the game's own colour");
+        // Its record keeps its stages (RTMT_PROGRAM_RECORD_ONLY): by the register the part is black until the game lights it.
+        let along = |m: &MaterialIr| {
+            let r = rtmt(&ModelIr { materials: vec![m.clone()], ..Default::default() }, "astrochildroom", &[], 0).unwrap();
+            u32::from_le_bytes(r[48..52].try_into().unwrap()) != 0
+        };
+        assert!(along(&m), "a locked part would show its colours before its Grand Star");
+        let dims = |stem: &str| {
+            let r = rtmt(&ModelIr { materials: vec![m.clone()], ..Default::default() }, stem, &[], 0).unwrap();
+            let at = u32::from_le_bytes(r[48..52].try_into().unwrap()) as usize;
+            u32::from_le_bytes(r[at..at + 4].try_into().unwrap()) & RTMT_PROGRAM_DIMS != 0
+        };
+        assert!(dims("astrochildroom"), "its mirror would stay whole in the dark");
+        assert!(!dims("honeyqueenplanet"), "a model without the mark keeps its coat as it is");
         m.stages[0].color_bias = 0;
         assert!(!restoration_fade("astrochildroom", &m), "no half taken off: not the fade");
+        assert!(along(&m), "a colour that is no fade keeps its program");
     }
 
     /// A level map (one value a level: CxSeaMat's TransparencyMM) read through a coordinate of the same source by

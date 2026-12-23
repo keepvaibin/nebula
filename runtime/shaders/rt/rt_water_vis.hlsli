@@ -25,8 +25,8 @@ float water_vis_reach(float drawn_z) {
 
 // The nearest ring, or bubble, along the eye's ray through `centre` (a pixel's centre): its item and its distance in
 // units of the ray (rt_eye_ray: the place is the ray times it), or false where the ray meets none within `reach` and
-// `items` of the frame's table. A glass item so marked is no water's but an effect's bubbles, which no raster draws as
-// spheres: `triangle_` names the one of its own the ray met; kItemNoTriangle for a ring.
+// `items` of the frame's table. An item so marked with no ring under it is an effect's bubbles, which no raster draws as
+// spheres, or a water mesh the raster draws with holes: `triangle_` names the one of its own the ray met; kItemNoTriangle for a ring.
 bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out uint triangle_, out float t) {
     RayDesc ray;
     ray.Origin = float3(0.0f, 0.0f, 0.0f);
@@ -49,8 +49,9 @@ bool water_rings_seen(float2 centre, float reach, uint items, out uint item, out
             t = at_t;
             item = candidate;
             met = true;
-            const bool bubble = (g_items.Load(g_at.x + candidate * kItemBytes + 44u) & 255u) == kClassGlass;
-            triangle_ = bubble ? rt_hit_triangle(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex()) : kItemNoTriangle;
+            // No ring's: a bubble, or a water mesh whose own draw leaves holes in it (rt_walk.h rt_holed_flags).
+            const bool own = rt_item_ring(g_at.x + candidate * kItemBytes) == 0u;
+            triangle_ = own ? rt_hit_triangle(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex()) : kItemNoTriangle;
             query.CommitNonOpaqueTriangleHit();  // the walk then offers nothing farther
         }
     }

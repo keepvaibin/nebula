@@ -48,8 +48,9 @@ pub const EFFECT_BEHAVIOURS: [&str; 6] = ["steady", "flicker", "pulse", "flash",
 /// The words of an effect's `shape`: what the tracer draws its particles as (empty: the game's flat sprite). A bubble:
 /// a round air or soap bubble the renderer draws, while tracing, as a refractive sphere in place of its flat quad.
 /// Film: a soap bubble, never under water, a sphere on a stage with water too. Flat: named for a bubble and rightly the
-/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble).
-pub const EFFECT_SHAPES: [&str; 3] = ["bubble", "film", "flat"];
+/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble). Drop, spray: water drawn anew as drops in air, one a
+/// sprite, or a small cloud of them where the sprite paints a cloud of dots. Fizz: such a cloud of air bubbles.
+pub const EFFECT_SHAPES: [&str; 6] = ["bubble", "film", "flat", "drop", "spray", "fizz"];
 /// The words of a stage's `sun`, besides a direction of three numbers (empty: auto).
 pub const SUN_WORDS: [&str; 4] = ["auto", "object", "key", "none"];
 
@@ -689,10 +690,62 @@ mod tests {
     #[test]
     fn the_question_blocks_show_their_yellow_in_shade() {
         let table = include_str!("../../data/rt_glow.tsv");
-        for name in ["itemblock", "coinblock/question_mat_v"] {
+        for name in ["itemblock", "coinblock"] {
             let row: Vec<&str> = table.lines().find(|l| l.split('\t').next() == Some(name)).map_or(Vec::new(), |l| l.split('\t').collect());
             assert!(row.get(1) == Some(&"own") && row.get(2).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v >= 20.0), "{name}: {row:?}");
         }
+    }
+
+    /// The electric fence is the light: its posts are golden balls, bare polished gold that mirrors what stands about it. Their
+    /// only picture is a chrome ball with a sky and a ground painted in it; as a glowing thing a post showed that picture.
+    #[test]
+    fn a_fence_post_is_gold_and_mirrors() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("electricrailpoint/BiribiriMat_v")).unwrap_or("");
+        let cells: Vec<&str> = line.split('\t').collect();
+        let rough = line.split("rough=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).and_then(|v| v.parse::<f32>().ok());
+        assert!(cells.get(2) == Some(&"gold") && !line.contains("emission=") && rough.is_some_and(|v| v <= 0.1), "{line}");
+    }
+
+    /// Bowser's plates' coin is gold as every coin is: gold keeps its mirror whatever light it gives, a paint that glows does not.
+    #[test]
+    fn the_plates_coin_is_gold() {
+        let table = include_str!("../../data/materials.tsv");
+        let is_gold = |l: &str| l.split('\t').nth(1) == Some("koopaplatecoin/MetalMat_v") && l.split('\t').nth(2) == Some("gold");
+        assert_eq!(table.lines().filter(|l| is_gold(l)).count(), 1);
+    }
+
+    /// The lid and the bolts of Space Junk's glass pipe are bare metal of their own colour: as varnished wood they mirrored a blur.
+    #[test]
+    fn the_glass_pipes_lid_is_metal_and_mirrors() {
+        let table = include_str!("../../data/materials.tsv");
+        for name in ["stardustrollingstepa/lambert13_v", "stardustrollingstepa/Madara_v"] {
+            let cells: Vec<&str> = table.lines().map(|l| l.split('\t').collect::<Vec<_>>()).find(|c| c.get(1) == Some(&name)).unwrap_or_default();
+            let set = cells.get(3).copied().unwrap_or_default();
+            let rough = set.split("rough=").nth(1).and_then(|v| v.split(' ').next()).and_then(|v| v.parse::<f32>().ok());
+            assert!(cells.get(2) == Some(&"steel") && set.contains("f0=art") && rough.is_some_and(|v| v <= 0.1), "{name}: {cells:?}");
+        }
+    }
+
+    /// Dreadnought's beam cube is a turquoise box: by its pale cyan art under the traced light it was a grey-green one.
+    #[test]
+    fn the_beam_cube_is_turquoise() {
+        let table = include_str!("../../data/materials.tsv");
+        for planet in ["eyebeamercubeplanet/Gutter_v(4)", "eyebeamercubeplanetlow/Gutter_v(4)"] {
+            let line = table.lines().find(|l| l.ends_with(planet)).unwrap_or("");
+            let paint = line.split("albedo=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).unwrap_or("");
+            let paint: Vec<f32> = paint.split(',').filter_map(|v| v.parse().ok()).collect();
+            assert!(paint.len() == 3 && paint[1] > 4.0 * paint[0] && paint[2] > 4.0 * paint[0] && paint[1] >= 0.5, "{planet}: {line}");
+        }
+    }
+
+    /// The ? block's body is named for the fire bars' pivot but is the block: as bare gold it had no colour of its own, and
+    /// under Buoy Base's blue sky one face read teal, the other olive.
+    #[test]
+    fn the_question_blocks_body_is_yellow_paint() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("coinblock/FireBarCore_Mat_v")).unwrap_or("");
+        assert_eq!(line.split('\t').nth(2), Some("painted-metal"), "{line}");
     }
 
     #[test]

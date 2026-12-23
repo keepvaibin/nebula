@@ -602,10 +602,14 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
     }
     return false;
 }
-// Whether an item of the table is a bubble no raster word names (kRtItemRinged, class glass): an effect's sphere, or a cut bubble.
+// Whether an item of the table is a bubble (class glass): one no raster word names (kRtItemRinged: an effect's sphere, a cut bubble), or
+// a body of air in water (item word 15 bits 12-19, the index's hundredths over 1: up to kRtAirMost, rt_common.hlsli).
 [[nodiscard]] inline bool rt_items_hold_bubbles(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
-        if ((items[at + 1u] & kRtItemRinged) != 0u && (items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass) {
+        const std::uint32_t over_one = items[at + 15u] >> 12u & 255u;
+        const bool film = over_one == 33u && (items[at + kRtItemClassWord] >> 16u & 255u) < 8u;  // a soap film's (itembubble)
+        if ((items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass &&
+            ((items[at + 1u] & kRtItemRinged) != 0u || (over_one >= 1u && over_one <= 5u) || film)) {
             return true;
         }
     }
@@ -615,6 +619,14 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 // anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
 // numbers, the big soap bubble cut in four was drawn as coloured shards.
 [[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
+// The flags of a body of water by its draw's: water has no holes. The game leaves pixels of its water out by their alpha to draw ripples as
+// lines (the Star Festival's moat between 40 and 160 of 255: patches of the night sky under the world stood in it), so no ray asks that test, and
+// where the program makes one (`holed`) no raster word names the water: the eye's ray finds its whole face. A fall's torn edge and a
+// froth's (kRtItemClassWaterFoam, or `froth`: water with a body of its own, laid over other water by its alpha) keep theirs.
+[[nodiscard]] inline constexpr bool rt_water_whole(std::uint32_t look_class, bool froth) noexcept { return look_class == kRtItemClassWater && !froth; }
+[[nodiscard]] inline constexpr std::uint32_t rt_holed_flags(std::uint32_t look_class, bool froth, bool holed, std::uint32_t tested) noexcept {
+    return !rt_water_whole(look_class, froth) ? tested : holed ? kRtItemRinged : 0u;
+}
 // Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
 // effect's bubbles, which no raster draws as spheres).
 [[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {
@@ -676,6 +688,7 @@ struct RtFrameConstants {
     float sky_glow[4], sky_up[4], sky_bright[4];  // g_sky_glow, g_sky_up, g_sky_bright: the lighting sky (rt_sky.hlsli)
     float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
     float room[4];  // g_room: the light a closed room's own air carries
+    float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
     float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
 };
 
@@ -692,7 +705,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 44u * 16u);
+static_assert(sizeof(RtFrameConstants) == 52u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -1215,6 +1228,8 @@ struct RtFrameInput {
     float sky_glow[4]{0.0f, 0.0f, 0.0f, 1.0f}, sky_up[4]{}, sky_bright[4]{};
     float sky_body[4]{}, sky_body_way[4]{0.0f, -1.0f, 0.0f, 1.0f};
     float room[4]{};  // a closed room's own light (rt_room.hlsli rt_room_light), light units
+    float water_falls[8][4]{};  // where water falls in, the nearest first: the centre (the world) and the reach (0: none)
+    float water_falls_phase = 0.0f;  // their rings' phase, radians
     float sky_axis[4]{};  // RtSkyAxis::way
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
@@ -1602,7 +1617,8 @@ public:
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
-    bool frame_bubbles_traced = true;  // effects' bubbles are spheres this frame (rt_particles.h rt_bubbles_traced)
+    std::vector<std::array<float, 5>> frame_falls;  // falling water drawn as drops: centre, reach, way from the eye
+    float falls_phase = 0.0f;
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1643,10 +1659,17 @@ public:
     // Code-drawn stand-ins the tracer replaces, left out in whatever layer the game draws them (RenderCore::rt_hides_site,
     // rt_glue.cpp rt_review_hidden): a water sphere's painted inside, the underwater screen filter, a sea's bloom.
     std::vector<std::uint32_t> frame_hidden_site;
-    // The blended code-drawn surfaces the tracer shades (a flag, a vine, a normal-mapped object: rt_review_hidden), drawn
+    // The blended code-drawn surfaces the tracer shades (a flag, a vine, a normal-mapped object: rt_review_hidden), and the
+    // surfaces blended only so that the game can fade them while they are whole (rt_paint.h rt_fade_drawn), drawn
     // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
     // the tracer to read.
     std::vector<std::uint32_t> frame_solid_site;
+    // Those of them the game draws after the tracer's point (rt_paint.h RtFadeDraw::Early): drawn just before it, and there alone
+    // (RenderCore::rt_draw_early).
+    std::vector<std::uint32_t> frame_early_items;
+    // The draws of materials blended for a fade alone (GpuMesh::fades), for the log: taken as solids; those of them after the tracer's point;
+    // another's by their class or row; fading now; not such a draw by their state.
+    std::uint32_t frame_fades[5]{};
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
     // hidden clear draw's turn in the walk (RenderCore::rt_clear_over): the blended draws the game made before its water
     // stay under it, those after it over it. Null once drawn, or with none this walk.
@@ -1672,11 +1695,10 @@ public:
     std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
     std::uint32_t frame_site_solid = 0u;  // code-drawn meshes drawn into the depth, posed by the skin pass (opaque)
     // Bubble effects' particles traced as spheres (rt_glue.cpp rt_scene_items): the draws, the spheres, and the bubbles
-    // left as the game's sprites (past the frame's nearest kRtBubblesMost, or no room in the arena).
+    // left as the game's sprites (no room in the arena).
     std::uint32_t frame_bubble_draws = 0u, frame_bubbles = 0u, frame_bubbles_left = 0u;
-    // The unit sphere a bubble is drawn as (rt_sphere.h rt_sphere_corners), its corners in threes; made once.
-    std::vector<std::array<float, 3>> bubble_sphere;
-    std::vector<std::array<float, 3>> bubble_sphere_fine;  // one cut more, for a frame of few (rt_bubble_cuts)
+    // The unit spheres a bubble is drawn as, by its cuts (rt_sphere.h rt_bubble_cuts), their corners in threes; made once.
+    std::array<std::vector<std::array<float, 3>>, 3> bubble_spheres;
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
@@ -1710,8 +1732,10 @@ public:
     };
     std::vector<MirrorSprite> frame_sprites;
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
-    // (`traced`: frame_clear_draws) join the mirrors' after all: past kRtBubblesMost bubbles they were in the picture and in no mirror.
+    // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    std::vector<std::pair<std::uint32_t, std::array<float, 3>>> frame_white;  // the spray and drop draws: constants, middle in the eye's space
+    float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the
@@ -1972,8 +1996,9 @@ private:
         unsigned width = 0u, height = 0u;
     };
     LightImage light_images_[2]{};
-    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to.
-    std::uint32_t traced_[2] = {rt::kNoImage, rt::kNoImage};
+    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to; and
+    // the guides' diffuse albedo, whose open sky that way fills.
+    std::uint32_t traced_[3] = {rt::kNoImage, rt::kNoImage, rt::kNoImage};
     std::uint64_t traced_frame_ = ~std::uint64_t{0};
     [[nodiscard]] bool light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index);
     void free_light_images(std::uint64_t frame_index) noexcept;

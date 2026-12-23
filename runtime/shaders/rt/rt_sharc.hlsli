@@ -24,6 +24,11 @@
 // since a sample last came (rt_sharc.hlsl resolve). The mean a cell gives is its sums over its samples; resolve holds
 // the samples at g_sharc.w (32), so a new sample weighs 1 / min(samples, 32) of the mean (an exponential running mean).
 //
+// Beside each cell, kSharcCells on in the same buffer, stands the light that reaches its surface straight from the sun and the lamps (x y z as the cell's,
+// over the same samples: rt_sharc_direct). A hit that only lights something takes both from its cell and casts no ray at all: a mean of the cell's
+// samples in place of one ray of its own, so with less noise too (NVIDIA's SHaRC keeps the outgoing light whole for the same end; the two halves
+// apart, a mirror still tells the sky's share from a lamp's). A shadow's edge is as wide as the cell there, so only what is seen spread takes it.
+//
 // A dynamic item (kItemDynamic: Mario, an enemy, a planet that turns or moves) never writes the cache, whose cells
 // stay put in the world, so a moving thing leaves no light behind it in the air; a ray that meets one still reads the
 // static cells around it.
@@ -192,8 +197,8 @@ bool rt_sharc_take(uint2 key, out uint slot) {
 }
 
 // A sample of the indirect light at a static surface, into the cell its jittered point falls in. `closed`: 1 the way on from it
-// met a thing, 0 the sky, under 0 not known (it counts as the cell's others do).
-void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, inout uint seed) {
+// met a thing, 0 the sky, under 0 not known (it counts as the cell's others do). `direct`: the sun's and the lamps' light on it.
+void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, float3 direct, inout uint seed) {
     uint slot;
     if (!rt_sharc_take(rt_sharc_key(eye_at, eye_n, rt_random2(seed), 0u), slot)) {
         return;
@@ -212,6 +217,11 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, inout
     g_sharc_data_rw.InterlockedAdd(at, fixed_.x);
     g_sharc_data_rw.InterlockedAdd(at + 4u, fixed_.y);
     g_sharc_data_rw.InterlockedAdd(at + 8u, fixed_.z);
+    const uint3 direct_ = uint3(rt_radiance(direct, kSharcLightMost) * kSharcScale + 0.5f);
+    const uint beside = at + kSharcCells * 16u;
+    g_sharc_data_rw.InterlockedAdd(beside, direct_.x);
+    g_sharc_data_rw.InterlockedAdd(beside + 4u, direct_.y);
+    g_sharc_data_rw.InterlockedAdd(beside + 8u, direct_.z);
     uint was;
     g_sharc_data_rw.InterlockedAdd(at + 12u, 1u + (min(step_, kSharcClosedStep) << kSharcClosedAt), was);
     if ((was >> kSharcAgeAt) != 0u) {
@@ -221,11 +231,13 @@ void rt_sharc_add(float3 eye_at, float3 eye_n, float3 light, float closed, inout
 #endif
 
 // A cell's mean light by its key, where the cache holds it with a sample: from the table at rest, never the one being written.
-// How closed its place is, in s_sharc_closed: 0 where no cell is held.
+// How closed its place is, in s_sharc_closed: 0 where no cell is held; and which cell it was, with how many samples (rt_sharc_direct).
 static float s_sharc_closed = 0.0f;
+static uint s_sharc_at = 0u, s_sharc_held = 0u;
 bool rt_sharc_find_key(uint2 key, out float3 light) {
     light = float3(0.0f, 0.0f, 0.0f);
     s_sharc_closed = 0.0f;
+    s_sharc_held = 0u;
     for (uint p = 0u; p < kSharcProbes; ++p) {
         const uint at = rt_sharc_slot(key, p);
         const uint2 held = RT_SHARC_KEY_AT(at);
@@ -233,10 +245,23 @@ bool rt_sharc_find_key(uint2 key, out float3 light) {
             const uint4 cell = RT_SHARC_CELL_AT(at);
             light = rt_sharc_mean(cell);
             s_sharc_closed = rt_sharc_closed(cell.w);
+            s_sharc_at = at;
+            s_sharc_held = cell.w & kSharcSampleBits;
             return (cell.w & kSharcSampleBits) != 0u;
         }
     }
     return false;
+}
+
+// The sun's and the lamps' light on the surface of the cell last found, where it holds samples enough for their mean to stand for a ray's.
+static const uint kSharcDirectLeast = 8u;
+bool rt_sharc_direct(out float3 direct) {
+    direct = float3(0.0f, 0.0f, 0.0f);
+    if (s_sharc_held < kSharcDirectLeast) {
+        return false;
+    }
+    direct = float3(RT_SHARC_CELL_AT(s_sharc_at + kSharcCells).xyz) / (kSharcScale * float(s_sharc_held));
+    return true;
 }
 
 // The cache's light at a point: the cell its jittered point falls in on its own level, else the next coarser level's,

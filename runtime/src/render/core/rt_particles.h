@@ -84,14 +84,6 @@ inline bool rt_item_unplaced(std::uint32_t not_placed, bool band, bool bubbles) 
     return not_placed != 0u && !band && !bubbles;
 }
 
-// Whether this frame traces an effect's bubbles. A sphere behind a water surface is not seen through it (the water's
-// refracted ray meets the solid scene alone), so a bubble under a sea looked at from above would be gone: there they stay
-// the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres; a soap bubble
-// (rt_effects.tsv shape film) is never under the sea, and the game marks the bubbles clear of the water
-// (NEBULA_PARTICLE_IN_AIR): `in_air`, a sphere everywhere.
-inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn, bool in_air = false) noexcept {
-    return in_air || camera_in_water || !water_drawn;
-}
 // Whether a run of particle shapes is of bubbles clear of the water (its first row's word; a run is all one or the other).
 inline bool rt_run_in_air(const float* first_row) noexcept {
     NebulaParticleShape shape;
@@ -110,6 +102,49 @@ inline float rt_bubble_size(std::uint32_t prm) noexcept {
 // (33). With the eye under water it is a ball of air (1, the records' index of air): read as water's index there, it was
 // water in water and all but gone.
 inline constexpr std::uint32_t rt_bubble_index(bool eye_under) noexcept { return (eye_under ? 1u : 33u) << 12u; }
+
+// Water in the air (rt_effects.tsv shapes drop and spray) is white water lit by the traced light: in its draw's sixteen
+// numbers from substance on, the traced sun (toward it in the stage's world, `way`; its light on a face square to it) and
+// the lighting sky's mean stand for the game's area light, at water's albedo, all of its colour lit, Henyey and
+// Greenstein's g 0.7 for the light scattered once, and its edge soft over 25 units at least. How much of the key light
+// reaches the emitter (the eighth number) stays the game's.
+constexpr float kRtWhiteAlbedo = 0.95f, kRtWhiteAsymmetry = 0.7f, kRtWhiteSoft = 25.0f;
+inline void rt_white_water_rows(float* rows, const float* way, const float* sun, const float* sky) noexcept {
+    rows[1] = 1.0f;
+    rows[2] = kRtWhiteAsymmetry;
+    rows[3] = std::max(rows[3], kRtWhiteSoft);
+    const bool traced = way[0] * way[0] + way[1] * way[1] + way[2] * way[2] > 0.5f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        rows[4u + c] = traced ? way[c] : rows[4u + c];
+        rows[8u + c] = traced ? sun[c] * kRtWhiteAlbedo : 0.0f;
+        rows[12u + c] = sky[c] * kRtWhiteAlbedo;
+    }
+}
+
+// What a lamp adds to a cloud of white water at `at` (the eye at 0): its light on a face turned to it (`colour` at the
+// source's radius by `falloff`), as the cloud takes the sun's: a quarter scattered once toward the eye by Henyey and
+// Greenstein (g 0.7, at most 4: a lamp behind the spray lights it through), the rest many times, wrapped round the puff.
+inline float rt_white_lamp_share(const float* at, const float* lamp) noexcept {
+    float to[3], seen[3], a = 0.0f, b = 0.0f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        to[c] = lamp[c] - at[c];
+        a += to[c] * to[c];
+        b += at[c] * at[c];
+    }
+    if (!(a > 1.0e-6f && b > 1.0e-6f)) {
+        return 1.0f;
+    }
+    float toward = 0.0f;  // cosine of the way to the lamp and the way to the eye
+    for (unsigned c = 0; c < 3u; ++c) {
+        seen[c] = -at[c] / std::sqrt(b);
+        toward += seen[c] * to[c] / std::sqrt(a);
+    }
+    constexpr float g = kRtWhiteAsymmetry;
+    const float around = std::max(1.0f + g * g + 2.0f * g * toward, 1.0e-4f);
+    const float once = std::min((1.0f - g * g) / (around * std::sqrt(around)), 4.0f);
+    const float wrapped = 0.35f + 0.65f * std::clamp((toward + 0.5f) / 1.5f, 0.0f, 1.0f);
+    return 0.25f * once + 0.75f * wrapped;
+}
 
 // The light a draw gives its particles, in four words: the light from all about and the key light with as much of it as
 // reaches the emitter (each ten bits a channel of its root over kRtSpriteLightMost), the way to the key light (each part
