@@ -1289,6 +1289,13 @@ void a_gem_drawn_solid_is_dyed_through() {
     rt_gem(false, faded, faded_index, faded_optics, kept);
     expect(faded == colour && (faded_index & 255u) >= 240u && (faded_index & 255u) < 255u && faded_optics >> 8u == optics >> 8u, "a fading one is dyed as deep");
     expect(std::memcmp(&kept, &blended, sizeof(kept)) == 0, "and stays a body the rays pass");
+    // The rolling rock's ruby: its row's small body makes it deep. A Star Bit's row (0.12) and one that names no body are not.
+    for (const auto& [row_body, law] : {std::pair{14u, kRtGemDeep}, std::pair{31u, kRtGemDyed}, std::pair{0u, kRtGemDyed}}) {
+        std::uint32_t stone = 0x14BBBBBBu, stone_index = 78u << 12u | 255u, stone_optics = row_body << 8u | 255u;
+        pbr::SurfaceRecord own = blended;
+        rt_gem(false, stone, stone_index, stone_optics, own);
+        expect((stone_optics >> 8u & 255u) == std::uint32_t(std::lround(law.body * 254.0f)) + 1u && (stone_index & 255u) >= 240u, "a stone of the body its row marks");
+    }
     const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
     expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
            "opaque and polished");
