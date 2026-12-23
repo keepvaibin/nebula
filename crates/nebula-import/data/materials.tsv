@@ -1753,7 +1753,7 @@ signature	only	substance	set	state	reason	seen on
 79e0f1a8f4933e5d		skin-smooth		verified		greencaterpillarbigbody/GreenCaterpillarBigBody2_v +1
 79e5664d78e62b8a		skin-smooth		verified		hanachanhead/HanachanHead1_v
 79e894488c48f863		cotton		verified		peachcastlegardenplanet/Flag00_v
-79f222a5de8ae574		painted-metal		verified		breakdownfixstepa/NutMat_v
+79f222a5de8ae574		painted-metal	coat=0 rough=0.7	verified	the start board's green frame: its clear coat burnt the sun white along it	breakdownfixstepa/NutMat_v
 7a0f8ab23241ea0e		grass	through=0,0,0	verified		minieggstargalaxy/DinoPBPc_v
 7a0f8ab23241ea0e	minieggstargalaxy/DinoPBPc_v	grass	through=0,0,0	verified	C-05: one side is painted darker than the four stops a gain may lift
 7a1371e391e112de		lamp	emission=210	verified		sandriverlighta/lightkasainside_v
