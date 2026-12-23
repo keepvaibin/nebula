@@ -2868,15 +2868,15 @@ SuperSpinDriverShootSmoke01	smoke, steam or dust	0	steady
 SuperSpinDriverShootSmoke02	smoke, steam or dust	0	steady
 SurfRaySplash00	water	0	steady
 SurfRaySplash01	water	0	steady
-SurfRaySplash02	beam or laser	600	steady
-SurfRaySwimDashSplash00	beam or laser	600	steady
-SurfRaySwimDashSplash01	beam or laser	600	steady
-SurfRaySwimDashSplash02	beam or laser	600	steady
+SurfRaySplash02	water	0	steady
+SurfRaySwimDashSplash00	water	0	steady
+SurfRaySwimDashSplash01	water	0	steady
+SurfRaySwimDashSplash02	water	0	steady
 SurfRaySwimDashSplash03	water	0	steady
 SurfRaySwimSplash00	water	0	steady
-SurfRaySwimSplash01	beam or laser	600	steady
-SurfRaySwimSplash02	beam or laser	600	steady
-SurfRaySwimSplash03	beam or laser	600	steady
+SurfRaySwimSplash01	water	0	steady
+SurfRaySwimSplash02	water	0	steady
+SurfRaySwimSplash03	water	0	steady
 SurfRaySwimSplash04	water	0	steady
 SwimShellBubble00	water	0	steady
 SwimShellBubble01	water	0	steady
