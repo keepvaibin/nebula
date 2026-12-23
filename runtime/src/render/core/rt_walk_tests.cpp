@@ -3818,8 +3818,8 @@ bool the_stage_rows_are_read() {
                      b->air_colour[1] == 1.0f && b->air_colour[2] == 1.0f,
                  "a short row keeps its cells' defaults");
     const RtStage* still = table.find(rt_stage_hash("TestC"));
-    ok &= expect(still != nullptr && still->water_kind == water::WaterKind::Still && still->water_hue == 0.0f,
-                 "a ball of still water takes its kind's grey loss without a water hue of its own");
+    ok &= expect(still != nullptr && still->water_kind == water::WaterKind::Still && still->water_hue == 1.0f,
+                 "a ball of still water takes its kind's whole hue without a water hue of its own");
     ok &= expect(table.find(rt_stage_hash("Nowhere")) == nullptr && &rt_stage_row(0u) == &kRtStageDefaults && rt_stage_hash("") == 0u,
                  "a stage without a row, and no stage, are the defaults");
     ok &= expect(table.read("") == 0u && table.find(rt_stage_hash("TestA")) == nullptr, "a pak without the table leaves no rows");
