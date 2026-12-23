@@ -1275,7 +1275,8 @@ struct RtFrameInput {
     float dome_colour[3]{};
     // The landing cue under the player (rt_apply.hlsl landing_cue), in the eye's space: the feet and the body's radius
     // across the drop; the drop's way (unit) and how far it falls from the feet; where the cue starts (from the feet
-    // along the drop: less than 0, above them); the player's own shadow's strength (core::rt_player_shadow). Read where landing_cue.
+    // along the drop: less than 0, above them); the player's own shadow's strength (core::rt_player_shadow), and its strength
+    // in a shade that is not his. Read where landing_cue.
     float cue[3][4]{};
     bool landing_cue = false;
     // A developer's view of the composite (rt_apply.hlsl; NEBULA_RT_VIEW): 0 the picture, 1 what each pixel is shaded
@@ -1611,11 +1612,18 @@ public:
     std::vector<std::uint32_t> frame_hidden_lights;
     // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
     // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
+    // The models the game holds switched off, this list's record (RtSignals.h NebulaRtDarkPart): slot and how much of it is
+    // off, 1 to 255, by slot.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_dark_parts;
     std::vector<std::uint32_t> frame_hidden_volumes;
     // The second layer's water and glass draws this walk (their items' places in the frame's list, their structures'
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
+    // The solids the game draws after the tracer's point (its indirect bucket: a tunnel's wall, a reactor's inside), by their places in
+    // the frame's list. The depth the tracer reads does not hold them, so the first interface does: they hide the glass behind them.
+    std::vector<std::uint32_t> frame_later_solids;
+    bool frame_water_clear = false;  // one of them is water of any kind: a sea, falls, drops (rt_water_vis)
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
     std::vector<std::array<float, 5>> frame_falls;  // falling water drawn as drops: centre, reach, way from the eye
     float falls_phase = 0.0f;
@@ -1734,7 +1742,12 @@ public:
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
     // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
-    std::vector<std::pair<std::uint32_t, std::array<float, 3>>> frame_white;  // the spray and drop draws: constants, middle in the eye's space
+    struct WhiteDraw {
+        std::uint32_t constants;
+        std::array<float, 3> middle;  // in the eye's space
+        std::uint8_t mist;  // core/rt_particles.h kRtMistSpray, kRtMistVeil
+    };
+    std::vector<WhiteDraw> frame_white;  // the draws of water in air
     float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);

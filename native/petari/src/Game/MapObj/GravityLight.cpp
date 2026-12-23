@@ -1,5 +1,6 @@
 #include "Game/MapObj/GravityLight.hpp"
 #include "Game/LiveActor/Nerve.hpp"
+#include "Game/LiveActor/VolumeModelDrawer.hpp"
 #include "Game/MapObj/MapPartsRailMover.hpp"
 #include "Game/MapObj/MapPartsRotator.hpp"
 #include "Game/MapObj/SwingLight.hpp"
@@ -48,6 +49,7 @@ void GravityLight::init(const TableIter& rIter) {
 
     mLightCylinder = new LightCylinder(pName, getBaseMtx(), color);
     mLightCylinder->initLightCylinderByOwner(rIter);
+    mLightCylinder->mLightVolume->mReach = true;
     mLightCylinder->makeActorAppeared();
 
     initHitSensor(1);

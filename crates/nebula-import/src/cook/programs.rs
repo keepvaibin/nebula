@@ -2317,7 +2317,8 @@ fn track_end(c: &ClipIr, t: &Track, last: bool) -> f32 {
 /// What register animations can write, by material name: every animation of the game, because an actor can play another
 /// archive's. Colour and alpha of registers 0 to 2.
 #[derive(Default, Clone)]
-pub struct Written(HashMap<Vec<u8>, [[Option<Range>; 2]; 3]>, bool, HashMap<(String, Vec<u8>), super::pbr_pack::finished::Moves>, HashMap<(String, Vec<u8>), TurnedOn>);
+pub struct Written(HashMap<Vec<u8>, [[Option<Range>; 2]; 3]>, bool, HashMap<(String, Vec<u8>), super::pbr_pack::finished::Moves>, HashMap<(String, Vec<u8>), TurnedOn>,
+    HashMap<(String, Vec<u8>), std::collections::BTreeSet<(u8, u32)>>);
 
 /// What the clip that turns a part of the Observatory on (REVIVAL) gives one of its materials: registers C0 to C2 and
 /// constants K0 to K3 at its first frame and its last, in steps of 1/255; None where it leaves one alone.
@@ -2329,11 +2330,15 @@ const REVIVAL: &str = "revival.brk";
 impl Written {
     /// For materials cooked apart from the game's whole set (a mod's): any animation may write any register.
     pub fn unknown() -> Written {
-        Written(HashMap::new(), true, HashMap::new(), HashMap::new())
+        Written(HashMap::new(), true, HashMap::new(), HashMap::new(), HashMap::new())
     }
     /// What the texture matrix and pattern clips of an archive move, by material: `file` any file of the archive.
     pub fn add_moves(&mut self, file: &str, c: &ClipIr) {
-        for t in &c.targets {
+        for (e, t) in c.targets.iter().enumerate() {
+            if let (clip::KIND_PATTERN, Some(track)) = (c.kind, c.tracks.get(e)) {
+                let named = c.indices.iter().skip(track.at as usize).take(track.count as usize);
+                self.4.entry((archive_stem(file), t.name.clone())).or_default().extend(named.map(|&n| (t.slot, n)));
+            }
             let of = self.2.entry((archive_of(file), t.name.clone())).or_default();
             let bit = 1u16.checked_shl(u32::from(t.slot)).unwrap_or(0);
             match c.kind {
@@ -2399,6 +2404,19 @@ impl Written {
                     let v = last[k].round();
                     if n < 3 { m.registers[n][k] = v.clamp(-1024.0, 1023.0) as i16 } else { m.constants[n - 3][k] = v.clamp(0.0, 255.0) as u8 }
                 }
+            }
+        }
+        out
+    }
+    /// `m`, a material of `model`, with each other picture its pattern clips give one of its maps (`textures` in the model).
+    pub fn swapped(&self, model: &str, m: &MaterialIr, textures: usize) -> Vec<MaterialIr> {
+        let Some(named) = self.4.get(&(model.to_ascii_lowercase(), m.name.as_bytes().to_vec())) else { return Vec::new() };
+        let mut out = Vec::new();
+        for &(slot, n) in named {
+            if (n as usize) < textures && m.textures.get(usize::from(slot)).is_some_and(|own| *own != n) {
+                let mut other = m.clone();
+                other.textures[usize::from(slot)] = n;
+                out.push(other);
             }
         }
         out

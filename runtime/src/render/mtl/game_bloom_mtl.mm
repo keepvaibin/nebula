@@ -314,7 +314,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
     }
     // A traced frame's glow is light on light (game_bloom_shape.h light_glow): the composite reads the scene it writes over.
     // Its target holds the display's own encoding in every output (RendererMtl::float_scene is false).
-    const float light = bloom::light_glow(in.traced, false);
+    const float light = bloom::light_glow(in.traced, normal, false);
     const bool added = additive && light == 0.0f;
     const bloom::Shape s = bloom::shape_of(in.frame_width, in.frame_height, in.scale);
     // The images at the largest shape of every step the frame may take: a step change makes none again.
@@ -430,7 +430,7 @@ bool GameBloom::prepare(Object commands, const Inputs& in, const Params& p) {
     }
     Constants& c = composite_constants_;
     c.params[0] = std::clamp(p.intensity, 0.0f, 1.0f);
-    c.params[1] = std::max(p.strength, 0.0f) * (light != 0.0f ? bloom::kGlare : 1.0f);
+    c.params[1] = std::max(p.strength, 0.0f) * bloom::glow_share(in.traced, normal);
     c.params[2] = normal ? 1.0f : 2.0f;
     c.params[3] = light != 0.0f ? 1.0f + light : 0.0f;
     // The simple bloom's second level is level 1 again.

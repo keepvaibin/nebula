@@ -7,16 +7,18 @@
 //! (rt_measure.rs byte 118, rt_glue.cpp rt_coordinates, rt_shade.hlsli rt_place_light).
 
 use super::art_split::{self, Fetch};
+use super::debake;
 use super::debake_map::{Art, Picture};
 use super::limits::NONE;
-use super::model_ir::MaterialIr;
+use super::model_ir::{MaterialIr, ModelIr};
+use super::model_write::MeshStreams;
 
 /// What a map word's coordinate says for a map laid by the place (surface_record.h, rt_map_places.h kRtMapByPlace).
 pub const PLACE: u8 = 7;
 
-/// The light where the ramp is white and the material adds it whole, cd/m2: what lava crust gives (materials.tsv), under the lit white of
-/// a display (100), so that a rock's hot foot glows and never burns out.
-pub const PLACE_CD: f32 = 75.0;
+/// The light where the ramp is white and the material adds it whole, cd/m2: a little under the lava's own (300, materials.tsv), so that a
+/// rock's foot is as hot as what it stands in. At 75 Melty Molten's rocks had a pale rim and no heat.
+pub const PLACE_CD: f32 = 280.0;
 
 /// How far a ramp's texels may stand from their line's mean, and how dark its dark end is and how bright its bright one.
 const RAMP_ACROSS: f64 = 0.15;
@@ -24,6 +26,9 @@ const RAMP_DARK: f64 = 0.02;
 const RAMP_BRIGHT: f64 = 0.3;
 
 const TEXEL: u8 = 8;
+/// GX_CC_TEXA and GX_CA_TEXA: a stage's colour or alpha input that is its map's alpha.
+const TEXEL_ALPHA: u8 = 9;
+const ALPHA_TEXEL: u8 = 4;
 
 /// Whether a picture is a ramp: every line of it one colour, from black at one end to light at the other.
 pub fn ramp_of(w: usize, h: usize, texels: &[[u8; 4]]) -> bool {
@@ -64,6 +69,62 @@ pub fn placed(m: &MaterialIr) -> Option<(u8, u8)> {
     stages.iter().all(|o| o.coord != s.coord || o.map == s.map || o.map > 7).then_some((s.map, s.coord))
 }
 
+/// A material whose every picture lies on a thing by the thing's place, through a flat projection the game holds still
+/// (Hurry-Scurry's boards and their checks): the coordinate, and the two rows that make it from the model's own place. The
+/// cook writes it into the mesh's first coordinate, which no map of such a material reads (`lay`), and the record reads its
+/// picture by that. None for one thrown from a point, whose third row moves with the place: a sky's, a mirror's.
+pub fn laid(m: &MaterialIr) -> Option<(u8, [[f32; 4]; 2])> {
+    /// J3DTexMtxMode_Projmap, its turn and scale about the centre (no Maya bit).
+    const PROJMAP: u8 = 8;
+    let stages = &m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())];
+    let mut reads = stages.iter().filter(|s| s.map < 8 && (s.color_in.contains(&TEXEL) || s.color_in.contains(&TEXEL_ALPHA) || s.alpha_in.contains(&ALPHA_TEXEL)));
+    let coord = reads.next()?.coord;
+    if m.on_billboard || !reads.all(|s| s.coord == coord) {
+        return None;
+    }
+    let c = m.coords.get(usize::from(coord)).filter(|c| c.source == 0 && c.matrix != NONE)?;
+    let x = m.matrices.iter().find(|x| u32::from(x.slot) == c.matrix && x.info == PROJMAP)?;
+    let [up, down, third, _] = x.effect;
+    let w = third[3];
+    if third[..3] != [0.0; 3] || w == 0.0 {
+        return None;
+    }
+    // [-1, 1] to texture space, v flipped (MaterialSources.cpp CoordMatrix::make), then textureMtx's turn and scale.
+    let (sin, cos) = x.rotation.sin_cos();
+    let mut rows = [[0.0f32; 4]; 2];
+    for k in 0..4 {
+        let shift = if k == 3 { [x.center[0], x.center[1]] } else { [0.0; 2] };
+        let (a, b) = (0.5 * (up[k] + third[k]) / w - shift[0], 0.5 * (third[k] - down[k]) / w - shift[1]);
+        rows[0][k] = x.scale[0] * (cos * a - sin * b);
+        rows[1][k] = x.scale[1] * (sin * a + cos * b);
+    }
+    rows[0][3] += x.center[0] + x.translation[0];
+    rows[1][3] += x.center[1] + x.translation[1];
+    Some((coord, rows))
+}
+
+/// Writes the first coordinate of every mesh whose material lies by the place (`laid`), from its bind pose.
+pub fn lay(ir: &ModelIr, meshes: &mut [MeshStreams], draw_matrices: &[(u8, u32)]) {
+    let joints = debake::rest_joints(ir);
+    for (mesh, shape) in meshes.iter_mut().zip(&ir.shapes) {
+        let Some((_, rows)) = ir.materials.get(shape.material as usize).and_then(laid) else { continue };
+        let matrix = |v: usize| {
+            let n = mesh.matrices.get(v).copied().unwrap_or(mesh.single_matrix);
+            draw_matrices.get(n as usize).copied().unwrap_or((1, 0))
+        };
+        let posed = debake::pose(&mesh.positions, &[], &mesh.indices, &joints, &matrix);
+        if mesh.coordinates.is_empty() {
+            mesh.coordinates.push(false);
+            mesh.coords = vec![[0.0; 2]; posed.positions.len()];
+        }
+        mesh.coordinates[0] = true;
+        let room = mesh.coordinates.len();
+        for (v, p) in posed.positions.iter().enumerate() {
+            mesh.coords[v * room] = rows.map(|r| (0..3).map(|k| f64::from(r[k]) * p[k]).sum::<f64>() as f32 + r[3]);
+        }
+    }
+}
+
 /// How much of a map a material adds to its colour, a channel each, where it only adds it: the same whatever its other maps and its
 /// corners are. None where they weigh it (a pattern, a mask) or it adds none.
 fn added(art: &Art, map: u8, coord: u8) -> Option<[f64; 3]> {
@@ -98,7 +159,7 @@ pub fn of(art: &Art) -> Option<(u8, [f64; 3])> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::model_ir::{ChannelIr, CoordIr, CoordMatrixIr, ModelIr, StageIr, TextureIr};
+    use super::super::model_ir::{ChannelIr, CoordIr, CoordMatrixIr, ModelIr, ShapeIr, StageIr, TextureIr};
     use super::super::{hit_record, materials_table, pbr_pack};
     use super::*;
     use std::collections::BTreeMap;
@@ -163,6 +224,37 @@ mod tests {
         let mut shared = stone([15, 8, 14, 0], 0, BY_PLACE);
         shared.stages[0].coord = 1;
         assert_eq!(light(shared, ramp()), None);
+    }
+
+    /// Hurry-Scurry's board: its one picture, the checks, by the place through the game's own projection (collapseplane.bdl).
+    fn board() -> MaterialIr {
+        let effect = [[0.0, 0.0, -0.02, 0.0], [-0.02, 0.0, 0.0, -0.0137], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]];
+        let matrix = CoordMatrixIr { slot: 0, projection: 0, info: BY_PLACE, center: [0.5; 3], scale: [0.5; 2], rotation: 0.0, translation: [0.0; 2], effect };
+        MaterialIr { pixel_stage_count: 1, stages: vec![stage(1, 0, [15, 0, 8, 15])], coords: vec![CoordIr { kind: 0, source: 0, matrix: 0 }], matrices: vec![matrix], ..Default::default() }
+    }
+
+    /// A picture laid by the place is written into the mesh's first coordinate: a known corner gets the coordinate the game's
+    /// projection gives it there, and the rows are the board's alone, none for what is thrown from a point or read another way.
+    #[test]
+    fn a_picture_by_the_place_lies_on_the_mesh() {
+        let ir = ModelIr { materials: vec![board()], shapes: vec![ShapeIr { material: 0, ..Default::default() }], ..Default::default() };
+        let mut meshes = [MeshStreams { positions: vec![[200.0, 0.0, 200.0], [0.0; 3]], coordinates: vec![true], coords: vec![[9.0; 2]; 2], ..Default::default() }];
+        lay(&ir, &mut meshes, &[]);
+        for (v, wanted) in [(0, [-0.5, 1.503425]), (1, [0.5, 0.503425])] {
+            let got = meshes[0].coord(v, 0);
+            assert!((0..2).all(|k| (got[k] - wanted[k]).abs() < 1e-5), "corner {v}: {got:?}, wanted {wanted:?}");
+        }
+        let mut sky = board();
+        sky.matrices[0].effect[2] = [-0.002, -1.0, -0.002, 500.0];
+        assert_eq!(laid(&sky), None, "thrown from a point");
+        let mut reflection = board();
+        reflection.matrices[0].info = 7;
+        assert_eq!(laid(&reflection), None, "by the eye");
+        let mut two = board();
+        two.pixel_stage_count = 2;
+        two.stages.push(stage(0, 1, [15, 0, 8, 15]));
+        two.coords.push(CoordIr { kind: 1, source: 4, matrix: NONE });
+        assert_eq!(laid(&two), None, "another picture needs the mesh's coordinate");
     }
 
     #[test]
@@ -260,6 +352,10 @@ sunshinemario/_mat_head(6) 1";
                             }
                         }
                         let by = if s.read_by != 0 { s.read_by } else { base };
+                        // A picture laid by the place is the mesh's first coordinate, and no row of a draw moves it.
+                        if by == 0 && n == 0 && super::laid(m).is_some() {
+                            continue;
+                        }
                         let map = (s.texture[0] & materials_table::NO_TEXTURE) as u8;
                         let reads = |x: &StageIr| x.map == map && x.coord + 1 == by;
                         let from_it = by != 0 && m.coords.get(usize::from(by - 1)).is_some_and(|c| u32::from(c.source) == n + 4);

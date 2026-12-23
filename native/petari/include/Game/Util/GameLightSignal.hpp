@@ -26,6 +26,9 @@ namespace GameLightSignal {
     void sun(const Vec3f& rPosition);
     // AstroCore::init: the Comet Observatory's star core.
     void registerStarCore(const LiveActor* pCore);
+    // An actor of a part the game can hold switched off (the Comet Observatory's), once, at its init: every publish asks
+    // `pDark` how much of it is still off (RtSignals.h NebulaRtDarkPart).
+    void registerPart(const LiveActor* pPart, f32 (*pDark)(const LiveActor*));
     // LightPointCtrl::requestPointLight: an actor asking for the game's one point light, its brightness at the reference
     // distance and its body's radius (0: a point). Every actor asking is a light of the record, chosen or not.
     void pointRequest(const LiveActor* pActor, const Vec3f& rPosition, Color8 color, f32 brightness, f32 radius);

@@ -42,10 +42,18 @@ float3 rt_sky_glow(float3 dir) {
     return max(g_sky_glow.rgb, 0.0f) * rt_sky_glow_shape(dot(dir, g_sky_up.xyz), dot(dir, g_sky_bright.xyz));
 }
 float3 rt_sky_lit(float3 drawn, float3 dir) {
-    const float3 sky = drawn * g_sky_glow.w + rt_sky_glow(dir);
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f);
+    const float even = dot(max(g_sky_glow.rgb, 0.0f), luma), own = dot(max(g_sky_light.rgb, 0.0f), luma) - even;
+    const float3 sky = drawn * g_sky_glow.w + rt_sky_glow(dir) * rt_sky_glow_drawn(dot(drawn, luma) * g_sky_glow.w, own, even);
     const float toward = dot(dir, g_sky_body_way.xyz);
     return float3(rt_sky_body(sky.r, toward, g_sky_body_way.w, g_sky_body.r), rt_sky_body(sky.g, toward, g_sky_body_way.w, g_sky_body.g),
                   rt_sky_body(sky.b, toward, g_sky_body_way.w, g_sky_body.b));
+}
+// The drawn sky alone, out of the lighting sky `lit` along `dir`.
+float3 rt_sky_unglowed(float3 lit, float3 dir) {
+    const float3 luma = float3(0.2126f, 0.7152f, 0.0722f), glow = rt_sky_glow(dir);
+    const float even = dot(max(g_sky_glow.rgb, 0.0f), luma), own = dot(max(g_sky_light.rgb, 0.0f), luma) - even;
+    return max(lit - glow * rt_sky_glow_lit(dot(lit, luma), dot(glow, luma), own, even), 0.0f);
 }
 // What a white surface open to the whole sky shows: the lighting sky's mean (the host's, rt_records.h rt_stage_light).
 float3 rt_sky_mean() {
@@ -57,6 +65,17 @@ float3 rt_sky_about(float3 n) {
     const float l2 = dot(g_up.xyz, g_up.xyz);
     const float share = l2 > 0.25f ? saturate(0.5f + 0.5f * dot(n, g_up.xyz * rsqrt(max(l2, 1e-6f)))) : 1.0f;
     return rt_sky_mean() * share;
+}
+
+// What of the sky a lobe of `roughness` shows that mirrors `share` of what it meets (0 to 1), `sky` the lighting sky along its ray. A
+// smooth strong mirror shows the picture; the wider the lobe, or the weaker the mirror (paint under a clear coat, seen square), the more it
+// is light laid over the thing's own colour, in the hue the same sky's light has on every body (rt_sky_mean). The painted sky's own
+// blue is up to four times as blue as that light: with it brown wood in the shade is navy, and red-brown paint violet.
+float3 rt_sky_mirrored(float3 sky, float roughness, float share) {
+    const float3 mean = rt_sky_mean();
+    const float light = dot(mean, float3(0.2126f, 0.7152f, 0.0722f));
+    const float veil = light > 1e-5f ? max(smoothstep(0.2f, 0.5f, roughness), 1.0f - smoothstep(0.1f, 0.3f, share)) : 0.0f;
+    return lerp(sky, mean * (dot(sky, float3(0.2126f, 0.7152f, 0.0722f)) / max(light, 1e-5f)), veil);
 }
 
 // ---- The sky's picture.

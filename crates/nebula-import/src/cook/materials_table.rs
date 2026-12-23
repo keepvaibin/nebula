@@ -221,10 +221,12 @@ impl ArtColour {
 
     /// The art over `under` (linear): what it adds to a dark grey of the picture (UNDER_ON). A record adds its base to
     /// the map in the art's own encoded values, so the same step barely moves a bright colour (a yellow patch keeps its
-    /// hue) and turns a dark grey.
+    /// hue) and turns a dark grey. A base that takes much of the map away (a steep line) stays with the corners' colour, as the
+    /// map does: whole under a dark corner's map it took all of it (Freezeflame's snow terraces were black by their dark corners).
     pub fn over(&self, under: [f32; 3]) -> ArtColour {
+        let takes = (0..3).any(|k| -self.base[k] > 0.25 * self.gain[k].abs());
         let base = [0, 1, 2].map(|k| self.base[k] + (encoded(UNDER_ON + f64::from(under[k])) - encoded(UNDER_ON)) as f32);
-        ArtColour { base, vertex_on_base: false, ..*self }
+        ArtColour { base, vertex_on_base: self.vertex_on_base && takes, ..*self }
     }
 
     /// The colour where its map and its mesh are white: the albedo a furnace takes.
@@ -771,11 +773,14 @@ pub struct Overrides {
     /// A colour under the art's own (linear), for a grey picture whose colour the game gave by its coloured lights alone
     /// (ArtColour::over).
     pub under: Option<[f32; 3]>,
-    /// What the art's own colour is multiplied by (linear), before `under` (ArtColour::tinted).
+    /// What the art's own colour is multiplied by (linear, 16 at most: a pale art under a dark base, the boss's egg; bright
+    /// chrome whose art is dark, Space Junk's raft), before `under` (ArtColour::tinted).
     pub tint: Option<[f32; 3]>,
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
     pub f0_from_art: bool,
+    /// The metal's own reflectance (linear), for one that is a coloured metal of its own: a coin's dark face, a green wall.
+    pub f0: Option<[f32; 3]>,
     /// The metal's own reflectance by the paint on its corners, for one whose only picture is its reflection
     /// (`f0=paint`): taken as its art it was traced black.
     pub f0_paint: bool,
@@ -785,11 +790,17 @@ pub struct Overrides {
     /// How many times that picture's light and dark is taken about its mean (`art=warp:4`): a bending map is faint.
     /// Below none (`art=warp:-2`) the two are turned over.
     pub warp_contrast: Option<f32>,
+    /// The picture that pushes the painted reflection about is the surface's relief (`relief=warp:32`, units from its lowest
+    /// to its highest): Melty Molten's rocks are a wet, cracked skin only by that push, and flat clay without it.
+    pub relief: Option<f32>,
     /// Its own picture is the surface's grain (`art=grain`, `art=grain:2` at twice the contrast): a saucer's brushed lines,
     /// read through a coordinate the record cannot move and so left out of it as a flat colour.
     pub art_grain: bool,
     /// Its layers are one picture standing still (`art=still`, finished.rs plan): bricks and the arrows over them.
     pub art_still: bool,
+    /// The paint on its corners is its own colour, none of it light (`art=whole`): the Observatory's floor, whose cream disc is a bright corner paint
+    /// on white stone, lost over a third of it as painted light and was olive.
+    pub art_whole: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// Its own picture is its relief, under a slow swell.
@@ -822,10 +833,11 @@ impl Overrides {
                     _ => Err(format!("{word:?}: not a number between {low} and {high}")),
                 }
             };
-            let colour = || -> Result<Option<[f32; 3]>, String> {
-                let v: Vec<f32> = value.split(',').filter_map(|w| w.parse().ok()).filter(|v| (0.0..=1.0).contains(v)).collect();
-                <[f32; 3]>::try_from(v).map(Some).map_err(|_| format!("{word:?}: not three numbers between 0 and 1"))
+            let colour_to = |most: f32| -> Result<Option<[f32; 3]>, String> {
+                let v: Vec<f32> = value.split(',').filter_map(|w| w.parse().ok()).filter(|v| (0.0..=most).contains(v)).collect();
+                <[f32; 3]>::try_from(v).map(Some).map_err(|_| format!("{word:?}: not three numbers between 0 and {most}"))
             };
+            let colour = || colour_to(1.0);
             match key {
                 "rough" => out.roughness = number(0.0, 1.0)?,
                 "aniso" => out.anisotropy = number(-1.0, 1.0)?,
@@ -838,15 +850,20 @@ impl Overrides {
                 "emission" => out.emission = number(0.0, 65408.0)?,
                 "albedo" => out.albedo = colour()?,
                 "under" => out.under = colour()?,
-                "tint" => out.tint = colour()?,
+                "tint" => out.tint = colour_to(16.0)?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
+                "f0" => out.f0 = colour()?,
                 "art" if value == "warp" => out.art_warp = true,
                 "art" if value.starts_with("warp:") => match value[5..].parse::<f32>() {
                     // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
-                    Ok(v) if (0.2..=8.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
-                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8, either way")),
+                    Ok(v) if (0.2..=32.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
+                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 32, either way")),
+                },
+                "relief" => match value.strip_prefix("warp:").and_then(|v| v.parse::<f32>().ok()) {
+                    Some(v) if (1.0..=64.0).contains(&v) => out.relief = Some(v),
+                    _ => return Err(format!("{word:?}: not warp: and a height of 1 to 64 units")),
                 },
                 "art" if value == "grain" => out.art_grain = true,
                 "art" if value.starts_with("grain:") => match value[6..].parse::<f32>() {
@@ -854,6 +871,7 @@ impl Overrides {
                     _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
+                "art" if value == "whole" => out.art_whole = true,
                 "open" if !value.is_empty() => out.open = Some(value.to_string()),
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
@@ -1009,6 +1027,7 @@ pub fn surface(row: &Row, substance: &Substance, art: ArtColour) -> Surface {
         s.transport = Transport::Opaque;
     }
     s.f0_from_art = set.f0_from_art;
+    s.f0 = set.f0.unwrap_or(s.f0);
     s.wet_mask = set.wet;
     s.thick = set.thick;
     if let Some(ice) = s.thick.filter(Thick::is_ice) {
@@ -1181,6 +1200,9 @@ mod tests {
         assert!(rows("00000000000000aa\tcrate\trock\t\tverified\n").err().unwrap().what.contains("reason"));
         assert!(rows("00000000000000aa\t\tlead\t\tverified\n").err().unwrap().what.contains("no substance"));
         assert!(rows("00000000000000aa\t\trock\tshiny=1\tverified\n").err().unwrap().what.contains("no such setting"));
+        // A dark art is lifted to bright chrome by a tint of 14 (Space Junk's raft); past 16 it is a slip of the pen.
+        assert!(rows("00000000000000aa\t\trock\ttint=14.1,8.7,6.2\tverified\n").is_ok());
+        assert!(rows("00000000000000aa\t\trock\ttint=17,1,1\tverified\n").is_err());
         assert!(rows("aa\t\trock\t\tverified\n").is_err() && rows("00000000000000aa\t\trock\t\tmaybe\n").is_err());
     }
 
@@ -1345,6 +1367,20 @@ mod tests {
 
     /// A row's `under=` colours a grey picture and leaves its bright colours their hue (the penguin coach: a slate body,
     /// a yellow face patch).
+    #[test]
+    fn a_colour_under_a_steep_line_never_blackens_its_dark_corners() {
+        // Freezeflame's snow terrace as cooked: a steep line, map and base both times the corners' colour.
+        let snow = ArtColour { gain: [7.311, 7.577, 8.0], base: [-6.137, -6.356, -6.622], vertex_on_map: true, vertex_on_base: true, detail: 1.0 };
+        let over = snow.over([0.30, 0.22, 0.10]);
+        for corner in [1.0, 0.8, 0.6, 0.4] {
+            let (was, is) = (snow.at([0.94; 3], [corner; 3]), over.at([0.94; 3], [corner; 3]));
+            assert!((0..3).all(|k| is[k] >= was[k]), "corner {corner}: {was:?} fell to {is:?}");
+        }
+        // A base that adds is the same at every corner, as it was.
+        let plain = ArtColour { vertex_on_base: true, vertex_on_map: true, base: [0.1; 3], ..ArtColour::MAP };
+        assert!(!plain.over([0.1; 3]).vertex_on_base);
+    }
+
     #[test]
     fn a_colour_under_the_art_turns_grey_and_keeps_yellow() {
         let art = ArtColour { gain: [0.969; 3], ..ArtColour::MAP }.over([0.0, 0.004, 0.075]);

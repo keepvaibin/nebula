@@ -5,6 +5,7 @@
 #include "Game/MapObj/MapObjActorInitInfo.hpp"
 #include "Game/Screen/GalaxyNamePlate.hpp"
 #include "Game/Util/DemoUtil.hpp"
+#include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/EffectUtil.hpp"
 #include "Game/Util/PlacementUtil.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -118,6 +119,27 @@ void AstroMapObj::init(const TableIter& rIter) {
     }
 
     AstroMapObjFunction::initilizePeculiar(mObjName, this, rIter);
+
+    // The game darkens a part by its revival clip; one with none is never off.
+    if (MR::isExistBrk(this, "Revival")) {
+        GameLightSignal::registerPart(this, &AstroMapObj::calcDark);
+    }
+}
+
+// How much of the part is off: all of it while dead, then what is left of its revival clip.
+f32 AstroMapObj::calcDark(const LiveActor* pActor) {
+    const AstroMapObj* pObj = static_cast< const AstroMapObj* >(pActor);
+
+    if (pObj->isNerve(GET_NERVE(AstroMapObj, AstroMapObjNrvDead))) {
+        return 1.0f;
+    }
+
+    if (pObj->isNerve(GET_NERVE(AstroMapObj, AstroMapObjNrvRevival))) {
+        const f32 done = MR::getBrkFrame(pObj) / MR::getBrkFrameMax(pObj);
+        return done < 1.0f ? 1.0f - done : 0.0f;
+    }
+
+    return 0.0f;
 }
 
 void AstroMapObj::exeWait() {

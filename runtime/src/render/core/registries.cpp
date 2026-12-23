@@ -89,7 +89,7 @@ std::atomic<std::uint64_t> s_registries_made{0u};
 // wide; each three of its vertices where it has no list). -1 where a corner names no vertex or the sum is not a number.
 // A glowing part's thinness (rt_glue.cpp kRtGlowThinShare): a rail bent about a cube's corners has a square box and a
 // strip's surface.
-float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* indices) {
+float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, const std::byte* indices, double* volume = nullptr) {
     const bool listed = indices != nullptr && mesh.index_count != 0u;
     const std::uint32_t corners = listed ? mesh.index_count : mesh.vertex_count;
     if (positions == nullptr || corners < 3u || (listed && mesh.index_bytes != 2u && mesh.index_bytes != 4u)) {
@@ -122,6 +122,9 @@ float mesh_area_of(const NebulaModelMesh& mesh, const std::byte* positions, cons
         }
         const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
         const double x = u[1] * w[2] - u[2] * w[1], y = u[2] * w[0] - u[0] * w[2], z = u[0] * w[1] - u[1] * w[0];
+        if (volume != nullptr) {
+            *volume += (a[0] * x + a[1] * y + a[2] * z) / 6.0;  // under 0 where the triangles are wound the other way round
+        }
         area += 0.5 * std::sqrt(x * x + y * y + z * z);
     }
     return std::isfinite(area) ? static_cast<float>(area) : -1.0f;
@@ -886,6 +889,40 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
 
     std::vector<RtLook> looks;
     rt_looks_of(file, view, model.material_names, looks);
+    // A crystal the game draws in two hulls (rt_near_hull): the near one takes the stone's look and record, the far one is left out.
+    std::vector<std::uint32_t> stands_for(view.material_count, NEBULA_MODEL_NONE);
+    for (std::uint32_t far_ = 0; far_ < view.mesh_count; ++far_) {
+        const auto& stone = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, far_);
+        if (stone.material >= looks.size() || looks[stone.material].hidden || stands_for[stone.material] != NEBULA_MODEL_NONE ||
+            !rt_is_gem(looks[stone.material].look, looks[stone.material].index)) {
+            continue;
+        }
+        const auto hull = [&](const NebulaModelMesh& mesh) {
+            RtHull h{{mesh.min[0], mesh.min[1], mesh.min[2]}, {mesh.max[0], mesh.max[1], mesh.max[2]}, mesh.index_count, 0.0};
+            mesh_area_of(mesh, at<std::byte>(file, mesh.positions_at), mesh.indices_at != 0u ? at<std::byte>(file, mesh.indices_at) : nullptr, &h.volume);
+            return h;
+        };
+        const RtHull walls = hull(stone);
+        bool hollow = false;
+        for (std::uint32_t in = 0; !hollow && in < view.mesh_count; ++in) {
+            const auto& inner = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, in);
+            hollow = in != far_ && inner.material < looks.size() && looks[inner.material].hidden && rt_inner_wall(walls, hull(inner));
+        }
+        if (hollow) {
+            looks[stone.material].optics = (looks[stone.material].optics & ~0xFF00u) | kRtGemHollow;
+            continue;
+        }
+        for (std::uint32_t near_ = 0; near_ < view.mesh_count; ++near_) {
+            const auto& sheen = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, near_);
+            if (sheen.material < looks.size() && looks[sheen.material].hidden && stands_for[sheen.material] == NEBULA_MODEL_NONE &&
+                sheen.index_count == stone.index_count && rt_near_hull(walls, hull(sheen))) {
+                stands_for[sheen.material] = stone.material;
+                looks[sheen.material] = looks[stone.material];
+                looks[stone.material].hidden = true;
+                break;
+            }
+        }
+    }
     meshes.resize(view.mesh_count);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, m);
@@ -929,7 +966,8 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             gpu_mesh.look = looks[mesh.material];
         }
         gpu_mesh.material = mesh.material < view.material_count ? mesh.material : NEBULA_MODEL_NONE;
-        gpu_mesh.surface = surface_of(file, view, mesh.material);
+        const bool stands = mesh.material < stands_for.size() && stands_for[mesh.material] != NEBULA_MODEL_NONE;
+        gpu_mesh.surface = surface_of(file, view, stands ? stands_for[mesh.material] : mesh.material);
         if (mesh.material < view.material_count) {
             const std::uint32_t flags = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, mesh.material).flags;
             gpu_mesh.wrap = flags >> NEBULA_MATL_WRAP_SHIFT;

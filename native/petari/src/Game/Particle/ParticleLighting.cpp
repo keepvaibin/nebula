@@ -5,8 +5,10 @@
 #include "Game/Map/LightFunction.hpp"
 #include "Game/Particle/EmitterCore.hpp"
 #include "Game/Particle/EmitterManager.hpp"
+#include "Game/Render/LookChoices.hpp"
 #include "Game/Scene/SceneObjHolder.hpp"
 #include "Game/System/NebulaFrameClock.hpp"
+#include "Game/System/NebulaHost.hpp"
 #include "Game/Util/MapUtil.hpp"
 #include "Game/Util/MathUtil.hpp"
 
@@ -67,6 +69,9 @@ namespace {
         rLight.mKeySeen = first ? rLight.mKeyGoal : left > cShadowFollow ? rLight.mKeySeen + cShadowFollow
                                                 : left < -cShadowFollow ? rLight.mKeySeen - cShadowFollow
                                                                         : rLight.mKeyGoal;
+        if (rLight.mWhite && LookChoices::whitensSmoke(NebulaHost::option(NEBULA_OPTION_LOOK))) {
+            ParticleSubstance::whiten(rLight.mKey, rLight.mAmbient, rLight.mKeySeen);
+        }
         rLight.mFound = true;
     }
 }  // namespace
@@ -82,6 +87,7 @@ void ParticleLighting::start(ParticleLight* pLight, const ParticleSubstanceData*
     }
     pLight->mFound = false;
     pLight->mBubbles = pRow != nullptr && pRow->mSubstance == ParticleSubstance::Kind_Bubbles;
+    pLight->mWhite = ParticleSubstance::isWhite(pRow);
     pLight->mArea.clear();
     pLight->mAreaFind = AreaFindMemo();
 }

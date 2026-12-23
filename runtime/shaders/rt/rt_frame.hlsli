@@ -7,6 +7,7 @@
 
 #include "rt_safe.hlsli"
 #include "rt_body_light.hlsli"
+#include "rt_bubble.hlsli"
 
 cbuffer FrameConstants : register(b0) {
     float4 g_ray;       // rt_eye_ray
@@ -96,6 +97,19 @@ float3 rt_lin(float3 c) {
     return lerp(pow((c + 0.055f) / 1.055f, 2.4f), c / 12.92f, step(c, 0.04045f));
 }
 
+// The way toward the sun's middle where the eye is: under water (g_more.z bit 12) bent down through the surface by Snell's law, so a low sun still
+// stands 41 degrees up there and lights a bed from over it. By its way in the air Beach Bowl's sand took it all but edge on, dim, under long shadows.
+float3 rt_sun_axis() {
+    const float l2 = dot(g_up.xyz, g_up.xyz);
+    if ((g_more.z & 4096u) == 0u || l2 <= 0.25f) {
+        return g_sun.xyz;
+    }
+    const float3 up = g_up.xyz * rsqrt(l2);
+    const float mu = dot(g_sun.xyz, up);
+    const float3 across = (g_sun.xyz - up * mu) / kRtWaterIor;
+    return normalize(lerp(g_sun.xyz, across + up * sqrt(saturate(1.0f - dot(across, across))), smoothstep(0.0f, 0.1f, mu)));
+}
+
 // The way toward the sun that lights a surface turned to `n`. One sun: its way, for every surface. A stage between two
 // suns that stand across from each other (bit 23: Melty Molten's lava, over it and under it, each wide enough to fill its
 // half of the sky; pbr::StageLight::Sun::both_ways): by both, each by the part of it over the surface's own horizon. A body
@@ -103,11 +117,11 @@ float3 rt_lin(float3 c) {
 // between the two takes light of either. Both ways are the stage's, fixed in the world. The air takes g_sun.xyz itself.
 static const uint kSunBothWays = 1u << 23u;  // rt_walk.h kRtSunBothWays
 float3 rt_sun_about(float3 n) {
-    return rt_body_way(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n);
+    return rt_body_way(rt_sun_axis(), g_sun.w, (g_more.z & kSunBothWays) != 0u, n);
 }
 // Its shadow ray's way there where its body is wide (rt_body_wide(g_sun.w)): to the parts of it that light the surface.
 float3 rt_sun_ray_about(float3 n, float2 u) {
-    return rt_body_ray(g_sun.xyz, g_sun.w, (g_more.z & kSunBothWays) != 0u, n, u);
+    return rt_body_ray(rt_sun_axis(), g_sun.w, (g_more.z & kSunBothWays) != 0u, n, u);
 }
 
 // The sun's visibility where it is not traced (a stage without a sun, the sun part off): the share of the lighting

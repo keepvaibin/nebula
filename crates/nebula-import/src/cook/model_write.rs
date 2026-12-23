@@ -393,7 +393,8 @@ pub struct ModelMeshes {
 /// The model's watertight surface (pn_aen::refine_model), then each shape as one mesh with it.
 pub fn model_meshes(ir: &ModelIr) -> Result<ModelMeshes> {
     let refine = pn_aen::refine_model(ir)?;
-    let meshes = ir.shapes.iter().enumerate().map(|(i, s)| flatten(&ir.arrays, s, refine.shapes.get(i).and_then(Option::as_ref))).collect::<Result<Vec<_>>>()?;
+    let mut meshes = ir.shapes.iter().enumerate().map(|(i, s)| flatten(&ir.arrays, s, refine.shapes.get(i).and_then(Option::as_ref))).collect::<Result<Vec<_>>>()?;
+    super::place_light::lay(ir, &mut meshes, &refine.draw_matrices);
     Ok(ModelMeshes { meshes, draw_matrices: refine.draw_matrices.clone(), envelopes: refine.envelopes.clone(), inverse_binds: refine.inverse_binds.clone(), refine })
 }
 

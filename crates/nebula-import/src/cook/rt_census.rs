@@ -28,7 +28,8 @@ pub const KEPT_SHELLS: [(&str, &str, &str); 6] = [
 /// Pairs the fire family names that are no fire, and why: a fire bar's or a flame thrower's body, a flame painted on a
 /// machine's side, the Observatory's miniatures of a galaxy (lit by the room, as every miniature), a lava sea a planet
 /// holds under water.
-pub const NOT_FIRE: [(&str, &str, &str); 14] = [
+pub const NOT_FIRE: [(&str, &str, &str); 15] = [
+    ("asteroidblockplanet", "Lava_v", "Toy Time's plain red signs, painted with a lava's picture"),
     ("coinblock", "FireBarCore_Mat_v", "a fire bar's pivot block"),
     ("firebarcore", "FireBarCore_Mat_v", "a fire bar's pivot block (a light by its rt_glow row)"),
     ("minihatenagalaxy", "FireBarCore_Mat_v", "a fire bar's pivot block on an Observatory miniature"),
@@ -80,14 +81,23 @@ pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
 /// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
 /// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
-/// The Star Bits and the rolling rock's ruby are coloured gems, not clear crystal: a red one is red and a yellow one
+/// The crystals the player is to see in more of their colour than the rest: the tracer shows 0.7 of every crystal's tint
+/// (rt_common.hlsli rt_gem_tinted), a sixth less than whole of the green boxes', the whole of the stones of Space Junk's first planet.
+pub const BOX_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.12), ..CRYSTAL };
+pub const BOX_CRYSTALS: [(&str, &str); 1] = [("crystalbox*", "IndTex*")];
+pub const WHOLE_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.145), ..CRYSTAL };
+pub const WHOLE_CRYSTALS: [(&str, &str); 1] = [("starduststartplanet", "CryA_v")];
+/// The rolling rock's ruby: a deep stone of small body, dark in its own hue, its facets seen, where a Star Bit is lit through as one
+/// even colour.
+pub const DEEP_STONE: Recipe = Recipe { body: Some(0.05), ..STAR_BIT };
+pub const DEEP_STONES: [(&str, &str); 1] = [("rock", "IndTex_v")];
+/// The Star Bits are coloured gems, not clear crystal: a red one is red and a yellow one
 /// yellow, their whole hue in what passes.
 pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
-pub const STAR_BITS: [(&str, &str); 5] = [("rock", "IndTex_v"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
-pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
+pub const STAR_BITS: [(&str, &str); 4] = [("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
+pub const CLEAR_CRYSTALS: [(&str, &str); 6] = [
     ("crystalcage*", "CrackMat*"),
     ("capsulecage", "CrystalBackFace*"),
-    ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
     ("bosskameck", "StarEmptyMat"),
@@ -117,7 +127,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 }
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
-pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
+pub const CRYSTAL_BODIES: [(&str, &str); 28] = [
     ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
@@ -130,7 +140,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("starduststartplanet", "CryA_v"),
     ("assemblyblockplanet", "CryA_v"),
     ("assemblyblockparts?", "crystal_v"),
-    ("assemblyblockpartstimera", "crystal_v"),
     ("tshapeplanet", "crystal_v"),
     ("crystalswitch", "lambert2"),
     ("crystalswitch", "lambert3"),
@@ -140,7 +149,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("powerstar", "Empty"),
     ("grandstar", "GrandStarEmpty"),
     ("capsulecage", "CrystalBackFace*"),
-    ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("heavensdoorinsideplanetpartsa", "CrystalBackFace*"),
     ("heavensdoormiddlerotatepartsb", "CrystalBackFace*"),
     ("bosskameck", "StickJewelIndTex_v"),
@@ -174,7 +182,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
 /// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
 /// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
-pub const ICE_BODIES: [(&str, &str); 18] = [
+pub const ICE_BODIES: [(&str, &str); 17] = [
     ("assemblyblockpartsice?", "IceBackFaceMat_v"),
     ("iceball", "UraMat_v"),
     ("icecube", "lambert2"),
@@ -187,7 +195,6 @@ pub const ICE_BODIES: [(&str, &str); 18] = [
     ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
-    ("icewaterupdownplanet", "Hyouga03_v"),
     ("twinfalllakeplanet", "kori_v"),
     ("twinfalllakeplanetlow", "kori_v"),
     ("mirrormodeltwinfalllake", "kori_v"),
@@ -282,14 +289,13 @@ pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_
 pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
 /// The sheets of cracks the game draws in its ice, between the skin and the far wall: light added where they stand, seen through
 /// the skin, never a glass body of their own.
-pub const ICE_CRACKS: [(&str, &str); 7] = [
+pub const ICE_CRACKS: [(&str, &str); 6] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
     ("icecannonplanet", "CrackMat_v"),
     ("icemountainplanet", "BIceCrack01_v"),
     ("icemountainseesawslip?", "CIceCrack01_v"),
     ("iceringfireplanet", "Ice_02_v"),
-    ("icelavaislandicemovablestepa", "Ice02_v"),
 ];
 
 /// Clear hollow glass shell (the owner's m15 order 12-11, zero patchwork): every hollow glass of the game, a thin
@@ -309,16 +315,14 @@ pub const HOLLOW_GLASS_THICKNESS: f32 = 0.0;
 /// Each sphere's tint its own (SPHERE_TINTS, AAA 12-10): Space Junk's balls a sapphire-cyan edge 0.30 (the owner, m12
 /// audit 12-10: at 0.18 they read as nothing against dark space), Good Egg's capsule crystal clear 0.10, the rest 0.15.
 pub const SPHERE: Recipe = HOLLOW_GLASS;
-pub const SPHERE_TINTS: [(&str, &str, f32); 6] = [
-    ("tamakoro", "Empty", 0.15),
+pub const SPHERE_TINTS: [(&str, &str, f32); 5] = [
     ("bluestarcupsuleplanet", "FaceMat_v", 0.30),
     ("ufobluestarcupsule", "FaceMat", 0.30),
     ("reversegravitytowerplanet", "IceMat_v", 0.10),
     ("reversegravitytowerplanetlow", "IceMat_v", 0.10),
     ("astrodomeentrancemachine", "mekadome1_v", 0.15),
 ];
-pub const SPHERES: [(&str, &str); 6] = [
-    ("tamakoro", "Empty"),
+pub const SPHERES: [(&str, &str); 5] = [
     ("bluestarcupsuleplanet", "FaceMat_v"),
     ("ufobluestarcupsule", "FaceMat"),
     ("reversegravitytowerplanet", "IceMat_v"),
@@ -326,7 +330,7 @@ pub const SPHERES: [(&str, &str); 6] = [
     ("astrodomeentrancemachine", "mekadome1_v"),
 ];
 /// The water-filled globes (Snow Cap's, Space Junk's water planets: lavatransparentplanet, near and far): a ball of
-/// water, WATER_GLOBE (body 0, so nothing hazes it), crisp highlights and a clear view of the island inside, in the
+/// water, WATER_GLOBE (a body of 0.30: before black space clear water with none shows nothing), crisp highlights and a clear view of the island inside, in the
 /// cyan-blue of that water (WATER_GLOBE_HUE, WATER_GLOBE_SAT). The game paints the water with its inner shell (BackMat,
 /// a tinted copy of the frame), which the tracer leaves out. With no row the globe cooked clear white and showed no
 /// water (RTAAA-024); as a 1.5 pane its tint was a faint cast; as a solid at water's index with no law, its 1.333 lens
@@ -338,7 +342,7 @@ pub const SPHERES: [(&str, &str); 6] = [
 pub const WATER_GLOBES: [(&str, &str); 2] = [("lavatransparentplanet", "FaceMat"), ("lavatransparentplanetlow", "FaceMat")];
 pub const WATER_GLOBE_IOR: f32 = 1.333;
 pub const WATER_GLOBE_THICKNESS: f32 = 1000.0;
-pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(WATER_GLOBE_IOR), tint_keep: Some(0.30), body: Some(0.0) };
+pub const WATER_GLOBE: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(WATER_GLOBE_IOR), tint_keep: Some(0.30), body: Some(0.30) };
 /// The globe's inner shell, the game's water (a tinted copy of the frame): left out while tracing, its colour the row's.
 pub const WATER_GLOBE_SHELLS: [(&str, &str); 1] = [("lavatransparentplanet", "BackMat")];
 pub const WATER_GLOBE_HUE: (f32, f32) = (190.0, 205.0);
@@ -550,7 +554,7 @@ pub const AIR_BUBBLES: [(&str, &str); 1] = [("airbubble", "LifeBubble_Mat")];
 /// The spec's mode 4 (AAA 12-10): crystal-clear glass, roughness 0.015, tint 0.10, no body (the frosted body 0.7 of m8
 /// veiled the Starshroom's porthole and hid the Toad in its cabin, RTQA-043). The warp pod's lens a window too.
 pub const GLAZED: Recipe = Recipe { tint_keep: Some(0.10), ..HOLLOW_GLASS };
-pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
+pub const GLAZED_WINDOWS: [(&str, &str); 17] = [
     ("ufokinoko", "lambert4_v"),
     ("ufokinokolanding", "lambert4_v"),
     ("teardropplanet", "lambert4_v"),
@@ -560,14 +564,12 @@ pub const GLAZED_WINDOWS: [(&str, &str); 19] = [
     ("astrodomeentrancewell", "glass_v_x"),
     ("astrodomeentrancemachine", "glass_v"),
     ("astrodomewell", "zz_kasan_v_x"),
-    ("mariolauncherroomplanet", "gulass_v_x"),
     ("sandstreamhightowerplanet", "glass00_v"),
     ("shockwavegenerator", "glass_omote_v"),
     ("teresamansionplanet?", "glass_v"),
     ("teresaroomplanet", "DummyMat_v"),
     ("teresaracegoalplanet", "lambert23_v"),
     ("electricbazookaplanet", "Glass_00_v"),
-    ("glassbottletall", "Glass_00_v"),
     ("waterbazookacapsule", "WBCapsule_Mat_v*"),
     ("bathtubplanet", "lambert3_v"),
 ];
@@ -600,7 +602,9 @@ pub const BACKED_COLOUR: [f32; 3] = [0.75, 0.80, 0.84];
 pub const CORE_SHELL_COATS: [(&str, &str); 2] = [("astrodecoratepartsa", "CrystalBackFace*"), ("astrodecoratepartsgeara", "CrystalBackFace*")];
 /// Glass domes the game names ice (IceMat): Space Junk's dome over the small maze planet (RTQA-013, lk-sjg-capsule):
 /// clear glass by GLAZED, a thin pane, never ICE's frost body (a milky veil over the planet inside, Agent 10 12-10 18:58).
-pub const GLASS_DOMES: [(&str, &str); 2] = [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat")];
+/// The bell about Gateway's Grand Star is one too: as a cut stone every flat of its wall bent the star's room its own way, a dome of blocks.
+pub const GLASS_DOMES: [(&str, &str); 3] =
+    [("smallmazeplanet", "IceMat"), ("smallmazeplanetlow", "IceMat"), ("heavensdoorinsidecage", "CrystalBackFace*")];
 /// Openings the game draws as a dark hole: matte (dielectric, roughness 1, metal 0), no reflection, their program kept:
 /// the warp pipe's inner cap (L-MTL-pipe1: its inside traced a glossy green bowl where the game draws black).
 pub const MATTE_OPENINGS: [(&str, &str); 1] = [("earthenpipe", "EarthenPipeMat_v_x")];
@@ -911,6 +915,8 @@ pub const TIER_C_COAT_PROGRAM: [(&str, &str); 1] = [("superspindriver", "lambert
 /// share is every other's.
 pub const TIER_C_GLOW_SHARE: f32 = 0.5;
 pub const TIER_C_GLOW_SHARE_SLACK: f32 = 0.05;
+/// The coins' share (GOLD_COLLECTIBLES): under half the others', so the gold's mirror reads through its glow.
+pub const COIN_GLOW_SHARE: f32 = 0.23;
 /// The gold collectibles (AAA 12-10): gleaming metallic gold, a gloss whose metal cell is GOLD_METAL (the shader's F0
 /// the art's gold, or the program's live colour for the stars: TIER_C_PROGRAM), roughness GOLD_ROUGHNESS, their
 /// emission and glow kept. The coins of kind art: GOLD_COLLECTIBLES; the stars of kind program: TIER_C_PROGRAM.
@@ -971,7 +977,8 @@ pub const SOFT_BEINGS: [(&str, &str); 10] = [
 ];
 /// The census's character family's pairs that are metal (patterns as the families'), and why (the census names a family
 /// by its model's look: a planet's spikes or an airship's iron can fall in it).
-pub const CHARACTER_METALS: [(&str, &str, &str); 8] = [
+pub const CHARACTER_METALS: [(&str, &str, &str); 9] = [
+    ("tamakoro", "FaceMat_v", "the star ball's glass has a gold coat"),
     ("teresamansionplaneta", "Toge_v", "Boo's Boneyard planet's spikes: bare metal (RTQA-023, Tier A), not a character"),
     ("begomanspike*", "BegomanSpike*", "the spiked Topman's metal top, rim and spikes (AAA 12-10)"),
     ("wanwanrolling*", "WanwanRollingBody*", "the Chain Chomp's iron ball (AAA 12-10)"),
