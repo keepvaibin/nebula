@@ -356,7 +356,17 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
             *gain[c] = std::clamp(*gain[c] * times, -kMostTimes, kMostTimes);
             *base[c] = std::clamp(*base[c] * times, -kMostTimes, kMostTimes);
         } else if (!own_metal) {
-            *base[c] = std::clamp(*base[c] + live[c] - cooked[c], -kMostTimes, kMostTimes);
+            *base[c] = std::clamp(*base[c] + std::max(live[c], 0.0f) - std::max(cooked[c], 0.0f), -kMostTimes, kMostTimes);
+        }
+    }
+    // A metal of its own colour says nothing by a dark program: where the game lights that up in a hue (a bomb about to
+    // burst), the metal takes the hue; a grey leaves it as it is.
+    const float lit = std::max({live[0], live[1], live[2]});
+    if (own_metal && std::max({cooked[0], cooked[1], cooked[2]}) < kDark && lit >= kDark) {
+        for (int c = 0; c < 3; ++c) {
+            const float share = std::max(live[c], 0.0f) / lit;
+            *gain[c] *= share;
+            *base[c] *= share;
         }
     }
     // A light that follows the animated colour and is not already times the art's.

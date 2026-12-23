@@ -535,7 +535,7 @@ using core::RtGlowLink;
 // A glow whose program takes several colours from the game at this draw, seen with all of them (rt_program_tint.h rt_program_glow); any
 // other stays as rt_live_glow gave it.
 void rt_glow_by_program(const core::GpuModel& model, const core::RtLook& look, const std::uint32_t* live, float colour[3], float& strength) {
-    if (look.program_at < model.programs_from || look.program_at == 0u) {
+    if (look.program_at < model.programs_from || look.program_at == 0u || look.record_only) {
         return;
     }
     const std::size_t first = (look.program_at - model.programs_from) / 4u;
@@ -3876,6 +3876,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     std::vector<std::uint32_t>& items = rt_->frame_items;
     std::vector<core::RtInstanceIn>& instances = rt_->frame_instances;
     std::vector<std::uint32_t>& live = rt_->frame_program_live;
+    std::vector<std::uint32_t> record_live;
     std::vector<std::uint32_t>& environments = rt_->frame_environments;
     std::vector<std::uint32_t>& seas = rt_->frame_seas;
     seas.clear();
@@ -5157,6 +5158,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // galaxy's colour of a model), as the raster's rows take them (material_block.h block_value), are the
             // record's colour as it is now. Not the sky's dome: the lighting sky is measured from its own words.
             std::uint32_t live_block = 0u;  // in `live`, from 1
+            record_live.clear();  // the same, of a material whose program is there for its record alone (RtLook record_only)
             const bool programmed = slot != kRtMeshNone && look.program_at != 0u && !dome;
             if (programmed) {
                 std::uint32_t light_masks = 0u;  // its channels' lights (MATL light_masks: COLOR0 ALPHA0 COLOR1 ALPHA1)
@@ -5166,12 +5168,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         light_masks = masks_model.material_light_masks[material.material];
                     }
                 }
-                if (rt_program_live(list, item, light_masks, live)) {
+                if (look.record_only) {
+                    static_cast<void>(rt_program_live(list, item, light_masks, record_live));
+                } else if (rt_program_live(list, item, light_masks, live)) {
                     live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
             }
             if (slot != kRtMeshNone && !dome) {
-                const std::uint32_t* const given = live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : nullptr;
+                const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
+                                                   : !record_live.empty() ? record_live.data()
+                                                                          : nullptr;
                 // Its finished picture, unless a texture pack puts another in the place of one that went into it.
                 std::uint32_t made = pbr::kNoTexture;
                 if (material.made.picture != 0u) {

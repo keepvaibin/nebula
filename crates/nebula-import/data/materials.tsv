@@ -3090,7 +3090,7 @@ d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near 
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
-d68be37ac4bb5c6a		steel		verified		flexiblesandplanet/TogeMat_v
+d68be37ac4bb5c6a		painted-metal	coat=0 rough=0.55	verified	light grey banded spikes in the game: as bare steel they mirrored the sky blue	flexiblesandplanet/TogeMat_v
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		verified	a jellyfish's body	jellyfish/JellyFish1_v

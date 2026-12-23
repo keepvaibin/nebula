@@ -41,6 +41,10 @@ pub const RTMT_STAGE_OTHER_COORD: u32 = 1 << 19;
 /// first coordinate as it is (no matrix moves it).
 pub const RTMT_PROGRAM_OTHER_SHIFT: u32 = 20;
 pub const RTMT_PROGRAM_OTHER_OWN: u32 = 1 << 19;
+/// A program's head, word 0: its material's colour is not its stages' (a rule or a review gave it), so no hit runs it. It is there for
+/// the colours the game changes in play: what they do to the stages' colour is done to the material's record (rt_records.cpp
+/// rt_record_program). Without it a bomb never turned red before it burst, nor the spin lever orange.
+pub const RTMT_PROGRAM_RECORD_ONLY: u32 = 1 << 18;
 /// Program head word 19, bit 3 of a channel's four: its ambient is the vertex colour, not the ambient register (the
 /// engine's RtLook::ambient_vertex lights such a draw by the frame's neutral light, so no register tints its sky).
 pub const RTMT_CHANNEL_AMBIENT_VERTEX: u32 = 8;
@@ -411,7 +415,7 @@ const LEVEL_MAP_SPREAD: u8 = 4;
 ///   0 stage count (bits 0-7), the map the hit samples (8-15: the first stage's that reads a map's colour, as the
 ///     form's base_slot; where none does, the first stage's that reads a map's alpha (a glass shell whose look is its
 ///     painted reflection's alpha over a register's colour, rt_surface.hlsl); 255 none), colour channels (16-17),
-///     RTMT_PROGRAM_OTHER_OWN (19), the other coordinate (20-23, RTMT_PROGRAM_OTHER_SHIFT), RTMT_PROGRAM_MARK (24-31: a
+///     RTMT_PROGRAM_RECORD_ONLY (18), RTMT_PROGRAM_OTHER_OWN (19), the other coordinate (20-23, RTMT_PROGRAM_OTHER_SHIFT), RTMT_PROGRAM_MARK (24-31: a
 ///     reader of the older stage copies finds none)
 ///   1-4 the swap tables, a byte a channel      5-10 registers C0-C2, signed 16 bits a channel (x 255), r g then b a
 ///  11-14 the constant colours (RGBA8)          15-16 the material colours    17-18 the ambient colours
@@ -996,11 +1000,18 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         if r.keep_program && r.review_colour.is_none() {
             r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
         }
-        let stages_at = if count == 0 { 0 } else { (after_records + stages.len()) as u32 };
+        // Another colour's program goes along for what the game changes in play (RTMT_PROGRAM_RECORD_ONLY).
+        let held = if count == 0 && ir.pbr.get(i).is_none() { (m.pixel_stage_count as usize).min(m.stages.len()) } else { count };
+        let stages_at = if held == 0 { 0 } else { (after_records + stages.len()) as u32 };
         // Its warp (warp), after its stages: only with a program, which says where the block is.
         let warped = if count != 0 { warp(m, count) } else { None };
-        if count != 0 {
-            stages.extend_from_slice(&program(m, count, &map_means(ir, m), &level_maps(ir, m)));
+        if held != 0 {
+            let mut bytes = program(m, held, &map_means(ir, m), &level_maps(ir, m));
+            if count == 0 {
+                let head = u32::from_le_bytes(bytes[..4].try_into().unwrap()) | RTMT_PROGRAM_RECORD_ONLY;
+                bytes[..4].copy_from_slice(&head.to_le_bytes());
+            }
+            stages.extend_from_slice(&bytes);
         }
         if let Some((_, block)) = &warped {
             stages.extend(block.iter().flat_map(|v| v.to_le_bytes()));
@@ -1021,7 +1032,7 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         let solid = r.signals.blend == 0 && glow[3] == 0.0 && r.emission == [0.0; 3];
         let flags = [flags, flags2(m, &r, ir.pbr.is_empty() && (solid || super::model_write::unpainted(ir, stem, i)))];
         census_row(stem, &m.name, &r, flags, glow, rule, &measures[i], paint);
-        records.extend_from_slice(&record(&r, flags, count, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
+        records.extend_from_slice(&record(&r, flags, held, &m.swaps, glow, r.glow_source | rule << 5, stages_at, coords));
     }
     records.extend_from_slice(&stages);
     Some(records)
@@ -1625,6 +1636,29 @@ mod tests {
             let _pack = test_scope(&[(Glow, layers[0]), (Glow, layers[1])]);
             assert_eq!(glow(&record_of("coin", "CoinMat_v")), wanted);
         }
+    }
+
+    /// A record whose colour a rule gives has its stages along, marked as the record's own: no hit runs them, and what the game changes
+    /// in play still reaches the record. One whose colour is its stages' has them unmarked.
+    #[test]
+    fn a_colour_of_a_rule_keeps_its_stages_for_what_the_game_changes() {
+        let head = |r: &[u8]| {
+            let at = u32::from_le_bytes(r[48..52].try_into().unwrap()) as usize;
+            (r[1], (at != 0).then(|| u32::from_le_bytes(r[at..at + 4].try_into().unwrap()) & (RTMT_PROGRAM_RECORD_ONLY | 0xFF)))
+        };
+        let of = |name: &str, colour: Option<&str>| {
+            use super::super::pack_tables::{test_scope, Kind};
+            let row = colour.map(|c| format!("model\tmaterial\tclass\troughness\tmetal\tcolour\nonlymodel\t{name}\tgloss\t0.4\t0\t{c}\n"));
+            let _pack = row.as_ref().map(|r| test_scope(&[(Kind::Materials, r.as_str())]));
+            let mut m = white(name);
+            m.pixel_stage_count = 1;
+            m.registers[0] = [128, 64, 32, 255];
+            m.stages[0].color_in = [15, 15, 15, 2];
+            let ir = ModelIr { materials: vec![m], ..Default::default() };
+            head(&rtmt(&ir, "onlymodel", &[], 0).unwrap())
+        };
+        assert_eq!(of("Own_v", None), (1, Some(1)));
+        assert_eq!(of("Given_v", Some("0.9 0.1 0.1")), (1, Some(1 | RTMT_PROGRAM_RECORD_ONLY)));
     }
 
     /// A review of kind program takes its colour back to the read one (its record keeps the program) unless the review

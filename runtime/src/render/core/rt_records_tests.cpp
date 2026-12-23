@@ -467,6 +467,19 @@ void the_live_colour() {
     const float dim[3] = {0.25f, 0.25f, 0.0f};
     const pbr::SurfaceNumbers pulsed = pbr::unpack_surface(rt_record_live(pbr::pack_surface(s), was, dim));
     expect(std::fabs(pulsed.emission.x - 50.0f) < 0.5f, "a light that follows the colour is dimmed with it");
+    // A bomb: dark metal of its own colour over a program that shows next to nothing until the game turns its register red.
+    pbr::SurfaceNumbers bomb;
+    bomb.gain = {0.5f, 0.5f, 0.5f};
+    bomb.base = {0.0f, 0.0f, 0.0f};
+    bomb.metalness = 1.0f;
+    const float off[3] = {-0.35f, -0.35f, -0.35f}, hot[3] = {0.6f, 0.0f, -0.3f}, grey[3] = {0.6f, 0.6f, 0.6f};
+    const pbr::SurfaceNumbers burst = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
+    expect(near(burst.gain.x, 0.5f) && near(burst.gain.y, 0.0f) && near(burst.gain.z, 0.0f), "a dark metal the game turns red is red");
+    const pbr::SurfaceNumbers lit = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, grey));
+    expect(near(lit.gain.x, 0.5f) && near(lit.gain.y, 0.5f) && near(lit.gain.z, 0.5f), "one it turns grey stays the metal it is");
+    bomb.metalness = 0.0f;
+    const pbr::SurfaceNumbers paint = pbr::unpack_surface(rt_record_live(pbr::pack_surface(bomb), off, hot));
+    expect(near(paint.base.x, 0.6f) && near(paint.base.y, 0.0f) && near(paint.base.z, 0.0f), "a paint gains what is seen, not what lay under black");
 }
 
 // The Toads' cap (Kinopio.bdl Clothes_v): its first stage, clamp(2 (C0 + map^2)) over map 0, C0 by ColorChange.brk. The
