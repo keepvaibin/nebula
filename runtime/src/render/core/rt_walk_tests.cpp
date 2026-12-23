@@ -5065,6 +5065,30 @@ bool a_mesh_without_normals_is_round_where_its_faces_are() {
     return ok;
 }
 
+// An object keeps its number while others before it in the list come, go and change places, and has it again when it comes
+// back; blocks alike of one object keep theirs in order; a new stage's objects take none that was given before.
+bool an_object_keeps_its_number_wherever_it_stands() {
+    galaxy::render::core::RtBlockNumbers numbers;
+    std::uint32_t serial = 0u;
+    const auto are = [&](std::vector<std::uint32_t> slots, std::uint32_t stage, const std::vector<std::uint32_t>& all) {
+        std::vector<NebulaFrameBlock> blocks(slots.size());
+        for (std::size_t b = 0; b < slots.size(); ++b) {
+            blocks[b].slot = slots[b];
+            blocks[b].camera = NEBULA_NONE32;
+        }
+        NebulaFrameList list{};
+        list.blocks = blocks.data();
+        list.block_count = static_cast<std::uint32_t>(blocks.size());
+        numbers.take(list, ++serial, stage);
+        return numbers.of == all;
+    };
+    bool ok = are({7u, 8u, 9u, 9u}, 1u, {0u, 1u, 2u, 3u});
+    ok &= are({5u, 9u, 8u, 9u}, 1u, {4u, 2u, 1u, 3u});  // one comes and one goes before them, two change places
+    ok &= are({8u, 9u, 9u, 7u, 5u}, 1u, {1u, 2u, 3u, 0u, 4u});  // and comes back
+    ok &= are({8u, 9u}, 2u, {5u, 6u});
+    return expect(ok, "an object keeps its number wherever it stands in the list");
+}
+
 // The game's level bias under 0 stays in every look for a sky's hand-drawn levels alone (material_block.h game_lod_bias): a
 // draw of any other category, water's among them, has none, whichever maps it reads and whatever else reads them.
 bool only_a_sky_keeps_the_games_bias() {
@@ -5105,6 +5129,7 @@ int main(int argc, char** argv) {
         return write_preset_map(argv[2]) ? 0 : 1;
     }
     bool ok = true;
+    ok &= an_object_keeps_its_number_wherever_it_stands();
     ok &= every_timed_pass_has_a_bucket();
     ok &= only_a_sky_keeps_the_games_bias();
     ok &= the_raster_names_list_items();
