@@ -2106,7 +2106,7 @@ signature	only	substance	set	state	reason	seen on
 92f1b629cb6e237b		wood		verified		raygunplanet/GS_Wood_v +4
 92f6471dd1e2d68c		painted-metal		verified		biribiribegomanspikepistona/tenmen_v +1
 9309d027d8e8eb10		steel		verified		koopaplate/MetalMat_v +1
-9309d027d8e8eb10	koopaplatecoin/MetalMat_v	painted-metal		verified	one plain colour on many models; on this one it is painted metal
+9309d027d8e8eb10	koopaplatecoin/MetalMat_v	gold		verified	a gold collectible as the coins are (rt_census.rs GOLD_COLLECTIBLES): as painted metal it glowed and showed the game's painted reflection in a dark place
 93139077d595e7c8		skin-smooth		verified		bossstinkbugcore/lambert18_v
 93352a122fca11cb		painted-metal		verified		minibattleshipgalaxy/Gun_v
 9344eeb8332f3814		wood		verified		forestappearstepa/wood02_v

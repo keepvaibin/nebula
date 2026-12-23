@@ -707,6 +707,14 @@ mod tests {
         assert!(cells.get(2) == Some(&"gold") && !line.contains("emission=") && rough.is_some_and(|v| v <= 0.1), "{line}");
     }
 
+    /// Bowser's plates' coin is gold as every coin is: gold keeps its mirror whatever light it gives, a paint that glows does not.
+    #[test]
+    fn the_plates_coin_is_gold() {
+        let table = include_str!("../../data/materials.tsv");
+        let is_gold = |l: &str| l.split('\t').nth(1) == Some("koopaplatecoin/MetalMat_v") && l.split('\t').nth(2) == Some("gold");
+        assert_eq!(table.lines().filter(|l| is_gold(l)).count(), 1);
+    }
+
     /// The lid and the bolts of Space Junk's glass pipe are bare metal of their own colour: as varnished wood they mirrored a blur.
     #[test]
     fn the_glass_pipes_lid_is_metal_and_mirrors() {
