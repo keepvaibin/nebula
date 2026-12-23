@@ -2197,16 +2197,15 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;
             // The share of the drawn pixels of the scene (the sky's dome left out: counter 36) the tracer's scene holds
-            // (counter 30): the audit's G1, which wants 98 in 100. Of the rest: a near draw the scene leaves out (37),
-            // another surface met (38).
+            // (counter 30): the audit's G1, which wants 98 in 100. The rest is drawn and named by no item (37).
             const std::uint64_t drawn = counts ? std::uint64_t{counted[30]} + counted[31] - std::min(counted[36], counted[31]) : 0u;
             std::fprintf(stderr,
-                         "[rt] frame %llu: coverage %.1f%% (%u of %llu drawn scene pixels named; the sky's %u; left out %u, other "
-                         "surface %u), de-baked %u; maps read by the footprint's steps %u, of the clear layer's %u of %u\n",
+                         "[rt] frame %llu: coverage %.1f%% (%u of %llu drawn scene pixels named; the sky's %u; left out %u), "
+                         "de-baked %u; maps read by the footprint's steps %u, of the clear layer's %u of %u\n",
                          static_cast<unsigned long long>(frame_index_),
                          drawn != 0u ? 100.0 * static_cast<double>(counted[30]) / static_cast<double>(drawn) : 0.0,
                          counts ? counted[30] : 0u, static_cast<unsigned long long>(drawn), counts ? counted[36] : 0u,
-                         counts ? counted[37] : 0u, counts ? counted[38] : 0u, counts ? counted[35] : 0u, counts ? counted[46] : 0u,
+                         counts ? counted[37] : 0u, counts ? counted[35] : 0u, counts ? counted[46] : 0u,
                          counts ? counted[47] : 0u, counts ? counted[51] : 0u);
             std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws), white %.1f cd/m2\n",
                          static_cast<unsigned long long>(frame_index_), static_cast<double>(in.sun_light[0]),
@@ -2265,7 +2264,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
                          in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
-                         counts ? counted[31] : 0u, counts ? counted[32] : 0u, counts ? counted[34] : 0u,
+                         counts ? counted[37] : 0u, counts ? counted[32] : 0u, counts ? counted[34] : 0u,
                          rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_site_water, rt_->frame_framed_glass, rt_->frame_site_solid, rt_->frame_looks,
                          rt_->frame_painted[0], rt_->frame_painted[1], rt_->frame_painted[2],
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
