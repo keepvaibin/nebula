@@ -118,6 +118,11 @@ struct RtCoinLook {
 bool rt_coin_plain(RtMaterial m) {
     return pbr_texture_index(m.maps.x) == kPbrNoTexture && m.art.vertex_on_map > 0.0f;
 }
+// Its own light is the record's, not times its paint: where its corners hold the tones, and for silver, whose paint is the dark grey
+// the game adds its shine to (the Spring Mushroom's, 0.15, left a fiftieth of the light).
+bool rt_coin_whole_light(RtMaterial m) {
+    return rt_coin_plain(m) || (!rt_gold(m.s.f0) && m.s.f0.b <= 3.0f * m.s.f0.g);
+}
 RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
     const float l2 = dot(g_up.xyz, g_up.xyz);
     const float3 up = l2 > 0.25f ? g_up.xyz * rsqrt(l2) : float3(0.0f, 1.0f, 0.0f);
@@ -125,7 +130,7 @@ RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
     const float painted = rt_coin_plain(m) ? saturate(max(vertex.r, max(vertex.g, vertex.b))) : 1.0f;
     const float corner = pow(painted, 1.6f);
     const bool violet = m.s.f0.b > 3.0f * m.s.f0.g;
-    const float even = rt_gold(m.s.f0) ? 0.15f : violet ? 0.4f : 2.2f;  // of its light, from every side: violet and silver mirror little of what lies about it
+    const float even = rt_gold(m.s.f0) ? 0.15f : violet ? 0.4f : 1.5f;  // of its light, from every side: violet and silver mirror little of what lies about it
     const float shine = smoothstep(0.3f, 0.78f, turned) * corner;
     const float tone = corner * lerp(0.4f, 1.0f, smoothstep(-0.35f, 0.35f, turned));
     const float3 hue = m.s.f0 / max(max(m.s.f0.r, max(m.s.f0.g, m.s.f0.b)), 0.01f);
