@@ -543,24 +543,10 @@ float3 fall_sigma_a() {
 // sheet thins to nothing it passes all and scatters none. Replaced (TO-PEER Batch A): a fixed 0.6 of green's 1/e for
 // any sheet and kFallGlow 0.4 of the light in the deep water's colour over it, weighted by how much bluer than green that
 // colour was: a thin lip took the colour of a thick plunge, and the liquid's own scatter (water_glow) came in twice.
-//
-// `own`: the colour the game paints the sheet in, and how much of one it is (fall_own). Beach Bowl's falls are a deep blue body of water with
-// white strands before it: that body scatters its own colour, kFallOwn deep over a strand's way. By the lagoon's medium alone they were a grey
-// veil over the rock. A spring's fall is painted white: it has none and stays clear.
-// Such a body does not tear: it covers the gaps between its strands (the caller's lerp).
-static const float kFallOwn = 2.0f;
-static const float kFallOwnBright = 0.9f;
-static const float kFallOwnDeep = 1.5f;
-float4 fall_own(float4 layer) {
-    const float3 paint = rt_lin(saturate(layer.rgb));
-    const float most = max(paint.r, max(paint.g, paint.b));
-    const float3 hue = pow(paint / max(most, 1e-3f), kFallOwnDeep);
-    return float4(kFallOwnBright * hue, layer.a > 0.5f * kRtLayerOwn ? smoothstep(0.25f, 0.7f, 1.0f - hue.r) : 0.0f);
-}
-float3 fall_sheet(float3 seen, float sheet, float3 light, float4 own) {
-    const float body_ = own.w * kFallOwn / kFallStrand;
-    const float3 sigma_a = fall_sigma_a() + body_ * (1.0f - own.rgb);
-    const float3 sigma_s = max(g_fall.y, 0.0f) + body_ * own.rgb;
+// Never the colour the game paints the sheet in: a fall is clear water (the owner, 12-23).
+float3 fall_sheet(float3 seen, float sheet, float3 light) {
+    const float3 sigma_a = fall_sigma_a();
+    const float sigma_s = max(g_fall.y, 0.0f);
     const float3 sigma_t = sigma_a + sigma_s;
     const float3 pass_ = exp(-sigma_t * max(sheet, 0.0f));
     const float3 albedo = sigma_s / max(sigma_t, 1e-9f);  // sigma_s is a part of sigma_t: at most 1
@@ -646,10 +632,9 @@ float wave_sunlit(uint at, float3 place, float3 n, float3 shape) {
 // (the caller's lerp by fall_w.water) that is L = (1 - W) L_gap + W Q L_foam + W (1 - Q)[F L_mirror + (1 - F)(T L_behind
 // + L_scatter)]: rt_clear.hlsl adds W (1 - Q) F L_mirror and takes nothing more from T (by taking its Fresnel share of
 // the whole of T it dimmed the air gaps and the white water twice, the clear water twice over: TO-PEER Batch A).
-float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror, float4 own) {
+float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, float3 froth, float white, float mirror) {
     seen *= thin_water_tint(m, sheet, kThinFallWay);
-    const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light, own);
-    white *= lerp(1.0f, smoothstep(0.2f, 0.6f, white), own.w);  // the faint second layer of streaks lay on a coloured body as a wash
+    const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }
 
@@ -2081,8 +2066,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true), froth);
             // Its surface's Fresnel share, as rt_clear.hlsl's for the same face (n_eye, the item's index): the mirror's.
             const float mirror = meniscus_fresnel(saturate(-dot(n_eye, look)), ior, 1.0e4f);
-            const float4 painted = fall_own(g_layer_base.Load(here));
-            t = lerp(seen, fall_water_light(medium, seen, sheet, light, froth, fall_w.white, mirror, painted), lerp(fall_w.water, 1.0f, painted.w));
+            t = lerp(seen, fall_water_light(medium, seen, sheet, light, froth, fall_w.white, mirror), fall_w.water);
             foam_passed = 1.0f - fall_foot;
             fall_sum += t;
         } else if (way_kind == kWayWalls) {
@@ -2097,8 +2081,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 float3 froth;
                 const float3 light = fall_light(s.at, n, sun_lit, float3(0.0f, 0.0f, 0.0f), froth);
                 // A wall's veil: rt_clear.hlsl shades it as glass, whose own mirror takes its share of the whole.
-                const float4 painted = fall_own(g_layer_base.Load(here));
-                t = lerp(t, fall_water_light(medium, t, sheet, light, froth, fall_w.white, 0.0f, painted), lerp(fall_w.water, 1.0f, painted.w));
+                t = lerp(t, fall_water_light(medium, t, sheet, light, froth, fall_w.white, 0.0f), fall_w.water);
             }
         } else if (water_body) {
             // Water held in glass (a water globe: Snow Cap's, Space Junk's water planets; a row of water's index and a

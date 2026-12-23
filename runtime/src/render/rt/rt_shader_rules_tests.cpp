@@ -568,8 +568,8 @@ bool a_gold_collectible_shows_its_own_colour() {
                      holds(material, "return f0.r > 2.0f * f0.b;"),
                  "a coin's metal (gold, or the violet of a purple coin) takes it, every other record its share of white (rt_glow_shown)");
     // The Grand Star is such a gold, as bright as a lamp.
-    ok &= expect(holds(material, "- 0.5f) / 0.7f);") && holds(material, "const float even = violet ? 0.4f : 0.15f + 0.5f * lamp;"),
-                 "a gold past half the stage's white glows on all its sides, a coin by its lamp from above");
+    ok &= expect(holds(material, "- 0.5f) / 0.7f);") && holds(material, "const float even = violet ? 0.4f : 0.15f + lamp * (0.25f + 2.2f * rim * rim);"),
+                 "a gold past half the stage's white glows at its rims, a coin by its lamp from above");
     return ok;
 }
 
