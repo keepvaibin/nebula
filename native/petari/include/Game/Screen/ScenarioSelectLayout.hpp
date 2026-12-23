@@ -84,4 +84,5 @@ public:
     s32 mListNum = 0;
     s32 mListPage = 0;
     s32 mFocusStar = -1;  // the star the D-pad or stick had highlighted last frame
+    s32 mFadeOutStep = -1;  // the flight's step its fade to white began at; -1: it goes on
 };
