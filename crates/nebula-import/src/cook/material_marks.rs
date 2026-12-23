@@ -534,32 +534,6 @@ mod tests {
         assert_eq!(said(&ir)[1], (false, 0), "one clear corner of its own: it shows what is under it");
     }
 
-    /// Every material of a folder of the game's models (NEBULA_MODELS) blended for a fade alone: its model, its name, the value that
-    /// fades it, whether its depth is written and whether it is drawn with the translucent ones.
-    #[test]
-    #[ignore = "NEBULA_MODELS names the models' folder"]
-    fn which_materials_are_blended_for_a_fade() {
-        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
-        files.sort();
-        let (next, read, told) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
-        std::thread::scope(|scope| {
-            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
-                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let Some(ir) = crate::cook::hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
-                    read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
-                    for m in ir.materials.iter().filter(|m| m.fade_value != 0) {
-                        told.lock().unwrap().push(format!("FADES\t{model}\t{}\t{}\t{}\t{}", m.name, m.fade_value, m.depth_write, u8::from(m.mode & 3 == 0)));
-                    }
-                });
-            }
-        });
-        let mut told = told.into_inner().unwrap();
-        told.sort();
-        println!("{} models read of {}, {} materials\n{}", read.into_inner(), files.len(), told.len(), told.join("\n"));
-    }
-
     #[test]
     fn a_stage_modulates_a_map_by_a_constant() {
         // lerp(0, map, constant) with the fixed constant 1/2 (selection 4: 128/255).
