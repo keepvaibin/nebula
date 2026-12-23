@@ -469,8 +469,9 @@ constexpr std::uint32_t kRtClipBoxVertices = 36u;
 // The glowing parts the emitter list takes, at most, and the widest (an emitter's largest radius, rt_emitters.cpp
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units. Room for those kept out of
 // the view (rt_hold_unseen_glows) besides the drawn: the Observatory drew 124 at its lit corner, and at 128 a lamp held
-// behind the camera and one drawn took each other's place as the eye moved, by which lit the view more.
-constexpr std::size_t kRtGlowLampsMost = 256u;
+// behind the camera and one drawn took each other's place as the eye moved, by which lit the view more. Battlerock's fences need more
+// than 256 with what else shines there: past that number links in the middle of a fence went dark.
+constexpr std::size_t kRtGlowLampsMost = 384u;
 // A landmark lamp's score past the list's cap (RtLamp::macro): above any lamp's, under rt_keep_strongest's bar for no room.
 constexpr float kRtLandmarkScore = 1e30f;
 constexpr float kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;  // the share of a chain's or a cone's size that shows
@@ -530,6 +531,21 @@ float rt_glow_thinness(const std::byte* vertices, std::uint32_t count, std::uint
 }
 
 using core::RtGlowLink;
+
+// A glow whose program takes several colours from the game at this draw, seen with all of them (rt_program_tint.h rt_program_glow); any
+// other stays as rt_live_glow gave it.
+void rt_glow_by_program(const core::GpuModel& model, const core::RtLook& look, const std::uint32_t* live, float colour[3], float& strength) {
+    if (look.program_at < model.programs_from || look.program_at == 0u) {
+        return;
+    }
+    const std::size_t first = (look.program_at - model.programs_from) / 4u;
+    float now[3], candela = 0.0f;
+    if (first < model.programs.size() &&
+        core::rt_program_glow(model.programs.data() + first, model.programs.size() - first, look.environment, live, look.glow, now, candela)) {
+        std::copy_n(now, 3u, colour);
+        strength = candela;
+    }
+}
 // A glow candidate's item where no traced body stands for it (a code-drawn glow the raster draws: an electric rail,
 // a warp pod's tube): a lamp if it is among the strongest, never an area light.
 constexpr std::uint32_t kRtGlowNoItem = 0xFFFFFFFFu;
@@ -4858,6 +4874,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             live_glow = live_row;
                         }
                         per_metre = std::max(core::rt_live_glow(look, live_glow, glow_colour), 0.0f);
+                        if (material.material != NEBULA_MODEL_NONE && site_live.size() >= kRtLiveWords) {
+                            rt_glow_by_program(registries_.model(material.model), look, site_live.data(), glow_colour, per_metre);
+                        }
                     } else if (look.glow[3] == 0.0f) {
                         const NebulaFrameConstants* const site_rows =
                             item.constants < list.constants_count && list.constants != nullptr ? &list.constants[item.constants] : nullptr;
@@ -5230,6 +5249,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 float colour[3];
                 float strength = core::rt_live_glow(look, live_glow, colour);
+                if (live_block != 0u && !skinned && material.material != NEBULA_MODEL_NONE) {
+                    rt_glow_by_program(registries_.model(material.model), look, live.data() + std::size_t{live_block - 1u} * kRtLiveWords, colour, strength);
+                }
                 // A skinned body's live colour is its animation (Rainbow Mario's cycling hue, a Luma's), not a lamp the
                 // game turns up: its row's candela is its most, the live colour's hue and its dimming kept. By the live
                 // colour over the cooked one (a dark frame of the cycle) each of Rainbow Mario's parts lit at 8 x its
