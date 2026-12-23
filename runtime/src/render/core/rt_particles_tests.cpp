@@ -112,6 +112,11 @@ void an_effects_bubbles_reach_the_tracer() {
     // A bubble behind a water surface is not seen through it: over a sea looked at from above the sprites stay.
     expect(rt_bubbles_traced(true, true) && rt_bubbles_traced(true, false) && rt_bubbles_traced(false, false) && !rt_bubbles_traced(false, true),
            "spheres with the camera in the water or on a stage with none, sprites above a sea");
+    expect(rt_bubbles_traced(false, true, true), "a soap bubble is a sphere above a sea too");
+    expect(rt_bubble_size(0xFFu) == 1.0f && rt_bubble_size(0x80u) == 1.0f && rt_bubble_size(0x00u) == 0.0f,
+           "a solid and a part-clear bubble keep their size, a faded one is gone");
+    expect(rt_bubble_size(0x2Du) > 0.45f && rt_bubble_size(0x2Du) < 0.55f && rt_bubble_size(0xFFFFFF10u) < rt_bubble_size(0x20u),
+           "a fading bubble shrinks with its alpha (the low byte), so it does not pop");
 }
 
 // Under water a bubble is a ball of air in water. The eye's ray that meets it at `b` of its radius from its middle meets

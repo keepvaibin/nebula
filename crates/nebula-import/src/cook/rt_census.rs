@@ -666,6 +666,8 @@ pub const EFFECT_LIGHTS_LEAST: usize = 1300;
 pub const BUBBLE_WORD: &str = "bubble";
 pub const BUBBLE_SPRITES: [&str; 5] = ["mr_mizutama00_i", "mr_mizutama01_ia", "mr_mizutama03_ia", "dkm_mizutama_i", "IP2_mizutama1_ia"];
 pub const BUBBLE_SHAPE: &str = "bubble";
+/// A soap bubble (never under water): a sphere too, on a stage with water as anywhere (rt_particles.h rt_bubbles_traced).
+pub const FILM_SHAPE: &str = "film";
 pub const BUBBLES_LEAST: usize = 55;
 
 /// The words of an effect's name that make it a mark or the screen's, whatever its class: no light.

@@ -82,10 +82,20 @@ inline bool rt_item_unplaced(std::uint32_t not_placed, bool band, bool bubbles) 
     return not_placed != 0u && !band && !bubbles;
 }
 
-// Whether this frame traces its effects' bubbles. A sphere behind a water surface is not seen through it (the water's
+// Whether this frame traces an effect's bubbles. A sphere behind a water surface is not seen through it (the water's
 // refracted ray meets the solid scene alone), so a bubble under a sea looked at from above would be gone: there they stay
-// the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres.
-inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn) noexcept { return camera_in_water || !water_drawn; }
+// the game's sprites. With the camera in the water, and on a stage that draws none, they are spheres; a soap bubble
+// (`in_air`: rt_effects.tsv shape film) is never under the sea, so it is one everywhere.
+inline bool rt_bubbles_traced(bool camera_in_water, bool water_drawn, bool in_air = false) noexcept {
+    return in_air || camera_in_water || !water_drawn;
+}
+// A traced bubble is whole or not there (no half-clear sphere), and its sprite fades in and out by its alpha: below
+// kRtBubbleWholeAlpha the sphere shrinks with it, so that a bubble grows in and shrinks away instead of popping. Above
+// it the size is the sprite's (a bubble painted part clear keeps its size).
+constexpr float kRtBubbleWholeAlpha = 0.35f;
+inline float rt_bubble_size(std::uint32_t prm) noexcept {
+    return std::min(static_cast<float>(prm & 255u) / (255.0f * kRtBubbleWholeAlpha), 1.0f);
+}
 // A traced bubble's item word 15 (its index, (ior - 1) x 100 in bits 12-19). In air it is a soap film of water's index
 // (33). With the eye under water it is a ball of air (1, the records' index of air): read as water's index there, it was
 // water in water and all but gone.
