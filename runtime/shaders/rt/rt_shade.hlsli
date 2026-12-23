@@ -391,6 +391,7 @@ float rt_bend(RtCorners c) {
 struct RtFace {
     float3 ng;          // the geometric normal, toward `back`
     float3 ns;          // the vertices' normal, on ng's side; ng where the vertices' do not go with the surface
+    float seen;         // how squarely the vertices' normal faces where it is seen from: 1 straight on, 0 along the surface
     float area;         // twice the triangle's (0: none)
     float2 uv;
     float3 vertex;      // the vertices' colour as the art has it (encoded)
@@ -416,6 +417,7 @@ RtFace rt_face(RtCorners c, float3 weight, float3 back, float grey) {
     const float side = dot(unit, f.ng);
     // Vertex normals that lie off their surface by more than 60 degrees are not its shape.
     f.ns = size > 1e-12f && abs(side) >= 0.5f ? (side < 0.0f ? -unit : unit) : f.ng;
+    f.seen = saturate(dot(f.ns, back));
     f.uv = c.uv[0] * weight.x + c.uv[1] * weight.y + c.uv[2] * weight.z;
     float3 vertex = float3(0.0f, 0.0f, 0.0f), clean = float3(0.0f, 0.0f, 0.0f);
     float alpha = 0.0f;
@@ -611,6 +613,43 @@ float3 rt_place_light(uint at, RtMaterial m, float3 place, float3 ng, float3 loo
     }
     return light;
 }
+// Worn stone (Melty Molten's rock): the map that bends the game's painted sheen is the record's mask and its colour's map in one.
+// Where it is highest, from the level in the coat's place up (a wet record has no coat), the stone stands up from the ground,
+// lighter and as smooth as the coat's roughness says; the slope of that shape bends the light at its edges.
+// How much of it is drawn (0 none, the rest as it is), how far under and over its level the map goes into it, how many of the
+// map's texels it stands up, how many times the ground's brightness it is and how much of the ground's hue it keeps (a grey
+// alone is lilac under a purple sky).
+static const float kWornShown = 1.0f, kWornEdge = 0.006f, kWornRise = 1.2f, kWornLight = 2.0f, kWornHue = 0.4f;
+// The game's sheen lies at rims, round holes and on what turns away: whole for a look from 50 degrees on (the cosines of
+// RtFace::seen), this share of it straight on.
+static const float kWornAside = 0.64f, kWornFacing = 0.95f, kWornCalm = 0.2f;
+bool rt_is_worn(RtMaterial m) {
+    return m.wet && pbr_texture_index(m.maps.y) != kPbrNoTexture && pbr_texture_index(m.maps.y) == pbr_texture_index(m.maps.x);
+}
+float rt_worn_of(RtMaterial m, RtFace face, float mask) {
+    return kWornShown * lerp(1.0f, kWornCalm, smoothstep(kWornAside, kWornFacing, face.seen)) *
+           smoothstep(m.s.coat - kWornEdge, m.s.coat + kWornEdge, mask);
+}
+// Its normal: the rise over the footprint's two steps, each a texel of the map at least, taken to the surface's plane by
+// their Gram matrix (pbr_height). Farther off than a texel a pixel the steps grow and the rise does not: it fades by itself.
+float3 rt_worn_normal(RtMaterial m, RtFace face, float2 uv, float4 steps, float4 own_steps, uint taps) {
+    uint width, height;
+    g_textures[NonUniformResourceIndex(pbr_texture_index(m.maps.y))].GetDimensions(width, height);
+    const float2 size = float2(width, height), texels = float2(length(steps.xy * size), length(steps.zw * size));
+    const float2 longer = max(1.0f / max(texels, 1e-6f), 1.0f);
+    const float2 a = steps.xy * longer.x, b = steps.zw * longer.y;
+    const float3 way_a = (face.along_u * own_steps.x + face.along_v * own_steps.y) * longer.x;
+    const float3 way_b = (face.along_u * own_steps.z + face.along_v * own_steps.w) * longer.y;
+    const float4 none = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const float2 climb = float2(rt_worn_of(m, face, rt_map(m.maps.y, uv + a, steps, 0.0f, none, taps).g) - rt_worn_of(m, face, rt_map(m.maps.y, uv - a, steps, 0.0f, none, taps).g),
+                                rt_worn_of(m, face, rt_map(m.maps.y, uv + b, steps, 0.0f, none, taps).g) - rt_worn_of(m, face, rt_map(m.maps.y, uv - b, steps, 0.0f, none, taps).g));
+    const float g00 = dot(way_a, way_a), g01 = dot(way_a, way_b), g11 = dot(way_b, way_b);
+    const float gram = g00 * g11 - g01 * g01;
+    const float texel = min(sqrt(g00) / max(texels.x * longer.x, 1e-6f), sqrt(g11) / max(texels.y * longer.y, 1e-6f));
+    const float2 rise = 0.5f * kWornRise * texel * climb;
+    const float3 up = way_a * (g11 * rise.x - g01 * rise.y) + way_b * (g00 * rise.y - g01 * rise.x);
+    return gram > 1e-6f * g00 * g11 ? normalize(face.ns - up / max(gram, 1e-30f)) : face.ns;
+}
 // `face` at the point, `uv` and `steps` the place and the footprint on its maps (rt_moved), `own_steps` the footprint on
 // the mesh's own coordinate (face.uv, before the draw moves it), `taps` rt_map's.
 RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float4 own_steps, uint taps) {
@@ -624,14 +663,17 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     // The corners' gains stand only where the record holds the paint they take out (pbr_pack.rs held_stops): paint in a
     // map comes out of a surface that reads no vertex colour too.
     const float3 look = pbr_srgb_decode(pbr_art(m.art, pbr_art_texel(m.detail, art.rgb), face.vertex)) * face.clean;
-    const float wetness = m.wet ? mask.g : 0.0f;
+    const bool worn = rt_is_worn(m);
+    const float top = worn ? rt_worn_of(m, face, mask.g) : 0.0f;
+    const float wetness = m.wet && !worn ? mask.g : 0.0f;
     p.alpha = art.a;
-    p.rough = lerp(saturate(m.s.roughness * mask.r), 0.08f, wetness);  // a film of water over it
+    p.rough = lerp(saturate(m.s.roughness * (worn ? 1.0f : mask.r)), 0.08f, wetness);  // a film of water over it
+    p.rough = lerp(p.rough, m.s.coat_roughness, top);
     p.metal = saturate(m.s.metalness * (m.wet ? 1.0f : mask.g));
     p.cavity = lerp(1.0f, mask.b, m.cavity);
     // Held whole, not by channel (pbr_within): the gain that takes painted shade out may lift a colour past what a surface
     // sends back, and a channel at a time that made Mario's face grey and a coin silver.
-    const float3 albedo = pbr_within(look * (1.0f - 0.35f * wetness), kShadeBaseMost);
+    const float3 albedo = pbr_within(lerp(look * (1.0f - 0.35f * wetness), kWornLight * lerp(pbr_luminance(look), look, kWornHue), top), kShadeBaseMost);
     const float3 f0 = pbr_within(rt_metal_f0(m, m.art_f0 ? look : m.s.f0), 1.0f);
     p.colour = lerp(albedo, f0, p.metal);
     const float3 clean_light = max(m.light.vertex_on_map, m.light.vertex_on_base) > 0.0f ? face.clean : one.rgb;
@@ -644,6 +686,9 @@ RtPaint rt_paint_at(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps,
     const float rise = sqrt(max(1.0f - dot(slope, slope), 0.01f));
     const bool flat_ = pbr_texture_index(m.maps.z) == kPbrNoTexture;
     p.ns = flat_ ? face.ns : normalize(t * slope.x + b * slope.y + face.ns * rise);
+    [branch] if (worn) {
+        p.ns = rt_worn_normal(m, face, uv, steps, own_steps, taps);
+    }
     const uint object_relief = g_items.Load(at + 64u);
     [branch] if ((object_relief & kRtObjectRelief) != 0u) {
         p.ns = rt_object_relief(at, object_relief, face.uv, own_steps, taps, face.ns);
