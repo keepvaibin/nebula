@@ -891,6 +891,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
     rt_looks_of(file, view, model.material_names, looks);
     // A crystal the game draws in two hulls (rt_near_hull): the near one takes the stone's look and record, the far one is left out.
     std::vector<std::uint32_t> stands_for(view.material_count, NEBULA_MODEL_NONE);
+#if defined(NEBULA_RT_HOST)  // the ray tracer's alone: a program without it (Direct3D 11) has no rt_records.h
     for (std::uint32_t far_ = 0; far_ < view.mesh_count; ++far_) {
         const auto& stone = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, far_);
         if (stone.material >= looks.size() || looks[stone.material].hidden || stands_for[stone.material] != NEBULA_MODEL_NONE ||
@@ -923,6 +924,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             }
         }
     }
+#endif
     meshes.resize(view.mesh_count);
     for (std::uint32_t m = 0; m < view.mesh_count; ++m) {
         const auto& mesh = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, m);

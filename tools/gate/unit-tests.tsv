@@ -161,6 +161,7 @@ unit/windows	galaxy_rt_bindings_tests
 unit/windows	galaxy_rt_caps_tests
 unit/windows	galaxy_rt_character_light_check
 unit/windows	galaxy_rt_character_light_check_tests
+unit/windows	galaxy_release_fps_tests
 unit/windows	galaxy_rt_colour_invariants_tests
 unit/windows	galaxy_rt_continuity_tests
 unit/windows	galaxy_rt_denoiser_tests

@@ -125,7 +125,12 @@ RtCoinLook rt_coin_look(RtMaterial m, float3 n, float3 view, float3 vertex) {
     const float painted = rt_coin_plain(m) ? saturate(max(vertex.r, max(vertex.g, vertex.b))) : 1.0f;
     const float corner = pow(painted, 1.6f);
     const bool violet = !rt_gold(m.s.f0);
-    const float even = violet ? 0.4f : 0.15f;  // of its light, from every side: violet mirrors little of what lies about it
+    // Of its light, from every side: violet mirrors little of what lies about it. A gold made to shine like a lamp (the Grand Star, past
+    // half the stage's white where a coin has two fifths) glows at its rims, and its middle stays the mirror it is: even all over, the
+    // light washed the mirror out.
+    const float lamp = saturate((max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)) - 0.5f) / 0.7f);
+    const float rim = 1.0f - saturate(dot(n, view));
+    const float even = violet ? 0.4f : 0.15f + lamp * (0.1f + 1.6f * rim * rim);
     const float shine = smoothstep(0.3f, 0.78f, turned) * corner;
     const float tone = corner * lerp(0.4f, 1.0f, smoothstep(-0.35f, 0.35f, turned));
     const float3 hue = m.s.f0 / max(max(m.s.f0.r, max(m.s.f0.g, m.s.f0.b)), 0.01f);

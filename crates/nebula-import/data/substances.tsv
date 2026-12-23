@@ -43,6 +43,7 @@ steel-brushed	metal	0.02 0.90	0.56 0.57 0.58	0.93 0.94 0.95	2.0	0.3	0.6			opaque
 iron	metal	0.02 0.90	0.53 0.51 0.49	0.85 0.83 0.80	2.0	0.45				opaque								cast and worn iron: cannons, hulls, screws, spikes
 gunmetal	metal	0.02 0.90	0.21 0.20 0.21		2.0	0.35				opaque								steel under a black oxide coat, only where the art or the owner makes a metal dark; the coat is magnetite, which reflects 20 to 22 % in air (https://webmineral.com/data/Magnetite.shtml)
 gold	metal	0.02 0.90	1.00 0.76 0.12	1.00 0.95 0.80	2.0	0.15				opaque								coins, crowns, trim; yellower than pure gold's 1.00 0.78 0.34, as the game paints it (255 225 20): under a blue sky a pure gold coin mirrors grey
+star-gold	metal	0.02 0.90	1.00 0.68 0.08	1.00 0.95 0.80	2.0	0.12				opaque							10 200	the Grand Star and the star in a glass ball: polished gold with a light of its own, warmer than the coins'
 silver	metal	0.02 0.90	0.97 0.96 0.91	0.99 0.99 0.98	2.0	0.15				opaque								silver trim, stars' mounts
 brass	metal	0.02 0.90	0.91 0.78 0.42	0.98 0.95 0.78	2.0	0.25				opaque								bells, airship fittings
 copper	metal	0.02 0.90	0.95 0.64 0.54	0.99 0.90 0.82	2.0	0.25				opaque								pipes, kettles

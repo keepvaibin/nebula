@@ -613,7 +613,8 @@ int main() {
             !std::filesystem::exists(settings_path) && read_text(aside) == overlong,
         "an overlong line gives the defaults and replaces the older .unreadable file");
 
-    write_text(settings_path, "input_mode=real_wiimote\n");
+    // A mode every platform takes: a real Wii Remote is read only where its link is built.
+    write_text(settings_path, "input_mode=controller\n");
 #if defined(_WIN32)
     HANDLE unreadable = CreateFileW(
         settings_path.c_str(), GENERIC_READ, 0u, nullptr, OPEN_EXISTING,
@@ -642,14 +643,14 @@ int main() {
         (void)chmod(settings_path.string().c_str(), 0644);
 #endif
         passed &= expect(
-            !load_threw && !saved_while_held && read_text(settings_path) == "input_mode=real_wiimote\n" &&
+            !load_threw && !saved_while_held && read_text(settings_path) == "input_mode=controller\n" &&
                 galaxy::get_runtime_input_mode_state().generation == after_unreadable.generation,
             "a held settings file does not stop the game, keeps the prior settings and is not written");
         // Once it can be read, the player's settings are taken and saves work again.
         passed &= expect(
             galaxy::save_runtime_settings_to_file() &&
-                galaxy::get_runtime_input_mode_state().mode == galaxy::RuntimeInputMode::RealWiimote &&
-                read_text(settings_path).find("input_mode=real_wiimote") != std::string::npos,
+                galaxy::get_runtime_input_mode_state().mode == galaxy::RuntimeInputMode::Controller &&
+                read_text(settings_path).find("input_mode=controller") != std::string::npos,
             "a settings file let go is read before the next save, and keeps the player's choice");
         galaxy::load_runtime_settings_from_file();
     }
