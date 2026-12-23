@@ -2012,7 +2012,7 @@ signature	only	substance	set	state	reason	seen on
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
 89ab5c8493eb63b6		eye		verified		unizobreak/Unizo_Eye_Mat +1
 89b38604706d85d1		panel	emission=300	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
-89b38604706d85d1	assemblyblockpartstimera/coreA_v	panel	emission=300 albedo=0.03,0.45,0.45	verified	the lit inside of the box round the bars: cyan and deeper than they are, its green stood through every face	assemblyblockpartstimera/coreA_v
+89b38604706d85d1	assemblyblockpartstimera/coreA_v	panel	emission=300 tint=1,0.68,1.65	verified	the lit inside of the box round the bars: its hue drawn to cyan, the shading painted on its corners kept; by one flat colour it stood as a glowing slab over the bars	assemblyblockpartstimera/coreA_v
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
 89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.3,0.85,1	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
