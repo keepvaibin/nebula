@@ -1339,7 +1339,7 @@ signature	only	substance	set	state	reason	seen on
 5d0fc47f22abbbc9		skin		verified		luiginpcmiddle/Face_v +2
 5d1fc5e195bac679		chitin		verified		koura/koura_1_v +1
 5d3b74cb27e12c31		painted-metal		verified		desertlanddownswitch/lambert7_v +1
-5d43825921820ee8		star	emission=400	verified		grandstar/FooMat
+5d43825921820ee8		gold	emission=28	verified	the Grand Star: polished gold with a little light of its own, as the coins are; as a star it showed the game's brown picture of it	grandstar/FooMat
 5d472c83ab448503		foam		verified		heavenlybeachplanetwater/ExFallMatSplash_v_x
 5d57b5a0275bee97		panel	emission=45	verified		sandcapsuleinsideplanet/LineDummyMat_v
 5d9208252f8d23fd		brick		verified		surfingracetutorialparts/Concrete_00_v
@@ -2824,7 +2824,7 @@ c1d6b92f9d4cf78f	foostar/lambert2_v	star	albedo=0.75,0.06,0.05 emission=400	veri
 c1d6b92f9d4cf78f	foostar/lambert2_v(2)	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	powerupfoo/GCapture	star	albedo=0.75,0.06,0.05 emission=400	verified	the Red Star: its colour was in its painted reflection; one plain colour on many models; this one's numbers are its own
 c1d6b92f9d4cf78f	straytico/FooMat	luma	albedo=0.6,0.6,0.65 emission=40	verified	a silver star: its colour was in its painted reflection; one plain colour on many models; on this one it is luma
-c1d6b92f9d4cf78f	tamakoro/FooMat	gold	f0=paint	verified	the star in the star ball: gold in the run from orange to yellow painted on its corners	tamakoro/FooMat
+c1d6b92f9d4cf78f	tamakoro/FooMat	gold	emission=28	verified	the star in the star ball: polished gold with a little light of its own, as the coins are	tamakoro/FooMat
 c1f4ddc6491517c7		star	emission=280	verified		invincibleluigi/EyeLid_v +33
 c1f6ca54be66caeb		chitin		verified		miniskullsharkgalaxy/lambert14_v +4
 c201eccda8ca763f		rock		verified		submarinevolcanosmallcolumn/NormalAirTower_v

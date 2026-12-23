@@ -567,6 +567,12 @@ bool a_gold_collectible_shows_its_own_colour() {
     ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_coin_metal(m.s.f0) ? rt_gold_glow(max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b)).xxx, m.s.f0) : rt_glow_shown(m.s.emission, w0.y);") &&
                      holds(material, "return f0.r > 2.0f * f0.b;"),
                  "a coin's metal (gold, or the violet of a purple coin) takes it, every other record its share of white (rt_glow_shown)");
+    // The Grand Star and the star in a ball are such golds, the first as bright as a lamp: it glows from every side and stays a mirror
+    // (past 0.99 of white any other thing is the game's own picture, which was brown), and a coin's two fifths stand as they were.
+    ok &= expect(holds(material, "- 0.5f) / 0.7f);") && holds(material, "const float even = violet ? 0.4f : 0.15f + 0.5f * lamp;"),
+                 "a gold past half the stage's white glows on all its sides, a coin by its lamp from above");
+    ok &= expect(holds(shader("rt_surface.hlsl"), "const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f :"),
+                 "a gold never shows the game's picture for the brightness of its own light");
     return ok;
 }
 

@@ -451,7 +451,8 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         // nor where it is a sky's (Melty Molten's two suns, whose smaller levels the game paints flat yellow).
         const bool lava = thick && rt_is_lava(m);
         class_ = lava ? kClassGloss : class_;
-        const float shines = lava || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));
+        // Nor is a gold with a light of its own, however bright: a mirror with that light over it (rt_coin_look).
+        const float shines = lava || m.gold || rt_lit_by_place(m) ? 0.0f : max(m.s.emission.r, max(m.s.emission.g, m.s.emission.b));
         const bool glows = shines >= kShowsItself || class_ == kClassEmissive;
         const bool sky = (w0.y & kItemSky) != 0u;
         const bool star = !sky && !second && rt_star(at);  // in every stage's light: the Grand Star's own light is in its painted shine

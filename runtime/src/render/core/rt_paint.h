@@ -130,6 +130,17 @@ enum class RtFadeDraw : std::uint32_t { Blended, Solid, Early };
     return !before_point && reached && (state & 0x3FFu) == 0u && (state & kStands) == kStands &&
            category >= NEBULA_CATEGORY_INDIRECT_MAP_OBJ && category <= NEBULA_CATEGORY_INDIRECT_PLANET;
 }
+// Whether the frame's copy a solid's program lays on it is a painted reflection, which the traced one stands for: nothing is seen through a
+// metal (`word3`: its record's word 3, metalness in bits 8-15). The Grand Star's gold reads that copy, and drawn at its place the game's
+// brown picture of it lay over the traced star. A solid that is no metal and shows the copy keeps its place.
+[[nodiscard]] constexpr bool rt_copy_is_shine(std::uint32_t word3) noexcept {
+    return (word3 >> 8u & 255u) >= 128u;
+}
+// The widest bound, units, that is still one lamp (rt_emitters.h kRtGlowMostRadius), and a metal's whose row gives it candela: the Grand
+// Star's is 480.
+[[nodiscard]] constexpr float rt_glow_lamp_most(float candela, std::uint32_t word3) noexcept {
+    return candela > 0.0f && rt_copy_is_shine(word3) ? 600.0f : kRtGlowMostRadius;
+}
 // The first pass after the tracer's point (`tracer_at`, the first NEBULA_PASS_OPAQUE_END) that is no more the scene the tracer shows: the
 // scene's end, another scene's beginning, the frame shown, or its depth cleared for what is drawn over it.
 [[nodiscard]] inline std::uint32_t rt_scene_reach(std::span<const NebulaFramePass> passes, std::uint32_t tracer_at) noexcept {

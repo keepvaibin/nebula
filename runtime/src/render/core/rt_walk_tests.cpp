@@ -1995,6 +1995,11 @@ bool a_whole_surface_is_drawn_before_the_tracers_point() {
                  "nor is one that is blended or writes no depth");
     ok &= expect(!rt_solid_ahead(kSolid, NEBULA_CATEGORY_CRYSTAL_BOX, false, true) && !rt_solid_ahead(kSolid, NEBULA_CATEGORY_BLOOM_MODEL, false, true),
                  "nor a crystal's body or a glow");
+    ok &= expect(rt_copy_is_shine(0xFFFFFF1Fu) && rt_copy_is_shine(0x00008000u), "the frame's copy on a metal is its painted reflection");
+    ok &= expect(!rt_copy_is_shine(0xFF800040u) && !rt_copy_is_shine(0x00007FFFu), "on any other thing it is what is seen through it");
+    ok &= expect(rt_glow_lamp_most(2500.0f, 0xFFFFFF1Fu) > 481.0f, "the Grand Star, 481 units from its middle to its points, is one lamp");
+    ok &= expect(rt_glow_lamp_most(2500.0f, 0xFF800040u) == kRtGlowMostRadius && rt_glow_lamp_most(-500.0f, 0xFFFFFF1Fu) == kRtGlowMostRadius,
+                 "what is no metal, or shines by its face's luminance, is one up to the lamps' own bound");
     // A frame as the game lists it: its solids, the point, its see-through things, the scene's end and what is drawn over the picture.
     std::array<NebulaFramePass, 7> passes{};
     const auto lists = [&passes](std::initializer_list<std::uint32_t> kinds) {
