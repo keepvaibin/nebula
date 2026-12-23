@@ -22,6 +22,7 @@
 
 namespace galaxy::render::core {
 
+inline constexpr std::uint32_t kRtProgramRecordOnly = 1u << 18u;  // of its first word: rt_measure.rs RTMT_PROGRAM_RECORD_ONLY
 inline constexpr std::uint32_t kRtProgramHeadWords = 28u;  // rt_measure.rs RTMT_PROGRAM_HEAD_BYTES / 4
 inline constexpr std::uint32_t kRtProgramStageWords = 5u;  // RTMT_STAGE_BYTES / 4
 inline constexpr std::uint32_t kRtProgramStagesMost = 16u;
@@ -380,6 +381,8 @@ inline bool rt_program_env_tint(const std::uint32_t* words, std::size_t count, s
 // brother's own), and no share of the old colours makes the new: its gain and base are fitted anew to the program over
 // its map's texels, at the brightness the cook lifted the record to. Every other record goes by rt_record_live, and so
 // does one whose change is one share of each channel (a fade), or whose vertex colour is on the gain or the base alone.
+// What a program for the record alone turns black, painted reflections and all, loses its shine too: the Observatory's
+// locked parts, black until the game gives them their light, still mirrored their sky as a dark grey.
 [[nodiscard]] pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count,
                                                    std::uint32_t env, const std::uint32_t* live) noexcept;
 
