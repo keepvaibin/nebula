@@ -157,6 +157,7 @@ float4 sun_ray(int2 pixel, bool second) {
         // Ultra, or the eye under water at any level: its beds take the sun through the waves overhead, their
         // caustics (caustic_there) with it (RTAAA-029: Beach Bowl's sand under water with none on High).
         if (rt_part(kPartSun) >= 3u || (g_more.z & 4096u) != 0u) {
+            g_sun_even = true;  // the lines of the waves are laid on after the filters (rt_apply.hlsl sun_lines)
             tint = let_through_from(from, toward, 200000.0f, a.on_water, first);
         }
         const bool dimmed = first >= 0.0f && dot(tint, float3(0.2126f, 0.7152f, 0.0722f)) < 0.05f;
