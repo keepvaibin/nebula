@@ -771,8 +771,8 @@ pub struct Overrides {
     /// A colour under the art's own (linear), for a grey picture whose colour the game gave by its coloured lights alone
     /// (ArtColour::over).
     pub under: Option<[f32; 3]>,
-    /// What the art's own colour is multiplied by (linear, 4 at most: a pale art under a dark base, the boss's egg), before `under`
-    /// (ArtColour::tinted).
+    /// What the art's own colour is multiplied by (linear, 16 at most: a pale art under a dark base, the boss's egg; bright
+    /// chrome whose art is dark, Space Junk's raft), before `under` (ArtColour::tinted).
     pub tint: Option<[f32; 3]>,
     pub through: Option<[f32; 3]>,
     /// The metal's reflectance is the art's colour.
@@ -842,7 +842,7 @@ impl Overrides {
                 "emission" => out.emission = number(0.0, 65408.0)?,
                 "albedo" => out.albedo = colour()?,
                 "under" => out.under = colour()?,
-                "tint" => out.tint = colour_to(4.0)?,
+                "tint" => out.tint = colour_to(16.0)?,
                 "through" => out.through = colour()?,
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
@@ -1187,6 +1187,9 @@ mod tests {
         assert!(rows("00000000000000aa\tcrate\trock\t\tverified\n").err().unwrap().what.contains("reason"));
         assert!(rows("00000000000000aa\t\tlead\t\tverified\n").err().unwrap().what.contains("no substance"));
         assert!(rows("00000000000000aa\t\trock\tshiny=1\tverified\n").err().unwrap().what.contains("no such setting"));
+        // A dark art is lifted to bright chrome by a tint of 14 (Space Junk's raft); past 16 it is a slip of the pen.
+        assert!(rows("00000000000000aa\t\trock\ttint=14.1,8.7,6.2\tverified\n").is_ok());
+        assert!(rows("00000000000000aa\t\trock\ttint=17,1,1\tverified\n").is_err());
         assert!(rows("aa\t\trock\t\tverified\n").is_err() && rows("00000000000000aa\t\trock\t\tmaybe\n").is_err());
     }
 

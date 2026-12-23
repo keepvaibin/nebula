@@ -1184,7 +1184,9 @@ fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
     // A colour its base alone holds (one plain metal, or `f0=paint`, a metal by the paint on its corners): the picture lies on that.
-    let flat = if flat.gain == [0.0; 3] { ArtColour { gain: flat.base, base: [0.0; 3], vertex_on_map: flat.vertex_on_base, ..flat } } else { flat };
+    // The game adds its reflection over the painted colour, so the picture's part has no corner paint: with it, the Gateway planets'
+    // seams, painted all but black, were black lines in the gold.
+    let flat = if flat.gain == [0.0; 3] { ArtColour { gain: flat.base, base: [0.0; 3], ..flat } } else { flat };
     let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
@@ -2676,12 +2678,14 @@ pub(super) mod tests {
             let shown = |texel: f64| f64::from(over.gain[k]) * texel + f64::from(over.base[k]);
             assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.7).abs() < 1e-5, "{over:?} {mean:?}");
         }
-        // A metal by its corners' paint keeps the paint under the picture, at the picture's mean the paint's own colour.
-        let (_, painted) = warp_picture(&laid, &ir.materials[0], own_by_paint([0.2; 3]), 3.0).expect("a picture warps");
-        let corner = own_by_paint([0.2; 3]).at([1.0; 3], [0.5; 3]);
-        let at = |by: f64| painted.at([0, 1, 2].map(|k| by * mean[k]), [0.5; 3]);
-        let (level, darker) = (at(1.0), at(0.9));
-        assert!((0..3).all(|k| (level[k] - corner[k]).abs() < 1e-4 && darker[k] < 0.8 * corner[k]), "{painted:?} {level:?} {darker:?} {corner:?}");
+        // A metal by its corners' paint: at white paint and the picture's mean its own colour, and where the paint is black the
+        // picture's own share of it is left, as the game's reflection is: a seam painted black is no black line.
+        let (_, painted) = warp_picture(&laid, &ir.materials[0], own_by_paint([0.2; 3]), 0.4).expect("a picture warps");
+        let whole = encoded(0.2);
+        for (paint, share) in [(1.0, 1.0), (0.5, 0.7), (0.0, 0.4)] {
+            let shown = painted.at([0, 1, 2].map(|k| mean[k]), [paint; 3]).map(encoded);
+            assert!(shown.iter().all(|v| (v - share * whole).abs() < 1e-3), "{painted:?} at {paint}: {shown:?}");
+        }
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();
         assert!(warp_picture(&laid, &none, flat, 1.0).is_none());
