@@ -1965,8 +1965,9 @@ private:
         unsigned width = 0u, height = 0u;
     };
     LightImage light_images_[2]{};
-    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to.
-    std::uint32_t traced_[2] = {rt::kNoImage, rt::kNoImage};
+    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to; and
+    // the guides' diffuse albedo, whose open sky that way fills.
+    std::uint32_t traced_[3] = {rt::kNoImage, rt::kNoImage, rt::kNoImage};
     std::uint64_t traced_frame_ = ~std::uint64_t{0};
     [[nodiscard]] bool light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index);
     void free_light_images(std::uint64_t frame_index) noexcept;

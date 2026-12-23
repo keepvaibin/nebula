@@ -226,6 +226,14 @@ bool ray_reconstruction_takes_linear_light() {
                  "no ray or one of no length: the surface's own motion, never 0 (R3)");
     ok &= expect(holds(guides, "rr_surface_motion(g_motion2.Load(here), at2, centre)") && !holds(guides, "g_specular_motion[id.xy] = float2(0.0f, 0.0f);"),
                  "the clear layer's guides take its own motion, the sky's the camera's");
+    // The sky, its dome's own draws and every surface that shows itself are finished pictures: the guides pass marks them, and the
+    // way to light, where all that is drawn over them is in the picture, puts that picture in as their albedo.
+    ok &= expect(holds(guides, "sky = named != 0u && (g_items.Load(g_at.x + (named - 1u) * kItemBytes + 4u) & kItemSky) != 0u;") &&
+                     holds(guides, "g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);") &&
+                     holds(guides, "g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));"),
+                 "a finished picture is marked, a lit surface and a clear layer are not");
+    ok &= expect(holds(boundary, "if (g_albedo[id.xy].a == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
+                 "a marked pixel's albedo is its own light, brought under 1");
     return ok;
 }
 
