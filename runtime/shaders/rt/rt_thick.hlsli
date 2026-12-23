@@ -26,9 +26,9 @@ inline uint thick_kind(uint height_word) {
     return (height_word & 0xFFFFu) == 0xFFFFu ? (height_word >> 16u) & 15u : kThickNone;
 }
 
-// What a kind is. The physics says what moves how (D:/NebulaWork/g7/notes/THICK-RESEARCH.md): in a thick liquid a hump shorter
-// than 2 pi (0.58 nu^2 / g)^(1/3) does not run as a wave but sinks where it stands, the longer ones first; so the swell here
-// rises and sinks in place, has no short waves, and is the slower the thicker. How high it is, is chosen to be seen.
+// What a kind is. From the physics (D:/NebulaWork/g7/notes/THICK-RESEARCH.md): in a thick liquid a hump shorter than
+// 2 pi (0.58 nu^2 / g)^(1/3) does not run as a wave but sinks where it stands, so the swell here has no short waves and rises
+// and sinks in place. How long its waves are, how slow and how high is chosen for the eye: slower the thicker, and slight.
 struct ThickKind {
     float relief;    // units from its hollows to its ridges
     float finest;    // the finest level of its picture the relief is read at: how round its ridges are
@@ -122,6 +122,25 @@ inline ThickLook thick_flat(ThickPlace p) {
     l.shade = 1.0f;
     l.slope_lost = 0.0f;
     return l;
+}
+
+// What the look does to the surface's own paint, after its maps are read at `l.uv`: colour linear. Dark matter alone: the game
+// draws its lines on flat layers over a black body; here they are the body's ridges, and it is as wet as slime.
+static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
+static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
+struct ThickPaint {
+    float3 colour;
+    float rough;
+};
+inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough) {
+    ThickPaint p;
+    p.colour = colour;
+    p.rough = rough;
+    if (thick_kind(word) == kThickDarkMatter) {
+        p.colour = lerp(kThickDarkBody, kThickDarkRidge, l.height * l.height);
+        p.rough = 0.16f;
+    }
+    return p;
 }
 
 // ---- The swell: seven waves that stand, each along a way of its own through the world, so that a floor, a wall and a ball
@@ -243,7 +262,7 @@ inline ThickSteps thick_steps(ThickPlace p) {
 }
 
 static const uint kThickLooks = 3u;       // how often the look is taken to the relief under it
-static const float kThickSlant = 0.42f;   // a grazing look moves over the relief no farther than this lets it (Welsh 2004)
+static const float kThickSlant = 0.42f;   // added to the look's slant: a grazing one moves over the relief no farther than this lets it
 static const uint kThickShadeSteps = 5u;
 
 template <typename Field>

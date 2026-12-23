@@ -633,8 +633,13 @@ struct RtThickField {
 };
 // The whole of a thick liquid's look for the hit being read (thick_look), as the surface pass has it: rt_apply.hlsl own_light.
 static bool g_thick_whole = false;
+// Which map that is: the colour's, or the one in the emission's place where the lines lie on another layer of the model
+// (materials.tsv thick=KIND:HOLLOW:RIDGE:PICTURE).
+uint rt_thick_map(RtMaterial m) {
+    return pbr_texture_index(m.maps.x) != kPbrNoTexture ? m.maps.x : m.maps.w;
+}
 bool rt_is_thick(RtMaterial m) {
-    return thick_kind(m.height) != kThickNone && pbr_texture_index(m.maps.x) != kPbrNoTexture;
+    return thick_kind(m.height) != kThickNone && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
 }
 bool rt_is_lava(RtMaterial m) {
     return rt_is_thick(m) && thick_is_lava(m.height);
@@ -666,7 +671,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     p.width = width;
     p.seconds = g_stage.z;
     RtThickField field;
-    field.map = m.maps.x;
+    field.map = rt_thick_map(m);
     field.alpha = thick_is_lava(m.height);
     ThickLook l = thick_seen(field, p, whole);
     l.normal = rt_eye_dir(l.normal);
@@ -813,10 +818,13 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             RtFace raised = f;
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
-            p.rough = rt_rough_with(p.rough, thick.slope_lost);
             if (rt_is_lava(m)) {
                 rt_paint_lava(m, thick, p);
                 h.glow_body = true;  // its crust takes light, its melt gives it
+            } else {
+                const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
+                p.colour = own.colour;
+                p.rough = rt_rough_with(own.rough, thick.slope_lost);
             }
         } else {
             p = rt_paint(at, m, f, steps);

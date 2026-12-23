@@ -1158,7 +1158,16 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
             Some([long(record, 32), long(record, 40)])
         };
-        let maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
+        let mut maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
+        // A thick liquid whose lines the game draws on another layer: their picture is in the emission's place, on the
+        // mesh's first coordinate and repeated. It must give no light there, and be one of the model's.
+        if let Some(name) = &row.set.thick_picture {
+            let picture = ir.textures.iter().find(|t| t.name == *name).and_then(|t| ir.records.get(t.record)).filter(|r| r.len() >= super::texture::HEADER);
+            let Some(picture) = picture.filter(|_| s.emission == [0.0; 3]) else {
+                bail!("{model}/{}: thick= names {name:?}, and the model has no such picture or the surface gives light", m.name);
+            };
+            (s.texture[3], maps[3]) = (texture_slot(0, 0, [1, 1]), Some([long(picture, 32), long(picture, 40)]));
+        }
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
