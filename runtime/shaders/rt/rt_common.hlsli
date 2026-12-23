@@ -115,7 +115,7 @@ struct RtLitPlace {
     float3 weight;
     uint set;
 };
-ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from g_glow.x) and the reservoirs' remap (g_kept.x)
+ByteAddressBuffer g_drops : register(t3);  // the emitters (48 bytes each, from g_glow.x), the strands' segments and the reservoirs' remap (g_kept.x)
 ByteAddressBuffer g_tiles : register(t4);  // the emitters' tiles (two uints a tile: first entry, how many) and entries
 Texture2D<float> g_depth_map : register(t5);
 Texture2D<uint2> g_item_map : register(t6);  // the pixel's item, from 1, and its triangle
@@ -1142,8 +1142,8 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     while (query.Proceed()) {
         const uint item = rt_hit_item(query.CandidateInstanceID());
         const uint at = g_at.x + item * kItemBytes;
-        if ((g_items.Load(at + 4u) & kItemAdds) != 0u) {
-            continue;
+        if ((g_items.Load(at + 4u) & kItemAdds) != 0u || (g_items.Load(at + 56u) >> 25u & 1u) != 0u) {
+            continue;  // light added, or a body that is a lamp of the list (word 14: a glowing ring, a halo): light throws no shadow
         }
         const uint class_ = g_items.Load(at + 44u) & 255u;
         float3 passes = float3(1.0f, 1.0f, 1.0f);
@@ -1285,7 +1285,17 @@ float3 emitter_way(uint shape) {
     n.xy += float2(n.x >= 0.0f ? -fold : fold, n.y >= 0.0f ? -fold : fold);
     return normalize(n);
 }
-#include "rt_tube.hlsli"
+#include "rt_strand.hlsli"
+RtSegment rt_segment(uint n) {  // after the emitters, 32 bytes each (rt_walk.cpp)
+    const uint at = g_glow.x + g_glow.w * 48u + n * 32u;
+    const float4 a = asfloat(RT_WIDE(g_drops, at)), b = asfloat(RT_WIDE(g_drops, at + 16u));
+    RtSegment segment;
+    segment.middle = a.xyz;
+    segment.half_ = a.w;
+    segment.way = b.xyz;
+    segment.share = b.w;
+    return segment;
+}
 // `self`: the slot whose lamps light nothing here (none: 0xFFFFFFFF). Its bit 31 set: the slot in its low bits is lit
 // by its lamps but those inside its body (shape bit 3 on a sphere, kRtShapeOwnBody: a being's own glow).
 static const uint kSelfOnlyOwnBody = 0x80000000u, kShapeOwnBody = 8u;
@@ -1304,19 +1314,15 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     }
     slot = g_drops.Load(emitter + 32u);
     const uint kind_word = g_drops.Load(emitter + 36u);
-    // A tube (rt_emitters.h kRtEmitterTube: a link of a glowing part's chain): its line's light (rt_tube.hlsli), its
-    // colour.w reaching half its length past its reach. `place`: the sphere at its brightest point for this face.
-    [branch] if ((kind_word & 0xFFFFu) == kRtEmitterTube) {
-        const float3 way = emitter_way(g_drops.Load(emitter + 40u));
-        const float half_ = float(kind_word >> 16u) * kRtTubeHalfStep;
-        const float3 middle = place.xyz - at;
-        const float s = dot(middle, way);
-        const float3 foot = middle - s * way;
-        const float reach = max(colour.w - half_, 0.0f);
-        const RtTubeLight tube = rt_tube_light(dot(foot, foot), dot(facing, foot), dot(facing, way), s, half_, place.w * place.w, reach * reach);
-        place.xyz += way * tube.at;
+    // A strand (rt_emitters.h kRtEmitterStrand: a glowing line): its whole line's light (rt_strand.hlsli), its colour.w reaching its bound
+    // past its reach. `place`: the sphere at its brightest point for this face.
+    [branch] if ((kind_word & 0xFFFFu) == kRtEmitterStrand) {
+        const uint shape = g_drops.Load(emitter + 40u);
+        const float reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, kind_word >> 16u, at, facing, place.w * place.w, reach * reach);
+        place.xyz = at + strand.to;
         const bool on_it = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
-        return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * tube.share;
+        return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * strand.share;
     }
     const bool beam = (kind_word & 0xFFFFu) == kRtEmitterBeam;
     const float beam_spread = beam ? float(kind_word >> 16u) * (1.0f / 4096.0f) : 0.0f;
@@ -1369,6 +1375,30 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
         return colour.rgb * (facing_it * beam_share);
     }
     return colour.rgb * rt_lamp_falloff(far2, place.w * place.w, colour.w * colour.w) * (facing_it * disc_cosine);
+}
+// What an emitter adds to the air at `at`, which faces no way: a lamp as if faced (its n.l 1), a strand's whole line. `toward` the way to it.
+float3 emitter_light_in_air(uint emitter, float3 at, out float3 toward, out float4 place, out uint slot) {
+    const float4 middle = asfloat(RT_WIDE(g_drops, emitter));
+    toward = middle.xyz - at;
+    const uint kind_word = g_drops.Load(emitter + 36u);
+    [branch] if ((kind_word & 0xFFFFu) == kRtEmitterStrand) {
+        place = middle;
+        slot = g_drops.Load(emitter + 32u);
+        const float4 colour = asfloat(RT_WIDE(g_drops, emitter + 16u));
+        if (dot(toward, toward) > colour.w * colour.w) {
+            return float3(0.0f, 0.0f, 0.0f);
+        }
+        const uint shape = g_drops.Load(emitter + 40u);
+        const float reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+        const RtStrandLight strand = rt_strand_air(shape & 0xFFFFu, kind_word >> 16u, at, place.w * place.w, reach * reach);
+        toward = strand.to;
+        place.xyz = at + strand.to;
+        return colour.rgb * strand.share;
+    }
+    // Facing the light: all of it. emitter_light takes a unit facing (its n.l); the way itself was the distance
+    // times n.l, every lamp in the air as many times too bright as it was units away.
+    const float far2 = dot(toward, toward);
+    return emitter_light(emitter, at, far2 > 1e-8f ? toward * rsqrt(far2) : float3(0.0f, 0.0f, 0.0f), 0xFFFFFFFFu, place, slot);
 }
 
 // ---- The surface images (rt_surface.hlsl writes them; every later pass reads them) ----

@@ -42,7 +42,7 @@ static const uint kSharcCells = 1048576u;                 // rt_backend.h kSharc
 #endif
 
 // Instance masks (rt_scene.h).
-static const uint kMaskOpaque = 1u;
+static const uint kMaskOpaque = 1u;  // every opaque draw; alone: a glowing line, seen and in no light's way
 static const uint kMaskBlended = 2u;
 static const uint kMaskParticles = 4u;  // the frame's particles (one instance, rt_walk.cpp): mirror_sprites alone asks for them
 static const uint kMaskSolid = 8u;
@@ -50,6 +50,8 @@ static const uint kMaskGlow = 16u;  // a glowing body: the rays that see and the
 static const uint kMaskCutout = 32u;
 static const uint kMaskSky = 64u;
 static const uint kMaskShadowOnly = 128u;  // a draw only the tracer sees: the sun's and the lamps' shadow rays alone
+// What a ray that sees meets of the opaque draws.
+static const uint kMaskSeen = kMaskOpaque | kMaskSolid | kMaskCutout | kMaskGlow;
 // Every draw's bit, the particles' not: a ray that meets whatever a draw left asks this, never 0xFF (rt_scene.h kMaskDraws).
 static const uint kMaskDraws = 0xFFu & ~kMaskParticles;
 // What an instance is (rt_scene.h), read back at a hit: bits kItemBits-23 of its id (rt_hit_kind).

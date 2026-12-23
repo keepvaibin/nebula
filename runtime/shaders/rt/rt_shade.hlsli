@@ -84,6 +84,7 @@ float rt_lum(float3 c) {
 }
 
 #include "rt_sampling.hlsli"
+#include "rt_strand_shine.hlsli"
 #if defined(NEBULA_RT_SHARC)
 #include "rt_sharc.hlsli"  // a thin sheet's far side's light (rt_rear_light)
 #endif
@@ -166,7 +167,7 @@ uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle
         }
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
-                       dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
+                       dome ? kMaskSky : kMaskSeen, item, triangle_, where_, far_)) {
             return dome ? 1u : 2u;
         }
     }
@@ -1448,6 +1449,31 @@ float3 rt_grid_light_whole(float3 at, float3 n, uint self, bool shadowed) {
     }
     return rt_grid_whole_end(g);
 }
+// A glowing line's highlight on a smooth clear face, over its colour (rt_strand_shine.hlsli, by shade_highlight's lobe).
+float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes lobes, float r2, float reach2) {
+    float3 sum = float3(0.0f, 0.0f, 0.0f), eye, foot, way;
+    rt_in_frame(n, v, n, eye, foot);
+    const float3 up = float3(0.0f, 0.0f, 1.0f);
+    const float r = sqrt(r2);
+    [loop] for (uint k = 0u; k < count; ++k) {
+        const RtSeen seen = rt_segment_seen(first + k, at);
+        const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
+        if (!(lit.share > 0.0f)) {
+            continue;
+        }
+        rt_in_frame(n, v, seen.foot, eye, foot);
+        rt_in_frame(n, v, seen.way, eye, way);
+        const float p = max(length(foot), 0.03f * r), x0 = atan2(lit.from, p), across = atan2(lit.to, p) - x0;
+        const uint pieces = rt_arc_pieces(across);
+        [loop] for (uint j = 0u; j < pieces; ++j) {
+            const float wide = across / float(pieces), low = x0 + wide * float(j), spread = r * cos(low + 0.5f * wide) / p;
+            const float rough = pbr_widened(m.rough, spread), alpha = rough * rough;
+            const RtPiece piece = rt_arc_piece(foot / p, way, p, eye, float2(alpha, alpha), low, wide, r2, reach2);
+            sum += shade_highlight(m, lobes, up, eye, piece.l, spread) * (piece.weight * r2 * seen.share / (2.0f * seen.half_));
+        }
+    }
+    return sum;
+}
 // The lights' highlights on a smooth clear face (water, a bubble, glass) at `at` (n toward the eye, v to it): each of
 // its grid cell's lights (at most kGridWhole) as a sphere of its own size by shade_highlight, its light square to it,
 // one shadow ray to it, through the water on the way where the eye is under it (rt_lamp_water). By the sun's glint
@@ -1472,17 +1498,32 @@ float3 rt_grid_glints(float3 at, float3 n, float3 v, ShadeMaterial m, ShadeLobes
     [loop] for (uint k = 0u; k < run.y; ++k) {
         const uint entry = g_tiles.Load(g_shade.grid.y + (run.x + k) * 4u);
         const uint index = entry & 0xFFFFu;
-        const float4 centre = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
-        const float3 to = centre.xyz - at;
+        float4 place = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u));
+        const uint kind_word = g_drops.Load(g_glow.x + index * 48u + 36u);
+        const bool line_ = (kind_word & 0xFFFFu) == kRtEmitterStrand;
+        float3 to = place.xyz - at, light, glint;
+        uint slot;
+        [branch] if (line_) {  // a glowing line: its own highlight, its shadow asked at its brightest place
+            light = rt_emitter_light(index, at, n, 0xFFFFFFFFu, place, slot);
+            to = place.xyz - at;
+            if (!(rt_lum(light) > 0.0f)) {
+                continue;
+            }
+            const float4 colour = asfloat(RT_WIDE(g_drops, g_glow.x + index * 48u + 16u));
+            const uint shape = g_drops.Load(g_glow.x + index * 48u + 40u);
+            const float line_reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
+            light = colour.rgb;
+            glint = rt_strand_glint(shape & 0xFFFFu, kind_word >> 16u, at, n, v, m, lobes, place.w * place.w, line_reach * line_reach);
+        }
         const float far_ = length(to);
         if (!(far_ > 1e-3f)) {
             continue;
         }
         const float3 l = to / far_;
-        float4 place;
-        uint slot;
-        float3 light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
-        const float3 glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        [branch] if (!line_) {
+            light = rt_emitter_light(index, at, l, 0xFFFFFFFFu, place, slot) * float(max(entry >> 16u, 1u));
+            glint = shade_highlight(m, lobes, n, v, l, place.w / far_);
+        }
         if (!(rt_lum(light * glint) > 0.0f)) {
             continue;
         }
@@ -2023,7 +2064,7 @@ RtLook rt_look(float3 from, float3 dir, float reach, float cone, uint clear_face
         float t = kept_t;
         bool met = kept_met;
         if (!resumed) {
-            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, t);
+            met = rt_closest(origin, dir, leg_reach, dome ? kMaskSky : kMaskSeen, item, triangle_, where_, t);
         }
         const bool in_water = g_look_under && !watered && !dome;
         const bool water_wanted = !dome && !watered && (in_water || (clear_faces != 0u && l.faces < clear_faces));
