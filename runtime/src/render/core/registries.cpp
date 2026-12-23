@@ -1058,6 +1058,10 @@ std::vector<Registries::MadeSurface> Registries::acquire_pictures([[maybe_unused
         std::copy(maps.images.begin(), maps.images.end(), images.begin());
         images[kRtMadeMap] = found.picture;
         one.surface = rt_surfaces().use_of(maps.model, material, images);
+        if (one.made.source_count == 1u && one.surface.record != RtRecordUse::kNoRecord && plain.record != RtRecordUse::kNoRecord &&
+            only_the_picture_differs(rt_surfaces().record(one.surface.record), rt_surfaces().record(plain.record))) {
+            one.clean_of = maps.images[static_cast<std::size_t>(std::countr_zero(found.sources))];
+        }
         out.push_back(one);
     }
 #endif
@@ -1072,6 +1076,28 @@ void Registries::give_pictures(const std::vector<MadeSurface>& made, std::vector
                 mesh.made = one.made;
             }
         }
+    }
+}
+
+void Registries::give_clean(const std::vector<MadeSurface>& made, GpuModel& model) {
+    for (const MadeSurface& one : made) {
+        if (one.clean_of != 0u) {
+            model.clean.emplace_back(one.clean_of, one.made.picture);
+        }
+    }
+}
+
+void Registries::note_picture([[maybe_unused]] std::uint32_t texture, [[maybe_unused]] const NebulaTextureImage& image) {
+    if constexpr (rt::kRtCompiledIn) {
+        if (const NebulaTexture* const record = image.format == NEBULA_TEXTURE_IMAGE ? nebula_texture_record(image.bytes) : nullptr) {
+            clean_pictures_.note(texture, record->image_id, record->name_hash);
+        }
+    }
+}
+
+void Registries::forget_picture([[maybe_unused]] std::uint32_t texture) {
+    if constexpr (rt::kRtCompiledIn) {
+        clean_pictures_.forget(texture);
     }
 }
 
@@ -1095,6 +1121,7 @@ std::uint32_t Registries::model_register(const void* file, std::uint32_t* first_
         std::vector<GpuMesh> meshes;
         read_model(file, view, model, meshes);
         give_pictures(pictures, meshes);
+        give_clean(pictures, model);
 
         // Its bytes are written before its meshes are told: the next list's hand-over takes them (take_ops, another thread),
         // and ray tracing builds their structures as they come, before any list draws them.
@@ -1247,6 +1274,7 @@ void Registries::restart(gpu::Device* device) {
     tables_.clear();
     tables_.resize(1u);
     released_lists_.clear();
+    clean_pictures_.clear();
 
     for (const auto& [id, live] : live_models_) {
         const NebulaModelView& view = live.view;
@@ -1255,6 +1283,7 @@ void Registries::restart(gpu::Device* device) {
         read_model(live.file, view, model, meshes);
         if (const auto made = model_pictures_.find(id); made != model_pictures_.end()) {
             give_pictures(made->second, meshes);  // the texture store made the pictures again under their ids
+            give_clean(made->second, model);
         }
         const Placed placed = view.geometry_size != 0u ? place(model_bytes(live.file, view)) : Placed{};
         place_model(id, live, std::move(model), meshes, placed);
@@ -1444,6 +1473,9 @@ void Registries::apply(RegistryOps& ops, std::uint64_t submitted_fence) {
         placed.tables.envelopes = placed.envelopes.data();
         placed.tables.mixes = placed.mixes.data();
         placed.tables.inverse_binds = reinterpret_cast<const float (*)[4]>(placed.inverse_binds.data());
+        for (const auto& [image, picture] : placed.clean) {
+            clean_pictures_.add(image, picture);
+        }
     }
     for (const auto& [id, mesh] : ops.meshes) {
         if (meshes_.size() <= id) {
@@ -1463,6 +1495,9 @@ void Registries::apply(RegistryOps& ops, std::uint64_t submitted_fence) {
                             model.arena_offset, model.arena_size});
         for (std::uint32_t m = 0; m < model.mesh_count; ++m) {
             meshes_[model.first_mesh + m].leaving = true;
+        }
+        for (const auto& [image, picture] : model.clean) {
+            clean_pictures_.remove(image, picture);
         }
     }
     for (const std::uint32_t id : held_freed_meshes_) {
