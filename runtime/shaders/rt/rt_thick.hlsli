@@ -162,11 +162,10 @@ static const float kThickHoneyHalf = 50.0f;  // units: half as deep as the comb'
 static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
 static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
 // Honey is no painted card: the deeper it is the darker and redder its amber (its blue goes first, then its green: Beer and
-// Lambert's law on the picture's colour), light gold where it runs thin at the rim, with a soft light on its humps.
-static const float3 kThickHoneyThin = float3(1.02f, 1.45f, 6.0f);
-static const float3 kThickHoneyTakes = float3(0.30f, 1.25f, 2.6f);
+// Lambert's law on the picture's colour), the picture's own gold where it runs thin at the rim, with a soft light on its humps.
+static const float3 kThickHoneyTakes = float3(0.04f, 0.18f, 1.5f);
 static const float3 kThickHoneySheen = float3(1.0f, 0.86f, 0.52f);
-static const float kThickHoneySheenMost = 0.5f;
+static const float kThickHoneySheenMost = 0.10f;
 // How deep it is from the shape the art gives it: a cell's honey is a pillow, its normals upright in the middle and leaning
 // out toward the wall. A flat sheet is deep all over.
 inline float thick_crown(ThickPlace p) {
@@ -194,7 +193,7 @@ inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough
     }
     if (thick_kind(word) == kThickHoney) {
         const float3 through = float3(exp(-kThickHoneyTakes.x * l.deep), exp(-kThickHoneyTakes.y * l.deep), exp(-kThickHoneyTakes.z * l.deep));
-        const float3 amber = colour * kThickHoneyThin * through;
+        const float3 amber = colour * through;
         p.colour = lerp(float3(saturate(amber.x), saturate(amber.y), saturate(amber.z)), kThickHoneySheen, kThickHoneySheenMost * l.sheen);
         p.rough = 0.12f;
     }

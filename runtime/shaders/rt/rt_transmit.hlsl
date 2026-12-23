@@ -78,12 +78,9 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // 0) over its first chord inside. A solid met inside it before its far face (a coin, Star Bits, a mushroom, Mario in a
 // cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn (a cut stone's facets each turn it
 // its own way: bent whole the thing inside broke into shreds across the facets).
-// A cut stone takes its record's tint keep of its hue (its cast's brightest channel whole) from what passes, once over
-// its way: whatever its size and however often the light turns inside (kGemTint where the record gives none). A clear
-// crystal's row keeps 0.12: white comes through with 0.9 of its light and its hue moved by under 0.06, so what it holds
-// is seen in its own colours (owner 12-17, 12-22). At a box's 0.6, taken 2.5 times for a look through and again at
-// every turn inside, white came through Gusty Garden's Star Bit crystal as 0.03 0.89 0.47: a green stone.
-static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemTint = 0.12f;
+// A cut stone takes its item's tint of its hue (rt_records.h rt_gem; its cast's brightest channel whole) from what passes, once over its
+// way: whatever its size and however often the light turns inside.
+static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f;
 // A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
 // Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
@@ -142,6 +139,13 @@ static const float kUnderLow = 0.3f;
 // pixel's own angle, the same at 1440p and 4K.
 static const float kConeTurnPixels = 8.0f;
 static const float kGlassPale = 0.35f, kGlassDyed = 0.7f;  // glass art's saturation as displayed (transmit_filter)
+// A gem's hue, pure: its colour's brightest channel whole and its darkest taken out, so that every gem's tint is as strong as the
+// next one's however pale its paint is; a grey one has none.
+float3 gem_hue(float3 colour) {
+    const float high = max(colour.r, max(colour.g, colour.b)), low = min(colour.r, min(colour.g, colour.b));
+    const float spread = (high - low) / max(high, 0.002f);
+    return clamp(lerp(float3(1.0f, 1.0f, 1.0f), (colour - low) / max(high - low, 1e-4f), smoothstep(0.03f, 0.15f, spread)), 1e-4f, 1.0f);
+}
 // The filter colour a clear thing passes, in linear light at its own thickness (`layer`: the clear layer's colour at
 // the pixel, rt_surface.hlsl g_base). The record's configured tint where the review or its family gives one (item
 // word 15 bits 0-7, the tint keep: a crystal's or a glass sphere's cast, 0.55 0.88 1.0) and the game's live paint is
@@ -1118,6 +1122,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // bends by the facet's own normal, one way across the facet and another across the next, as a cut gem's. By the
     // smooth normal the crystals bent the view as a lens, the Star Bits inside smeared across the faces.
     const bool crystal = kMeetsGlass && klass == kClassGlass && ior >= 1.7f;
+    const bool dyed = crystal && (g_items.Load(at + 60u) & 255u) >= 240u;  // core::kRtGemDyed: it holds nothing
     // A solid body of glass of water's index (not a film: thicker than kThinGlass; not an air body or ice by its index):
     // water held in glass, a water globe (rt_clear.hlsl clear_mode reads it as glass), a lens of water.
     const bool water_body = kMeetsGlass && klass == kClassGlass && abs(ior - kRtWaterIor) < 0.015f && thickness >= kThinGlass;
@@ -1408,7 +1413,8 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 look_from = first && way_kind == kWayWater ? above
                                      : kMeetsGlass && way_kind == kWayBody && !solid ? from + out_normal * s.skin
                                                                       : from;
-            const float look_reach = !solid || !own_met ? kSeenReach
+            const float look_reach = dyed && solid ? 0.0f
+                                     : !solid || !own_met ? kSeenReach
                                      : way_kind == kWayWater ? own_far + 2.0f * to_surface
                                                              : own_far;
             // A crystal's first look inside, for a solid it holds: along the eye's way bent kGemInteriorBend of the
@@ -1851,21 +1857,24 @@ void transmit_pixel(uint3 id, bool lone) {
             const float gem_body = (gem || ice) && !air_bubble ? rt_optics(at).body : 0.0f;
             // A slab's is clear to its far wall, tinted by the way alone: its milky light lies in its facets (rt_clear.hlsl).
             const bool ice_own = ice && gem_body < kIcePainted;
-            // A cut stone's way counts once over, however long.
-            const float way = crystal ? min(inside, body_thick) : inside;
+            // A cut stone's way counts once over, long or short: one tint for every crystal, whatever its size.
+            const float way = crystal ? body_thick : inside;
             const float scatter_w = ice_own ? 0.0f : (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
-            const float record_keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
-            const float keep = record_keep > 0.0f ? record_keep : kGemTint;
+            const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
             const float3 placed_cast = colour * saturate(placement);
-            const float3 cast = !crystal ? colour : clamp(placed_cast / max(max(placed_cast.r, max(placed_cast.g, placed_cast.b)), 0.002f), 1e-4f, 1.0f);
+            // A gem whose row and record give it no hue takes the game's paint at the pixel (a Star Bit that fades).
+            const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
+            const float3 dye = cast_high - cast_low < 0.05f * cast_high ? rt_clear_body_art(at, g_layer_base.Load(here)) : placed_cast;
+            const float3 cast = crystal ? gem_hue(dye) : colour;
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
             // what lights it inside.
             // A creature of ice (half a body or more) is ice of its own paint, what its bubbles send back over it.
-            const float3 own_art = scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
+            const float3 own_art = crystal ? 0.9f * cast : scatter_w > 0.0f ? rt_clear_body_art(at, g_layer_base.Load(here)) : float3(1.0f, 1.0f, 1.0f);
             const float3 own_body = ice ? ice_out(ice_body(kIceSeenBack)) * max(own_art, kIcePaintLeast) : own_art;
-            const float3 own = scatter_w > 0.0f ? own_body * gem_in_scatter(s.at, n_eye, look, sun_v) : float3(0.0f, 0.0f, 0.0f);
+            // A dyed gem shines a little of itself, as it does to every other ray (core::rt_gem): in open space nothing else shows its hue.
+            const float3 own = scatter_w > 0.0f ? own_body * (gem_in_scatter(s.at, n_eye, look, sun_v) + (dyed ? 1.0f : 0.0f)) : float3(0.0f, 0.0f, 0.0f);
             // Trapped light (turned back inside on its last segment, its chords counted in `inside`): what comes round
             // to it off the stone's rim, the sky's mean (a bounce has no one direction; by the sky along its last way one
             // colour of a crystal's three, trapped where the others left, stood out in red wedges), seen through the

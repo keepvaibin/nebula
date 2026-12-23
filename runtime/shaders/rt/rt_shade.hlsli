@@ -2181,7 +2181,7 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
         const uint at = g_at.x + item * kItemBytes;
         const uint class_ = g_items.Load(at + 44u) & 255u;
         const bool adds = (g_items.Load(at + 4u) & kItemAdds) != 0u;
-        if (!adds && class_ != kClassGlass && class_ != kClassTranslucent && !rt_shell_paints(at)) {
+        if ((!adds && class_ != kClassGlass && class_ != kClassTranslucent && !rt_shell_paints(at)) || rt_gem_solid(at)) {
             continue;
         }
         s.item[s.n] = item;

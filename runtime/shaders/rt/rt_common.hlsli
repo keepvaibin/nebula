@@ -950,6 +950,11 @@ float rt_clear_ior(uint at) {
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
     return ior_bits != 0u ? 1.0f + float(ior_bits) / 100.0f : 1.5f;
 }
+// A gem the game draws solid (core::rt_gem: glass, its tint whole): every ray meets it as a solid, and
+// none that walks the blended draws meets it again.
+bool rt_gem_solid(uint at) {
+    return (g_items.Load(at + 44u) & 255u) == kClassGlass && (g_items.Load(at + 60u) & 255u) == 255u && rt_clear_ior(at) >= 1.7f;
+}
 // Falling water (hit_record.rs CLEAR_FALL): a clear sheet at water's own index and roughness, 1.33 and 0.03 (item
 // word 15's index bits 33, word 11's roughness byte 8, as code-drawn water's); a bubble's film is 0.02.
 bool rt_clear_fall(uint at) {
@@ -1169,6 +1174,9 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         const uint at = g_at.x + item * kItemBytes;
         if ((g_items.Load(at + 4u) & kItemAdds) != 0u || (g_items.Load(at + 56u) >> 25u & 1u) != 0u) {
             continue;  // light added, or a body that is a lamp of the list (word 14: a glowing ring, a halo): light throws no shadow
+        }
+        if (rt_gem_solid(at)) {
+            continue;
         }
         const uint class_ = g_items.Load(at + 44u) & 255u;
         float3 passes = float3(1.0f, 1.0f, 1.0f);

@@ -171,18 +171,24 @@ private:
 // keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
 std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
 
-// Item word 12 (RtLook::colour) of a clear gem (look class glass, index 1.7 up: `index` is item word 15) whose row gives
-// no colour of its own, only a plain grey way through, and whose record is all colour and no map: the hue the game gives
-// this draw, the record's gain, at its brightest channel whole. A Star Bit's colour is set at run time and stands in its
-// record alone; by the row's grey every Star Bit was grey, seen directly and through a crystal. Any other: `colour`.
-std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept;
+// The one rule for every crystal and jewel of the game (glass of the gem substance's index, kRtGemLeast hundredths over 1, up): cut
+// stone of index 1 + kRtGemIndex / 100, `tint` of the hue in what passes through it once (rt_transmit.hlsl) and `body` of the light
+// scattered inside it in that hue. A gem the game draws over what is behind it is clear: a tint that is seen and no more, what it holds
+// in its own colours. One the game draws solid (a Star Bit, a door's jewel), or whose row keeps half its hue or more (a Star Bit that
+// fades), is dyed through, and a little is seen through it. A solid one's tint is 255 of 255, the mark the shaders know it by.
+struct RtGemLaw {
+    float tint, body;
+};
+inline constexpr RtGemLaw kRtGemClear{0.45f, 0.25f}, kRtGemDyed{0.95f, 0.55f};
+inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
-// A clear gem the game draws solid (glass of the gem substance's index 1.55 up, of a hue or painted by its art: a Star Bit,
-// floating or in a crystal, or a door's jewel; drawn solid, so nothing is traced through it) is a polished stone of its colour, shining
-// with a little of its own light; the caller then gives it the painted class under a clear coat. As solid glass it took
-// no colour from anything: every Star Bit was a grey pebble.
-// True where `record` was made so.
-bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept;
+// Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.
+[[nodiscard]] bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept;
+
+// A gem's item words 12 (its colour: the row's, or the hue the game gives this draw, which stands in the record's gain alone: a Star
+// Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its
+// colour with a little of its own light, and `record` is made so; the eye sees it through the clear layer.
+void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept;
 
 // The records of a frame, each once.
 class RtRecordList {

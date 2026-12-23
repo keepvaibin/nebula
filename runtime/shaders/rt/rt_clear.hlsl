@@ -81,6 +81,13 @@ float3 glass_surround(float3 dir, float3 n) {
                         (1.0f - floor_) * (kGlassFill * smoothstep(-0.4f, 0.9f, high) + kGlassStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f));
     return max(g_sun_light.rgb, 0.0f) * light * glass_empty_sky(dir);
 }
+// A ball or a bell of glass gathers the light of the whole place into its rim: past kRimFrom of the cosine to the eye it mirrors, by
+// its Fresnel share, at least a white thing (kRimWhite) in the stage's own light. A flat pane has no rim and a cut
+// stone's edge is none: by how its normal turns.
+static const float kRimWhite = 1.0f, kRimFrom = 0.8f;
+float3 glass_rim(float c, float turn, float3 light) {
+    return (kRimWhite * rt_lum(light) * saturate(1.0f - c / kRimFrom) * smoothstep(0.0002f, 0.001f, turn) * (1.0f - smoothstep(0.05f, 0.1f, turn))).xxx;
+}
 static const float kWaterGlint = 0.03f, kGlassGlint = 0.02f, kCrystalGlint = 0.015f;
 // The polished skin's roughest (crystal and clear glass: a row's roughness held to it; ice's frost is its own).
 static const float kPolishedMost = 0.025f;
@@ -383,14 +390,15 @@ void clear_pixel(uint3 id, bool lone) {
     // A fall's mirror always traced: its Fresnel share swings with each rib, and cut by R1 a pixel's mirror went from
     // traced to the sky's mean and back as the ribs ran down (popping slats under the lip).
     const bool mirror_traced = !water || cut.trace_reflection || !cut.trace_refraction;
-    const float mirror_cone = abs(g_ray.x) + min(2.0f * mirror_normals_turn(int2(id.xy), item, s.smooth_), kMirrorConeTurns * abs(g_ray.x)) +
+    const float turn = mirror_normals_turn(int2(id.xy), item, s.smooth_);
+    const float mirror_cone = abs(g_ray.x) + min(2.0f * turn, kMirrorConeTurns * abs(g_ray.x)) +
                               0.5f * g_material.Load(here).r;
     RtLook l = (RtLook)0;
     if (mirror_traced) {
-        g_look_eye = mode == kOpticIce;  // a true mirror shows the sky the eye sees: the lighting sky's grey glow lay on all ice as milk
+        g_look_eye = crystal || mode == kOpticGlass || mode == kOpticIce || mode == kOpticFilm;  // the sky as drawn: the lighting sky's fill lay as milk over every clear skin
         l = rt_look(mirror_from, dir, kMirrorReach, mirror_cone, kClearFaces, true);
+        g_look_eye = false;
     }
-    g_look_eye = false;
     g_look_under = false;
     g_look_shells = false;
     g_look_shells_own = 0xFFFFFFFFu;
@@ -410,11 +418,12 @@ void clear_pixel(uint3 id, bool lone) {
         r = mirror_sprites(mirror_from, dir, l.met ? l.far_ : kMirrorReach, mirror_cone, r);
     }
     if ((crystal || mode == kOpticGlass || mode == kOpticFilm) && !under_look && !l.hit) {
-        // First the sky the player sees there, as the opaque mirrors take it; the studio light only where that is darker.
-        // A soap film's takes the drawn sky alone: by the lighting sky a bubble against a bright day mirrored it dimmer
-        // than what is seen through it, and its rim was lost.
+        // First the sky the player sees there; the studio light only where that is darker, and none on a soap film.
         const float3 studio = mode == kOpticFilm ? float3(0.0f, 0.0f, 0.0f) : glass_surround(dir, n);
-        r = max(r, max(rt_environment_sky(g_wrap, dir, kGlassGlint), studio));
+        r = max(r, max(rt_sky_picture_by(g_wrap, dir), studio));
+    }
+    if ((crystal || mode == kOpticGlass) && !under_look) {
+        r = max(r, glass_rim(c, turn, sun + sky) * (crystal ? sqrt(rt_clear_art(at)) : float3(1.0f, 1.0f, 1.0f)));  // a crystal's in its pale hue
     }
     if (water && !rt_eye_under() && ring_on_rail(ring)) {
         r = channel_water(r, rt_sky_mean());
