@@ -516,26 +516,30 @@ mod tests {
         }
     }
 
-    /// Each rule of the effect parser. A pack's table (`partial`) may leave a luminance out; a whole table may not.
-    /// No bubble of the game is left unclassed: an effect named for one (Bubble, or the Japanese Awa and Shabon) says
-    /// whether the tracer draws it as a sphere (bubble) or as the game's sprite (flat).
+    /// No bubble of the game is left unclassed: an effect made of bubbles (particles_substances.tsv, which names every
+    /// effect of the game) or named for one (Bubble, or the Japanese Awa and Shabon) has a row in rt_effects.tsv that
+    /// says whether the tracer draws it as a sphere (bubble, film) or as the game's sprite (flat).
     #[test]
     fn every_effect_named_for_a_bubble_has_its_shape() {
-        let text = include_str!("../../data/rt_effects.tsv");
-        let mut rows = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
+        let table = |text: &'static str| text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
+        let mut rows = table(include_str!("../../data/rt_effects.tsv"));
         let head = rows.next().expect("a header");
-        let (name, shape) = (head.iter().position(|c| *c == "effect").unwrap(), head.iter().position(|c| *c == "shape").unwrap());
-        let unclassed: Vec<&str> = rows
+        let column = |want: &str| head.iter().position(|c| *c == want).unwrap();
+        let (name, shape) = (column("effect"), column("shape"));
+        let classed: std::collections::HashSet<&str> = rows.filter(|row| row.get(shape).is_some_and(|s| !s.is_empty())).map(|row| row[name]).collect();
+        let unclassed: Vec<&str> = table(include_str!("../../data/particles_substances.tsv"))
+            .skip(1)
             .filter(|row| {
-                let n = row[name];
-                (n.contains("Bubble") || n.contains("Shabon") || (n.contains("Awa") && !n.contains("Away")))
-                    && row.get(shape).is_none_or(|s| s.is_empty())
+                let n = row[0];
+                row.get(1) == Some(&"bubbles") || n.contains("Bubble") || n.contains("Shabon") || (n.contains("Awa") && !n.contains("Away"))
             })
-            .map(|row| row[name])
+            .map(|row| row[0])
+            .filter(|n| !classed.contains(n))
             .collect();
         assert!(unclassed.is_empty(), "bubble effects with no shape: {}", unclassed.join(", "));
     }
 
+    /// Each rule of the effect parser. A pack's table (`partial`) may leave a luminance out; a whole table may not.
     #[test]
     fn an_effect_table_with_a_fault_is_refused_naming_its_file_and_line() {
         let head = "# lights\neffect\tclass\tluminance\tbehaviour\n";
