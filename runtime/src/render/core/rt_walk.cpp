@@ -3,6 +3,7 @@
 // RtWalk (rt_walk.h): ray tracing's frame graph. Nothing here runs, allocates or calls the back end unless rt_active().
 #include "render/core/rt_walk.h"
 #include "render/core/frame_core.h"
+#include "render/core/rt_paint.h"
 
 #include "galaxy/benchmark.h"
 #include "galaxy/game_step.h"
@@ -209,15 +210,15 @@ constexpr bool sun_chain(const RtNode& node) noexcept {
             node.shader == RtShader::SunBlur);
 }
 // A node a plan with raw signals leaves out (RtPlan::raw) besides the denoiser's own and what reads its pictures
-// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), and the
-// clear layer's where the outside denoiser takes that layer too.
+// (rt_takes_denoised): the sun's filter, whose every pixel would be copied through (sun-raw traces into its last image), the bounce that
+// reads that filter's first image (indirect-raw reads the last), and the clear layer's where the outside denoiser takes that layer too.
 constexpr bool raw_drops(const RtNode& node, bool clear_apart) noexcept {
     if (node.guides) {
         return false;
     }
     switch (node.shader) {
     case RtShader::Sun: return !node.clear;
-    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: return true;
+    case RtShader::SunTiles: case RtShader::SunTime: case RtShader::SunBlur: case RtShader::Indirect: return true;
     case RtShader::ClearTime: return !clear_apart;
     default: return false;
     }
@@ -1412,6 +1413,19 @@ std::array<std::uint32_t, RtWalk::kSpriteHeadWords> RtWalk::sprite_head(const st
     return head;
 }
 
+void RtWalk::keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
+                               const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced) {
+    for (std::size_t from = 0; from < bubbles.size();) {
+        const std::uint32_t draw = bubbles[from].first;
+        const bool left = std::none_of(traced.begin(), traced.end(), [draw](const auto& one) { return one.first == draw; });
+        for (; from < bubbles.size() && bubbles[from].first == draw; ++from) {
+            if (left) {
+                sprites.push_back(bubbles[from].second);
+            }
+        }
+    }
+}
+
 void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
     if (frame_sprites.empty() && !particles_live_) {
         return;  // none now and none to collapse
@@ -2393,7 +2407,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.landing_cue ? kRtLandingCue : 0u) |
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
                   (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
-                  (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold_water(in.items) ? kRtHasWater : 0u);
+                  (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold_water(in.items) ? kRtHasWater : 0u) |
+                  (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u) | (rt_items_hold_bubbles(in.items) ? kRtHasBubbles : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];
@@ -2604,9 +2619,10 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
             }
             if (node.shader == RtShader::Indirect) {
                 // g_pass.y the mode; z bit 0 the reservoirs of the walk before, 1 its light on the screen (DiffuseOut), 2 the dome's counts,
-                // 3 half the pixels; w the shading frame; the values this frame's eye from the frame before's.
+                // 3 half the pixels, 4 this frame's sun as traced is there to read; w the shading frame; the values this frame's eye from the
+                // frame before's.
                 pc.pass[1] = indirect_mode;
-                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u);
+                pc.pass[2] = (indirect_history ? 1u : 0u) | (denoised_history ? 2u : 0u) | 4u | (indirect_halved ? 8u : 0u) | (takes(8u) ? 16u : 0u);
                 pc.pass[3] = shade_at;
                 std::memcpy(pc.value, in.eye_from_before, sizeof(pc.value));
             } else if (node.shader == RtShader::Reflect) {

@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+// The paint a surface wears: which of the game's blended draws are a marking on the surface under them, how each lies there and how much
+// of it that covers. rt_glue.cpp puts it in the item table; rt_shade.hlsli rt_paint_layers lays it.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include <nebula_game_api.h>
+#include <nebula_model.h>
+#include "render/core/rt_program_tint.h"
+#include "render/core/rt_walk.h"
+
+namespace galaxy::render::core {
+
+// Paint a surface wears: a marking the game lays over a finished surface as a mesh of its own, blended, a few units off it (the white
+// landing rings and blue stripes of Dreadnought's flight deck, the grass over a planet's stone, the cracks in Freezeflame's ice).
+// Drawn before the tracer's point, in its own light, it lay under the traced picture and was seen nowhere. The tracer lays it on the
+// surface itself, before any light (rt_shade.hlsli rt_paint_layers): over it, times it or added to it, as its own blend does, by
+// its cover. A rule by what the draw is: blended so, depth tested and in colour, before the point, of a class that takes light, no
+// site's shader; and a stain (times) of the translucent class too, which gives nothing of its own.
+enum class RtPaintBlend : std::uint32_t { None, Over, Times, Plus };
+[[nodiscard]] constexpr RtPaintBlend rt_paint_blend(std::uint32_t state, std::uint32_t look_class, bool before_point, bool site) noexcept {
+    const std::uint32_t from = state >> 2u & 15u, to = state >> 6u & 15u;
+    constexpr std::uint32_t kSeen = 1u << 10u | static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE);
+    if (!before_point || site || (state & 3u) != NEBULA_BLEND_ADD || (state & kSeen) != kSeen) {
+        return RtPaintBlend::None;
+    }
+    const bool lit = look_class <= 2u || look_class == 7u;  // dielectric, gloss, metal, painted (rt_frame.hlsli kClass*)
+    if ((from == NEBULA_FACTOR_DST_COLOR && to == NEBULA_FACTOR_ZERO) || (from == NEBULA_FACTOR_ZERO && to == NEBULA_FACTOR_SRC_COLOR)) {
+        return lit || look_class == 8u ? RtPaintBlend::Times : RtPaintBlend::None;
+    }
+    if (!lit) {
+        return RtPaintBlend::None;
+    }
+    if (from == NEBULA_FACTOR_SRC_ALPHA && to == NEBULA_FACTOR_INV_SRC_ALPHA) {
+        return RtPaintBlend::Over;
+    }
+    return to == NEBULA_FACTOR_ONE && (from == NEBULA_FACTOR_SRC_ALPHA || from == NEBULA_FACTOR_ONE) ? RtPaintBlend::Plus : RtPaintBlend::None;
+}
+// Whether that blend weighs the paint by its alpha; if not, its cover is whole.
+[[nodiscard]] constexpr bool rt_paint_weighed(std::uint32_t state) noexcept { return (state >> 2u & 15u) == NEBULA_FACTOR_SRC_ALPHA; }
+// How much a draw of the colour program `words` (rt_measure.rs program: its head and stages, `count` words) covers of what is under it: the
+// alpha it ends with x 255, a byte each where its picture's alpha and its corners' are 0 0, 1 0, 0 1 and 1 1, the lowest byte first, the
+// draw's values from `live` (rt_glue.cpp rt_program_live, or null) over the file's. The stages take it from the picture, the corners, a
+// register and a constant in any mix: a landing ring from picture times corners, a crack from its material's alone. They multiply and
+// mix, so between the four it runs straight in each. No program: its picture's alpha.
+[[nodiscard]] inline std::uint32_t rt_paint_cover(const std::uint32_t* words, std::size_t count, std::uint32_t env, const std::uint32_t* live) {
+    constexpr std::uint32_t kPicture = 4u, kCorners = 5u, kZero = 7u;  // a stage's alpha inputs (rt_program_evaluate alpha_input)
+    const std::uint32_t stages = words != nullptr && count >= kRtProgramHeadWords ? std::min(words[0] & 255u, kRtProgramStagesMost) : 0u;
+    const std::size_t size = kRtProgramHeadWords + std::size_t{stages} * kRtProgramStageWords;
+    if (stages == 0u || count < size) {
+        return 0xFF00FF00u;
+    }
+    std::uint32_t cover = 0u;
+    for (std::uint32_t k = 0; k < 4u; ++k) {
+        // The program with that input at 0; rt_program_evaluate holds each at 1.
+        std::uint32_t with[kRtProgramHeadWords + kRtProgramStagesMost * kRtProgramStageWords];
+        std::copy_n(words, size, with);
+        for (std::uint32_t i = 0; i < stages; ++i) {
+            std::uint32_t* const s = with + kRtProgramHeadWords + std::size_t{i} * kRtProgramStageWords;
+            const std::uint32_t channel = s[0] >> 8u & 255u, n = channel == 1u || channel == 5u ? 1u : 0u;
+            const bool of_corners = (words[19] >> (8u * n + 4u) & 2u) != 0u;  // that channel's alpha is the corners', not the material's
+            for (std::uint32_t shift = 0; shift < 32u; shift += 8u) {
+                const std::uint32_t input = s[3] >> shift & 7u;
+                if ((input == kPicture && (k & 1u) == 0u) || (input == kCorners && (k & 2u) == 0u && of_corners)) {
+                    s[3] = (s[3] & ~(255u << shift)) | kZero << shift;
+                }
+            }
+        }
+        float out[4];
+        if (!rt_program_evaluate(with, size, env, 0.0f, live, out)) {
+            return 0xFF00FF00u;
+        }
+        cover |= static_cast<std::uint32_t>(std::lround(std::clamp(out[3], 0.0f, 1.0f) * 255.0f)) << (8u * k);
+    }
+    return cover;
+}
+// Item words 30 and 31 of such a draw (rt_common.hlsli kItemPaintCover, kItemPaint): its cover, four bytes x 255, where its picture's
+// alpha and its corners' are 0 0, 1 0, 0 1 and 1 1 (rt_paint_cover; between them it runs straight); its blend (bits
+// 0-1; 0: no paint), how that picture repeats, across (bits 2-3) and down (4-5), and the picture's place among the maps (bits 8-27, all
+// set: none), which need not be its colour's (a landing ring is one colour, its shape its picture's alpha).
+inline constexpr std::size_t kRtItemPaintCoverWord = 30u, kRtItemPaintWord = 31u;
+[[nodiscard]] constexpr std::uint32_t rt_paint_word(RtPaintBlend blend, std::uint32_t map, std::uint32_t wrap_s, std::uint32_t wrap_t) noexcept {
+    return blend == RtPaintBlend::None ? 0u : static_cast<std::uint32_t>(blend) | (wrap_s & 3u) << 2u | (wrap_t & 3u) << 4u | (map & 0xFFFFFu) << 8u;
+}
+// Whether an item of the table is paint: only then is it looked for (kRtHasPaint).
+[[nodiscard]] inline bool rt_items_hold_paint(std::span<const std::uint32_t> items) noexcept {
+    for (std::size_t at = kRtItemPaintWord; at < items.size(); at += kRtItemWords) {
+        if (items[at] != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace galaxy::render::core
