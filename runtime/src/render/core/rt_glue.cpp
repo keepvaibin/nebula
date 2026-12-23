@@ -711,6 +711,7 @@ struct DrawMap {
     std::uint32_t map = kRtNoMap;
     float from = 0.5f;
     bool cutout = false;
+    bool holed = false;  // its program leaves pixels out by their alpha (core::FormMap::holed)
     std::uint32_t environment = kRtNoMap;
     std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
     bool map_target = false;  // its colour map is a target's picture (the frame's copy a crystal's IndTex warps)
@@ -898,6 +899,7 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
             out.environment_wrap = (static_cast<std::uint32_t>(t.wrap_s) & 3u) | (static_cast<std::uint32_t>(t.wrap_t) & 3u) << 2u;
         }
         out.map = slot(form.map);
+        out.holed = form.holed;
         std::copy(std::begin(form.entries), std::end(form.entries), std::begin(out.entries));
         out.entries_known = true;
         const std::size_t map_at = std::size_t{form.map} * 2u;
@@ -5185,7 +5187,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // Its colour map, and for an alpha-tested draw (a leaf, a fence, a flower card) its cutout: a ray asks the
             // map at each hit (rt_common.hlsli cutout_there, rt_shade.hlsli rt_hit_read).
             const DrawMap cut = slot != kRtMeshNone ? draw_map_of(registries_, item, material) : DrawMap{};
-            words[1] |= cut.cutout ? kRtItemAlphaTested : 0u;
+            const bool froth = (look.optics >> 8u & 255u) > 1u;  // water laid over other water by its alpha (RtLook::optics' body)
+            const bool whole_water = second && core::rt_water_whole(look_class, froth);
+            words[1] |= second ? core::rt_holed_flags(look_class, froth, cut.holed, cut.cutout ? kRtItemAlphaTested : 0u)
+                               : cut.cutout ? kRtItemAlphaTested : 0u;
             const bool clipped = rt_->frame_clip_active && !second &&
                                  (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT == NEBULA_CATEGORY_CLIPPED_MAP_PARTS;
             words[1] |= clipped ? kRtItemClipped : 0u;
@@ -5200,7 +5205,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // the mesh's own.
             {
                 const gpu::Address states = curved ? mesh.refined_cutout_states : mesh.cutout_states;
-                words[28] = cut.cutout && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
+                words[28] = cut.cutout && !whole_water && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
                                     rt_states_stand(item.mesh, texture_store_, rt_->micromap_pack_key)
                                 ? offset(states) + 1u
                                 : 0u;
