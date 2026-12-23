@@ -1847,11 +1847,12 @@ bool the_cache_traces_1440ps_paths_at_4k() {
     ok &= expect(paths(3840u, 2160u, kRtPartsHigh) == 230400u, "High's 4K traces 1440p's 230,400 cache paths a frame, as before");
     ok &= expect(paths(3840u, 2160u, kRtPartsUltra) == 960u * 540u && paths(3840u, 2160u, kRtPartsLow) == 480u * 270u,
                  "Ultra's 4K a path in 16 pixels, Low's in 64");
-    // The bounce light's rays: half the pixels a frame below Ultra, the reflections' below High, each by its own level.
+    // The bounce light's and the reflections' rays: half the pixels a frame at Low and Medium only; High, the default, asks at every
+    // pixel (row 434), each by its own level.
     for (const unsigned part : {2u, 3u}) {
-        ok &= expect(rt_half_rays(kRtPartsLow, part) && rt_half_rays(kRtPartsMedium, part) && rt_half_rays(kRtPartsHigh, part) == (part == 2u) &&
+        ok &= expect(rt_half_rays(kRtPartsLow, part) && rt_half_rays(kRtPartsMedium, part) && !rt_half_rays(kRtPartsHigh, part) &&
                          !rt_half_rays(kRtPartsUltra, part) && !rt_half_rays(rt_parts_without(kRtPartsLow, part), part),
-                     "half the pixels: the bounce light at Low to High, the reflections at Low and Medium, neither at Ultra or off");
+                     "half the pixels: the bounce light and the reflections at Low and Medium, neither at High, Ultra or off");
     }
     return ok;
 }
