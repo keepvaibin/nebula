@@ -546,7 +546,7 @@ void clear_pixel(uint3 id, bool lone) {
         if (slab) {
             const float3 glow = rt_lin(g_layer_base.Load(here).rgb);
             under = t * ice_through_open(open_) +
-                    glow * ice_light(v, sun, sky * open_, dot(n, rt_sun_about(n)));
+                    glow * ice_lit(through.a) * ice_light(v, sun, sky * open_, dot(n, rt_sun_about(n)));
         }
     } else if (glass && !air_body && !film && !crystal) {
         // Crystal, glass and ice are polished skins over a volume: their body is the light scattered inside them along the
@@ -598,7 +598,7 @@ void clear_pixel(uint3 id, bool lone) {
     const float3 below = keep_rgb * under * film_dye + froth;
     float3 colour = view == 2u ? below : view == 5u ? mirrored + glint : mirrored + glint + below;
     // Over the opaque layer by its share (a shore's edge, thin water over ground); white water lies whole over it.
-    float cover = saturate(through.a);
+    float cover = mode == kOpticIce ? 1.0f : saturate(through.a);  // ice: ice_lit_kept, not a share
     if (water && view == 0u) {
         const float share = cover;
         cover = plunge + (1.0f - plunge) * share;
