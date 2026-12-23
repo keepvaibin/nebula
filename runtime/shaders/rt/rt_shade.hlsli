@@ -953,7 +953,7 @@ RtIceFacets rt_ice_facets(uint at, RtMaterial m, RtFace face, RtIce i, float3 ow
 }
 void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 view, uint taps, inout RtPaint p) {
     const RtIce i = rt_ice_face(m, face);
-    float level = 0.0f;
+    float level = 0.0f, mirrored = 0.0f;
     float3 ns = face.ns;
     [branch] if (i.given && ice_kind(m.height) == kIceClear) {
         // A wall in the ice: the facets' mean light. The skin over it holds the facets: laid on both, the two stood as a crackle.
@@ -966,10 +966,11 @@ void rt_paint_ice(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, f
         ns = ice_streaked(face.ns, (i.over_u * to_u + i.over_v * to_v) / step_);
         const float2 under = rt_ice_under(at, face, i, view, face.ns, kIceUnder);
         p.colour = ice_frost(rt_enc(p.colour), rt_ice_level(m, uv + under, steps, taps));
+        mirrored = kIceFrostMirror;
     }
     p.ns = thick_faced(ns, view, face.ns);
     p.rough = rt_rough_with(ice_skin_rough(level), 0.0f);
-    p.metal = 0.0f;
+    p.metal = mirrored;
     p.alpha = 1.0f;
 }
 // The skin of ice that is looked through (a clear layer's): each facet its own lean, for its mirror and for the look that goes in,

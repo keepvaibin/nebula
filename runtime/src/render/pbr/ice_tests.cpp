@@ -170,7 +170,10 @@ void its_light_is_the_games_and_never_more_than_came() {
     }
     expect(ice_lit(1.0f) == 1.0f && ice_lit(ice_lit_kept(0.0f)) == 0.0f && ice_lit_kept(0.0f) > 0.0f && near(ice_lit(ice_lit_kept(kIceLitAt)), 0.632f, 1e-3f), "its light stands before what is deep in it, not before what is at its skin");
     expect(ice_glow(island, 0.3f, 0.0f).x < 0.5f * ice_glow(lake, 0.3f, 0.0f).x, "an island is a deeper blue than the lake");
-    expect(ice_frost(slide, 0.0f).x > 0.2f && ice_frost(slide, 1.0f).x > 0.55f && ice_frost(slide, 1.0f).z < 0.97f && ice_frost(slide, 1.0f).x < 0.8f * ice_frost(slide, 1.0f).y, "the slide is pale in its own teal, in its scratches too");
+    expect(ice_frost(slide, 0.0f).x > 0.12f && ice_frost(slide, 1.0f).x > 0.4f && ice_frost(slide, 1.0f).x < 0.8f * ice_frost(slide, 1.0f).y, "the slide is pale in its own teal, in its scratches too");
+    expect(ice_frost(slide, 1.0f).y < 0.85f && ice_frost(slide, 1.0f).y > 2.0f * ice_frost(slide, 0.0f).y, "and no white slab: its streaks show");
+    const float mirrored = 0.018f + (ice_frost(slide, 1.0f).y - 0.018f) * kIceFrostMirror, white = ice_frost(slide, 1.0f).y * (1.0f - kIceFrostMirror);
+    expect(mirrored > 0.15f && mirrored < 0.35f && white > 2.0f * mirrored, "it mirrors a slab's share of what stands over it, and is frosted for the rest");
     for (int i = 0; i <= 20; ++i) {
         const float a = float(i) / 20.0f, r = ice_skin_rough(a), turned = ice_crack(a);
         expect(r >= 0.03f && r <= 0.10f, "its skin is clear ice's");
