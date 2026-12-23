@@ -236,8 +236,8 @@ float lava_crust(float3 world, float footprint) {
 // pointed at its tips, as dense as the way the eye's ray has through it, and hidden where it lies behind a surface. Its
 // hot middle is the flame's colour added twice, as the game's flames add up over each other (an orange flame's heart is
 // yellow); its rim the flame's own. The game's flame runs over it.
-static const float kRodDense = 3.0f;                     // how dense over a way as long as the rod is thick across
-static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
+static const float kRodDense = 6.0f;                     // how dense over a way as long as the rod is thick across: at 3 it had faint slanting stripes where the floor cuts it
+static const float kRodRim = 0.9f, kRodCore = 3.2f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
 static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
 // Whether a rod's skin is seen, `at` a point of its middle line: nothing drawn there stands before it. Out of the picture it counts as seen.
