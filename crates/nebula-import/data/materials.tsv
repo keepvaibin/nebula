@@ -152,7 +152,7 @@ signature	only	substance	set	state	reason	seen on
 0950382d451a3cda		earth		verified		icewaterupdownplanet/Soil1_v
 095e9a613770bc2f		rock		verified		minidarkroomgalaxy/Road_v
 0962ee5bae661ce3		earth		verified		dorayakifortressplanetlow/low_d_v
-096ada0ee9b0038b		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	holeplanet/iron02_v
+096ada0ee9b0038b		paint-matte	tint=1.9,2.05,2.6	verified	its art is rust: oxide over the metal, matt, no mirror; the painted reflection that greyed and lifted it is in its colour	holeplanet/iron02_v
 09743bb1f6ee7974		ice		verified		icebox/IceBox00_Mat_v_x
 0977fc174d0ece1b		iron		verified		homingkiller/lambert29_v
 097bb0c162130c68		painted-metal		verified	its art is painted in colours no bare metal has	questionboxplanetb/CannonMat_v +1
@@ -336,8 +336,8 @@ signature	only	substance	set	state	reason	seen on
 172254c1ad5c6bb6	lavastepalow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
 172254c1ad5c6bb6	lavastepblow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
 172254c1ad5c6bb6	lavastepclow/MeltMat	lava-crust	albedo=0.12,0.085,0.045 emission=75 art=warp:2	verified	one plain colour on many models; on this one it is lava crust; Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark
-172254c1ad5c6bb6	superspindriver/lambert2_v	star	albedo=0.85,0.6,0.08 emission=400	verified	a gold star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
-172254c1ad5c6bb6	superspindriver/lambert2_v(2)	star	albedo=0.85,0.6,0.08 emission=400	verified	a gold star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
+172254c1ad5c6bb6	superspindriver/lambert2_v	star	albedo=0.85,0.32,0.015 emission=400	verified	an orange star, the hue the game shows: its colour was in its painted reflection; one plain colour on many models; on this one it is star	
+172254c1ad5c6bb6	superspindriver/lambert2_v(2)	star	albedo=0.85,0.32,0.015 emission=400	verified	an orange star, the hue the game shows: its colour was in its painted reflection; one plain colour on many models; on this one it is star	
 17225f3edc37c48f		plastic		verified		mechakoopapartscaterpillar/lambert37_v +1
 17339e62d26a8b08		brick		verified		diskflowerplanet/RengaMat_v
 175a1b1e85396661		rock		verified		miniskullsharkgalaxy/SmallVolcano1_v
@@ -502,7 +502,7 @@ signature	only	substance	set	state	reason	seen on
 240b7263068d21fa		sand		verified		underseatunnelplanet/MSand1_v +1
 2413bb1a8e4aa6a6		gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
 24237434e44736ff		ember	emission=620	verified		firebullet/FireBullet_Mat
-24285ff46f1f4c40		painted-metal	albedo=0.9,0.73,0.002 coat=0	verified	a flat unlit plate, the pure yellow the game shows; its record had averaged the reflection into an orange	koopavs2partssquaremoveclipa/iron_v +4
+24285ff46f1f4c40		painted-metal	coat=0 tint=1,1.24,1	verified	a flat unlit plate: its yellow, its orange rim and its brown lines are the paint on its corners	koopavs2partssquaremoveclipa/iron_v +4
 242c7ad2d75be4ab		felt		verified		teresamansionplanetb/Carpet_v
 2437de67b8ee8e05		painted-metal		verified		floaterlandplanetlow/azukiwall_lod_v
 24433c1ccb771db8		grass		verified		reversekingdomplanet/kusa_v
@@ -953,7 +953,7 @@ signature	only	substance	set	state	reason	seen on
 44b74d7c879f06e6		painted-metal		verified		minikoopajrshiplv1galaxy/lambert2_v +2
 44c07bca4424ce9b		painted-metal		verified		quarterrollgravityroomarrow/sanakakutekkotu_v
 44db954110b6e2b1		sand		verified		sandcolumn/Dummy01(3)
-44ebbb2fce09435c		plastic	rough=0.12	verified	the joined balls are glossy, as pool balls	jointballsplaneta/JointBall1_v +7
+44ebbb2fce09435c		plastic	rough=0.12 tint=1.9,1.9,1.9 under=0.092,0.092,0.092	verified	the joined balls are glossy, as pool balls, in the full colour the game has under its painted shade, with the grey it lays over them	jointballsplaneta/JointBall1_v +7
 44f0c1f7f8362642		painted-metal		verified		koopavs2parts2dmovestepbara/iron_v +5
 44fdda9b4ff612e4		steel		verified		floaterlandplanet/whiteneji_v +1
 450d66ef52313c2c		chitin		verified		stinkbugsmall/Body_Mat_v +4
@@ -1884,7 +1884,7 @@ signature	only	substance	set	state	reason	seen on
 833f49edaa2be61b		air		verified		homeair/AirMat_v
 834088cd680ccb87		painted-metal		verified		heavensdoormiddlerotatepartsa/ElectricPartsMat_v
 8345604c8dd67afb		earth		verified		trialbubblesplanet/tsuchi_v
-834ab2032fea02d8		painted-metal		verified		holeplanet/iron03_v
+834ab2032fea02d8		painted-metal	under=0.09,0,0 coat=0	verified	the red its painted reflection adds is the rim's own colour, which a real mirror does not give	holeplanet/iron03_v
 83748077bd4d9134		steel		verified		vsbegomanspikeplanet/lebet_v
 8376cbbb0f970458		panel	emission=45	verified		tripod2bosslow/Arrow_v +4
 8376cbbb0f970458	icecannonplanet/BackFaceMat	ice	thick=ice:0.16:0.74:IceCrystal	verified	one plain colour on many models; on this one the far wall of a slab of ice, with the facets of its skin
