@@ -640,22 +640,28 @@ void the_two_colour_blend() {
     expect(shares(dimmed.gain, kept.gain) && shares(dimmed.base, kept.base),
            "a half fade: every gain and base half the cook's, " + std::to_string(dimmed.gain.y) + " " + std::to_string(dimmed.base.y));
 
-    // What a program for the record alone turns black is black at every look: its shine goes too, all of it at black and none
-    // of it from a quarter up. The same colours without that mark are a dark paint, which keeps its lacquer.
+    // What the game's values turn wholly black is black at every look: its shine and its metal go too, all of it at black and
+    // none of it from a quarter up (the Observatory's locked floors and its gold trim). A paint black in the file keeps its lacquer.
     {
-        std::vector<std::uint32_t> held = faded;
-        held[0] |= kRtProgramRecordOnly;
-        const auto shine_of = [&](const std::vector<std::uint32_t>& words, int level) {
+        pbr::SurfaceNumbers gold = pbr::unpack_surface(cooked);
+        gold.metalness = 1.0f;
+        gold.f0 = {1.0f, 0.66f, 0.15f};
+        std::vector<std::uint32_t> dark = faded;  // C1 none in the file: black there, and black now
+        dark[7] = halves(0, 0);
+        dark[8] = halves(0, 0);
+        const auto shine_of = [&](const pbr::SurfaceRecord& record, const std::vector<std::uint32_t>& words, int level) {
             auto block = half;
             block[3] = halves(level, level);
             block[4] = halves(level, 0);
-            return pbr::unpack_surface(rt_record_program(cooked, words.data(), words.size(), 7u, block.data()));
+            return pbr::unpack_surface(rt_record_program(record, words.data(), words.size(), 7u, block.data()));
         };
-        const pbr::SurfaceNumbers whole = pbr::unpack_surface(cooked), black = shine_of(held, 0), dim = shine_of(held, 32), lit = shine_of(held, 128), paint = shine_of(faded, 0);
+        const pbr::SurfaceNumbers whole = pbr::unpack_surface(cooked), black = shine_of(cooked, faded, 0), dim = shine_of(cooked, faded, 32);
+        const pbr::SurfaceNumbers lit = shine_of(cooked, faded, 128), paint = shine_of(cooked, dark, 0), trim = shine_of(pbr::pack_surface(gold), faded, 0);
         expect(black.ior == 1.0f && black.coat == 0.0f && black.metalness == 0.0f, "held black by the game: nothing mirrors, index " + std::to_string(black.ior));
         expect(dim.ior > 1.1f && dim.ior < whole.ior - 0.1f, "half way to black its shine is half gone, index " + std::to_string(dim.ior));
         expect(lit.ior == whole.ior, "at half its light all its shine is there, index " + std::to_string(lit.ior));
-        expect(paint.ior == whole.ior, "a black paint that is not held keeps its shine, index " + std::to_string(paint.ior));
+        expect(trim.metalness == 0.0f && trim.ior == 1.0f, "gold the game turns black is no gold, metal " + std::to_string(trim.metalness));
+        expect(paint.ior == whole.ior, "a paint black in the file keeps its shine, index " + std::to_string(paint.ior));
     }
 
     // From one value the game gives to the next nothing steps: C0 walked out from the file's, a channel or all three, up and down, by
