@@ -270,7 +270,7 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
-    const bool gives = (named & kRtRecordFlag) != 0u ? g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
@@ -278,7 +278,9 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
         const float2 none = float2(0.0f, 0.0f);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
         RtHit h;
+        g_thick_whole = true;  // lava's light from where the eye meets its relief, as the surface pass
         rt_hit_read(item - 1u, triangle_, hit.weight.yz, hit.t * length(ray), float3(0.0f, 0.0f, 0.0f), normalize(ray), abs(g_ray.x), h);
+        g_thick_whole = false;
         sent = h.emission;
     }
     return sent;

@@ -27,7 +27,7 @@ if(COMMAND galaxy_test)
     # sun a stage (C-14), the section the importer cooks (the golden files beside the test), the surfaces' decals, and the
     # exact hit and the relief against the geometry tier's own text.
     galaxy_test(galaxy_pbr_tests SOURCES "${galaxy_pbr_dir}/pbr_tests.cpp" "${galaxy_pbr_dir}/pbr_pak_tests.cpp"
-        "${galaxy_pbr_dir}/surface_hit_tests.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" "${galaxy_pbr_dir}/../rt/vis_buffer.cpp"
+        "${galaxy_pbr_dir}/surface_hit_tests.cpp" "${galaxy_pbr_dir}/thick_lava_tests.cpp" "${galaxy_pbr_dir}/pbr_test_tools.cpp" "${galaxy_pbr_dir}/../rt/vis_buffer.cpp"
         LIBS galaxy_pbr ARGS "${galaxy_pbr_dir}")
     target_include_directories(galaxy_pbr_tests PRIVATE "${galaxy_pbr_dir}/../..")
 endif()

@@ -837,6 +837,15 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let cooks = Art { laid, m, split };
 
     let finished = named.filter(|n| n[1] & !0xFF == finished::MADE_MARK);
+    if s.thick.is_some_and(|t| t.is_lava()) {
+        // Its map is the cook's picture of the lava, and what it shows of the scene's light is none of the picture's.
+        let own = cooked?.made.surface.texture[0] & NO_TEXTURE;
+        let picture = super::lava_picture::of(laid, material, split, (own != NO_TEXTURE).then_some(own as u8));
+        let count = picture.texels.len() as f64;
+        let light = picture.texels.iter().fold([0.0; 3], |sum, t| std::array::from_fn(|c| sum[c] + srgb_to_linear(f64::from(t[c]) / 255.0) / count));
+        let record = super::texture::glow_record(picture.size[0], picture.size[1], picture.texels).ok()?;
+        return (finished.map(|n| n[0]) == Some(long(&record, 32))).then_some(light);
+    }
     let picture_of_its_own = match (finished, cooked) {
         (Some(n), Some(c)) => {
             let plan = finished::plan(laid, material, split, rt_measure::base_coordinate(m), finished::Moves::default()).ok()?;
@@ -1235,9 +1244,42 @@ impl Gathered {
         let mut plain = Vec::new();
         let mut pictured_here = BTreeSet::new();
         let unfinished_from = self.unfinished.len();
+        for one in made.iter_mut().filter(|one| one.surface.thick.is_some_and(|t| t.is_lava())) {
+            let i = one.material as usize;
+            // Its picture's alpha is its height, so what covers by its own alpha stays the game's picture.
+            let split = splits[i].as_ref().filter(|_| one.surface.cover == 0 && one.surface.height.slot == materials_table::NO_HEIGHT);
+            let Some((split, record)) = split.and_then(|split| {
+                let slot = one.surface.texture[0] & NO_TEXTURE;
+                let picture = super::lava_picture::of(laid, i, split, (slot != NO_TEXTURE).then_some(slot as u8));
+                Some((split, super::texture::glow_record(picture.size[0], picture.size[1], picture.texels).ok()?))
+            }) else {
+                one.surface.thick = None;
+                continue;
+            };
+            let hash = long(&record, 32);
+            self.pictures.entry(hash).or_insert(record);
+            pictured_here.insert(one.material);
+            let mut was = one.clone();
+            was.surface.thick = None;
+            plain.push(was);
+            let slot = one.surface.texture[0];
+            one.surface.art = ArtColour::MAP;
+            one.surface.texture[0] = if slot & NO_TEXTURE == NO_TEXTURE { materials_table::texture_slot(0, 0, [1, 1]) } else { slot };
+            one.surface.texture[3] = one.surface.texture[0];
+            let sources = split.art[..3].iter().fold(BTreeSet::new(), |mut all, &id| {
+                split.full.maps(id, &mut all);
+                all
+            });
+            one.maps[0] = Some([hash, finished::MADE_MARK | sources.iter().fold(0u64, |bits, f| bits | 1 << (f.map & 7))]);
+            one.maps[3] = one.maps[0];
+            one.fit = Fit { off: 0.0, map: true, vertex: false };
+        }
         for (one, substance) in made.iter_mut().zip(&substances) {
             let i = one.material as usize;
             let (Some(split), Some(substance)) = (&splits[i], substance) else { continue };
+            if pictured_here.contains(&one.material) {
+                continue;
+            }
             let m = &ir.materials[i];
             let art = Art { laid, m, split };
             let Some((cleaned_map, level, over)) = kept.get(i) else { continue };

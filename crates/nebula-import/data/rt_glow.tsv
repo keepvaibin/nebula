@@ -151,7 +151,7 @@ mariofireball	1.0 0.50 0.15	500
 ballbeamer/ray_v	1.0 0.90 0.77	300
 ringbeamer/ray_v	1.0 0.90 0.77	800
 jumpbeamerbody/ray_v	1.0 0.90 0.77	800
-icelavaislandlavamovablestepa/lava_v	1.0 0.45 0.12	400
+icelavaislandlavamovablestepa/lava_v	1.0 0.40 0.10	-300
 lavageyser	1.0 0.45 0.12	400
 # Bonefin's vents: the lava in each crater (a name the rule reads as the rock under lava) lights the stone,
 # Mario over it and the water around it; 1200, as the water between takes much of it on its way.
@@ -258,7 +258,8 @@ class:crystal	own	40
 meteorstrike/lava_m_v	1.0 0.50 0.15	643
 koopafire/fire	1.0 0.50 0.15	539
 meteorstrike/rock_m_v	1.0 0.50 0.15	743
-# Lava pools: a saturated orange-red at class:lava's luminance (the header's note), not this section's cap.
+# Lava: its picture (cook/lava_picture.rs) is the colour the game draws, white at a third of the row's luminance: with 300 a lava
+# gives the light it is seen by, and no more (its row's whole light on the stone beside it outshone the sun).
 asteroidblockplanet/lava_v	1.0 0.40 0.10	-300
 bossplanetr50/yougan	1.0 0.40 0.10	-300
 dinopackunflame/lavamat_v	1.0 0.40 0.10	-300
@@ -273,7 +274,7 @@ hellballrotatepartse/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsf/lava_v	1.0 0.40 0.10	-300
 hellballrotatepartsg/lava_v	1.0 0.40 0.10	-300
 iceringfireplanet/lava_01_v	1.0 0.40 0.10	-300
-koopabattlemapplanet/lavamat_v	own	-27.2
+koopabattlemapplanet/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs2/lavamat_v	1.0 0.40 0.10	-300
 koopabattlemapplanetvs3lv3/lavamat_v	1.0 0.40 0.10	-300
 koopabattlesunplanet/sunmat	own	-27.2
@@ -302,7 +303,7 @@ lavarotatestepsplanet/lava1_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_side_v	1.0 0.40 0.10	-300
 reversegravityroomplanet/magma_top_v	1.0 0.40 0.10	-300
 koopafire/fire_v_x	1.0 0.50 0.15	903
-koopaplatedamage/lavamat_v	own	-9.8
+koopaplatedamage/lavamat_v	1.0 0.40 0.10	-300
 electricball/lightmat	0.60 0.80 1.0	399
 electricball/envmapmat	0.60 0.80 1.0	439
 bosskameckfireball/lambert1	1.0 0.45 0.20	463
@@ -316,7 +317,7 @@ fullmoonplanet	own	3000
 lavajambosunplanet	1.0 0.62 0.22	5000
 lavaprominenceenvironment	own	600
 lavaprominencetriple	own	600
-otakingmagma	1.0 0.45 0.10	1500
+otakingmagma	1.0 0.40 0.10	-300
 koopashockwave	own	1200
 teresamansionglaringlightb	own	400
 tripodbosscore/core_v	own	479
