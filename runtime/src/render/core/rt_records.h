@@ -106,6 +106,17 @@ inline constexpr float kRtSunToSky = 1.0f;
 [[nodiscard]] constexpr double rt_lamp_hue(unsigned mode, double prm, double env, double map, double top) noexcept {
     return rt_particle_seen(mode, prm, env, top > 0.0 ? map / top : 1.0);
 }
+// A cool flame's light is pale: a ghost candle's core is drawn nearly white by its overlapping sprites, its blue only a
+// rim, and by one sprite's hue it threw saturated blue over a ship's deck. `hue` has its brightest channel 1; where a
+// flame's light is bluer than red, no channel is left under kRtCoolFlameLeast. A warm fire keeps its orange.
+inline constexpr double kRtCoolFlameLeast = 0.75;
+constexpr void rt_pale_cool_flame(double (&hue)[3]) noexcept {
+    if (hue[2] > hue[0]) {
+        for (double& c : hue) {
+            c = c < kRtCoolFlameLeast ? kRtCoolFlameLeast : c;
+        }
+    }
+}
 // The stage's light, the eye settled to it. The sun: what gives a white face square to it white with kRtSkyShare of
 // sky beside it (as the game's own ambient stands to its key, and a clear day's sky to its sun), darker only where the stage
 // is darker than the eye settles to; by the row's sun gain. The lighting sky: the drawn sky as measured (`dome`; null: none
@@ -154,6 +165,11 @@ private:
 // traced truth it is judged by were two materials (the Observatory's silver ring: a mirror and matt paint). A clear class
 // keeps its own: there the metal is a pane's silvering and the roughness names a kind of water (rt_common.hlsli).
 std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& record) noexcept;
+
+// Whether a record is a lava's: its height word names no map and a kind from kThickLava up (rt_thick.hlsli, rt_thick_lava.hlsli).
+[[nodiscard]] constexpr bool rt_record_is_lava(const pbr::SurfaceRecord& record) noexcept {
+    return (record.words[15] & 0xFFFFu) == pbr::kNoHeight && (record.words[15] >> 16u & 15u) >= 8u;
+}
 
 // Item word 12 (RtLook::colour) of a clear gem (look class glass, index 1.7 up: `index` is item word 15) whose row gives
 // no colour of its own, only a plain grey way through, and whose record is all colour and no map: the hue the game gives

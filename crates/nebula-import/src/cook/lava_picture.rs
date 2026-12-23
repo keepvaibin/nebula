@@ -21,8 +21,10 @@ const POWER: f64 = 1.6;
 /// The light of what the game draws as white, over the light a lava's row sets (rt_glow.tsv: 300 cd/m2): the stage's own
 /// white is about 100 cd/m2, so a lava gives the colour it is drawn in, and no more.
 pub const WHITE: f64 = 1.0 / 3.0;
-/// The light a channel at 255 is, over its row's (rt_thick_lava.hlsli kLavaLightMost).
+/// The light a channel at 255 is, over its row's.
 pub const LIGHT_MOST: f64 = 1.0;
+/// The same over the stage's white (rt_thick_lava.hlsli kLavaShown).
+pub const SHOWN: f64 = LIGHT_MOST / WHITE;
 /// Texels across the picture for one of the game's: its height bends light, and a height of straight ramps shows facets.
 const FINER: usize = 2;
 const MOST: usize = 512;
@@ -258,8 +260,8 @@ mod tests {
     #[test]
     fn the_shader_reads_the_pictures_light() {
         let shader = include_str!("../../../../runtime/shaders/rt/rt_thick_lava.hlsli");
-        assert!(shader.contains(&format!("kLavaLightMost = {LIGHT_MOST:.1}f;")));
-        assert!(!shader.contains(&format!("kLavaLightMost = {:.1}f;", LIGHT_MOST * 2.0)));
+        assert!(shader.contains(&format!("kLavaShown = {SHOWN:.1}f;")));
+        assert!(!shader.contains(&format!("kLavaShown = {:.1}f;", SHOWN * 2.0)));
     }
 
     /// Every lava's picture from the game's own models, beside the drawn art, for the eye: MODEL-MATERIAL.ppm (its light, white at

@@ -70,12 +70,12 @@ ghost	ghost	0.60 0.90			1.33	0.5				medium	0.75 0.78 0.85		60	25 25 28	0.2		0 6	
 fruit-skin	food	0.04 0.75			1.45	0.4		0.6 0.15 1.45		opaque				0.5 0.3 0.2				apples, melons, coconuts: wax over flesh
 fruit-flesh	food	0.10 0.80			1.36	0.45		0.5 0.12 1.333		opaque				1.5 1.0 0.6				cut fruit: wet and scattering
 cake	food	0.08 0.80			1.45	0.9				opaque								sponge, biscuit, bread, chocolate crumb
-chocolate	food	0.02 0.45			1.45	0.5				opaque								chocolate, dark sauces; a cream's range lifted it to milk (0.40)
+chocolate	food	0.02 0.45			1.45	0.75				opaque								chocolate, dark sauces; a cream's range lifted it to milk (0.40); at 0.5 its mirror of the room, seen flat, drowned the cake's red-brown swirl in grey
 cream	food	0.40 0.90			1.45	0.4				opaque				1.2 1.0 0.8				cream, icing, sweets
 glass	glass	0.02 0.90			1.5	0.015				solid	0.96 0.98 0.97		100					a body of clear glass
 glass-pane	glass	0.02 0.90			1.5	0.015				thin	0.95 0.97 0.96							windows, domes and capsules: one wall, bends nothing
 glass-frosted	glass	0.02 0.90			1.5	0.4				thin	0.8 0.8 0.8	0.6						milk glass, lamp shades not lit
-gem	gem	0.02 0.90			1.55	0.05				solid	0.5 0.5 0.5		40				0 80	crystals of every colour: the colour is what is left after the depth
+gem	gem	0.02 0.90			1.78	0.015				solid	0.5 0.5 0.5		40				0 80	crystals of every colour: the colour is what is left after the depth. Index 1.78 and a crisp skin, a cut stone's: the cook's gem law and the tracer know a crystal by an index of 1.7 and over
 topaz	gem	0.02 0.90			1.62	0.04				solid	0.5 0.5 0.5		40				0 80	cut stones that throw more light back
 jade	gem	0.02 0.90			1.66	0.2				medium	0.4 0.6 0.4		12	3 5 3	0.1			jade and opal: cloudy stone
 ice	ice	0.02 0.90			1.31	0.05				solid	0.75 0.90 0.95		150					clear ice with bubbles

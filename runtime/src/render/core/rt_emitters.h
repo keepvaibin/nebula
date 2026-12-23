@@ -11,6 +11,7 @@
 // by what they are. No GPU, no Windows: tested offline (rt_walk_tests.cpp).
 
 #include "render/core/rt_cone.h"
+#include "render/core/rt_panes.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +35,9 @@ inline constexpr std::size_t kRtMostEmitters = 512u;  // NEBULA_RT_MAX_LIGHTS
 // its light spread over the cone's width, and its colour from a true candela (finish).
 inline constexpr std::uint32_t kRtEmitterBeam = 3u;
 inline constexpr std::uint32_t kRtShapeBeam = 6u;
+// A flat glowing part (RtLamp::disc: a lit window): one side of a disc, its bits 4-31 the way it faces, bit 3 both sides;
+// its candela is on its axis and falls with its cosine (rt_common.hlsli emitter_light).
+inline constexpr std::uint32_t kRtShapeDisc = 5u, kRtShapeDiscBoth = 8u;
 // A sphere's (shape bits 0-2 zero) bit 3: its light is inside its own body (a being's glow by its model's root: Fire
 // Mario's, Boo Mario's, a Luma's), so it lights no part of its slot, glowing or not (rt_common.hlsli emitter_light).
 // Its other parts took the lamp at their own middle as a light outside them, Fire Mario's cap and overalls lit orange
@@ -89,6 +93,8 @@ struct RtLamp {
     float spread = 0.0f;                // a cone's widening: its radius grows by this a unit along it (tan of its half
                                         // angle; 0 a beam as wide as its disc), its candela then a true intensity
     bool macro = false;                 // a landmark's light (the Comet Observatory's star core): the macro caps below
+    bool disc = false;                  // a glowing mesh's (kind 1) that is flat (a lit window): lights the side `direction` faces
+    bool both_sides = false;            // a disc's: its other side too
     bool own_body = false;              // a sphere inside its own body: lights none of its slot (kRtShapeOwnBody)
     bool owned = false;                 // an effect's whose light its owner's surface gives (rt_drop_owned)
     float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
@@ -168,6 +174,11 @@ struct RtGlowLink {
 [[nodiscard]] std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain);
 // Link `link` as `lamp`: its place, thickness, line.
 void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept;
+// Pane `pane` of a wide glowing mesh (rt_panes.h) as `lamp`, under its joint's rows (3 rows of 4): a disc where it stands, as
+// wide as its faces lie, giving `luminance` (cd/m2) times its true surface on its axis. A frame's lamps of one mesh are the
+// kRtPaneLampsMost that light the view most. False where the rows or the light are no light.
+inline constexpr std::size_t kRtPaneLampsMost = 32u;
+[[nodiscard]] bool rt_place_pane(RtLamp& lamp, const RtGlowPane& pane, const float (*rows)[4], float luminance) noexcept;
 
 // The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
 // most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.

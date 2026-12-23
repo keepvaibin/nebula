@@ -232,6 +232,7 @@ struct PbrLook {
     float3 sheen;
     float3 mirror;
     float3 mirror_f0;
+    float3 mirror_f90;
     float3 mirror_boost;
     float3 diffuse;
     float3 behind;
@@ -267,10 +268,13 @@ inline PbrLook pbr_look(PbrSurface s, float nv_in, float thickness, float bend) 
     // what it loses there is the coat's to show.
     const float dielectric = pbr_f0_of(s.ior) * (1.0f - saturate(s.coat) * 0.75f);
     o.mirror_f0 = lerp(one * dielectric, s.f0, s.metalness);
+    // Nor does it rise at a flat look there: in a coat of 1.5 no way is flatter than 42 degrees from straight in, where a
+    // mirror has not begun to rise. Risen to 1 as in air, paint under lacquer lay white under every low sun.
+    o.mirror_f90 = lerp(one, o.mirror_f0, saturate(s.coat));
     const float2 d = pbr_dfg(o.nv, s.roughness);
     const float e = max(d.x + d.y, 1e-4f);
-    const float3 single = o.mirror_f0 * d.x + one * d.y;
-    const float3 avg = o.mirror_f0 + (one - o.mirror_f0) / 21.0f;
+    const float3 single = o.mirror_f0 * d.x + o.mirror_f90 * d.y;
+    const float3 avg = o.mirror_f0 + (o.mirror_f90 - o.mirror_f0) / 21.0f;
     float3 mirror = single + single * avg / (one - avg * (1.0f - e)) * (1.0f - e);
     // A metal's tint toward the edge, strongest near 82 degrees and gone at 90 (Kutz 2021's curve, at the look).
     const float edge = saturate(o.nv * pow(1.0f - o.nv, 6.0f) * 13.0f) * s.metalness;
@@ -353,7 +357,7 @@ inline float3 pbr_brushed(PbrSurface s, PbrLook o, float3 v, float2 a) {
     const float2 even = pbr_dfg(o.nv, s.roughness);
     const float2 here = pbr_dfg(o.nv, sqrt(wide));
     const float3 one = float3(1.0f, 1.0f, 1.0f);
-    return (o.mirror_f0 * even.x + one * even.y) / max(o.mirror_f0 * here.x + one * here.y, one * 1e-4f);
+    return (o.mirror_f0 * even.x + o.mirror_f90 * even.y) / max(o.mirror_f0 * here.x + o.mirror_f90 * here.y, one * 1e-4f);
 }
 
 // What the surface sends to the eye of a light of unit irradiance on a face square to it: reflectance times n.l, with
@@ -389,7 +393,7 @@ inline float3 pbr_light_mirror(PbrSurface s, PbrLook o, float3 v, float3 l) {
     const float3 one = float3(1.0f, 1.0f, 1.0f);
     const float3 h = normalize(v + l);
     const float2 a = pbr_alphas(s.roughness, s.anisotropy);
-    const float3 f = o.mirror_f0 + (one - o.mirror_f0) * pbr_pow5(1.0f - saturate(dot(v, h)));
+    const float3 f = o.mirror_f0 + (o.mirror_f90 - o.mirror_f0) * pbr_pow5(1.0f - saturate(dot(v, h)));
     const float lobe = pbr_ggx(h.z, h.x, h.y, a.x, a.y) * pbr_smith(max(v.z, kPbrNvLeast), v.x, v.y, l.z, l.x, l.y, a.x, a.y) * l.z;
     if (s.anisotropy != 0.0f) {
         return f * o.mirror_boost * pbr_brushed(s, o, v, a) * lobe;
@@ -450,7 +454,7 @@ inline PbrLook pbr_look_lit(PbrSurface lit, PbrLook look) {
     PbrLook o = look;
     const float3 one = float3(1.0f, 1.0f, 1.0f);
     const float2 d = pbr_dfg(look.nv, lit.roughness);
-    o.mirror_boost = look.mirror / max(look.mirror_f0 * d.x + one * d.y, one * 1e-4f);
+    o.mirror_boost = look.mirror / max(look.mirror_f0 * d.x + look.mirror_f90 * d.y, one * 1e-4f);
     if (look.coat > 0.0f) {
         const float2 c = pbr_dfg(look.nv, lit.coat_roughness);
         o.coat_boost = look.coat / max(pbr_f0_of(lit.coat_ior) * c.x + c.y, 1e-4f);

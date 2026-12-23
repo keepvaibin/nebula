@@ -496,6 +496,14 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
     const uint index = pbr_texture_index(word);
     float4 read = none;
     [branch] if (index != kPbrNoTexture) {
+        // A made picture over several tiles of the coordinate (art=still: bricks and the arrows over them) says wrap 3
+        // that way, and the coordinate's bits the tiles less one: read over that many, repeated.
+        uint2 wraps = pbr_texture_wraps(word);
+        const float tiled = float(pbr_texture_coordinate(word) + 1u);
+        const float2 per = select(wraps == 3u, float2(tiled, tiled), float2(1.0f, 1.0f));
+        uv /= per;
+        steps /= per.xyxy;
+        wraps = select(wraps == 3u, uint2(1u, 1u), wraps);
         uint width, height;
         g_textures[NonUniformResourceIndex(index)].GetDimensions(width, height);
         const float2 size = float2(width, height);
@@ -510,7 +518,6 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
         const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
         // A footprint within a texel is one read, however long it is.
         const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;
-        const uint2 wraps = pbr_texture_wraps(word);
         float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < min(reads, taps); ++k) {
             const float2 here = uv + axis * ((float(k) + 0.5f) / float(reads) - 0.5f);
@@ -645,6 +652,10 @@ bool rt_is_thick(RtMaterial m) {
 bool rt_is_lava(RtMaterial m) {
     return rt_is_thick(m) && thick_is_lava(m.height);
 }
+// The game lays most of its lavas' picture on them twice (rt_thick.hlsli kThickTwice): one that repeats both ways can be.
+bool rt_lava_twice(RtMaterial m) {
+    return thick_kind(m.height) == kThickLava && all(pbr_texture_wraps(rt_thick_map(m)) == 1u);
+}
 // How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
 // (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
 // The normal comes back in the eye's space.
@@ -659,7 +670,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     rt_moved(at, face.uv, xy);
     rt_moved(at, face.uv, z);
     ThickPlace p;
-    p.word = m.height;
+    p.word = m.height | (whole && rt_lava_twice(m) ? kThickTwice : 0u);
     p.uv = uv;
     p.steps = steps;
     p.over_u = float3(xy.x, xy.z, z.x);
@@ -679,7 +690,11 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     return l;
 }
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
-void rt_paint_lava(RtMaterial m, ThickLook l, inout RtPaint p) {
+void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
+    if (rt_lava_twice(m)) {
+        const float4 second = rt_map(m.maps.w, thick_second(l.uv), thick_second_steps(steps), 0.0f, float4(1.0f, 1.0f, 1.0f, 1.0f), taps);
+        p.emission = 0.5f * (p.emission + m.s.emission * pbr_srgb_decode(second.rgb));
+    }
     const LavaLook s = lava_look(l, m.s.emission, p.emission);
     p.colour = s.colour;
     p.emission = s.emission;
@@ -820,7 +835,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
             if (rt_is_lava(m)) {
-                rt_paint_lava(m, thick, p);
+                rt_paint_lava(m, thick, steps, kRtHitTaps, p);
                 h.glow_body = true;  // its crust takes light, its melt gives it
             } else {
                 const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
@@ -960,6 +975,11 @@ void rt_count_dome_directions(uint2 id) {
 float3 rt_emitter_light(uint index, float3 at, float3 n, uint self, out float4 place, out uint slot) {
     return emitter_light(g_glow.x + index * 48u, at, n, self, place, slot);
 }
+// The slot whose lamps a hit takes none of (emitter_light's `self`), as the eye's pixel has it (rt_lights.hlsl): its own where
+// it glows; a being's other parts take its lamps but the one inside its body.
+uint rt_hit_self(RtHit h) {
+    return h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody;
+}
 
 // Where a light's shadow ray goes: to a point of its disc facing the surface (8.5 R-3), stopping short of its body.
 float3 rt_toward_light(float4 place, float3 from, float2 u, out float reach) {
@@ -982,8 +1002,23 @@ float3 rt_air_share(float s, float3 v) {
 // ---- What a hit sends back.
 // Its own light, for a ray that looks; a ray that lights something takes a listed glow's through the lamps alone, never
 // again by meeting it, and none at all where the glows light nothing (kRtNoGlowLight: rt-no-glow's matched captures).
+// What a sea of lava or a sun gives to other things (a hot area light) is bounded, however bright it is seen: at most
+// kRtSeaGives of the stage's white in luminance, and in the orange a black body near 1500 K shows on a camera (kRtSeaHue,
+// of luminance 1). Its own radiance (2.75 of white at Freezeflame) flooded the cave's stone and Mario salmon pink.
+static const float kRtSeaGives = 0.25f;
+static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
+float3 rt_sea_given(float3 emission, float far_) {
+    return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
+}
 float3 rt_hit_emission(RtHit h, bool lighting) {
-    return lighting && (h.listed || (g_more.z & kRtNoGlowLight) != 0u) ? float3(0.0f, 0.0f, 0.0f) : h.emission;
+    if (!lighting) {
+        return h.emission;
+    }
+    if (h.listed || (g_more.z & kRtNoGlowLight) != 0u) {
+        return float3(0.0f, 0.0f, 0.0f);
+    }
+    const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
+    return sea ? rt_sea_given(h.emission, h.far) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
@@ -1509,7 +1544,7 @@ static float s_rt_lobe_wide = 0.0f;
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide);
@@ -1547,7 +1582,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
         }
-        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
+        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
         sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
@@ -1579,7 +1614,7 @@ float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, flo
     return sent;
 }
 float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float3 v, inout uint seed) {
-    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
+    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed),
                                  seed);
 }
 

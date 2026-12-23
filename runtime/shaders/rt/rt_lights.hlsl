@@ -255,7 +255,7 @@ void lights_at(uint3 id, out float4 held) {
         on.s = mirror_surface(here, material, g_base.Load(int3(pixel, 0)).rgb);
         // (Its shares as rt_reflect_out.hlsl finds them: the highlight is divided by what that multiplies it by.)
         const float3 look = rt_safe_normalize(s.at, float3(0.0f, 0.0f, -1.0f));
-        on.look = pbr_look(on.s, -dot(dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal, look), 0.0f, kRtFlat);
+        on.look = mirror_look(here, on.s, -dot(dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal, look), 0.0f, kRtFlat);
         on.turn = mirror_turn(g_guide, g_normals, pixel, guide, s.smooth_);
         on.body = max(dot(on.look.diffuse + on.look.sheen, kLuminance), 0.02f);  // (a hit in a mirror reads a metal's light too)
         on.shines = level >= 2u && mirror_lit(uint(material.b * 255.0f + 0.5f));
