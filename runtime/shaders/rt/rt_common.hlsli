@@ -860,8 +860,10 @@ static const float kWaterLongestWay = 1500.0f;
 // cyan (red all but gone, green and blue by half) instead of fading to navy. From above it is not held: a sea over the
 // void reads deep by that way.
 static const float kWaterLongestLook = 20000.0f;
+// A swimmer's eye is used to the light under water: of the red a beam loses on its way down he sees this share gone.
+static const float kUnderUsed = 0.3f;
 float3 rt_water_absorb(float way) {
-    return rt_water_taken(min(way, kWaterLongestWay));
+    return rt_water_taken(min(way, kWaterLongestWay) * ((g_more.z & 4096u) != 0u ? kUnderUsed : 1.0f));
 }
 // The particles a body of water holds (sand, a reef's lime, plankton) scatter every colour alike: along the eye's line
 // they take a bed's picture away grey, and send the body's own colour back in its place (a lagoon's turquoise over a
@@ -947,6 +949,12 @@ static const float kUnderDown = 0.65f;
 float3 rt_under_far(float3 v, float3 look) {
     const float rise = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(look, normalize(g_up.xyz)) : 0.0f;
     return rt_water_body() * kUnderFar * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water()) / (1.0f - kUnderDown * rise);
+}
+// The share of rt_under_far that the water sends over a way through which `sight` of a picture comes: the sum of its light as far as that way
+// goes. By 1 - sight a look up to a near surface took more than twice the light the water on the way sends, and the surface lay under a pale wall.
+float rt_under_sent(float sight, float3 look) {
+    const float rise = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(look, normalize(g_up.xyz)) : 0.0f;
+    return 1.0f - pow(max(sight, 0.0f), 1.0f - kUnderDown * rise);
 }
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);
