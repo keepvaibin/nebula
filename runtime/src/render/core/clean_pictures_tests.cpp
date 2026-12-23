@@ -83,9 +83,9 @@ struct Core {
     [[nodiscard]] static std::uint32_t target_slot(std::uint32_t) { return 0u; }
     [[nodiscard]] static std::uint64_t completed() { return 0u; }
     [[nodiscard]] static std::uint64_t submitted() { return 0u; }
-    TextureLists::Chunk make(std::uint32_t pairs) {
-        memory.push_back(std::make_unique<std::uint32_t[]>(std::size_t{pairs} * 2u));
-        return TextureLists::Chunk{memory.back().get(), std::uint64_t{memory.size()} << 32, pairs};
+    TextureLists::Chunk make(std::uint32_t count) {
+        memory.push_back(std::make_unique<std::uint32_t[]>(std::size_t{count} * 2u));
+        return TextureLists::Chunk{memory.back().get(), std::uint64_t{memory.size()} << 32, count};
     }
 
     TextureLists lists;
