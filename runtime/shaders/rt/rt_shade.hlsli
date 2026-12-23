@@ -1002,8 +1002,8 @@ float3 rt_air_share(float s, float3 v) {
 // of luminance 1). Its own radiance (2.75 of white at Freezeflame) flooded the cave's stone and Mario salmon pink.
 static const float kRtSeaGives = 0.25f;
 static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
-float3 rt_sea_given(float3 emission) {
-    return kRtSeaHue * min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives);
+float3 rt_sea_given(float3 emission, float far_) {
+    return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
 }
 float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
@@ -1013,7 +1013,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
-    return sea ? rt_sea_given(h.emission) : h.emission;
+    return sea ? rt_sea_given(h.emission, h.far) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {

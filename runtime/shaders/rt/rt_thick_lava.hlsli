@@ -19,7 +19,17 @@ static const float3 kLavaMeltColour = float3(0.006f, 0.002f, 0.001f);
 static const float kLavaCrustRough = 0.70f, kLavaMeltRough = 0.26f;
 // The sun's share on it. Real melt outshines the sun's light on it; the game's lavas give 8 to 60 cd/m2, so that they are red
 // and light the stone beside them softly, and the sun is taken down with them.
-static const float kLavaSun = 0.3f;
+static const float kLavaSun = 0.1f;
+
+// How much more a lava gives to what lies `far_` units from it than to what is far off, by the length of the ray that meets it:
+// rock within a few metres is warm, and where it dips in it is hot (the melt heats it; a camera sees the rim glow). No light at
+// a distance: a cave's stone keeps its own colour.
+static const float kLavaShoreWarm = 1.5f, kLavaShoreWide = 250.0f;  // units
+static const float kLavaRimHot = 4.0f, kLavaRimWide = 45.0f;
+inline float lava_shore(float far_) {
+    const float d = max(far_, 0.0f);
+    return 1.0f + kLavaShoreWarm * exp(-d / kLavaShoreWide) + kLavaRimHot * exp(-d / kLavaRimWide);
+}
 
 // Whether a record's height word names lava, whose colour map holds light and height.
 inline bool thick_is_lava(uint word) {

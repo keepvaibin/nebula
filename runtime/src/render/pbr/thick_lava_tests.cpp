@@ -205,6 +205,18 @@ void the_swell_is_thick() {
     expect(jump_at_the_hour(lava, kThickHour * 0.987f) > 0.012f * calm_of(lava).fastest, "a clock that comes round between waves is refused");
 }
 
+void the_shore_is_warm() {
+    bool falls = true;
+    for (float d = 0.0f; d < 3000.0f; d += 5.0f) {
+        falls = falls && lava_shore(d) > lava_shore(d + 5.0f) - 1e-6f && lava_shore(d) >= 1.0f;
+    }
+    // The rule, and the same with no distance in it: a cave's far stone flooded as its shore is.
+    const auto sound = [](float rim, float metres, float cave) { return rim > 5.0f && metres > 1.4f && metres < 2.0f && cave < 1.03f; };
+    expect(falls && sound(lava_shore(0.0f), lava_shore(200.0f), lava_shore(1200.0f)), "a shore is hot at its rim, warm for metres, and plain far off");
+    expect(!sound(lava_shore(0.0f), lava_shore(0.0f), lava_shore(0.0f)), "a rise at every distance is refused");
+    expect(!sound(1.0f, 1.0f, 1.0f), "no rise is refused");
+}
+
 void the_melt_gives_the_light() {
     const float3 row(3.0f, 1.2f, 0.3f), texel(0.5f, 0.1f, 0.02f);
     ThickLook l;
@@ -244,6 +256,7 @@ void other_surfaces_keep_theirs() {
 void lava() {
     the_relief_is_the_pictures();
     the_swell_is_thick();
+    the_shore_is_warm();
     the_melt_gives_the_light();
     other_surfaces_keep_theirs();
 }

@@ -388,7 +388,7 @@ bool a_sea_of_lava_gives_bounded_light() {
     ok &= expect(std::fabs(lum - 1.0f) < 0.03f && hue[1] > 0.18f * hue[0] && hue[1] < 0.4f * hue[0] && hue[2] < hue[1],
                  "what it gives is orange, not red, and of luminance 1");
     ok &= expect(holds(shade, "const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);") &&
-                     holds(shade, "return sea ? rt_sea_given(h.emission) : h.emission;"),
+                     holds(shade, "return sea ? rt_sea_given(h.emission, h.far) : h.emission;"),
                  "a ray that lights something takes a hot area light's bounded share");
     ok &= expect(holds(shader("rt_sharc.hlsl"), "return rt_hit_emission(h, true);") && holds(shader("rt_indirect.hlsl"), "fresh.light = rt_hit_emission(h, true);"),
                  "the radiance cache and the far look take the same number");
