@@ -56,6 +56,7 @@ Texture2D<float4> g_normals : register(t10);  // the second layer's normals
 Texture2D<float4> g_motion : register(t11);   // the second layer's motion (w: the smooth surface's lift)
 Texture2D<float4> g_sun_seen : register(t13); // the second layer's sun visibility V, where traced: filtered (rt_sun_soft.hlsl); the reference's raw
 Texture2D<float4> g_layer_base : register(t14);  // the second layer's colour (rt_surface.hlsl g_base: a the game's alpha)
+Texture2D<uint2> g_drawn_items : register(t17);  // the opaque layer's item map (g_item_map here is the second layer's)
 RT_FORMAT(rgba16f) RWTexture2D<float4> g_out : register(u0);
 #if !RT_TRANSMIT_REFERENCE
 // The opaque layer's, for a thing met behind the clear layer that the screen shows (transmit_light): its guide and the light on it, the lamps'
@@ -133,7 +134,7 @@ static const uint kFallLooks = 2u;  // a fall's looks a pixel (main: fall_side)
 static const float kWindowSoft = 0.02f, kWindowSoftMost = 0.12f;
 static const float kUnderTurnPixels = 24.0f;  // how far the slopes it hides blur what is seen out of it, pixels
 // The looks from under water, the mirrored one down to the bed and the one out into the air, are turned by the waves that fold nothing they
-// show (water_under_face), as for a look that meets the surface no lower than this cosine. By every wave each pixel looked at another thing:
+// show (water_under_faces), as for a look that meets the surface no lower than this cosine. By every wave each pixel looked at another thing:
 // Mario and the bed in the surface were a cloud of coloured grains. The shorter waves still show by how much of each look the surface gives.
 static const float kUnderLow = 0.3f;
 // The window out may fold what it shows, as a rippled surface does: its waves go down to this share of those that would keep it whole. By the whole
@@ -965,9 +966,12 @@ float water_nearest(float3 from, float3 dir, float least, float reach, bool movi
 // Water shows Mario, and whatever else moves, where he is (the owner, 12-23): the look at a pixel the game draws him in goes straight on to
 // him, and a bent look that meets him goes on past him to what stands there. By Snell's law a swimmer was thrown to the rim of Good Egg's
 // ball of water, and off the sunken floor he stands on at Beach Bowl, so the player steered a Mario who was not there.
-bool water_shows_mover(float3 place, float3 look, float3 drawn) {
-    const float deep_in = length(drawn) - length(place), slack = max(0.005f * length(drawn), 2.0f);
-    return dot(drawn, drawn) > 0.0f && deep_in > 0.0f && water_nearest(place, look, max(deep_in - slack, 0.0f), deep_in + slack, true) >= 0.0f;
+// Whether what the game drew at this pixel behind the water moves: its item's row says so (audit S4: a ray through every
+// face at each pixel of water asked no more than that).
+bool water_shows_mover(float3 place, float3 drawn, int2 px) {
+    const uint item = g_drawn_items.Load(int3(px, 0)).x;
+    return item != 0u && dot(drawn, drawn) > 0.0f && length(drawn) > length(place) &&
+           (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 4u) & kItemMoves) != 0u;
 }
 
 // The still surface's normal at a pixel of water, toward the eye: with none of the waves over it.
@@ -1036,27 +1040,39 @@ float3 water_bend_face(int2 px, uint at, RtSurface s, float3 look, float3 n, flo
 // The face the surface seen from under water turns a look by, by the same rule: a look is turned by `turn` of the slope (its mirror by twice it, the
 // window out by the water's index less 1, kWindowBend of it), over the cosine it meets the surface at, and what it shows may stand any way off, so what is thrown is by
 // the eye's own way to the surface.
-float3 water_under_face(int2 px, uint at, float3 place, float3 look, float turn, out float hidden) {
-    hidden = 0.0f;
+// Three faces at once, by one reading of the sea (audit S4): `turns` the mirror's, the window's and the sun's.
+void water_under_faces(int2 px, uint at, float3 place, float3 look, float3 turns, out float3 faces[3], out float3 hidden) {
+    hidden = float3(0.0f, 0.0f, 0.0f);
     const uint words = sea_words(), ring = rt_item_ring(at);
     const float3 up = water_still(px, at, place, look);
+    faces[0] = up;
+    faces[1] = up;
+    faces[2] = up;
     if (words == 0u) {
-        return up;
+        return;
     }
     const float3 at_world = rt_wave_world(place);
     SeaWater w = sea_water(ring, g_items.Load(at + 60u), kDeepDepth);
     const float waves = w.body != 0u ? asfloat(g_items.Load(w.body + 28u)) : w.waves;
     const float3 share = sea_share(waves, kDeepDepth);
-    const float thrown = turn * length(place) / max(-dot(look, up), kUnderLow);
-    const float width = max(kBendThrown * thrown * sqrt(kSeaSteep * dot(share * share, sea_whole(words))), -place.z * sea_drawn_angle());
+    const float3 thrown = turns * length(place) / max(-dot(look, up), kUnderLow);
+    const float3 width = max(kBendThrown * thrown * sqrt(kSeaSteep * dot(share * share, sea_whole(words))), -place.z * sea_drawn_angle());
+    const float3 kept = 1.0f / (1.0f + kRippleBend * thrown);
+    float3 rises[3];
     g_sea_smooth = true;
-    g_sea_ripples_kept = 1.0f / (1.0f + kRippleBend * thrown);
-    float3 rise = sea_rise(w, at_world, rt_world_dir(up), float3(0.0f, 0.0f, 0.0f), width / kSeaFootprint, 1.0f, hidden);
-    g_sea_ripples_kept = 1.0f;
+    sea_rise_three(w, at_world, rt_world_dir(up), width / kSeaFootprint, kept, rises, hidden);
     g_sea_smooth = false;
-    rise = ring != 0u ? rise + sea_swell(w, ring, at_world) : rise * sea_kept(w.waves, kDeepDepth);
-    const float3 face = water_tilted(up, rise);
-    return dot(face, look) < 0.0f ? face : up;
+    float3 swell = float3(0.0f, 0.0f, 0.0f);
+    float share_kept = 1.0f;
+    if (ring != 0u) {
+        swell = sea_swell(w, ring, at_world);
+    } else {
+        share_kept = sea_kept(w.waves, kDeepDepth);
+    }
+    [unroll] for (uint k = 0u; k < 3u; ++k) {
+        const float3 face = water_tilted(up, rises[k] * share_kept + swell);
+        faces[k] = dot(face, look) < 0.0f ? face : up;
+    }
 }
 
 // One pixel of the clear layer: this frame's of the checkerboard, or (`lone`) one it left out that no traced pixel of
@@ -1148,14 +1164,14 @@ void transmit_pixel(uint3 id, bool lone) {
         }
         const float3 eye_dir = normalize(u.at);
         // Toward the eye (down into the water): the window's face with the waves that ripple what it shows, the mirror's with the long ones alone
-        // (water_under_face). By every wave each pixel near the critical angle went to the sky or to the mirror on its own: hard dark and light
+        // (water_under_faces). By every wave each pixel near the critical angle went to the sky or to the mirror on its own: hard dark and light
         // flecks. What the window's face leaves out is `hidden`, the variance of its slopes, and goes into the window's rim and the sun's picture.
-        float hidden;
         const uint water_ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
         const float water_ior = water_ior_bits != 0u ? 1.0f + float(water_ior_bits) / 100.0f : 1.333f;
-        float mirror_hidden;
-        const float3 mirror_face = water_under_face(int2(id.xy), at, u.at, eye_dir, 2.0f, mirror_hidden);
-        const float3 un = water_under_face(int2(id.xy), at, u.at, eye_dir, kWindowBend * (water_ior - 1.0f), hidden);
+        float3 faces[3], faces_hidden;
+        water_under_faces(int2(id.xy), at, u.at, eye_dir, float3(2.0f, kWindowBend * (water_ior - 1.0f), kUnderSunTurn), faces, faces_hidden);
+        const float3 mirror_face = faces[0], un = faces[1];
+        const float hidden = faces_hidden.y;
         const float c_in = saturate(-dot(eye_dir, un));
         const float c_out = sqrt(max(1.0f - water_ior * water_ior * (1.0f - c_in * c_in), 0.0f));
         // The slopes the face does not show, along the look: the look's cone takes them, magnified as refraction out of the water magnifies them
@@ -1208,8 +1224,8 @@ void transmit_pixel(uint3 id, bool lone) {
                 (look_back ? float3(0.0f, 0.0f, 0.0f) : mirror_share * mirror_pre);
         // The sun and the open sky by every wave that is drawn, not by the window's calm face: many small lights that run with the waves, where the
         // window's face drew one soft patch, and a sky bent wave by wave (it has no outline a wave could tear).
-        float sun_hidden;
-        const float3 sun_face = water_under_face(int2(id.xy), at, u.at, eye_dir, kUnderSunTurn, sun_hidden);
+        const float3 sun_face = faces[2];
+        const float sun_hidden = faces_hidden.z;
         const float3 sky_bent = refract(eye_dir, sun_face, water_ior);
         const uint looks = (look_out ? 1u : 0u) + (look_back ? 1u : 0u);
         [loop] for (uint w = 0u; w < looks; ++w) {
@@ -1475,7 +1491,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // Snell's law at the surface's own face, its waves and its round shape alike: a ball of water is a strong lens,
             // a bed stands nearer than it is, and the way under it is the bent one (straight on, a low look took its
             // colour over up to 3.9 times the way). The face is without the waves that would tear the bed apart (water_bend_face).
-            straight = !rt_eye_under() && water_shows_mover(s.at, look, place_at(int2(id.xy)));
+            straight = !rt_eye_under() && water_shows_mover(s.at, place_at(int2(id.xy)), int2(id.xy));
             dir = straight ? look : refract(look, water_bend_face(int2(id.xy), at, s, look, n, c_ior), 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;

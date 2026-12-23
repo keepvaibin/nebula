@@ -4888,15 +4888,15 @@ void test_bend_folds() {
     std::printf("bend: the picture's shift changes by %.2f of a step over the surface at most (at gold7's first width %.2f; 1 folds)\n", now, before);
     check(now <= 0.55f, "bend: no picture seen through the waves folds, at any depth");
     check(before > 1.0f, "bend: planted: waves half as long as they throw the look tear it to scraps");
-    const std::string above = squash(function_body(code, "float3 water_bend_face(")), below = squash(function_body(code, "float3 water_under_face("));
+    const std::string above = squash(function_body(code, "float3 water_bend_face(")), below = squash(function_body(code, "void water_under_faces("));
     const auto by_rule = [](const std::string& a, const std::string& b) {
         return a.find("constfloatthrown=gain*depth/(1.0f+depth*ca*ca/(ior*ct*ct*ct*max(length(s.at),1.0f)));"
                       "constfloatwidth=kBendThrown*thrown*sqrt(kSeaSteep*dot(share*share,sea_whole(words)));") != std::string::npos &&
-               b.find("constfloatthrown=turn*length(place)/max(-dot(look,up),kUnderLow);constfloatwidth=max(kBendThrown*thrown*sqrt(kSeaSteep*") != std::string::npos &&
-               count_of(a + b, "g_sea_ripples_kept=1.0f/(1.0f+kRippleBend*thrown);") == 2u;
+               b.find("constfloat3thrown=turns*length(place)/max(-dot(look,up),kUnderLow);constfloat3width=max(kBendThrown*thrown*sqrt(kSeaSteep*") != std::string::npos &&
+               a.find("g_sea_ripples_kept=1.0f/(1.0f+kRippleBend*thrown);") != std::string::npos && b.find("constfloat3kept=1.0f/(1.0f+kRippleBend*thrown);") != std::string::npos;
     };
     std::string narrow = below;
-    if (const std::size_t at = narrow.find("turn*length(place)"); at != std::string::npos) narrow.replace(at, 18u, "200.0f");
+    if (const std::size_t at = narrow.find("turns*length(place)"); at != std::string::npos) narrow.replace(at, 19u, "200.0f");
     check(by_rule(above, below) && !by_rule(above, narrow), "bend: by the depth from above, by the eye's way from under water; planted: one width for all is refused");
     check(above.find("depth=bed<kDeepDepth?bed:max(straight,kChannelDeep);") != std::string::npos && above.find("depth=max(straight,kPoolDeep)") != std::string::npos,
           "bend: not by Mario's own depth over his outline");
@@ -5215,7 +5215,7 @@ void test_ring_water() {
               sheet.find("h0=bank*share*ring_height(") != std::string::npos && sheet.find("height*=bank;jac=1.0f+bank*(jac-1.0f);up_by*=bank;") != std::string::npos &&
               sheet.find("ripple=bank*(") != std::string::npos,
           "ring water: the swell, the waves and the ripples all lie down there");
-    check(count_of(sea, "sea_banked(w,b.kind,at,") == 2u && sea.find("rise=rise*r.bank+r.fade*m.crest_height;variance*=r.bank*r.bank;m.crest_height*=r.bank;m.jacobian=1.0f+r.bank*(m.jacobian-1.0f);") != std::string::npos,
+    check(count_of(sea, "sea_banked(w,b.kind,at,") == 3u && sea.find("rise=rise*r.bank+r.fade*m.crest_height;variance*=r.bank*r.bank;m.crest_height*=r.bank;m.jacobian=1.0f+r.bank*(m.jacobian-1.0f);") != std::string::npos,
           "ring water: and are lit as they lie");
     // How far off the bank is reaches both with the normal's length: through the pass's own upload, and back out as the shaders read it.
     check(common.find("returnmax((length(normal)-1.0f)/kRingBankShare,0.0f);") != std::string::npos &&
@@ -5290,7 +5290,7 @@ void test_ring_water() {
     check(sea.find("kSeaBowl=" + number(FluidBodyKind::Bowl) + ",kSeaRing=" + number(FluidBodyKind::Ring) + ";") != std::string::npos &&
               sea.find("return(kind==kSeaBowl||kind==" + number(FluidBodyKind::AreaBox) + "||kind==" + number(FluidBodyKind::AreaCylinder) + "||kind==" + number(FluidBodyKind::Pool) +
                        ")&&dot(n,up)>0.999f;") != std::string::npos &&
-              count_of(sea, "sea_on_plane(") == 4u && count_of(sea, "0.999f") == 1u,
+              count_of(sea, "sea_on_plane(") == 5u && count_of(sea, "0.999f") == 1u,
           "ring water: a ring is lit by the waves it is raised by, level or not");
     // The tracer's ring of it (rt_transmit.hlsl, rt_clear.hlsl): the stage's own water, with no tint, body or lift of its own
     // (checked with the channel's optics above; the owner, 12-08 and 12-21: clear, never blue).
@@ -5337,7 +5337,7 @@ void test_ring_water() {
     std::printf("ring water: the slab keeps %.3f of red against green (planted 500: %.3f)\n", red_kept(depth_), red_kept(500.0f));
     check(red_kept(depth_) < 0.8f && red_kept(depth_) > 0.5f && red_kept(500.0f) > 0.8f, "ring water: thin over the sky it still reads a slight cyan");
     // Mario shows where he is in every water (the owner, 12-23): the look at him goes straight, in and out, and a bent one passes him.
-    check(transmit.find("straight=!rt_eye_under()&&water_shows_mover(s.at,look,place_at(int2(id.xy)));dir=straight?look:refract(") != std::string::npos &&
+    check(transmit.find("straight=!rt_eye_under()&&water_shows_mover(s.at,place_at(int2(id.xy)),int2(id.xy));dir=straight?look:refract(") != std::string::npos &&
               transmit.find("dir=straight?look:leaves?bent:reflect(dir,h.ns);") != std::string::npos,
           "water: what moves shows where the game draws it");
     check(transmit.find("if(got.moving&&way_kind==kWayWater&&!straight&&!(past_mover>0.0f)){constfloatstill_far=water_nearest(q_from,q_dir,got.far_,q_reach,false);") != std::string::npos,
