@@ -3300,7 +3300,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
-            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && rt_->frame_bubbles_traced)) {
+            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced))) {
                 continue;  // no colour, or bubbles: traced as spheres (rt_scene_items), which every ray meets
             }
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
@@ -4191,7 +4191,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                               core::rt_site_band(rt_site_shader(registries_.pipeline(item.pipeline).desc.vertex));
             const core::RtEffect* const effect = (item.flags & NEBULA_ITEM_INSTANCES) != 0u ? core::rt_effect_row(item.source_hash) : nullptr;
             const bool of_bubbles = core::rt_item_bubbles(item.flags, item.mesh, effect != nullptr && effect->bubble);
-            const bool bubbles = of_bubbles && rt_->frame_bubbles_traced;
+            const bool bubbles = of_bubbles && (effect->film || rt_->frame_bubbles_traced);
             rt_->frame_bubbles_left += of_bubbles && !bubbles ? item.ring_count : 0u;
             if (core::rt_item_unplaced(item.flags & kRtItemNotPlaced, band, bubbles) || item.block >= list.block_count) {
                 tell_left(item, "not placed");
@@ -4295,7 +4295,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const NebulaParticleShape shown = core::rt_particle_at(s, walk_.time.t);  // where the picture shows it
                         std::copy_n(shown.now, 3u, at);
                         way = way_of(at);
-                        return (s.prm & 255u) != 0u && r > 0.0f && std::isfinite(r + way + at[0] + at[1] + at[2]);
+                        r *= core::rt_bubble_size(shown.prm);  // it grows in and shrinks away as its sprite fades
+                        return r > 0.0f && std::isfinite(r + way + at[0] + at[1] + at[2]);
                     };
                     // The frame's reach for them: the kRtBubblesMost-th nearest of every bubble the scene camera draws.
                     if (!(bubble_reach >= 0.0f)) {

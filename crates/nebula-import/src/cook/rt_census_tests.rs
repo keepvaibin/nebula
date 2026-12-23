@@ -205,7 +205,7 @@ fn every_bubble_row_is_a_water_bubble() {
     let mut faults = Vec::new();
     let mut count = 0;
     for (name, (class, luminance, shape)) in &rows {
-        if shape != BUBBLE_SHAPE {
+        if shape != BUBBLE_SHAPE && shape != FILM_SHAPE {
             continue;
         }
         count += 1;
@@ -233,7 +233,7 @@ fn every_bubble_emitter_is_a_bubble_row() {
         let kind = v["particle"]["shape"]["type"].as_str().unwrap_or("");
         let Some((class, _, shape)) = rows.get(name) else { continue };
         let want = name.to_ascii_lowercase().contains(BUBBLE_WORD) && class == "water" && BUBBLE_SPRITES.contains(&sprite) && kind == "billboard";
-        if want != (shape == BUBBLE_SHAPE) {
+        if want != (shape == BUBBLE_SHAPE || shape == FILM_SHAPE) {
             faults.push(format!("{name}: shape {shape:?}, sprite {sprite} {kind}, class {class}"));
         }
     }
