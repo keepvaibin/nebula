@@ -91,11 +91,11 @@ inline constexpr std::size_t kRtItemPaintCoverWord = 30u, kRtItemPaintWord = 31u
 // A surface the game blends only so that it can fade it (material_marks.rs mark_fades, GpuMesh::fades: opaque in every texel and
 // corner while the value that fades it is whole): a solid of the world until it fades. The rooms of the Observatory's six domes are
 // drawn so, wall, floor and furniture, for their Appear and Disappear. Taken as see-through layers, nothing of them was named to the
-// tracer, and the game's own picture of the room stood round a traced Mario. Drawn before the tracer's point, over what is there, its
-// depth tested and written: `state` the draw's, `fades` its material's.
-[[nodiscard]] constexpr bool rt_fade_drawn(std::uint32_t state, std::uint32_t fades, bool before_point) noexcept {
+// tracer, and the game's own picture of the room stood round a traced Mario. Drawn over what is there, its depth tested and written:
+// `state` the draw's, `fades` its material's.
+[[nodiscard]] constexpr bool rt_fade_drawn(std::uint32_t state, std::uint32_t fades) noexcept {
     constexpr std::uint32_t kStands = 1u << 10u | 1u << 14u | static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE);
-    return fades != 0u && before_point && (state & 3u) == NEBULA_BLEND_ADD && (state >> 2u & 15u) == NEBULA_FACTOR_SRC_ALPHA &&
+    return fades != 0u && (state & 3u) == NEBULA_BLEND_ADD && (state >> 2u & 15u) == NEBULA_FACTOR_SRC_ALPHA &&
            (state >> 6u & 15u) == NEBULA_FACTOR_INV_SRC_ALPHA && (state & kStands) == kStands;
 }
 // Whether it is whole at this draw: the alpha of the value that fades it as the game has it now (`live`: rt_glue.cpp rt_program_live's
@@ -108,6 +108,31 @@ inline constexpr std::size_t kRtItemPaintCoverWord = 30u, kRtItemPaintWord = 31u
     // Registers C0 to C2 (1 to 3): two words each, signed 16 bits a channel; the constants and the material's colours: a byte each.
     return fades <= 3u ? static_cast<std::int16_t>(live[2u + (fades - 1u) * 2u] >> 16u) >= kWhole
                        : static_cast<std::int32_t>(live[7u + (fades - 4u)] >> 24u) >= kWhole;
+}
+// Where such a draw is drawn while tracing. The game draws some of them with its solids and some with its see-through things (the star
+// floor and the walls of the Observatory's first dome, most of its kitchen), by no more than a flag of the model. The tracer reads the
+// depth and the names at its point in the frame, so what comes after it stood over the traced picture as the game painted it, flat and
+// with no shadow. Whole: a solid at its own place, or Early where that place is after the point: drawn as a solid just before it and not
+// again. Fading: at its own place, blended, as the game draws it. `reached`: its pass is the scene's the tracer shows (rt_scene_reach).
+enum class RtFadeDraw : std::uint32_t { Blended, Solid, Early };
+[[nodiscard]] constexpr RtFadeDraw rt_fade_draw(bool whole, bool before_point, bool reached) noexcept {
+    if (!whole || (!before_point && !reached)) {
+        return RtFadeDraw::Blended;
+    }
+    return before_point ? RtFadeDraw::Solid : RtFadeDraw::Early;
+}
+// The first pass after the tracer's point (`tracer_at`, the first NEBULA_PASS_OPAQUE_END) that is no more the scene the tracer shows: the
+// scene's end, another scene's beginning, the frame shown, or its depth cleared for what is drawn over it.
+[[nodiscard]] inline std::uint32_t rt_scene_reach(std::span<const NebulaFramePass> passes, std::uint32_t tracer_at) noexcept {
+    std::uint32_t p = tracer_at;
+    for (; p < passes.size(); ++p) {
+        const NebulaFramePass& pass = passes[p];
+        if (pass.kind == NEBULA_PASS_SCENE_END || pass.kind == NEBULA_PASS_SCENE_BEGIN || pass.kind == NEBULA_PASS_SHOW ||
+            (pass.kind == NEBULA_PASS_CLEAR && pass.layer == NEBULA_LAYER_SCENE && (pass.clear_channels & NEBULA_CLEAR_DEPTH) != 0u)) {
+            break;
+        }
+    }
+    return p;
 }
 // Whether an item of the table is paint: only then is it looked for (kRtHasPaint).
 [[nodiscard]] inline bool rt_items_hold_paint(std::span<const std::uint32_t> items) noexcept {

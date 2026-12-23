@@ -1681,6 +1681,7 @@ core::ReplayKey RenderCore::replay_key() {
 #endif
     key.detail = detail_eased_;
     key.flags |= rt_sky_walk_ ? 256u : 0u;
+    key.flags |= rt_early_drawn_ ? 512u : 0u;
     key.rt = rt_replay_state() << 1u | (traced_picture_ ? 1u : 0u);
     return key;
 }
@@ -2115,6 +2116,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 ++i;
                 continue;
             }
+            // A whole solid the game draws after the tracer's point stands in the depth already (rt_draw_early): there, and there alone.
+            if (scene_picture && (rt_early_walk_ ? !rt_early_item(i) : rt_early_drawn_ && rt_early_item(i))) {
+                ++i;
+                continue;
+            }
             const NebulaFrameItem& item = list.items[i];
             if (!core::item_in_picture(item, traced_picture_)) {
                 ++i;
@@ -2388,7 +2394,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                         rt_hides_site(i + instances) ||
                         (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances) ||
                                             rt_holds_overlay(i + instances) != rt_overlay_walk_ ||
-                                            (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)))) ||
+                                            (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)) || rt_solid_site(i + instances) != rt_solid_site(i) ||
+                                            rt_early_item(i + instances) != rt_early_item(i))) ||
                         (far_item && far_fade(next, pass, state, mesh, view) != far_chosen) ||
                         (rt_water_vis_walk_ && !rt_water_vis_item(i + instances))) {
                         break;  // a traced drop shadow's volume (left out when its turn comes), or another fade's step
@@ -2846,6 +2853,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
             renderer_.set_scene_camera(projection.near_z, projection.far_z, projection.fov_y);
         }
     }
+    rt_draw_early();     // the whole solids the game draws after this point: in the depth and the names the tracer reads
     rt_scene_end(pass);  // ray tracing's frame, where the scene's depth is final (core/rt_glue.cpp); nothing when it is off
     if (!ambient_occlusion_ || !scene_phase_ || pass.scene_view == NEBULA_NONE32) {
         return;
@@ -3080,6 +3088,34 @@ void RenderCore::rt_draw_held_overlays() {
     if (!rt_zero_lacking_) {
         rt_stencil_parked_ = false;  // the held fill cleared its bit
     }
+    walk_ranges_ = std::move(ranges);
+}
+
+// The whole solids the game draws after the tracer's point (core::rt_fade_draw Early), drawn before it, in the list's order and in their
+// solid form: in the depth, the motion and the names the tracer reads. Their own passes leave them out from here on (walk_draw_items).
+// Only where the scene writes those names: any other picture draws them at their place, as the game does.
+void RenderCore::rt_draw_early() {
+    const std::vector<std::uint32_t>* const early = rt_early_drawn_ || walk_.now == nullptr ? nullptr : rt_early_items();
+    if (early == nullptr || !motion_scene_ || !renderer_.vis_scene()) {
+        return;
+    }
+    const NebulaFrameList& list = *walk_.now->list;
+    std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
+    rt_early_walk_ = true;
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        if (pass.kind != NEBULA_PASS_DRAW || pass.layer != NEBULA_LAYER_SCENE || pass.target != 0u) {
+            continue;
+        }
+        const auto first = std::lower_bound(early->begin(), early->end(), pass.first_item);
+        if (first == early->end() || *first >= pass.first_item + pass.item_count) {
+            continue;
+        }
+        DirectDraws draws(renderer_.encoder(), renderer_);
+        walk_draw_items(pass, draws);
+    }
+    rt_early_walk_ = false;
+    rt_early_drawn_ = true;
     walk_ranges_ = std::move(ranges);
 }
 
