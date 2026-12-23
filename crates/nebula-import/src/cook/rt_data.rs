@@ -659,6 +659,17 @@ mod tests {
         assert!(row("4130fea5bd81c675").get(3).is_some_and(|set| set.contains("f0=art")), "the band mirrors its own drawn colour");
     }
 
+    /// Both kinds of ? block give a mild light of their own colour: unlit in the game, one was a dim brown block with a
+    /// purple ? wherever the traced sun did not reach it.
+    #[test]
+    fn the_question_blocks_show_their_yellow_in_shade() {
+        let table = include_str!("../../data/rt_glow.tsv");
+        for name in ["itemblock", "coinblock/question_mat_v"] {
+            let row: Vec<&str> = table.lines().find(|l| l.split('\t').next() == Some(name)).map_or(Vec::new(), |l| l.split('\t').collect());
+            assert!(row.get(1) == Some(&"own") && row.get(2).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v >= 20.0), "{name}: {row:?}");
+        }
+    }
+
     #[test]
     fn each_stage_names_its_water() {
         assert_eq!(shipped_water("heavenlybeachgalaxy"), "lagoon");
