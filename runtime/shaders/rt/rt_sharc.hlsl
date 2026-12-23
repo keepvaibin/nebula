@@ -166,6 +166,11 @@ void sharc_update(uint3 id : SV_DispatchThreadID) {
             left = true;
             break;
         }
+        if (met == kGatherSky) {
+            last = rt_sky_lighting(rt_sky_light(dir));
+            left = true;
+            break;
+        }
         RtHit h;
         rt_hit_read(item, triangle_, where_, far_, from, dir, 0.05f, h);
         if (met == 1u || (h.item_flags & kItemSky) != 0u) {

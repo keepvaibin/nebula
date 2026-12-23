@@ -218,8 +218,14 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SharcResolve, "sharc-resolve", {}, {}, RtCache::Write, RtGrid::Cells, 0u, 0u, false, true},
     {RtShader::Indirect, "indirect",
      {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
-      RtRes::DiffuseOutBefore, RtRes::GuideBefore},
+      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunRaw},
      {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true},
+    // The same with the signals raw (RtPlan::raw): the sun as traced stands in SunOut there. (Never the filtered sun: the bounce would wait
+    // for the whole of its filter, five passes one after another.)
+    {RtShader::Indirect, "indirect-raw",
+     {RtRes::Guide, RtRes::Normals, RtRes::Motion, RtRes::Material, RtRes::GiReservoirsBefore, RtRes::GiWeightsBefore,
+      RtRes::DiffuseOutBefore, RtRes::GuideBefore, RtRes::SunOut},
+     {RtRes::GiReservoirs, RtRes::GiWeights, RtRes::IndirectRaw}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, true, false, false, false, false, true},
     // The reflections, where their part is on: they shade what their rays meet (the shading frame and the radiance
     // cache, which run for them whatever the sky and bounce light's part).
     {RtShader::Reflect, "reflect",
@@ -419,7 +425,7 @@ inline constexpr const char* kRtQueueNames[3] = {"tracer", "water async", "raste
     return (node.shader == RtShader::Apply && (raw || denoised || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
            (node.shader == RtShader::ReflectOut && (raw || denoised || res == RtRes::SunOut)) ||
            (node.shader == RtShader::DenoisePreblur && raw) ||
-           (node.shader == RtShader::Clear && res == RtRes::Scatter) ||
+           (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) ||
            (node.shader == RtShader::Transmit && (raw || denoised)) ||
            (node.shader == RtShader::Surface && (res == RtRes::Guide2 || res == RtRes::Material2)) ||
            (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 ||

@@ -319,7 +319,7 @@ bool the_indirect_light_plans_its_passes() {
             const bool picture = res == RtRes::DiffuseOut || res == RtRes::SpecularOut;
             const bool allowed =
                 (node.shader == RtShader::Apply && (signal || picture || res == RtRes::Mirror || res == RtRes::Scatter || (res == RtRes::SunOut && !node.reference))) ||
-                (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
+                (node.shader == RtShader::ReflectOut && (signal || picture || res == RtRes::SunOut)) || (node.shader == RtShader::Indirect && (res == RtRes::SunRaw || res == RtRes::SunOut)) || (node.shader == RtShader::DenoisePreblur && signal) ||
                 (node.shader == RtShader::RrGuides && (res == RtRes::ReflectRaw || res == RtRes::IndirectRaw || res == RtRes::Guide2 || res == RtRes::Normals2 ||
                                                        res == RtRes::Material2 || res == RtRes::LayerItem || res == RtRes::Motion2)) ||
                 (node.shader == RtShader::Clear && res == RtRes::Scatter) || (node.shader == RtShader::Transmit && (signal || picture)) ||
@@ -2764,8 +2764,8 @@ bool the_guides_are_made_when_asked() {
             guides_count += node.shader == RtShader::RrGuides ? 1u : 0u;
             raw_count += node.guides ? 1u : 0u;
         }
-        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 4u && with.count + 8u == without.count && at_out < at_guides,
-                     "asked: one guides pass, after the raw specular picture, the raw sun and composite, and none of the denoiser's five or the sun's four filters");
+        ok &= expect(with.guides && guides_count == 1u && with.raw && raw_count == 5u && with.count + 8u == without.count && at_out < at_guides,
+                     "asked: one guides pass, after the raw specular picture, the raw sun, the bounce that reads it and the composite, and none of the denoiser's five or the sun's four filters");
         plan_in.reference = true;
         ok &= expect(!rt_plan(plan_in).guides, "the reference makes none");
     }
@@ -3937,7 +3937,8 @@ bool every_mix_of_parts_plans_a_whole_graph() {
             }
             for (const RtRes res : node.reads) {
                 const bool filtered =
-                    res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime
+                    // (The bounce lights what its rays met by the sun as traced; that light has its own filter after it.)
+                    res == RtRes::SunRaw ? node.shader == RtShader::SunTiles || node.shader == RtShader::SunTime || node.shader == RtShader::Indirect
                     : res == RtRes::LightsRaw || res == RtRes::LightsSpec || res == RtRes::IndirectRaw || res == RtRes::ReflectRaw
                         ? node.shader == RtShader::DenoisePreblur || node.shader == RtShader::Signals
                     : rt_res_base(res) == res && (res == RtRes::DiffusePre || res == RtRes::SpecularPre || (res >= RtRes::DiffuseSlow && res <= RtRes::SpecularBlur))
