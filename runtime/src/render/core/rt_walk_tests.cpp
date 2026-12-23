@@ -18,6 +18,7 @@
 #include "render/core/picture_eye.h"
 #include "render/core/rt_map_places.h"
 #include "render/core/rt_paint.h"
+#include "render/core/rt_particles.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
 #include "render/core/rt_sphere.h"
@@ -3863,12 +3864,18 @@ bool the_effect_rows_are_read() {
         "AirBubbleGeneratorShoot00\twater\t0\tsteady\tbubble\r\n"
         "Splash00\twater\t0\tsteady\t\r\n"
         "FireBubble00\tfire or lava\t500\tflicker\tbubble\r\n"
+        "FountainB00\twater\t0\tsteady\tveil\r\n"
+        "FountainB01\twater\t0\tsteady\tspray\r\n"
         "2PGlowActiveLoop00\tglow or lamp\t300\tsteady\tsprite\r\n");
     const RtEffect* air = table.find(game_hash("AirBubbleGeneratorShoot00"));
     const RtEffect* fire_bubble = table.find(game_hash("FireBubble00"));
     const RtEffect* sprite = table.find(game_hash("2PGlowActiveLoop00"));
     const RtEffect* splash = table.find(game_hash("Splash00"));
-    ok &= expect(shaped == 4u && air != nullptr && air->bubble && !air->white && air->luminance == 0.0f, "a bubble of no light is a row");
+    const RtEffect *steam = table.find(game_hash("FountainB00")), *spray = table.find(game_hash("FountainB01"));
+    ok &= expect(steam != nullptr && steam->white && !steam->falls && steam->mist == kRtMistVeil && spray != nullptr && spray->falls &&
+                     spray->mist == kRtMistSpray && splash != nullptr && splash->mist == 0u,
+                 "a spray is soft foam, the steam about a clear jet a thin veil, other water its own picture");
+    ok &= expect(shaped == 6u && air != nullptr && air->bubble && !air->white && air->luminance == 0.0f, "a bubble of no light is a row");
     ok &= expect(splash != nullptr && splash->white && !splash->falls && !splash->bubble,
                  "water with no shape is water in air: lit as white water, ringing nothing");
     ok &= expect(fire_bubble != nullptr && fire_bubble->bubble && fire_bubble->luminance == 500.0f && sprite != nullptr && !sprite->bubble,
