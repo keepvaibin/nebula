@@ -13,6 +13,7 @@
 #     glows               an added layer that is light, not a painted sheen
 #     fall, leaves, cloud   light comes through it
 #     metal, paint        a being's part that is metal; a metal under coloured paint
+#     fades               the Observatory: a paint the game fades while its light is away is kept as it is (no colour program)
 #     light:K             the kind of light a glowing one is: lava, electric, fire, crystal, lamp, star
 #     of:K                the kind of metal a metal one is: gold, silver, copper, iron, chrome, brass, platinum
 material	_mat_eye_l	eye
@@ -652,13 +653,32 @@ model	assemblyblockpartsicec	over-ice
 model	assemblyblockpartsiced	over-ice
 model	assemblyblockpartsicee	over-ice
 model	assemblyblockpartstimerabloom	copy
+model	astrobasea	fades
+model	astrobaseb	fades
+model	astrobasecentera	fades
+model	astrobasecenterb	fades
+model	astrobasecentertop	fades
+model	astrobasekitchen	fades
+model	astrochildroom	fades
+model	astrodomecomet	fades
 model	astrodomecometbloom	copy
-model	astrostarplatebedroom	light:star
-model	astrostarplatekitchen	light:star
-model	astrostarplatemachine	light:star
-model	astrostarplateobservatory	light:star
-model	astrostarplatetower	light:star
-model	astrostarplatewell	light:star
+model	astrodomeentrancebedroom	fades
+model	astrodomeentrancekitchen	fades
+model	astrodomeentrancemachine	fades
+model	astrodomeentranceobservatory	fades
+model	astrodomeentrancetower	fades
+model	astrodomeentrancewell	fades
+model	astrolibrary	fades
+model	astromapboard	fades
+model	astroparking	fades
+model	astrorotatestepa	fades
+model	astrorotatestepb	fades
+model	astrostarplatebedroom	light:star fades
+model	astrostarplatekitchen	light:star fades
+model	astrostarplatemachine	light:star fades
+model	astrostarplateobservatory	light:star fades
+model	astrostarplatetower	light:star fades
+model	astrostarplatewell	light:star fades
 model	aurorasky	sky
 model	ballbeamer	light:electric
 model	basabasaice	over-ice ice

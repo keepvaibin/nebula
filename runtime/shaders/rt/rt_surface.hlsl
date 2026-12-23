@@ -201,6 +201,7 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
     float3 gradient;
     float kept;
     own = float2(0.0f, 0.0f);
+    g_sea_smooth = !falls;
     [branch] if (falls) {
         const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : rt_eye_dir(float3(0.0f, 1.0f, 0.0f));
         const float3 way = smooth_ * dot(up, smooth_) - up;
@@ -217,7 +218,7 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
         SeaWater water = sea_water(0u, word15, none ? kDeepDepth : max(bed, 0.0f));
         water.waves = lerp(water.waves, g_water.x > 0.0f ? g_water.x : 1.0f, open_sea);
         SeaMeta meta;
-        gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch, variance, meta);
+        gradient = sea_rise(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), -place.z * sea_drawn_angle(), stretch, variance, meta);
         // The waves die down where the bed is near under the surface: the water laps onto a beach and does not break over it.
         kept = over >= 0.0f ? 0.0f : none ? 1.0f : sea_kept(water.waves, bed);
         own = water_own(meta, kept, over >= 0.0f ? 0.0f : water_foam(meta, water_plane(at_world, n_world), pixel));
@@ -246,8 +247,10 @@ float3 ring_normal(float3 place, uint ring, uint word15, out float3 body_, out f
     const float3 swell = sea_swell(water, ring, at_world);
     float3 whole;
     SeaMeta meta;
-    const float3 rise = sea_rise_pair(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), across, stretch,
-                                      max(across, kRingBody), whole, variance, meta);
+    const float drawn = -place.z * sea_drawn_angle();
+    g_sea_smooth = true;
+    const float3 rise = sea_rise_pair(water, at_world, n_world, look_world - n_world * dot(look_world, n_world), drawn, stretch,
+                                      max(drawn, kRingBody), whole, variance, meta);
     // A ring of water is a sheltered course, not an open sea: its crests whiten a little at their sharpest alone.
     if (sea_on_rail(ring)) {
         meta.jacobian = lerp(1.0f, meta.jacobian, kRailWhite);

@@ -345,6 +345,56 @@ bool the_mirrors_meet_the_lit_sky() {
                   "a mirror ray's sky is the lighting sky");
 }
 
+// A ray that gathers light and meets no thing takes the sky from its picture, along its own way, as a mirror's ray and the path-traced
+// reference do. The dome's own ray and the whole read of what it met came to the same light: half the bounce's rays under an open sky paid
+// for both. Planted: the dome's ray cast with a picture there; the light of a miss forgotten in the bounce, or in the radiance cache.
+bool a_gathered_ray_reads_the_skys_picture() {
+    const std::string shade = shader("rt_shade.hlsli"), indirect = shader("rt_indirect.hlsl"), cache = shader("rt_sharc.hlsl");
+    const auto casts_none = [](const std::string& text) {
+        const std::size_t at = text.find("uint rt_gather(");
+        const std::string body = at == std::string::npos ? std::string{} : text.substr(at, 700);
+        const std::size_t told = body.find("if (leg != 0u && rt_sky_drawn()) {\n            return kGatherSky;"), cast = body.find("rt_closest(dome ?");
+        return told != std::string::npos && cast != std::string::npos && told < cast;
+    };
+    const auto takes = [](const std::string& text, const char* into) {
+        const std::size_t at = text.find("met == kGatherSky) {");
+        return at != std::string::npos && holds(text.substr(at, 260), (std::string(into) + " = rt_sky_lighting(rt_sky_light(dir));").c_str()) &&
+               text.find("rt_hit_read(", at) != std::string::npos && at < text.find("RtHit h;", at);
+    };
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? text : text.replace(at, what.size(), to);
+    };
+    return expect(casts_none(shade) && takes(indirect, "fresh.light") && takes(cache, "last") &&
+                      !casts_none(changed(shade, "if (leg != 0u && rt_sky_drawn()) {", "if (false) {")) &&
+                      !takes(changed(indirect, "met == kGatherSky) {", "false) {"), "fresh.light") && !takes(changed(cache, "met == kGatherSky) {", "false) {"), "last"),
+                  "a gathered ray that meets nothing reads the sky's picture and casts no second ray");
+}
+
+// A bounce ray that meets what the screen shows this frame takes the sun there from the sun's own picture and casts no ray for it, but only
+// where that pixel's surface faces the sun: turned away the picture holds 1 with no ray cast, and a wall in its own shade lit the room.
+// Planted: the turn not asked; the picture read where no pass wrote it; the ray cast all the same.
+bool a_bounce_reads_the_sun_the_screen_shows() {
+    const std::string shade = shader("rt_shade.hlsli"), indirect = shader("rt_indirect.hlsl");
+    const auto knows = [](const std::string& text) {
+        return holds(text, "return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);") &&
+               holds(text, "if (!rt_sun_traced() || !rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {") &&
+               holds(text, "[branch] if (!(s_rt_sun_seen.a > 0.0f)) {\n                v = rt_hit_sun_by(");
+    };
+    const auto asks = [](const std::string& text) {
+        const std::size_t told = text.find("s_rt_sun_seen = (g_pass.z & 16u) != 0u ? rt_sun_on_screen(g_guide, g_sun_v, h) : float4(0.0f, 0.0f, 0.0f, 0.0f);");
+        const std::size_t lit = text.find("fresh.light = rt_hit_radiance_with(h, ");
+        return told != std::string::npos && lit != std::string::npos && told < lit;
+    };
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? text : text.replace(at, what.size(), to);
+    };
+    return expect(knows(shade) && asks(indirect) && !knows(changed(shade, "dot(n, rt_sun_about(n)) > kSunSeenTurn ?", "true ?")) &&
+                      !knows(changed(shade, "[branch] if (!(s_rt_sun_seen.a > 0.0f)) {", "{")) && !asks(changed(indirect, "(g_pass.z & 16u) != 0u ?", "true ?")),
+                  "a bounce takes the sun of what the screen shows from its picture, where that faces the sun");
+}
+
 // A black hole turns a ray where the ray crosses the hole's plane. Started from the place the far light comes from instead, up
 // to the horizon's radius beside its own way, the ray missed what stands just behind that plane: Bowser's slide was
 // half see-through (row 341). A surface at the plane keeps its own pixel, and the bent picture is laid half over the pixel's
@@ -379,6 +429,26 @@ bool no_pass_veils_lava() {
     return ok & expect(!whole("    const PbrLook shares = pbr_look(made, nv, 0.0f, kRtFlat);"), "a pass that takes the closure's whole mirror is refused");
 }
 
+// A face of the sky never takes a record, whatever it is made of: it is the game's picture, all of it (its records hold one layer
+// of several). Melty Molten's two suns are its sky; as lit lava they stood there as one flat red brown.
+bool the_sky_has_no_record() {
+    const auto kept = [](const std::string& text) {
+        const std::size_t at = text.find("if (slot != kRtMeshNone && !dome) {");
+        const std::size_t made = text.find("rt_record_of(registries_, item, material, cut, given, made)");
+        return at != std::string::npos && made != std::string::npos && at < made && text.find("slot != kRtMeshNone", at + 30) > made;
+    };
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string glue = text.str();
+    const bool ok = expect(kept(glue), "a draw of the sky's dome is given no record");
+    const std::size_t at = glue.find("if (slot != kRtMeshNone && !dome) {");
+    if (at != std::string::npos) {
+        glue.replace(at, 35, "if (slot != kRtMeshNone && (!dome || !blended)) {");
+    }
+    return ok & expect(!kept(glue), "one that gives the sky's lava its record is refused");
+}
+
 // A sea of lava is seen as bright as it is, but what it gives to other things is bounded and orange: its own radiance, 2.75
 // of the stage's white at Freezeflame, flooded the cave's stone salmon pink. Every taker of a hit's light sees the same
 // number (the gathered rays, the radiance cache, the far look and the path tracer), or the picture would pump.
@@ -409,6 +479,18 @@ bool a_sea_of_lava_gives_bounded_light() {
     ok &= expect(holds(paths, "sent = lighting && !h.listed ? rt_hit_emission(h, true) : h.emission * (h.listed ? shows : 1.0f);") &&
                      holds(paths, "sent = lighting && !h.listed ? rt_hit_emission(h, true) : s.emission * (h.listed ? shows : 1.0f);"),
                  "so does the path tracer's lighting path");
+    return ok;
+}
+
+// Gold with a glow of its own (a coin, a ? coin, a Power Star) shows it as a share of the stage's white, in its own
+// colour: as cd/m2 it was lost under any stage's white, and the coins of a night sky's planets mirrored that sky olive.
+bool a_gold_collectible_shows_its_own_colour() {
+    const std::string material = shader("rt_material.hlsli");
+    bool ok = expect(holds(material, "static const float kRtGoldShareNits = 100.0f;") && holds(material, "return nits / kRtGoldShareNits * f0;"),
+                     "a gold row's 0.5 (50 cd/m2 in the record) is half the stage's white, in the gold's colour");
+    ok &= expect(holds(material, "m.s.emission = pbr_own_metal(r) && rt_gold(m.s.f0) ? rt_gold_glow(m.s.emission, m.s.f0) : m.s.emission / rt_white();") &&
+                     holds(material, "return f0.r > 2.0f * f0.b;"),
+                 "a gold metal takes it, every other record its cd/m2 over white");
     return ok;
 }
 
@@ -855,10 +937,11 @@ bool every_surface_takes_the_sun_it_faces() {
     walk_text << walk_in.rdbuf();
     const std::string walk = walk_text.str();
     bool ok = expect(holds(frame, "static const uint kSunBothWays = 1u << 23u;") && holds(walk, "kRtSunBothWays = 1u << 23u;"), "one bit on both sides");
+    ok &= expect(holds(shader("rt_common.hlsli"), "static const uint kRtHasBubbles = 1u << 28u;") && holds(walk, "kRtHasBubbles = 1u << 28u;"), "the bubbles' bit on both sides");
     // The frame word's (g_more.z) named bits are each their own, over the files that name them: on bit 22 the flag was
     // rt_tone.hlsli's kRtSceneLinear too, and Melty Molten's picture went to the target without its display curve.
     const std::string named = frame + shader("rt_tone.hlsli") + shader("rt_common.hlsli") + walk;
-    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight", "kRtLongGap"};
+    const std::string_view names[] = {"kSunBothWays", "kRtSceneLinear", "kRtSceneWide", "kRtToneOpen", "kRtCountItems", "kRtFarGlow", "kRtUnderWater", "kRtLandingCue", "kRtNoGlowLight", "kRtLongGap", "kRtHasWater", "kRtHasPaint", "kRtHasBubbles"};
     std::set<unsigned long> bits;
     for (const std::string_view name : names) {
         const std::string head = std::string(name) + " = 1u << ";
@@ -1653,14 +1736,14 @@ bool a_thin_fall_in_a_dim_room_is_seen() {
 // The water seen from under it is hidden behind what is drawn in front of it (Bonefin's far side past its core).
 bool water_from_under_is_hidden_behind_the_drawn() {
     const std::string text = shader("rt_transmit.hlsl");
-    return expect(holds(text, "-u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f"),
+    return expect(holds(text, "if (dot(before_it, before_it) > 0.0f && -u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f) {"),
                   "rt_transmit.hlsl: the surface from below is hidden behind what is drawn");
 }
 
 // Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
-    bool ok = expect(holds(text, "static const float kThinWaterWay = 800.0f;") &&
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 1600.0f;") &&
                          holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
                          holds(text, "seen *= thin_water_tint(m, sheet);"),
                      "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
@@ -2235,6 +2318,26 @@ bool a_paths_first_surface_is_the_pixels() {
     return expect(std::abs(far_ - size) < 1e-9 && std::abs(v - want[0]) < 1e-9 && std::abs(w - want[1]) < 1e-9 && std::abs(w - want[0]) > 0.1, "the pixel's place on its triangle");
 }
 
+// The reference's sun on a thin sheet is the sun pass's (rt_reference.hlsl, rt_sun.hlsl): one text says what the sheets over it let by,
+// what is thin is the record's word in both, and a leaf card's ray starts as far out. By a full shade behind the first petal, by the
+// draw's word alone and from the card itself, the truth every preset is held against had a flower bed darker than its petals make it.
+bool the_reference_has_the_suns_sheets() {
+    const std::string sun = shader("rt_sun.hlsl"), reference = shader("rt_reference.hlsl"), sheets = shader("rt_sheets.hlsli");
+    bool ok = expect(holds(body(sheets, "float through_sheets("), "share *= sheet_share(next);") && !holds(sun, "float through_sheets(") &&
+                         !holds(reference, "float through_sheets("),
+                     "rt_sheets.hlsli: the sheets' share is written once");
+    ok &= expect(holds(sun, "through_sheets(from, toward, occluder, met,") && holds(reference, "thin ? through_sheets(start, toward, occluder, met, own) : 0.0f"),
+                 "the sun pass and the reference take it");
+    ok &= expect(holds(reference, "rt_sun_mask(lit), !thin, own, met)"), "the reference's ray for a sheet meets the nearest first: the sheets are walked from there");
+    ok &= expect(holds(reference, "const bool thin = rt_item_thin(at, item_flags);") && holds(shader("rt_surface.hlsl"), "(rt_item_thin(at, w0.y) ? kSurfaceTwoSided : 0u)") &&
+                     holds(sun, "a.thin = (flags & kSurfaceTwoSided) != 0u;"),
+                 "what is thin is the record's word in both");
+    ok &= expect(holds(reference, "const float clear = thin && (item_flags & kItemAlphaTested) != 0u ? kCardClear : 0.0f;") &&
+                     holds(sun, "const bool clump = a.through > 0.0f || clear > 0.0f;"),
+                 "a leaf card's ray starts as far out in both");
+    return ok;
+}
+
 // A being's own glow stands at its body's middle (RtLamp::own_body) and lights none of its parts: a pixel the eye sees, a hit of any
 // ray, the world cache and the reference all name the body's slot in the one form emitter_light knows it by. By none at a hit, a
 // Luma's arm in a mirror, and what light it sent on, was lit from inside: 700 candela at half a metre, seven times white.
@@ -2270,8 +2373,12 @@ int main(int argc, char** argv) {
     ok &= a_traced_glow_is_light();
     ok &= the_air_lies_before_a_glow();
     ok &= the_mirrors_meet_the_lit_sky();
+    ok &= a_gathered_ray_reads_the_skys_picture();
+    ok &= a_bounce_reads_the_sun_the_screen_shows();
     ok &= a_sea_of_lava_gives_bounded_light();
     ok &= no_pass_veils_lava();
+    ok &= the_sky_has_no_record();
+    ok &= a_gold_collectible_shows_its_own_colour();
     ok &= a_gem_takes_the_light_about_it();
     ok &= a_bent_ray_starts_on_its_own_way();
     ok &= a_painted_light_shows_itself();
@@ -2299,6 +2406,7 @@ int main(int argc, char** argv) {
     ok &= the_hot_passes_ask_for_less();
     ok &= a_paths_first_surface_is_the_pixels();
     ok &= a_beings_glow_lights_none_of_it();
+    ok &= the_reference_has_the_suns_sheets();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();

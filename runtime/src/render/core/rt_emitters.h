@@ -96,6 +96,8 @@ struct RtLamp {
     bool disc = false;                  // a glowing mesh's (kind 1) that is flat (a lit window): lights the side `direction` faces
     bool both_sides = false;            // a disc's: its other side too
     bool own_body = false;              // a sphere inside its own body: lights none of its slot (kRtShapeOwnBody)
+    float whole = 0.0f;                 // the candela of all the lamps that are one light with it (a town's windows): it
+                                        // reaches as far as they do together (0: a light of its own)
     bool owned = false;                 // an effect's whose light its owner's surface gives (rt_drop_owned)
     float inner_degrees = 0.0f;         // a spot's (kRtEmitterSpot) inner and outer cones' half angles, along `direction`
     float outer_degrees = 0.0f;
@@ -175,10 +177,13 @@ struct RtGlowLink {
 // Link `link` as `lamp`: its place, thickness, line.
 void rt_place_link(RtLamp& lamp, const RtGlowLink& link) noexcept;
 // Pane `pane` of a wide glowing mesh (rt_panes.h) as `lamp`, under its joint's rows (3 rows of 4): a disc where it stands, as
-// wide as its faces lie, giving `luminance` (cd/m2) times its true surface on its axis. A frame's lamps of one mesh are the
-// kRtPaneLampsMost that light the view most. False where the rows or the light are no light.
-inline constexpr std::size_t kRtPaneLampsMost = 32u;
+// wide as its faces lie, giving `luminance` (cd/m2) times its true surface on its axis. False where the rows or the light are no light.
+inline constexpr std::size_t kRtPaneLampsMost = 16u;
 [[nodiscard]] bool rt_place_pane(RtLamp& lamp, const RtGlowPane& pane, const float (*rows)[4], float luminance) noexcept;
+// A frame's lamps of one such mesh: the `most` of `panes` that light the view most, in their order, and the light of all the others with
+// them. Each takes as much of that light at the eye by its own candela, so the sum there is every window's, and one near the eye, which
+// shows its own pool on the wall beside it, hardly changes. Together they reach as far as one lamp of all their light.
+void rt_keep_panes(std::vector<RtLamp>& panes, std::size_t most, const float world_from_eye[3][4]);
 
 // The lamps of `lamps` the list takes when it has room for `room`: all of them, else the `room` that light the view
 // most (rt_lamp_score), in their own order. The rest are left out (the emitter list's cap), never the strongest.
@@ -320,6 +325,7 @@ public:
 private:
     std::vector<RtEmitter> emitters_;
     std::vector<bool> macro_;  // per emitter: a landmark's (its caps kRtMacroMost*)
+    std::vector<float> whole_; // per emitter: how many times its own light the one it is part of is (RtLamp::whole; 0: none)
     std::vector<RtEmitter> before_;  // the frame before's, finished, in its eye space
     // Per emitter: its lamp's whole id (RtLamp::id), this frame's and the frame before's. The frames are linked by it:
     // RtEmitter::id folds it to 32 bits (two halves XORed), and two lamps whose halves cross (a glowing part's

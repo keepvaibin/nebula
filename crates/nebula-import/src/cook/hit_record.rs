@@ -1686,11 +1686,13 @@ pub fn traced_of(s: &materials_table::Surface, family: Family) -> Traced {
 pub struct OfTable {
     pub surface: materials_table::Surface,
     pub family: Family,
+    /// Its row's `art=warp`: the record's picture is the bend map (pbr_pack.rs warp_picture).
+    pub art_warp: bool,
 }
 
 impl OfTable {
     pub fn new(row: &materials_table::Row, substance: &Substance) -> OfTable {
-        OfTable { surface: materials_table::surface(row, substance, materials_table::ArtColour::MAP), family: substance.family }
+        OfTable { surface: materials_table::surface(row, substance, materials_table::ArtColour::MAP), family: substance.family, art_warp: row.set.art_warp }
     }
 }
 
@@ -2629,7 +2631,7 @@ lake	Body	painted				0.24 0.51 0.68
     fn the_real_table_stands_over_the_shipped_row_and_a_packs_row_over_both() {
         let tables = super::super::census_invariants::shipped().unwrap();
         let paint = tables.substances.get("painted-metal").unwrap();
-        let of = OfTable { surface: paint.surface, family: paint.family };
+        let of = OfTable { surface: paint.surface, family: paint.family, art_warp: false };
         let head = "model\tmaterial\tclass\troughness\tmetal\n";
         let shipped = ReviewTable::parse(&format!("{head}pipe\tMat_v\tmetal\t0.14\t1\n"), "shipped").unwrap();
         let read_over = |layers: &[&ReviewTable]| {
@@ -2652,7 +2654,7 @@ lake	Body	painted				0.24 0.51 0.68
     fn the_real_table_keeps_the_light_a_shipped_row_gives() {
         let tables = super::super::census_invariants::shipped().unwrap();
         let gold = tables.substances.get("gold").unwrap();
-        let of = OfTable { surface: gold.surface, family: gold.family };
+        let of = OfTable { surface: gold.surface, family: gold.family, art_warp: false };
         for (model, material, light) in [("coin", "lambert3_v", [0.5; 3]), ("purplecoin", "lambert3_v", [0.35, 0.12, 0.45]), ("itemblock", "ItemBlock", [0.5; 3])] {
             let mut r = read(&painted());
             finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);

@@ -154,9 +154,16 @@ static const float kIndirectReach = 20000.0f, kDomeReach = 4000000.0f;
 bool rt_dome_ray(float3 direction, out uint item, out uint triangle_, out float2 where_, out float far_) {
     return rt_closest(float3(0.0f, 0.0f, 0.0f), direction, kDomeReach, kMaskSky, item, triangle_, where_, far_);
 }
-// The two rays as two legs of one loop (one ray query in the pass, not two): the thing, then the dome (rt_dome_ray's).
+// The two rays as two legs of one loop (one ray query in the pass, not two): the thing, then the dome (rt_dome_ray's). Where the sky's
+// picture is drawn it tells what lies past everything (3, kGatherSky: rt_sky_light along the ray), as it does a mirror's ray and the
+// path-traced reference (rt_look): the dome's ray met the dome only for its place to be turned back into the ray's own direction, and the
+// whole of what it met was read, corners and maps, for nothing.
+static const uint kGatherSky = 3u;
 uint rt_gather(float3 origin, float3 direction, out uint item, out uint triangle_, out float2 where_, out float far_) {
     [loop] for (uint leg = 0u; leg < 2u; ++leg) {
+        if (leg != 0u && rt_sky_drawn()) {
+            return kGatherSky;
+        }
         const bool dome = leg != 0u;
         if (rt_closest(dome ? float3(0.0f, 0.0f, 0.0f) : origin, direction, dome ? kDomeReach : kIndirectReach,
                        dome ? kMaskSky : kMaskSolid | kMaskCutout | kMaskGlow, item, triangle_, where_, far_)) {
@@ -1698,6 +1705,19 @@ float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, fl
     return pbr_gather(s, look, light, rear, seen, seen, rear, lights);
 }
 
+// The sun at a hit the screen shows this very frame: what the sun's own pass found there (`sun_v`, as traced), so no ray asks again. Only where
+// that pixel's surface faces the sun by kSunSeenTurn: turned away it holds 1, no ray having been cast (rt_sun.hlsl). rgb V, a 1: known.
+static float4 s_rt_sun_seen = float4(0.0f, 0.0f, 0.0f, 0.0f);
+static const float kSunSeenTurn = 0.05f;
+float4 rt_sun_on_screen(Texture2D<float4> guide, Texture2D<float4> sun_v, RtHit h) {
+    int3 p;
+    if (!rt_sun_traced() || !rt_screen_pixel(guide, h.at, h.slot, h.ns, p)) {
+        return float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
+    const float3 n = rt_unpack_normal(guide.Load(p).a);
+    return dot(n, rt_sun_about(n)) > kSunSeenTurn ? float4(saturate(sun_v.Load(p).rgb), 1.0f) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+
 float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float3 d_seen, inout uint seed) {
     float3 sent = float3(0.0f, 0.0f, 0.0f);
     const bool lighting = (options & kRtShadeLighting) != 0u;
@@ -1712,7 +1732,10 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         // Where light wanders inside, the edge of the shade takes some too (pbr_wrapped), so its ray is asked as well.
         const bool edge = h.bend < kRtFlat && dot(h.ns, rt_sun_about(h.ns)) > -kPbrWrapMost;
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
-            v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+            v = s_rt_sun_seen.rgb;
+            [branch] if (!(s_rt_sun_seen.a > 0.0f)) {
+                v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
+            }
         }
         const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
         sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);

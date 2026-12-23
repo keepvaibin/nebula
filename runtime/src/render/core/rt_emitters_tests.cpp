@@ -1764,9 +1764,82 @@ void test_a_towns_windows_are_lamps() {
     expect(panes_of(true).empty(), "a corner that names no vertex: none");
 }
 
+// The light of a town's windows a hundred metres off (Star Festival's, row 69): one window adds under a fiftieth of a lit surface from some ten
+// metres on, and cut there one by one the square lost all their light. The lamps kept light it as all the windows do; one beside
+// the eye keeps its own light.
+static void test_a_towns_whole_light() {
+    using namespace galaxy::render::core;
+    const float world_from_eye[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+    const float eye[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    const auto town = [](float nearest) {
+        std::vector<RtLamp> lamps;
+        for (unsigned n = 0; n < 480u; ++n) {
+            RtLamp& lamp = lamps.emplace_back();
+            lamp.id = n + 1u;
+            lamp.kind = 1u;
+            lamp.disc = true;
+            lamp.direction[2] = 1.0f;
+            std::fill_n(lamp.colour, 3u, 1.0f);
+            lamp.candela = 600.0f;
+            lamp.radius = 60.0f;
+            lamp.position[0] = 250.0f * static_cast<float>(n % 40u) - 5000.0f;
+            lamp.position[1] = 300.0f * static_cast<float>(n / 40u);
+            lamp.position[2] = -nearest;
+        }
+        return lamps;
+    };
+    // What a face turned to them is lit at the eye by the frame's lamps, as the shader sums them (rt_lamp_falloff, rt_reach_window).
+    const auto light = [&](const std::vector<RtLamp>& lamps, bool cut) {
+        RtEmitterList list;
+        for (const RtLamp& lamp : lamps) {
+            list.add_lamp(lamp, eye);
+        }
+        list.finish(100.0f);
+        double sum = 0.0;
+        for (const RtEmitter& e : list.emitters()) {
+            const double d2 = double{e.centre[0]} * e.centre[0] + double{e.centre[1]} * e.centre[1] + double{e.centre[2]} * e.centre[2];
+            const double r2 = double{e.radius} * e.radius, part = d2 / (double{e.reach} * e.reach);
+            sum += e.colour[0] * r2 / (d2 + r2) * (cut ? std::pow(std::max(1.0 - part * part, 0.0), 2.0) : 1.0);
+        }
+        return sum;
+    };
+    const std::vector<RtLamp> all = town(10000.0f);
+    std::vector<RtLamp> kept = all, plain = all;
+    rt_keep_panes(kept, kRtPaneLampsMost, world_from_eye);
+    rt_keep_strongest(plain, 32u, [&](const RtLamp& lamp) { return rt_lamp_score(lamp, world_from_eye); });
+    // One lamp of all their light where the town stands fades toward its reach as they do together (rt_reach_window).
+    std::vector<RtLamp> one(1u, all[220]);
+    one[0].candela = one[0].whole = 480.0f * 600.0f;
+    one[0].position[0] = 0.0f;
+    const double truth = light(all, false), now = light(kept, true), was = light(plain, true), fade = light(one, true) / light(one, false);
+    std::printf("a town of 480 windows 100 m off: %.4f of a lit surface, its %zu lamps give %.4f (one lamp's fade there %.3f), 32 windows each for itself %.4f\n",
+                truth, kept.size(), now, fade, was);
+    expect(kept.size() == kRtPaneLampsMost && truth > 0.05 && fade > 0.8 && std::fabs(now / (truth * fade) - 1.0) < 0.03 && std::fabs(light(kept, false) / truth - 1.0) < 0.001 &&
+               was < 0.01 * truth, "a town's lamps light the square as all its windows do");
+
+    // Before one of its walls: that window's own light stays, the others' is with them.
+    std::vector<RtLamp> before = town(10000.0f);
+    before[7].position[0] = before[7].position[1] = 0.0f;
+    before[7].position[2] = -400.0f;
+    const double beside = light(before, false);
+    std::vector<RtLamp> of = before;
+    rt_keep_panes(of, kRtPaneLampsMost, world_from_eye);
+    const auto window = std::find_if(of.begin(), of.end(), [](const RtLamp& lamp) { return lamp.id == 8u; });
+    expect(window != of.end() && window->candela < 1.05f * 600.0f && std::fabs(light(of, true) / beside - 1.0) < 0.1, "a window beside the eye keeps its own light");
+
+    // A few windows: each its own, all of them there.
+    std::vector<RtLamp> few(all.begin(), all.begin() + 5);
+    rt_keep_panes(few, kRtPaneLampsMost, world_from_eye);
+    expect(few.size() == 5u && std::all_of(few.begin(), few.end(), [](const RtLamp& lamp) { return lamp.candela == 600.0f && lamp.whole == 3000.0f; }), "five windows are five lamps");
+    std::vector<RtLamp> none;
+    rt_keep_panes(none, kRtPaneLampsMost, world_from_eye);
+    expect(none.empty(), "no window, no lamp");
+}
+
 int main() {
     test_player_shadow();
     test_a_towns_windows_are_lamps();
+    test_a_towns_whole_light();
     test_a_cell_shows_its_brightest();
     test_each_light_once();
     test_a_faded_glow();
