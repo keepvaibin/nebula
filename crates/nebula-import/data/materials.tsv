@@ -500,7 +500,7 @@ signature	only	substance	set	state	reason	seen on
 23efa92e24ec0c3d		painted-metal		verified		minicannonfleetgalaxy/FrameMat_v
 23fd068990c35592		paint-matte		verified		rockentranceplanet/___e___A__5_
 240b7263068d21fa		sand		verified		underseatunnelplanet/MSand1_v +1
-2413bb1a8e4aa6a6		gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
+2413bb1a8e4aa6a6		gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
 24237434e44736ff		ember	emission=620	verified		firebullet/FireBullet_Mat
 24285ff46f1f4c40		painted-metal	albedo=0.9,0.73,0.002 coat=0	verified	a flat unlit plate, the pure yellow the game shows; its record had averaged the reflection into an orange	koopavs2partssquaremoveclipa/iron_v +4
 242c7ad2d75be4ab		felt		verified		teresamansionplanetb/Carpet_v
@@ -1861,8 +1861,8 @@ signature	only	substance	set	state	reason	seen on
 826881de111ea8d3		bone		verified		miniphantomgalaxy/SpaceStickMat_v
 827b9aca01bc87ea		cream		verified		minifactorygalaxy/cream01Low_v
 8286e3a72d23b56a		ice	thick=ice	verified		assemblyblockpartsiceb/IceBackFaceMat_v +3
-8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
-8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
+8286e3a72d23b56a	crystalcagel/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
+8286e3a72d23b56a	crystalcages/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out; one plain colour on many models; on this one it is gem
 8286e3a72d23b56a	koopavs2partsclipareadisplaya/ClipedMat	paint-matte		verified	one plain colour on many models; on this one it is paint matte
 8286e3a72d23b56a	koopavs2partsjoinedmovestep/lambert1_v	paint-matte		verified	one plain colour on many models; on this one it is paint matte
 8286e3a72d23b56a	koopavs2partsreststepcinside/stone_v	paint-matte		verified	one plain colour on many models; on this one it is paint matte
@@ -1896,6 +1896,7 @@ signature	only	substance	set	state	reason	seen on
 83e9f6589c88eb66		wood		verified		heavenlybeachplanet/WoodYellow01_v +1
 83f84dfad79596ae		painted-metal		verified		bosscrab/LegGridRun_Mark +7
 8419a4ea1dfad51e		glass-pane		verified		capsulecage/CrystalBackFace +1
+8419a4ea1dfad51e	heavensdoorinsidecage/CrystalBackFace	glass-pane	through=1,0.62,0.08	verified	the bell about the Grand Star: the amber of the light the game adds over it
 841a08fc5062bdfd		rock		verified		lavahomeplanetlow/Wall04_v
 8427a90b6df5ecd8		sand		verified		trialbubbleaplanet/tsuchi1_v
 844e316d9dbb7710		brick		verified		starmanfort/Brck18S2_v +23
@@ -1950,8 +1951,8 @@ signature	only	substance	set	state	reason	seen on
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
-87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=1,0.63,0.15	verified	the rings by the Grand Star: the amber of the light the game adds over them
+87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=1,0.63,0.15	verified	the rings by the Grand Star: the amber of the light the game adds over them
 87094c767f0506c7	heavensdoormiddlerotatepartsb/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87601498c021a6db		painted-metal		verified		questionboxmovestepa/Yellow_v +2
 876d28b0de5842d1		rock		verified		astrodomekitchen/Stone_00_v
@@ -1987,6 +1988,7 @@ signature	only	substance	set	state	reason	seen on
 894be5c3b7555df6		grass	through=0,0,0	verified		astroroomlibrary/Gras02Mat_v
 894c91885a3af343		gem		verified		starduststartplanet/CryA_v +1
 894c91885a3af343	teresaracegoalplanet/lambert23_v	glow-card	emission=45	verified	one plain colour on many models; on this one it is glow card
+894c91885a3af343	starduststartplanet/CryA_v	gem	through=0.1,0.65,0.46	verified	the glass under the floor: the green of its register
 896552e2dc9539f0		painted-metal		verified		minibattleshipgalaxy/partsB_v
 8989bc4dc89768a4		steel		verified		poweruplife/Metal
 898bd1a2fbeb594d		grass	through=0,0,0	verified		heavensdoorblackholeplanet/lawn00_v +6
@@ -2280,12 +2282,12 @@ signature	only	substance	set	state	reason	seen on
 9c3ddb0159f3a41b		not-drawn		verified		astrodomeentrancekitchen/StarLightMat_v
 9c48e0e2793ebc09		marble		verified	C-11: a floor or a wall of polished stone	astrostarplatebedroom/StoneDesignMat_v +5
 9c4a6b2765aa75d6		brick		verified	its art is masonry, not glazed tile	sandstreamhightowerplanet/lambert9_v
-9c7a5f51a3bf7972		glass-pane		verified		stardustrollingstepa/lambert12_v
+9c7a5f51a3bf7972		glass-pane	through=0.15,0.62,0.56	verified	the great glass tube: the game's teal	stardustrollingstepa/lambert12_v
 9c80cd5162340940		paint-matte		verified		koopavs2parts2drailguidea/CornerMat_v
 9c8301f74d891b85		skin	albedo=0.8,0.34,0.22	verified	the game gives this part the body's own face material; its own is grey, so it has the body's colour here	marioface/Face_v +7
 9c883aac1f9b512b		brick		verified		broadbeancrowdplanetlow/Block_low_v +5
 9c883aac1f9b512b	puffballplanetclow/isekiwall_v	brick		verified	C-05: one side is painted darker than the four stops a gain may lift
-9ca28b11a46da929		fur		verified		kuribomini/KuriboMiniMat_v
+9ca28b11a46da929		fur	tint=0.189,0.0805,0.0264	verified	the small Goomba in its own brown: its colour program multiplies by the light twice, so its record at full light was yellow	kuribomini/KuriboMiniMat_v
 9ca57217e8cc3217		cotton		verified		kinopio/Yellow_v +2
 9cbd26ec83fac28a		mark		verified		movevector/lambert6 +1
 9cbd26ec83fac28a	rvcon/lambert2	plastic		verified	one plain colour on many models; on this one it is plastic
@@ -2665,6 +2667,7 @@ b95768fc6a63dd2b		brick		verified		candlestandicevolcano/lambert21_v +1
 b9576d3768dfbbe3		wood		verified		phantomshipboxfloatera/lambert3_v +2
 b96308dae3f14e41		eye		verified		honeybee/Eye_v +1
 b96a536b5e19643e		glass-pane		verified		koopaball/FaceMat_v +1
+b96a536b5e19643e	tamakoro/FaceMat_v	glass-pane	through=1,0.75,0.2	verified	a star ball is golden glass: its register's own colour
 b97b40186e8d03da		wood		verified		astrodomekitchen/wood07_v
 b98901472d5ab5a3		painted-metal	coat=0 rough=0.75	verified	the crate towers' sides are matt in the game: a clear coat mirrored the sky over their zigzag	questionboxmovestepb/InsideMat_v +5
 b98dc4e78847c279		painted-metal		verified		hipdroptimerswitch/button2
@@ -2903,6 +2906,7 @@ c99500dacf707437		cake		verified		choconveyorplanetdlow/surface_Low_v
 c9adc3f5262f5478		gem		verified		starwand/WandHead_v
 c9b6b0c149144013		brick		verified		lavahomeplanet/Saku01_v
 c9b8f6163fbd90a0		glass-pane		verified		tamakoro/Empty +2
+c9b8f6163fbd90a0	tamakoro/Empty	glass-pane	through=1,0.75,0.2	verified	a star ball is golden glass: the colour of its other shell
 c9c006db863a248b		lacquer		verified	a lens drawn opaque: a clear coat, no glass	bosskameck/BossKameckSpe_v
 c9c2b5e5a3ae9bb5		fruit-flesh		verified		cutkinoko/CutKinokoMat_v
 c9d42c448b366f7c		not-drawn		verified		homeplanet/lambert17_v +1
@@ -3099,7 +3103,7 @@ d4b568f3ae87454b	demopeachcastlegate/StarPiece1_v	gem		verified	a Star Bit: a cl
 d4b568f3ae87454b	gcapturetarget/GCapture	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	gcapturetarget/GCapture(2)	star	albedo=0.1,0.3,0.85 emission=400	verified	a Pull Star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	heavenlybeachplanetwater/GxCupMat	water		verified	one plain colour on many models; on this one it is water
-d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem		verified	one plain colour on many models; on this one it is gem
+d4b568f3ae87454b	heavensdoorinsideplanetpartsa/CrystalBackFace(3)	gem	through=1,0.63,0.15	verified	the rings by the Grand Star: the amber of the light the game adds over them
 d4b568f3ae87454b	lavatransparentplanetlow/FaceMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 d4b568f3ae87454b	ticofatgoodsstarpiece/StarPiece1_v	gem		verified	a Star Bit: a clear coloured gem
 d4b568f3ae87454b	ufobluestarcupsule/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3473,17 +3477,17 @@ ec5f698e37186a98		brick		verified		gravestoneb/lambert21_v +3
 ec645c716fadc16d		chitin		verified		shellfish/ShellFishBody_m_v +2
 ec746bdf89f01305		rock		verified		iceringfireplanet/Stone_v +2
 ec763f1c3406bbc0		sand		verified		foresthomeplanet/sand_v
-ec7cfb84370b273c		gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
+ec7cfb84370b273c		gem	through=0.15,0.65,0.5	verified	a crystal cage: the copy of the frame it bent is out	crystalcagelbreak/IndTex +29
 ec7cfb84370b273c	assemblyblockplanet/CryB_v	paint-matte	albedo=0.03,0.03,0.035	verified	the dark bed under a crystal floor; the dark bed under a crystal floor; one plain colour on many models; on this one it is paint matte
-ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(2)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(3)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(4)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
-ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.15,0.65,0.6	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalbox/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(2)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(3)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(4)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(5)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(6)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(7)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
+ec7cfb84370b273c	crystalboxbreak/IndTex(8)	gem	through=0.15,0.65,0.5	verified	a crystal box is the green glass of a crystal cage: the copy of the frame it bent is out; one plain colour on many models; this one's numbers are its own
 ec7cfb84370b273c	elementblockfire/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblockmetal/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
 ec7cfb84370b273c	elementblocksmash/ElementBlockIndMat	glass-pane		verified	one plain colour on many models; on this one it is glass pane
@@ -3763,7 +3767,7 @@ fec7ecaf91bf9d96		lava-crust	emission=75	verified		meteorcannonbreak/rock_m_v +1
 fecc83ad878e4e86		skin-smooth		verified		fisha/body_v
 fee2ce17c9de4894		water		verified		heavenlybeachplanetwater/BxCupMatBackFace
 feeb1d6df69200d7		rock		verified		lavaobstaclerockshell/HipDropSwitch01_v
-ff20d7f372f90ba1		eye		verified		kuribomini/KuriboMiniEyeMat_v
+ff20d7f372f90ba1		eye	tint=0.777,0.50,0.585	verified	the small Goomba's face, as its body	kuribomini/KuriboMiniEyeMat_v
 ff2ce7859374f7ff		water		verified		watersphereobj/OutsideMat
 ff476958dc411a35		wood		verified		astrobaseb/woodpanelW_v
 ff4a165d139c7b7c		fruit-skin	rough=0.55 coat=0	verified	a fruit's skin that Mario walks on: dull waxed skin, a wide soft gleam and no mirror picture or sun point (the user: the green ground is never glossy)	fruitpeelplanetlow/aoringo_low_v
