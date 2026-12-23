@@ -245,13 +245,15 @@ pub const MAGENTA_SATURATION: f32 = 0.25;
 /// 12-18): at 0.7 the starry sky overhead drowned the star inlays under the glass.
 pub const MIRROR_FLOORS: [(&str, &str); 2] = [("astrobasea", "glass_v_x"), ("astrobaseb", "glass_v_x")];
 pub const MIRROR_FLOOR_METAL: f32 = 0.3;
-/// The Beacon's turning ring (the owner 12-18): named Ice and drawn blended (the clear layer's), but a solid ring, crisp
-/// and mirrored about the core: a back-silvered pane as MIRROR_FLOORS, silvered BEACON_RING_METAL (1 - 0.92 x 0.85 of
-/// what lies behind it through), that light keeping BEACON_RING_TINT_KEEP of its own green or gold (a solid clear body's most); roughness 0.02, ior
-/// 1.5, no frosted body. As clear ice (ICE) it read cloudy and see-through.
+/// The Beacon's turning ring (the owner 12-18 and 12-22): named Ice and drawn blended (the clear layer's), but a solid
+/// ring, crisp and mirrored about the core: a smooth pane of green glass, faintly silvered (BEACON_RING_METAL), its own
+/// green or gold held (BEACON_RING_TINT_KEEP) in a body (BEACON_RING_BODY) lit by the sun and the sky. Silvered 0.85 with
+/// no body it mirrored the dark about it and read black; as clear ice (ICE) it read cloudy and see-through. Roughness
+/// 0.02, ior 1.5.
 pub const BEACON_RINGS: [(&str, &str); 1] = [("astrorotatestep?", "Ice_v")];
-pub const BEACON_RING_METAL: f32 = 0.85;
-pub const BEACON_RING_TINT_KEEP: f32 = 0.15;
+pub const BEACON_RING_METAL: f32 = 0.1;
+pub const BEACON_RING_TINT_KEEP: f32 = 0.8;
+pub const BEACON_RING_BODY: f32 = 0.8;
 pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_v")];
 /// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
 /// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
