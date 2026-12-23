@@ -166,6 +166,12 @@ void the_stage_light() {
     room.sky = {0.0f, 0.0f, 0.0f};
     const RtStageLight closed = rt_stage_light(&room, plain, nullptr);
     expect(luma(closed.sun) == 0.0f && near(luma(closed.sky), kRtRoomShare), "a room has no sun, its own light the middle of the display's scale");
+    // Row 352 (1637e13a28): one even share was every room's light whatever its record said. The share is only for a record
+    // that says nothing; one that says how much lights its room is taken at its word.
+    RtStageRecord lit_room = room;
+    lit_room.lighting = 40.0f;
+    const RtStageLight own = rt_stage_light(&lit_room, plain, nullptr);
+    expect(near(luma(own.sky), 40.0f / own.white), "a room's light is what its record gives, not one share for every room");
     expect(closed.white == 80.0f && rt_stage_light(nullptr, plain, nullptr).white == kRtWhiteDefault,
            "a room's white is the least its eye settles to; a stage with no record has the sky picture's unit");
     const RtStageLight mod = rt_stage_light(nullptr, plain, nullptr);
