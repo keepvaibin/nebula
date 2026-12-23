@@ -774,11 +774,13 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     const std::string glue = text.str();
     const std::size_t judged = glue.find("fading_solid(list.items[i], p < tracer_at)) {\n                        rt_->frame_solid_site.push_back(i);");
     const std::size_t scene = glue.find("void RenderCore::rt_scene_items("), end = glue.find("\n}\n", scene);
-    const std::size_t taken = glue.find("(drawn_by.desc.vertex & NEBULA_PROGRAM_SITE) == 0u && rt_solid_site(i)", scene);
+    const std::size_t taken = glue.find("!core::rt_written_shader(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
     ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
+    ok &= expect(glue.find("& NEBULA_PROGRAM_SITE)") == std::string::npos,
+                 "a written shader is told from a model's program by its number (rt_written_shader), never by the bit half of all hashes have");
     return ok;
 }
 
