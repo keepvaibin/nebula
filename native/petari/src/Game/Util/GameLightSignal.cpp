@@ -1,6 +1,8 @@
 #include "Game/Util/GameLightSignal.hpp"
 #include "Game/Util/RtRecord.hpp"
 #include "Game/LiveActor/LiveActor.hpp"
+#include "Game/LiveActor/ModelManager.hpp"
+#include "Game/Render/Model.hpp"
 #include "Game/Player/MarioAccess.hpp"
 #include "Game/Player/MarioActor.hpp"
 #include "Game/Util/LiveActorUtil.hpp"
@@ -32,6 +34,13 @@ namespace {
     u32 sRequesterCount;
     u32 sRequestsDropped;  // requests in this frame's span that found no room
     const LiveActor* sStarCore;
+    struct Part {
+        const LiveActor* mActor;
+        f32 (*mDark)(const LiveActor*);
+    };
+    const u32 cPartMax = 128;  // the Observatory's stage holds 29
+    Part sParts[cPartMax];
+    u32 sPartCount;
     NebulaRtLight sSun;
     u32 sSunStep;  // the movement pass the sun was last placed in
     bool sSunPlaced;  // the sun was placed in this scene
@@ -115,6 +124,7 @@ namespace GameLightSignal {
         sRequesterCount = 0;
         sRequestsDropped = 0;
         sStarCore = nullptr;
+        sPartCount = 0;
         sSunPlaced = false;
         sWork.scene_serial++;
         sWork.steady_frames = 0;
@@ -199,6 +209,17 @@ namespace GameLightSignal {
         sWork.camera_epoch = cuts;
         sWork.steady_frames = cuts != sLastCuts || sWork.steady_frames == 0 ? 1u : sWork.steady_frames + 1u;
         sLastCuts = cuts;
+        for (u32 i = 0; i < sPartCount; i++) {
+            const LiveActor* pActor = sParts[i].mActor;
+            if (MR::isDead(pActor) || pActor->mModelManager == nullptr) {
+                continue;
+            }
+            const f32 dark = sParts[i].mDark(pActor);
+            if (dark > 0.0f) {
+                const NebulaRtDarkPart part = {pActor->mModelManager->getModel()->getSlot(), dark};
+                RtRecord::addDarkPart(sWork, part);
+            }
+        }
         RtRecord::publish(sOut, sWork);
     }
 
@@ -210,6 +231,12 @@ namespace GameLightSignal {
 
     void registerStarCore(const LiveActor* pCore) {
         sStarCore = pCore;
+    }
+
+    void registerPart(const LiveActor* pPart, f32 (*pDark)(const LiveActor*)) {
+        if (sPartCount < cPartMax) {
+            sParts[sPartCount++] = {pPart, pDark};
+        }
     }
 
     // LightPointCtrl blends its light with a falloff that halves it at 15 sqrt(b / (1 - b)).

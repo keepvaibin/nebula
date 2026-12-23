@@ -18,6 +18,7 @@ public:
     void setupStateWait();
     void startDemoStartCountDown();
     void startDemoLastBattle();
+    static f32 calcDark(const LiveActor* pActor);
 
     CoordMatrix mOnesTexMtx;
     CoordMatrix mTensTexMtx;

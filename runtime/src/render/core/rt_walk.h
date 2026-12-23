@@ -1611,6 +1611,9 @@ public:
     std::vector<std::uint32_t> frame_hidden_lights;
     // The game's drop shadows this walk: the slots of the volumes' draws the raster leaves out (sorted: the tracer draws
     // those shadows), and the landing cue's line in the world (the feet, the body's radius; the drop's way, its length).
+    // The models the game holds switched off, this list's record (RtSignals.h NebulaRtDarkPart): slot and how much of it is
+    // off, 1 to 255, by slot.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> frame_dark_parts;
     std::vector<std::uint32_t> frame_hidden_volumes;
     // The second layer's water and glass draws this walk (their items' places in the frame's list, their structures'
     // keys), and of them those the raster leaves out after the tracer's point (sorted: the clear layer's colour stands for
