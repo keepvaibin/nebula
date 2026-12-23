@@ -520,6 +520,12 @@ void an_opaque_medium_shows_its_colour(const std::string& folder) {
     expect(opened.find("s.transport = pbr_drawn_transport(") != std::string::npos, "a record is opened by it");
 }
 
+// ST 2084's code back to cd/m2.
+float pq_decode(float code) {
+    const float p = std::pow(std::max(code, 0.0f), 1.0f / 78.84375f);
+    return 10000.0f * std::pow(std::max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f);
+}
+
 void the_displays_agree() {
     const auto srgb = [](float3 c) { return pbr_srgb_decode(c); };
     const auto power = [](float3 c) { return pow(c, float3(2.2f, 2.2f, 2.2f)); };
@@ -578,7 +584,7 @@ void the_displays_agree() {
         const float x = static_cast<float>(v) / 1023.0f;
         expect(near(pbr_srgb_encode1(pbr_srgb_decode1(x)), x, 2e-6f), "sRGB there and back");
         expect(signal_code(x, 10) == static_cast<std::uint32_t>(v), "a code is its own nearest");
-        const float nits = pbr_pq_decode1(x);
+        const float nits = pq_decode(x);
         expect(near(pbr_pq_encode1(nits), x, 2e-5f), "PQ there and back");
     }
     expect(near(pbr_pq_encode1(100.0f), 0.508078f, 1e-4f) && near(pbr_pq_encode1(10000.0f), 1.0f, 1e-5f), "PQ's own points (BT.2100)");
@@ -591,7 +597,7 @@ void the_displays_agree() {
 
 // Linear Rec.709, 1 = reference white, to ICtCp (ITU-R BT.2100).
 float3 to_ictcp(float3 c) {
-    const float3 w = pbr_rec709_to_rec2020(c) * kPbrReferenceNits;
+    const float3 w = pbr_rec709_to_rec2020(c) * 100.0f;  // reference white, cd/m2
     const float l = pbr_pq_encode1(dot(w, float3(1688.0f / 4096.0f, 2146.0f / 4096.0f, 262.0f / 4096.0f)));
     const float m = pbr_pq_encode1(dot(w, float3(683.0f / 4096.0f, 2951.0f / 4096.0f, 462.0f / 4096.0f)));
     const float s = pbr_pq_encode1(dot(w, float3(99.0f / 4096.0f, 309.0f / 4096.0f, 3688.0f / 4096.0f)));

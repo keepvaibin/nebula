@@ -3,8 +3,8 @@
 // What a filter's group keeps of the pixels under its taps, packed. A group of 16 x 16 reads each pixel once for all its threads
 // where a thread of its own would read 25; but a processor runs only as many groups at a time as its shared memory holds, so what a
 // group keeps is as small as the images it came from: halves two to a word, a light in one word with a shared exponent (its
-// brightest channel right to one part in a thousand), the packed normal as the guide has it. A filter keeps at most 7.2 KB, the
-// reflections' 9.2 (rt_shader_rules_tests.cpp a_groups_memory_is_small).
+// brightest channel right to one part in a thousand), the packed normal as the guide has it. A filter keeps at most 7.2 KB
+// (rt_shader_rules_tests.cpp a_groups_memory_is_small).
 #ifndef NEBULA_RT_TILE_HLSLI
 #define NEBULA_RT_TILE_HLSLI
 

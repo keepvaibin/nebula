@@ -30,7 +30,6 @@ static const float kPbrBlazing = 12.0f;       // the light past which a colour g
 static const float kPbrWhiten = 0.03f;        // how fast
 static const float kPbrHighlight = 0.35f;     // a brighter display's: how soon the light past white takes the room there is
 static const float kPbrWidePeak = 8.0f;       // what a target for an HDR display holds (post_process.hlsl kHdrHeadroom brings it to the display's own)
-static const float kPbrReferenceNits = 100.0f;
 
 // ---- Curves ----
 
@@ -55,10 +54,6 @@ inline float pbr_pq_encode1(float nits) {
     const float z = 0.1640625f * (1.0f - y) / (1.8359375f + 37.5390625f * y);
     const float z2 = z * z;
     return exp(-157.6875f * z * (1.0f + z2 * (0.33333333f + z2 * (0.2f + z2 * 0.14285714f))));
-}
-inline float pbr_pq_decode1(float code) {
-    const float p = pow(max(code, 0.0f), 1.0f / 78.84375f);
-    return 10000.0f * pow(max(p - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * p), 1.0f / 0.1593017578125f);
 }
 
 // ---- Spaces ----
