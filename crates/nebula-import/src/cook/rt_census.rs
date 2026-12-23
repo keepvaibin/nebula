@@ -80,10 +80,10 @@ pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
 /// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
 /// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
 pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
-/// The Star Bits are coloured gems, not clear crystal: a red one is red and a yellow one yellow, their whole hue in
-/// what passes.
+/// The Star Bits and the rolling rock's ruby are coloured gems, not clear crystal: a red one is red and a yellow one
+/// yellow, their whole hue in what passes.
 pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
-pub const STAR_BITS: [(&str, &str); 4] = [("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
+pub const STAR_BITS: [(&str, &str); 5] = [("rock", "IndTex_v"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
 pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
     ("crystalcage*", "CrackMat*"),
     ("capsulecage", "CrystalBackFace*"),
@@ -118,6 +118,7 @@ pub fn is_gem(glass: bool, ior: f32) -> bool {
 /// The coin cages' and the Star Bit boxes' bodies, clear cut crystal (CLEAR_CRYSTALS; their lamps: CRYSTAL_LAMP_MODELS).
 pub const CAGE_BODIES: [(&str, &str); 3] = [("crystalcage*", "IndTex*"), ("crystalcage*", "CrackMat*"), ("crystalbox*", "IndTex*")];
 pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
+    ("rock", "IndTex_v"),
     ("demopeachcastlegate", "StarPiece1_v*"),
     ("*star*", "StarPiece1_v*"),
     ("starpiececluster", "StarPieceClusterMat_v"),
@@ -147,7 +148,6 @@ pub const CRYSTAL_BODIES: [(&str, &str); 30] = [
     ("bosskameck", "StarEmptyMat"),
     ("superspindriverempty", "lambert2_v*"),
     ("starwand", "WandHead_v"),
-    ("rock", "IndTex_v"),
 ];
 /// The crystal family's painted layers, left out while tracing (traced hidden, never raster): its sheen shells
 /// (CrystalFaceMat*: the traced Fresnel mirror instead), its dust, and Space Junk's screen warp.
