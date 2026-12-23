@@ -107,6 +107,7 @@ void two_ways(float3 n, std::mt19937& dice, float3& u, float3& v) {
     v = normalize(b + a * 0.3f);
 }
 void a_facet_leans_by_its_picture() {
+    const auto ice_facet = [](float3 n, float3 u, float3 v, float level, float told) { return ice_leaned(n, ice_lean(u, v, level), told); };
     std::mt19937 dice(9);
     for (int i = 0; i < 500; ++i) {
         const float3 n = any_way(dice);

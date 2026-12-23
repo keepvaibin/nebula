@@ -1,13 +1,7 @@
-//! How the pictures of every material's art lie on its mesh, over the game's disc: what a finished colour picture can be
-//! made of (cook/finished.rs) and what cannot.
+//! The finished colour pictures (cook/finished.rs) over the game's disc.
 
-use nebula_import::cook::art_split::{self, Node, Split};
-use nebula_import::cook::census_invariants::{each_model, shipped};
-use nebula_import::cook::debake::debakes;
-use nebula_import::cook::debake_map::Laid;
-use nebula_import::cook::pbr_pack::{self, Gathered};
-use nebula_import::cook::programs::Written;
-use std::collections::BTreeSet;
+use nebula_import::cook::census_invariants::shipped;
+use nebula_import::cook::pbr_pack;
 
 /// PBR_DISC, PBR_OUT (a folder): the whole section cooked with its finished pictures. finished.tsv: a line a material
 /// with its record's distance from its art (fits), unfinished.tsv: a line a material that needed a picture and has

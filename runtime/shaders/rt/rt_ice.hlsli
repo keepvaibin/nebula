@@ -182,9 +182,6 @@ inline float3 ice_lean(float3 u, float3 v, float level) {
 inline float3 ice_leaned(float3 normal, float3 lean, float told) {
     return normalize(normal + lean * (kIceTilt * told));
 }
-inline float3 ice_facet(float3 normal, float3 u, float3 v, float level, float told) {
-    return ice_leaned(normal, ice_lean(u, v, level), told);
-}
 static const float kIceFaceted = 0.5f;      // in the skin's word for the clear pass: it has facets; over it, what they turn back
 // The share a facet turns back beyond its Fresnel's: a crack with air behind it, where the picture is light.
 inline float ice_crack(float picture) {
