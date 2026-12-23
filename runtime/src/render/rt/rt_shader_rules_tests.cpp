@@ -2263,6 +2263,23 @@ bool a_highlight_is_no_speck() {
                   "rt_reflect.hlsl: nor on the brushed metal that mirrors it");
 }
 
+// A clear stone's tint is as strong as its row says: gem_hue takes a colour's direction alone, and by it alone a nearly white row dyed
+// Battlerock's crystal and the bars round Gateway's Grand Star deep blue. Planted: the whole hue for every row.
+bool a_pale_stone_is_tinted_palely() {
+    const auto one_rule = [](const std::string& transmit) {
+        return holds(transmit, "tint_share = crystal && gem_body < kGemClearMost ? tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;") &&
+               holds(transmit, "lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share)") &&
+               holds(transmit, "lerp(kGemOwnHue, kGemOwnMost, against) * held * tint_share);") &&
+               holds(transmit, "passed += tint_share * kGemLeast * held * own");
+    };
+    const std::string text = shader("rt_transmit.hlsl");
+    std::string dyed = text;
+    const std::string call = "tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;";
+    const std::size_t at = dyed.find(call);
+    dyed = at == std::string::npos ? dyed : dyed.replace(at, call.size(), "1.0f : 1.0f;");
+    return expect(one_rule(text) && !one_rule(dyed), "rt_transmit.hlsl: a clear stone is tinted by as much as its row's colour is saturated");
+}
+
 // What a dull surface mirrors of the sky has the hue of the sky's light, on the screen, in a mirror and in the reference; a polished one
 // shows the picture (rt_sky.hlsli rt_sky_mirrored). Planted: the picture for every lobe.
 bool a_dull_mirror_takes_the_skys_light() {
@@ -2826,6 +2843,7 @@ int main(int argc, char** argv) {
     ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
     ok &= a_dull_mirror_takes_the_skys_light();
+    ok &= a_pale_stone_is_tinted_palely();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
     }
