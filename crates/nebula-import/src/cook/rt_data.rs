@@ -696,14 +696,27 @@ mod tests {
         }
     }
 
-    /// The electric fence is the light: its posts are golden balls. At 3000 cd/m2 every ray that met one brought back a solid
-    /// yellow ball, so the metal deck mirrored each post as a saturated blob with specks about it, brighter than the fence.
+    /// The electric fence is the light: its posts are golden balls, bare polished gold that mirrors what stands about it. Their
+    /// only picture is a chrome ball with a sky and a ground painted in it; as a glowing thing a post showed that picture.
     #[test]
-    fn a_fence_post_glows_no_brighter_than_it_shows() {
+    fn a_fence_post_is_gold_and_mirrors() {
         let table = include_str!("../../data/materials.tsv");
         let line = table.lines().find(|l| l.ends_with("electricrailpoint/BiribiriMat_v")).unwrap_or("");
-        let shines = line.split("emission=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).and_then(|v| v.parse::<f32>().ok());
-        assert!(shines.is_some_and(|v| v <= 150.0), "{line}");
+        let cells: Vec<&str> = line.split('\t').collect();
+        let rough = line.split("rough=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).and_then(|v| v.parse::<f32>().ok());
+        assert!(cells.get(2) == Some(&"gold") && !line.contains("emission=") && rough.is_some_and(|v| v <= 0.1), "{line}");
+    }
+
+    /// The lid and the bolts of Space Junk's glass pipe are bare metal of their own colour: as varnished wood they mirrored a blur.
+    #[test]
+    fn the_glass_pipes_lid_is_metal_and_mirrors() {
+        let table = include_str!("../../data/materials.tsv");
+        for name in ["stardustrollingstepa/lambert13_v", "stardustrollingstepa/Madara_v"] {
+            let cells: Vec<&str> = table.lines().map(|l| l.split('\t').collect::<Vec<_>>()).find(|c| c.get(1) == Some(&name)).unwrap_or_default();
+            let set = cells.get(3).copied().unwrap_or_default();
+            let rough = set.split("rough=").nth(1).and_then(|v| v.split(' ').next()).and_then(|v| v.parse::<f32>().ok());
+            assert!(cells.get(2) == Some(&"steel") && set.contains("f0=art") && rough.is_some_and(|v| v <= 0.1), "{name}: {cells:?}");
+        }
     }
 
     /// Dreadnought's beam cube is a turquoise box: by its pale cyan art under the traced light it was a grey-green one.
