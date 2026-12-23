@@ -119,7 +119,9 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
         // rt_glue rt_hot_emission_bytes) on this route as on the plain one. Its record's emission is the cook's, none for a
         // lava by name: Melty Molten's lava sea, an area light of this route, sent no light to any ray that met it, at 30
         // cd/m2 or at 500, and the rock at its shore took none (owner 12-17, lava a genuine light).
-        if ((w0.y & kRtItemHot) != 0u) {
+        // Not a lava with a picture of its own (rt_thick_lava.hlsli): that word is empty where its glow is a lamp's, and a geyser's
+        // column at Bowser's last fight was black rock.
+        if ((w0.y & kRtItemHot) != 0u && !((r.d.w & kPbrNoHeight) == kPbrNoHeight && thick_is_lava(r.d.w))) {
             const float3 root = rt_bytes3(w3.z);
             m.s.emission = root * root * kRtEmissionMost;
             m.light = rt_plain_art(float3(1.0f, 1.0f, 1.0f), 0.0f);
