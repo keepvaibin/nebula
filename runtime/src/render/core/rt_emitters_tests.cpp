@@ -61,6 +61,18 @@ RtSegment rt_segment(uint n) {
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
+// A strand's highlight and a point of it, as the lamps' pass takes them of its group's segments (rt_lights.hlsl lines_at): here of the whole tree.
+float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2, float reach2) {
+    return rt_strand_shine_under(first, count, count > 1u ? first + count : first, at, rt_strand_face(n, to_eye, s, wide, turn, shares), r2, reach2);
+}
+float3 rt_strand_point(uint first, uint count, float3 at, float3 facing, float r2, float reach2, float share, float u) {
+    RtStrandDraw drawn = rt_strand_draw(u * share);
+    RtStrandWalk walk = rt_strand_walk(first, count, facing, kRtStrandDull, kRtStrandFine);
+    while (walk.piece < count && drawn.left > 0.0f) {
+        rt_strand_pass(drawn, rt_strand_next(walk, at, r2, reach2), facing, r2, reach2);
+    }
+    return drawn.to;
+}
 }  // namespace galaxy::pbr
 
 namespace {
@@ -1368,6 +1380,7 @@ void test_strand_is_the_integral() {
     expect(kRtStrandBoundStep == galaxy::render::core::kRtStrandBoundStep, "the shader reads a strand's bound by the host's step");
 }
 
+
 // A fire rod that comes down into a floor (Cannon Fleet's drum: 137 thick, 8 degrees, on 1560 units of tiles, its middle under them over the inner
 // half) lays one even band beside it: at a quarter, half and three quarters of what is seen of it, 50 and 150 units from its edge, the floor
 // has the same light within 15 %, and none past its tip. By its middle line alone (planted) the inner half lay dark. Its shadow rays go to
@@ -1569,6 +1582,25 @@ void test_strand_walk_is_all_its_pieces() {
         std::printf("a ring's highlight by its walk against all 64 pieces, roughness %.2f: off %.4f of all of it, %.3f at most of what the place shows\n", static_cast<double>(rough), off / whole, most);
         expect(off < 0.01 * whole && most < 0.02, "a strand's walk mirrors what its pieces do");
     }
+    // Where a ray lands: any face, a coarser walk.
+    double ray_off = 0.0, ray_all = 0.0;
+    std::uint64_t ray_read = 0u, ray_pieces = 0u;
+    for (int trial = 0; trial < 6000; ++trial) {
+        const float size = any(150.0f, 1500.0f);
+        lay_out(ring_strand(size, trial % 2 == 0 ? any(15.0f, 90.0f) : any(90.0f, 900.0f), 64, any(0.0f, 1.0f)));
+        const float3 at = {any(-3.0f, 3.0f) * size, any(-3.0f, 3.0f) * size, 0.0f};
+        const float a = any(0.0f, 6.28f), z = any(-1.0f, 1.0f), c = std::sqrt(1.0f - z * z);
+        const float3 way = {c * std::cos(a), c * std::sin(a), z};
+        g_segments_read = 0u;
+        const double got = rt_strand_light(0u, g_pieces, at, way, 144.0f, 1.6e7f, kRtStrandRayFine).share;
+        ray_read += g_segments_read;
+        ray_pieces += g_pieces;
+        const double truth = rt_strand_light(0u, g_pieces, at, way, 144.0f, 1.6e7f, 0.0f).share;
+        ray_off += std::fabs(got - truth);
+        ray_all += truth;
+    }
+    std::printf("a ring's light where a ray lands: off %.4f of all of it, %.1f segments read of 64\n", ray_off / ray_all, 64.0 * static_cast<double>(ray_read) / static_cast<double>(ray_pieces));
+    expect(ray_off < 0.015 * ray_all && 4u * ray_read < ray_pieces, "a ray's coarser walk lights as the strand does, by a quarter of its pieces");
     std::printf("a ring's light by its walk: off %.5f of all of it, %.4f at most; %.1f segments read for its light, %.1f for its highlight, of 64\n", body / body_all, body_most,
                 64.0 * static_cast<double>(read_light) / static_cast<double>(pieces), 64.0 * static_cast<double>(read_shine) / static_cast<double>(pieces));
     expect(body < 0.003 * body_all && body_most < 0.02, "a strand's walk lights as its pieces do");

@@ -1390,7 +1390,7 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     [branch] if ((kind_word & 0xFFFFu) == kRtEmitterStrand) {
         const uint shape = g_drops.Load(emitter + 40u);
         const float reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
-        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, rt_strand_count(kind_word), at, facing, place.w * place.w, reach * reach);
+        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, rt_strand_count(kind_word), at, facing, place.w * place.w, reach * reach, kRtStrandRayFine);
         place = float4(at + strand.to, rt_strand_thick(strand.to, facing, place.w));
         const bool on_it = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
         return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * strand.share;

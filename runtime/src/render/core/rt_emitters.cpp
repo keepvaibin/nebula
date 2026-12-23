@@ -2116,7 +2116,8 @@ void rt_join_segments(std::vector<RtSegment>& segments, std::size_t first) {
     segments.resize(first + count + leaves - 1u);
     const RtSegment* const pieces = segments.data() + first;
     for (std::size_t joint = 1u; joint < leaves; ++joint) {
-        const std::size_t across = leaves / std::bit_floor(joint), from = (joint - std::bit_floor(joint)) * across, until = std::min(from + across, count);
+        const int row = std::bit_width(joint) - 1;
+        const std::size_t across = leaves >> row, from = (joint - (std::size_t{1u} << row)) * across, until = std::min(from + across, count);
         if (from >= until) {
             continue;  // no piece under it: no walk comes here
         }
