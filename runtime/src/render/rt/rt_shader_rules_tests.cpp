@@ -919,6 +919,25 @@ bool a_gravity_lights_volume_is_no_lamps_beam() {
            expect(!kept(beamed, light, drawer), "planted: made a lamp's beam it is seen");
 }
 
+// A solid the game draws after the tracer's point (its indirect bucket) stands in no depth the tracer reads: it hides the glass behind it
+// by the first interface's own depth, and names nothing there. A caged globe showed through a tunnel's wall. Planted: it is not drawn.
+bool a_solid_drawn_late_hides_the_glass_behind_it() {
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string glue = text.str();
+    const auto kept = [](const std::string& code) {
+        const std::string drawn = body(code, "void RenderCore::rt_water_vis(");
+        return holds(code, "if (later && !blended && !second) {") && holds(code, "rt_->frame_later_solids.push_back(i);") &&
+               holds(code, "rt_->frame_later_solids.clear();") && holds(drawn, "rt_water_vis_items_.push_back(solid);") &&
+               holds(drawn, "rt_->frame_vis_items[solid] = 0u;");
+    };
+    const bool ok = expect(kept(glue), "rt_glue.cpp: a solid drawn late is in the first interface and names nothing");
+    const std::size_t at = glue.find("rt_water_vis_items_.push_back(solid);");
+    if (at != std::string::npos) glue.erase(at, 37u);
+    return ok & expect(!kept(glue), "planted: left out of the first interface it is seen");
+}
+
 // Under a clear coat a mirror's picture fainter than the paint's own light takes the paint's colour: a green wall in the shade wore the
 // pale floor as a grey veil. Its coat's sharp highlight is not in it, and white or black paint keeps the picture's colours. Planted: it is.
 bool a_faint_mirror_over_paint_takes_its_colour() {
@@ -2785,6 +2804,7 @@ int main(int argc, char** argv) {
     ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
     ok &= a_gravity_lights_volume_is_no_lamps_beam();
     ok &= a_faint_mirror_over_paint_takes_its_colour();
+    ok &= a_solid_drawn_late_hides_the_glass_behind_it();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();

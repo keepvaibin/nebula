@@ -2342,6 +2342,14 @@ void RenderCore::rt_water_vis() {
     for (const auto& draw : rt_->frame_clear_draws) {
         rt_water_vis_items_.push_back(draw.first);
     }
+    // A solid drawn after the tracer's point stands in no depth the tracer reads. It is drawn here with them and named as nothing: the
+    // glass behind it is not seen. Without it the clear layer lay over such a wall, and a caged globe showed through it (row 690).
+    for (const std::uint32_t solid : rt_->frame_later_solids) {
+        rt_water_vis_items_.push_back(solid);
+        if (solid < rt_->frame_vis_items.size()) {
+            rt_->frame_vis_items[solid] = 0u;
+        }
+    }
     std::sort(rt_water_vis_items_.begin(), rt_water_vis_items_.end());
     rt_water_vis_items_.erase(std::unique(rt_water_vis_items_.begin(), rt_water_vis_items_.end()), rt_water_vis_items_.end());
     walk_water_vis();
@@ -4140,6 +4148,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_water_words.clear();
     rt_->frame_water_parts.clear();
     rt_->frame_clear_draws.clear();
+    rt_->frame_later_solids.clear();
     rt_->frame_water_drawn = false;
     rt_->frame_falls.clear();
     rt_->frame_hidden_traced.clear();
@@ -4673,6 +4682,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 continue;  // the sky's dome drawn again after the point (it stands once, from before it), water drawn
                            // opaque after it, or bare glass drawn opaque after it
+            }
+            if (later && !blended && !second) {
+                rt_->frame_later_solids.push_back(i);
             }
             if (second && ((state & kRtDepthTest) == 0u || (state & kRtColourWrite) == 0u || (state >> 15u & 3u) == NEBULA_CULL_ALL)) {
                 ++rt_->frame_left[2];
