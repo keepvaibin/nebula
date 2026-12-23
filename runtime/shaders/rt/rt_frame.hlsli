@@ -89,11 +89,6 @@ cbuffer FrameConstants : register(b0) {
                             // stage (rt_walk.h RtSkyAxis); 0: none known yet
 };
 
-// The stage's white, cd/m2 (rt_records.h RtStageLight::white): a luminance L is L / rt_white() in the scene's units.
-float rt_white() {
-    return g_sky_light.w > 0.0f ? g_sky_light.w : 100.0f;
-}
-
 // sRGB's decode (the pictures the programs read are linear; the raster's colours, its ambient and its key alike).
 // Unclamped above 1, as traced_lin.
 float3 rt_lin(float3 c) {

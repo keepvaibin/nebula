@@ -1050,6 +1050,8 @@ struct Made {
     fit: Fit,
     /// Dark paint on its corners (paint_is_dark).
     painted: bool,
+    /// It is a light by its substance or its row, and not only a body lit from inside (glow_face.rs).
+    shines: bool,
 }
 
 impl Made {
@@ -1068,25 +1070,8 @@ impl Made {
     }
 }
 
-/// What white paper gives under the game's light, cd/m2 (substances.tsv): a review row's emission of 1.
-const WHITE_CD: f32 = 100.0;
-
-/// The surfaces that are a light of their own behind a shell (data/rt_face.tsv: an assembly block's cores).
-const FACE_TABLE: &str = include_str!("../../data/rt_face.tsv");
-
-/// A surface of FACE_TABLE emits its record's own colour, at its row's share of what white paper gives: white here, for
-/// the tracer takes the light of a record with no emission map times its art (surface_record.hlsli pbr_light_is_art). Times
-/// the gain here as well, an assembly block's core was its colour twice over: a dark blue square behind the glass.
-fn face_glow(model: &str, material: &str, s: &mut materials_table::Surface) {
-    let one = format!("{model}/{}", material.to_ascii_lowercase());
-    let share = FACE_TABLE.lines().filter(|line| !line.starts_with('#')).find_map(|line| {
-        let (key, share) = line.split_once('\t')?;
-        (key == one).then(|| share.trim().parse::<f32>().ok()).flatten()
-    });
-    if let Some(share) = share {
-        s.emission = [WHITE_CD * share; 3];
-    }
-}
+/// A review row's emission of 1.
+use super::glow_face::WHITE_CD;
 
 /// A surface with what was decided of it by name laid over what its signature's substance gives (hit_record.rs `Decided`).
 /// The order a number is settled in, each over the one before: the substance (substances.tsv), the signature's row
@@ -1283,6 +1268,10 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
             Cover::Blend | Cover::Modulate => 2,
             Cover::Add => 3,
         };
+        // What its face shows of the light it gives: one number for the two (glow_face.rs).
+        let glow = hit_record::glow_with_rule(model, &m.name, reading).0[3];
+        let shines = s.emission != [0.0; 3];
+        super::glow_face::lay(&mut s, super::glow_face::Kin::of(substance), reading.class, glow, Art { laid, m, split }.points(i, 0).1);
         let hashes = |slot: u32| -> Option<[u64; 2]> {
             let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
             let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
@@ -1314,7 +1303,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
         }
-        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted });
+        out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted, shines });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
 }
@@ -1543,7 +1532,7 @@ impl Gathered {
             let i = one.material as usize;
             let (Some(split), Some(substance), Some((_, level, over))) = (&splits[i], substance, kept.get(i)) else { continue };
             // Only a lit surface with no light of its own: the corners' words are the surface's colour's.
-            if one.fit.off <= TINT_OFF || pictured_here.contains(&one.material) || albedo_range(substance).is_none() || (one.surface.emission != [0.0; 3] && !one.lit_by_place()) {
+            if one.fit.off <= TINT_OFF || pictured_here.contains(&one.material) || albedo_range(substance).is_none() || (one.shines && !one.lit_by_place()) {
                 continue;
             }
             let m = &ir.materials[i];
@@ -1760,9 +1749,6 @@ impl Gathered {
                     Err(_) => (BTreeSet::new(), Vec::new()),
                 };
                 held_stops(ir, &made, &done, &tints, &mut stops);
-                for m in &mut made {
-                    face_glow(&model, &ir.materials[m.material as usize].name, &mut m.surface);
-                }
                 if tints.iter().any(|t| !t.is_empty()) {
                     let _ = own.tints.set(tints);
                 }
@@ -2119,7 +2105,7 @@ pub(super) mod tests {
         let thick = Some(materials_table::Thick { kind: materials_table::ThickKind::DarkMatter, hollow: 1.0, ridge: 0.47 });
         let slot = texture_slot(0, 0, [1, 1]);
         let surface = materials_table::Surface { thick, art: ArtColour::even([0.03, 0.02, 0.04]), texture: [NO_TEXTURE, NO_TEXTURE, NO_TEXTURE, slot], ..Default::default() };
-        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false };
+        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false };
         assert!(has_lines_elsewhere(&body));
 
         let mut one = body.clone();
@@ -2171,7 +2157,7 @@ pub(super) mod tests {
             let texture = [slot, slot, NO_TEXTURE, if light { slot } else { NO_TEXTURE }];
             let surface = materials_table::Surface { texture, cover, art: ArtColour::MAP, ..Default::default() };
             let own = maps[usize::from(map)];
-            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false }
+            Made { material: 0, signature: 0, surface, maps: [own, own, None, own.filter(|_| light)], fit: Fit { off: 0.0, map: true, vertex: false }, painted: false, shines: false }
         };
 
         let mut gathered = Gathered::default();
@@ -2271,32 +2257,28 @@ pub(super) mod tests {
         let posed = debake::Posed { positions: corners.map(|c| c.map(|v| v * f64::from(r))).to_vec(), normals: corners.to_vec(), indices };
         let laid = Laid { ir: &ir, pictures: Vec::new(), meshes: Vec::new(), posed: vec![posed] };
         let surface = materials_table::Surface { scatter, transport, ..Default::default() };
-        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false }])[0]
+        wraps_of(&laid, &[Made { material: 0, signature: 0, surface, maps: [None; 4], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false, shines: false }])[0]
     }
 
-    /// The order a number is settled in: the substance, the review row over it, the painted-metal law over both; and what
-    /// a rule of the tracer's only guessed is never laid over the substance.
     #[test]
-    fn an_assembly_blocks_core_glows_its_own_colour() {
-        let core = |model: &str, material: &str| {
-            let mut s = materials_table::Surface { art: ArtColour { gain: [0.0, 0.8, 0.5], ..ArtColour::MAP }, ..Default::default() };
-            face_glow(model, material, &mut s);
-            s.emission
-        };
-        for model in ["assemblyblockpartsa", "assemblyblockpartse", "assemblyblockpartstimera"] {
-            for material in ["coreA_v", "coreE_v"] {
-                let e = core(model, material);
-                assert!(e.iter().all(|&v| (v - 130.0).abs() < 0.01), "{model}/{material}: white, the tracer takes it times the core's art, {e:?}");
-            }
+    fn an_assembly_blocks_core_is_a_light() {
+        let tables = super::super::census_invariants::shipped().unwrap();
+        for (signature, model, material) in [
+            (0x1863da6c90cfcc13, "assemblyblockpartsa", "coreA_v"),
+            (0x41ec7af99ce8564d, "assemblyblockpartse", "coreE_v"),
+            (0x89b38604706d85d1, "assemblyblockpartstimera", "coreA_v"),
+        ] {
+            let row = tables.materials.row(signature, model, material).unwrap();
+            assert_eq!(tables.substances.get(&row.substance).unwrap().family, Family::Light, "{model}/{material}");
         }
-        assert_eq!(core("assemblyblockpartsa", "crystal_v"), [0.0; 3], "its shell is glass, not a light");
-        assert_eq!(core("assemblyblockplanet", "coreA_v"), [0.0; 3], "no other model's core");
         for stem in ["a", "b", "c", "d", "e", "timera"] {
             let name = format!("assemblyblockparts{stem}");
             assert!(hit_record::glow_with_rule(&name, "coreA_v", &hit_record::read(&Default::default())).0[3] > 100.0, "{name}: its lamp lights the glass and who stands on it");
         }
     }
 
+    /// The order a number is settled in: the substance, the review row over it, the painted-metal law over both; and what
+    /// a rule of the tracer's only guessed is never laid over the substance.
     #[test]
     fn what_was_decided_stands_over_the_substance_and_a_guess_does_not() {
         use super::super::hit_record::{read, Decided};
@@ -2702,6 +2684,7 @@ pub(super) mod tests {
         let tables = super::super::census_invariants::shipped().unwrap();
         let (next, lines) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(BTreeMap::<String, Vec<String>>::new()));
         let broken = std::sync::Mutex::new(Vec::<String>::new());
+        let glows = std::sync::Mutex::new(Vec::<String>::new());
         let (facts, judged) = (std::sync::Mutex::new(BTreeMap::new()), std::env::var_os("NEBULA_RULES").is_some());
         std::thread::scope(|scope| {
             for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(4).max(1)) {
@@ -2727,6 +2710,10 @@ pub(super) mod tests {
                         let r = rt_measure::reading_of(ir, model, i, of[i].as_ref(), &rt_measure::as_traced(ir, model, i, m), 0.0, vertex[i]).0;
                         let glow = hit_record::glow_with_rule(model, &m.name, &r).0;
                         broken.lock().unwrap().extend(fault_of(model, m, one, r.class, &tables));
+                        let kin = super::super::glow_face::Kin::of(tables.materials.row(one.signature, model, &m.name).and_then(|row| tables.substances.get(&row.substance)).unwrap());
+                        if !r.traced_hidden {
+                            glows.lock().unwrap().extend(super::super::glow_face::fault(s, kin, r.class, glow[3]).map(|why| format!("{model}/{} {why}", m.name)));
+                        }
                         format!(
                             "{model}/{}\t{i}\t{:016x}\t{}\t{:?}\t{:.2}\t{:.3}\t{}\t{}\t{:?}\t{:.2}\t{:.3}\t{:.2}\t{}\t{}\t{}\t{}\t{:.2}\t{}\t{}\t{},{:.1}\t{}\t{:.3}",
                             m.name, one.signature, tables.materials.row(one.signature, model, &m.name).unwrap().substance,
@@ -2755,6 +2742,8 @@ pub(super) mod tests {
         std::fs::write(out, format!("{head}{}\n", lines.values().flatten().cloned().collect::<Vec<_>>().join("\n"))).unwrap();
         let broken = broken.into_inner().unwrap();
         assert!(broken.is_empty(), "{} uses are ground read as metal:\n{}", broken.len(), broken.join("\n"));
+        let glows = glows.into_inner().unwrap();
+        assert!(glows.is_empty(), "{} uses glow by two numbers (glow_face.rs):\n{}", glows.len(), glows.join("\n"));
         let unread: Vec<&String> = lines.values().flatten().filter(|l| l.contains("\tUNREAD ")).collect();
         assert!(unread.is_empty(), "a model the tables do not know, or a picture lost: {unread:?}");
     }

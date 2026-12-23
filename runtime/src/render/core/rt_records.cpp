@@ -673,7 +673,7 @@ bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& r
     if (!in_art && !gem_gain(look, index, 55u, s, record)) {
         return false;
     }
-    constexpr float kGlint = 40.0f;  // cd/m2, times the stone's colour: the game's Star Bits sparkle
+    constexpr float kGlint = 50.0f;  // half of white times the stone's colour, as every body lit from inside (glow_face.rs BODY_MOST)
     s.transport = pbr::Transport::Opaque;
     s.through = {0.0f, 0.0f, 0.0f};
     s.depth = 0.0f;
