@@ -11,6 +11,22 @@ use super::art_split::{self, Atom, Fetch, Inputs, Row, Split};
 use super::texture;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Whether the stages read the corner colour one channel at a time, each as a whole colour (a swap table such as rrra):
+/// the channel is a mask the art places (which sand stands where, how dark a pit goes), not light painted over the
+/// surface, and nothing is taken out of it. Dusty Dune's pits were lifted six times over and lost their dark middle.
+pub fn corner_mask(m: &MaterialIr) -> bool {
+    let reads = m.stages.iter().take(m.pixel_stage_count as usize).filter(|s| matches!(s.channel, 4 | 5) && s.color_in.contains(&10));
+    let mut any = false;
+    for s in reads {
+        let table = m.swaps[usize::from(s.raster_swap) & 3];
+        if table[0] != table[1] || table[1] != table[2] {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 /// Whether a material's meshes may hold painted light in their first map alone: no colour channel's rgb lit, opaque
 /// (what is added to the picture behind it is a glow, and a glow's colour is its light), its vertex colour unread (and
 /// not one that is painted light), and a stage with a map and a coordinate.
@@ -709,7 +725,9 @@ pub fn clean_model(laid: &Laid, splits: &[Option<Split>], range: &dyn Fn(usize) 
             // luminance well under a grey one's of the same range: Beach Bowl's and Honeyhive's grass, sand and wood dull
             // beside the game's (owner 12-17).
             out.how = How::Plain;
-            if has_paint {
+            if has_paint && corner_mask(m) {
+                out.how = How::Vertex(debake::Cleaned::Even);
+            } else if has_paint {
                 out.how = How::Vertex(debake::Cleaned::Even);
                 for shape in laid.shapes_of(i) {
                     let posed = &laid.posed[shape];
@@ -958,6 +976,38 @@ mod tests {
             })
             .collect();
         (p, uv, texels)
+    }
+
+    /// Dusty Dune's sand reads its corner colour as red alone (how dark the pit goes) and as green alone (which sand):
+    /// a mask. A colour read whole may be painted light.
+    #[test]
+    fn a_corner_colour_read_one_channel_at_a_time_is_a_mask() {
+        use super::super::model_ir::StageIr;
+        let mut m = MaterialIr { swaps: [[0, 0, 0, 3], [1, 1, 1, 3], [0, 1, 2, 3], [0, 1, 2, 3]], pixel_stage_count: 2, ..Default::default() };
+        let stage = |raster_swap| StageIr { channel: 4, color_in: [14, 10, 8, 15], raster_swap, ..Default::default() };
+        m.stages = vec![stage(0), stage(1)];
+        assert!(corner_mask(&m));
+        m.stages[1].raster_swap = 2;
+        assert!(!corner_mask(&m), "one stage takes the colour whole");
+        m.stages = vec![StageIr { channel: 4, color_in: [15, 8, 12, 15], ..Default::default() }];
+        assert!(!corner_mask(&m), "no stage reads the colour");
+    }
+
+    /// Every material of the game's models (NEBULA_MODELS) whose corner colour is a mask, and what the clean-up of painted
+    /// light had lifted its corners by.
+    #[test]
+    #[ignore = "NEBULA_MODELS names the models' folder"]
+    fn which_corner_colours_are_masks() {
+        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
+        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
+        files.sort();
+        for file in files {
+            let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
+            let Some(ir) = super::super::hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
+            for m in ir.materials.iter().filter(|m| corner_mask(m) && debake::debakes(m)) {
+                println!("MASK\t{model}/{}", m.name);
+            }
+        }
     }
 
     #[test]
