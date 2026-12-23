@@ -788,6 +788,9 @@ pub struct Overrides {
     /// How many times that picture's light and dark is taken about its mean (`art=warp:4`): a bending map is faint.
     /// Below none (`art=warp:-2`) the two are turned over.
     pub warp_contrast: Option<f32>,
+    /// The picture that pushes the painted reflection about is the surface's relief (`relief=warp:32`, units from its lowest
+    /// to its highest): Melty Molten's rocks are a wet, cracked skin only by that push, and flat clay without it.
+    pub relief: Option<f32>,
     /// Its own picture is the surface's grain (`art=grain`, `art=grain:2` at twice the contrast): a saucer's brushed lines,
     /// read through a coordinate the record cannot move and so left out of it as a flat colour.
     pub art_grain: bool,
@@ -852,6 +855,10 @@ impl Overrides {
                     // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
                     Ok(v) if (0.2..=32.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
                     _ => return Err(format!("{word:?}: not a contrast between 0.2 and 32, either way")),
+                },
+                "relief" => match value.strip_prefix("warp:").and_then(|v| v.parse::<f32>().ok()) {
+                    Some(v) if (1.0..=64.0).contains(&v) => out.relief = Some(v),
+                    _ => return Err(format!("{word:?}: not warp: and a height of 1 to 64 units")),
                 },
                 "art" if value == "grain" => out.art_grain = true,
                 "art" if value.starts_with("grain:") => match value[6..].parse::<f32>() {

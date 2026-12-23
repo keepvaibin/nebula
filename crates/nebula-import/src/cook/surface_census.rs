@@ -56,8 +56,11 @@ fn every_use_has_one_answer() {
     let tables = shipped().unwrap();
     let mut written = Written::default();
     walk(&disc, &mut |file, bytes| {
-        if file.to_ascii_lowercase().ends_with(".brk") {
+        let lower = file.to_ascii_lowercase();
+        if lower.ends_with(".brk") {
             written.add(file, &super::super::clip::read(&bytes)?);
+        } else if lower.ends_with(".btk") || lower.ends_with(".btp") {
+            written.add_moves(file, &super::super::clip::read(&bytes)?);
         }
         Ok(())
     })
