@@ -72,9 +72,10 @@ inline IceWay ice_way(float3 view, float3 normal) {
     return w;
 }
 static const float kIceShade = 0.25f;  // of the sun, in the ice under a shadow: it comes in from beside it
-// The light in ice under its skin: the sun by what reaches it there, softly about the face, and the sky.
-inline float3 ice_light(float3 seen, float3 sun, float3 sky, float toward) {
-    return sun * (float3(kIceShade, kIceShade, kIceShade) + seen * (1.0f - kIceShade)) * (0.5f + 0.5f * saturate(toward)) + sky;
+// The light in ice under its skin: the sun by what reaches it there, softly about the face, and the sky; both come in about the
+// place, so what stands there keeps out its share of either (`open_`). With the sun's part whole a rock and Mario had no dark at their foot.
+inline float3 ice_light(float3 seen, float3 sun, float3 sky, float toward, float open_) {
+    return (sun * (float3(kIceShade, kIceShade, kIceShade) + seen * (1.0f - kIceShade)) * (0.5f + 0.5f * saturate(toward)) + sky) * open_;
 }
 
 // ---- The game's pictures in it, each surface by its own registers (pbr_pack.rs ice_register).
@@ -104,6 +105,12 @@ static const float kIceOpenReach = 300.0f;  // units
 static const uint kIceOpenRays = 8u;
 inline float ice_taken(float far_) {
     const float left = saturate(1.0f - far_ / kIceOpenReach);
+    return left * left;
+}
+// What is left of the light there, `taken` the share of all the rays: twice over, for the light goes in and comes out beside the
+// same foot. Once over, a drum and Mario stood on the lake with no dark one could see.
+inline float ice_open(float taken) {
+    const float left = 1.0f - saturate(taken);
     return left * left;
 }
 // Of the look through it, what is left there: the light it sees by came in beside the foot too.
