@@ -221,10 +221,12 @@ std::size_t RtEffectTable::read(std::string_view text) {
             head = std::move(cells);
             continue;
         }
-        std::string name, luminance, shape, owner;
+        std::string name, luminance, shape, owner, kind;
         for (std::size_t i = 0; i < head.size() && i < cells.size(); ++i) {
             if (head[i] == "effect") {
                 name = cells[i];
+            } else if (head[i] == "class") {
+                kind = cells[i];
             } else if (head[i] == "luminance") {
                 luminance = cells[i];
             } else if (head[i] == "shape") {
@@ -244,6 +246,7 @@ std::size_t RtEffectTable::read(std::string_view text) {
         row.luminance = lit ? std::min(v, 100000.0f) : 0.0f;
         row.bubble = bubble;
         row.owned = !owner.empty();
+        row.flame = kind == "fire or lava";
     }
     return rows_.size();
 }

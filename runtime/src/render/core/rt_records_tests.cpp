@@ -1190,6 +1190,11 @@ void a_lamp_takes_its_cores_hue() {
         expect(red > 0.9 * blue, "the core's hue, not the rim's");
     }
     expect(rt_particle_seen(4u, prm[0], env[0], 0.5) < 0.6 * rt_particle_seen(4u, prm[2], env[2], 0.5), "the mean is the rim's blue");
+    double cool[3] = {0.2, 0.35, 1.0}, warm[3] = {1.0, 0.45, 0.1};
+    rt_pale_cool_flame(cool);
+    rt_pale_cool_flame(warm);
+    expect(cool[0] >= 0.75 && cool[1] >= 0.75 && cool[2] == 1.0, "a ghost candle's light is a pale blue-white");
+    expect(warm[1] == 0.45 && warm[2] == 0.1, "a warm fire keeps its orange");
 }
 
 void the_air_is_thin(const std::string& golden) {

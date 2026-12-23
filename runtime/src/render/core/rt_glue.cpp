@@ -3495,8 +3495,15 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                 continue;
             }
             const double core_most = std::max({bright_core[0], bright_core[1], bright_core[2]});
+            double hue[3];
             for (unsigned c = 0; c < 3u; ++c) {
-                lamp.colour[c] = static_cast<float>(core_most > 0.0 ? bright_core[c] / core_most : colour[c] / faces / most);
+                hue[c] = core_most > 0.0 ? bright_core[c] / core_most : colour[c] / faces / most;
+            }
+            if (effect->flame) {
+                core::rt_pale_cool_flame(hue);
+            }
+            for (unsigned c = 0; c < 3u; ++c) {
+                lamp.colour[c] = static_cast<float>(hue[c]);
             }
             lamp.radius = static_cast<float>(std::max(std::sqrt(spread / faces), size / faces));
             lamp.candela = static_cast<float>(effect->luminance * faces * most);
