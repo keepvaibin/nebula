@@ -327,7 +327,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
         // A glowing line: its segments in the eye's space.
         const std::size_t count = lamp.strand != nullptr ? lamp.strand->size() : 0u, first = segments_.size();
         const float bound = std::ceil(std::max(lamp.bound, 0.0f) / kRtStrandBoundStep);
-        if (count == 0u || first + count > 0x10000u || !(bound < 65536.0f)) {
+        if (count == 0u || first + rt_joined_count(count) > 0x10000u || !(bound < 65536.0f)) {
             emitters_.pop_back();
             return false;
         }
@@ -338,6 +338,7 @@ bool RtEmitterList::add_lamp(const RtLamp& lamp, const float eye[12]) noexcept {
                 s.way[r] = eye[r * 4u] * segment.way[0] + eye[r * 4u + 1u] * segment.way[1] + eye[r * 4u + 2u] * segment.way[2];
             }
         }
+        rt_join_segments(segments_, first);
         e.kind = kRtEmitterStrand | static_cast<std::uint32_t>(count) << 16u | (lamp.bare ? kRtStrandBare : 0u) | (lamp.flame ? kRtStrandFlame : 0u);
         e.shape = static_cast<std::uint32_t>(first) | static_cast<std::uint32_t>(bound) << 16u;
     }
@@ -2108,6 +2109,64 @@ std::vector<float> rt_glow_chain_lengths(const std::vector<RtGlowLink>& chain) {
         lengths[c] = std::max(lengths[c], 2.0f * size[c]);
     }
     return lengths;
+}
+
+void rt_join_segments(std::vector<RtSegment>& segments, std::size_t first) {
+    const std::size_t count = segments.size() - first, leaves = std::bit_ceil(std::max<std::size_t>(count, 1u));
+    segments.resize(first + count + leaves - 1u);
+    const RtSegment* const pieces = segments.data() + first;
+    for (std::size_t joint = 1u; joint < leaves; ++joint) {
+        const std::size_t across = leaves / std::bit_floor(joint), from = (joint - std::bit_floor(joint)) * across, until = std::min(from + across, count);
+        if (from >= until) {
+            continue;  // no piece under it: no walk comes here
+        }
+        RtSegment whole;
+        for (std::size_t n = from; n < until; ++n) {
+            whole.share += pieces[n].share;
+        }
+        const float each = whole.share > 0.0f ? 1.0f / whole.share : 0.0f;
+        for (std::size_t n = from; n < until; ++n) {
+            for (unsigned a = 0; a < 3u; ++a) {
+                whole.middle[a] += pieces[n].middle[a] * pieces[n].share * each;
+            }
+        }
+        // Its way: from its first piece's middle to its last's; a closed ring's is any.
+        float way[3], size = 0.0f;
+        for (unsigned a = 0; a < 3u; ++a) {
+            way[a] = pieces[until - 1u].middle[a] - pieces[from].middle[a];
+            size += way[a] * way[a];
+        }
+        size = std::sqrt(size);
+        const bool apart = size > pieces[from].half;
+        float spread = 0.0f;
+        for (unsigned a = 0; a < 3u; ++a) {
+            way[a] = apart ? way[a] / size : pieces[from].way[a];
+        }
+        const auto along = [&](const float (&v)[3]) { return v[0] * way[0] + v[1] * way[1] + v[2] * way[2]; };
+        for (std::size_t n = from; n < until; ++n) {
+            const float off = along(pieces[n].middle) - along(whole.middle), half = along(pieces[n].way) * pieces[n].half;
+            spread += (off * off + half * half / 3.0f) * pieces[n].share * each;
+        }
+        whole.half = std::max(std::sqrt(3.0f * spread), 1.0f);
+        float before = 0.0f, stray2 = 0.0f;
+        for (std::size_t n = from; n < until; ++n) {
+            const float turned = along(pieces[n].way) < 0.0f ? -pieces[n].half : pieces[n].half;
+            for (const float end : {-1.0f, 1.0f}) {
+                const float at = (2.0f * (before + (end > 0.0f ? pieces[n].share * each : 0.0f)) - 1.0f) * whole.half;
+                float away2 = 0.0f;
+                for (unsigned a = 0; a < 3u; ++a) {
+                    const float off = pieces[n].middle[a] + pieces[n].way[a] * turned * end - whole.middle[a] - way[a] * at;
+                    away2 += off * off;
+                }
+                stray2 = std::max(stray2, away2);
+            }
+            before += pieces[n].share * each;
+        }
+        for (unsigned a = 0; a < 3u; ++a) {
+            whole.way[a] = way[a] * (1.0f + std::sqrt(stray2));
+        }
+        segments[first + count + joint - 1u] = whole;
+    }
 }
 
 float rt_lay_strand(RtLamp& lamp, const std::vector<RtGlowLink>& chain) {

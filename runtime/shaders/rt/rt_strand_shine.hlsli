@@ -100,14 +100,22 @@ float3 rt_segment_shine(float3 foot, float3 way, float u0, float u1, float3 v, P
     return sum * (r2 / max(u1 - u0, 1e-6f));
 }
 
+// How wide the narrowest lobe of a face is, for a strand's walk.
+float rt_strand_lobe(PbrSurface s) {
+    const float2 alphas = pbr_alphas(s.roughness, s.anisotropy);
+    const float body = min(alphas.x, alphas.y);
+    return 2.0f * (s.coat > 0.0f ? min(body, s.coat_roughness * s.coat_roughness) : body);
+}
+
 // The whole strand's, over its colour. `to_eye` the way to the eye; `turn` the face's turn within the pixel.
 float3 rt_strand_shine(uint first, uint count, float3 at, float3 n, float3 to_eye, PbrSurface s, PbrLook wide, PbrTurn turn, float2 shares, float r2,
                        float reach2) {
     float3 sum = float3(0.0f, 0.0f, 0.0f), v, unused;
     rt_in_frame(n, to_eye, n, v, unused);
     v = pbr_turned(v, turn);
-    for (uint k = 0u; k < count; ++k) {
-        const RtSeen seen = rt_segment_seen(first + k, at);
+    RtStrandWalk walk = rt_strand_walk(first, count, n * (2.0f * dot(n, to_eye)) - to_eye, rt_strand_lobe(s));
+    while (walk.piece < count) {
+        const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
         const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
         if (!(lit.share > 0.0f)) {
             continue;
