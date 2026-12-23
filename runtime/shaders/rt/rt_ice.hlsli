@@ -1,0 +1,395 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+// Ice: one body for every ice of the game. A clear skin of index 1.31 with a fine frozen relief and frost on it; under it ice that
+// takes the light as pure ice does (red first) and sends it back from its bubbles; and in it the planes it is cracked along, met
+// by the bent look where they stand. All of it is only to the eye: no mesh, no collision and no ray structure is touched. Read by
+// the surface pass (rt_surface.hlsl) and by a ray's hit (rt_shade.hlsli); one text for the shaders and C++ (ice_tests.cpp).
+//
+// The colour is made, not painted. What one metre of pure ice takes (Warren and Brandt 2008, table at
+// atmos.uw.edu/ice_optical_constants: 4 pi k / wavelength of its imaginary index k at 610, 545 and 465 nm), and how much of the
+// light its bubbles turn back a metre. Few bubbles: blue glacier ice; many: white. 100 units are a metre.
+//
+// Which ice a surface is: the upper half of its record's height word (surface_record.hlsli word 15), as a thick liquid's
+// (rt_thick.hlsli), beside whose kinds these stand: bits 16-19 the kind, 20-24 and 25-29 how light its picture is where the ice is
+// clear and where it is frosted, in 31 steps.
+#ifndef NEBULA_RT_ICE_HLSLI
+#define NEBULA_RT_ICE_HLSLI
+
+static const uint kIceClear = 5u;  // glacier ice, a frozen lake, a slide: blue in its depth
+static const uint kIceWhite = 6u;  // ice full of bubbles: blocks, boulders, creatures
+
+inline uint ice_kind(uint height_word) {
+    const uint kind = (height_word & 0xFFFFu) == 0xFFFFu ? (height_word >> 16u) & 15u : 0u;
+    return kind == kIceClear || kind == kIceWhite ? kind : 0u;
+}
+
+static const float kIceIndex = 1.31f;
+static const float kIceMetre = 100.0f;                                   // units
+static const float3 kIceTakes = float3(0.14193f, 0.04729f, 0.00443f);    // a metre: red, green, blue
+
+// What a thick body of ice sends back of the light that enters it, its bubbles turning `back` of it a metre: the diffuse
+// reflectance of a half space by similarity (van de Hulst 1980; Christensen and Burley 2015 start from the same number).
+inline float3 ice_body(float back) {
+    const float3 one = float3(1.0f, 1.0f, 1.0f);
+    const float3 s2 = kIceTakes / (kIceTakes + one * max(back, 1e-3f));
+    const float3 s = float3(sqrt(s2.x), sqrt(s2.y), sqrt(s2.z));
+    return (one - s) * (one - s * 0.139f) / (one + s * 1.17f);
+}
+// What of that comes out through the skin: the skin turns back 1 - (1 - 0.061) / 1.31^2 of an even light from inside (0.061 what it
+// turns back from outside), which goes round again.
+static const float kIceKeeps = 0.453f;
+inline float3 ice_out(float3 body) {
+    return body * (1.0f - kIceKeeps) / (float3(1.0f, 1.0f, 1.0f) - body * kIceKeeps);
+}
+// Ice that is seen through (a lake's skin, a block, a frozen creature: rt_transmit.hlsl): how much its bubbles turn back a metre,
+// for the light they send toward the eye.
+static const float kIceSeenBack = 8.0f;
+static const float kIcePainted = 0.45f;  // ice of this much body is a creature's: its paint shows in it, its skin has no rime
+inline bool ice_by_index(float index) {
+    return index >= 1.295f && index <= 1.325f;
+}
+// What is left of light after `way` units of clear ice.
+inline float3 ice_through(float way) {
+    const float m = max(way, 0.0f) / kIceMetre;
+    return float3(exp(-kIceTakes.x * m), exp(-kIceTakes.y * m), exp(-kIceTakes.z * m));
+}
+
+// ---- Noise in the ice's own space: it lies in the ice and moves with it.
+inline uint ice_mix(uint h) {
+    h = (h ^ (h >> 16u)) * 0x45D9F3Bu;
+    h = (h ^ (h >> 16u)) * 0x45D9F3Bu;
+    return h ^ (h >> 16u);
+}
+inline uint ice_seed(int x, int y, int z) {
+    return ice_mix(uint(x) * 0x9E3779B1u + ice_mix(uint(y) * 0x85EBCA77u + ice_mix(uint(z) * 0xC2B2AE3Du + 0x27D4EB2Fu)));
+}
+inline float ice_unit(uint h) {
+    return float(h & 0xFFFFFFu) / 16777216.0f;
+}
+inline float ice_ease(float from, float to, float x) {
+    const float t = saturate((x - from) / (to - from));
+    return t * t * (3.0f - 2.0f * t);
+}
+struct IceNoise {
+    float value;    // 0 to 1
+    float3 slope;   // its change a cell
+};
+inline IceNoise ice_noise(float3 p) {
+    const float3 f0 = float3(floor(p.x), floor(p.y), floor(p.z)), t = p - f0;
+    const int x = int(f0.x), y = int(f0.y), z = int(f0.z);
+    float v[8];
+    for (uint i = 0u; i < 8u; ++i) {
+        v[i] = ice_unit(ice_seed(x + int(i & 1u), y + int((i >> 1u) & 1u), z + int(i >> 2u)));
+    }
+    const float ux = t.x * t.x * t.x * (t.x * (t.x * 6.0f - 15.0f) + 10.0f), uy = t.y * t.y * t.y * (t.y * (t.y * 6.0f - 15.0f) + 10.0f),
+                uz = t.z * t.z * t.z * (t.z * (t.z * 6.0f - 15.0f) + 10.0f);
+    const float dx = 30.0f * t.x * t.x * (t.x - 1.0f) * (t.x - 1.0f), dy = 30.0f * t.y * t.y * (t.y - 1.0f) * (t.y - 1.0f),
+                dz = 30.0f * t.z * t.z * (t.z - 1.0f) * (t.z - 1.0f);
+    const float a = v[0], b = v[1] - v[0], c = v[2] - v[0], d = v[4] - v[0], e = v[3] - v[2] - v[1] + v[0], g = v[6] - v[4] - v[2] + v[0],
+                h = v[5] - v[4] - v[1] + v[0], k = v[7] - v[6] - v[5] + v[4] - v[3] + v[2] + v[1] - v[0];
+    IceNoise n;
+    n.value = a + b * ux + c * uy + d * uz + e * ux * uy + g * uy * uz + h * uz * ux + k * ux * uy * uz;
+    n.slope = float3((b + e * uy + h * uz + k * uy * uz) * dx, (c + e * ux + g * uz + k * uz * ux) * dy, (d + g * uy + h * ux + k * ux * uy) * dz);
+    return n;
+}
+// What a footprint `width` wide keeps of a noise of `cell` units.
+inline float ice_kept(float width, float cell) {
+    const float r = width / cell;
+    return exp(-2.5f * r * r);
+}
+
+// ---- The planes the ice is cracked along: the walls between the cells of a scattered lattice, flat, at every angle, each with its
+// own hand's breadth of open air or none at all. The bent look is followed from wall to wall, so a crack stands in the ice where
+// it is: it slides under the surface as the eye moves, and where it comes up to the face it is a white line on it.
+static const float kIceCell = 260.0f;      // units: how far apart the walls stand, about
+static const float kIceCracked = 0.42f;    // the share of the walls that are cracks at all
+static const uint kIceWalls = 3u;          // walls followed along a look
+struct IceSite {
+    float3 at;
+    uint id;
+};
+inline IceSite ice_site(int x, int y, int z) {
+    const uint h = ice_seed(x, y, z), h2 = ice_mix(h + 0x9E3779B9u), h3 = ice_mix(h2 + 0x9E3779B9u);
+    IceSite s;
+    s.at = float3(float(x) + 0.1f + 0.8f * ice_unit(h), float(y) + 0.1f + 0.8f * ice_unit(h2), float(z) + 0.1f + 0.8f * ice_unit(h3));
+    s.id = h;
+    return s;
+}
+
+struct IcePlace {
+    float3 place;    // in the ice's own space, units of the world
+    float3 normal;   // its round shape's, toward the eye, in that space
+    float3 view;     // to the eye, in that space
+    float width;     // a pixel's (or a ray cone's) width there, units
+    float light;     // how frosted its picture says it is, 0 clear to 1 white; under 0: it has none
+    float kept;      // what the footprint keeps of that picture
+};
+struct IceLook {
+    float3 colour;   // the albedo of the body, linear
+    float3 normal;   // the skin's, in the ice's own space
+    float rough;     // the skin's
+    float lost;      // the slope variance the footprint no longer shows
+};
+
+struct IceKind {
+    float back;      // of the light its bubbles turn back a metre, about
+    float clouds;    // how far that goes up and down, in powers of e
+    float sight;     // how much of the straight look a metre of it takes: its upper ice is clearer than its heart
+    float frost;     // the share of its skin that is frosted where nothing says so
+    float cracks;    // how much its cracks show
+    float relief;    // how rough its skin froze
+    float deep;      // units of clear ice over its bubbles: the light goes through them twice, and comes back the bluer
+};
+inline IceKind ice_kind_of(uint kind) {
+    IceKind k;
+    k.back = 4.0f;
+    k.deep = 210.0f;
+    k.relief = 0.45f;
+    k.clouds = 1.55f;
+    k.sight = 0.45f;
+    k.frost = 0.16f;
+    k.cracks = 1.0f;
+    if (kind == kIceWhite) {
+        k.back = 12.0f;
+        k.deep = 60.0f;
+        k.relief = 1.0f;
+        k.clouds = 1.4f;
+        k.sight = 1.5f;
+        k.frost = 0.30f;
+        k.cracks = 0.8f;
+    }
+    return k;
+}
+
+// A cell of the lattice: its site and where that stands in the grid.
+struct IceCell {
+    IceSite site;
+    int x, y, z;
+};
+// The cell a place (in cells) lies in: that of the nearest site.
+inline IceCell ice_cell(float3 p) {
+    const int cx = int(floor(p.x)), cy = int(floor(p.y)), cz = int(floor(p.z));
+    IceCell c;
+    c.x = cx;
+    c.y = cy;
+    c.z = cz;
+    c.site = ice_site(cx, cy, cz);
+    float near_ = 1e9f;
+    for (uint i = 0u; i < 27u; ++i) {
+        const int x = cx + int(i % 3u) - 1, y = cy + int((i / 3u) % 3u) - 1, z = cz + int(i / 9u) - 1;
+        const IceSite s = ice_site(x, y, z);
+        const float3 d = s.at - p;
+        const float away = dot(d, d);
+        if (away < near_) {
+            near_ = away;
+            c.site = s;
+            c.x = x;
+            c.y = y;
+            c.z = z;
+        }
+    }
+    return c;
+}
+// The wall by which a look from `from` along `way` (unit, in cells) leaves the cell it is in, past `gone`.
+struct IceWall {
+    float at, next;  // how far along the look it stands, and the next nearest wall's plane (1e9: none)
+    float3 across;   // from the cell's site to the site behind it: square to the wall
+    IceCell to;      // the cell behind it
+};
+inline IceWall ice_wall(IceCell own, float3 from, float3 way, float gone) {
+    IceWall w;
+    w.at = 1e9f;
+    w.next = 1e9f;
+    w.across = way;
+    w.to = own;
+    for (uint i = 0u; i < 27u; ++i) {
+        if (i != 13u) {
+            const int x = own.x + int(i % 3u) - 1, y = own.y + int((i / 3u) % 3u) - 1, z = own.z + int(i / 9u) - 1;
+            const IceSite s = ice_site(x, y, z);
+            const float3 across = s.at - own.site.at;
+            const float toward = dot(across, way);
+            if (toward > 1e-4f) {
+                const float at = max(dot((s.at + own.site.at) * 0.5f - from, across) / toward, gone);
+                if (at < w.at) {
+                    w.next = w.at;
+                    w.at = at;
+                    w.across = across;
+                    w.to.site = s;
+                    w.to.x = x;
+                    w.to.y = y;
+                    w.to.z = z;
+                } else {
+                    w.next = min(w.next, at);
+                }
+            }
+        }
+    }
+    return w;
+}
+
+struct IcePlanes {
+    float3 lit;      // the light the cracks along the bent look turn back: the albedo they add
+    float left;      // what they leave of the ice behind them
+    float grain;     // how clear the crystals along it are, 0.5 the mean: each cell froze by itself
+};
+// Ice breaks along no ruler: the lattice is bent by a slow noise of its place, a look's whole way by the one bend of its middle,
+// so a crack runs in a curve, and thins out where it closes. `reach`: how deep the ice is along the look, units.
+static const float kIceBent = 0.30f;       // cells a unit of the noise's slope moves the lattice
+static const float kIceSoft = 0.10f;       // how much of its depth a crack's edge is blurred over by the ice above it
+inline float3 ice_bent(float3 at) {
+    return ice_noise(at / 310.0f + float3(3.7f, 8.9f, 1.3f)).slope * kIceBent + ice_noise(at / 95.0f).slope * (0.18f * kIceBent);
+}
+inline IcePlanes ice_cracks(float3 from, float3 way, float width, float sight, float reach) {
+    const float3 p0 = from / kIceCell + ice_bent(from + way * min(0.5f * reach, 90.0f));
+    const float end = reach / kIceCell;
+    const float foot = width / kIceCell;
+    float3 lit = float3(0.0f, 0.0f, 0.0f);
+    float left = 1.0f, gone = 0.0f, grain = 0.0f, weight = 1.0f;
+    IceCell own = ice_cell(p0);
+    for (uint n = 0u; n < kIceWalls; ++n) {
+        const IceWall wall = ice_wall(own, p0, way, gone);
+        if (wall.at > end) {
+            break;
+        }
+        const float in_here = weight * (1.0f - exp(-1.6f * (wall.at - gone)));
+        grain += in_here * ice_unit(own.site.id >> 4u);
+        weight -= in_here;
+        const uint pair = ice_mix(own.site.id ^ wall.to.site.id);  // the same from either side
+        if (ice_unit(pair) < kIceCracked) {
+            // Open in part: a crack is a sheet of thin air here and closed there, and it catches the light where it is open.
+            const float3 at = (p0 + way * wall.at) * kIceCell;
+            const float open_ = ice_ease(0.38f, 0.80f, ice_noise(at / 110.0f).value) * (0.25f + 0.75f * ice_unit(pair >> 8u));
+            const float facing = abs(dot(wall.across, way)) / sqrt(max(dot(wall.across, wall.across), 1e-8f));
+            // Seen along its plane a sheet is whiter; the face of the next wall cuts it off evenly over the footprint.
+            const float cover = saturate(open_ * min(0.30f / max(facing, 0.05f), 1.0f)) * saturate((min(wall.next, end) - wall.at) / max(foot + kIceSoft * wall.at, 1e-5f));
+            const float deep = wall.at * kIceCell;
+            const float seen = exp(-sight * deep / kIceMetre) * cover * left;
+            lit = lit + ice_through(2.0f * deep) * (0.93f * seen);
+            left -= seen;
+        }
+        gone = wall.at;
+        own = wall.to;
+    }
+    // Where the footprint is no longer small against a cell, the cracks are their mean.
+    const float kept = exp(-20.0f * foot * foot);
+    grain += weight * ice_unit(own.site.id >> 4u);
+    IcePlanes p;
+    p.lit = lit * kept;
+    p.left = 1.0f - (1.0f - left) * kept;
+    p.grain = 0.5f + (grain - 0.5f) * kept;
+    return p;
+}
+
+static const float3 kIceRime = float3(0.80f, 0.85f, 0.90f);  // rime: small crystals in air, white with their own shade's blue
+static const float kIceRimeRough = 0.55f, kIceSkinRough = 0.07f;
+static const float kIceRimeHides = 0.75f;  // of what lies under it, where it is whole
+
+// The skin alone: one for ice that is looked into here and for ice that is looked through (rt_surface.hlsl's clear layer).
+// Water freezes level: the normal of a lake's skin whose mesh is a little off level (Freezeflame's, whose uneven triangles tore
+// what it mirrored) is up, in its own space; one that slopes is as it is.
+inline float3 ice_level(float3 n) {
+    const float flat_ = ice_ease(0.93f, 0.98f, abs(n.y));
+    return normalize(float3(n.x * (1.0f - flat_), n.y, n.z * (1.0f - flat_)));
+}
+// Its relief: smoother than a wall's by this.
+static const float kIceSeenRelief = 0.5f;
+struct IceSkin {
+    float3 normal;   // in the ice's own space
+    float rough;
+    float lost;      // the slope variance the footprint no longer shows
+    float frost;     // the share of it that is rime
+};
+inline IceSkin ice_skin(IceKind k, IcePlace p) {
+    IceSkin l;
+    // Ice that froze and thawed is never flat. Long soft waves and a finer grain, by the footprint.
+    const float long_ = 160.0f, fine = 34.0f;
+    const IceNoise a = ice_noise(p.place / long_), b = ice_noise(p.place / fine + float3(17.3f, 5.1f, 9.7f));
+    const float keep_a = ice_kept(p.width, long_), keep_b = ice_kept(p.width, fine);
+    // Frost lies where the picture is light, or in patches of its own.
+    const float patches = ice_ease(0.35f, 0.75f, 0.5f + 0.65f * (a.value - 0.5f) * keep_a + 0.35f * (b.value - 0.5f) * keep_b);
+    l.frost = saturate(p.light >= 0.0f ? lerp(k.frost, p.light, p.kept) : k.frost * 2.0f * patches);
+    const float3 rise = (a.slope * (0.10f * keep_a) + b.slope * ((0.05f + 0.10f * l.frost) * keep_b)) * k.relief;
+    const float3 along = rise - p.normal * dot(rise, p.normal);
+    l.normal = normalize(p.normal - along);
+    l.lost = (0.0012f * (1.0f - keep_a * keep_a) + (0.0004f + 0.0030f * l.frost) * (1.0f - keep_b * keep_b)) * k.relief * k.relief;
+    l.rough = lerp(kIceSkinRough, kIceRimeRough, l.frost * (1.0f - 0.25f * keep_b * (1.0f - b.value)));
+    return l;
+}
+
+// The way the look goes on in the ice (Snell), and how steeply down it goes.
+struct IceWay {
+    float3 dir;
+    float down;
+    float facing;
+};
+inline IceWay ice_way(float3 view, float3 normal) {
+    const float over = 1.0f / kIceIndex;
+    const float3 slant = view - normal * dot(view, normal);
+    IceWay w;
+    w.facing = max(dot(view, normal), 0.02f);
+    w.down = sqrt(max(1.0f - dot(slant, slant) * over * over, 0.05f));
+    w.dir = normalize(slant * -over - normal * w.down);
+    return w;
+}
+// Clouds of bubbles along it, about 0: each veil is soft where it is wide and torn into wisps where it is seen near.
+inline float ice_clouds(float3 place, IceWay w, float width, float reach) {
+    const float depths[5] = {8.0f, 14.0f, 45.0f, 60.0f, 130.0f}, share[5] = {0.26f, 0.16f, 0.24f, 0.14f, 0.20f}, cells[5] = {58.0f, 17.0f, 120.0f, 41.0f, 260.0f};
+    float cloud = 0.0f;
+    for (uint i = 0u; i < 5u; ++i) {
+        const float3 at = place + w.dir * min(depths[i] / max(w.down, 0.3f), reach);
+        cloud += share[i] * (ice_noise(at / cells[i]).value - 0.5f) * ice_kept(width, cells[i]);
+    }
+    return cloud;
+}
+// What stands in ice that is looked through (a lake's, a slab's, a cube's), from its skin down over `reach` units: its cracks and
+// its clouds of bubbles, the light they turn back and how much of the look they take.
+static const float kIceShade = 0.45f;      // of the sun, in the ice under a shadow: it comes in from beside it
+static const float kIceVeil = 0.20f;       // the share of a look the clouds take, about
+static const float kIceVeilSwing = 4.2f;   // how far that goes up and down, in powers of e
+struct IceWithin {
+    float3 colour;
+    float cover;
+};
+inline IceWithin ice_within(IceKind k, IcePlace p, float reach) {
+    const IceWay w = ice_way(p.view, p.normal);
+    const float width = p.width / w.facing;
+    const IcePlanes planes = ice_cracks(p.place, w.dir, width, k.sight, reach);
+    const float veil = 1.0f - exp(-kIceVeil * exp(kIceVeilSwing * ice_clouds(p.place, w, width, reach)) * min(reach / 120.0f, 1.0f));
+    const float3 bubbles = ice_out(ice_body(k.back * 4.0f)) * ice_through(60.0f);
+    IceWithin r;
+    r.cover = 1.0f - planes.left * (1.0f - veil);
+    r.colour = (planes.lit + bubbles * (planes.left * veil)) / max(r.cover, 1e-4f);
+    return r;
+}
+
+// How ice looks at a place. `whole`: a pixel's look; else a ray's hit (a mirror, a bounce): the same body with no cracks followed.
+inline IceLook ice_look(uint kind, IcePlace p, bool whole) {
+    const IceKind k = ice_kind_of(kind);
+    const IceSkin skin = ice_skin(k, p);
+    IceLook l;
+    l.normal = skin.normal;
+    l.rough = skin.rough;
+    l.lost = skin.lost;
+
+    // The body: the bent look through clouds of bubbles at five depths, the near ones counting the most.
+    const IceWay w = ice_way(p.view, l.normal);
+    const float width = p.width / w.facing;
+    const float cloud = whole ? ice_clouds(p.place, w, width, 1e6f) : 0.0f;
+    // Clouds of bubbles stand high in the ice where they are thick; between them the look goes deep.
+    IcePlanes planes;
+    planes.lit = float3(0.0f, 0.0f, 0.0f);
+    planes.left = 1.0f;
+    planes.grain = 0.5f;
+    if (whole) {
+        planes = ice_cracks(p.place, w.dir, width, k.sight, 1e6f);
+    }
+    const float thick_ = k.clouds * 2.0f * cloud;
+    const float deep = k.deep * exp(-1.2f * thick_ + 1.3f * (planes.grain - 0.5f));
+    float3 body = ice_out(ice_body(k.back * exp(thick_))) * ice_through(deep * (1.0f + 1.0f / max(w.down, 0.3f)));
+    body = lerp(body, body * planes.left + planes.lit, k.cracks);
+    // Rime hides the ice under it by its share.
+    l.colour = lerp(body, kIceRime, kIceRimeHides * skin.frost);
+    return l;
+}
+
+#endif

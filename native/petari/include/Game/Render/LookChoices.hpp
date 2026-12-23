@@ -20,18 +20,17 @@ namespace LookChoices {
 
     // The player as the camera nears his head (first person: MarioActor::calc1stPersonView). The console blended him over the
     // frame by his opacity. A blended body is no surface of the traced picture: it lit the ground behind him from his own
-    // depth, inside him, and showed a black cut-out of him in place of the fade. There he stays a solid, drawn on a share of
-    // the pixels (NEBULA_ITEM_FADE), so his light, his shadow and his motion are his own to the last of it.
+    // depth, inside him, and showed a black cut-out of him in place of the fade. There he stays a solid (NEBULA_ITEM_FADE), so
+    // his light, his shadow and his motion are his own as long as he is drawn.
     inline bool fadesPlayerSolid(u32 look) {
         return look == cTraced;
     }
-    // His opacity (0 to 255, 255 whole) as the fade's steps: whole only at 255, at least one over 0.
+    // His opacity (0 to 255) as the fade's steps: all of him until the eye is so near his head that the game takes him out
+    // (calc1stPersonView, 300 units), never a share. A solid has no share that shows no pattern: drawn on some of his pixels he
+    // was a stipple over half the screen for the seven pictures the camera takes from 1000 units to there. Nearer, his cap filled the
+    // screen before it went; farther out he went while he stood in full view.
     inline u8 fadeSteps(u8 opacity) {
-        if (opacity == 0 || opacity == 255) {
-            return opacity == 0 ? 0 : static_cast< u8 >(NEBULA_ITEM_FADE_STEPS);
-        }
-        const u32 step = (opacity * NEBULA_ITEM_FADE_STEPS + 127u) / 255u;
-        return static_cast< u8 >(step < 1u ? 1u : step > NEBULA_ITEM_FADE_STEPS - 1u ? NEBULA_ITEM_FADE_STEPS - 1u : step);
+        return opacity != 0 ? static_cast< u8 >(NEBULA_ITEM_FADE_STEPS) : 0u;
     }
     // A draw's item flags at `steps` of them: none whole.
     inline u32 fadeFlags(u8 steps) {

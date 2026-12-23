@@ -21,6 +21,7 @@ ByteAddressBuffer g_items : register(t1);
 #endif
 #include "rt_sky.hlsli"
 #include "shade_core.hlsli"
+#include "rt_ice.hlsli"
 
 RaytracingAccelerationStructure g_scene : register(t0);
 // Thirty-two uints an item (rt_walk.cpp rt_tables, kItemBytes; words 14-19 rt_frame.hlsli and rt_shade.hlsli read): its slot; its flags and light set; its mesh for a pixel that wants its
@@ -943,7 +944,7 @@ float rt_hg4pi(float cosine, float g) {
 // What a clear thing lets through at its own thickness ("everything clear"),
 // linear: lerp(white, its art's colour, k), k its record's tint keep (item word 15 bits 0-7: the review's share of its
 // art's colour the light through it keeps), else its class's as its index says: crystal (index 1.7 and over) 0.12;
-// ice (1.30 to 1.32) 0.15; other glass 0.1 and never under 0.85 luminance. `at`: the item's first byte in g_items.
+// ice its own absorption over its thickness (rt_ice.hlsli); other glass 0.1 and never under 0.85 luminance. `at`: the item's first byte in g_items.
 // A clear thing's index (item word 15 bits 12-19, (ior - 1) x 100; 0: glass's 1.5).
 float rt_clear_ior(uint at) {
     const uint ior_bits = g_items.Load(at + 60u) >> 12u & 255u;
@@ -996,7 +997,7 @@ float3 rt_clear_art(uint at) {
     const uint colour = g_items.Load(at + 48u);
     return min(rt_lin(float3(float(colour & 255u), float(colour >> 8u & 255u), float(colour >> 16u & 255u)) / 255.0f), 0.9f);
 }
-// The art a clear thing's body shows (rt_clear.hlsl ice's frost, rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
+// The art a clear thing's body shows (rt_transmit.hlsl a gem's in-scatter albedo) (linear, held under 0.9 as an albedo): the record's where it carries a configured
 // tint and no live program paints the pixel (rt_transmit.hlsl transmit_filter: the configured cast is the material's
 // whole colour), else the pixel's own where the layer knows it, else the record's.
 float3 rt_clear_body_art(uint at, float4 layer) {
@@ -1011,10 +1012,12 @@ float3 rt_clear_through_art(uint at, float3 art_given) {
     const float3 art = max(art_given, 0.002f);
     const float ior = rt_clear_ior(at);
     const uint keep = g_items.Load(at + 60u) & 255u;
-    const bool ice = ior >= 1.295f && ior <= 1.325f;
-    const float k = keep != 0u ? float(keep) / 255.0f : ior >= 1.7f ? 0.12f : ice ? 0.15f : 0.1f;
+    if (ice_by_index(ior)) {
+        return ice_through(clamp(rt_finite(asfloat(g_items.Load(at + 68u))), 0.0f, 1000.0f));  // ice takes what ice takes, whatever its paint
+    }
+    const float k = keep != 0u ? float(keep) / 255.0f : ior >= 1.7f ? 0.12f : 0.1f;
     float3 through = lerp(float3(1.0f, 1.0f, 1.0f), art, k);
-    if (keep == 0u && !ice && ior < 1.7f) {
+    if (keep == 0u && ior < 1.7f) {
         // Clear glass keeps at least 0.85 of white's luminance: what it takes, scaled down to that.
         const float lum = dot(through, float3(0.2126f, 0.7152f, 0.0722f));
         through = lum < 0.85f ? 1.0f - (1.0f - through) * (0.15f / max(1.0f - lum, 1e-4f)) : through;
