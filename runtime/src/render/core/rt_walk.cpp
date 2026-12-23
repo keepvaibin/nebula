@@ -323,6 +323,34 @@ RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before,
     return motion;
 }
 
+void RtBlockNumbers::take(const NebulaFrameList& list, std::uint32_t serial, std::uint32_t stage) {
+    if (serial == serial_) {
+        return;  // the same list drawn again
+    }
+    serial_ = serial;
+    if (stage != stage_) {
+        stage_ = stage;
+        objects_.clear();
+    }
+    of.resize(list.block_count);
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const NebulaFrameBlock& block = list.blocks[b];
+        const std::uint32_t role = block.camera < list.camera_count ? list.cameras[block.camera].role : NEBULA_CAMERA_ROLE_COUNT;
+        Object& object = objects_[rt_lamp_id(block.slot, block.joint_count, block.model, block.calc_mode | role << 8u)];
+        if (object.seen != serial) {
+            object.seen = serial;
+            object.taken = 0u;
+        }
+        if (object.taken == object.numbers.size()) {
+            object.numbers.push_back(next_++ % kCount);
+        }
+        of[b] = object.numbers[object.taken++];
+    }
+    if (serial % kKeptLists == 0u) {
+        std::erase_if(objects_, [&](const auto& object) { return object.second.seen + kKeptLists < serial; });
+    }
+}
+
 bool rt_view_held_since(const float (&began)[3][4], const RtFrameInput& in) noexcept {
     const float pixel = std::fabs(in.ray[0]);
     if (!(pixel > 0.0f) || !std::isfinite(pixel)) {

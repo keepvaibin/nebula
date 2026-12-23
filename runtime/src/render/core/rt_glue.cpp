@@ -1822,9 +1822,10 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         }
         for (core::RtLamp lamp : rt_->frame_glow_lamps) {
             // A glowing part that is switched off lights nothing (its block is the lamp's body, RtLamp::slot).
-            const NebulaFrameList* drawn = walk_.now != nullptr ? walk_.now->list : nullptr;
-            if (drawn != nullptr && lamp.slot < drawn->block_count) {
-                lamp.candela *= 1.0f - static_cast<float>(rt_dark_level(rt_->frame_dark_parts, drawn->blocks[lamp.slot].slot)) / 255.0f;
+            const std::vector<std::uint32_t>& numbers = rt_->block_numbers.of;
+            const auto body = rt_->frame_dark_parts.empty() ? numbers.end() : std::find(numbers.begin(), numbers.end(), lamp.slot);
+            if (body != numbers.end()) {
+                lamp.candela *= 1.0f - static_cast<float>(rt_dark_level(rt_->frame_dark_parts, list.blocks[body - numbers.begin()].slot)) / 255.0f;
             }
             rt_->frame_lamps_glows += rt_->frame_lamps.add_lamp(lamp, view_now.data()) ? 1u : 0u;
         }
@@ -2382,6 +2383,7 @@ bool RenderCore::rt_takes_lamps() {
     if (rt_ == nullptr) {
         return false;
     }
+    rt_->block_numbers.take(*walk_.now->list, walk_.now->serial, core::rt_stage_now());
     std::vector<core::RtLamp>& lamps = rt_->frame_lamp_input;
     lamps.clear();
     rt_->frame_core_found = false;
@@ -2477,7 +2479,7 @@ bool RenderCore::rt_takes_lamps() {
             const NebulaFrameList& drawn = *walk_.now->list;
             for (std::uint32_t i = 0; i < drawn.item_count; ++i) {
                 if (item_is_player(drawn.items[i]) && drawn.items[i].block < drawn.block_count) {
-                    lamp.slot = drawn.items[i].block;
+                    lamp.slot = rt_->block_numbers.of[drawn.items[i].block];
                     break;
                 }
             }
@@ -4155,6 +4157,7 @@ bool RenderCore::rt_coordinates(const NebulaFrameList& list, const NebulaFrameIt
 
 void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput& in) {
     const NebulaFrameList& list = *walk_.now->list;
+    const std::vector<std::uint32_t>& numbers = rt_->block_numbers.of;
     std::vector<std::uint32_t>& items = rt_->frame_items;
     std::vector<core::RtInstanceIn>& instances = rt_->frame_instances;
     std::vector<std::uint32_t>& live = rt_->frame_program_live;
@@ -4518,7 +4521,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     std::copy_n(glare_colour, 3u, lamp.colour);
                     lamp.candela = glare_strength > 0.0f ? glare_strength : core::rt_round_candela(-glare_strength, lamp.radius);
                     lamp.kind = 1u;
-                    lamp.slot = item.block;
+                    lamp.slot = numbers[item.block];
                     if (lamp.candela > 0.0f && std::isfinite(lamp.candela)) {
                         ++rt_->frame_glow_draws;
                         rt_->frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
@@ -4633,7 +4636,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const std::uint32_t add = item.matrix * core::kRowsPerMatrix;
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
                         std::uint32_t words[core::kRtItemWords]{};
-                        words[0] = item.block;
+                        words[0] = numbers[item.block];
                         words[1] = kRtItemSurface | core::rt_piece_flags(true) | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                                    (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
                                    item_set_kind(item) | kRtItemDynamic;
@@ -4915,7 +4918,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 const std::uint32_t water_mesh = water_at;
                 const std::uint32_t row = base + walk_block_rows_[item.block];
                 std::uint32_t words[core::kRtItemWords]{};
-                words[0] = item.block;
+                words[0] = numbers[item.block];
                 // A mod's shape is lit as the world is: its program, which only the raster reads, sums no lights.
                 words[1] = kRtItemSurface | (program_lit(site.desc.pixel) || core::traced_shape(item) ? kRtItemLit : 0u) |
                            (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
@@ -5163,7 +5166,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             std::copy_n(glow_colour, 3u, lamp.colour);
                             lamp.candela = per_metre * (length / core::kRtUnitsPerMetre);
                             lamp.bare = true;
-                            lamp.slot = item.block;
+                            lamp.slot = numbers[item.block];
                             rt_->frame_glow_candidates.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
                         }
                         site_links = site_chain.size();
@@ -5300,7 +5303,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 slot = kRtMeshNone;
             }
             std::uint32_t words[core::kRtItemWords]{};
-            words[0] = item.block;  // what a ray's own surface is: the object's draws
+            words[0] = numbers[item.block];  // what a ray's own surface is: the object's draws
             // Its flags (rt_frame.hlsli): its program sums the key light at the pixel; it takes the game's drop shadows (drawn
             // before the shadow volumes' phase ends); a sheet drawn from both sides; and its light set from 1.
             const NebulaPipelineDesc& program = registries_.pipeline(item.pipeline).desc;
@@ -5775,7 +5778,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     lamp.flame = blended && chain.size() == 1u && colour[2] < 0.25f * colour[0];
                     const float metres = length / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength * metres : -strength * metres * (2.0f * lamp.radius / core::kRtUnitsPerMetre) * kRtGlowShare;
-                    lamp.slot = item.block;
+                    lamp.slot = numbers[item.block];
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye)});
                 }
@@ -5797,7 +5800,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     const float wide_metres = (cone.radius + cone.spread * cone.length) / core::kRtUnitsPerMetre;
                     lamp.candela = strength > 0.0f ? strength : -strength * 3.14159265f * wide_metres * wide_metres * kRtGlowShare;
                     lamp.kind = core::kRtEmitterSpot;
-                    lamp.slot = item.block;
+                    lamp.slot = numbers[item.block];
                     rt_->frame_beam_lamps.push_back(lamp);
                     ++rt_->frame_glow_cones;
                 } else if (rowed_spot) {
@@ -5811,7 +5814,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     lamp.inner_degrees = look.spot_inner;
                     lamp.candela = strength > 0.0f ? strength : core::rt_round_candela(-strength, round_radius);
                     lamp.kind = core::kRtEmitterSpot;
-                    lamp.slot = item.block;
+                    lamp.slot = numbers[item.block];
                     rt_->frame_beam_lamps.push_back(lamp);
                     ++rt_->frame_glow_cones;
                 } else if (!chain.empty()) {
@@ -5826,7 +5829,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     std::copy_n(colour, 3u, lamp.colour);
                     lamp.candela = strength > 0.0f ? strength : core::rt_round_candela(-strength, round_radius);
                     lamp.kind = 1u;
-                    lamp.slot = item.block;
+                    lamp.slot = numbers[item.block];
                     // A being's glow (skinned, or a character's: Fire Mario, Boo Mario, a Luma) stands at its body's
                     // middle, inside it: it lights none of its own parts (kRtShapeOwnBody).
                     lamp.own_body = skinned || item_set_kind(item) == kRtItemSetCharacter;
@@ -5846,7 +5849,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         if (core::rt_place_pane(lamp, mesh.panes[n], pane_rows, -strength)) {
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(n));
                             std::copy_n(colour, 3u, lamp.colour);
-                            lamp.slot = item.block;
+                            lamp.slot = numbers[item.block];
                             panes.push_back(lamp);
                         }
                     }

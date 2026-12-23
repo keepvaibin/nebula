@@ -1452,6 +1452,26 @@ struct RtPassTimes {
     std::uint32_t window = 0u;               // frames since the window began
 };
 
+// A number for each of a list's blocks that stays with its object: the filters over time tell a pixel's surface by it
+// (rt_surface.hlsl guide), a lamp its body (RtLamp::slot). The block's place in the list is no such name: all after one that
+// comes, goes or changes places would lose their light's history. Blocks of one object that are alike are told apart in
+// order, as they pair (pairing.cpp). An object that comes back has its number again; a new stage begins with none.
+struct RtBlockNumbers {
+    static constexpr std::uint32_t kCount = 1u << 21u;  // what the guide's two half floats hold whole
+    static constexpr std::uint32_t kKeptLists = 1024u;  // how long one no list draws is kept
+    std::vector<std::uint32_t> of;                      // by the list's block
+
+    void take(const NebulaFrameList& list, std::uint32_t serial, std::uint32_t stage);
+
+private:
+    struct Object {
+        std::uint32_t seen = 0u, taken = 0u;  // the last list that drew it, how many of its blocks that one had
+        std::vector<std::uint32_t> numbers;
+    };
+    std::unordered_map<std::uint64_t, Object> objects_;
+    std::uint32_t serial_ = 0u, stage_ = 0u, next_ = 0u;
+};
+
 class RtWalk {
 public:
     RtWalk() noexcept;
@@ -1600,6 +1620,7 @@ public:
     std::unordered_set<std::uint64_t> frame_seen;  // mesh and row of the instances placed
     std::unordered_map<std::uint64_t, std::uint32_t> frame_seen_items;  // mesh and row: the item placed for them
     std::vector<float> frame_set_fills;            // each light set's fill for the shaders (t2; rt_glue.cpp rt_set_fills)
+    RtBlockNumbers block_numbers;                  // the walk's list's (rt_takes_lamps)
     std::vector<RtLamp> frame_lamp_input;          // the game's lamps of this walk, in the world (rt_takes_lamps)
     // rt-lamps (launch_args.h kRtDiagnoseLamps): the lamp ids last told, and how the game's record kept up with the frame
     // lists over the window (walks, records not new since the walk before, records more than one ahead, failed reads).
