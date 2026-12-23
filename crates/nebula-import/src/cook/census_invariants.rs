@@ -489,6 +489,8 @@ pub fn gate(verdicts: &[Verdict]) -> Result<()> {
 
 /// The least a metal reflects straight on (C-07).
 const METAL_LEAST: f64 = 0.4;
+/// The one metal under it: its black oxide coat is what reflects (substances.tsv "gunmetal").
+const DARK_METAL: (&str, f64) = ("gunmetal", 0.2);
 /// The reflectance a dielectric's index gives: the lowest is clear ice's, the highest a bright gem's (C-07).
 pub const DIELECTRIC_F0: [f32; 2] = [0.0175, 0.08];
 /// Paint with every channel under this is black: there is no colour in it to lift, and it needs a reason.
@@ -646,7 +648,8 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
 
     c[6].checked += 1;
     if surface.metalness > 0.0 {
-        if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < METAL_LEAST {
+        let least = if row.substance == DARK_METAL.0 { DARK_METAL.1 } else { METAL_LEAST };
+        if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < least {
             c[6].fail(&what, format!("{what}: {} is a metal with no reflectance of its own", row.substance));
         } else if surface.f0_from_art && luma(colour) < METAL_LEAST {
             // A metal that takes its colour from the paint reflects what the paint keeps, and no less is asked of it.
