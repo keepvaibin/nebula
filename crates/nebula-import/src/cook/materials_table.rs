@@ -337,6 +337,10 @@ const THICK_KINDS: [(&str, ThickKind); 5] = [
 ];
 
 impl Thick {
+    /// Lava, whose colour map is the cook's own picture of it (lava_picture.rs).
+    pub fn is_lava(&self) -> bool {
+        matches!(self.kind, ThickKind::Lava | ThickKind::LavaCrust)
+    }
     /// `KIND:HOLLOW:RIDGE`.
     fn parse(text: &str) -> Option<Thick> {
         let mut parts = text.split(':');
