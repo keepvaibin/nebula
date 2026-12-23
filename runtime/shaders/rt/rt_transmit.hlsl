@@ -27,7 +27,7 @@
 //     (Schlick).
 // Writes T: rgb the radiance that comes out through the surface toward the eye (what is seen, through the medium's
 // absorption, and a water's own scattered light; no Fresnel of the first face: rt_clear.hlsl weighs it, F R + (1 - F) T),
-// a its share over the opaque layer where traced (1; less at a shore's edge), 0 elsewhere (the pixel is left to the
+// a its share over the opaque layer where traced (1; less at a shore's edge; a slab of ice: ice_lit_kept), 0 elsewhere (the pixel is left to the
 // opaque layer). Water's refracted ray that slips past the bed
 // (kBedWays) is aimed at the bed the depth holds behind the surface.
 // Pass constants: g_pass.x 1 (the second layer), g_pass.y the checkerboard (rt_checker.hlsli), g_pass.z (real time)
@@ -1940,6 +1940,9 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
             // The share scattered is taken from the way straight through (the single-scatter albedo's split): by adding
             // it over what passed whole, a clear cut crystal took a milky veil over the thing it holds.
+            if (ice_own) {
+                share = ice_lit_kept(way);  // how much of the light in its facets stands before what is seen (rt_clear.hlsl)
+            }
             const float3 passed = lerp(behind * (ice_own ? ice_dye(way) : exp(-sigma * way)), own, scatter_w);
             if (colours == 3u) {
                 t[c] = passed[c];

@@ -8,8 +8,8 @@
 // A decal is a box in the eye's space: three rows taking a point of it to the unit box (x across the print, y along it
 // heel to toe, z out of the ground; inside where x and y are within 1 and z lies from -kPbrDecalBelow to 1), and its look: x the share of the colour taken at the
 // print's floor, y the roughness added there (negative: smoother, packed snow), z the dent's depth in units, w its
-// strength (the print's fade as it melts away, 0 to 1). The print's shape is a sole: a toe and a heel, each an ellipse,
-// joined smoothly; its depth goes from the rim to the floor over a band of the box's size, and its walls give the normal
+// strength (the print's fade as it melts away, 0 to 1). The print's shape is a sole: an ellipse with a line before
+// its heel; its depth goes from the rim to the floor over a band of the box's size, and its walls give the normal
 // by the depth's slope.
 #ifndef NEBULA_PBR_SURFACE_DECAL_CORE_HLSLI
 #define NEBULA_PBR_SURFACE_DECAL_CORE_HLSLI
@@ -50,13 +50,11 @@ inline float pbr_decal_ellipse(float2 q, float2 c, float2 r) {
 }
 
 // The print's depth at a place of its plane, 0 outside to 1 at its floor, as the game's own print picture draws it: one
-// rounded sole filling the quad, a notch at its heel's end (y -1) and three treads across it that the floor stands up in.
+// rounded sole filling the quad, and one line across it before the heel (toward y -1) that the floor stands up in.
 inline float pbr_decal_print(float2 q) {
-    const float sole = pbr_decal_ellipse(q, float2(0.0f, 0.0f), float2(0.8f, 0.92f));
-    const float notch = 0.3f - sqrt(q.x * q.x + (q.y + 0.95f) * (q.y + 0.95f));
-    const float d = max(sole, notch);
-    const float tread = pbr_decal_step(0.3f, 0.8f, cos(q.y * 11.3f)) * pbr_decal_step(kPbrDecalWall, 2.0f * kPbrDecalWall, -d);
-    return pbr_decal_step(0.0f, kPbrDecalWall, -d) * (1.0f - 0.3f * tread);
+    const float d = pbr_decal_ellipse(q, float2(0.0f, 0.0f), float2(0.8f, 0.92f));
+    const float heel = 1.0f - pbr_decal_step(0.02f, 0.12f, abs(q.y + 0.4f));
+    return pbr_decal_step(0.0f, kPbrDecalWall, -d) * (1.0f - 0.3f * heel);
 }
 
 inline float3 pbr_decal_row(float4 row) { return float3(row.x, row.y, row.z); }

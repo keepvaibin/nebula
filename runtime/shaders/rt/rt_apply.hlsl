@@ -73,6 +73,9 @@ static const float kCueGrounded = 25.0f, kCueWhole = 80.0f;
 // its radius in his body's across, and by how much it widens a unit of his height; its height at half strength; from
 // how far above his feet down it lies (the ground under one boot, not the boots).
 static const float kShadeWide = 1.2f, kShadeSpread = 0.3f, kShadeHalf = 250.0f, kShadeAbove = 16.0f;
+// In a shade that is not his own (a wall's, a roof's) he has it too (g_pass_value[2].w at its middle): what keeps the sun off is asked
+// for from this far along the sun's way, past his own body.
+static const float kShadePast = 250.0f;
 // The share of the water's own hue a glow seen under water takes (the rest its luminance alone): its light comes from
 // the body itself, far stronger than what the water scatters into the way, so it keeps its hue as a lamp in fog does.
 static const float kUnderGlowHue = 0.25f;
@@ -297,7 +300,7 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     const float along = dot(off, way.xyz);
     const uint mode = uint(g_pass_value[2].y + 0.5f);
     const float shade = g_pass_value[2].z;
-    if ((mode == kCueOff && shade <= 0.0f) || place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
+    if (place.z == 0.0f || along <= start || along > way.w || dot(normal, way.xyz) >= 0.0f) {
         return 1.0f;
     }
     // Airborne: none while he stands on this ground (his clearance over it, feet to face along his gravity).
@@ -311,8 +314,14 @@ float landing_cue(int2 pixel, float3 normal, float sun_v) {
     // His own shadow: a soft disc, wider and weaker the higher he is, so a jump can be judged by it.
     const float clear_of = max(along, 0.0f);
     const float size = feet.w * kShadeWide + kShadeSpread * clear_of;
-    const float own = shade * (1.0f - smoothstep(0.5f * size, 1.3f * size, aside)) * smoothstep(-kShadeAbove - 8.0f, -kShadeAbove, along) /
-                      (1.0f + clear_of / kShadeHalf);
+    const float disc = (1.0f - smoothstep(0.5f * size, 1.3f * size, aside)) * smoothstep(-kShadeAbove - 8.0f, -kShadeAbove, along) /
+                       (1.0f + clear_of / kShadeHalf);
+    float own = shade * disc;
+    const float shaded = g_pass_value[2].w * (1.0f - saturate(sun_v)) * disc;
+    [branch] if (shaded > own) {
+        const float3 to_sun = rt_sun_about(normal);
+        own = rt_through_of(place + normal * kCueLift + to_sun * kShadePast, to_sun, kRtFarAway, 0xFFFFFFFFu, kMaskSolid | kMaskCutout).x < 0.5f ? shaded : own;
+    }
     const float take = max(strength * under, own) * fade;
     if (take <= 0.0f) {
         return 1.0f;
