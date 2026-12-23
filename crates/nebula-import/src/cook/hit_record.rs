@@ -1737,7 +1737,7 @@ fn table_settles(t: &OfTable, stem: &str, name: &str, r: &mut Reading) {
     // stone (index 1.7 and over) or of a ball of water in glass (rt_census.rs WATER_GLOBE), its index and skin: by a pane's index the
     // tracer took such a ball for a lens of glass.
     let pane = reviewed && r.class == Class::Glass;
-    let globe = r.thickness > 0.0 && (r.ior - super::rt_census::WATER_GLOBE_IOR).abs() < 0.015;
+    let globe = (r.thickness - super::rt_census::WATER_GLOBE_THICKNESS).abs() < 1.0 && (r.ior - super::rt_census::WATER_GLOBE_IOR).abs() < 0.015;
     if !(pane && (r.ior >= 1.7 || globe)) {
         r.roughness = t.surface.roughness;
         r.ior = t.surface.ior;
