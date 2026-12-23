@@ -1040,58 +1040,68 @@ void the_look_of_a_record() {
     }
 }
 
-// A Star Bit is a clear gem whose colour the game sets at run time: its row gives only a plain grey way through, and each
-// draw's record holds the colour as its art's gain. The item's colour word takes it, so the eye and a ray through a
-// crystal pass the Star Bit's own colour; grey, every Star Bit was a colourless pebble.
-void a_gem_wears_its_records_colour() {
+// Every gem goes by one rule (rt_gem): a clear one keeps a tint that is seen and takes its row's hue, or its record's where the row
+// says none.
+void a_clear_gem_is_clear_with_a_tint() {
     pbr::SurfaceNumbers s;
     s.gain = {0.188f, 0.503f, 0.0f};
     const pbr::SurfaceRecord green = pbr::pack_surface(s);
-    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 78u << 12u | 153u, plain = 0x147F7F7Fu;
-    const std::uint32_t worn = rt_gem_colour(glass, plain, index, green);
-    expect((worn & 255u) >= 93u && (worn & 255u) <= 97u && (worn >> 8u & 255u) == 255u && (worn >> 16u & 255u) == 0u && worn >> 24u == 0x14u,
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u;
+    expect(rt_is_gem(glass, 78u << 12u) && rt_is_gem(glass, 55u << 12u), "a gem by its index");
+    expect(!rt_is_gem(glass, 50u << 12u) && !rt_is_gem(glass, 31u << 12u) && !rt_is_gem(kRtmtWater | 13u << 16u, 78u << 12u), "a window, ice and water are none");
+    const auto worn = [&](std::uint32_t colour, pbr::SurfaceRecord record) {
+        std::uint32_t index = 78u << 12u | 25u, optics = 17u << 16u | 255u;
+        const pbr::SurfaceRecord before = record;
+        rt_gem(false, colour, index, optics, record);
+        expect(record == before, "a clear gem's record is its own");
+        expect((index >> 12u & 255u) == kRtGemIndex && (index & 255u) == std::uint32_t(std::lround(kRtGemClear.tint * 255.0f)), "the one tint");
+        expect((optics >> 8u & 255u) == std::uint32_t(std::lround(kRtGemClear.body * 254.0f)) + 1u && (optics & 255u) == 255u && optics >> 16u == 17u,
+               "the one body, its way through and its shine kept");
+        return colour;
+    };
+    const std::uint32_t plain = 0x147F7F7Fu, hue = worn(plain, green);
+    expect((hue & 255u) >= 93u && (hue & 255u) <= 97u && (hue >> 8u & 255u) == 255u && (hue >> 16u & 255u) == 0u && hue >> 24u == 0x14u,
            "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");
-    expect(rt_gem_colour(glass, 0x1433C8FFu, index, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
-    expect(rt_gem_colour(glass, 0x14FFFFFFu, index, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
-    expect(rt_gem_colour(glass, plain, 31u << 12u, green) == plain && rt_gem_colour(kRtmtWater | 13u << 16u, plain, index, green) == plain,
-           "ice, a pane and water are no gem");
+    expect(worn(0x1433C8FFu, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
+    expect(worn(0x14FFFFFFu, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
     const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
-    expect(rt_gem_colour(glass, plain, index, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
+    expect(worn(plain, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
     s.gain = {0.503f, 0.503f, 0.503f};
-    expect(rt_gem_colour(glass, plain, index, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
+    expect(worn(plain, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
 }
 
-// A floating Star Bit is drawn solid: nothing is traced through it, so as glass of no depth it had no colour at all.
-void a_gem_drawn_solid_is_a_stone_of_its_colour() {
+// A gem drawn solid (a Star Bit, a door's jewel) is dyed through for the eye, and to every ray a polished stone of its colour.
+void a_gem_drawn_solid_is_dyed_through() {
     pbr::SurfaceNumbers s;
     s.gain = {0.188f, 0.503f, 0.0f};
     s.transport = pbr::Transport::Solid;
     s.through = {0.5f, 0.5f, 0.5f};
     s.ior = 1.55f;  // a Star Bit as cooked: the gem substance, a body 40 units deep
     s.depth = 40.0f;
-    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 55u << 12u | 153u;
+    std::uint32_t colour = 0x14FFFFFFu, index = 55u << 12u | 153u, optics = 255u;
     pbr::SurfaceRecord record = pbr::pack_surface(s);
-    const pbr::SurfaceRecord cooked = record;
-    expect(rt_gem_stone(glass, index, record), "a solid gem of a hue is made a stone");
+    rt_gem(true, colour, index, optics, record);
+    expect((colour & 255u) >= 93u && (colour & 255u) <= 97u && (colour >> 8u & 255u) == 255u && (colour >> 16u & 255u) == 0u, "the hue the game gives it");
+    expect(index == (kRtGemIndex << 12u | 255u) && (optics >> 8u & 255u) == std::uint32_t(std::lround(kRtGemDyed.body * 254.0f)) + 1u, "dyed through");
+    std::uint32_t faded = 0x14BBBBBBu, faded_index = 78u << 12u | 255u, faded_optics = 255u;
+    const pbr::SurfaceRecord blended = pbr::pack_surface(s);
+    pbr::SurfaceRecord kept = blended;
+    rt_gem(false, faded, faded_index, faded_optics, kept);
+    expect(faded == colour && (faded_index & 255u) >= 240u && (faded_index & 255u) < 255u && faded_optics >> 8u == optics >> 8u, "a fading one is dyed as deep");
+    expect(std::memcmp(&kept, &blended, sizeof(kept)) == 0, "and stays a body the rays pass");
     const pbr::SurfaceNumbers made = pbr::unpack_surface(record);
     expect(made.transport == pbr::Transport::Opaque && made.through.x == 0.0f && made.depth == 0.0f && made.roughness < 0.1f,
            "opaque and polished");
     expect(std::fabs(made.gain.x - 0.188f) < 0.01f && std::fabs(made.gain.y - 0.503f) < 0.01f && made.gain.z == 0.0f, "of its own colour");
     expect(std::fabs(made.emission.x - 50.0f) < 1.0f, "with a glint of its own, a lit body's half of white: its facets still show");
-    s.gain = {0.5f, 0.5f, 0.5f};
-    pbr::SurfaceRecord grey = pbr::pack_surface(s);
-    expect(!rt_gem_stone(glass, index, grey) && grey == pbr::pack_surface(s), "a gem of no hue stays clear glass");
     s.gain = {1.0f, 0.0f, 1.0f};  // a door's jewel: its colour in a map and its vertices
     s.vertex_on_map = true;
     s.texture[0] = s.texture[3] = 0x4cdu;
     pbr::SurfaceRecord jewel = pbr::pack_surface(s);
-    expect(rt_gem_stone(glass, index, jewel), "a gem painted by its art is a stone too");
+    rt_gem(true, colour, index, optics, jewel);
     const pbr::SurfaceNumbers worn = pbr::unpack_surface(jewel);
     expect(worn.transport == pbr::Transport::Opaque && worn.vertex_on_map && worn.texture[0] == 0x4cdu && worn.texture[3] == 0x4cdu,
            "with its art kept, and its light times it");
-    pbr::SurfaceRecord pane = cooked, water = cooked;
-    expect(!rt_gem_stone(glass, 50u << 12u, pane) && !rt_gem_stone(kRtmtWater | 13u << 16u, index, water) && pane == cooked && water == cooked,
-           "a window and water are no gem");
 }
 
 void the_list() {
@@ -1381,8 +1391,8 @@ int main(int count, char** arguments) {
     a_plain_colour_under_grey_maps();
     a_glow_of_two_colours();
     the_look_of_a_record();
-    a_gem_wears_its_records_colour();
-    a_gem_drawn_solid_is_a_stone_of_its_colour();
+    a_clear_gem_is_clear_with_a_tint();
+    a_gem_drawn_solid_is_dyed_through();
     the_observatory_pipes();
     a_lamp_takes_its_cores_hue();
     the_list();

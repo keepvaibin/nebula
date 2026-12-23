@@ -642,13 +642,8 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 
 namespace {
 
-// A gem (glass of index 1 + `least_index` / 100 up, item word 15) all of whose colour is its record's gain: that gain, where
-// it has a hue.
-std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t index, std::uint32_t least_index, const pbr::SurfaceNumbers& s,
-                                             const pbr::SurfaceRecord& record) {
-    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < least_index) {
-        return std::nullopt;
-    }
+// A gem all of whose colour is its record's gain: that gain, where it has a hue.
+std::optional<std::array<float, 3>> gem_gain(const pbr::SurfaceNumbers& s, const pbr::SurfaceRecord& record) {
     if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
         return std::nullopt;  // its colour is in its map or its vertices: the pixel's own paint gives it
     }
@@ -662,16 +657,29 @@ std::optional<std::array<float, 3>> gem_gain(std::uint32_t look, std::uint32_t i
 
 }  // namespace
 
-bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& record) noexcept {
+bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept {
+    return (look & 255u) == kRtmtGlass && (index >> 12u & 255u) >= kRtGemLeast;
+}
+
+void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept {
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
-    // From 1.55 up: a gem (substances.tsv, 1.78), what a Star Bit is made of; a window's and a body of clear glass's are 1.5.
-    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 55u || s.transport == pbr::Transport::Opaque) {
-        return false;
+    const std::optional<std::array<float, 3>> gain = gem_gain(s, record);
+    const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
+    const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
+    // A row with a colour of its own keeps it, and of a black or white one the clear layer takes the pixel's paint.
+    if (gain && (drawn_solid || (most - least <= 8u && most >= 16u && least < 0xF0u))) {
+        const float high = std::max({(*gain)[0], (*gain)[1], (*gain)[2]});
+        colour &= 0xFF000000u;
+        for (std::uint32_t c = 0u; c < 3u; ++c) {
+            colour |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*gain)[c] / high, 1.0f))) << (8u * c);
+        }
     }
-    // Its colour in its map or its vertices (the Observatory's door jewels): the stone shows that art. Else the gain's hue.
-    const bool in_art = (record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base;
-    if (!in_art && !gem_gain(look, index, 55u, s, record)) {
-        return false;
+    const auto byte_of = [](float share, float most_of) { return static_cast<std::uint32_t>(std::lround(share * most_of)); };
+    const RtGemLaw& law = drawn_solid || (index & 255u) >= 128u ? kRtGemDyed : kRtGemClear;
+    index = (index & ~(255u << 12u | 255u)) | kRtGemIndex << 12u | (drawn_solid ? 255u : byte_of(law.tint, 255.0f));
+    optics = (optics & ~(255u << 8u)) | (byte_of(law.body, 254.0f) + 1u) << 8u;
+    if (!drawn_solid) {
+        return;
     }
     constexpr float kGlint = 50.0f;  // half of white times the stone's colour, as every body lit from inside (glow_face.rs BODY_MOST)
     s.transport = pbr::Transport::Opaque;
@@ -681,28 +689,6 @@ bool rt_gem_stone(std::uint32_t look, std::uint32_t index, pbr::SurfaceRecord& r
     s.metalness = 0.0f;
     s.emission = {kGlint, kGlint, kGlint};
     record = pbr::pack_surface(s);
-    return true;
-}
-
-std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept {
-    if ((look & 255u) != kRtmtGlass || (index >> 12u & 255u) < 70u) {
-        return colour;
-    }
-    const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
-    const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
-    if (most - least > 8u || most < 16u || least >= 0xF0u) {
-        return colour;  // a row with a colour of its own, or a black or white one (the clear layer takes the pixel's paint)
-    }
-    const std::optional<std::array<float, 3>> gain = gem_gain(look, index, 70u, pbr::unpack_surface(record), record);
-    if (!gain) {
-        return colour;
-    }
-    const float high = std::max({(*gain)[0], (*gain)[1], (*gain)[2]});
-    std::uint32_t worn = colour & 0xFF000000u;
-    for (std::uint32_t c = 0u; c < 3u; ++c) {
-        worn |= static_cast<std::uint32_t>(std::lround(255.0f * std::min((*gain)[c] / high, 1.0f))) << (8u * c);
-    }
-    return worn;
 }
 
 std::uint32_t RtRecordList::add(const pbr::SurfaceRecord& record) {

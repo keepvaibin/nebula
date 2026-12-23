@@ -5164,7 +5164,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // has of it (rt_water_vis). Listed only where blended, Beach Bowl's two falling sheets (ExFallMatSplash_v)
             // were in no picture at all, the bare rock behind them showing.
             const std::uint32_t look_class = look.look & 255u;
-            const bool clear_draw = core::rt_clear_layer_draw(second, blended, later_clear, water_body, framed_glass, rt_class_clear(look_class));
+            // A gem the game draws solid (a Star Bit): a solid to every ray, a stone of the clear layer to the eye (core::rt_gem).
+            const bool solid_gem = !second && !dome && !later && core::rt_is_gem(look.look, look.index);
+            const bool clear_draw =
+                solid_gem || core::rt_clear_layer_draw(second, blended, later_clear, water_body, framed_glass, rt_class_clear(look_class));
             if (clear_draw) {
                 rt_->frame_water_drawn = rt_->frame_water_drawn || look_class == kRtClassWater;
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
@@ -5359,12 +5362,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     pbr::SurfaceRecord shown = *record;
-                    words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
-                    if (!second && core::rt_gem_stone(words[11], words[15], shown)) {
-                        // Painted under a clear coat (rt_surface.hlsl rt_surface_class): its own colour shining, and the
-                        // coat's sharp mirror over it (shine 1: word 23 bits 16-23).
-                        words[11] = (words[11] & ~255u) | core::kRtmtPainted;
-                        words[23] = (words[23] & ~(255u << 16u)) | 17u << 16u;
+                    if (core::rt_is_gem(words[11], words[15])) {
+                        core::rt_gem(!second, words[12], words[15], words[23], shown);
                     }
                     words[18] = kRtRecordFlag | rt_->frame_records.add(shown);  // its place, set after the items
                     // Its pictures' coordinate where that is not the mesh's first, which is the one in the vertex a ray reads.
@@ -6008,9 +6007,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 // ray passes through (kMaskBlended), its raster draw kept: reflections and the light see it as the
                 // screen does.
                 skin.mask = second ? rt::kMaskBlended : rt::kMaskOpaque | (glow_line ? 0u : glow_body ? rt::kMaskGlow : rt::kMaskSolid);
+                skin.mask |= solid_gem ? rt::kMaskBlended : 0u;
                 // Its faces as its material culls them, as a placed draw's below: a one-sided skinned leaf or cloth is
                 // met from its drawn side alone (101410: fluffleaf's cards folded back on themselves, both faces met).
-                skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
+                skin.faces = rt::faces_of_cull(program.state >> 15u & 3u, solid_gem || (second && rt_class_clear(look_class)));
                 rt_->frame_blended += second ? 1u : 0u;
                 rt_->frame_framed_glass += framed_glass ? 1u : 0u;
                 skin.mirror_view = mirror_view;
@@ -6032,7 +6032,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // back of a one-sided draw, as Beach Bowl's ground seen from behind in front of the far sea.
             // Water, falling water and glass of the second layer are an interface a ray meets from either side (the
             // camera under the sea, a glass shell's far wall): both faces, their back-face twins left out (RtLook::twin).
-            instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, second && rt_class_clear(look_class));
+            instance.faces = rt::faces_of_cull(program.state >> 15u & 3u, solid_gem || (second && rt_class_clear(look_class)));
             // A model's water (not falling water: no ring body is a fall) gives a pool's or an area's traced rings their
             // item, and stands aside for them (core/rt_walk.h RtInstanceIn::water_body). A wall of the water's model is no
             // body's surface: it stays (Beach Bowl's cup, whose gaps the curtain round it was drawn over).
@@ -6045,6 +6045,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             : glow_line && !clipped ? rt::kMaskOpaque
                             : glow_body && !clipped ? rt::kMaskOpaque | rt::kMaskGlow
                                      : rt::kMaskOpaque | (cut.cutout || clipped ? rt::kMaskCutout : rt::kMaskSolid);
+            instance.mask |= solid_gem ? rt::kMaskBlended : 0u;
             instance.kind = (cut.cutout || clipped) && !dome && !second ? rt::kKindCutout | (clipped ? rt::kKindClipped : 0u) : 0u;
             rt_->frame_cutouts += cut.cutout && !dome && !second ? 1u : 0u;
             rt_->frame_blended += second ? 1u : 0u;
