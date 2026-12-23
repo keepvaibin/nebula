@@ -23,6 +23,32 @@ namespace galaxy::render::core {
 inline constexpr float kRtBubbleMidAngle = 0.004f, kRtBubbleFineAngle = 0.025f, kRtBubbleLeastAngle = 0.0004f;
 inline unsigned rt_bubble_cuts(float angle) noexcept { return angle < kRtBubbleMidAngle ? 0u : angle < kRtBubbleFineAngle ? 1u : 2u; }
 
+// A sprite of water drawn as drops (rt_effects.tsv shape drop, spray): a drop is one ball of kRtDropShare its half side, about its
+// painted circle; a spray's cloud of dots is kRtSprayDrops balls in the ball of its half side, turned about the up axis by the way it
+// flies (which gravity leaves as it was, so each particle keeps its own cloud), each its own share in radius. A fizz is the same cloud of
+// air bubbles.
+inline constexpr unsigned kRtSprayDrops = 7u;
+inline constexpr float kRtDropShare = 0.45f;
+inline constexpr float kRtSprayAt[kRtSprayDrops][4] = {{0.05f, 0.10f, 0.00f, 0.17f},  {0.62f, 0.18f, 0.10f, 0.12f},  {-0.35f, 0.55f, -0.30f, 0.09f},
+                                                       {-0.55f, -0.25f, 0.35f, 0.13f}, {0.20f, -0.60f, -0.40f, 0.08f}, {0.10f, 0.30f, 0.70f, 0.11f},
+                                                       {0.30f, -0.10f, -0.75f, 0.07f}};
+// Drop `j` of `drops` of a sprite of half side `half` flying `way` (its place now less a game frame ago): its place about the
+// sprite's and its radius.
+inline void rt_spray_drop(unsigned drops, unsigned j, float half, const float way[3], float (&off)[3], float& radius) noexcept {
+    if (drops <= 1u) {
+        off[0] = off[1] = off[2] = 0.0f;
+        radius = half * kRtDropShare;
+        return;
+    }
+    const float turn = way[0] != 0.0f || way[2] != 0.0f ? std::atan2(way[0], way[2]) * 3.0f : 0.0f;
+    const float c = std::cos(turn), s = std::sin(turn);
+    const float* p = kRtSprayAt[j % kRtSprayDrops];
+    off[0] = half * (c * p[0] + s * p[2]);
+    off[1] = half * p[1];
+    off[2] = half * (c * p[2] - s * p[0]);
+    radius = half * p[3];
+}
+
 // The icosahedron's faces by its corners below, each counter-clockwise seen from without.
 inline constexpr unsigned kRtIcosahedronFaces[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11},
                                                         {1, 5, 9},  {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},

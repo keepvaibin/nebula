@@ -4350,7 +4350,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         return std::sqrt(seen[0] * seen[0] + seen[1] * seen[1] + seen[2] * seen[2]);
                     };
                     // A particle's sphere: its place in the world, its radius, its way from the eye; false for none.
-                    const auto sphere_of = [&](const NebulaFrameItem& drawn, std::uint32_t k, float (&at)[3], float& r, float& way) {
+                    // A drop sprite's particle gives `drops` spheres (rt_sphere.h rt_spray_drop), a bubble's one.
+                    const unsigned drops = effect->drops;
+                    const unsigned each = drops > 1u ? drops : 1u;
+                    const auto sphere_of = [&](const NebulaFrameItem& drawn, std::uint32_t n, float (&at)[3], float& r, float& way) {
+                        const std::uint32_t k = n / each;
                         NebulaParticleShape s;
                         std::memcpy(&s, list.instance_rows[drawn.ring_at + k * core::kParticleShapeRows], sizeof(s));
                         const auto length3 = [](const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
@@ -4363,18 +4367,28 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         }
                         const NebulaParticleShape shown = core::rt_particle_at(s, walk_.time.t);  // where the picture shows it
                         std::copy_n(shown.now, 3u, at);
-                        way = way_of(at);
                         r *= core::rt_bubble_size(shown.prm);  // it grows in and shrinks away as its sprite fades
+                        if (drops != 0u) {
+                            const float flying[3] = {s.now[0] - s.before[0], s.now[1] - s.before[1], s.now[2] - s.before[2]};
+                            float off[3];
+                            core::rt_spray_drop(drops, n % each, r, flying, off, r);
+                            for (unsigned a = 0; a < 3u; ++a) {
+                                at[a] += off[a];
+                            }
+                        }
+                        way = way_of(at);
                         r = r > 0.0f ? std::max(r, way * core::kRtBubbleLeastAngle) : r;  // a far one never under a pixel or so
                         return r > 0.0f && std::isfinite(r + way + at[0] + at[1] + at[2]);
                     };
                     const auto id = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
                     std::vector<std::uint32_t>& water_words = rt_->frame_water_words;
                     std::uint32_t spheres = 0u, corners = 0u;
-                    for (std::uint32_t k = 0; k < item.ring_count; ++k) {
+                    float across = 0.0f;  // the drops' diameters, summed
+                    for (std::uint32_t k = 0; k < item.ring_count * each; ++k) {
                         float at[3], r = 0.0f, way = 0.0f;
                         if (sphere_of(item, k, at, r, way)) {
                             ++spheres;
+                            across += 2.0f * r;
                             corners += static_cast<std::uint32_t>(rt_->bubble_spheres[core::rt_bubble_cuts(r / way)].size());
                         }
                     }
@@ -4386,7 +4400,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         std::uint32_t* const attributes = places + std::size_t{corners} * 3u;
                         std::uint32_t* const order = attributes + std::size_t{corners} * 6u;
                         std::uint32_t c = 0u;
-                        for (std::uint32_t k = 0; k < item.ring_count; ++k) {
+                        for (std::uint32_t k = 0; k < item.ring_count * each; ++k) {
                             float at[3], r = 0.0f, way = 0.0f;
                             if (!sphere_of(item, k, at, r, way)) {
                                 continue;
@@ -4421,6 +4435,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         // A film, and a bubble clear of the water, is water's index in air; one in water is air's.
                         words[15] = core::rt_bubble_index(!effect->film && !rt_item_in_air(list, item) &&
                                                           ((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u || rt_->frame_water_drawn));
+                        if (drops != 0u && effect->film) {
+                            // A drop is a ball of water, not a film: its thickness its diameter, so the walk refracts through it.
+                            const float thickness = std::max(across / static_cast<float>(spheres), 8.0f);
+                            std::memcpy(&words[17], &thickness, sizeof(float));
+                        }
                         words[20] = kRtNoMap;
                         words[23] = 255u;
                         items.insert(items.end(), std::begin(words), std::end(words));

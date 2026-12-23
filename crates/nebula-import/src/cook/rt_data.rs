@@ -48,8 +48,9 @@ pub const EFFECT_BEHAVIOURS: [&str; 6] = ["steady", "flicker", "pulse", "flash",
 /// The words of an effect's `shape`: what the tracer draws its particles as (empty: the game's flat sprite). A bubble:
 /// a round air or soap bubble the renderer draws, while tracing, as a refractive sphere in place of its flat quad.
 /// Film: a soap bubble, never under water, a sphere on a stage with water too. Flat: named for a bubble and rightly the
-/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble).
-pub const EFFECT_SHAPES: [&str; 3] = ["bubble", "film", "flat"];
+/// game's sprite (a fizz of specks, a foam card, a ripple, a fire in a bubble). Drop, spray: water drawn anew as drops in air, one a
+/// sprite, or a small cloud of them where the sprite paints a cloud of dots. Fizz: such a cloud of air bubbles.
+pub const EFFECT_SHAPES: [&str; 6] = ["bubble", "film", "flat", "drop", "spray", "fizz"];
 /// The words of a stage's `sun`, besides a direction of three numbers (empty: auto).
 pub const SUN_WORDS: [&str; 4] = ["auto", "object", "key", "none"];
 
