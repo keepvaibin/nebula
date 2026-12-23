@@ -380,6 +380,26 @@ impl Plan {
             let sum: f64 = points.iter().map(|(s, at)| at.corner.iter().zip(at.share).map(|(&c, w)| art.colours(&art.laid.meshes[*s], c)[n][3] * w).sum::<f64>()).sum();
             v[3] = if points.is_empty() { 1.0 } else { sum / points.len() as f64 };
         }
+        // Its layers without their dither (undither.rs); a cleaned one's texels are the drawn ones times its paint's gain, so
+        // what the dither gave each is out of them by the same share.
+        let clean: BTreeMap<u8, Picture> = self
+            .layers
+            .iter()
+            .filter_map(|l| {
+                let (own, _) = art.laid.picture(art.m, l.map)?;
+                let clean = art.laid.undithered(art.m, l.map)?;
+                let texels = match swap.filter(|s| art.m.textures.get(usize::from(l.map)) == Some(&s.0)) {
+                    Some((_, swap)) => {
+                        let share = |t: &[u8; 4], c: &[u8; 4], d: &[u8; 4], k: usize| {
+                            if d[k] == 0 { t[k] } else { (f32::from(t[k]) * f32::from(c[k]) / f32::from(d[k])).round().min(255.0) as u8 }
+                        };
+                        swap.texels.iter().zip(&clean.picture.texels).zip(&own.texels).map(|((t, c), d)| [share(t, c, d, 0), share(t, c, d, 1), share(t, c, d, 2), t[3]]).collect()
+                    }
+                    None => clean.picture.texels.clone(),
+                };
+                Some((l.map, Picture::new(own.width, own.height, texels)))
+            })
+            .collect();
         let [w, h] = self.size.map(|v| v as usize);
         let mut out = Vec::with_capacity(w * h);
         for y in 0..h {
@@ -388,6 +408,7 @@ impl Plan {
                 let maps = |f: Fetch| -> [f64; 4] {
                     let Some((own, wrap)) = art.laid.picture(art.m, f.map) else { return [1.0; 4] };
                     let own = swap.filter(|s| art.m.textures.get(usize::from(f.map)) == Some(&s.0)).map_or(own, |s| s.1);
+                    let own = clean.get(&f.map).unwrap_or(own);
                     match self.layers.iter().find(|l| (l.map, l.coord) == (f.map, f.coord)) {
                         Some(l) => between(own, apply(&l.to, q), wrap),
                         // A map that is one colour (or read for the light alone): the same wherever it is read.

@@ -562,6 +562,26 @@ pub fn made_record(width: u32, height: u32, level0: Vec<[u8; 4]>) -> Result<Vec<
     made_by(width, height, level0, LevelMix::Colour)
 }
 
+/// A record's picture again, its levels changed (undither.rs): in BC7, as `made_record` lays one, and with the levels the
+/// record had, so that hand-drawn ones stay.
+pub fn again_record(record: &[u8], levels: &[Vec<[u8; 4]>]) -> Result<Vec<u8>> {
+    if !is_record(record) {
+        bail!("no texture record");
+    }
+    let [width, height] = [16, 20].map(|at| u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]]));
+    let sizes = |l: usize| [width, height].map(|n| (n >> l).max(1) as usize);
+    if width % 4 != 0 || height % 4 != 0 || levels.is_empty() || levels.iter().enumerate().any(|(l, t)| t.len() != sizes(l)[0] * sizes(l)[1]) {
+        bail!("a picture of {width}x{height} with {} levels", levels.len());
+    }
+    let mut id = [&width.to_le_bytes()[..], &height.to_le_bytes()].concat();
+    let mut blocks = Vec::new();
+    for (l, level) in levels.iter().enumerate() {
+        id.extend_from_slice(level.as_flattened());
+        block_forms::bc7_blocks(level, sizes(l)[0], sizes(l)[1], &mut blocks);
+    }
+    record_of(width, height, MADE, record[30] & GENERATED_LEVELS, LAYOUT_BC7, [xxh64(&id), 0], &blocks, levels)
+}
+
 /// `made_record` for a picture whose colour is light and whose alpha is a height (lava_picture.rs): each level's light is
 /// the mean of the light under it, whatever the height says, so that a lava gives the same light near and far.
 pub fn glow_record(width: u32, height: u32, level0: Vec<[u8; 4]>) -> Result<Vec<u8>> {
@@ -618,7 +638,9 @@ fn formed_blocks(form: BlockForm, cmpr: &[u8], made: &[u8]) -> (u8, Vec<u8>) {
 }
 
 /// Where a record keeps its image id and its name's hash (nebula_cooked_texture.h).
-const IMAGE_ID_AT: usize = 32;
+pub const IMAGE_ID_AT: usize = 32;
+/// The byte that names the disc's format; MADE for a picture the importer made.
+pub const FORMAT_AT: usize = 29;
 const NAME_HASH_AT: usize = 40;
 
 /// A texture's name as packs and the dump name it, hashed: FNV-1a 64 of its bytes in ASCII lower case (the game's

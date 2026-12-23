@@ -378,6 +378,12 @@ impl Laid<'_> {
         Some((self.pictures.get(n)?.as_ref()?, self.ir.textures.get(n).map(|t| [t.wrap_s, t.wrap_t])?))
     }
 
+    /// A material's picture without its dither (undither.rs); None where it has none.
+    pub fn undithered(&self, m: &MaterialIr, map: u8) -> Option<std::sync::Arc<super::undither::Clean>> {
+        let t = self.ir.textures.get(*m.textures.get(usize::from(map))? as usize)?;
+        super::undither::of(self.ir.records.get(t.record)?, [t.wrap_s, t.wrap_t])
+    }
+
     /// A surface's signature (materials_table.rs `signature`): the split program, what its kept maps hold, and its
     /// constants that are not a tint. The program's own hash comes with it.
     pub fn signature(&self, m: &MaterialIr, split: &Split) -> (u64, u64) {
