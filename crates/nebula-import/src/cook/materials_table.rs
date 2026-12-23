@@ -840,8 +840,9 @@ impl Overrides {
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
                 "art" if value == "warp" => out.art_warp = true,
                 "art" if value.starts_with("warp:") => match value[5..].parse::<f32>() {
-                    Ok(v) if (1.0..=8.0).contains(&v) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
-                    _ => return Err(format!("{word:?}: not a contrast between 1 and 8")),
+                    // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
+                    Ok(v) if (0.2..=8.0).contains(&v) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
+                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
                 "open" if !value.is_empty() => out.open = Some(value.to_string()),
