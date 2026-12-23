@@ -883,6 +883,11 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
         let record = super::texture::glow_record(picture.size[0], picture.size[1], picture.texels).ok()?;
         return (finished.map(|n| n[0]) == Some(long(&record, 32))).then_some(light);
     }
+    if let Some(one) = cooked.map(|c| &c.made).filter(|one| has_lines_elsewhere(one)) {
+        // Its map is its lines' picture, and gives no colour.
+        let record = lines_record(laid, one)?;
+        return (finished.map(|n| n[0]) == Some(long(&record, 32))).then(|| s.art.base.map(|v| srgb_to_linear(f64::from(v))));
+    }
     let picture_of_its_own = match (finished, cooked) {
         (Some(n), Some(c)) => Some(
             // A still picture's row is not at hand here: the plan that makes the record's picture is the one.
@@ -1236,7 +1241,8 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         };
         let mut maps = s.texture.map(|t| if t & NO_TEXTURE == NO_TEXTURE { None } else { hashes(t) });
         // A thick liquid whose lines the game draws on another layer: their picture is in the emission's place, on the
-        // mesh's first coordinate and repeated. It must give no light there, and be one of the model's.
+        // mesh's first coordinate and repeated, until the model's pictures are finished (lines_given). It must give no
+        // light there, and be one of the model's.
         if let Some(name) = &row.set.thick_picture {
             let picture = ir.textures.iter().find(|t| t.name == *name).and_then(|t| ir.records.get(t.record)).filter(|r| r.len() >= super::texture::HEADER);
             let Some(picture) = picture.filter(|_| s.emission == [0.0; 3]) else {
@@ -1250,6 +1256,45 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         out.push(Made { material: i as u32, signature: *signature, surface: s, maps, fit: colour.fit, painted });
     }
     Ok((out, vertex_stops(ir.shapes.len(), &clean)))
+}
+
+/// A thick liquid whose lines are a picture its own draw never binds (materials.tsv thick=KIND:HOLLOW:RIDGE:PICTURE). The game
+/// finds a record's picture among the ones its material binds, and drops a record whose picture is not there
+/// (rt_records.cpp use_of): the body of Bowser's dark matter was traced with no record at all, black and with no line.
+fn has_lines_elsewhere(one: &Made) -> bool {
+    let s = &one.surface;
+    s.thick.is_some_and(|t| !t.is_lava()) && s.texture[0] & NO_TEXTURE == NO_TEXTURE && s.texture[3] & NO_TEXTURE != NO_TEXTURE
+}
+
+/// The picture of such a liquid's lines as the game file keeps it, beside the section as a finished picture is.
+fn lines_record(laid: &Laid, one: &Made) -> Option<Vec<u8>> {
+    let want = one.maps[3]?;
+    let at = laid.ir.textures.iter().position(|t| {
+        laid.ir.records.get(t.record).is_some_and(|r| r.len() >= super::texture::HEADER && [long(r, 32), long(r, 40)] == want)
+    })?;
+    let picture = laid.pictures.get(at)?.as_ref()?;
+    super::texture::made_record(picture.width as u32, picture.height as u32, picture.texels.clone()).ok()
+}
+
+/// Such a liquid with its lines' picture (`hash`) for its colour map, which gives its relief and nothing of its colour: that
+/// stays the row's. With none it is no thick liquid. Returns the record for a run that cannot read the picture.
+fn lines_given(one: &mut Made, hash: Option<u64>) -> Made {
+    let slot = one.surface.texture[3];
+    (one.surface.texture[3], one.maps[3]) = (NO_TEXTURE, None);
+    let mut plain = one.clone();
+    plain.surface.thick = None;
+    let Some(hash) = hash else {
+        one.surface.thick = None;
+        return plain;
+    };
+    let art = one.surface.art;
+    one.surface.art = ArtColour { gain: [0.0; 3], base: [0, 1, 2].map(|k| art.gain[k] + art.base[k]), ..ArtColour::MAP };
+    one.surface.texture[0] = slot;
+    one.surface.texture[3] = slot;
+    one.maps[0] = Some([hash, finished::MADE_MARK]);
+    one.maps[3] = one.maps[0];
+    one.fit = Fit { off: 0.0, map: true, vertex: false };
+    plain
 }
 
 impl Gathered {
@@ -1314,6 +1359,15 @@ impl Gathered {
             one.maps[0] = Some([hash, finished::MADE_MARK | sources.iter().fold(0u64, |bits, f| bits | 1 << (f.map & 7))]);
             one.maps[3] = one.maps[0];
             one.fit = Fit { off: 0.0, map: true, vertex: false };
+        }
+        for one in made.iter_mut().filter(|one| has_lines_elsewhere(one)) {
+            let record = lines_record(laid, one);
+            if let Some(record) = &record {
+                self.pictures.entry(long(record, 32)).or_insert_with(|| record.clone());
+                pictured_here.insert(one.material);
+                done.insert(one.material);
+            }
+            plain.push(lines_given(one, record.map(|record| long(&record, 32))));
         }
         for (one, substance) in made.iter_mut().zip(&substances) {
             let i = one.material as usize;
@@ -1882,6 +1936,59 @@ mod tests {
         let mut told = told.into_inner().unwrap();
         told.sort();
         println!("{} records\n{}", told.len(), told.join("\n"));
+    }
+
+    /// A liquid whose lines lie on another layer gets them as a picture of its own: the game reads no picture its draw
+    /// does not bind, and drops the whole record for one it cannot find.
+    #[test]
+    fn a_liquids_lines_come_from_another_layer() {
+        let texels: Vec<[u8; 4]> = (0..64u8).map(|n| [if n % 8 < 3 { 120 } else { 255 }; 4]).collect();
+        let game = super::super::texture::made_record(8, 8, texels.clone()).unwrap();
+        let named = [long(&game, 32), long(&game, 40)];
+        let ir = ModelIr {
+            textures: vec![model_ir::TextureIr {
+                name: "B_Numa".into(),
+                format: 0,
+                width: 8,
+                height: 8,
+                wrap_s: 1,
+                wrap_t: 1,
+                mipmap: 0,
+                anisotropy: 0,
+                min_filter: 1,
+                mag_filter: 1,
+                min_lod: 0.0,
+                max_lod: 0.0,
+                levels: 1,
+                lod_bias: 0.0,
+                record: 0,
+            }],
+            records: vec![game],
+            ..Default::default()
+        };
+        let laid = Laid { ir: &ir, pictures: vec![Some(Picture::new(8, 8, texels))], meshes: Vec::new(), posed: Vec::new() };
+        let thick = Some(materials_table::Thick { kind: materials_table::ThickKind::DarkMatter, hollow: 1.0, ridge: 0.47 });
+        let slot = texture_slot(0, 0, [1, 1]);
+        let surface = materials_table::Surface { thick, art: ArtColour::even([0.03, 0.02, 0.04]), texture: [NO_TEXTURE, NO_TEXTURE, NO_TEXTURE, slot], ..Default::default() };
+        let body = Made { material: 0, signature: 0, surface, maps: [None, None, None, Some(named)], fit: Fit { off: 0.0, map: false, vertex: false }, painted: false };
+        assert!(has_lines_elsewhere(&body));
+
+        let mut one = body.clone();
+        let hash = long(&lines_record(&laid, &one).unwrap(), 32);
+        let plain = lines_given(&mut one, Some(hash));
+        assert_eq!(one.maps[0], Some([hash, finished::MADE_MARK]), "marked, so the game loads it from beside the section");
+        assert_eq!((one.maps[3], one.surface.texture[0], one.surface.texture[3]), (one.maps[0], slot, slot));
+        assert_eq!((one.surface.art.gain, one.surface.art.base), ([0.0; 3], body.surface.art.gain), "the lines give no colour");
+        assert!(one.surface.thick.is_some() && !has_lines_elsewhere(&one));
+        for record in [&plain, &{ let mut lost = body.clone(); lines_given(&mut lost, None); lost }] {
+            assert_eq!((record.surface.thick, record.maps, record.surface.texture[3]), (None, [None; 4], NO_TEXTURE), "no picture: no liquid, and no name of one");
+            assert_eq!(record.surface.art, body.surface.art);
+        }
+
+        // Planted: a name that is none of the model's pictures gives none.
+        let mut other = body.clone();
+        other.maps[3] = Some([1, 2]);
+        assert!(lines_record(&laid, &other).is_none());
     }
 
     /// A ball of eight faces `r` units about, of one material that light wanders `scatter` units inside of.

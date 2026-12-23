@@ -212,7 +212,7 @@ void thick_liquids_have_depth_and_a_slow_swell() {
         p.word = word, p.smooth_ = {0.1f, 0.99f, 0.05f};
         for (const ThickLook& l : {thick_look(field, p), thick_hit(field, p)}) {
             expect(reads == 0 && l.uv.x == p.uv.x && l.uv.y == p.uv.y && l.normal.x == p.smooth_.x && l.normal.y == p.smooth_.y && l.normal.z == p.smooth_.z &&
-                       l.shade == 1.0f && l.slope_lost == 0.0f,
+                       l.shade == 1.0f && l.open_ == 1.0f && l.slope_lost == 0.0f,
                    "a surface that is no thick liquid is as it was");
         }
     }
@@ -269,6 +269,45 @@ void thick_liquids_have_depth_and_a_slow_swell() {
     const ThickLook afar = thick_look(field, floor_at(100.0f, 200.0f, 5.0f, 4000.0f)), close = thick_look(field, floor_at(100.0f, 200.0f, 5.0f, 1.0f));
     expect(near(afar.normal, {0.0f, 1.0f, 0.0f}, 2e-3f) && afar.slope_lost > 50.0f * close.slope_lost && close.slope_lost < 1e-4f,
            "a footprint wider than the waves sees none: " + std::to_string(afar.slope_lost) + " lost, near by " + std::to_string(close.slope_lost));
+    // The far side of a ridge under a low eye: the normal still faces the eye and its mirror leaves the surface; one that did is as it was.
+    int bent = 0, away = 0;
+    for (int n = 0; n < 20000; ++n) {
+        const float a = 6.2831853f * one(random), b = 6.2831853f * one(random), up = 0.03f + 0.97f * one(random), steep = 0.8f * one(random);
+        const float flat = std::sqrt(1.0f - up * up);
+        const float3 still_ = {0.0f, 1.0f, 0.0f}, view = {flat * std::cos(a), up, flat * std::sin(a)};
+        const float3 raised = normalize(float3(steep * std::cos(b), 1.0f, steep * std::sin(b)));
+        const float3 seen = thick_faced(raised, view, still_);
+        const auto mirrored = [&](const float3& m) { return 2.0f * dot(m, view) * dot(m, still_) - up; };
+        expect(dot(seen, view) > 0.0f && mirrored(seen) >= 0.29f * up && std::fabs(dot(seen, seen) - 1.0f) < 1e-3f,
+               "a mirror's way leaves the liquid: " + std::to_string(mirrored(seen)) + " at " + std::to_string(up));
+        if (mirrored(raised) >= 0.6f * up) {
+            expect(near(seen, raised, 1e-4f), "a slope the eye meets well is as it was");
+        } else {
+            ++bent;
+            away += mirrored(raised) <= 0.0f ? 1 : 0;
+        }
+    }
+    expect(bent > 1000 && away > 500, "planted: without it mirrors look into the liquid: " + std::to_string(away));
+    // The look settles on the relief: one more step from where it ends moves it less than a unit and a half, whatever its slant.
+    int astray = 0;
+    for (const uint name : {kThickSlime, kThickMud, kThickDarkMatter}) {
+        const ThickKind kind = thick_kind_of(name);
+        for (int n = 0; n < 2000; ++n) {
+            ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);
+            p.word = (p.word & ~0xF0000u) | name << 16;
+            const float a = 6.2831853f * one(random), up = 0.05f + 0.95f * one(random), flat = std::sqrt(1.0f - up * up);
+            p.view = {flat * std::cos(a), up, flat * std::sin(a)};
+            const ThickSteps foot = thick_steps(p);
+            const ThickSwell s = thick_swell(kind, p.place, p.smooth_, foot.across, foot.along, p.seconds);
+            const float2 rest = p.uv - float2(dot(s.shift, p.over_u), dot(s.shift, p.over_v));
+            const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * (1.0f / std::sqrt(up * up + kThickSlant * kThickSlant));
+            const float2 found = thick_look(field, p).uv;
+            const float2 next = rest + way * ((thick_level_of(p.word, field.light(found, kind.finest)) - 0.5f) * kind.relief + s.height);
+            const float2 off = next - found;
+            astray += std::sqrt(dot(off, off)) * 2011.0f > 1.5f ? 1 : 0;
+        }
+    }
+    expect(astray < 60, "the look settles on the relief: " + std::to_string(astray) + " of 6000 do not");
     // A slant look moves over the relief no farther than its height over the least slant.
     for (int n = 0; n < 2000; ++n) {
         ThickPlace p = floor_at(3000.0f * one(random), 3000.0f * one(random), 60.0f * one(random), 1.0f);

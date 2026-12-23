@@ -42,27 +42,27 @@ struct ThickKind {
 };
 inline ThickKind thick_kind_of(uint kind) {
     ThickKind k;
-    k.relief = 13.0f;
+    k.relief = 28.0f;
     k.finest = 2.0f;
     k.slopes = 190.0f;
     k.fades = float2(1.9f, 0.45f);  // measured on the swamp's picture
-    k.swell = 5.0f;
+    k.swell = 8.0f;
     k.length_ = 1500.0f;
     k.seconds = 17.0f;
     k.repeat = 800.0f;
     k.carry = 2.5f;
     if (kind == kThickMud) {
-        k.relief = 9.0f;
+        k.relief = 18.0f;
         k.finest = 1.0f;
         k.slopes = 60.0f;
-        k.swell = 3.0f;
+        k.swell = 4.5f;
         k.length_ = 1300.0f;
         k.seconds = 26.0f;
         k.carry = 2.0f;
     }
     if (kind == kThickDarkMatter) {
-        k.relief = 16.0f;
-        k.swell = 5.0f;
+        k.relief = 28.0f;
+        k.swell = 6.0f;
         k.length_ = 1300.0f;
         k.seconds = 23.0f;
     }
@@ -111,6 +111,7 @@ struct ThickLook {
     float3 normal;     // the shading normal: relief and swell
     float height;      // the picture's height there, 0 its hollows to 1 its ridges
     float shade;       // what its own ridges leave of the sun, 1 all
+    float open_;       // what they leave of the light from all about, 1 all: less at a ridge's foot
     float slope_lost;  // the slope variance the footprint no longer shows: into the roughness (Toksvig)
 };
 
@@ -120,12 +121,14 @@ inline ThickLook thick_flat(ThickPlace p) {
     l.normal = p.smooth_;
     l.height = 0.0f;
     l.shade = 1.0f;
+    l.open_ = 1.0f;
     l.slope_lost = 0.0f;
     return l;
 }
 
-// What the look does to the surface's own paint, after its maps are read at `l.uv`: colour linear. Dark matter alone: the game
-// draws its lines on flat layers over a black body; here they are the body's ridges, and it is as wet as slime.
+// What the look does to the surface's own paint, after its maps are read at `l.uv`: colour linear. No ray meets this relief, so
+// the little shade at the foot of its ridges is laid on the colour. Dark matter's lines the game draws on flat layers over a
+// black body; here they are the body's ridges, and it is as wet as slime.
 static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
 static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
 struct ThickPaint {
@@ -140,6 +143,7 @@ inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough
         p.colour = lerp(kThickDarkBody, kThickDarkRidge, l.height * l.height);
         p.rough = 0.16f;
     }
+    p.colour = p.colour * l.open_;
     return p;
 }
 
@@ -262,8 +266,31 @@ inline ThickSteps thick_steps(ThickPlace p) {
 }
 
 static const uint kThickLooks = 3u;       // how often the look is taken to the relief under it
-static const float kThickSlant = 0.42f;   // added to the look's slant: a grazing one moves over the relief no farther than this lets it
+// The look's slant is never taken as less than this: a grazing look moves over the relief no farther, and each of its steps comes
+// nearer to the place (the step's gain is the relief's slope over this: under 1 for every kind; at 0.42 added it was past 1 on
+// steep ridges, and neighbouring pixels ended on either side of them: ragged specks behind the ridges, 12-22).
+static const float kThickSlant = 0.8f;
+static const float kThickLeast = 0.3f;    // a mirror's way off the surface, of the flat surface's: never less, so never into it
+static const float kThickFoot = 0.35f;    // how much of the light about the foot of a ridge loses, for a ridge all round it
+static const float kThickWide = 3.0f;     // levels up: what stands about a point
 static const uint kThickShadeSteps = 5u;
+
+// The normal `n` as the eye may meet it: the far side of a ridge turns away from a low eye, which would then see it, and its
+// mirror would look into the liquid, where nothing is: a black edge. Its mirror is held a little over the surface, evenly.
+inline float3 thick_faced(float3 n, float3 view, float3 still) {
+    const float3 mirror = n * (2.0f * dot(n, view)) - view;
+    const float up = dot(mirror, still), least = kThickLeast * max(dot(view, still), 0.0f);
+    if (up >= 2.0f * least) {
+        return n;
+    }
+    const float held = up <= 0.0f ? least : least + up * up / (4.0f * max(least, 1e-6f));
+    const float3 along = mirror - still * up;
+    const float size = dot(along, along);
+    if (size < 1e-8f) {
+        return still;
+    }
+    return normalize(view + along * sqrt((1.0f - held * held) / size) + still * held);
+}
 
 template <typename Field>
 inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
@@ -287,7 +314,8 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         l.uv = still;
         if (whole) {
             // Where the look meets the relief: from the mesh, by the height under the place last found.
-            const float slant = 1.0f / (max(dot(p.view, p.facet), 0.0f) + kThickSlant);
+            const float facing = max(dot(p.view, p.facet), 0.0f);
+            const float slant = 1.0f / sqrt(facing * facing + kThickSlant * kThickSlant);
             const float2 way = float2(dot(p.view, p.over_u), dot(p.view, p.over_v)) * slant;
             for (uint i = 0u; i < kThickLooks; ++i) {
                 const float h = thick_level_of(p.word, field.light(l.uv, lod));
@@ -297,7 +325,9 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         const ThickRelief r = thick_relief(field, p.word, l.uv, lod);
         l.height = r.height;
         const float3 rise = (p.over_u * r.slope.x + p.over_v * r.slope.y) * kind.relief + swell.rise;
-        l.normal = normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_)));
+        l.normal = thick_faced(normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_))), p.view, p.smooth_);
+        const float about = thick_level_of(p.word, field.light(l.uv, lod + kThickWide));
+        l.open_ = 1.0f - kThickFoot * fit * saturate(about - r.height);
         // Slopes a repeat to slopes a unit, each way of the map by its own.
         const float unit = density * kind.relief * kind.relief;
         l.slope_lost = swell.lost + kind.slopes * unit * (1.0f - thick_slopes_kept(kind.fades, lod - kind.finest));
