@@ -1201,6 +1201,14 @@ fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
 }
 
+/// The level (0 to 1) a picture's green lies over in `share` of its texels.
+fn highest(picture: &Picture, share: f32) -> f32 {
+    let mut greens: Vec<u8> = picture.texels.iter().map(|t| t[1]).collect();
+    greens.sort_unstable();
+    let at = ((1.0 - share) * greens.len() as f32) as usize;
+    greens.get(at.min(greens.len().saturating_sub(1))).map_or(1.0, |&g| f32::from(g) / 255.0)
+}
+
 /// `relief=warp`: the map that warps the material's reflections, as the relief of `s`, `units` from its lowest to its
 /// highest with its mean on the mesh: its slot. The height lies by the colour map's coordinate and wraps: None where no
 /// picture warps, and where the surface has no colour map or one that lies by another coordinate.
@@ -1332,6 +1340,13 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         }
         s.texture[0] = warped.map_or(if flat { NO_TEXTURE } else { colour.slot }, |w| w.0);
         s.texture[3] = s.texture[0];
+        // With art=warp the wet mask is the bending map itself: the tracer finds one map in both places and wears the stone
+        // bright and smooth, to coat_rough=, where it is highest: over the share coat= of it (rt_shade.hlsli rt_paint_at).
+        if let Some((slot, _)) = warped.filter(|_| row.set.wet && row.set.art_warp) {
+            if let Some((picture, _)) = laid.picture(m, (slot & NO_TEXTURE) as u8) {
+                (s.texture[1], s.coat) = (s.texture[0], highest(picture, s.coat));
+            }
+        }
         // A liquid's and a lava's picture is laid by what it is (lava_picture.rs), and the cook's own by the coordinate it was made on.
         s.read_by = if warped.is_none() && !flat && s.thick.is_none() { colour.by } else { 0 };
         s.pulse = pulses(m, split, written);
@@ -2594,6 +2609,32 @@ pub(super) mod tests {
             assert_eq!((s.texture[0] & NO_TEXTURE != NO_TEXTURE, s.texture[3] == s.texture[0], made[0].maps[0]), (kept, true, kept.then_some(PICTURE)), "{set:?}");
             // A record that drops the picture all the same stops the cook, the row's colour or not.
             assert_eq!(picture_lost(&laid, m, &split, Family::Metal, None, !set.is_empty()), kept);
+        }
+    }
+
+    /// Melty Molten's rock: `wet=mask` beside `art=warp` names the bending map as the mask too, the level its highest share lies
+    /// over and the patch's roughness in the coat's place; either alone names none.
+    #[test]
+    fn a_bending_map_is_the_mask_of_what_it_wears() {
+        let steps = Picture::new(10, 1, (0..10u8).map(|k| [0, 10 * k, 0, 255]).collect());
+        assert_eq!([0.2, 0.5, 0.0, 1.0].map(|share| (highest(&steps, share) * 255.0).round()), [80.0, 50.0, 90.0, 0.0], "two of ten lie from the ninth up");
+        use super::super::census_invariants::shipped;
+        use super::super::census_invariants::tests::{asset, ball};
+        for (set, both) in [("wet=mask art=warp:2 coat=0.2 coat_rough=0.12", true), ("art=warp:2", false), ("wet=mask", false)] {
+            let set = format!("albedo=0.03,0.03,0.01 {set}");
+            let (mut ir, pictures, mesh, posed): (_, Vec<Option<Picture>>, _, _) = ball(&asset("slab", [[90, 90, 90], [160, 160, 160]], |_| 1.0, "rock", ""));
+            ir.materials[0].warp_orders = vec![[0, 0, 0, 0]];
+            (ir.records, ir.textures[0].record) = (vec![vec![7; super::super::texture::HEADER]], 0);
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let split = art_split::split(&ir.materials[0]).unwrap();
+            let mut tables = shipped().unwrap();
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{:016x}\t\trock\t{set}\tverified\tone colour\tslab\n", laid.signature(&ir.materials[0], &split).0);
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            let (made, _) = made_of("slab", &laid, &tables, &Written::default()).unwrap();
+            let (s, maps) = (&made[0].surface, &made[0].maps);
+            assert_eq!((s.texture[1] & NO_TEXTURE != NO_TEXTURE, maps[1].is_some() && maps[1] == maps[0]), (both, both), "{set}");
+            let level = highest(laid.picture(&ir.materials[0], 0).expect("its picture").0, 0.2);
+            assert!(!both || (s.wet_mask && s.texture[1] == s.texture[0] && (s.coat, s.coat_roughness) == (level, 0.12)), "{set}: {s:?}");
         }
     }
 
