@@ -387,7 +387,7 @@ signature	only	substance	set	state	reason	seen on
 19ee6a6c642eb8da		brick		verified		teresamansionplanetc/naka_00_v
 19ef8e7c90668ccc		wood		verified		astrodomeentranceobservatory/insidewood_v
 19ef8e7c90668ccc	astrodomeentranceobservatory/insidewood_v	wood		verified	C-05: one side is painted darker than the four stops a gain may lift
-19efc42784fbd092		painted-metal		verified		lavaobservationufoplanet/LO_UFOp_m +1
+19efc42784fbd092		steel	f0=art rough=0.1 tint=0.5,0.47,0.45	verified	the observation saucer's domes and dish: bare polished metal that mirrors, its painted colour its mirror's	lavaobservationufoplanet/LO_UFOp_m +1
 1a01988f34680d43		cotton		verified		beeluigi/Hand_v +9
 1a2944c8952201b3		brick		verified		teresamansionplanetalow/lambert22_v
 1a5d05705dccf4f7		fruit-skin		verified		poisonplant/PoizonSeedMat_v
@@ -2125,7 +2125,7 @@ signature	only	substance	set	state	reason	seen on
 93e1967beac8e983		not-drawn		verified		planetdisk/PlanetCastle11_lambert4
 93e4c173b7e4cf3e		rock		verified		icewaterupdownplanet/Surface_043_C_v +1
 93ee862d3e53dcfa		star	emission=80	verified		koopavs3dryiceplanet/SunMat_v
-940673f08a3d175f		painted-metal		verified		lavaobservationufoplanet/LO_UFOp_s_m +1
+940673f08a3d175f		steel	f0=art rough=0.1 tint=0.5,0.47,0.45	verified	the observation saucer's domes and dish: bare polished metal that mirrors, its painted colour its mirror's	lavaobservationufoplanet/LO_UFOp_s_m +1
 9406838fe6408aa4		grass	through=0,0,0	verified		minihoneybeekingdomgalaxy/gras_v
 9409e9a0c2ea36b9		tile		verified		astrodomeentrancewell/bluetile_v
 9412bda9f9d1560e		painted-metal		verified		desertlandupswitch/button_v +1
