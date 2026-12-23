@@ -930,6 +930,14 @@ pub fn reading_of(ir: &ModelIr, stem: &str, material: usize, table: Option<&hit_
     (r, read_base)
 }
 
+/// The Observatory before its light is back: its models (marked `fades`, rt_marks.tsv) add a register less one half to
+/// their paint, and the game winds the register down, to black at nothing (the flower beds, the tiled domes, the walls).
+/// Traced, our own light carries that darkness, so these keep no colour program and show their paint as the file holds it.
+pub fn restoration_fade(stem: &str, m: &MaterialIr) -> bool {
+    let stages = m.stages.iter().take(m.pixel_stage_count as usize);
+    super::rt_marks::model(stem).has(super::rt_marks::FADES) && stages.into_iter().any(|s| matches!(s.color_in[3], 2 | 4 | 6) && s.color_op == 0 && s.color_bias == 2)
+}
+
 /// A model's RTMT section: a record a material, then every material's stage copy. `at` is where the section starts
 /// in the model (4-aligned; the records' stages_at count from the model's start); None for a model with no materials. `meshes`
 /// are the model's meshes as write() flattens them (their bounds and triangles give each material's thickness).
@@ -995,8 +1003,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         // A layer the tracer leaves out (a painted sheen or highlight shell, a black hole's core) is no light: its
         // brightness was paint over the body the tracer draws (crystalbox HiLightMat, the pull-star bubble's halo).
         let (glow, rule) = if r.traced_hidden || r.traced_lens || r.traced_raster { ([0.0; 4], hit_record::GLOW_NONE) } else { (glow, rule) };
-        // Its colour program (program), where the colour is its stages' as read.
-        let count = if r.base == read_base { count } else { 0 };
+        // Its colour program (program), where the colour is its stages' as read, and no restoration fade.
+        let count = if r.base == read_base && !restoration_fade(stem, m) { count } else { 0 };
         if r.keep_program && r.review_colour.is_none() {
             r.rule = if count != 0 { PROGRAM_KEPT } else { PROGRAM_NONE };
         }
@@ -1206,6 +1214,20 @@ mod tests {
         assert!(!marked(3), "a map through another coordinate keeps its mean");
         assert!(!marked(4), "an environment map keeps its own path");
         assert_eq!(w(28 + 5) & 0xFF, 1, "the mark leaves the map's number");
+    }
+
+    /// The Observatory's fade (a picture times the corner colour plus C0 less one half) is known by its form; a stage
+    /// that adds no register less one half, and the same form on a model elsewhere, keep their programs.
+    #[test]
+    fn the_observatorys_restoration_fade_is_known_by_its_form() {
+        use super::super::model_ir::StageIr;
+        let mut m = white("yellowflower_v");
+        m.stages = vec![StageIr { color_in: [15, 8, 10, 2], color_bias: 2, ..Default::default() }];
+        m.pixel_stage_count = 1;
+        assert!(restoration_fade("astrochildroom", &m));
+        assert!(!restoration_fade("honeyqueenplanet", &m), "a model without the mark: a live register is the game's own colour");
+        m.stages[0].color_bias = 0;
+        assert!(!restoration_fade("astrochildroom", &m), "no half taken off: not the fade");
     }
 
     /// A level map (one value a level: CxSeaMat's TransparencyMM) read through a coordinate of the same source by

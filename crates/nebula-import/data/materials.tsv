@@ -749,7 +749,7 @@ signature	only	substance	set	state	reason	seen on
 36362895b08cfce8		brick		verified		poltabattleplanet/lambert4_v
 3640537340f337a9		grass	through=0,0,0	verified		oceanringplanetlowinwater/LawnA_v
 36487f24df54663a		leaf		verified		wormeatenplanet/LeafMat_v +2
-368ba72b38135699		sand		verified		forestbossplanet/ground03_v +3
+368ba72b38135699		sand	tint=0.189,0.189,0.189 under=0.122,0.086,0.016	verified	a pond bed: under our clear water the doubled gravel read as blocks; half its contrast, its own colour	forestbossplanet/ground03_v +3
 3698caae946c2246		wood		verified		forestappearstepa/mokume_v
 36a196826d5f15a6		leaf		verified		palmisland/SolidPalmMat_v
 36ae5fe604aae56c		brick		verified		mirrormodelpeachcastle/Block00_v
@@ -1465,7 +1465,7 @@ signature	only	substance	set	state	reason	seen on
 66e34e5a0d508e4f		plastic		verified		challengeballplanet/lambert20_v +4
 66efb4896c1f6386		painted-metal		verified		searchbeamer/lambert8_v
 66fc921f66c61a7e		steel		verified		begomanbrokenpiece/BrokenPiece:BrokenPiece_m_v +2
-6709043bc28d1410		rock		verified		honeyqueenplanetlow/RockA_v
+6709043bc28d1410		rock	tint=0.189,0.189,0.189 under=0.428,0.211,0.16	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone	honeyqueenplanetlow/RockA_v
 671a22d08086dd75		glow-card	emission=45	verified		zonehalo/HaloMat_v_x
 673e9f09b2670a66		sky		verified		rockplanetorbitsky/GreenPlanetMat_v
 67429eb4d5990ff4		fur		verified		dodoryu/FurDodoryuBody_Mat_v
@@ -2414,8 +2414,8 @@ a7d6761aa369021c		painted-metal		verified		trialbubblesplanet/UFO_InsideWall_v +
 a7dc1e0a20ee7a31		sand		verified		ghostshipcaveplanetlow/Sand64_v
 a7e7a01820c0d9ba		foam		verified		watercolumn/Dummy01(2) +1
 a834f199b678dc13		brick		verified		astroparking/concrete_v
-a8451587797cda5a		earth		verified		flowerroadplanet/ground01_v +1
-a8451587797cda5a	honeyqueenplanet/RockA_v	rock		verified	this planet's rock under the ground's map
+a8451587797cda5a		earth	tint=0.189,0.189,0.189 under=0.413,0.248,0.171	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone	flowerroadplanet/ground01_v +1
+a8451587797cda5a	honeyqueenplanet/RockA_v	rock	tint=0.189,0.189,0.189 under=0.428,0.211,0.16	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone
 a86c0f4967e3a4e9		painted-metal		verified		teresamansionlighta/LightCover_v +1
 a86dfaa407355ba5		rock		verified		lavameteoplanet/ground_m_v +2
 a8709094a2529edd		skin		verified		rosettalow/RosettaSkinMat_v
