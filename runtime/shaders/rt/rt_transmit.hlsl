@@ -107,6 +107,14 @@ static const float kGemGrazeLeast = 0.25f;
 // Water left by its own far face onto nothing: under kThroughWays clear ways inside, a body in the open seen through;
 // past kBottomlessWays, a sea over the void, deep (rt_water_view keeps under a tenth of the green past 2).
 static const float kThroughWays = 1.5f, kBottomlessWays = 4.0f;
+// Water over a bed that sends back less light than the water itself does where it is deep shows its own light in place of it: from
+// kDeepFrom units under the surface on, whole at kDeepWhole. The rock under a shore is painted black toward its lower end and ends there:
+// it stood in the Star Festival's moat as a black polygon. A lit bed is brighter than the deep and stays as clear at any depth.
+static const float kDeepFrom = 100.0f, kDeepWhole = 900.0f;
+float3 deep_over(float3 through, float3 endless, float down) {
+    const float3 weight = float3(0.2126f, 0.7152f, 0.0722f);
+    return lerp(through, endless, smoothstep(kDeepFrom, kDeepWhole, down) * saturate(1.0f - dot(through, weight) / max(dot(endless, weight), 1e-4f)));
+}
 // A ring of water along a rail (Sea Slide's OceanRing, the surfing courses) is the stage's own water, as clear as any: its
 // colour comes of the way through it alone (the owner, 12-08 and 12-21: clear with a slight cyan, never bluer). Its sheet is
 // drawn with no underside: seen from above with nothing solid under it, it is a slab kTubeDepth deep over the open, and the
@@ -121,6 +129,10 @@ static const uint kFallLooks = 2u;  // a fall's looks a pixel (main: fall_side)
 // of the cosine at least and kWindowSoftMost at most (the window's and the mirror's looks each by R1: main).
 static const float kWindowSoft = 0.02f, kWindowSoftMost = 0.12f;
 static const float kUnderWaveBend = 0.25f;  // the ripple's share of the surface's tilt seen from under water
+// The looks from under water, the mirrored one down to the bed and the one out into the air, are turned by the waves that fold nothing they
+// show (water_under_face), as for a look that meets the surface no lower than this cosine. By every wave each pixel looked at another thing:
+// Mario and the bed in the surface were a cloud of coloured grains. The shorter waves still show by how much of each look the surface gives.
+static const float kUnderLow = 0.3f;
 // The ray cone's refracted spread (ray cones' curvature term, below) at most this many pixels' angles: where the
 // normal turns sharply between neighbours (a crest's edge, a fall's rib, two triangles of a coarse sheet) the cone
 // otherwise took the whole turn, and the bed's texture switched between its finest level and a blur from one pixel to
@@ -358,10 +370,7 @@ float3 water_sun(float3 up) {
 // showed them (RT-AAA spec, Subsystem 4.1).
 // `drawn`: how wide the finest wave drawn there is (sea_drawn_angle). Lines finer than kCausticDrawn of it are not drawn: read through,
 // each pixel took one place of a net it could not hold, and Beach Bowl's shallows were a field of bright dots and scratches.
-// kCausticShown of the lines' light is moved, the rest lies even (the owner, 12-22: softer lines).
 static const float kCausticShore = 40.0f, kCausticPeak = 4.0f;
-static const float kCausticDrawn = 1.2f;
-static const float kCausticShown = 0.75f;
 float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, float drawn) {
     const float fade = kCausticShown * exp(-depth / rt_water_clear()) * smoothstep(0.0f, kCausticShore, depth);
     if (!(fade > 1e-3f)) {
@@ -761,45 +770,85 @@ float normals_turn(int2 px, uint item, float3 smooth_) {
     return turn;
 }
 
-// The face water bends the view of its bed by. A look bent by a slope is thrown over the bed by gain x depth x slope; where waves throw it
-// farther than they are long, the map from the surface to the bed folds over itself and what lies there is seen in shards (a stone's
-// outline under Sea Slide's shore, fish torn into rings). So the waves shorter than twice that throw are left out, as the light on the bed
-// leaves them out (sea_curvature's `thrown`; kWavesShown over the twice still leaves half as long again as the throw), with the look's own gain: d/d(slope) of the bent look's place on the bed over the depth,
-// (1 - cos a / (ior cos t)) / cos2 t by Snell's law: 0.25 straight down, 2.3 at a low look. In the shallows the pixel's own face serves.
-static const float kBendThrown = 2.0f;
+// The still surface's normal at a pixel of water, toward the eye: with none of the waves over it.
+float3 water_still(int2 px, uint at, float3 place, float3 look) {
+    const uint ring = rt_item_ring(at);
+    const float3 still = ring != 0u ? rt_ring_normal(ring, place) : rt_unoct(g_shape.Load(int3(px, 0)));
+    return dot(still, look) < 0.0f ? still : -still;
+}
+
+// The face water bends the view of its bed by: the picture through the surface never folds. A look bent by a slope is thrown over the bed by
+// `thrown` x the slope, so along the surface that throw changes by `thrown` x the waves' curvature; at 1 the bed folds over itself and what lies
+// there is seen in scraps (Mario swimming at Sea Slide was red and blue rags). The waves shorter than kBendThrown x thrown x their slopes are left
+// out of the bend, which holds the change under a half (water_tests.cpp test_bend_folds, by the sea's own spectrum); the mirror, the glint and the
+// crests keep every wave. `thrown`: the look's own gain, d/d(slope) of its place on the bed over the depth, (1 - cos a / (ior cos t)) / cos2 t by
+// Snell's law (0.25 straight down, 2.3 at a low look), by the depth, less what the eye's own way to the surface spreads its looks by.
+static const float kBendThrown = 6.0f;
+// The least depth the bend counts under a channel's water, and under water with no bed of its own to ask: what the pixel sees straight on may
+// be Mario just under the surface, and by his depth alone the waves over him bent the look past him, over his very outline.
+static const float kChannelDeep = 600.0f, kPoolDeep = 200.0f;
+// How much a change of the bend's slope over the surface the ripples of a swimmer make at their steepest, a unit: they are left out as the waves are.
+static const float kRippleBend = 0.04f;
 float3 water_bend_face(int2 px, uint at, RtSurface s, float3 look, float3 n, float ior) {
     const uint words = sea_words();
     if (words == 0u) {
         return n;
     }
     const uint ring = rt_item_ring(at);
-    const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : rt_unoct(g_shape.Load(int3(px, 0)));
-    const float3 up = dot(still, look) < 0.0f ? still : -still;
+    const float3 up = water_still(px, at, s.at, look);
     const float3 at_world = rt_wave_world(s.at);
     const float3 drawn = place_at(px);
     const float straight = dot(drawn, drawn) > 0.0f ? max(dot(s.at - drawn, up), 0.0f) : kDeepDepth;
     SeaWater w = sea_water(ring, g_items.Load(at + 60u), straight);
-    float depth = straight, waves = w.waves;
+    float depth = max(straight, kPoolDeep), waves = w.waves;
     [branch] if (w.body != 0u) {
         const SeaBody b = g_items.Load<SeaBody>(w.body);
         const float3 d = at_world - b.origin;
         const float bed = sea_bed(b, float2(dot(d, b.side), dot(d, b.front)));
         waves = b.waves;
-        depth = bed < kDeepDepth ? bed : straight;
+        depth = bed < kDeepDepth ? bed : max(straight, kChannelDeep);
     }
     depth = clamp(depth, 0.0f, rt_water_clear());
     const float ca = saturate(-dot(look, up)), ct = sqrt(1.0f - (1.0f - ca * ca) / (ior * ior));
     const float gain = (1.0f - ca / (ior * ct)) / (ct * ct);
     const float3 share = sea_share(waves, depth);
-    const float width = kBendThrown * gain * depth * sqrt(kSeaSteep * dot(share * share, sea_whole(words)));
+    const float thrown = gain * depth / (1.0f + depth * ca * ca / (ior * ct * ct * ct * max(length(s.at), 1.0f)));
+    const float width = kBendThrown * thrown * sqrt(kSeaSteep * dot(share * share, sea_whole(words)));
     if (width <= -s.at.z * sea_drawn_angle()) {
         return n;
     }
     float variance;
     g_sea_smooth = true;
+    g_sea_ripples_kept = 1.0f / (1.0f + kRippleBend * thrown);
     float3 rise = sea_rise(w, at_world, rt_world_dir(up), float3(0.0f, 0.0f, 0.0f), width / kSeaFootprint, 1.0f, variance);
+    g_sea_ripples_kept = 1.0f;
     g_sea_smooth = false;
     rise = ring != 0u ? rise + sea_swell(w, ring, at_world) : rise * sea_kept(waves, depth);
+    const float3 face = water_tilted(up, rise);
+    return dot(face, look) < 0.0f ? face : up;
+}
+
+// The face the surface seen from under water turns a look by, by the same rule: its mirror turns a look by twice the slope, over the cosine it
+// meets the surface at, and what it shows may stand any way off, so what is thrown is by the eye's own way to the surface.
+float3 water_under_face(int2 px, uint at, float3 place, float3 look) {
+    const uint words = sea_words(), ring = rt_item_ring(at);
+    const float3 up = water_still(px, at, place, look);
+    if (words == 0u) {
+        return up;
+    }
+    const float3 at_world = rt_wave_world(place);
+    SeaWater w = sea_water(ring, g_items.Load(at + 60u), kDeepDepth);
+    const float waves = w.body != 0u ? asfloat(g_items.Load(w.body + 28u)) : w.waves;
+    const float3 share = sea_share(waves, kDeepDepth);
+    const float thrown = 2.0f * length(place) / max(-dot(look, up), kUnderLow);
+    const float width = max(kBendThrown * thrown * sqrt(kSeaSteep * dot(share * share, sea_whole(words))), -place.z * sea_drawn_angle());
+    float variance;
+    g_sea_smooth = true;
+    g_sea_ripples_kept = 1.0f / (1.0f + kRippleBend * thrown);
+    float3 rise = sea_rise(w, at_world, rt_world_dir(up), float3(0.0f, 0.0f, 0.0f), width / kSeaFootprint, 1.0f, variance);
+    g_sea_ripples_kept = 1.0f;
+    g_sea_smooth = false;
+    rise = ring != 0u ? rise + sea_swell(w, ring, at_world) : rise * sea_kept(w.waves, kDeepDepth);
     const float3 face = water_tilted(up, rise);
     return dot(face, look) < 0.0f ? face : up;
 }
@@ -930,10 +979,11 @@ void transmit_pixel(uint3 id, bool lone) {
             mirror_share += weight / 16.0f * fresnel_dielectric(c_in + 0.5f * float(tap) * rim, water_ior, 1.0f);
         }
         // Out at the rim where the pixel's own cosine is past it: along the surface, the window's edge.
-        const float3 out_bent = refract(eye_dir, un, water_ior);
-        const float3 along = eye_dir - dot(eye_dir, un) * un;
+        const float3 un_look = water_under_face(int2(id.xy), at, u.at, eye_dir);
+        const float3 out_bent = refract(eye_dir, un_look, water_ior);
+        const float3 along = eye_dir - dot(eye_dir, un_look) * un_look;
         const float3 out_dir = dot(out_bent, out_bent) > 0.0f ? out_bent
-                               : dot(along, along) > 1e-8f ? normalize(normalize(along) - 0.05f * un) : -un;
+                               : dot(along, along) > 1e-8f ? normalize(normalize(along) - 0.05f * un_look) : -un_look;
         uint under_seed = rt_seed(id.xy, g_more.y, 53u);
         const float under_sun = (g_more.z & 1u) != 0u ? saturate(sun_on_surface(int2(id.xy)).g) : 1.0f;
         float3 under = float3(0.0f, 0.0f, 0.0f);
@@ -963,7 +1013,7 @@ void transmit_pixel(uint3 id, bool lone) {
         const uint looks = (look_out ? 1u : 0u) + (look_back ? 1u : 0u);
         [loop] for (uint w = 0u; w < looks; ++w) {
             const bool out_ = look_out && w == 0u;
-            const float3 under_dir = out_ ? out_dir : reflect(eye_dir, un);
+            const float3 under_dir = out_ ? out_dir : reflect(eye_dir, un_look);
             g_water_left = out_ ? item - 1u : 0xFFFFFFFFu;
             g_water_left_at = u.at;
             g_look_under = !out_;
@@ -1100,7 +1150,6 @@ void transmit_pixel(uint3 id, bool lone) {
     // something, red out through it onto nothing (deep), yellow no face but the open sheet's own (deep), magenta no T.
     const bool why = water && (g_more.z & 65536u) != 0u;
     float3 why_colour = float3(1.0f, 0.0f, 1.0f);
-    bool traced = true;
     float foam_passed = 1.0f;  // a fall: what of the frame behind it T leaves to the frame (rt_clear.hlsl): none, T is whole
     const uint self = item - 1u;
     // Water: under the surface (the eye's ray refracted, at cosine cos_t to the normal), from `above` (a ray
@@ -1108,9 +1157,9 @@ void transmit_pixel(uint3 id, bool lone) {
     // which a solid ray does not meet: the water is blended): the bed (the nearest solid or cut-out thing) before the
     // body's own far face, else that face refracted out (turned back inside past the critical angle, then on as
     // reflected; the way inside after it is not counted) and on into the scene: onto nothing solid, deep water.
-    // Neither met (the water's body is not in the traced scene): an open sheet with nothing solid under it (a
-    // code-drawn sea over the void: OceanBowl is one grid, no floor) is deep water too, where its own face is met along
-    // the eye's ray; not even that: no T. `way`: the way under water, from the surface (`deep`: no end).
+    // Neither met: an open sheet with nothing solid under it (a code-drawn sea over the void: OceanBowl is one grid, no
+    // floor) is deep water too. A look in water never ends in the sky but by leaving through another face of the water.
+    // `way`: the way under water, from the surface (`deep`: no end).
     // Walls (clear glass, which the cook makes a shell; thin crystal or ice):
     // straight on from the lit side; each wall crossed takes sqrt(colour) ^ (1 / cos_t) (its own thickness over the
     // refracted slant); the far wall (the instance's next face; none on an open pane) also 1 - F; a solid inside before
@@ -1191,6 +1240,7 @@ void transmit_pixel(uint3 id, bool lone) {
         float3 above = float3(0.0f, 0.0f, 0.0f), below = above;
         float to_surface = 0.0f;
         float way = 0.0f;  // water: the way under it
+        float bed_down = 0.0f;  // water: how far under its still surface the bed met lies
         float shelf_way = 0.0f;  // water past a shelf's edge: the way down from it (shelf_near)
         float3 face = float3(1.0f, 1.0f, 1.0f), factor = face;  // walls: half the body a face, what the walls take
         float3 inner_glint = float3(0.0f, 0.0f, 0.0f);          // walls: the sun off the far wall's inside, seen through
@@ -1267,6 +1317,7 @@ void transmit_pixel(uint3 id, bool lone) {
         float3 seen = float3(0.0f, 0.0f, 0.0f);
         bool deep = false;       // water: no bed, the way endless
         bool deep_test = false;  // water: the last look meeting nothing is deep water
+        bool turned_back = false;  // water: its far face threw the look back inside
         bool over_open = false;  // water: a channel's, nothing solid under it, seen through to what lies below
         bool shade = false;      // the walk ends on `last`
         bool bed = false;        // water: `last` is the bed, under the water (transmit_shade's fill)
@@ -1295,8 +1346,8 @@ void transmit_pixel(uint3 id, bool lone) {
             // The step's own face: the first step's along the walk's ray (water's from under the surface), the
             // sheet's along the eye's ray through the surface; the last step has none.
             const bool sheet = phase == kStepSheet;
-            const float3 own_from = sheet ? s.at - look * (2.0f * s.skin) : way_kind == kWayWater ? below : from;
-            const float own_reach = sheet ? 4.0f * s.skin : kSeenReach;
+            const float3 own_from = way_kind == kWayWater ? below : from;
+            const float own_reach = kSeenReach;
             uint own_triangle = 0u;
             float2 own_where = float2(0.0f, 0.0f);
             float own_far = own_reach;
@@ -1310,19 +1361,17 @@ void transmit_pixel(uint3 id, bool lone) {
             if (phase != kStepLast) {
                 const float least = !sheet && segment == 0u && phase == kStepFirst ? kOwnLeastSkins * s.skin : 0.0f;
                 // A code-drawn water (a sea, a pool, a river: traced by its rings) seen from the air is one open sheet: nothing of its own
-                // stands under it, and the sheet itself is the pixel's.
-                if (open_sheet) {
-                    own_met = sheet;
-                } else {
-                    own_met = own_face(self, own_from, sheet ? look : dir, least, own_reach, own_triangle, own_where, own_far,
-                                       kMeetsGlass && way_kind == kWayBody && !sheet);
+                // stands under it.
+                if (!open_sheet && !sheet) {
+                    own_met = own_face(self, own_from, dir, least, own_reach, own_triangle, own_where, own_far,
+                                       kMeetsGlass && way_kind == kWayBody);
                 }
                 if (kMeetsGlass && way_kind == kWayBody && segment == 0u && phase == kStepFirst && own_met) {
                     chord = own_far;
                 }
             }
             if (sheet) {
-                if (own_met && ring_on_rail(rt_item_ring(at))) {
+                if (ring_on_rail(rt_item_ring(at))) {
                     // A channel's water over the open is no sea without a floor: on, out by its flat underside, to what lies below. Ended
                     // as deep water, Sea Slide's ring past its sand was one flat teal and Loopdeeswoop's course a flat slate, whatever
                     // sky stood under them.
@@ -1335,12 +1384,11 @@ void transmit_pixel(uint3 id, bool lone) {
                     phase = kStepLast;
                     continue;
                 }
-                if (own_met) {
-                    deep = true;
-                    why_colour = float3(1.0f, 1.0f, 0.0f);
-                } else {
-                    traced = false;
-                }
+                // Nothing met in the water, and no other face of it to leave by: water without end, its own light alone, which is what
+                // a bed ever farther down fades to. Asked first whether the sheet itself stood within a skin of the pixel's place, a
+                // place a skin off was left to what the game had drawn there: the Star Festival's moat was teal and starry navy by patches.
+                deep = true;
+                why_colour = float3(1.0f, 1.0f, 0.0f);
                 break;
             }
             // The step's look: the first step's for a solid thing before the face met (water's from above the
@@ -1520,6 +1568,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 from = h.at + (leaves ? -h.ns : h.ns) * exit_skin;
                 dir = leaves ? bent : reflect(dir, h.ns);
                 deep_test = true;
+                turned_back = !leaves;
                 phase = kStepLast;
             } else if (way_kind == kWayWalls) {
                 const float c2 = abs(dot(h.ns, look));
@@ -1576,7 +1625,7 @@ void transmit_pixel(uint3 id, bool lone) {
         // the stone's own scattered light, and the sky it last turned toward off the rim (below).
         if (trapped) {
             shade = false;
-        } else if (!shade && traced) {
+        } else if (!shade && !deep) {
             seen = under_glass ? rt_under_scattered(1.0e30f, sun_v) : rt_sky_picture(dir);
         }
         // Water: how far its way goes to the open water's own colour (bottomless).
@@ -1589,7 +1638,7 @@ void transmit_pixel(uint3 id, bool lone) {
         // across, a half of its clear way) read an opaque teal with the fortress faint in it and its paint laid at full
         // cover.
         const bool open_end = deep_test && !(last.far_ < kSeenReach);
-        const float bottomless = deep ? 1.0f : !over_open && open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear()) : 0.0f;
+        const float bottomless = deep || (turned_back && open_end) ? 1.0f : !over_open && open_end ? smoothstep(kThroughWays, kBottomlessWays, way / rt_water_clear()) : 0.0f;
         // The look's whole read, one textual rt_hit_read (each is a copy of the material program's evaluator in the
         // pass: RTQA-051): the hit (or the dome) the walk ends on, its shape alone read on the way (RT_LOOK_SHAPE), read
         // whole here: its colour and its program's. The reference's paths read every hit as they go.
@@ -1623,18 +1672,23 @@ void transmit_pixel(uint3 id, bool lone) {
                 float sun_reach = kRtFarAway;
                 uint sun_self = 0xFFFFFFFFu;
                 bool sun_ray, lit = false;  // `lit`: `o` holds its lamps
-                const float bed_depth = way * saturate(-dot(dir, n));
+                // The water over the bed lies by its still surface: the sun's way down to the bed, its depth and what its light leans toward are
+                // by that. By the wave the eye's own ray came in through, the sun of each pixel came to the bed another way: the pier's
+                // shadow at Beach Bowl and the lines on the sand were torn to hard-edged flakes.
+                const float3 up = bed ? water_still(int2(id.xy), at, s.at, look) : n;
+                const float bed_depth = way * saturate(-dot(dir, up));
+                bed_down = bed ? bed_depth : 0.0f;
                 uint options = kRtShadeLightRay | kRtShadeLightWhole;
                 if (bed) {
-                    const float3 fill = under_fill(way, sun_v) + bed_light(last.l.h, n, way, sun_v);
+                    const float3 fill = under_fill(way, sun_v) + bed_light(last.l.h, up, way, sun_v);
                     o = max(rt_sharc_find_drawn(last.l.h.at, last.l.h.ns, max(rt_sky_about(last.l.h.ns), fill),
                                                 rt_sample3(id.xy, g_more.y, kSampleBedCell), seed), fill);
-                    toward = water_sun(n);
+                    toward = water_sun(up);
                     sun_ray = rt_sun_traced() && dot(toward, toward) != 0.0f;
                     if (rt_sun_traced() && !sun_ray) {
                         v = float3(0.0f, 0.0f, 0.0f);
                     }
-                    bed_sun_way(last.l.h, n, toward, bed_depth, sun_from, sun_reach);
+                    bed_sun_way(last.l.h, up, toward, bed_depth, sun_from, sun_reach);
                 } else {
                     o = transmit_light(last.l.h, true, lit);
                     toward = rt_sun_about(last.l.h.ns);
@@ -1680,13 +1734,13 @@ void transmit_pixel(uint3 id, bool lone) {
                     if (!sun_turn) {
                         rt_grid_whole_took(lamps, light, through);
                     } else if (sun_ray) {
-                        v = bed ? bed_sun(last.l.h.at, n, toward, bed_depth, through, sun_v,
+                        v = bed ? bed_sun(last.l.h.at, up, toward, bed_depth, through, sun_v,
                                           sea_water(rt_item_ring(at), g_items.Load(at + 60u), bed_depth))
                                 : rt_hit_sun_blended(sun_from, toward, through);
                     }
                 }
                 if (bed) {
-                    last.l.h.ns = bed_leaned(last.l.h.ns, n);  // every ray and read by its own normal is behind it
+                    last.l.h.ns = bed_leaned(last.l.h.ns, up);  // every ray and read by its own normal is behind it
                 }
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
                 if (bed) {
@@ -1721,7 +1775,10 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 sunlit = sun_v * wave_sunlit(at, s.at, n);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
             const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
-            const float3 through = seen * water_through(medium, way) * thin + water_glow(medium, dir, n, way, sunlit);
+            float3 through = seen * water_through(medium, way) * thin + water_glow(medium, dir, n, way, sunlit);
+            if (bed && !rt_eye_under()) {
+                through = deep_over(through, endless, bed_down);
+            }
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
             if (!rt_eye_under() && ring_on_rail(rt_item_ring(at))) {
                 t = channel_water(t, seen);
@@ -1849,11 +1906,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 nearer.Abort();
             }
         }
-        g_out[id.xy] = float4((sheet_in_front ? float3(0.0f, 1.0f, 1.0f) : traced ? why_colour : float3(1.0f, 0.0f, 1.0f)) * 4.0f, 1.0f);
-        return;
-    }
-    if (!traced) {
-        g_out[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        g_out[id.xy] = float4((sheet_in_front ? float3(0.0f, 1.0f, 1.0f) : why_colour) * 4.0f, 1.0f);
         return;
     }
     rt_count(24u);  // refracted pixels (rt-inputs)
