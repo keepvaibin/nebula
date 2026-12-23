@@ -353,7 +353,20 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             f.ns = raised.normal;
             relief_shade = raised.shade;
         }
-        const RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
+        // A thick liquid's relief is its own picture, under a slow swell (rt_thick.hlsli).
+        const bool thick = rt_is_thick(m);
+        ThickLook liquid;
+        [branch] if (thick) {
+            liquid = rt_thick_seen(at, m, f, uv, steps, place, view, away * abs(g_ray.x), true);
+            uv = liquid.uv;
+            f.ns = liquid.normal;
+            relief_shade = liquid.shade;
+        }
+        RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
+        [branch] if (thick) {
+            paint.rough = rt_rough_with(paint.rough, liquid.slope_lost);
+            thick_lava(m.height, liquid, g_stage.z, paint.colour, paint.emission, paint.rough);
+        }
 
         // Where the point was: both layers, each by its own surfaces.
         const float away_before = before.z < -1.0f ? -before.z : 0.0f;
