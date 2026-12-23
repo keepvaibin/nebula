@@ -496,6 +496,14 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
     const uint index = pbr_texture_index(word);
     float4 read = none;
     [branch] if (index != kPbrNoTexture) {
+        // A made picture over several tiles of the coordinate (art=still: bricks and the arrows over them) says wrap 3
+        // that way, and the coordinate's bits the tiles less one: read over that many, repeated.
+        uint2 wraps = pbr_texture_wraps(word);
+        const float tiled = float(pbr_texture_coordinate(word) + 1u);
+        const float2 per = select(wraps == 3u, float2(tiled, tiled), float2(1.0f, 1.0f));
+        uv /= per;
+        steps /= per.xyxy;
+        wraps = select(wraps == 3u, uint2(1u, 1u), wraps);
         uint width, height;
         g_textures[NonUniformResourceIndex(index)].GetDimensions(width, height);
         const float2 size = float2(width, height);
@@ -510,7 +518,6 @@ float4 rt_map(uint word, float2 uv, float4 steps, float bias, float4 none, uint 
         const float2 axis = a2 >= b2 ? steps.xy : steps.zw;
         // A footprint within a texel is one read, however long it is.
         const uint reads = longer > 1.0f ? uint(ceil(ratio - 1e-3f)) : 1u;
-        const uint2 wraps = pbr_texture_wraps(word);
         float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
         [loop] for (uint k = 0u; k < min(reads, taps); ++k) {
             const float2 here = uv + axis * ((float(k) + 0.5f) / float(reads) - 0.5f);
