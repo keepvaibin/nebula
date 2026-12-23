@@ -240,6 +240,9 @@ signature	only	substance	set	state	reason	seen on
 105c4147bf122e51		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/FixPipeA_v +1
 105c4147bf122e51	tripodbossbodya/FixPipeA_v	painted-metal		verified	Megaleg's maroon pipes: paint	tripodbossbodya/FixPipeA_v
 105fe1d3343baafc		painted-metal		verified	its art is painted in colours no bare metal has	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepa/SteelMat_v	painted-metal	albedo=0.036,0.024,0.053	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepb/SteelMat_v	painted-metal	albedo=0.012,0.048,0.005	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepc/SteelMat_v	painted-metal	albedo=0.014,0.019,0.031	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepa/SteelMat_v +2
 1073824603ced67c		cotton		verified		biglarvacobweb/lambert8
 1079460512bc0564		earth		verified		koopabattlemapstair/SideFaceMat_v +3
 109475d25effdd91		paper		verified		astroroomlibrary/Photo01_v
@@ -834,6 +837,9 @@ signature	only	substance	set	state	reason	seen on
 3c68c1b3357e42b3		chitin		verified		submarinevolcanoplanetlow/BigCalamOp_defaultMat1_v +1
 3c70646fbe3f287f		grass	through=0,0,0	verified		holeplanetlow/lambert153_v
 3c819058ecf35205		painted-metal		verified	its art is purple over iron: paint	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.065,0.117,0.309	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.117,0.141,0.002	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.254,0.026,0.144	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepd/SteelMat_v +2
 3ca2e43f53291311		sand	tint=0.9,0.65,0.35	verified	the star-shaped planet of sand: matt orange grains as the game draws them, not beige	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
@@ -2627,7 +2633,7 @@ b9576d3768dfbbe3		wood		verified		phantomshipboxfloatera/lambert3_v +2
 b96308dae3f14e41		eye		verified		honeybee/Eye_v +1
 b96a536b5e19643e		glass-pane		verified		koopaball/FaceMat_v +1
 b97b40186e8d03da		wood		verified		astrodomekitchen/wood07_v
-b98901472d5ab5a3		painted-metal		verified		questionboxmovestepb/InsideMat_v +5
+b98901472d5ab5a3		painted-metal	coat=0 rough=0.75	verified	the crate towers' sides are matt in the game: a clear coat mirrored the sky over their zigzag	questionboxmovestepb/InsideMat_v +5
 b98dc4e78847c279		painted-metal		verified		hipdroptimerswitch/button2
 b99e92d09995e610		leaf		verified		peachcastlegardenplanet/flowerleaf_v
 b9a08996c1eba17a		brick		verified		icevolcanoappearstepa/appearstepA01_v +17
