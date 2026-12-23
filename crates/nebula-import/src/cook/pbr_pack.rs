@@ -554,6 +554,29 @@ fn least(pairs: &[([f64; 2], f64)]) -> [f64; 2] {
     [gain, alone(bb, by - gain * ab)]
 }
 
+/// A paint's split `x` with its painted reflections at `level` (art_split::at_level). One whose stages take a half off is read there with
+/// its reflections in, which saves a paint that stands on them; Bonefin's coast stands on its corners' colour, and read so it was
+/// black but for a blue the half leaves. Over the mesh the brighter of the two readings is the paint.
+fn read_at_level(laid: &Laid, m: &model_ir::MaterialIr, material: usize, x: Split, level: f64) -> Split {
+    if !x.sunk {
+        return art_split::at_level(m, x, level);
+    }
+    let bright = |split: &Split| {
+        let art = Art { laid, m, split };
+        let (points, _) = art.points(material, 256);
+        points.iter().map(|(shape, at)| three_luma(art.shown_with(*shape, at, false, None).0)).sum::<f64>()
+    };
+    let raised = art_split::at_level(m, x, level);
+    match art_split::split_under(m, level) {
+        Ok(plain) if bright(&plain) > bright(&raised) => plain,
+        _ => raised,
+    }
+}
+
+fn three_luma(c: [f64; 4]) -> f64 {
+    luma([c[0], c[1], c[2]].map(|v| srgb_to_linear(v.clamp(0.0, 1.0))))
+}
+
 /// Whether a coordinate is one of the mesh's own. The game makes others from the place, the normal or a colour; a record reads its map
 /// by the mesh's own alone. Melty Molten's domes add the lava's heat by their height over it, and a record that held that ramp laid it
 /// round them by the mesh's coordinates: half yellow, half black.
@@ -750,18 +773,24 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     // By what the record holds of it: a map that hardly changes under the points can be told from the base only by numbers
     // past the record's (8 at the most).
     let held = |own: ArtColour| SurfaceRecord::pack(&materials_table::Surface { art: own, ..materials_table::Surface::default() }).unpack().art;
-    let mut kept: Vec<(f64, (u8, u8), ArtColour)> = Vec::new();
+    let mut kept: Vec<(f64, f64, (u8, u8), ArtColour)> = Vec::new();
     for &map in &drawn {
         let texels = texels_of(map);
         for step in 1..=materials_table::DETAIL_STEPS {
-            each_form(Some(&texels), step as f32 / materials_table::DETAIL_STEPS as f32, &mut |_, own, _| kept.push((off_of(&texels, held(own)), map, own)));
+            each_form(Some(&texels), step as f32 / materials_table::DETAIL_STEPS as f32, &mut |_, own, _| {
+                let own_held = held(own);
+                let (off, stain) = (off_of(&texels, own_held), stain_of(Some(&texels), own_held));
+                #[cfg(test)]
+                tests::FORMS.with(|f| f.borrow_mut().push((format!("{} faintly", art.m.name), Some(map), off, stain, own)));
+                kept.push((off + FIT_STAIN * stain, off, map, own));
+            });
         }
     }
     let least_off = kept.iter().fold(f64::MAX, |a, k| a.min(k.0));
-    let (off, map, own) = kept
+    let (_, off, map, own) = kept
         .into_iter()
         .filter(|k| k.0 <= least_off + FIT_ALIKE)
-        .max_by(|a, b| a.2.detail.total_cmp(&b.2.detail).then(b.0.total_cmp(&a.0)))
+        .max_by(|a, b| a.3.detail.total_cmp(&b.3.detail).then(b.0.total_cmp(&a.0)))
         .expect("a form at least");
     Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
@@ -839,7 +868,7 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     let under = cooked.filter(|c| (art.split.under_read || art.split.sunk) && c.made.surface.metalness == 0.0);
     let under = under.and_then(|_| {
         let level = reflection_level(laid, m, art.split)?;
-        if art.split.sunk { Some(art_split::at_level(m, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
+        if art.split.sunk { Some(read_at_level(laid, m, material, art_split::split(m).ok()?, level)) } else { art_split::split_under(m, level).ok() }
     });
     let split = under.as_ref().unwrap_or(art.split);
     let cooks = Art { laid, m, split };
@@ -1147,11 +1176,11 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
     let splits: Vec<Option<Split>> = splits
         .into_iter()
         .zip(&made)
-        .zip(&ir.materials)
-        .map(|((split, made), m)| match (split, made) {
+        .zip(ir.materials.iter().enumerate())
+        .map(|((split, made), (i, m))| match (split, made) {
             (Some(x), Some((_, s))) if (x.under_read || x.ramp || x.sunk) && s.metalness == 0.0 => {
                 let level = reflection_level(laid, m, &x);
-                Some(if let Some(level) = level { art_split::at_level(m, x, level) } else { x })
+                Some(if let Some(level) = level { read_at_level(laid, m, i, x, level) } else { x })
             }
             (split, _) => split,
         })
@@ -1237,7 +1266,7 @@ impl Gathered {
                 let split = art_split::split(m).ok()?;
                 let metal = made.iter().any(|x| x.material as usize == i && x.surface.metalness > 0.0);
                 let level = if (split.under_read || split.ramp || split.sunk) && !metal { reflection_level(laid, m, &split) } else { None };
-                Some(if let Some(level) = level { art_split::at_level(m, split, level) } else { split })
+                Some(if let Some(level) = level { read_at_level(laid, m, i, split, level) } else { split })
             })
             .collect();
         let substances: Vec<_> = made
@@ -1810,6 +1839,9 @@ mod tests {
         let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
         let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
         files.sort();
+        // NEBULA_ONLY: words, a comma between; every record of the models whose names hold one is told, changed or not.
+        let only: Vec<String> = std::env::var("NEBULA_ONLY").map(|w| w.split(',').map(str::to_owned).collect()).unwrap_or_default();
+        files.retain(|p| only.is_empty() || only.iter().any(|w| p.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase().contains(w.as_str())));
         let tables = super::super::census_invariants::shipped().unwrap();
         let (next, told) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
         std::thread::scope(|scope| {
@@ -1819,12 +1851,15 @@ mod tests {
                     let Some(ir) = hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
                     let laid = Laid::new(&ir).unwrap();
                     FORMS.with(|f| f.borrow_mut().clear());
-                    let _ = made_of(&model, &laid, &tables, &Written::default());
-                    FORMS.with(|f| for forms in f.borrow().split(|t| t.0.is_empty()).filter(|t| !t.is_empty()) {
+                    if let Err(why) = made_of(&model, &laid, &tables, &Written::default()) {
+                        told.lock().unwrap().push(format!("{model}\tNOT MADE: stain {why:#}"));
+                    }
+                    // The faint forms of a material are a choice of their own (its map kept at a strength).
+                    FORMS.with(|f| for forms in f.borrow().split(|t| t.0.is_empty()).flat_map(|t| t.chunk_by(|a, b| a.0 == b.0)).filter(|t| !t.is_empty()) {
                         let least = |cost: &dyn Fn(&Tried) -> f64| forms.iter().fold(&forms[0], |a, t| if cost(t) < cost(a) { t } else { a });
                         let (old, new) = (least(&|t| t.2), least(&|t| t.2 + FIT_STAIN * t.3));
-                        if old != new {
-                            told.lock().unwrap().push(format!("{model}/{}\toff {:.3} stain {:.3} {:?} {:.2?} {:.2?} -> off {:.3} stain {:.3} {:?} {:.2?} {:.2?}", old.0, old.2, old.3, old.1, old.4.gain, old.4.base, new.2, new.3, new.1, new.4.gain, new.4.base));
+                        if old != new || !only.is_empty() {
+                            told.lock().unwrap().push(format!("{model}/{}\toff {:.3} stain {:.3} {:?} {:.2?} {:.2?} -> off {:.3} stain {:.3} {:?} {:.2?} {:.2?}", old.0, old.2, old.3.min(99.0), old.1, old.4.gain, old.4.base, new.2, new.3, new.1, new.4.gain, new.4.base));
                         }
                     });
                 });

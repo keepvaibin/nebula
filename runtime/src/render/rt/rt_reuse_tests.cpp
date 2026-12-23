@@ -1882,6 +1882,54 @@ static void mirrors() {
     g_ok = g_ok && ok;
 }
 
+// ---- The same for a surface of any bend (rt_image_steps): a ring's hollow inner wall, its round outside, a ball. The truth is searched for by the law of
+// reflection itself, from where the eye stood before. As a flat mirror's, what the hollow was read by (rt_bulge is none there), it was tens of pixels off.
+static void bent_mirrors() {
+    struct Case { const char* name; float radius; bool ring, hollow; float3 eye, was, to; float far_; };
+    const Case cases[] = {
+        {"a ring's hollow wall, the eye going along it", 300.0f, true, true, {0.0f, -600.0f, 350.0f}, {5.0f, -600.0f, 350.0f}, {60.0f, 290.0f, 0.0f}, 500.0f},
+        {"the same wall, a thing near it", 300.0f, true, true, {0.0f, -600.0f, 350.0f}, {5.0f, -600.0f, 350.0f}, {60.0f, 290.0f, 0.0f}, 60.0f},
+        {"the same wall, the eye going toward it", 300.0f, true, true, {0.0f, -600.0f, 350.0f}, {0.0f, -606.0f, 353.0f}, {200.0f, 220.0f, 0.0f}, 700.0f},
+        {"a ring's round outside", 100.0f, true, false, {0.0f, -600.0f, 200.0f}, {5.0f, -600.0f, 200.0f}, {40.0f, -90.0f, 10.0f}, 400.0f},
+        {"a ball", 100.0f, false, false, {0.0f, -600.0f, 200.0f}, {5.0f, -600.0f, 200.0f}, {40.0f, -80.0f, 40.0f}, 400.0f},
+    };
+    bool ok = true;
+    for (const Case& c : cases) {
+        const float side = c.hollow ? -1.0f : 1.0f;
+        const auto out = [&](float3 p) { return normalize(c.ring ? float3{p.x, p.y, 0.0f} : p); };
+        const auto onto = [&](float3 p) { return out(p) * c.radius + (c.ring ? float3{0.0f, 0.0f, p.z} : float3{0.0f, 0.0f, 0.0f}); };
+        const float3 on = onto(c.to), n = out(on) * side, look = normalize(on - c.eye), seen = on + reflect(look, n) * c.far_;
+        // A pixel's steps along the surface, and how its normal turns over them.
+        const float3 u = normalize(cross(look, float3{0.0f, 0.0f, 1.0f})), v = cross(look, u);
+        const float pixel = 0.0006f * std::sqrt(dot(on - c.eye, on - c.eye));
+        const auto step = [&](float3 w) { return (w - look * (dot(w, n) / dot(look, n))) * pixel; };
+        const auto turn = [&](float3 w) { return (w - (c.ring ? float3{0.0f, 0.0f, w.z} : float3{0.0f, 0.0f, 0.0f})) * (side / c.radius); };
+        const float3 a = step(u), b = step(v), none = {0.0f, 0.0f, 0.0f};
+        const float2 bent = rt_image_steps(on - c.was, n, a, b, turn(a), turn(b), seen - c.was), flat = rt_image_steps(on - c.was, n, a, b, none, none, seen - c.was);
+        // Where the ray that is mirrored at a place of the surface passes the thing, seen from where the eye was: Newton's steps along the surface.
+        float3 truth = on;
+        const auto miss = [&](float3 p) {
+            const float3 way = reflect(normalize(p - c.was), out(p) * side), to = seen - p;
+            return to - way * dot(to, way);
+        };
+        for (int i = 0; i < 40; ++i) {
+            const float3 m = miss(truth), da = (miss(onto(truth + a)) - m), db = (miss(onto(truth + b)) - m);
+            const float aa = dot(da, da), ab = dot(da, db), bb = dot(db, db), am = dot(da, m), bm = dot(db, m), det = aa * bb - ab * ab;
+            truth = onto(truth - a * ((am * bb - bm * ab) / det) - b * ((bm * aa - am * ab) / det));
+        }
+        const auto apart = [&](float3 p, float3 q) {  // pixels, by the chord: an arc cosine says no less than half a pixel
+            const float3 d = normalize(p - c.was) - normalize(q - c.was);
+            return std::sqrt(dot(d, d)) / 0.0006f;
+        };
+        const float left = std::sqrt(dot(miss(truth), miss(truth))), slid = apart(on, truth);
+        const float by_bend = apart(truth, on + a * bent.x + b * bent.y), as_flat = apart(truth, on + a * flat.x + b * flat.y);
+        const bool good = left < 0.05f && by_bend < 0.12f * as_flat + 0.05f;
+        std::printf("%s: its picture slid %.1f pixels; looked for %.2f off by its bend, %.1f as a flat mirror's: %s\n", c.name, slid, by_bend, as_flat, good ? "ok" : "FAILED");
+        ok = ok && good;
+    }
+    g_ok = g_ok && ok;
+}
+
 }  // namespace galaxy::pbr
 
 int main() {
@@ -1894,6 +1942,7 @@ int main() {
         over_time();
         spikes();
         mirrors();
+        bent_mirrors();
         blur_over_space();
         noise_of_held_samples();
         a_bevel_is_a_wide_lobe();

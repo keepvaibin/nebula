@@ -480,7 +480,7 @@ pub const HERO_LIGHTS: [(&str, f32); 15] = [
     ("skeletalfishbosslight/lightcone_eyea_v_x", 1800.0),
     ("submarinevolcanoinside/lavaundergorund_v", 1500.0),
     ("beamgoroundbeam/sparkmat", 800.0),
-    ("jumpbeamerbeam/beam", 800.0),
+    ("jumpbeamerbeam/beam", 80.0),
     ("ringbeamer/ray_v", 800.0),
     ("bosskameckbarrier/kekkai_v_x", 600.0),
     ("dorayakifortressplanet/birikage_v_x", 600.0),
@@ -1080,11 +1080,6 @@ pub const VISIBLE_SUN_STAGES: [&str; 10] = [
     "StarDustGalaxy",
     "TriLegLv1Galaxy",
 ];
-/// The most fill a stage with the game's sun in its sky takes (ambient gain), and the most sun (sun gain): with the
-/// engine's shade floor (r33) more lifted the shade toward grey (pak-m5b, ambient 1.6 and Buoy Base's sun 1.25: the
-/// tower 1.42x RT-off, saturation 0.81x, pink-white where the game's walls are terracotta).
-pub const SUN_STAGE_FILL_MOST: f32 = 1.25;
-pub const SUN_STAGE_SUN_MOST: f32 = 1.0;
 /// Highest a fixed sun stands over a stage whose sun the game sets low on its horizon (Sea Slide's), in degrees.
 pub const LOW_SUN_STAGES: [(&str, f32); 1] = [("OceanFloaterLandGalaxy", 25.0)];
 /// The most air a desert's golden haze may hold (Dusty Dune's: more washed its far planets to grey olive).

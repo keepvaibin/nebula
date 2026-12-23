@@ -1962,7 +1962,7 @@ signature	only	substance	set	state	reason	seen on
 896552e2dc9539f0		painted-metal		verified		minibattleshipgalaxy/partsB_v
 8989bc4dc89768a4		steel		verified		poweruplife/Metal
 898bd1a2fbeb594d		grass	through=0,0,0	verified		heavensdoorblackholeplanet/lawn00_v +6
-899252fb7a7ece83		lava	emission=300 thick=lava-crust:0:1	verified		lavafloatingstepa/MeltMat_v +4
+899252fb7a7ece83		lava-crust	emission=75 thick=lava-crust:0:1	verified	the floating stones are dark crust, as their far form is: as molten lava their light buried the stone	lavafloatingstepa/MeltMat_v +4
 899d391fe6f3588d		mark		verified		dpdoutpointer/DPDOutPoint_Mat_v
 89a66de0d9f4d7df		bone		verified		minikoopagalaxy/Shell_v
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
@@ -3090,7 +3090,7 @@ d64f3bf1552e3916		painted-metal		verified	its art and its drawn colour are near 
 d65462a6cbf9e9a8		marble		verified	C-11: a floor or a wall of polished stone	koopavs3battleplaneta/bottom_v
 d65484e8e57b0b76		not-drawn		verified		skeletalfishbosslightbloom/LightConeBloom_v_x
 d66b207bea34a897		glow-card	emission=45	verified		demopeachcastlegate/GateLight_v_x
-d68be37ac4bb5c6a		steel		verified		flexiblesandplanet/TogeMat_v
+d68be37ac4bb5c6a		painted-metal	coat=0 rough=0.55	verified	light grey banded spikes in the game: as bare steel they mirrored the sky blue	flexiblesandplanet/TogeMat_v
 d68cea77725df293		painted-metal		verified		bombtimeattack2planet/GroundBase04_v
 d690c5798060c22d		skin-smooth		verified		jellyfish/JellyFish1_v
 d690c5798060c22d	jellyfish/JellyFish1_v	jelly		verified	a jellyfish's body	jellyfish/JellyFish1_v

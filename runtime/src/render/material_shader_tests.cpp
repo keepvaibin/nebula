@@ -1205,6 +1205,13 @@ float4 probe(NativeVaryings i) {
     i.uv[2] = float4(0.0, 0.0, -1.0, eye.y);
     i.uv[3] = float4(0.0, 1.0, 0.0, eye.z);
     i.uv[4] = float4(0.0, 0.0, 0.0, 0.0);
+    // The draw's light set is named in the vertex stage; the pixel stage starts with none and takes it from the varyings.
+    g_light_base = 5u;
+    NativeVertex vertex = (NativeVertex)0;
+    NativeVaryings out_ = (NativeVaryings)0;
+    material_vertex(vertex, out_);
+    i.uv[0].z = out_.uv[0].z;
+    g_light_base = 0u;
     return material_color(i);
 }
 )";
@@ -1214,13 +1221,16 @@ std::vector<Texel> snow_shade(MaterialShader& shader, const SnowScene& s, const 
     const std::uint32_t side = snow::kSnowFieldSide;
     Sheet field{side, side, heights != nullptr ? snow_texels(*heights) : std::vector<Texel>(std::size_t{side} * side, snow_texel(s.height))};
     shader.texture(0, field);
-    // Light 0: white (255), no falloff, far along `light`.
-    std::vector<Texel> rows(1 + 4, Texel{0, 0, 0, 0});
-    rows[0][0] = 1;
-    rows[1] = {255.0f, 255.0f, 255.0f, 255.0f};
-    rows[2] = {1.0f, 0.0f, 0.0f, 1.0f};
-    rows[3] = {0.0f, 0.0f, s.light[0] * 1e6f, s.light[1] * 1e6f};
-    rows[4] = {s.light[2] * 1e6f, 1.0f, 0.0f, 0.0f};
+    // The draw's set, at row 5: light 0 white (255), no falloff, far along `light`. At row 0, where a stage that never took
+    // the set's place would read, a green one: the game's snow was mint from reading there.
+    std::vector<Texel> rows(5 + 1 + 4, Texel{0, 0, 0, 0});
+    rows[5][0] = 1;
+    rows[6] = {255.0f, 255.0f, 255.0f, 255.0f};
+    rows[7] = {1.0f, 0.0f, 0.0f, 1.0f};
+    rows[8] = {0.0f, 0.0f, s.light[0] * 1e6f, s.light[1] * 1e6f};
+    rows[9] = {s.light[2] * 1e6f, 1.0f, 0.0f, 0.0f};
+    std::copy(rows.begin() + 5, rows.end(), rows.begin());
+    rows[1] = {0.0f, 255.0f, 0.0f, 255.0f};
     shader.rows(rows);
     std::vector<float> c(32, 0.0f);
     const float layer[32] = {0.86f, 0.86f, 0.98f, 1.0f, 141.0f, 0.3f, s.extent / side, s.extent / side, 0.42f, 0.46f, 0.55f, s.fill, s.through, s.glint, 0.0f, s.extent,
@@ -1256,6 +1266,14 @@ void test_snow_surface() {
     below.height = 120.0f;
     expect(snow_shade(shader, above, nullptr, 4).front()[3] == 1.0f && snow_shade(shader, below, nullptr, 4).front()[0] == MaterialShader::kNothing,
            "snow: a layer is drawn where the field stands above its threshold and nowhere else");
+
+    // Lit by the draw's own white light: a white layer in full light stays about as red as it is green.
+    SnowScene white;
+    set_light(white, unit(0.0f, 1.0f, 0.0f));
+    white.through = 0.0f, white.glint = 0.0f;
+    const Texel own = snow_shade(shader, white, nullptr, 4).front();
+    std::cout << "snow: under the draw's white light " << own[0] << ' ' << own[1] << ' ' << own[2] << '\n';
+    expect(own[0] > 0.9f * own[1] && own[0] > 1.0f, "snow: the floor is lit by the draw's own light set, not by what lies at the rows' start");
 
     // The cool fill: a floor the light does not reach (it is under the horizon) gains the sky scattered blue; in full light none.
     SnowScene dark;

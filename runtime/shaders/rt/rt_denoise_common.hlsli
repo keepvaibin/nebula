@@ -67,6 +67,22 @@ float denoise_bulge(Texture2D<float4> guides, Texture2D<float4> normals, int2 pi
     return rt_bulge_of(ways[0], ways[1]);
 }
 
+// How the pixel's surface turns over a pixel across and one down (its normal's change), from its neighbours two pixels off; none under what the stored
+// normals can say (kRtTurnLeast), and none beside an edge.
+void denoise_bends(Texture2D<float4> guides, Texture2D<float4> normals, int2 pixel, float4 guide, int2 size, out float3 across, out float3 down) {
+    float3 ways[2] = {float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f)};
+    [unroll] for (int way = 0; way < 2; ++way) {
+        const int2 by = way == 0 ? int2(2, 0) : int2(0, 2);
+        const int2 a = max(pixel - by, int2(0, 0)), b = min(pixel + by, size - 1);
+        if (rt_same_surface_now(guide, guides.Load(int3(a, 0))) && rt_same_surface_now(guide, guides.Load(int3(b, 0)))) {
+            const float3 turn = rt_unoct(normals.Load(int3(b, 0)).rg) - rt_unoct(normals.Load(int3(a, 0)).rg);
+            ways[way] = dot(turn, turn) > kRtTurnLeast * kRtTurnLeast ? turn / float(max(b.x - a.x, b.y - a.y)) : ways[way];
+        }
+    }
+    across = ways[0];
+    down = ways[1];
+}
+
 // How far the surface turns within the pixel, radians: along the way it turns most, by the side it turns least on (a flat face's last pixel
 // before its edge is flat). By the guide alone: with the bulge in one, held through a pass's taps, the pass took a tenth of a millisecond more.
 float denoise_turns(Texture2D<float4> guides, int2 pixel, float4 guide, int2 size) {

@@ -834,6 +834,24 @@ impl Splitter<'_> {
     }
 }
 
+/// Whether a map read by the place is only added to the colour before it: light painted by height or depth, as the heat over Melty
+/// Molten's lava on the domes and steps that stand in it. It is no colour of the thing, as a painted reflection is none: the lava's own
+/// light is there. A map read by the place that is the colour, or that the colour is multiplied by, is a pattern and stays.
+pub fn is_light_by_the_place(m: &MaterialIr, map: u8, coord: u8) -> bool {
+    const TEXEL: u8 = 8;
+    const ZERO: u8 = 15;
+    let constant = |x: u8| matches!(x, 2 | 4 | 6 | 12 | 13 | 14);
+    let mut reads = m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())].iter().filter(|s| s.map == map && s.coord == coord && s.color_in.contains(&TEXEL)).peekable();
+    m.coords.get(usize::from(coord)).is_some_and(|c| c.source == 0)
+        && reads.peek().is_some()
+        && reads.all(|stage| {
+            let [a, b, c, d] = stage.color_in;
+            let laid_over = d == 0 && a == ZERO && (b == TEXEL && constant(c) || c == TEXEL && constant(b));
+            let under_it = d == TEXEL && [a, b, c].iter().any(|&x| x != ZERO) && ![a, b, c].contains(&TEXEL);
+            (laid_over || under_it) && stage.color_op == 0
+        })
+}
+
 fn constant_row(sel: u8, channel: u8) -> Result<Option<Row>, String> {
     Ok(match sel {
         0..=7 => None,
