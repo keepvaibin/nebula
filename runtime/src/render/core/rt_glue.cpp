@@ -3309,6 +3309,7 @@ static bool rt_item_in_air(const NebulaFrameList& list, const NebulaFrameItem& i
 
 void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin) {
     rt_->frame_sprites.clear();
+    rt_->frame_bubble_sprites.clear();
     if (list.instance_rows == nullptr || pass.scene_camera >= walk_cameras_.size()) {
         return;
     }
@@ -3335,9 +3336,11 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
             }
             const std::uint32_t state = registries_.pipeline(item.pipeline).desc.state;
             const core::RtEffect* const effect = core::rt_effect_row(item.source_hash);
-            if ((state & kRtColourWrite) == 0u || (effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced || rt_item_in_air(list, item)))) {
-                continue;  // no colour, or bubbles: traced as spheres (rt_scene_items), which every ray meets
+            if ((state & kRtColourWrite) == 0u) {
+                continue;  // no colour
             }
+            // Bubbles that rt_scene_items may take as spheres, which every ray meets: put aside until it has (keep_left_sprites).
+            const bool spheres = effect != nullptr && effect->bubble && (effect->film || rt_->frame_bubbles_traced || rt_item_in_air(list, item));
             const bool adds = (state & 3u) == NEBULA_BLEND_ADD && (state >> 6u & 15u) == NEBULA_FACTOR_ONE;
             std::uint32_t alpha_mode = 0u, flags = 0u;
             core::RtSpriteLight light;
@@ -3391,7 +3394,11 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 sprite.words[6] = (s.colour_mode & 255u) | look_bits;
                 sprite.words[7] = map;
                 std::copy_n(light.words, 4u, &sprite.words[8]);
-                rt_->frame_sprites.push_back(sprite);
+                if (spheres) {
+                    rt_->frame_bubble_sprites.emplace_back(i, sprite);
+                } else {
+                    rt_->frame_sprites.push_back(sprite);
+                }
             }
         }
     }
@@ -4144,7 +4151,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     // The particles' structure (RtWalk::pose_particles: the mirror sprites as quads facing the eye) in the scene as one
     // item of its own: no mesh the tracer reads, no map, untinted; its instance takes kMaskParticles alone.
     rt_->frame_particles_item = core::RtWalk::kNoParticlesItem;
-    if (!rt_->frame_sprites.empty() && items.size() / core::kRtItemWords < rt::kItemsMost) {
+    if (!(rt_->frame_sprites.empty() && rt_->frame_bubble_sprites.empty()) && items.size() / core::kRtItemWords < rt::kItemsMost) {
         rt_->frame_particles_item = static_cast<std::uint32_t>(items.size() / core::kRtItemWords);
         std::uint32_t words[core::kRtItemWords]{};
         words[1] = kRtItemSurface | kRtItemDynamic;
@@ -6040,7 +6047,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
         items.insert(items.end(), fogs.begin(), fogs.end());
     }
-    // The mirror sprites (rt_mirror_sprites): the head (RtWalk::sprite_head), then kRtSpriteWords each.
+    // The mirror sprites (rt_mirror_sprites, and the bubbles left as sprites): the head (RtWalk::sprite_head), then kRtSpriteWords each.
+    core::RtWalk::keep_left_sprites(rt_->frame_sprites, rt_->frame_bubble_sprites, rt_->frame_clear_draws);
     if (!rt_->frame_sprites.empty()) {
         items.resize((items.size() + 3u) & ~std::size_t{3u});  // on 16 bytes
         in.clip[3] = static_cast<std::uint32_t>(items.size() * 4u);

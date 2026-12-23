@@ -1678,6 +1678,11 @@ public:
         std::uint32_t words[12];
     };
     std::vector<MirrorSprite> frame_sprites;
+    // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
+    // (`traced`: frame_clear_draws) join the mirrors' after all: past kRtBubblesMost bubbles they were in the picture and in no mirror.
+    std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
+                                  const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the
     // largest half side, two spare, then the box every square lies in however it turns (its corner stands sqrt 2 half sides off):
     // its low corner, a spare, its high one, a spare. A ray clear of the box meets none, and asks nothing of the structure.

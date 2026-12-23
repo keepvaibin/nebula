@@ -1413,6 +1413,19 @@ std::array<std::uint32_t, RtWalk::kSpriteHeadWords> RtWalk::sprite_head(const st
     return head;
 }
 
+void RtWalk::keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
+                               const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced) {
+    for (std::size_t from = 0; from < bubbles.size();) {
+        const std::uint32_t draw = bubbles[from].first;
+        const bool left = std::none_of(traced.begin(), traced.end(), [draw](const auto& one) { return one.first == draw; });
+        for (; from < bubbles.size() && bubbles[from].first == draw; ++from) {
+            if (left) {
+                sprites.push_back(bubbles[from].second);
+            }
+        }
+    }
+}
+
 void RtWalk::pose_particles(const RtFrameInput& in, RtFrameReport& report) {
     if (frame_sprites.empty() && !particles_live_) {
         return;  // none now and none to collapse
