@@ -67,6 +67,7 @@ struct RtStageLight {
     float body_rim = 1.0f;     // the cosine of its radius
     float held = 0.0f;         // the share of its saturation the sky's light has given up (rt_white_held)
     float taken = 0.0f;        // the share of the lighting sky a day's sun keeps from bodies (kRtSunToSky); mirrors see it all
+    bool day = false;          // a day's sun under a sky drawn brighter than the stage's least: its shade is never green or warm
 };
 // The share of its saturation the sun's and the sky's light each give up so that a white face stays near white. `sun`:
 // the sun's light on a face square to it (black: none), `sky`: the lighting sky's mean. The sky alone (open shade) has
@@ -80,9 +81,13 @@ struct RtWhiteHeld {
     float sun = 0.0f, sky = 0.0f;  // 0: all of its colour is kept; 1: grey
 };
 [[nodiscard]] RtWhiteHeld rt_white_held(const float sun[3], const float sky[3]) noexcept;
-// By day, what the sun lays on level ground (half way up the sky) over what the sky gives beside it, where that stays
-// over kRtOpenShare: the shade is never under the open stage's floor.
-inline constexpr float kRtSunToSky = 4.5f;
+// By day, the least the sun lays on level ground (half way up the sky) over what the sky gives beside it: bodies take
+// the light of the sky they are seen under, never more than the sun's, so its shadows are half as bright as the ground
+// about them at the most. At 4.5 a sky drawn at 0.55 of white gave 0.22: what faced away from the sun was near black
+// before bright clouds (Honeyhive's hill, Dusty Dune's sand balls).
+inline constexpr float kRtSunToSky = 1.0f;
+// RtStageLight::taken and day as the shaders have them (rt_frame.hlsli g_sun_light.w): 0 no such day, else 1 and the share.
+[[nodiscard]] constexpr float rt_day_word(const RtStageLight& light) noexcept { return light.day ? 1.0f + light.taken : 0.0f; }
 // A particle's colour in one channel where its map reads `map` (particle.hlsl's colour modes). A lamp's light takes the
 // hue at its bright core (the map whole), not the map's mean, where a coloured rim rules: the ghost candles' white
 // flames lit their halls saturated blue.
