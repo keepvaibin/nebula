@@ -1820,9 +1820,9 @@ PhantomBonfireExtinguish00	smoke, steam or dust	0	steady
 PhantomBonfireExtinguish01	smoke, steam or dust	0	steady
 PhantomBonfireExtinguish02	smoke, steam or dust	0	steady
 PhantomBonfireExtinguish03	smoke, steam or dust	0	steady
-PhantomCandlestand00	fire or lava	250	flicker
-PhantomCandlestand01	fire or lava	250	flicker
-PhantomCandlestand02	fire or lava	500	flicker
+PhantomCandlestand00	fire or lava	60	flicker
+PhantomCandlestand01	fire or lava	60	flicker
+PhantomCandlestand02	fire or lava	120	flicker
 PhantomCandlestandRed00	fire or lava	250	flicker
 PhantomCandlestandRed01	fire or lava	500	flicker
 PhantomCandlestandRed02	fire or lava	500	flicker
