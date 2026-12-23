@@ -574,6 +574,17 @@ float3 fall_light(float3 at, float3 n, float3 sun_lit, float3 lamps, out float3 
     froth = max(sun_lit, round_) * (0.5f + 0.5f * max(facing, 0.0f)) + sky + lamps;
     return sun_lit * (max(facing, 0.0f) + kFoamThroughShare * max(-facing, 0.0f)) + max(front, 0.0f) + kFallBackShare * max(back, 0.0f) + lamps;
 }
+// Water racing down a slide's track is full of air: kSlideAir of what one sees of it is that white water, seen through the water about it, in the
+// light cyan the game gives the track (the middle of Loopdeeswoop's drop, 102 227 255), the rest the look through. It is lit, never its own lamp:
+// by the sun from every side as a fall's froth is (fall_light) and the brighter side's sky, gathered by the track's own waves (`net`) as over a floor
+// kSlideNet down: the ripples show in it as small light and dark flecks. Clear alone, it was as dark as whatever sky stood under it.
+static const float kSlideAir = 0.5f, kSlideNet = 120.0f;
+static const float3 kSlideBody = float3(0.10f, 0.80f, 0.95f);
+float3 slide_water(float3 through, float3 n, float3 sun_v, float net) {
+    const float3 sun = max(g_sun_light.rgb, 0.0f) * (max(sun_v, kFrothRoundShade) * (0.5f + 0.5f * max(dot(n, rt_sun_about(n)), 0.0f)));
+    const float3 sky = max(max(rt_sky_about(n), rt_sky_about(-n)), 0.0f);
+    return lerp(through, kSlideBody * (sun + sky) * net, kSlideAir);
+}
 static const float kFallFootShare = 0.25f, kFallFootFade = 2.0f;  // a fall's foot (transmit_pixel): its share of the drop, its sheets
 // The sheet's last kFallFootTaper of its impact (rt_waves.hlsli kFallImpactShare) thins to nothing at its foot, the
 // receiving water's surface (water_pak.cpp rt_fall_meets_water): what runs on under the water is none of the fall's.
@@ -867,7 +878,7 @@ bool water_shows_mover(float3 place, float3 look, float3 drawn) {
 // The still surface's normal at a pixel of water, toward the eye: with none of the waves over it.
 float3 water_still(int2 px, uint at, float3 place, float3 look) {
     const uint ring = rt_item_ring(at);
-    const float3 still = ring != 0u ? rt_ring_normal(ring, place) : rt_unoct(g_shape.Load(int3(px, 0)));
+    const float3 still = ring != 0u ? ring_still(ring, place) : rt_unoct(g_shape.Load(int3(px, 0)));
     return dot(still, look) < 0.0f ? still : -still;
 }
 
@@ -889,6 +900,11 @@ float3 water_bend_face(int2 px, uint at, RtSurface s, float3 look, float3 n, flo
         return n;
     }
     const uint ring = rt_item_ring(at);
+    // Under a slide's track there is no bed to fold, but the open sky: every wave the pixel draws bends the look. By the throw to what lies
+    // behind it, without end, none was left, and Loopdeeswoop's drop was a clear pane with the sky's blue in hard blocks.
+    if (ring_is_slide(ring)) {
+        return n;
+    }
     const float3 up = water_still(px, at, s.at, look);
     const float3 at_world = rt_wave_world(s.at);
     const float3 drawn = place_at(px);
@@ -1487,7 +1503,13 @@ void transmit_pixel(uint3 id, bool lone) {
                     // A channel's water over the open is no sea without a floor: on, out by its flat underside, to what lies below. Ended
                     // as deep water, Sea Slide's ring past its sand was one flat teal and Loopdeeswoop's course a flat slate, whatever
                     // sky stood under them.
-                    const float3 still = rt_ring_normal(rt_item_ring(at), s.at), up = dot(still, look) < 0.0f ? still : -still;
+                    // A look that went straight in for a thing that moves behind the water (water_shows_mover) and met nothing solid: what the game
+                    // moves behind a slide's track lies behind its whole drop. Straight in and bent on the way out, the drop was one great lens
+                    // without a wave, the sky's blue in hard blocks and a torn edge past the turn. By the waves both ways, as everywhere else on it.
+                    if (straight && ring_is_slide(rt_item_ring(at))) {
+                        dir = refract(look, n, 1.0f / c_ior);
+                    }
+                    const float3 still = ring_still(rt_item_ring(at), s.at), up = dot(still, look) < 0.0f ? still : -still;
                     way = kTubeDepth / max(-dot(dir, up), 0.25f);
                     from = s.at + dir * way;
                     const float3 bent = refract(dir, up, c_ior);
@@ -1912,6 +1934,15 @@ void transmit_pixel(uint3 id, bool lone) {
             t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);
             if (!rt_eye_under() && ring_on_rail(rt_item_ring(at))) {
                 t = channel_water(t, seen);
+                if (ring_is_slide(rt_item_ring(at))) {
+#if RT_TRANSMIT_REFERENCE
+                    const float net = 1.0f;
+#else
+                    const float net = bed_caustic(s.at, water_still(int2(id.xy), at, s.at, look), kSlideNet, sea_water(rt_item_ring(at), g_items.Load(at + 60u), kSlideNet),
+                                                  -s.at.z * sea_drawn_angle(), 0.0f);
+#endif
+                    t = slide_water(t, n, sun_v, net);
+                }
             }
             // Thin over ground, its surface goes (rt_clear.hlsl lays the white water over it whole): the same way that
             // colours it. Never to nothing here, so the white water of a shore's last units still has a pixel to lie on.
