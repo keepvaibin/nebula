@@ -731,6 +731,8 @@ inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
 inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
 // The frame's items hold a bubble only a ray finds (rt_items_hold_bubbles): a ray bent into water looks for one on its way.
 inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
+// RtFrameInput::pass_counts (rt_common.hlsli kRtPassCounts).
+inline constexpr std::uint32_t kRtPassCounts = 1u << 29u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
@@ -1291,6 +1293,10 @@ struct RtFrameInput {
     // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
     // counters' bins.
     bool count_items = false;
+    // The passes' log-only counters (--diagnostics rt-frame-counts, and with rt-items): the named and the sky's pixels, the
+    // clear layer's, the darkened, the record's colour and the landing cue's (rt_primary_vis, rt_surface, rt_apply). Without
+    // it no pass counts them: at native 4K they cost 0.4 to 0.7 ms a picture (audit S2).
+    bool pass_counts = false;
     // The tracer's signals measured (--diagnostics rt-signals), and one shown alone (rt-signal-*: its number, rt_signals.hlsl
     // kSignal*; 0 none) at a stage. Neither: no pass of theirs is planned.
     bool signals = false;

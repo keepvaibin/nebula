@@ -591,7 +591,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     float cue = 1.0f;
     if ((g_more.z & 8192u) != 0u) {
         cue = landing_cue(pixel.xy, smooth_, dot(v, kLuminance));
-        rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
+        [branch] if ((g_more.z & kRtPassCounts) != 0u) {
+            rt_count_sum(33u, cue < 1.0f ? 1u : 0u);  // pixels under the landing cue
+        }
     }
     const float3 colour = rt_lin(base.rgb);
     // The sun on a face square to it, and what the body shows of it (its fur's strands between the sun and the skin).
@@ -658,12 +660,17 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float4 air = air_traced ? rt_air_seen(g_scatter, g_wrap, float2(pixel.xy) + 0.5f, -seen_at.z) : float4(0.0f, 0.0f, 0.0f, 1.0f);
         shaded = rt_eye_medium(shaded, air, air_traced, seen_at);
     }
-    rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
-    rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
+    [branch] if ((g_more.z & kRtPassCounts) != 0u) {
+        rt_count_sum(32u, dot(light + square * saturate(turned), kLuminance) < 0.98f ? 1u : 0u);  // pixels the traced light darkens
+        rt_count_sum(34u, base.a > 0.5f ? 0u : 1u);                             // pixels shaded on the record's colour
+    }
     // The one fog is the traced medium (rt_eye_medium): the game's own, a flat colour laid over the finished picture, is not.
     float3 shown = rt_tone(shaded);
     // pixels whose light or colour is not finite (a NaN or an infinity; apply_put's rt_finite shows them black)
-    rt_count_sum(52u, rt_is_finite(light) && rt_is_finite(shown) ? 0u : 1u);
+    // Always counted, at no cost in a sound frame: only such a pixel writes the counter.
+    [branch] if (!(rt_is_finite(light) && rt_is_finite(shown))) {
+        InterlockedAdd(g_counters[52u], 1u);
+    }
     // Matter Splatter's glow along the paint's edge, on a map part the paint shows (kItemClipped): the game lays its
     // blurred edge picture over the frame in the edge colour at the colour's alpha times the picture's (image_effect.hlsl
     // mode 5), then fills over everything else, so the glow stays on the parts shown, toward the paint's border and

@@ -229,6 +229,8 @@ static const uint kRtHasWater = 1u << 26u;
 static const uint kRtHasPaint = 1u << 27u;
 // The frame's items hold a bubble only a ray finds (rt_walk.h kRtHasBubbles): a ray bent into water looks for one on its way.
 static const uint kRtHasBubbles = 1u << 28u;
+// The log-only counters are read this frame (rt_walk.h kRtPassCounts; --diagnostics rt-frame-counts, rt-items).
+static const uint kRtPassCounts = 1u << 29u;
 static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
