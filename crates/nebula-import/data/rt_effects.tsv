@@ -7,6 +7,8 @@
 # screen's counters and pointer star (class "mark, emote or screen"), the dust motes (smoke, steam or dust) and
 # every motion streak (a speed line, not a glow) are 0; the shell's search light (KouraSearchLight00) 50, a
 # headlight under water, not a searchlight's 600 (L-MTL-shell 2.11x).
+# The manta ray's splashes (SurfRay*Splash*) are water, no light: by the name "Ray" seven of them were beams of 600
+# and glowed about the surfer.
 # AAA (12-10): no effect is left out. The 1877 alpha-blended emitters once "not added to the picture" each have a
 # class: a fire sprite (mr_Fireanim00, mr_fire0x, mk_fire, IP2_otafire, mr_lava01) a fire's light even in an effect
 # named smoke (a burning machine's flames); a glow, flash, sparkle, star, ring, thunder or beam sprite at its class's
@@ -2868,15 +2870,15 @@ SuperSpinDriverShootSmoke01	smoke, steam or dust	0	steady
 SuperSpinDriverShootSmoke02	smoke, steam or dust	0	steady
 SurfRaySplash00	water	0	steady
 SurfRaySplash01	water	0	steady
-SurfRaySplash02	beam or laser	600	steady
-SurfRaySwimDashSplash00	beam or laser	600	steady
-SurfRaySwimDashSplash01	beam or laser	600	steady
-SurfRaySwimDashSplash02	beam or laser	600	steady
+SurfRaySplash02	water	0	steady
+SurfRaySwimDashSplash00	water	0	steady
+SurfRaySwimDashSplash01	water	0	steady
+SurfRaySwimDashSplash02	water	0	steady
 SurfRaySwimDashSplash03	water	0	steady
 SurfRaySwimSplash00	water	0	steady
-SurfRaySwimSplash01	beam or laser	600	steady
-SurfRaySwimSplash02	beam or laser	600	steady
-SurfRaySwimSplash03	beam or laser	600	steady
+SurfRaySwimSplash01	water	0	steady
+SurfRaySwimSplash02	water	0	steady
+SurfRaySwimSplash03	water	0	steady
 SurfRaySwimSplash04	water	0	steady
 SwimShellBubble00	water	0	steady
 SwimShellBubble01	water	0	steady
