@@ -634,19 +634,19 @@ fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Fa
 /// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
 /// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
 fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool) -> Colour {
-    colour_over(art, material, level, over, based, lit, pictured, None)
+    colour_over(art, &[], material, level, over, based, lit, pictured, None)
 }
 
 /// `colour_over` for a material with dark paint on its corners (PAINT_DARK). A record that reads no corner colour holds
 /// the paint's mean as its own colour and loses the gains that take it out: the surface stands near black. So it is
 /// found again among the forms that read the corners' colour, and that one is taken where it is nearly as near its art.
 #[allow(clippy::too_many_arguments)]
-fn colour_painted(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, painted: bool, made: Option<&FinishedMap>) -> Colour {
-    let free = colour_over(art, material, level, over, based, lit, pictured, made);
+fn colour_painted(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, painted: bool, made: Option<&FinishedMap>) -> Colour {
+    let free = colour_over(art, others, material, level, over, based, lit, pictured, made);
     if !painted || free.art.vertex_on_map || free.art.vertex_on_base {
         return free;
     }
-    let held = colour_over_forms(art, material, level, over, based, lit, pictured, made, true);
+    let held = colour_over_forms(art, others, material, level, over, based, lit, pictured, made, true);
     if held.fit.off <= free.fit.off + PAINT_WORTH { held } else { free }
 }
 
@@ -669,21 +669,25 @@ const MADE_PAIR: (u8, u8) = (u8::MAX, u8::MAX);
 
 /// `colour_of`; with `made` the one map is that picture.
 #[allow(clippy::too_many_arguments)]
-fn colour_over(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
-    colour_over_forms(art, material, level, over, based, lit, pictured, made, false)
+fn colour_over(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
+    colour_over_forms(art, others, material, level, over, based, lit, pictured, made, false)
 }
 
 /// `colour_over`; with `corners` only the forms that read the corners' colour over the map and whatever stands beside it.
+/// `others`: the material with each other picture the game gives its map (Written::swapped). The one line is found over them all:
+/// over the file's alone, a dark red one, the white egg of Good Egg's boss, which the game shows by another, was salmon.
 #[allow(clippy::too_many_arguments)]
-fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>, corners: bool) -> Colour {
-    let (points, _) = art.points(material, FIT_POINTS);
+fn colour_over_forms(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>, corners: bool) -> Colour {
+    let arts: Vec<Art> = std::iter::once(art.m).chain(if made.is_some() { &[] } else { others }).map(|m| Art { laid: art.laid, m, split: art.split }).collect();
+    let (own, _) = art.points(material, FIT_POINTS);
+    let points: Vec<(usize, super::debake_map::At, &Art)> = arts.iter().flat_map(|a| own.iter().map(move |(shape, at)| (*shape, *at, a))).collect();
     let first = |c: [f64; 4]| [c[0], c[1], c[2]];
     let mut maps = BTreeSet::new();
     art.split.art[..3].iter().for_each(|&id| art.split.full.maps(id, &mut maps));
     let maps: BTreeSet<(u8, u8)> = if made.is_some() { BTreeSet::from([MADE_PAIR]) } else { maps.into_iter().map(|f| (f.map, f.coord)).collect() };
     let both: Vec<(V3, V3)> = points
         .iter()
-        .map(|(shape, at)| {
+        .map(|(shape, at, art)| {
             let (held, open) = match made {
                 Some(m) if m.plan.still => m.plan.seen(art, *shape, at, m.swap),
                 _ => art.shown_with(*shape, at, false, made.and_then(|m| m.swap)),
@@ -703,7 +707,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     let opened: Vec<V3> = both.iter().zip(&shown).map(|(b, s)| if b.1.iter().any(|&v| v > 1.0) { b.1.map(|v| v / over * by) } else { *s }).collect();
     let vertex: Vec<V3> = points
         .iter()
-        .map(|(shape, at)| {
+        .map(|(shape, at, art)| {
             let mut sum = [0.0; 3];
             for (&v, share) in at.corner.iter().zip(at.share) {
                 let own = first(art.colours(&art.laid.meshes[*shape], v)[0]);
@@ -715,10 +719,11 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     let whole = target.iter().map(|t| luma(*t)).sum::<f64>().max(1e-9);
     let texels_of = |(map, coord): (u8, u8)| -> Vec<V3> {
         if let Some(m) = made {
-            return points.iter().map(|(shape, at)| first(m.picture.at(m.plan.place(art.laid, *shape, at), m.plan.wrap))).collect();
+            return points.iter().map(|(shape, at, _)| first(m.picture.at(m.plan.place(art.laid, *shape, at), m.plan.wrap))).collect();
         }
-        let picture = art.laid.picture(art.m, map);
-        let read = |(shape, at): &(usize, super::debake_map::At)| picture.map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)));
+        let read = |(shape, at, art): &(usize, super::debake_map::At, &Art)| {
+            art.laid.picture(art.m, map).map_or([1.0; 3], |(p, wrap)| first(p.at(art.coordinate(*shape, coord, at), wrap)))
+        };
         points.iter().map(read).collect()
     };
     let slot_of = |(map, coord): (u8, u8)| {
@@ -1278,7 +1283,7 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         let painted = paint_is_dark(&clean[i], model, &m.name);
         // A mask opened: its cleaning was worked out with the mask shut, so the art is taken as it is.
         let (level, over) = if opened.is_some() { (0.0, 1.0) } else { (clean[i].level, clean[i].over) };
-        let colour = colour_painted(&Art { laid, m, split }, i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
+        let colour = colour_painted(&Art { laid, m, split }, &written.swapped(model, m, ir.textures.len()), i, level, over, based, albedo_range(substance).is_some(), shows_pictures(substance.family), painted, None);
         // A row's own colour stands in the place of the art's gain and base. A review row's is a tint: the picture the art
         // draws stays under it (Gearmo's face, a window's frame), and an art with none is that one colour. A signature's
         // albedo= is a flat colour, its picture left out. The art lays its light out as it does its colour: one map is both.
@@ -1538,7 +1543,7 @@ impl Gathered {
             let pictured = shows_pictures(substance.family);
             let mut skip = |why: Option<finished::Why>| self.unfinished.push((model.to_string(), one.material, one.fit.off, apart, why));
             // A surface whose colour a row gives keeps it.
-            let was = colour_painted(&art, i, level, over, based, lit, pictured, one.painted, None);
+            let was = colour_painted(&art, &written.swapped(model, m, laid.ir.textures.len()), i, level, over, based, lit, pictured, one.painted, None);
             if one.surface.art != was.art {
                 skip(Some(finished::Why::RowColour));
                 continue;
@@ -1558,7 +1563,7 @@ impl Gathered {
             let texels = plan.draw(&art, i, over, lit, swap, (cut != NO_TEXTURE).then_some(cut as u8));
             let picture = Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels);
             let source = FinishedMap { plan: &plan, picture: &picture, swap };
-            let colour = colour_painted(&art, i, level, over, based, lit, pictured, one.painted, Some(&source));
+            let colour = colour_painted(&art, &[], i, level, over, based, lit, pictured, one.painted, Some(&source));
             let better = still || colour.fit.off < one.fit.off - FINISH_GAIN || (apart > FINISH_APART && colour.fit.off <= one.fit.off + FINISH_GAIN);
             let record = if better && colour.fit.map { super::texture::made_record(plan.size[0], plan.size[1], picture.texels.clone()).ok() } else { None };
             let Some(record) = record else {
@@ -1594,7 +1599,7 @@ impl Gathered {
             let based = one.surface.metalness == 0.0 || one.surface.f0_from_art;
             let pictured = shows_pictures(substance.family);
             // A surface whose colour a row gives keeps it.
-            if one.surface.art != colour_painted(&art, i, *level, *over, based, true, pictured, one.painted, None).art {
+            if one.surface.art != colour_painted(&art, &written.swapped(model, m, laid.ir.textures.len()), i, *level, *over, based, true, pictured, one.painted, None).art {
                 continue;
             }
             let choices = tint_choices(laid, m, split, one, pictured);
@@ -2463,6 +2468,45 @@ pub(super) mod tests {
             }
             assert!(!lost(Family::Water, None, false));
         }
+    }
+
+    /// A map a pattern clip gives other pictures is fitted over them all. The boss's egg of Good Egg has a dark red one in its
+    /// file, whose green the program cuts to nothing; the game shows it a white one, and its record made that salmon.
+    #[test]
+    fn a_swapped_picture_keeps_its_hue() {
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::clip::{ClipIr, Target, Track, KIND_PATTERN};
+        use super::super::debake_map::Picture;
+        let (mut ir, _, mesh, posed) = ball(&asset("egg", [[255; 3]; 2], |_| 1.0, "bone", ""));
+        let checks = |dark: [u8; 3], light: [u8; 3]| Picture::new(16, 16, (0..256).map(|n| if (n / 4 + n / 64) % 2 == 0 { dark } else { light }).map(|[r, g, b]| [r, g, b, 255]).collect());
+        ir.textures.push(ir.textures[0].clone());
+        let m = &mut ir.materials[0];
+        m.name = "Shell".into();
+        m.stages[0].color_in = [15, 12, 8, 2]; // register 0 and the map: a grey step down
+        m.registers[0] = [-60, -60, -60, 0];
+        m.textures = vec![0, 1];
+        let mut written = Written::default();
+        let named = |indices| ClipIr {
+            kind: KIND_PATTERN,
+            tracks: vec![Track { count: 2, at: 0, ..Track::default() }],
+            targets: vec![Target { name: b"Shell".to_vec(), material: 0, slot: 0, center: [0.0; 3] }],
+            indices,
+            ..ClipIr::default()
+        };
+        written.add_moves("/ObjectData/Egg.arc/Egg/Vs1.btp", &named(vec![0, 1]));
+        let laid = Laid { ir: &ir, pictures: vec![Some(checks([110, 60, 55], [215, 60, 50])), Some(checks([235, 235, 225], [120, 120, 110]))], meshes: vec![mesh], posed: vec![posed] };
+        let m = &ir.materials[0];
+        let split = art_split::split(m).unwrap();
+        let art = Art { laid: &laid, m, split: &split };
+        let others = written.swapped("egg", m, 2);
+        assert_eq!((others.len(), others[0].textures[0], written.swapped("egg", m, 1).len(), written.swapped("nut", m, 2).len()), (1, 1, 0, 0));
+        let white = |others: &[model_ir::MaterialIr]| {
+            let own = colour_painted(&art, others, 0, 0.0, 1.0, true, true, true, false, None).art;
+            [0, 1, 2].map(|k: usize| own.gain[k] * [0.922, 0.922, 0.882][k] + own.base[k])
+        };
+        let (alone, all) = (white(&[]), white(&others));
+        assert!(alone[1] < 0.5 * alone[0], "by the file's picture alone the white turns red: {alone:?}");
+        assert!((all[1] - all[0]).abs() < 0.08 && all[2] > 0.85 * all[0] && all[0] > 0.5, "white, as the game shows it: {all:?}");
     }
 
     /// A record keeps the map that fits its art best, and says which coordinate reads it where the stages' first colour is read through
