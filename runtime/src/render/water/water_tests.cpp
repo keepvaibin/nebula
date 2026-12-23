@@ -994,7 +994,7 @@ void test_o9_o10_plan() {
 // ---------------------------------------------------------------------------------------------------------------
 // NFLD v2: the cook's golden bytes (crates/nebula-import/tests/fluid_pack_tests.rs golden()) read in place.
 
-const unsigned char kGolden[] = {
+alignas(16) const unsigned char kGolden[] = {
 #include "water_pak_golden.inc"
 };
 
