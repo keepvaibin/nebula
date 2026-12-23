@@ -660,7 +660,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     };
     let slot_of = |(map, coord): (u8, u8)| {
         if let Some(m) = made {
-            return texture_slot(0, 0, m.plan.wrap);
+            return m.plan.slot();
         }
         let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
         texture_slot(u32::from(map), source.saturating_sub(4).min(7), art.laid.picture(art.m, map).map_or([1, 1], |p| p.1))
@@ -819,20 +819,24 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
 
     let finished = named.filter(|n| n[1] & !0xFF == finished::MADE_MARK);
     let picture_of_its_own = match (finished, cooked) {
-        (Some(n), Some(c)) => {
-            let plan = finished::plan(laid, material, split, rt_measure::base_coordinate(m), finished::Moves::default()).ok()?;
-            let cleaned = c.cleaned.as_ref().and_then(|(texture, texels)| {
-                let drawn = laid.pictures.get(*texture as usize)?.as_ref()?;
-                Some((*texture, Picture::new(drawn.width, drawn.height, texels.clone())))
-            });
-            let cut = c.made.surface.texture[0] & NO_TEXTURE;
-            let texels = plan.draw(&cooks, material, c.over, lit, cleaned.as_ref().map(|(t, p)| (*t, p)), (cut != NO_TEXTURE).then_some(cut as u8));
-            let record = super::texture::made_record(plan.size[0], plan.size[1], texels.clone()).ok()?;
-            if long(&record, 32) != n[0] {
-                return None;
-            }
-            Some((Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels), plan, cleaned.is_some()))
-        }
+        (Some(n), Some(c)) => Some(
+            // A still picture's row is not at hand here: the plan that makes the record's picture is the one.
+            [false, true].into_iter().find_map(|still| {
+                let moves = finished::Moves { still, ..Default::default() };
+                let plan = finished::plan(laid, material, split, rt_measure::base_coordinate(m), moves).ok()?;
+                let cleaned = c.cleaned.as_ref().and_then(|(texture, texels)| {
+                    let drawn = laid.pictures.get(*texture as usize)?.as_ref()?;
+                    Some((*texture, Picture::new(drawn.width, drawn.height, texels.clone())))
+                });
+                let cut = c.made.surface.texture[0] & NO_TEXTURE;
+                let texels = plan.draw(&cooks, material, c.over, lit, cleaned.as_ref().map(|(t, p)| (*t, p)), (cut != NO_TEXTURE).then_some(cut as u8));
+                let record = super::texture::made_record(plan.size[0], plan.size[1], texels.clone()).ok()?;
+                if long(&record, 32) != n[0] {
+                    return None;
+                }
+                Some((Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels), plan, cleaned.is_some()))
+            })?,
+        ),
         (Some(_), None) => return None,
         (None, _) => None,
     };
@@ -1227,7 +1231,10 @@ impl Gathered {
             });
             let swap = cleaned.as_ref().map(|(t, p)| (*t, p));
             let apart = swap.map_or(0.0, |s| finished::cleaned_apart(&art, i, s));
-            if one.fit.off <= FINISH_OFF && apart <= FINISH_APART {
+            // Its row asks for one still picture of its layers (art=still): made whatever the record's distance, and
+            // the cook stops where it cannot be.
+            let still = tables.materials.row(one.signature, model, &m.name).is_some_and(|r| r.set.art_still);
+            if !still && one.fit.off <= FINISH_OFF && apart <= FINISH_APART {
                 continue;
             }
             let based = one.surface.metalness == 0.0 || one.surface.f0_from_art;
@@ -1240,9 +1247,13 @@ impl Gathered {
                 skip(Some(finished::Why::RowColour));
                 continue;
             }
-            let plan = match finished::plan(laid, i, split, rt_measure::base_coordinate(m), written.moves(file, &m.name)) {
+            let moves = if still { finished::Moves { still, ..Default::default() } } else { written.moves(file, &m.name) };
+            let plan = match finished::plan(laid, i, split, rt_measure::base_coordinate(m), moves) {
                 Ok(plan) => plan,
                 Err(why) => {
+                    if still {
+                        self.unknown.get_or_insert(format!("art=still on {model}/{}: no one still picture ({why:?})", m.name));
+                    }
                     skip(Some(why));
                     continue;
                 }
@@ -1252,9 +1263,12 @@ impl Gathered {
             let picture = Picture::new(plan.size[0] as usize, plan.size[1] as usize, texels);
             let source = FinishedMap { plan: &plan, picture: &picture, swap };
             let colour = colour_painted(&art, i, level, over, based, lit, pictured, one.painted, Some(&source));
-            let better = colour.fit.off < one.fit.off - FINISH_GAIN || (apart > FINISH_APART && colour.fit.off <= one.fit.off + FINISH_GAIN);
+            let better = still || colour.fit.off < one.fit.off - FINISH_GAIN || (apart > FINISH_APART && colour.fit.off <= one.fit.off + FINISH_GAIN);
             let record = if better && colour.fit.map { super::texture::made_record(plan.size[0], plan.size[1], picture.texels.clone()).ok() } else { None };
             let Some(record) = record else {
+                if still {
+                    self.unknown.get_or_insert(format!("art=still on {model}/{}: the record holds no map", m.name));
+                }
                 skip(None);
                 continue;
             };

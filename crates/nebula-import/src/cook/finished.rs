@@ -13,6 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The longest side of a made picture.
 pub const MOST: u32 = 1024;
 
+/// The most tiles of the first coordinate a still picture (`art=still`) spans a way, and its longest side.
+pub const MOST_TILES: u32 = 8;
+const MOST_STILL: u32 = 2048;
+
 /// Vertex alphas no further apart than this are one number, which plan.draw takes at its mean.
 const ALPHA_ONE: f64 = 0.03;
 
@@ -53,6 +57,9 @@ pub enum Why {
     Repeat,
     /// A row of the tables gives the surface its colour (pbr_pack.rs finish).
     RowColour,
+    /// `art=still`: a layer is not the first coordinate's times a ratio p/q with q at most MOST_TILES, a way each by
+    /// itself and one way only past 1.
+    Ratio,
 }
 
 /// A coordinate's matrix as `q -> [a q.x + b q.y + c, d q.x + e q.y + f]`.
@@ -104,6 +111,9 @@ fn matrix_of(m: &MaterialIr, coord: u8) -> Option<Affine> {
 pub struct Moves {
     pub matrices: u16,
     pub maps: u16,
+    /// The material's row says `art=still`: its layers are laid where the file has them, what moves them dropped, and
+    /// the picture spans as many tiles of the first coordinate as they need to repeat.
+    pub still: bool,
 }
 
 /// A layer of a picture: a map read, and where on its texture a place of the picture lies.
@@ -123,6 +133,8 @@ pub struct Plan {
     pub size: [u32; 2],
     /// The material's map numbers that go in.
     pub sources: u8,
+    /// The tiles of the first coordinate the picture spans, across and down: 1 but for a still picture.
+    pub tiles: [u32; 2],
 }
 
 /// The maps a material's colour reads, and its alpha where its cover reads that.
@@ -175,6 +187,7 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
         0 => SAME,
         c => matrix_of(m, c - 1).ok_or(Why::Matrix)?,
     };
+    let mut base = base;
     let from_base = inverse(&base).ok_or(Why::Matrix)?;
     let mut layers = Vec::new();
     let mut sources = 0u8;
@@ -189,6 +202,27 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
         let own = matrix_of(m, coord).ok_or(Why::Matrix)?;
         layers.push(Layer { map, coord, to: after(&own, &from_base) });
         sources |= 1u8.checked_shl(u32::from(map)).unwrap_or(0);
+    }
+    // A still picture: each layer's step over the picture is a ratio p/q of the first coordinate's, so q tiles of it
+    // hold every layer a whole number of times. Bricks once and arrows at 0.8 of a tile: five tiles down.
+    let mut tiles = [1u32; 2];
+    if moves.still {
+        for a in 0..2 {
+            if layers.iter().any(|l| l.to[1 - a][a].abs() > 1e-6) {
+                return Err(Why::Ratio);
+            }
+            let whole = |q: u32| layers.iter().all(|l| near_whole(l.to[a][a] * f64::from(q), 1.0).is_some_and(|n| n != 0.0));
+            tiles[a] = (1..=MOST_TILES).find(|&q| whole(q)).ok_or(Why::Ratio)?;
+        }
+        // The record says one way's tiles (slot).
+        if tiles[0] > 1 && tiles[1] > 1 {
+            return Err(Why::Ratio);
+        }
+        for a in 0..2 {
+            let q = f64::from(tiles[a]);
+            base[a] = base[a].map(|v| v / q);
+            layers.iter_mut().for_each(|l| (0..2).for_each(|k| l.to[k][a] *= q));
+        }
     }
     // A coordinate the console scales by one map's size and reads in another's: the made picture is laid without that.
     let mut sizes = BTreeMap::<u8, BTreeSet<(usize, usize)>>::new();
@@ -214,7 +248,7 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
     let moved = |coord: u8| writes(place(coord).1);
     let swapped = layers.iter().any(|l| l.map < 16 && moves.maps >> l.map & 1 != 0);
     let with_base = |coord: u8| base_coord != 0 && place(coord) == place(base_coord - 1);
-    if swapped || layers.iter().any(|l| moved(l.coord) && !with_base(l.coord)) || (base_coord != 0 && moved(base_coord - 1) && !layers.iter().all(|l| with_base(l.coord))) {
+    if !moves.still && (swapped || layers.iter().any(|l| moved(l.coord) && !with_base(l.coord)) || (base_coord != 0 && moved(base_coord - 1) && !layers.iter().all(|l| with_base(l.coord)))) {
         return Err(Why::Moving);
     }
     // Where the mesh runs, in the picture's coordinate.
@@ -265,10 +299,11 @@ pub fn plan(laid: &Laid, material: usize, split: &Split, base_coord: u8, moves: 
         for l in &layers {
             let Some((p, _)) = laid.picture(m, l.map) else { continue };
             let texels = (l.to[0][a] * p.width as f64).hypot(l.to[1][a] * p.height as f64);
-            size[a] = size[a].max((texels.ceil().clamp(1.0, f64::from(MOST)) as u32).next_power_of_two().min(MOST));
+            let most = if moves.still { MOST_STILL } else { MOST };
+            size[a] = size[a].max((texels.ceil().clamp(1.0, f64::from(most)) as u32).next_power_of_two().min(most));
         }
     }
-    Ok(Plan { layers, base, wrap, size, sources })
+    Ok(Plan { layers, base, wrap, size, sources, tiles })
 }
 
 /// A texture read between its four nearest texels, wrapped as it is (0 clamp, 1 repeat, 2 mirror).
@@ -304,6 +339,18 @@ fn between(p: &Picture, uv: [f64; 2], wrap: [u8; 2]) -> [f64; 4] {
 }
 
 impl Plan {
+    /// The record's word for the picture, its map number left 0. A way spanning several tiles of the coordinate says
+    /// wrap 3, and the coordinate's bits how many, less one (rt_shade.hlsli rt_map reads it over that many).
+    pub fn slot(&self) -> u32 {
+        let (mut wrap, mut tiles) = (self.wrap, 1);
+        for a in 0..2 {
+            if self.tiles[a] > 1 {
+                (wrap[a], tiles) = (3, self.tiles[a]);
+            }
+        }
+        super::super::materials_table::texture_slot(0, (tiles - 1) as u8, wrap)
+    }
+
     /// Where on the picture a point of a shape lies.
     pub fn place(&self, laid: &Laid, shape: usize, at: &At) -> [f64; 2] {
         let mesh = &laid.meshes[shape];
@@ -456,12 +503,12 @@ mod tests {
         assert_eq!(why(&square(3.0, 1.5), Moves::default()), Some(Why::Repeat), "one and a half tiles a tile, past the picture");
         assert_eq!(why(&square(3.0, 1.97), Moves::default()), None, "near enough two tiles a tile: laid at two");
         assert_eq!(why(&square(1.0, 1.5), Moves::default()), None, "the same within one tile: the picture stops at its edges");
-        assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 1, maps: 0 }), Some(Why::Moving), "one layer scrolls over the other");
-        assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 0, maps: 2 }), Some(Why::Moving), "a layer's texture is swapped");
+        assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 1, maps: 0, still: false }), Some(Why::Moving), "one layer scrolls over the other");
+        assert_eq!(why(&square(1.0, 2.0), Moves { matrices: 0, maps: 2, still: false }), Some(Why::Moving), "a layer's texture is swapped");
         let mut own = square(1.0, 2.0);
         (own.materials[0].coords[1].matrix, own.materials[0].matrices[0].slot) = (1, 1);
         assert_eq!(why(&own, Moves::default()), None);
-        assert_eq!(why(&own, Moves { matrices: 1, maps: 0 }), Some(Why::Moving), "a clip gives the first layer's coordinate a matrix");
+        assert_eq!(why(&own, Moves { matrices: 1, maps: 0, still: false }), Some(Why::Moving), "a clip gives the first layer's coordinate a matrix");
         let mut second = square(1.0, 2.0);
         second.materials[0].coords[1].source = 5;
         assert_eq!(why(&second, Moves::default()), Some(Why::OtherSet));
@@ -474,6 +521,28 @@ mod tests {
         assert_eq!(why(&mixed, Moves::default()), None, "one alpha at every corner");
         mixed.arrays.colors[0][0] = 0xFFFF_FF40;
         assert_eq!(why(&mixed, Moves::default()), Some(Why::VertexBlend));
+    }
+
+    /// A still picture holds a layer that scrolls at 0.8 of the other's step: five tiles down hold both, four times
+    /// and five.
+    #[test]
+    fn a_still_picture_spans_the_tiles_its_layers_need() {
+        let mut ir = square(4.0, 1.0);
+        ir.materials[0].matrices[0].scale = [1.0, 0.8];
+        let laid = Laid::new(&ir).unwrap();
+        let split = art_split::split(&ir.materials[0]).unwrap();
+        let art = Art { laid: &laid, m: &ir.materials[0], split: &split };
+        let scrolls = Moves { matrices: 1, maps: 0, still: false };
+        assert!(plan(&laid, 0, &split, 0, scrolls).is_err(), "without the row's key no one picture holds it");
+        let plan = plan(&laid, 0, &split, 0, Moves { matrices: 1, maps: 0, still: true }).unwrap();
+        assert_eq!((plan.tiles, plan.size, plan.wrap), ([1, 5], [8, 64], [1, 1]));
+        assert_eq!(plan.slot(), super::super::super::materials_table::texture_slot(0, 4, [1, 3]));
+        let texels = plan.draw(&art, 0, 1.0, true, None, None);
+        let at = |x: usize, y: usize| i32::from(texels[y * 8 + x][0]);
+        // Across: the first map, once. Down: the second, four times over the picture's five tiles.
+        assert!(at(6, 13) > at(1, 13) + 40, "the first map brightens to the right: {} {}", at(1, 13), at(6, 13));
+        assert!(at(5, 13) > at(5, 2) + 30, "the second brightens downward: {} {}", at(5, 2), at(5, 13));
+        assert!((at(5, 13) - at(5, 29)).abs() <= 2 && (at(5, 2) - at(5, 50)).abs() <= 2, "four times over: {} {}", at(5, 13), at(5, 29));
     }
 
     /// Paint in a map that the finished picture already lacks is not taken out again at the corners.

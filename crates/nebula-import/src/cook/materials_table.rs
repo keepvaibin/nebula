@@ -740,6 +740,8 @@ pub struct Overrides {
     /// The picture that pushes the painted reflection about is the surface's pattern (`art=warp`): Freezeflame's
     /// slabs showed their tiles only by that push, and the reflection goes with the tracer.
     pub art_warp: bool,
+    /// Its layers are one picture standing still (`art=still`, finished.rs plan): bricks and the arrows over them.
+    pub art_still: bool,
     /// The painted reflection's own mask says where the surface is wet.
     pub wet: bool,
     /// Its own picture is its relief, under a slow swell.
@@ -790,6 +792,7 @@ impl Overrides {
                 "f0" if value == "art" => out.f0_from_art = true,
                 "f0" if value == "paint" => (out.f0_from_art, out.f0_paint) = (true, true),
                 "art" if value == "warp" => out.art_warp = true,
+                "art" if value == "still" => out.art_still = true,
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
                     let (thick, picture) = Thick::parse(value).ok_or_else(|| {
