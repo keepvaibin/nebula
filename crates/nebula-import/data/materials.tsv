@@ -240,9 +240,9 @@ signature	only	substance	set	state	reason	seen on
 105c4147bf122e51		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/FixPipeA_v +1
 105c4147bf122e51	tripodbossbodya/FixPipeA_v	painted-metal		verified	Megaleg's maroon pipes: paint	tripodbossbodya/FixPipeA_v
 105fe1d3343baafc		painted-metal		verified	its art is painted in colours no bare metal has	lavafloatingstepa/SteelMat_v +2
-105fe1d3343baafc	lavafloatingstepa/SteelMat_v	painted-metal	albedo=0.137,0.102,0.234	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepa/SteelMat_v +2
-105fe1d3343baafc	lavafloatingstepb/SteelMat_v	painted-metal	albedo=0.016,0.239,0.015	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepa/SteelMat_v +2
-105fe1d3343baafc	lavafloatingstepc/SteelMat_v	painted-metal	albedo=0.006,0.087,0.150	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepa/SteelMat_v	painted-metal	albedo=0.137,0.102,0.234 coat=0.3	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour; a thin coat, a whole one laid the purple sky over it	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepb/SteelMat_v	painted-metal	albedo=0.016,0.239,0.015 coat=0.3	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour; a thin coat, a whole one laid the purple sky over it	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepc/SteelMat_v	painted-metal	albedo=0.006,0.087,0.150 coat=0.3	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour; a thin coat, a whole one laid the purple sky over it	lavafloatingstepa/SteelMat_v +2
 1073824603ced67c		cotton		verified		biglarvacobweb/lambert8
 1079460512bc0564		earth		verified		koopabattlemapstair/SideFaceMat_v +3
 109475d25effdd91		paper		verified		astroroomlibrary/Photo01_v
@@ -841,9 +841,9 @@ signature	only	substance	set	state	reason	seen on
 3c68c1b3357e42b3		chitin		verified		submarinevolcanoplanetlow/BigCalamOp_defaultMat1_v +1
 3c70646fbe3f287f		grass	through=0,0,0	verified		holeplanetlow/lambert153_v
 3c819058ecf35205		painted-metal		verified	its art is purple over iron: paint	lavafloatingstepd/SteelMat_v +2
-3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.000,0.178,0.527	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
-3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.000,0.262,0.000	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
-3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.028,0.002,0.198	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.000,0.178,0.527 coat=0.3	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour; a thin coat, a whole one laid the purple sky over it	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.000,0.262,0.000 coat=0.3	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour; a thin coat, a whole one laid the purple sky over it	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.028,0.002,0.198 coat=0.3	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour; a thin coat, a whole one laid the purple sky over it	lavafloatingstepd/SteelMat_v +2
 3ca2e43f53291311		sand	albedo=0.67,0.31,0.022 art=warp:0.5	verified	the star-shaped planet of sand: orange grains, each its own light and dark from the map that bends its sparkle (CutStoneB), in the orange the game draws; the sparkle itself is a reflection and is not copied as gloss	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
@@ -988,7 +988,7 @@ signature	only	substance	set	state	reason	seen on
 4699d4db5df1b529		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanetlow/deepgreen_lod_v
 46b05d2b19f5bbc0		brick		verified		oceanfloatertowerrotatestepc/___e___A__4_
 46c54341ceadd80b		wood		verified		teresamansionplanetblow/komonoS_v
-46cba9d5a61e33f5		lava-crust	emission=75	verified		lavarotateplanetstartstep/wall_m_v
+46cba9d5a61e33f5		lava-crust	emission=115	verified	the game's wall ends in yellow at the melt: at 75 its red and green stood too low for it	lavarotateplanetstartstep/wall_m_v
 46e016c5eb927fb6		brick	albedo=0.2,0.05,0.04	verified	C-08: the kitchen door's stand-in is red brick; the split reads it black through the door's vanishing mask	astrodomeentrancekitchen/DoorDummyMat_v
 46e3237054caa129		skin-smooth		verified		kinopi/KarikariMat_v
 46ee26189234d45a		painted-metal		verified		floaterlandplanetlow/orange_lod_v
@@ -1119,7 +1119,7 @@ signature	only	substance	set	state	reason	seen on
 4fc8efb298269026		painted-metal		verified		cannonfortressrotatebreakstepb/akacylinder_v
 4fca7e9d234226ba		wood		verified		sandupdowntowerbreakablewallbreak/WhiteWoodMat_v +38
 4fd121123fd13dcc		painted-metal		verified		spaceshipstep/step_orange_v +1
-4fd7cea11b130d45		lava-crust	albedo=0.033,0.024,0.006 emission=75 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:3 relief=warp:8	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavastepa/MeltMat +2
+4fd7cea11b130d45		lava-crust	albedo=0.04,0.028,0.007 emission=75 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:6 relief=warp:8	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavastepa/MeltMat +2
 50107a5b7b0e5213		fruit-flesh		verified		kabokuri/KabokuriHeadInner_v
 501be6e0d61b675b		skin		verified		beemario/Face_v +3
 501ea563b80ddfee		painted-metal		verified		breakabletrash/pipe1_v +6
@@ -2449,7 +2449,7 @@ a834f199b678dc13		brick		verified		astroparking/concrete_v
 a8451587797cda5a		earth	tint=0.189,0.189,0.189 under=0.413,0.248,0.171	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone	flowerroadplanet/ground01_v +1
 a8451587797cda5a	honeyqueenplanet/RockA_v	rock	tint=0.189,0.189,0.189 under=0.428,0.211,0.16	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone
 a86c0f4967e3a4e9		painted-metal		verified		teresamansionlighta/LightCover_v +1
-a86dfaa407355ba5		rock	albedo=0.038,0.033,0.016 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavameteoplanet/ground_m_v +2
+a86dfaa407355ba5		rock	albedo=0.026,0.02,0.01 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavameteoplanet/ground_m_v +2
 a8709094a2529edd		skin		verified		rosettalow/RosettaSkinMat_v
 a890dd6beb81b0ca		dark-matter	albedo=0.03,0.02,0.04 thick=dark-matter:1:0.47:B_Numa	verified	dark matter is black; its purple was a painted glint	koopavs2partsdarkmattera/DMMatB +6
 a8bf23d218a3c1d0		eye		verified		rushairfish/EnvEye_mat
