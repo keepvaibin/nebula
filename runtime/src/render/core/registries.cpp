@@ -903,6 +903,14 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             return h;
         };
         const RtHull walls = hull(stone);
+        bool hollow = false;
+        for (std::uint32_t in = 0; !hollow && in < view.mesh_count; ++in) {
+            const auto& inner = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, in);
+            hollow = in != far_ && inner.material < looks.size() && looks[inner.material].hidden && rt_inner_wall(walls, hull(inner));
+        }
+        if (hollow) {
+            continue;
+        }
         for (std::uint32_t near_ = 0; near_ < view.mesh_count; ++near_) {
             const auto& sheen = entry<NebulaModelMesh>(file, view.meshes_at, view.mesh_stride, near_);
             if (sheen.material < looks.size() && looks[sheen.material].hidden && stands_for[sheen.material] == NEBULA_MODEL_NONE &&

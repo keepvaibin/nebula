@@ -688,6 +688,19 @@ bool rt_near_hull(const RtHull& walls, const RtHull& sheen) noexcept {
     return true;
 }
 
+bool rt_inner_wall(const RtHull& walls, const RtHull& inner) noexcept {
+    if (inner.corners < 12u || !(walls.volume > 0.0) || !(inner.volume > 0.0)) {
+        return false;
+    }
+    for (unsigned k = 0; k < 3u; ++k) {
+        const float size = walls.max[k] - walls.min[k], in = inner.max[k] - inner.min[k];
+        if (inner.min[k] < walls.min[k] || inner.max[k] > walls.max[k] || in < 0.85f * size || in > 0.99f * size) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept {
     return (look & 255u) == kRtmtGlass && (index >> 12u & 255u) >= kRtGemLeast;
 }
