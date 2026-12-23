@@ -773,12 +773,17 @@ void the_two_colour_blend() {
         expect(rt_record_program(record, program.data(), program.size(), 7u, blue.data()) == rt_record_live(record, was, is),
                "no blend: its share of the colours");
     }
-    pbr::SurfaceNumbers on_neither = s;
-    on_neither.vertex_on_map = false;
-    on_neither.vertex_on_base = false;
-    const pbr::SurfaceRecord neither = pbr::pack_surface(on_neither);
-    expect(!(rt_record_program(neither, program.data(), program.size(), 7u, blue.data()) == rt_record_live(neither, was, is)),
-           "no vertex colour: fitted");
+    // Wherever the vertex colour is, on the gain or the base alone, on both or on neither: fitted.
+    for (const bool on_map : {false, true}) {
+        for (const bool on_base : {false, true}) {
+            pbr::SurfaceNumbers other = s;
+            other.vertex_on_map = on_map;
+            other.vertex_on_base = on_base;
+            const pbr::SurfaceRecord record = pbr::pack_surface(other);
+            expect(!(rt_record_program(record, program.data(), program.size(), 7u, blue.data()) == rt_record_live(record, was, is)),
+                   "a blend is fitted, no share of the old colours");
+        }
+    }
     expect(rt_record_program(cooked, program.data(), kRtProgramHeadWords - 1u, 7u, blue.data()) == cooked,
            "planted: words that are no program change nothing");
 }
@@ -923,6 +928,65 @@ void a_half_taken_off_for_the_reflections() {
     const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), tube.data(), tube.size(), 0u, moved.data()));
     expect(std::fabs(turned.gain.y + turned.base.y - live[1]) < 0.02f,
            "the tube's green goes where the game sets it: " + std::to_string(turned.gain.y + turned.base.y) + " for " + std::to_string(live[1]));
+}
+
+// A tree stump's top is 2 (C0 + map times vertex). Its file holds the C0 of a pressed one, (50, -60, -60), and the game gives (0, 0, 0)
+// at rest: the map's own colour. By shares of the file's colours a tan top was mint green.
+void a_register_added_under_the_corners() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    std::vector<std::uint32_t> top(kRtProgramHeadWords + kRtProgramStageWords, 0u);
+    top[0] = 1u | 1u << 16u;  // one stage, one colour channel
+    for (int t = 1; t <= 4; ++t) {
+        top[t] = 0x03020100u;
+    }
+    top[5] = halves(50, -60);
+    top[6] = halves(-60, 0);
+    top[19] = 2u;  // channel 0: the corners' colour, unlit
+    std::uint32_t* const stage = top.data() + kRtProgramHeadWords;
+    stage[0] = 4u << 8u;
+    stage[1] = 15u | 8u << 8u | 10u << 16u | 2u << 24u;  // zero, the map, the corners, C0
+    stage[2] = 1u << 12u | 1u << 16u;                    // added, doubled, clamped
+    stage[3] = 0x07070707u;
+    stage[4] = 1u << 16u;
+    std::array<std::uint32_t, 15> rest{};
+    rest[0] = 1u;
+    pbr::SurfaceNumbers s;  // as the cook fitted the file's
+    s.gain = {0.184f, 1.613f, 0.685f};
+    s.base = {0.845f, -0.321f, -0.110f};
+    s.roughness = 0.7f;
+    s.texture[0] = 5u;
+    s.texture[3] = 5u;
+    s.vertex_on_map = true;
+    const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+    const float map_and_corner[3] = {0.45f, 0.35f, 0.2f};  // tan
+    const auto shown = [&](const pbr::SurfaceRecord& record) {
+        const pbr::SurfaceNumbers n = pbr::unpack_surface(record);
+        return std::array<float, 3>{n.gain.x * map_and_corner[0] + n.base.x, n.gain.y * map_and_corner[1] + n.base.y, n.gain.z * map_and_corner[2] + n.base.z};
+    };
+    const std::array<float, 3> turned = shown(rt_record_program(cooked, top.data(), top.size(), 255u, rest.data()));
+    for (int c = 0; c < 3; ++c) {
+        expect(std::fabs(turned[c] - 2.0f * map_and_corner[c]) < 0.13f, "the stump's top at rest, channel " + std::to_string(c) + ": " + std::to_string(turned[c]));
+    }
+    float was[4], is[4];
+    expect(rt_program_evaluate(top.data(), top.size(), 255u, 0.0f, nullptr, was) && rt_program_evaluate(top.data(), top.size(), 255u, 0.0f, rest.data(), is),
+           "the stump's top evaluates");
+    const std::array<float, 3> shared = shown(rt_record_live(cooked, was, is));
+    expect(shared[1] > shared[0] + 0.1f, "planted: by shares the top is green");
+
+    // Its bark: a dark grey map, so the record's line runs on to twice white, where the screen cuts the program's. The cook
+    // changed nothing of it, and the fit has to say so: read at white it was lifted 2.3 times, salmon for brown.
+    top[5] = halves(40, 10);
+    top[6] = 0u;
+    s.gain = {2.004f, 2.035f, 3.241f};
+    s.base = {0.313f, 0.070f, -0.094f};
+    const pbr::SurfaceNumbers bark = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), top.data(), top.size(), 255u, rest.data()));
+    const float grain[3] = {0.18f, 0.12f, 0.08f};  // the map times the corners
+    const float is_shown[3] = {bark.gain.x * grain[0] + bark.base.x, bark.gain.y * grain[1] + bark.base.y, bark.gain.z * grain[2] + bark.base.z};
+    for (int c = 0; c < 3; ++c) {
+        expect(std::fabs(is_shown[c] - 2.0f * grain[c]) < 0.06f, "the stump's bark at rest, channel " + std::to_string(c) + ": " + std::to_string(is_shown[c]));
+    }
 }
 
 // A warp pipe's painted reflection leads from register 0, near black, to register 1, its colour, and the game sets both: the
@@ -1543,6 +1607,7 @@ int main(int count, char** arguments) {
     the_two_colour_blend();
     a_colour_added_to_a_picture();
     a_half_taken_off_for_the_reflections();
+    a_register_added_under_the_corners();
     a_ramp_between_two_colours();
     a_hue_the_record_lacks();
     a_plain_colour_under_grey_maps();

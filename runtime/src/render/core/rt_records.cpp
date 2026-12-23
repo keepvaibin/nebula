@@ -567,7 +567,8 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     if (unseen) {
         return cooked_record;
     }
-    // The cook's lift: what the record shows of the file's texels over what the program does, over them all.
+    // The cook's lift: what the record shows of the file's texels over what the program does, over all the screen does not cut the
+    // program at: past that the record's line runs on (a stump's bark, a dark map, came out salmon for brown).
     const float cook_gain[3] = {cooked.gain.x * on_gain, cooked.gain.y * on_gain, cooked.gain.z * on_gain};
     const float cook_base[3] = {cooked.base.x * on_base, cooked.base.y * on_base, cooked.base.z * on_base};
     const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
@@ -582,11 +583,19 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         s.gain = s.base = {0.0f, 0.0f, 0.0f};
         return pbr::pack_surface(s);
     }
+    bool white[3] = {true, true, true};  // a channel at its stop all over: nothing of its line runs on
+    for (std::uint32_t n = lo; n <= hi; ++n) {
+        for (int c = 0; c < 3; ++c) {
+            white[c] = white[c] && file[n][c] >= 1.0f - kAlike;
+        }
+    }
     float held = 0.0f, whole = 0.0f;
     for (std::uint32_t n = lo; n <= hi; ++n) {
         for (int c = 0; c < 3; ++c) {
-            held += std::max(cook_gain[c] * shown(n) + cook_base[c], 0.0f) * file[n][c];
-            whole += file[n][c] * file[n][c];
+            const bool cut = file[n][c] >= 1.0f - kAlike && file[n > lo ? n - 1u : n][c] >= 1.0f - kAlike && file[n < hi ? n + 1u : n][c] >= 1.0f - kAlike;
+            const float counts = cut && !white[c] ? 0.0f : file[n][c];
+            held += std::max(cook_gain[c] * shown(n) + cook_base[c], 0.0f) * counts;
+            whole += file[n][c] * counts;
         }
     }
     const float lift = std::clamp(whole > 0.0f ? held / whole : 1.0f, 0.25f, 4.0f);

@@ -341,6 +341,10 @@ bool the_air_lies_before_a_glow() {
                      holds(branch, "float4(freed * through, 1.0f), float4((laid + brighter) * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
                      holds(branch, "float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f)"),
                  "a glow's picture is dimmed by the air and takes the air's light");
+    // The coat's mirror over that picture is light on light: added in the display's encoding a dim one bleached a gold star.
+    ok &= expect(holds(branch, "const float3 mirrored = rt_tone(body + max(coat.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);") &&
+                     holds(branch, "float4((laid + brighter) * through + mirrored * air_through + haze, 0.0f)"),
+                 "a coat's mirror is added to the picture under it as light");
     return ok;
 }
 

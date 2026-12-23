@@ -535,7 +535,11 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const bool star = hot_item != 0u && rt_star(g_at.x + (hot_item - 1u) * kItemBytes);
                 const float shine = star ? kRtStarShine : hot_item != 0u ? rt_optics(g_at.x + (hot_item - 1u) * kItemBytes).shine : 1.0f;
                 const float3 through = (star ? 1.0f.xxx : pow(saturate(1.0f - (1.0f - saturate(coat.a)) * shine), 1.0f / 2.2f)) * air_through;
-                apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + rt_tone(max(coat.rgb, 0.0f) * shine * (1.0f - off)) * air_through + haze, 0.0f));
+                // The mirror's light is added to the picture's as light, by the colour the picture has there: laid on in the display's
+                // encoding a dim blue mirror image took a gold star to pale yellow.
+                const float3 body = rt_lin(g_base.Load(pixel).rgb);
+                const float3 mirrored = rt_tone(body + max(coat.rgb, 0.0f) * shine * (1.0f - off)) - rt_tone(body);
+                apply_put(id.xy, float4(freed * through, 1.0f), float4((laid + brighter) * through + mirrored * air_through + haze, 0.0f));
             } else {
                 apply_put(id.xy, float4(freed * air_through, 1.0f), float4((laid + brighter) * air_through + haze, 0.0f));
             }
