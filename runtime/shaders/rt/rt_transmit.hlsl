@@ -992,8 +992,9 @@ void transmit_pixel(uint3 id, bool lone) {
         // Only where what is drawn there lies across the fall's way down (the pool, the ground it falls on: its face by
         // the drawn depth's neighbours): a bank or a wall behind the sheet, however near, is no foot. By the depth's gap
         // alone Honeyhive's sheet was cut along a diagonal where its lower half stands before the grassy bank (fk-i7).
-        const FallPlace fp = fall_place(rt_wave_world(s.at));  // read for a fall alone
-        if (foam) {
+        FallPlace fp = (FallPlace)0;
+        [branch] if (foam) {  // the stage's falls gone through one by one: for a fall's own pixels, not for every sea's
+            fp = fall_place(rt_wave_world(s.at));
             const float taper = kFallFootTaper * clamp(kFallImpactShare * fp.drop, kFallImpactLeast, kFallImpactMost);
             fall_foot = 1.0f - smoothstep(fp.drop - taper, fp.drop, fp.at.z);
             if (fall_foot < 1.0f / 255.0f) {
