@@ -17,7 +17,7 @@
 # (50 cd: a close-range sparkle, no pool); the orange pool under Captain Toad was the coin pick-up's sparkle effect
 # (rt_effects.tsv CoinGet01, now 0). Lumas 650 to 900, the Power Star 1000, the Grand Star 2500, Rainbow Mario 1500,
 # Ice Mario 350, Captain Toad's headlamp 450 warm gold, Kingfin's eyes 1800, Bonefin's lava 1500, every electric
-# rail 10 a metre (a faint glow on the ground beside it), the RingBeamer's ring 80 over its whole length, the other beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
+# rail and the RingBeamer's ring 30 a metre (one faint, even band on the ground under the line, the same for both), the other beams 800, the barriers 600, Good Egg's lamps 80 to 150; lava pools a saturated
 # orange-red at 300 cd per square metre (class:lava's: a crusted molten flow; brighter flooded the rock beside it; 30 was one's at
 # 1130 K, a dull red crust). Where the stage's exposure is low both reach the tracer's emission cap (rt_record.h
 # kRtEmissionMost); a lava sea lights as an area light (frame_core.h glow_lights_by_surface), not a chain of lamps.
@@ -126,8 +126,8 @@ meteorstrike	1.0 0.50 0.15	4000
 elementblockfire	1.0 0.82 0.50	100
 electricball	0.60 0.80 1.0	800
 electricbullet	0.60 0.80 1.0	800
-electricrail	own	15
-electricrailmoving	own	15
+electricrail	own	30
+electricrailmoving	own	30
 jellyfishelectric	0.60 0.80 1.0	400
 candlestandicevolcano	1.0 0.85 0.55	150
 phantomcandlestand	0.82 0.90 1.0	50
