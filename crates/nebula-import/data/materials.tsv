@@ -842,7 +842,7 @@ signature	only	substance	set	state	reason	seen on
 3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.000,0.178,0.527	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
 3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.000,0.262,0.000	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
 3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.028,0.002,0.198	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
-3ca2e43f53291311		sand	tint=0.9,0.65,0.35	verified	the star-shaped planet of sand: matt orange grains as the game draws them, not beige	stareggroadplanet/blinn1_v
+3ca2e43f53291311		sand	tint=0.65,0.22,0.01	verified	the star-shaped planet of sand: matt orange grains as the game draws them, not beige	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
 3ccc09120e126f1c		rock		verified		phantomdecoratepartshole/lambert3_v
@@ -1925,8 +1925,8 @@ signature	only	substance	set	state	reason	seen on
 86e298b77786e9dd		not-drawn		verified		astrodomeentrancebedroom/StarLightMat_v +4
 86efe631010709f7		ice		verified		basabasaicehang/IceBasaBasaHangBodyMat_v
 87094c767f0506c7		steel		verified		astrodecoratepartsa/MetalEnvMapMat +8
-87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	gem	albedo=0.51,0.18,0.11	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
-87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	gem	albedo=0.5,0.73,0.31	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
+87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
+87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
@@ -3061,7 +3061,7 @@ d4a26a1b2467a5d7		brick		verified		darkhopperplaneta/StoneWall01_v +8
 d4a427dce31381e5		rock		verified		moonplanetlow/moon_low_v
 d4a6a61e70e493fb		sand		verified		sunakazekun/TwisterSan_lambert6_v_x
 d4b568f3ae87454b		steel		verified		heavensdoorinsiderotatepartsa/MetalEnvMapMat_v +3
-d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	gem	albedo=0.81,0.03,0.04	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
+d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	lacquer	albedo=0.81,0.03,0.04	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 d4b568f3ae87454b	bluechip/lambert60	lacquer	albedo=0.03,0.12,0.6	verified	a blue chip: its colour was in its painted reflection; one plain colour on many models; on this one it is lacquer
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3406,7 +3406,7 @@ e9b378badb144bee		gold		verified		koopaball/GoldPowderMat +1
 e9b378badb144bee	koopaball/Eye	eye		verified	one plain colour on many models; on this one it is eye
 e9b378badb144bee	miniaturegalaxyunknown/RockMat_v	rock	albedo=0.1,0.08,0.09	verified	its only map was a painted reflection; one plain colour on many models; on this one it is rock
 e9b378badb144bee	starpiececluster/StarPieceClusterMat_v	gem		verified	a Star Bit: a clear coloured gem
-e9c6da14e261eccc		lacquer		verified		ballopener/lambert8_v +1
+e9c6da14e261eccc		lacquer	coat=0 rough=0.7	verified	the goal hole's yellow ring: under a polished coat its far tiles mirrored the bright sky pale peach	ballopener/lambert8_v +1
 ea0b1a26268b5d16		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	cannonfortressplanet/wall05_v
 ea1811407240d9f1		silver		verified	Rosalina's crown is silver: its art is pale grey, not gold	rosetta/RosettaCrownMat_v +2
 ea1e7cd1ab8f3e3f		painted-metal		verified		breakabletrash/frame_v +1
@@ -3631,7 +3631,7 @@ f729495029c3e196		rock		verified		ghostshipcaveplanet/Wall01_v
 f73ea027dc7083de		glow-card	emission=45	verified		astrocore/GlowMat +3
 f759bc6daf7bf19d		gem	through=0.6,0.6,0.7	verified	a Star Bit cluster's clear shell	starpiececluster/StarPieceClusterMat_v(2)
 f76a821efb529ad1		wood		verified		minihoneybeekingdomgalaxy/woodA_v +4
-f794ed599b344472		gem	albedo=0.81,0.03,0.04	verified	the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together	astrodecoratepartsa/CrystalBackFace
+f794ed599b344472		lacquer	albedo=0.81,0.03,0.04	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black	astrodecoratepartsa/CrystalBackFace
 f799dffac31f839f		earth		verified		poihanamazeplanetlow/Poihana02_v +1
 f7a133ec27521450		not-drawn		verified		bosskameck/StickJewelHiLightMat_v +52
 f7c6414ca26f8de7		brick		verified		sandstreamhightowerplanet/lambert8_v
