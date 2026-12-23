@@ -67,40 +67,24 @@ pub struct Recipe {
 /// inside the solid in the gem's own hue (its colour or cast), never on its skin; a look in bent by it and out by its
 /// far face; as thick as itself (gem_thickness); never drawn by the game over the traced picture (no raster row).
 ///
-/// Translucent jade or gemstone (CRYSTAL): a decorative stone over space, its body JADE_BODY (within JADE_BODY_RANGE),
-/// 0.14 of its art's hue, so a thick one glows like backlit jade or sapphire: Space Junk's crystals and octagonal tube,
-/// the assembly blocks' jade, sapphire and amber, the Crystal Switch, the Comet Observatory's jewels and crystal backs,
-/// the miniature's crystals, Kamek's wand jewel.
-pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.14), body: Some(JADE_BODY) };
-pub const JADE_BODY: f32 = 0.28;
-pub const JADE_BODY_RANGE: (f32, f32) = (0.25, 0.32);
-/// Clear cut crystal (CLEAR_CRYSTAL): a crystal that holds something inside, which must read clearly through crisp
-/// refracting glass: the coin and Star Bit cages and boxes (whole and breaking: the Sling Pod's, Gusty's and
-/// Freezeflame's), the capsule cages, the Observatory's inner cage, and the collected star's clear shell (the Power
-/// Star's and Grand Star's Empty). Its body CLEAR_BODY (within CLEAR_BODY_RANGE), 0.06 of its art's hue: a pale clear
-/// cast. Dense jade scatter (m15's 0.40 on every crystal) read these opaque teal.
-pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), body: Some(CLEAR_BODY), ..CRYSTAL };
-pub const CLEAR_BODY: f32 = 0.10;
-/// The crystal cages' bodies (TINTED_CAGES): clear cut crystal that shows its own colour. At CLEAR_CRYSTAL's 0.06 a
-/// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
-/// through it. Its body stays in CLEAR_BODY_RANGE.
-pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
-/// The cages among them, what they hold plainly seen: a light cyan. At 0.6 of their hue Freezeflame's stood on the lake dark
-/// as bottles (12-22), where the game draws them clear.
-pub const SEEN_CAGE: Recipe = Recipe { tint_keep: Some(0.22), ..TINTED_CAGE };
-pub const SEEN_CAGES: [(&str, &str); 1] = [("crystalcage*", "IndTex*")];
-/// So is the crystal box an item stands in: bright green in the game, a faint grey-blue diamond at CLEAR_CRYSTAL.
-/// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
-pub const TINTED_CAGES: [(&str, &str); 6] = [("crystalcage*", "IndTex*"), ("crystalbox*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
-pub const CLEAR_BODY_RANGE: (f32, f32) = (0.08, 0.12);
-pub const CLEAR_CRYSTALS: [(&str, &str); 13] = [
-    ("demopeachcastlegate", "StarPiece1_v*"),
-    ("*star*", "StarPiece1_v*"),
-    ("starpiececluster", "StarPieceClusterMat_v"),
-    ("starpiececluster", "StarPieceClusterMat_v(2)"),
-    ("crystalcage*", "IndTex*"),
+/// A cut crystal or jewel (CRYSTAL): clear with a small tint of its art's hue (owner 12-17, 12-22), 0.12 of it in what
+/// passes, taken once over the way whatever its size (rt_transmit.hlsl), and a body CRYSTAL_BODY: white comes through
+/// with 0.9 of its light and its hue moved by under 0.06, so what it holds is seen in its own colours. The coin cages
+/// and Star Bit boxes, the planets' crystal clusters, the Crystal Switch, the Comet Observatory's jewels and crystal
+/// backs, the miniature's crystals, Kamek's wand jewel. At 0.6 and at 0.22 of their hue, taken again at every turn
+/// inside, Gusty Garden's and Freezeflame's read as green bottle glass.
+pub const CRYSTAL: Recipe = Recipe { class: "glass", roughness: Some(0.015), ior: Some(1.78), tint_keep: Some(0.12), body: Some(CRYSTAL_BODY) };
+pub const CRYSTAL_BODY: f32 = 0.04;
+pub const CRYSTAL_BODY_RANGE: (f32, f32) = (0.02, 0.06);
+/// Clear cut crystal (CLEAR_CRYSTAL): paler still, for the capsule cages, the Observatory's inner cage, the coin cages'
+/// cracks and the collected star's clear shell (the Power Star's and Grand Star's Empty).
+pub const CLEAR_CRYSTAL: Recipe = Recipe { tint_keep: Some(0.06), ..CRYSTAL };
+/// The Star Bits are coloured gems, not clear crystal: a red one is red and a yellow one yellow, their whole hue in
+/// what passes.
+pub const STAR_BIT: Recipe = Recipe { tint_keep: Some(1.0), body: Some(0.12), ..CRYSTAL };
+pub const STAR_BITS: [(&str, &str); 4] = [("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
+pub const CLEAR_CRYSTALS: [(&str, &str); 7] = [
     ("crystalcage*", "CrackMat*"),
-    ("crystalbox*", "IndTex*"),
     ("capsulecage", "CrystalBackFace*"),
     ("heavensdoorinsidecage", "CrystalBackFace*"),
     ("powerstar", "Empty"),
