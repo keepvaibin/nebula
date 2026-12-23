@@ -1324,6 +1324,12 @@ if(Python3_EXECUTABLE)
         COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/rt_pass_times_test.py")
 endif()
 
+# The release's frame rate table is filled whole from the final measures or not at all (tools/release_fps.py).
+if(Python3_EXECUTABLE)
+    add_test(NAME galaxy_release_fps_tests
+        COMMAND "${Python3_EXECUTABLE}" -X utf8 -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/release_fps_test.py")
+endif()
+
 # The tracer's whole-game invariants over a cook's census and a QA batch's captures: no raster row of
 # rt_materials.tsv on a material the game draws opaque (tools/rt_raster_rows.py: the mark would do nothing), no lock
 # box whose traced hue turns another colour than RT off's (more than 45 degrees: RT off read for identity alone) or
