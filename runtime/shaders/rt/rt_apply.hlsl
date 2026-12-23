@@ -378,7 +378,9 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
     const uint at = g_at.x + (item - 1u) * kItemBytes;
     const uint4 w0 = RT_WIDE(g_items, at);
     const uint named = g_items.Load(at + 72u), glow = g_items.Load(at + 56u);
-    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u
+    // A wet record may be worn stone, whose coat shows the studio's light (rt_material.hlsli rt_is_worn).
+    const bool gives = (named & kRtRecordFlag) != 0u ? (w0.y & kRtItemHot) != 0u || g_items.Load((named & ~kRtRecordFlag) * 64u + 40u) != 0u ||
+                                                           (g_items.Load((named & ~kRtRecordFlag) * 64u + 24u) >> 31u) != 0u
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
