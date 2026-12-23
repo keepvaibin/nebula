@@ -1175,12 +1175,13 @@ fn own_by_paint(f0: [f32; 3]) -> ArtColour {
 
 /// `art=warp`: the map that warps the material's reflections, as the record's picture about the surface's own colour
 /// `flat`: its slot, and the art with its gain over the picture's mean, its light and dark `contrast` times as strong
-/// about that mean (the colour there stays `flat`). None where no picture warps.
+/// about that mean (the colour there stays `flat`), below none turned over: the game shows a slab's grooves light where
+/// the picture has them dark. None where no picture warps.
 fn warp_picture(laid: &Laid, m: &model_ir::MaterialIr, flat: ArtColour, contrast: f32) -> Option<(u32, ArtColour)> {
     let &[coord, map, ..] = m.warp_orders.first()?;
     let source = m.coords.get(usize::from(coord))?.source;
     let (picture, wrap) = laid.picture(m, map)?;
-    let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).min(ART_MOST));
+    let gain = [0, 1, 2].map(|k| (flat.gain[k] * contrast / picture.mean[k].max(0.05) as f32).clamp(-ART_MOST, ART_MOST));
     let base = [0, 1, 2].map(|k| flat.base[k] + flat.gain[k] * (1.0 - contrast));
     Some((texture_slot(u32::from(map), source.saturating_sub(4).min(7), wrap), ArtColour { gain, base, detail: 1.0, ..flat }))
 }
@@ -2599,6 +2600,12 @@ pub(super) mod tests {
         for k in 0..3 {
             let shown = |texel: f64| f64::from(four.gain[k]) * texel + f64::from(four.base[k]);
             assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.3).abs() < 1e-5, "{four:?} {mean:?}");
+        }
+        // Turned over, the mean still shows the colour and a tenth under it shows that much more.
+        let (_, over) = warp_picture(&laid, &ir.materials[0], flat, -4.0).expect("a picture warps");
+        for k in 0..3 {
+            let shown = |texel: f64| f64::from(over.gain[k]) * texel + f64::from(over.base[k]);
+            assert!((shown(mean[k]) - 0.5).abs() < 1e-5 && (shown(0.9 * mean[k]) - 0.7).abs() < 1e-5, "{over:?} {mean:?}");
         }
         let mut none = ir.materials[0].clone();
         none.warp_orders.clear();

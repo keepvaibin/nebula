@@ -1056,14 +1056,14 @@ signature	only	substance	set	state	reason	seen on
 4bb12c896e455c82		plastic		verified	as the bee wing (row 41): the game's own blended draw stands (rt_census.rs INSECT_WING), its veins at the art's alpha; as a membrane it was the clear layer's glass, which reads no picture's alpha	bossstinkbugwing/lambert3_v_x +1
 4bb5e2601da1965c		ice-frosted	thick=ice-white:0.19:0.35:Rock_006_C	verified	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
 4bb5e2601da1965c	icelavaislandicemovablestepa/Hyouga_v	ice-frosted	thick=ice-white:0.19:0.35:Rock_006_C	verified	the frosted ice under the island	icelavaislandicemovablestepa/Hyouga_v
-4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
-4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
+4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick	art=warp	verified	one plain colour on many models; on this one it is brick
+4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock	tint=0.42,0.35,0.44 art=warp	verified	the gate house is mottled blue-grey stone in the game, its corner colours alone cooked it flat cyan; Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
 4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icemountainplanet/marb02L_v	ice-frosted	thick=ice-white:0.20:0.55:Rock_006_C	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
 4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	rock	tint=0.55,0.32,0.2 art=warp	verified	the cave's three brown stone posts, cracked: brown where their painted highlight is dark, facing the viewer, as the game shows them; without it pale green-grey
 4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock	art=warp	verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice
-4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 art=warp	verified	a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
-4bb5e2601da1965c	yoshiheadplanet/Rock_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
+4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 tint=0.8,0.87,1 art=warp:-2	verified	the game shows blue-grey mottled stone with light joints; a polished pale wall, drawn opaque: marble under a satin coat, no clear ice
+4bb5e2601da1965c	yoshiheadplanet/Rock_v	rock	art=warp	verified	C-05: one side is painted darker than the four stops a gain may lift
 4bf8a96ee3213f80		skin-smooth		verified		fishc/body_v
 4c5b40cd7075c0ca		gold		verified		astrodomeentrancebedroom/golddoorwalu_v +3
 4c607c9a95bccbcc		cake		verified		minifactorygalaxy/cakeSideLow_v
@@ -1083,7 +1083,7 @@ signature	only	substance	set	state	reason	seen on
 4d898f4c25b39767		ice	thick=ice-white:0.19:0.35:Rock_006_C	verified	frosted ice: the streaks of the rock picture the game bends its painted sky by	mirrormodeltwinfalllake/kori_v +2
 4d898f4c25b39767	driftwood/wood011_v	ice	thick=ice-white:0.19:0.35:Rock_006_C	verified	the spikes of ice in the lake of Beach Bowl's ice cave, pale blue as drawn: wood by their name alone
 4d898f4c25b39767	icemountainplanet/Ice01_v	ice	thick=ice-white:0.19:0.35:Rock_006_C	verified	the ice slide: frosted ice with the streaks of the rock picture the game bends its painted sky by	icemountainplanet/Ice01_v
-4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick	tint=0.25,0.27,0.3	verified	Freezeflame's round stumps: the game shows dark grey stone, their corner colours alone cooked them near white; one plain colour on many models; on this one it is brick
+4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick	tint=0.25,0.27,0.3 art=warp	verified	Freezeflame's round stumps: the game shows dark grey stone, their corner colours alone cooked them near white; one plain colour on many models; on this one it is brick
 4d926dc0275f7dc0		energy	emission=3000	verified		searchbeamer/lambert5_v
 4da101df44fd9ea3		chitin		verified		spideritemshell/lambert4_v +1
 4da1f2827d1c4337		rock		verified		relayplanetd/lambert4_v

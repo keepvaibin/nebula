@@ -283,17 +283,21 @@ fn the_marble_planet_frame_is_gold_by_its_paint() {
 }
 
 /// Freezeflame's cave slabs and walls show their tiles and cracks by the picture that pushes their painted reflection
-/// about: traced without it they were flat pale plates.
+/// about: traced without it they were flat pale plates. The slab's joints are light in the game, so its picture lies turned
+/// over; the gate house's stone was flat cyan without its map and its tint.
 #[test]
 fn freezeflames_slabs_keep_their_tiles() {
     let table = include_str!("../../data/materials.tsv");
     for material in ["Surface_093_C_v", "Amarb01L_v", "Rock_015_C_v"] {
         let only = format!("icewaterupdownplanet/{material}");
         let row = table.lines().find(|l| l.split('\t').nth(1) == Some(&only)).unwrap_or_else(|| panic!("{only}: no row"));
-        assert!(row.split('\t').nth(3).is_some_and(|set| set.split(' ').any(|v| v == "art=warp")), "{row}");
+        let grain = if material == "Surface_093_C_v" { "art=warp:-2" } else { "art=warp" };
+        assert!(row.split('\t').nth(3).is_some_and(|set| set.split(' ').any(|v| v == grain)), "{row}");
         // The cave's posts are brown stone: untinted they stood pale green-grey.
         assert_eq!(material == "Amarb01L_v", row.split('\t').nth(3).is_some_and(|set| set.contains("tint=0.55,0.32,0.2")), "{row}");
     }
+    let house = table.lines().find(|l| l.split('\t').nth(1) == Some("icemountainplanet/Hyouga03_v")).expect("the gate house's row");
+    assert_eq!(house.split('\t').nth(3), Some("tint=0.42,0.35,0.44 art=warp"), "{house}");
 }
 
 /// Dark Matter's turning gratings and the spiked mines are painted by their pictures as they are, and the sand
