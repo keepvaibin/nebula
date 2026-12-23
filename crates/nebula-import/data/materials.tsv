@@ -3745,5 +3745,5 @@ ff830f15d7ee4749		chitin		verified		stringspider/BodyMat_v
 ff837169a0b2d9b2		felt		verified	the bean planets are furry and matt, not varnished	broadbeanplaneta/lambert2_v
 ffd0b5e46e1f3ee7		painted-metal		verified		cannonfortressbreakstepa/dokandai_v
 ffda7a95df80beb0		painted-metal		verified	its art is a painted pipe	minitrileglv1galaxy/PipeTex_v
-ffe6c99f82f6a524		painted-metal	tint=1.05,1.08,2.3	verified	the library corner's pale cream boxes and instrument: the game draws them cream; their picture is brass yellow (215,200,116) and the game lays a white highlight over it, so as painted metal of the picture alone they read olive	astrolibrary/gold_v
+ffe6c99f82f6a524		painted-metal	albedo=0.74,0.7,0.55	verified	the library corner's pale cream boxes and instrument: the game draws them cream; their picture is brass yellow (215,200,116) and the game lays a white highlight over it, so as painted metal of the picture alone they read olive	astrolibrary/gold_v
 fffb6d053c102b5a		cotton		verified		astrobasekitchen/cloth04_v
