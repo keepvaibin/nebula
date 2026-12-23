@@ -2106,3 +2106,95 @@ fn a_review_colour_over_a_signature_albedo_is_it_encoded_once() {
     assert!(met >= 2, "the Star Chips' rows are met ({met})");
     assert!(wrong.is_empty(), "a review colour over a signature albedo is it encoded once:\n{}", wrong.join("\n"));
 }
+
+/// Surfaces the census still files under water, falls or fire, or would file there: the fluid registry (fluid.tsv)
+/// lists every row of those three families, so such a pair moves only together with its registry row.
+const FILED_WITH_THE_FLUIDS: [(&str, &str); 33] = [
+    ("astrodomeskya", "WaterMat_v"),
+    ("bumpappearplanet", "mizu_soko_v_x"),
+    ("coinblock", "FireBarCore_Mat_v"),
+    ("dinopackunbattlelv2planet", "Lava_v"),
+    ("electricbazooka", "WaterBazooka0_v"),
+    ("electricbazooka", "WaterBazooka1_v"),
+    ("electricbazooka", "WaterBazooka2_v"),
+    ("electricbazookabreak", "WaterBazooka1_v"),
+    ("exterminatemerameraplanet", "FloorMat_v"),
+    ("firebarcore", "FireBarCore_Mat_v"),
+    ("firebubble", "lambert17"),
+    ("firepressure", "FirePressure1_v"),
+    ("firepressure", "FirePressure2_v"),
+    ("foresthomeplanet", "seal00_v_x"),
+    ("icelavaislandlavamovablestepa", "Lava_v"),
+    ("icemountainplanet", "Blue01_v_x"),
+    ("iceringfireplanet", "Lava_01_v"),
+    ("mechakoopapartsarmright", "Flame_v"),
+    ("mechakoopapartsbodylow", "Flame_v"),
+    ("minihatenagalaxy", "FireBarCore_Mat_v"),
+    ("miniicevolcanogalaxy", "Yellow_v"),
+    ("miniicevolcanogalaxy", "lambert33_v"),
+    ("mirrormodeltwinfalllake", "mizunaka_renga_v"),
+    ("oceanjshapeplanet", "Lava2_v"),
+    ("oceanpierfloatera", "OceanPierFloaterAMat_v"),
+    ("twinfalllakeplanet", "mizunaka_tuchi_v"),
+    ("waterbazooka", "WaterBazooka1_v"),
+    ("waterbazooka", "WaterBazooka2_v"),
+    ("waterbazookabreak", "WaterBazooka1_v"),
+    ("waterpressure", "WaterPressure1_v"),
+    ("waterpressure", "WaterPressure2_v"),
+    ("waterroadcaveplanet", "stream_v_x"),
+    ("waterroadcaveplanetlow", "WaterRoadCaveStepA:PhantomCaveStepA_00_v"),
+];
+
+/// Row 489: the census's families were given by names, so a model called ice had its rocks and its wood filed as ice,
+/// and the guards judged them as ice. A surface materials.tsv names (by its `only`, or first in its `seen on`) is filed
+/// under a family that can be made of that substance. The families that are no kind of stuff (character, lamp or glow,
+/// sky, other surface and the like) hold anything.
+#[test]
+fn a_surface_is_filed_as_what_it_is_made_of() {
+    use materials_table::Family as F;
+    let (families, _) = census();
+    let tables = materials_table::shipped().expect("the shipped tables");
+    let (head, rows) = table_rows(include_str!("../../data/materials.tsv"));
+    assert_eq!((head[1], head[2], head[6]), ("only", "substance", "seen on"));
+    let mut named: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+    for (_, c) in &rows {
+        if let Some(pair) = c[1].split_once('/') {
+            named.insert(pair, c[2]);
+        }
+    }
+    for (_, c) in &rows {
+        if c[1].is_empty() {
+            if let Some(pair) = c.get(6).and_then(|seen| seen.split(" +").next()).and_then(|seen| seen.split_once('/')) {
+                named.entry(pair).or_insert(c[2]);
+            }
+        }
+    }
+    let mut faults = Vec::new();
+    let mut held = 0;
+    for (&(model, material), &substance) in &named {
+        let Some(filed) = families.get(&(model.to_string(), material.to_string())) else { continue };
+        let made = tables.substances.get(substance).expect("a substance").family;
+        // Paint lies on stone and wood as on metal; painted metal is metal.
+        let paint = made == F::Paint && substance != "painted-metal";
+        let can = match filed.as_str() {
+            "metal" => matches!(made, F::Metal | F::Paint),
+            "wood" => made == F::Wood || paint,
+            "ice" => matches!(made, F::Ice | F::Glass),
+            "snow" => made == F::Snow,
+            "sand" => matches!(made, F::Earth | F::Stone),
+            "stone or ground" => matches!(made, F::Stone | F::Earth) || paint || substance == "lava-crust",
+            "foliage" => made == F::Leaf,
+            "water" => matches!(made, F::Water | F::Liquid),
+            "waterfall or foam" => made == F::Water,
+            // Bodies and flames named fire that are none stand in NOT_FIRE, each with why.
+            "fire or lava" => matches!(made, F::Lava | F::Star | F::Light) || NOT_FIRE.iter().any(|(m, n, _)| *m == model && *n == material),
+            _ => continue,
+        };
+        held += 1;
+        if !can && !FILED_WITH_THE_FLUIDS.contains(&(model, material)) {
+            faults.push(format!("{model} {material}: filed as {filed}, made of {substance}"));
+        }
+    }
+    assert!(held > 700, "only {held} surfaces held: the tables are no longer read");
+    assert!(faults.is_empty(), "{} surfaces filed as what they are not made of:\n{}", faults.len(), faults.join("\n"));
+}
