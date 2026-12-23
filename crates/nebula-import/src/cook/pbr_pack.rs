@@ -624,15 +624,6 @@ fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Fa
     map.is_none() && !flat && shows_pictures(family) && maps.iter().any(|f| pictures(laid, m, f.map, f.coord))
 }
 
-/// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
-/// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
-/// and `Fit::off` says how much that is. With `pictured` a map that is a picture (`pictures`) is always kept, as faintly as the
-/// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
-/// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
-fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool) -> Colour {
-    colour_over(art, &[], material, level, over, based, lit, pictured, None)
-}
-
 /// `colour_over` for a material with dark paint on its corners (PAINT_DARK). A record that reads no corner colour holds
 /// the paint's mean as its own colour and loses the gains that take it out: the surface stands near black. So it is
 /// found again among the forms that read the corners' colour, and that one is taken where it is nearly as near its art.
@@ -663,7 +654,12 @@ struct FinishedMap<'a> {
 /// The place of a finished picture among a material's (map, coordinate) pairs.
 const MADE_PAIR: (u8, u8) = (u8::MAX, u8::MAX);
 
-/// `colour_of`; with `made` the one map is that picture.
+/// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
+/// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
+/// and `Fit::off` says how much that is. With `pictured` a map that is a picture (`pictures`) is always kept, as faintly as the
+/// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
+/// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
+/// With `made` the one map is that picture.
 #[allow(clippy::too_many_arguments)]
 fn colour_over(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
     colour_over_forms(art, others, material, level, over, based, lit, pictured, made, false)
@@ -1026,7 +1022,7 @@ fn slot_of(laid: &Laid, m: &model_ir::MaterialIr, (map, coord): (u8, u8)) -> u32
 
 /// The maps a record with corner tints may read (corner_tint.rs): a map its art fetches by a coordinate of the mesh, or
 /// none. What covers is read in the record's map, so a cut or blended surface keeps it; one that keeps a picture keeps a
-/// picture (colour_of).
+/// picture (colour_over).
 fn tint_choices(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, one: &Made, pictured: bool) -> Vec<Option<(u8, u8)>> {
     let mut fetched = BTreeSet::new();
     split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut fetched));
@@ -2458,7 +2454,7 @@ pub(super) mod tests {
             let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
             let m = &ir.materials[0];
             let split = art_split::split(m).unwrap();
-            let made = |pictured: bool| colour_of(&Art { laid: &laid, m, split: &split }, 0, 0.0, 1.0, true, true, pictured);
+            let made = |pictured: bool| colour_over(&Art { laid: &laid, m, split: &split }, &[], 0, 0.0, 1.0, true, true, pictured, None);
             let (by_fit, by_rule) = (made(false), made(true));
             assert_eq!(by_fit.slot & NO_TEXTURE, NO_TEXTURE, "the fit alone leaves it out: {:?}", by_fit.fit);
             assert_eq!(by_rule.slot & NO_TEXTURE != NO_TEXTURE, kept, "{:?}", by_rule.fit);
