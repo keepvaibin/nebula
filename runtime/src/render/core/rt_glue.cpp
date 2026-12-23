@@ -2612,6 +2612,24 @@ void RenderCore::rt_review_hidden() {
             tracer_at = list.passes[p].kind == NEBULA_PASS_OPAQUE_END ? p : tracer_at;
         }
         std::vector<std::uint32_t>& site_hidden = rt_->frame_hidden_site;
+        // A surface blended only so that the game can fade it, whole at this draw, is a solid (rt_paint.h): named to the tracer by its
+        // raster draw here, and met as one by every ray (rt_scene_items reads this list). Not the sky, nor what is the clear layer's,
+        // the review's to hide or the game's to lay over the picture.
+        std::vector<std::uint32_t> fade_live;
+        const auto fading_solid = [&](const NebulaFrameItem& item, bool before_point) {
+            const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+            if ((item.flags & kRtItemNotPlaced) != 0u || item.mesh >= registries_.mesh_count() || category == NEBULA_CATEGORY_SKY ||
+                category == NEBULA_CATEGORY_ASTRO_DOME_SKY || category == NEBULA_CATEGORY_AIR) {
+                return false;
+            }
+            const core::GpuMesh& material = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh));
+            if (!core::rt_fade_drawn(registries_.pipeline(item.pipeline).desc.state, material.fades, before_point) || material.look.hidden ||
+                material.look.raster || rt_class_clear(material.look.look & 255u)) {
+                return false;
+            }
+            fade_live.clear();
+            return core::rt_fade_whole(material.fades, rt_program_live(list, item, 0u, fade_live) ? fade_live.data() : nullptr);
+        };
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {
             const NebulaFramePass& draws = list.passes[p];
             if (draws.kind != NEBULA_PASS_DRAW) {
@@ -2620,6 +2638,10 @@ void RenderCore::rt_review_hidden() {
             for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
                 const std::uint64_t vertex = registries_.pipeline(list.items[i].pipeline).desc.vertex;
                 if ((vertex & NEBULA_PROGRAM_SITE) == 0u) {
+                    if (draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
+                        (registries_.pipeline(list.items[i].pipeline).desc.state & kRtBlendBits) != 0u && fading_solid(list.items[i], p < tracer_at)) {
+                        rt_->frame_solid_site.push_back(i);
+                    }
                     continue;
                 }
                 const std::uint32_t shader = rt_site_shader(vertex);
@@ -4257,7 +4279,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 tell_left(item, "not placed");
                 continue;
             }
-            const std::uint32_t drawn_state = registries_.pipeline(item.pipeline).desc.state;
+            // A surface blended only for a fade the game is not making now is a solid here as it is in the raster (rt_review_hidden).
+            const core::PipelineEntry& drawn_by = registries_.pipeline(item.pipeline);
+            const std::uint32_t drawn_state = (drawn_by.desc.vertex & NEBULA_PROGRAM_SITE) == 0u && rt_solid_site(i)
+                                                  ? core::rt_solid_state(drawn_by.desc.state)
+                                                  : drawn_by.desc.state;
             const bool blended = (drawn_state & kRtBlendBits) != 0u || (drawn_state & kRtDepthWrite) == 0u;
             // An opaque draw after the tracer's point is drawn by the game over the traced picture, but it is a solid of
             // the world all the same, so it is in the traced scene: what the clear layer's view through glass and water
@@ -5228,10 +5254,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
             }
-            // The dome's lava has its record too (Melty Molten's suns, a sea of lava at the player's feet): lit lava, never the
-            // game's picture (rt_surface.hlsl). The rays that look for the sky keep to the game's.
             pbr::SurfaceRecord worn{};  // the record it shows, where word 18 names one
-            if (slot != kRtMeshNone && (!dome || !blended)) {
+            // A face of the sky keeps the game's picture, lava or not: Melty Molten's two suns are its whole sky, and by their record
+            // one flat red brown stood there.
+            if (slot != kRtMeshNone && !dome) {
                 const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
                                                    : !record_live.empty() ? record_live.data()
                                                                           : nullptr;
@@ -5250,8 +5276,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         made = renderer_.texture_slot(handle) & pbr::kNoTexture;
                     }
                 }
-                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made);
-                    record && (!dome || core::rt_record_is_lava(*record))) {
+                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     pbr::SurfaceRecord shown = *record;
                     words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
                     if (!second && core::rt_gem_stone(words[11], words[15], shown)) {
@@ -5617,11 +5642,11 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     rt_->frame_glow_candidates.push_back({lamp, static_cast<std::uint32_t>(items.size() / core::kRtItemWords),
                                                           core::rt_lamp_score(lamp, in.world_from_eye), std::max(strength, 0.0f)});
                 } else if (lamp_strength < 0.0f && !second && pane_rows != nullptr) {
-                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most. The
-                    // whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
+                    // A town's lit windows (GpuMesh::panes): a lamp each, the kRtPaneLampsMost that light the view most
+                    // with the others' light on them (rt_keep_panes). The whole mesh counts as listed (rt_shade.hlsli RtHit::listed): no ray that chances on a window brings
                     // its light a second time, nor a far window's that has no lamp now.
                     words[14] |= 1u << 24u;
-                    std::vector<core::RtWalk::GlowCandidate> panes;
+                    std::vector<core::RtLamp> panes;
                     panes.reserve(mesh.panes.size());
                     for (std::size_t n = 0; n < mesh.panes.size(); ++n) {
                         core::RtLamp lamp;
@@ -5629,11 +5654,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             lamp.id = core::rt_lamp_id(block.slot, block.generation, item.mesh, static_cast<std::uint32_t>(n));
                             std::copy_n(colour, 3u, lamp.colour);
                             lamp.slot = item.block;
-                            panes.push_back({lamp, kRtGlowNoItem, core::rt_lamp_score(lamp, in.world_from_eye)});
+                            panes.push_back(lamp);
                         }
                     }
-                    core::rt_keep_strongest(panes, core::kRtPaneLampsMost, [](const core::RtWalk::GlowCandidate& c) { return c.score; });
-                    rt_->frame_glow_candidates.insert(rt_->frame_glow_candidates.end(), panes.begin(), panes.end());
+                    core::rt_keep_panes(panes, core::kRtPaneLampsMost, in.world_from_eye);
+                    for (const core::RtLamp& pane : panes) {
+                        rt_->frame_glow_candidates.push_back({pane, kRtGlowNoItem, core::rt_lamp_score(pane, in.world_from_eye)});
+                    }
                     ++rt_->frame_glow_chains;
                 } else if (lamp_strength != 0.0f && !second && !::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseNoGlow)) {
                     // (rt-no-glow: no glowing body is an area light either; its surface shows itself, lights nothing.)

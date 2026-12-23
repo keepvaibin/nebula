@@ -1934,9 +1934,15 @@ pub(super) mod tests {
         pub static FORMS: std::cell::RefCell<Vec<Tried>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
-    /// A model's records, their maps the model's own: each one's material and surface.
-    pub fn surfaces_of(model: &str, laid: &Laid, tables: &Tables) -> Result<Vec<(usize, materials_table::Surface)>> {
-        Ok(made_of(model, laid, tables, &Written::default())?.0.into_iter().map(|one| (one.material as usize, one.surface)).collect())
+    /// A model's records, their maps the model's own: each one's material, its surface and the coordinate the file's record of the
+    /// material names (rt_measure.rs, byte 118).
+    pub fn surfaces_of(model: &str, laid: &Laid, tables: &Tables) -> Result<Vec<(usize, materials_table::Surface, u8)>> {
+        let named = |one: Made| {
+            let m = &laid.ir.materials[one.material as usize];
+            let bent = tables.materials.row(one.signature, model, &m.name).is_some_and(|r| r.set.art_warp);
+            (one.material as usize, one.surface, if bent { rt_measure::warp_picture_coordinate(m) } else { rt_measure::base_coordinate(m) })
+        };
+        Ok(made_of(model, laid, tables, &Written::default())?.0.into_iter().map(named).collect())
     }
 
     /// The materials of a folder of the game's models (NEBULA_MODELS) whose record takes another form because of the colour the nearest

@@ -994,7 +994,7 @@ void test_o9_o10_plan() {
 // ---------------------------------------------------------------------------------------------------------------
 // NFLD v2: the cook's golden bytes (crates/nebula-import/tests/fluid_pack_tests.rs golden()) read in place.
 
-const unsigned char kGolden[] = {
+alignas(16) const unsigned char kGolden[] = {
 #include "water_pak_golden.inc"
 };
 
@@ -2135,12 +2135,26 @@ void test_shader_guard() {
     // Water bends what is under it by Snell's law (a ball of it is a lens), a channel is the pixel's own ring's and takes
     // no hand-written colour or lifted shadow.
     const std::string walk = squash(strip_comments(shader_source("rt/rt_transmit.hlsl")));
-    check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),item,n),1.0f/c_ior);") != std::string::npos &&
+    check(walk.find("dir=refract(look,water_bend_face(int2(id.xy),at,s,look,n,c_ior),1.0f/c_ior);") != std::string::npos &&
               walk.find("unbent") == std::string::npos && walk.find("kWaterWaveBend") == std::string::npos,
           "water: what lies under it is seen by Snell's law at its face, a ball of it a lens");
     const std::string bend = squash(function_body(strip_comments(shader_source("rt/rt_transmit.hlsl")), "float3 water_bend_face("));
-    check(bend.find("constintwhole=max(kBendPixelsLeast,int(h_)/kBendLinesEach);") != std::string::npos,
-          "water: the face it bends by is as wide on the picture at every size, so fish under it are not torn");
+    // What lies under it is not torn: the waves that would throw a look farther over the bed than they are long are left out. The throw a
+    // slope makes, against Snell's law worked out about the face: 0.25 of the depth straight down, 2.3 along the water.
+    check(bend.find("constfloatgain=(1.0f-ca/(ior*ct))/(ct*ct);") != std::string::npos &&
+              bend.find("constfloatwidth=kBendThrown*gain*depth*sqrt(kSeaSteep*dot(share*share,sea_whole(words)));") != std::string::npos &&
+              shader_constant(strip_comments(shader_source("rt/rt_transmit.hlsl")), "kBendThrown")[0] >= 1.0f,
+          "water: the face it bends by is without the waves that would fold the view of the bed");
+    const auto thrown = [](double look, double slope) {  // where the bent look meets a bed one unit under the face, by the face's slope
+        const double turn = std::atan(slope), to_face = look + turn, bent = std::asin(std::sin(to_face) / 1.333) - turn;
+        return std::tan(bent);
+    };
+    for (const double look : {0.0, 0.5, 1.0, 1.3, 1.5}) {
+        const double ca = std::cos(look), ct = std::sqrt(1.0 - (1.0 - ca * ca) / (1.333 * 1.333)), gain = (1.0 - ca / (1.333 * ct)) / (ct * ct);
+        const double step = 1e-4, found = std::abs(thrown(look, step) - thrown(look, -step)) / (2.0 * step);
+        check(std::abs(gain - found) < 0.01 * found, "water: how far a slope throws a look over its bed is Snell's law's");
+        check(!(std::abs(1.0 - 1.0 / 1.333 - found) < 0.01 * found) || look == 0.0, "water: planted: the throw straight down taken for every look is refused");
+    }
     check(walk.find("if(own_met&&ring_on_rail(rt_item_ring(at))){") != std::string::npos && walk.find("rail_water(") == std::string::npos &&
               walk.find("kTubeBody") == std::string::npos && walk.find("kTubeBedLit") == std::string::npos &&
               walk.find("kTubeTint") == std::string::npos &&
@@ -3608,10 +3622,38 @@ void test_sea_layers() {
           "bed light: by the waves drawn, each set by its own height");
     check(count_of(bend, "sea_rise") == 1u && bend.find("[loop]for(uintk=0u;k<4u;++k){") != std::string::npos && bend.find("=sea_rise_off_plane(words,w,") != std::string::npos,
           "bed light: one copy of the waves' read in every pass that shades a hit, its four ends in turn");
-    const float pixels = shader_constant(transmit, "kCausticPixels")[0];
-    check(pixels >= 1.0f && pixels <= 4.0f && squash(function_body(transmit, "float bed_caustic(")).find("max(2.0f*g_sun.w*depth,kCausticPixels*pixel),depth);") != std::string::npos &&
-              squash(function_body(transmit, "float3 bed_sun(")).find("constfloatpixel=-h_at.z*abs(g_ray.x)/max(abs(dot(normalize(h_at),up)),0.25f);") != std::string::npos,
-          "bed light: no line finer than the pixel that sees it");
+    const float drawn = shader_constant(transmit, "kCausticDrawn")[0], shown = shader_constant(transmit, "kCausticShown")[0];
+    check(drawn >= 1.0f && drawn <= 2.0f && shown > 0.0f && shown < 1.0f &&
+              squash(function_body(transmit, "float bed_caustic(")).find("max(2.0f*g_sun.w*depth,kCausticDrawn*drawn),depth);") != std::string::npos &&
+              squash(function_body(transmit, "float3 bed_sun(")).find("constfloatdrawn=-h_at.z*sea_drawn_angle()/max(abs(dot(normalize(h_at),up)),0.25f);") != std::string::npos,
+          "bed light: no line finer than the finest wave drawn, and softer than the whole of it");
+    // The water the eye looks at (rt_sea.hlsli sea_drawn_angle): no wave finer than a few pixels at 1440 lines is drawn, at every size of
+    // picture the same; both kinds of water, their slopes read by a smooth curve.
+    const float lines = shader_constant(sea, "kWaveLinesEach")[0];
+    const auto fine_enough = [&](const std::string& text) {
+        return count_of(text, "-place.z*sea_drawn_angle()") == 2u && text.find("g_sea_smooth=!falls;") != std::string::npos && text.find("g_sea_smooth=true;") != std::string::npos;
+    };
+    std::string by_the_pixel = surface;
+    by_the_pixel.replace(by_the_pixel.find("-place.z*sea_drawn_angle()"), 26u, "-place.z*abs(g_ray.x)");
+    // Finer than two and a half pixels the shallows are grain, by five the sea is glass (the owner's two verdicts of 12-22).
+    const float steeper = shader_constant(sea, "kWavesShown")[0];
+    check(1440.0f / lines >= 2.5f && 1440.0f / lines <= 4.0f && steeper >= 1.0f && steeper <= 1.5f &&
+              squash(function_body(sea, "float2 sea_slopes_seen(")).find("sum+=(g_sea_smooth?kWavesShown:1.0f)*heights[c]*s/taps;") != std::string::npos && fine_enough(surface) &&
+              squash(function_body(sea, "float sea_drawn_angle(")).find("returnmax(abs(g_ray.x),2.0f*abs(g_ray.w)/kWaveLinesEach);") != std::string::npos,
+          "the sea seen: no wave of a pixel or two is drawn one by one");
+    check(!fine_enough(by_the_pixel), "the sea seen: planted: waves as fine as the pixel are refused");
+    // The four reads against the quadratic B-spline they stand for.
+    const auto tent = [](float x) { return std::max(1.0f - std::abs(x), 0.0f); };
+    const auto spline = [](float x) { x = std::abs(x); return x < 0.5f ? 0.75f - x * x : x < 1.5f ? 0.5f * (1.5f - x) * (1.5f - x) : 0.0f; };
+    const auto off_most = [&](float off) {
+        float most = 0.0f;
+        for (float x = -2.0f; x <= 2.0f; x += 0.01f) {
+            most = std::max(most, std::abs(0.5f * (tent(x - off) + tent(x + off)) - spline(x)));
+        }
+        return most;
+    };
+    check(squash(sea).find("off=0.28867513f*texel*exp2(fine);") != std::string::npos && off_most(0.28867513f) < 0.045f && !(off_most(0.0f) < 0.045f) && !(off_most(0.75f) < 0.045f),
+          "the sea seen: its slopes lie on a smooth curve through the texels");
 }
 
 // Where the waves of a place are read (water_common.hlsli sea_place): the shader's own sums, by the constants of its text.

@@ -933,6 +933,7 @@ void read_model(const void* file, const NebulaModelView& view, GpuModel& model, 
             const std::uint32_t flags = entry<NebulaModelMatl>(file, view.materials_at, view.material_stride, mesh.material).flags;
             gpu_mesh.wrap = flags >> NEBULA_MATL_WRAP_SHIFT;
             gpu_mesh.opaque_material = (flags & 1u) == 0u;
+            gpu_mesh.fades = static_cast<std::uint8_t>((flags & NEBULA_MATL_FADES_MASK) >> NEBULA_MATL_FADES_SHIFT);
         }
     }
 }

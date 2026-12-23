@@ -220,7 +220,7 @@ sunshinemario/_mat_head(6) 1";
                     let Some(ir) = hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
                     let laid = super::super::debake_map::Laid::new(&ir).unwrap();
                     let Ok(made) = pbr_pack::tests::surfaces_of(&model, &laid, &tables) else { continue };
-                    for (material, s) in made {
+                    for (material, s, base) in made {
                         let m = &ir.materials[material];
                         let name = format!("{model}/{}", m.name);
                         let by_place = set(s.texture[3]) == Some(u32::from(PLACE));
@@ -245,11 +245,12 @@ sunshinemario/_mat_head(6) 1";
                                 told.broken.push(format!("{name}: a cutout on {n}"));
                             }
                         }
-                        let by = if s.read_by != 0 { s.read_by } else { super::super::rt_measure::base_coordinate(m) };
+                        let by = if s.read_by != 0 { s.read_by } else { base };
                         let map = (s.texture[0] & materials_table::NO_TEXTURE) as u8;
                         let reads = |x: &StageIr| x.map == map && x.coord + 1 == by;
                         let from_it = by != 0 && m.coords.get(usize::from(by - 1)).is_some_and(|c| u32::from(c.source) == n + 4);
-                        if !from_it || !m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())].iter().any(reads) {
+                        let bends = m.warp_orders.first().is_some_and(|o| (o[0] + 1, o[1]) == (by, map));
+                        if !from_it || !(bends || m.stages[..(m.pixel_stage_count as usize).min(m.stages.len())].iter().any(reads)) {
                             told.broken.push(format!("{name}: map {map} moved by coordinate {by}, which does not read it"));
                         }
                         if s.read_by != 0 {

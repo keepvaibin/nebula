@@ -886,6 +886,10 @@ def build(args, result, root):
     # The compilers' debug information goes through a server that all builds of a user share: this folder has its own, since
     # it ends with a build that is ended by force (Together).
     env = dict(build_environment(root, vs), _MSPDBSRV_ENDPOINT_="nebula-" + hashlib.sha256(str(root).lower().encode()).hexdigest()[:16])
+    # The row generator's cache (tools/lumacore/instrument.py) is this run's to name, not the kept environment's.
+    env = {k: v for k, v in env.items() if k.upper() != "NEBULA_LUMA_CACHE"}
+    if os.environ.get("NEBULA_LUMA_CACHE"):
+        env["NEBULA_LUMA_CACHE"] = os.environ["NEBULA_LUMA_CACHE"]
     tools = tool_ids(env, ["cl.exe", "link.exe", "rc.exe", "dxc.exe", "fxc.exe", LLVM + "/clang++.exe", LLVM + "/lld-link.exe", "rustc.exe"])
     known = read_json(root / "tools.json", None)
     if known is None:

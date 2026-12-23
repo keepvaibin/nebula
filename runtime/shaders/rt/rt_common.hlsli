@@ -226,6 +226,8 @@ static const uint kRtHasWater = 1u << 26u;
 // The frame's items hold paint of a surface (rt_walk.h kRtHasPaint), and the bytes of an item's words that say so (rt_paint.h: 30 its
 // cover, 31 its blend, how its alpha's picture repeats and which that is; 0: no paint).
 static const uint kRtHasPaint = 1u << 27u;
+// The frame's items hold a bubble only a ray finds (rt_walk.h kRtHasBubbles): a ray bent into water looks for one on its way.
+static const uint kRtHasBubbles = 1u << 28u;
 static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
