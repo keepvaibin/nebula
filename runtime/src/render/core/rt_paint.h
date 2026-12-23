@@ -88,6 +88,27 @@ inline constexpr std::size_t kRtItemPaintCoverWord = 30u, kRtItemPaintWord = 31u
 [[nodiscard]] constexpr std::uint32_t rt_paint_word(RtPaintBlend blend, std::uint32_t map, std::uint32_t wrap_s, std::uint32_t wrap_t) noexcept {
     return blend == RtPaintBlend::None ? 0u : static_cast<std::uint32_t>(blend) | (wrap_s & 3u) << 2u | (wrap_t & 3u) << 4u | (map & 0xFFFFFu) << 8u;
 }
+// A surface the game blends only so that it can fade it (material_marks.rs mark_fades, GpuMesh::fades: opaque in every texel and
+// corner while the value that fades it is whole): a solid of the world until it fades. The rooms of the Observatory's six domes are
+// drawn so, wall, floor and furniture, for their Appear and Disappear. Taken as see-through layers, nothing of them was named to the
+// tracer, and the game's own picture of the room stood round a traced Mario. Drawn before the tracer's point, over what is there, its
+// depth tested and written: `state` the draw's, `fades` its material's.
+[[nodiscard]] constexpr bool rt_fade_drawn(std::uint32_t state, std::uint32_t fades, bool before_point) noexcept {
+    constexpr std::uint32_t kStands = 1u << 10u | 1u << 14u | static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE);
+    return fades != 0u && before_point && (state & 3u) == NEBULA_BLEND_ADD && (state >> 2u & 15u) == NEBULA_FACTOR_SRC_ALPHA &&
+           (state >> 6u & 15u) == NEBULA_FACTOR_INV_SRC_ALPHA && (state & kStands) == kStands;
+}
+// Whether it is whole at this draw: the alpha of the value that fades it as the game has it now (`live`: rt_glue.cpp rt_program_live's
+// block, null where the draw gives none: the file's, which is whole), against mark_fades' own bar of 0.9.
+[[nodiscard]] constexpr bool rt_fade_whole(std::uint32_t fades, const std::uint32_t* live) noexcept {
+    constexpr std::int32_t kWhole = 230;  // 0.9 x 255
+    if (live == nullptr || fades == 0u || fades > 9u || (live[0] >> (fades - 1u) & 1u) == 0u) {
+        return true;
+    }
+    // Registers C0 to C2 (1 to 3): two words each, signed 16 bits a channel; the constants and the material's colours: a byte each.
+    return fades <= 3u ? static_cast<std::int16_t>(live[2u + (fades - 1u) * 2u] >> 16u) >= kWhole
+                       : static_cast<std::int32_t>(live[7u + (fades - 4u)] >> 24u) >= kWhole;
+}
 // Whether an item of the table is paint: only then is it looked for (kRtHasPaint).
 [[nodiscard]] inline bool rt_items_hold_paint(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = kRtItemPaintWord; at < items.size(); at += kRtItemWords) {

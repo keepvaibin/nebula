@@ -658,6 +658,24 @@ bool a_look_walks_the_blended_once() {
     return ok;
 }
 
+// A surface blended only for the game's fade (rt_paint.h rt_fade_drawn) is judged once a frame, before the raster draws: the raster's list
+// of solids names it, and the tracer's scene takes the same list. Judged by one of them alone, a dome room was a wall no pixel named or a
+// picture no ray met.
+bool a_surface_that_fades_is_one_solid_for_both() {
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::string glue = text.str();
+    const std::size_t judged = glue.find("fading_solid(list.items[i], p < tracer_at)) {\n                        rt_->frame_solid_site.push_back(i);");
+    const std::size_t scene = glue.find("void RenderCore::rt_scene_items("), end = glue.find("\n}\n", scene);
+    const std::size_t taken = glue.find("(drawn_by.desc.vertex & NEBULA_PROGRAM_SITE) == 0u && rt_solid_site(i)", scene);
+    const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
+    bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
+    ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
+                 "and the tracer's scene takes it from there, before it asks what is blended");
+    return ok;
+}
+
 // The paint a surface wears (rt_paint.h, rt_shade.hlsli): the words and the flag say the same on both sides; the surface pass and a sharp
 // mirror lay it before any light, only in a frame that holds some; a layer is laid as the game's own blend lays it, the farthest first;
 // and a stain keeps no sun from what it lies on.
@@ -2262,6 +2280,7 @@ int main(int argc, char** argv) {
     ok &= transmit_tells_its_pixels_apart_first();
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
+    ok &= a_surface_that_fades_is_one_solid_for_both();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();
     ok &= an_upscalers_textures_are_read_at_the_shown_size();

@@ -1612,7 +1612,8 @@ public:
     // Code-drawn stand-ins the tracer replaces, left out in whatever layer the game draws them (RenderCore::rt_hides_site,
     // rt_glue.cpp rt_review_hidden): a water sphere's painted inside, the underwater screen filter, a sea's bloom.
     std::vector<std::uint32_t> frame_hidden_site;
-    // The blended code-drawn surfaces the tracer shades (a flag, a vine, a normal-mapped object: rt_review_hidden), drawn
+    // The blended code-drawn surfaces the tracer shades (a flag, a vine, a normal-mapped object: rt_review_hidden), and the
+    // surfaces blended only so that the game can fade them while they are whole (rt_paint.h rt_fade_drawn), drawn
     // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
     // the tracer to read.
     std::vector<std::uint32_t> frame_solid_site;
