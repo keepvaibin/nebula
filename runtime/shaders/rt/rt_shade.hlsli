@@ -1160,6 +1160,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
         }
 #endif
     }
+    h.emission *= m.lit;  // a part that is switched off gives no light of its own
 }
 // A hit's record and its face's shape, no map read (`base` the record's colour, no emission): what a walk that steers by
 // what it meets reads at each leg (RT_LOOK_SHAPE), the one hit it shades being read whole at its end.

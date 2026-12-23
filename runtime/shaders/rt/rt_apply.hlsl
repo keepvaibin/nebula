@@ -389,10 +389,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         // It shows itself; a hot body by its moving crust (lava_crust).
         const uint hot_item = g_item_map.Load(pixel).x;
         float hot = 1.0f;
-        if (hot_item != 0u && (g_items.Load(g_at.x + (hot_item - 1u) * kItemBytes + 4u) & kRtItemHot) != 0u) {
+        const uint hot_flags = hot_item != 0u ? g_items.Load(g_at.x + (hot_item - 1u) * kItemBytes + 4u) : 0u;
+        if ((hot_flags & kRtItemHot) != 0u) {
             const float3 hot_at = place_at(pixel.xy);
             hot = lava_crust(rt_wave_world(hot_at), length(hot_at) * abs(g_ray.x));
         }
+        hot *= rt_item_lit(hot_flags);  // a part that is switched off shows nothing of the game's picture of it either
         // The game's picture first freed of the fog its draw laid, which was painted over the end of the console's reach: what
         // lies between the eye and a glow is the traced medium alone, the water's or the air's, as for every surface.
         const float3 glow_at = place_at(pixel.xy);

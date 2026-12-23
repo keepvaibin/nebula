@@ -20,6 +20,13 @@ static const uint kRtHitVertexColour = 8u, kRtHitEnvironment = 16u;
 static const uint kRtItemArea = 32u;
 static const uint kRtItemBeing = 1u << 30u;  // a being's glowing body (a character's, or skinned): lit, its glow over that
 static const uint kRtItemHot = 1u << 31u;    // a hot body by its name (lava, a sun): shows its colour whatever light reaches it
+// Item word 1 bits 17-24 (rt_glue.cpp kRtItemDarkShift): how much of the part the game holds switched off (the Comet
+// Observatory's, until its light is back), of 255. rt_item_lit: the share of itself it shows.
+static const uint kItemDarkShift = 17u;
+static const float kItemOffShade = 0.06f;
+float rt_item_lit(uint item_flags) {
+    return 1.0f - float(item_flags >> kItemDarkShift & 255u) / 255.0f;
+}
 // Item word 14 bits 0-23: the record's emission, a channel's square root over this (rt_record.h kRtEmissionMost).
 static const float kRtEmissionMost = 16.0f;
 static const float kRtFlat = 1.0e6f;  // the bend of a face that does not bend (PbrLook::wrap)
@@ -51,6 +58,7 @@ struct RtMaterial {
     uint height;          // the record's word of its height map (pbr/surface_height.hlsli)
     float cavity;         // how much of its mask map's cavity counts
     float4 kind_hue;      // a grey metal's kind (silver, iron, chrome): its hue, w 1; its art gives its brightness alone
+    float lit;            // rt_item_lit
 };
 
 // A grey metal's hue by its kind (item word 15 bits 12-19 on a metal: hit_record.rs METAL_KINDS' place + 1), the kind's
@@ -104,6 +112,7 @@ RtMaterial rt_material(uint at, uint4 w0, uint4 w2, uint4 w3) {
     RtMaterial m;
     const uint named = g_items.Load(at + 72u);
     const uint class_ = w2.w & 255u;
+    m.lit = rt_item_lit(w0.y);
     if ((named & kRtRecordFlag) != 0u) {
 #if defined(NEBULA_RT_WIDE)
         const uint row = (named & ~kRtRecordFlag) * 4u;  // pbr_load_record, read wide
@@ -222,6 +231,20 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
         s.coat = 0.0f;
         s.sheen = float3(0.0f, 0.0f, 0.0f);
         s.film_nm = 0.0f;
+    }
+    // A part that is switched off is dark and matte, as the game draws it: kItemOffShade of its brightness, no colour, no
+    // mirror, no coat, and nothing through it.
+    if (m.lit < 1.0f) {
+        const float shade = dot(s.albedo, float3(0.2126f, 0.7152f, 0.0722f)) * kItemOffShade;
+        s.albedo = lerp(float3(shade, shade, shade), s.albedo, m.lit);
+        s.metalness *= m.lit;
+        s.f0 *= m.lit;
+        s.through *= m.lit;
+        s.sheen *= m.lit;
+        s.coat *= m.lit;
+        s.ior = 1.0f + (s.ior - 1.0f) * m.lit;  // at 1 it mirrors nothing (surface_closure.hlsli)
+        s.film_nm = m.lit > 0.0f ? s.film_nm : 0.0f;
+        s.transport = m.lit > 0.0f ? s.transport : kPbrOpaque;
     }
     return s;
 }

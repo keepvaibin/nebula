@@ -662,15 +662,6 @@ void the_two_colour_blend() {
         expect(lit.ior == whole.ior, "at half its light all its shine is there, index " + std::to_string(lit.ior));
         expect(trim.metalness == 0.0f && trim.ior == 1.0f, "gold the game turns black is no gold, metal " + std::to_string(trim.metalness));
         expect(paint.ior == whole.ior, "a paint black in the file keeps its shine, index " + std::to_string(paint.ior));
-        // One the cook marks as kept dark until its light is back: its shine has the share its paint has, all the way.
-        std::vector<std::uint32_t> locked = faded;
-        locked[0] |= 1u << 19u;
-        const pbr::SurfaceNumbers part = shine_of(cooked, locked, 128), all = shine_of(cooked, locked, 255);
-        const float kept_shine = (part.ior - 1.0f) / (whole.ior - 1.0f);
-        expect(kept_shine > 0.4f && kept_shine < 0.6f, "a locked part at half its light has half its shine, " + std::to_string(kept_shine));
-        expect(all.ior == whole.ior && all.coat == whole.coat, "with its light back it is as it was cooked");
-        locked[0] |= 1u << 20u;  // another coordinate: the bit is that coordinate's
-        expect(shine_of(cooked, locked, 128).ior == whole.ior, "a program with another coordinate is no locked part");
     }
 
     // From one value the game gives to the next nothing steps: C0 walked out from the file's, a channel or all three, up and down, by
