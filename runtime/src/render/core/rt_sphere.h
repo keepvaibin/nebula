@@ -15,14 +15,13 @@
 
 namespace galaxy::render::core {
 
-// The bubble's cuts: 80 faces, 240 corners. Each corner's normal is the true sphere's, so its light and its bending are
-// the sphere's; its outline is within 4 % of the radius (a facet's middle sits at 0.96 of it at one cut), under a pixel
-// for a bubble under 25 pixels across.
-inline constexpr unsigned kRtBubbleCuts = 1u;
-// Few bubbles are large in the picture, and a large one shows its facets: a frame of this many or fewer draws them with
-// one cut more (320 faces), in no more memory than the most coarse ones take (32 x 960 corners = 128 x 240).
-inline constexpr unsigned kRtBubbleFineMost = 32u;
-inline unsigned rt_bubble_cuts(std::size_t bubbles) noexcept { return bubbles <= kRtBubbleFineMost ? kRtBubbleCuts + 1u : kRtBubbleCuts; }
+// A bubble's sphere is cut by its size on the screen (its radius over its way from the eye, radians), so every one is a sphere
+// and the many small ones cost little. An icosahedron's outline lies within 20 % of the radius (cuts 0: under a pixel below
+// kRtBubbleMidAngle, some 6 pixels at 1440p), within 5 % at one cut (below kRtBubbleFineAngle, some 40 pixels), 2 % at two. Each
+// corner's normal is the true sphere's, so its light and bending are the sphere's at any cut. A far one is held to
+// kRtBubbleLeastAngle, about a pixel wide: smaller, the eye's ray met it on some frames and not others.
+inline constexpr float kRtBubbleMidAngle = 0.004f, kRtBubbleFineAngle = 0.025f, kRtBubbleLeastAngle = 0.0004f;
+inline unsigned rt_bubble_cuts(float angle) noexcept { return angle < kRtBubbleMidAngle ? 0u : angle < kRtBubbleFineAngle ? 1u : 2u; }
 
 // The icosahedron's faces by its corners below, each counter-clockwise seen from without.
 inline constexpr unsigned kRtIcosahedronFaces[20][3] = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},  {0, 7, 10}, {0, 10, 11},

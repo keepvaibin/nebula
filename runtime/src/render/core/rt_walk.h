@@ -1590,7 +1590,6 @@ public:
     // them, rt_clear.hlsl), those whose structure is built.
     std::vector<std::pair<std::uint32_t, std::uint64_t>> frame_clear_draws;
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
-    bool frame_bubbles_traced = true;  // effects' bubbles are spheres this frame (rt_particles.h rt_bubbles_traced)
     // The draws the review hides while tracing (RtLook::hidden, blended), left out of the raster with the clear layer's;
     // and black holes' cores as lenses (RtLook::lens): their bound in the world, x y z and the core's radius.
     std::vector<std::uint32_t> frame_hidden_traced;
@@ -1661,11 +1660,10 @@ public:
     std::uint32_t frame_site_water = 0u;  // of them, code-drawn water (rt_glue.cpp rt_site_water) posed by the skin pass
     std::uint32_t frame_site_solid = 0u;  // code-drawn meshes drawn into the depth, posed by the skin pass (opaque)
     // Bubble effects' particles traced as spheres (rt_glue.cpp rt_scene_items): the draws, the spheres, and the bubbles
-    // left as the game's sprites (past the frame's nearest kRtBubblesMost, or no room in the arena).
+    // left as the game's sprites (no room in the arena).
     std::uint32_t frame_bubble_draws = 0u, frame_bubbles = 0u, frame_bubbles_left = 0u;
-    // The unit sphere a bubble is drawn as (rt_sphere.h rt_sphere_corners), its corners in threes; made once.
-    std::vector<std::array<float, 3>> bubble_sphere;
-    std::vector<std::array<float, 3>> bubble_sphere_fine;  // one cut more, for a frame of few (rt_bubble_cuts)
+    // The unit spheres a bubble is drawn as, by its cuts (rt_sphere.h rt_bubble_cuts), their corners in threes; made once.
+    std::array<std::vector<std::array<float, 3>>, 3> bubble_spheres;
     std::uint32_t frame_framed_glass = 0u;  // of the second layer, glass drawn opaque over the frame's copy (rt_glue.cpp)
     // Code-drawn water's corners this frame in the tracer's layout (positions, attributes, a list), gathered draw by draw
     // and sent in one piece as an arena of their own; each part's item, skin entry and first byte there.
@@ -1699,7 +1697,7 @@ public:
     };
     std::vector<MirrorSprite> frame_sprites;
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
-    // (`traced`: frame_clear_draws) join the mirrors' after all: past kRtBubblesMost bubbles they were in the picture and in no mirror.
+    // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);

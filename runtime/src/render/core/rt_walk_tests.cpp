@@ -3310,7 +3310,7 @@ bool the_particles_are_placed_under_their_own_bit() {
 }
 
 // Bubbles are in every mirror one way or the other: a draw taken as spheres is met by the rays themselves, and one left as the game's
-// sprites (past the frame's nearest kRtBubblesMost, or no room for its corners) keeps its sprites in the mirrors' list. Those were
+// sprites (no room for its corners) keeps its sprites in the mirrors' list. Those were
 // left out of it with the spheres' own, so past 128 bubbles some stood in the picture and in no mirror.
 bool bubbles_left_as_sprites_are_mirrored() {
     using Sprite = RtWalk::MirrorSprite;
@@ -3623,7 +3623,7 @@ bool the_effect_rows_are_read() {
 // face turned outward (a ray from without meets its front), its surface the sphere's within the facets' share.
 bool the_bubble_sphere_is_closed_and_outward() {
     bool ok = true;
-    const std::vector<std::array<float, 3>> corners = rt_sphere_corners(kRtBubbleCuts);
+    const std::vector<std::array<float, 3>> corners = rt_sphere_corners(1u);
     ok &= expect(corners.size() == 240u && rt_sphere_corners(0u).size() == 60u, "one cut: 80 faces, 240 corners; none: the icosahedron's 20");
     const auto outward = [](const std::vector<std::array<float, 3>>& all, double& area, float& farthest_off) {
         std::size_t out = 0u;
@@ -3646,11 +3646,12 @@ bool the_bubble_sphere_is_closed_and_outward() {
     ok &= expect(outward(corners, area, off) == 80u, "every face turned outward");
     ok &= expect(off < 1e-5f, "every corner on the unit sphere (its place its normal)");
     ok &= expect(area > 0.9 * 4.0 * 3.14159265 && area < 4.0 * 3.14159265, "its surface within a tenth under the sphere's");
-    // A frame of few bubbles draws them finer (a large one shows its facets), in the memory the most coarse ones take.
-    ok &= expect(rt_bubble_cuts(1u) == 2u && rt_bubble_cuts(kRtBubbleFineMost) == 2u && rt_bubble_cuts(kRtBubbleFineMost + 1u) == 1u,
-                 "few bubbles are cut twice, many once");
-    const std::vector<std::array<float, 3>> fine = rt_sphere_corners(rt_bubble_cuts(1u));
-    ok &= expect(fine.size() == 960u && fine.size() * kRtBubbleFineMost <= corners.size() * 128u, "the fine ones take no more memory");
+    // A bubble is cut by its size on the screen: a far one the icosahedron, a near one twice over; each closed, outward, on the
+    // sphere. Planted: the cuts the wrong way about.
+    ok &= expect(rt_bubble_cuts(0.001f) == 0u && rt_bubble_cuts(0.01f) == 1u && rt_bubble_cuts(0.2f) == 2u, "cut by size");
+    const std::vector<std::array<float, 3>> least = rt_sphere_corners(0u);
+    ok &= expect(outward(least, area, off) == 20u && off < 1e-5f && area > 0.7 * 4.0 * 3.14159265, "the far one's sphere is closed and outward");
+    const std::vector<std::array<float, 3>> fine = rt_sphere_corners(2u);
     ok &= expect(outward(fine, area, off) == 320u && off < 1e-5f && area > 0.97 * 4.0 * 3.14159265, "the finer sphere is closed, outward and rounder");
     // The big bubble's own triangles (rt_round_piece), here the coarse sphere's: four for one, the new corners on the
     // sphere where a straight edge's middle lies well inside it; the piece keeps its layout.
@@ -3678,7 +3679,7 @@ bool the_bubble_sphere_is_closed_and_outward() {
 // find it (rt_items_ray_found) and no raster word name it: named, the rounded big bubble was drawn as coloured shards.
 bool a_renumbered_piece_is_never_named_by_the_raster() {
     bool ok = true;
-    const std::vector<std::array<float, 3>> drawn = rt_sphere_corners(kRtBubbleCuts);
+    const std::vector<std::array<float, 3>> drawn = rt_sphere_corners(1u);
     const auto n = static_cast<std::uint32_t>(drawn.size());
     for (const bool round : {false, true}) {
         std::vector<std::uint32_t> words(std::size_t{n} * 10u, 0u);  // places, attributes (the normal first), the list
