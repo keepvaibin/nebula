@@ -430,6 +430,8 @@ signature	only	substance	set	state	reason	seen on
 1e8c1cd0b0f4ed4a		earth		verified		dodoryuleadhill/DodoryuHill_Mat +17
 1e96fa441e55682e		painted-metal		verified		beamgoroundplanet/whitemetal_v +1
 1ea1566379657716		gold		verified		astrobasea/gold_v +6
+1ea1566379657716	astrorotatestepa/gold_v(2)	paint-matte	albedo=0.8,0.68,0.25 rough=0.25 coat=0.2	verified	the Observatory pad's rim is gilded paint, not bare gold (decided 12-23): it lies in the shade of the terrace and as metal it mirrored that dark underside, brown where the game's is pale gold	
+1ea1566379657716	astrorotatestepb/gold_v(2)	paint-matte	albedo=0.8,0.68,0.25 rough=0.25 coat=0.2	verified	the Observatory pad's rim is gilded paint, not bare gold (decided 12-23): it lies in the shade of the terrace and as metal it mirrored that dark underside, brown where the game's is pale gold	
 1ea3d87e2033048c		wood		verified		heavenlybeachplanet/YashiBody_v
 1eb68b55f2bb6cbf		wood		verified		minikoopajrshiplv1galaxy/KoopaShipB_0509:k_ki01_v +2
 1eb817fd1ea69355		painted-metal		verified		koopabattlemapplanetvs2/MetalRingMat_v
@@ -1908,7 +1910,7 @@ signature	only	substance	set	state	reason	seen on
 83e9f6589c88eb66		wood		verified		heavenlybeachplanet/WoodYellow01_v +1
 83f84dfad79596ae		painted-metal		verified		bosscrab/LegGridRun_Mark +7
 8419a4ea1dfad51e		glass-pane		verified		capsulecage/CrystalBackFace +1
-8419a4ea1dfad51e	capsulecage/CrystalBackFace	glass-pane	through=0.1,0.5,1	verified	the crystal round the caged Luma: the clear blue the game lays over it	capsulecage/CrystalBackFace
+8419a4ea1dfad51e	capsulecage/CrystalBackFace	glass-pane	through=0.08,0.65,1	verified	the crystal round the caged Luma: the clear blue the game lays over it	capsulecage/CrystalBackFace
 8419a4ea1dfad51e	heavensdoorinsidecage/CrystalBackFace	glass-pane	through=1,0.75,0.2	verified	the bell about the Grand Star: the amber of the light the game adds over it	
 841a08fc5062bdfd		rock		verified		lavahomeplanetlow/Wall04_v
 8427a90b6df5ecd8		sand		verified		trialbubbleaplanet/tsuchi1_v
@@ -1952,8 +1954,8 @@ signature	only	substance	set	state	reason	seen on
 86907e80dfdd0c93		mud-wet	wet=mask thick=mud:0.19:0.35	verified	its painted gloss is where the mud is wet and the rest is dry soil	peanutmudplanet/MudMat_v
 869634ff0b8aa81e		eye		verified		metbo/EyeMat_v
 86a700bf60a8eebb		steel		verified		heavensdoorinsideplanet/metalwall_v +1
-86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	steel	rough=0.12 f0=0.36,0.42,0.40	verified	row 627: a green metal in the game; as plain steel the room was grey; its mirror was blurred, the game shows it glossy	heavensdoorinsideplanet/metalwall_v
-86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	painted-metal	albedo=0.40,0.51,0.06	verified	row 627: the room's bands are glossy yellow-green paint in the game; as steel they mirrored the dark room and were not seen	heavensdoorinsideplanet/wallfuti_v
+86a700bf60a8eebb	heavensdoorinsideplanet/metalwall_v	painted-metal	albedo=0.05,0.065,0.055	verified	row 627: a dark green glossy metal in the game; as steel it showed blurred mirrors of the whole room	heavensdoorinsideplanet/metalwall_v
+86a700bf60a8eebb	heavensdoorinsideplanet/wallfuti_v	painted-metal	albedo=0.34,0.43,0.07	verified	row 627: the room's bands are glossy yellow-green paint in the game; as steel they mirrored the dark room and were not seen	heavensdoorinsideplanet/wallfuti_v
 86ab032925ca4838		snow		verified		snowman/SnowManBodyMat_v +1
 86c29b14777a6ee8		grass	through=0,0,0	verified		poihanamazeplanet/Turf_v
 86c7b3c4ea45cf33		wood		verified		oceanringplanet/TreeB_v
@@ -1963,7 +1965,7 @@ signature	only	substance	set	state	reason	seen on
 87094c767f0506c7		steel		verified		astrodecoratepartsa/MetalEnvMapMat +8
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
-87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem	through=0.1,0.5,1	verified	one plain colour on many models; on this one it is gem	
+87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem	through=0.08,0.65,1	verified	one plain colour on many models; on this one it is gem	
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem	through=1,0.85,0.45	verified	the rings by the Grand Star: the amber of the light the game adds over them	
 87094c767f0506c7	heavensdoormiddlerotatepartsb/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
@@ -2011,12 +2013,14 @@ signature	only	substance	set	state	reason	seen on
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
 89ab5c8493eb63b6		eye		verified		unizobreak/Unizo_Eye_Mat +1
 89b38604706d85d1		panel	emission=300	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
+89b38604706d85d1	assemblyblockpartstimera/coreA_v	panel	emission=300 albedo=0.05,0.75,0.75	verified	the lit inside of the box round the bars: light cyan as they are, its green stood through every face	assemblyblockpartstimera/coreA_v
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
 89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.1,0.7,0.95	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
 89b63547e0128697		chitin		verified		unizoshoalbreak/Unizo_Body_Mat +5
 89b6b4f32b8f94f8		skin		verified		peachmiddle/PeachSkinMat_v
 89e27d77a37a131f		steel		verified		heavensdoorinsideplanet/capselvase_v +1
+89e27d77a37a131f	heavensdoorinsideplanet/capselvase_v	painted-metal	albedo=0.40,0.42,0.06	verified	row 627: the round floor in the middle of the room is yellow-green metal in the game; as steel it was a dark red mirror	heavensdoorinsideplanet/capselvase_v
 89ee2d0816b5f34f		fur		verified		moonrabbitlow/MoonRabbit_m_v
 89ee9ba7b6e5715d		grass	through=0,0,0	verified		minihoneybeekingdomgalaxy/gras02_v +1
 89f1905c3f640bfa		painted-metal		verified	its art is painted in colours no bare metal has	kirairafixpointtop/KirairaFixPointTopt_Mat
@@ -2285,7 +2289,7 @@ signature	only	substance	set	state	reason	seen on
 9b5330bfde228292		steel		verified		koopa/Ring_v
 9b53984aff4de772		painted-metal		verified	its art is painted in colours no bare metal has	icemountainplanet/FireBarCore_Mat_v
 9b5bc694cc144ed9		gem		verified		assemblyblockpartsa/crystal_v +5
-9b5bc694cc144ed9	assemblyblockpartstimera/crystal_v	glass-pane	through=0.6,0.97,0.88	verified	the clear blue-green box round the lit bars: by a cut stone's index they stood as flat patches in it	assemblyblockpartstimera/crystal_v
+9b5bc694cc144ed9	assemblyblockpartstimera/crystal_v	glass-pane	through=0.75,0.97,0.97	verified	the clear blue-green box round the lit bars: by a cut stone's index they stood as flat patches in it	assemblyblockpartstimera/crystal_v
 9b5eeebedbdfa8e7		earth		verified		gravestoneb/lambert20_v +3
 9b6510ba461f68a4		petal		verified		trialballplanet/yellowflower_v
 9b65170a2d90e107		paint-matte		verified		oceanonimasuplanetlow/lambert7 +3
@@ -2685,7 +2689,7 @@ b95768fc6a63dd2b		brick		verified		candlestandicevolcano/lambert21_v +1
 b9576d3768dfbbe3		wood		verified		phantomshipboxfloatera/lambert3_v +2
 b96308dae3f14e41		eye		verified		honeybee/Eye_v +1
 b96a536b5e19643e		glass-pane		verified		koopaball/FaceMat_v +1
-b96a536b5e19643e	tamakoro/FaceMat_v	glass-pane	through=1,0.94,0.62	verified	a star ball is nearly clear glass with a slight gold in it; its gold is its coat, a mirror (rt_materials.tsv)	
+b96a536b5e19643e	tamakoro/FaceMat_v	glass-pane	through=1,0.96,0.78	verified	a star ball is nearly clear glass with a slight gold in it; its gold is its coat, a mirror (rt_materials.tsv)	
 b97b40186e8d03da		wood		verified		astrodomekitchen/wood07_v
 b98901472d5ab5a3		painted-metal	coat=0 rough=0.75	verified	the crate towers' sides are matt in the game: a clear coat mirrored the sky over their zigzag	questionboxmovestepb/InsideMat_v +5
 b98dc4e78847c279		painted-metal		verified		hipdroptimerswitch/button2
@@ -3041,7 +3045,7 @@ d2524e73231a29f4		fruit-flesh		verified		choconveyorplaneta/kiwi00_v +1
 d25a07522c80ce4d		gold		verified		wanwanrollinggold/WanwanRollingBody
 d27eb67603f6c573		brick	art=still	verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs1partsreversegroad/wall00_v
 d286cd64ac481e43		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	breakablecage/sabi_v +29
-d286cd64ac481e43	breakablecage/sabi_v	paint-matte	tint=0.35,0.35,0.35	verified	row 312: the cage is dark iron in the game	breakablecage/sabi_v
+d286cd64ac481e43	breakablecage/sabi_v	paint-matte	tint=0.20,0.15,0.065	verified	row 312: the cage's hoops are dark rust brown in the game; at 0.35 they were still pink copper	breakablecage/sabi_v
 d293027f136e0a96		painted-metal		verified		jumpbeamerroomplanet/yellowline_v +31
 d293027f136e0a96	assemblyblockplanet/MetalA_v	painted-metal	albedo=0.06,0.04,0.08	verified	its dark purple was in its painted reflection; one plain colour on many models; this one's numbers are its own
 d293027f136e0a96	cubebubbleexhomestep/redplastic_v	plastic		verified	one plain colour on many models; on this one it is plastic

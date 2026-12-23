@@ -5433,7 +5433,7 @@ void test_clear_bodies() {
               transmit.find("constfloatgem_body=(gem||ice)&&!air_bubble?rt_optics(at).body:0.0f;") != std::string::npos &&
               transmit.find("constfloat3own_body=ice?ice_out(ice_body(kIceSeenBack))*max(own_art,kIcePaintLeast):own_art;") != std::string::npos,
           "ice: a slab is clear and dyes what is seen through it blue by the way through it; a creature of ice has its own paint in its bubbles' light");
-    check(transmit.find("constboolhueless=crystal&&cast_high-cast_low<0.05f*cast_high;") != std::string::npos,
+    check(transmit.find("constboolgrey=crystal&&cast_high-cast_low<0.05f*cast_high,silver=grey&&rt_gem_solid(at);constboolhueless=grey&&!silver;") != std::string::npos,
           "crystal: a stone of no hue sends back nothing of its own (the shell of a fading Star Bit was grey over the blue one inside)");
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
