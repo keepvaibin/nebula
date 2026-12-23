@@ -153,6 +153,14 @@ static const float kWaveMirror = 0.5f;
 // The sun in water: small moving lights, one on each wave that turns it to the eye. Waves too small to be drawn do not spread a light any wider than
 // this roughness gives it: they take from it what they turn elsewhere. By their whole spread half of Buoy Base's sea was one white glare.
 static const float kSeaGlitter = 0.2f;
+// The sun's path on water: its lights stand where a gentle wave turns it to the eye (a slope of kSunPathCore) and are gone where only a steep
+// one would (kSunPathWide; Cox and Munk 1954, a light wind). An end, not a tail: the glint is hundreds of times white, and by the waves as
+// steep as they are drawn a low sun lit a third of a sea.
+static const float kSunPathCore = 0.04f, kSunPathWide = 0.20f;
+float sun_path(float3 level, float3 look) {
+    const float rise = max(dot(normalize(rt_sun_about(level) - look), level), 1e-3f);
+    return 1.0f - smoothstep(kSunPathCore, kSunPathWide, sqrt(max(1.0f - rise * rise, 0.0f)) / rise);
+}
 static const float kWaterMirrorShown = 0.85f;
 // The sun through a raised crest (rt_surface.hlsl water_own): the light that enters its far side comes out toward an eye that
 // looks into the sun, by the cube of how near it does, and kCrestWrap of it at a graze whichever way: in the water's own colour,
@@ -339,9 +347,9 @@ void clear_pixel(uint3 id, bool lone) {
     // One the sea's own level still lies over meets the next wave and comes up off it: turned back over the still surface. Left
     // to go on (a ray does not meet the water it leaves), the far sides of the waves mirrored the bed.
     const uint ring = water ? rt_item_ring(at) : 0u;
+    const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : shape_eye;
     float c_still = c;
     if (water) {
-        const float3 still = ring != 0u ? rt_ring_normal(ring, s.at) : shape_eye;
         c_still = abs(dot(still, look));
         const float down = dot(dir, dot(still, look) < 0.0f ? still : -still);
         dir = down < 0.0f ? normalize(dir - (2.0f * down) * (dot(still, look) < 0.0f ? still : -still)) : dir;
@@ -545,7 +553,7 @@ void clear_pixel(uint3 id, bool lone) {
                            : ice   ? silvered_f + (1.0f - silvered_f) * ice_turned
                            : water || foam ? water_f : silvered_f;
     const float3 glint = (shade_highlight(m, lobes, n, -look, rt_sun_about(n), g_sun.w) * sun * v + (mirror_traced ? float3(0.0f, 0.0f, 0.0f) : rt_grid_glints(s.at, n, -look, m, lobes))) *
-                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (water ? 1.0f / (1.0f + pow(material_rough / kSeaGlitter, 4.0f)) : 1.0f) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
+                         (shine * film_gain * (pane ? 2.0f / (1.0f + f) : 1.0f)) * (water ? sun_path(still, look) / (1.0f + pow(material_rough / kSeaGlitter, 4.0f)) : 1.0f) * (foam ? fall_mirror_share(fall_w) : 1.0f - plunge);
     float3 under = t;
     float frame_share = 0.0f;  // a fall: the share of the opaque layer's picture under it (below)
     float fall_matte = 0.0f;   // a fall: the share its white water covers (no mirror there)

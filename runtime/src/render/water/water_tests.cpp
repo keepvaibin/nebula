@@ -3940,7 +3940,7 @@ void test_water_light() {
     const std::string c = squash(clear), s = squash(surface);
     const auto film = [](float v) { return v >= 0.025f && v <= 0.035f; };
     check(film(shader_constant(clear, "kWaterGlint")[0]) && c.find("water?clamp(material_rough,kWaterGlint,kSeaGlitter):max(material_rough,kGlassGlint)") != std::string::npos &&
-              c.find("(water?1.0f/(1.0f+pow(material_rough/kSeaGlitter,4.0f)):1.0f)") != std::string::npos,
+              c.find("(water?sun_path(still,look)/(1.0f+pow(material_rough/kSeaGlitter,4.0f)):1.0f)") != std::string::npos,
           "glint: water's own film is smooth; what its hidden waves turn away they take from it, and make it no wider");
     check(!film(0.15f), "glint: planted: gold6's 0.15, one milky sheet, is refused");
 
