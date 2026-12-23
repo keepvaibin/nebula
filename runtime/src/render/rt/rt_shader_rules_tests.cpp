@@ -330,7 +330,8 @@ bool the_air_lies_before_a_glow() {
     bool ok = expect(at != std::string::npos, "rt_apply has a branch for what shows itself");
     const std::string branch = at == std::string::npos ? std::string{} : apply.substr(at, 6000);
     ok &= expect(holds(branch, "air_through = rt_enc(saturate(air.a).xxx);") && holds(branch, "1.0f / 2.2f) * air_through;") &&
-                     holds(branch, "float4(freed * air_through, 1.0f), float4(laid * air_through + haze"),
+                     holds(branch, "float4(freed * through, 1.0f), float4(laid * through + ") && holds(branch, "* air_through + haze, 0.0f)") &&
+                     holds(branch, "float4(freed * air_through, 1.0f), float4(laid * air_through + haze, 0.0f)"),
                  "a glow's picture is dimmed by the air and takes the air's light");
     return ok;
 }
@@ -1470,7 +1471,7 @@ bool a_reliefs_shadow_is_on_its_highlight() {
 // F takes from the liquid alone. Under even light every split of it sums to 1 with a white froth; a fall keeps its own rule.
 bool a_pools_froth_is_beside_its_mirror() {
     const std::string text = shader("rt_clear.hlsl");
-    bool ok = expect(holds(text, "const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;") &&
+    bool ok = expect(holds(text, "const float3 froth = (kPlungeAlbedo * plunge_waves * (1.0f - froth_sheet) + min(rt_lin(froth_layer.rgb), 0.9f) * froth_sheet) * (sun * v + sky);") &&
                          holds(text, "foam ? float3(1.0f, 1.0f, 1.0f) : 1.0f - plunge - mirror_rgb;") &&
                          holds(text, "const float3 below = keep_rgb * under * film_dye + froth;") && holds(text, "film_dye = float3(1.0f, 1.0f, 1.0f);") && !holds(text, "under = lerp(under, kPlungeAlbedo"),
                      "rt_clear.hlsl: white water's light is laid whole on its own share of the pixel");

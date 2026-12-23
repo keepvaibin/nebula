@@ -807,8 +807,8 @@ pub fn glow_with_rule(stem: &str, material: &str, r: &Reading) -> ([f32; 4], u8)
             return NONE;
         }
         let c = if parts.len() == 3 { [parts[0], parts[1], parts[2]] } else { own() };
-        // A row of lava or a sun (its strength set by the energy audit) is still a hot body.
-        return ([c[0], c[1], c[2], strength], if lava_or_sun(&stem, &name) { GLOW_NAME } else { GLOW_ROW });
+        // A row of lava or a sun (its strength set by the energy audit) is still a hot body; a row of 0 says its name lies.
+        return ([c[0], c[1], c[2], strength], if lava_or_sun(&stem, &name) && strength != 0.0 { GLOW_NAME } else { GLOW_ROW });
     }
     // A far twin's material glows as its near model's of the same name.
     if let Some((near_stem, near_name, near)) = twin_of(&stem, material, true) {

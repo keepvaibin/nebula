@@ -353,7 +353,20 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
             f.ns = raised.normal;
             relief_shade = raised.shade;
         }
-        const RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
+        // A thick liquid's relief is its own picture, under a slow swell (rt_thick.hlsli).
+        const bool thick = rt_is_thick(m);
+        ThickLook liquid;
+        [branch] if (thick) {
+            liquid = rt_thick_seen(at, m, f, uv, steps, place, view, away * abs(g_ray.x), true);
+            uv = liquid.uv;
+            f.ns = liquid.normal;
+            relief_shade = liquid.shade;
+        }
+        RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
+        [branch] if (thick) {
+            paint.rough = rt_rough_with(paint.rough, liquid.slope_lost);
+            thick_lava(m.height, liquid, g_stage.z, paint.colour, paint.emission, paint.rough);
+        }
 
         // Where the point was: both layers, each by its own surfaces.
         const float away_before = before.z < -1.0f ? -before.z : 0.0f;
@@ -420,7 +433,10 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
 #endif
         // a: the opaque layer's 1; the clear layer's that its colour is the mesh's own, or for a sheet of falling water the
         // share of it that is white water (rt_clear.hlsl rt_fall_cover).
-        const float sheet = falls ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha) : kRtLayerOwn;
+        // A water record with a body is a sheet of white over still water (rt_common.hlsli rt_froth_cover): its share by the
+        // alpha the game blends it by.
+        const float froth = second && class_ == kClassWater ? rt_optics(at).body : 0.0f;
+        const float sheet = falls || froth > 0.0f ? kRtLayerPaint + (1.0f - kRtLayerPaint) * saturate(paint.alpha * f.vertex_alpha * (falls ? 1.0f : froth)) : kRtLayerOwn;
         const float own_colour = second ? sheet : 1.0f;
         p.base = float4(rt_enc(glows ? saturate(paint.emission / max(shines, 1.0f)) : colour), own_colour);
         rt_count_sum(51u, second ? 1u : 0u);

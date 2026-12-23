@@ -386,8 +386,14 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
     }
     // A paint whose painted reflection leads from its dark end to its colour (a warp pipe's near black to its green) was
     // cooked at the reflection's own level, about a half, and not at the dark end (art_split.rs at_level).
+    // One whose stages take a half off for what its reflections add was cooked with them at their level, about a quarter.
     float seen = 0.0f;
-    if (cooked.metalness <= 0.0f && rt_program_ramp(words, count, env)) {
+    if (cooked.metalness <= 0.0f && rt_program_sunk(words, count, env)) {
+        seen = 0.25f;
+        if (!rt_program_evaluate(words, count, env, seen, nullptr, was)) {
+            return cooked_record;
+        }
+    } else if (cooked.metalness <= 0.0f && rt_program_ramp(words, count, env)) {
         constexpr float kRampDark = 0.5f;
         float half[4];
         if (rt_program_evaluate(words, count, env, 0.5f, nullptr, half) &&
@@ -549,6 +555,32 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
         return look;
     }
     return (look & 0xFFFFu) | (record.words[3] & 0xFFFFu) << 16u;  // roughness, then metal: the same order in both
+}
+
+std::uint32_t rt_gem_colour(std::uint32_t look, std::uint32_t colour, std::uint32_t index, const pbr::SurfaceRecord& record) noexcept {
+    const std::uint32_t ior = index >> 12u & 255u;  // hundredths over 1
+    if ((look & 255u) != kRtmtGlass || ior < 70u) {
+        return colour;
+    }
+    const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
+    const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
+    if (most - least > 8u || most < 16u || least >= 0xF0u) {
+        return colour;  // a row with a colour of its own, or a black or white one (the clear layer takes the pixel's paint)
+    }
+    const pbr::SurfaceNumbers s = pbr::unpack_surface(record);
+    if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
+        return colour;  // its colour is in its map or its vertices: the pixel's own paint gives it
+    }
+    const float gain[3] = {std::max(s.gain.x, 0.0f), std::max(s.gain.y, 0.0f), std::max(s.gain.z, 0.0f)};
+    const float high = std::max({gain[0], gain[1], gain[2]}), low = std::min({gain[0], gain[1], gain[2]});
+    if (high < 0.05f || high - low < 0.05f * high) {
+        return colour;  // no hue of its own: a clear or white gem
+    }
+    std::uint32_t worn = colour & 0xFF000000u;
+    for (std::uint32_t c = 0u; c < 3u; ++c) {
+        worn |= static_cast<std::uint32_t>(std::lround(255.0f * std::min(gain[c] / high, 1.0f))) << (8u * c);
+    }
+    return worn;
 }
 
 std::uint32_t RtRecordList::add(const pbr::SurfaceRecord& record) {

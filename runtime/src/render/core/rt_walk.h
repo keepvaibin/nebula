@@ -596,6 +596,10 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
     }
     return false;
 }
+// The flag of an item whose structure does not hold its drawn triangles under their numbers (`renumbered`: cut, or made
+// anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
+// numbers, the big soap bubble cut in four was drawn as coloured shards.
+[[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
 // Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
 // effect's bubbles, which no raster draws as spheres).
 [[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {
@@ -804,14 +808,17 @@ inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
 //            traced as the clear layer's and its raster draw left out (frame_clear_draws), the layer's colour laid at
 //            its place in the draws instead. Left to the raster, the lake laid the game's mirror picture over both the
 //            real time and the path tracer: an upright Mario beside him, and no traced mirror under his boots (RTAAA-022).
+//            The same for a `shell`: glass whose own material is opaque, a crystal's inner face that a screen-warp layer
+//            draws over in the game. That layer is hidden while tracing, and left to the raster the face stood as a flat
+//            lilac slab: Battlerock's bell over the caged star and the Gateway's capsule.
 //   NotGlass: any other draw (before the point, blended, the dome, not glass): the walk's other rules.
 enum class RtLaterGlass : unsigned { NotGlass, LeftOut, Clear };
 [[nodiscard]] constexpr RtLaterGlass rt_later_glass(bool later, bool blended, bool dome, bool glass, std::uint32_t metal_byte,
-                                                    bool framed) noexcept {
+                                                    bool framed, bool shell) noexcept {
     if (!later || blended || dome || !glass) {
         return RtLaterGlass::NotGlass;
     }
-    return metal_byte != 0u || framed ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
+    return metal_byte != 0u || framed || shell ? RtLaterGlass::Clear : RtLaterGlass::LeftOut;
 }
 
 // A draw of the second layer the clear layer traces in its place (frame_clear_draws: its raster draw left out, its pixels
