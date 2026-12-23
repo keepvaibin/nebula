@@ -139,6 +139,14 @@ struct CookedMovieIndex {
 [[nodiscard]] bool movie_av1_supported() noexcept;
 [[nodiscard]] CookedMovieIndex index_cooked_movie(const std::uint8_t* data, std::uint64_t size);
 
+// Ends `last` in a job given to `post`, and nowhere else: the job alone holds it. A copy kept here until `post` came back made the
+// caller the last holder whenever the job was done first, and a closed movie's decoder was then joined on the render thread.
+template <class D, class Post>
+void end_in_job(std::unique_ptr<D> last, Post&& post) {
+    std::shared_ptr<D> held(std::move(last));
+    post(std::function<void()>([held = std::move(held)]() mutable { held.reset(); }));
+}
+
 class MoviePlayback {
 public:
     MoviePlayback();

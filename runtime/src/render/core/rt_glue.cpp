@@ -386,10 +386,10 @@ std::uint8_t rt_site_water_body(std::uint32_t site_shader) noexcept {
 }
 // A big bubble (BigBubbleDrawer, NEBULA_SHADER_BIG_BUBBLE): the clear layer's as code-drawn water is, a thin film of
 // water's index (rt_clear.hlsl kOpticFilm: glass of index 1.33, thickness 0): word 11 glass, roughness 0.015 (4 of
-// 255); word 15 its index ((1.333 - 1) x 100 = 33, bits 12-19). Its warning tint (sStageColor1, its constants' second
+// 255); word 15 its index (rt_particles.h rt_bubble_index: water's in air, air's with the eye under water). Its warning tint (sStageColor1, its constants' second
 // row: a colour toward which its alpha turns it as it is about to burst) is its colour word (white: no tint); its tint
 // keep stays 0, a film's (rt_clear.hlsl).
-constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u, kRtSiteBubbleIndex = 33u << 12u;
+constexpr std::uint32_t kRtSiteBubbleLook = kRtClassGlass | 4u << 16u;
 // A code-drawn prop the game blends (a flag, a vine, a stalk, a swing's rope, a trapeze, a spider's thread, kelp:
 // core::rt_site_prop): alpha-tested by its first map at kRtSitePropCutoff. One written into the depth before the
 // tracer's point is a lit surface of the traced scene to every ray (RtSiteProp::Lit); a thread in no depth or a prop
@@ -469,8 +469,9 @@ constexpr std::uint32_t kRtClipBoxVertices = 36u;
 // The glowing parts the emitter list takes, at most, and the widest (an emitter's largest radius, rt_emitters.cpp
 // add_lamp); the share of its bound's disc a part fills; a particle point's radius, units. Room for those kept out of
 // the view (rt_hold_unseen_glows) besides the drawn: the Observatory drew 124 at its lit corner, and at 128 a lamp held
-// behind the camera and one drawn took each other's place as the eye moved, by which lit the view more.
-constexpr std::size_t kRtGlowLampsMost = 256u;
+// behind the camera and one drawn took each other's place as the eye moved, by which lit the view more. Battlerock's fences need more
+// than 256 with what else shines there: past that number links in the middle of a fence went dark.
+constexpr std::size_t kRtGlowLampsMost = 384u;
 // A landmark lamp's score past the list's cap (RtLamp::macro): above any lamp's, under rt_keep_strongest's bar for no room.
 constexpr float kRtLandmarkScore = 1e30f;
 constexpr float kRtGlowShare = 0.25f, kRtParticlePointRadius = 5.0f;  // the share of a chain's or a cone's size that shows
@@ -530,6 +531,21 @@ float rt_glow_thinness(const std::byte* vertices, std::uint32_t count, std::uint
 }
 
 using core::RtGlowLink;
+
+// A glow whose program takes several colours from the game at this draw, seen with all of them (rt_program_tint.h rt_program_glow); any
+// other stays as rt_live_glow gave it.
+void rt_glow_by_program(const core::GpuModel& model, const core::RtLook& look, const std::uint32_t* live, float colour[3], float& strength) {
+    if (look.program_at < model.programs_from || look.program_at == 0u || look.record_only) {
+        return;
+    }
+    const std::size_t first = (look.program_at - model.programs_from) / 4u;
+    float now[3], candela = 0.0f;
+    if (first < model.programs.size() &&
+        core::rt_program_glow(model.programs.data() + first, model.programs.size() - first, look.environment, live, look.glow, now, candela)) {
+        std::copy_n(now, 3u, colour);
+        strength = candela;
+    }
+}
 // A glow candidate's item where no traced body stands for it (a code-drawn glow the raster draws: an electric rail,
 // a warp pod's tube): a lamp if it is among the strongest, never an area light.
 constexpr std::uint32_t kRtGlowNoItem = 0xFFFFFFFFu;
@@ -3428,6 +3444,8 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                 return std::isfinite(face + s.now[0] + s.now[1] + s.now[2]) && face > 0.0f ? face : 0.0f;
             };
             std::uint32_t shown = 0u;
+            double bright_core[3] = {0.0, 0.0, 0.0};
+            const double sprite_top = std::max({sprite[0], sprite[1], sprite[2], 1.0 / 255.0});
             for (std::uint32_t k = 0; k < item.ring_count; ++k) {
                 const NebulaParticleShape s = shape_of(k);
                 float r = 0.0f;
@@ -3443,16 +3461,9 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
                     const double prm = static_cast<double>(s.prm >> (24u - 8u * c) & 255u) / 255.0;
                     const double env = static_cast<double>(s.env >> (24u - 8u * c) & 255u) / 255.0;
                     const double t = sprite[c];
-                    double seen = prm;
-                    switch (s.colour_mode) {
-                    case 1u: seen = t; break;                                  // the texture's own
-                    case 2u: seen = t * prm; break;                            // prm by it
-                    case 3u: seen = prm + (1.0 - prm) * t; break;              // prm to white by it
-                    case 4u: seen = env + (prm - env) * t; break;              // env to prm by it
-                    case 5u: seen = std::min(env + t * prm, 1.0); break;       // env and prm by it
-                    default: break;                                             // prm (not given)
-                    }
-                    colour[c] += face * seen;
+                    // How bright by the map's mean, which hue by its bright core (rt_particle_seen).
+                    colour[c] += face * core::rt_particle_seen(s.colour_mode, prm, env, t);
+                    bright_core[c] += face * core::rt_lamp_hue(s.colour_mode, prm, env, t, sprite_top);
                 }
             }
             rt_->frame_effect_particles += shown;
@@ -3483,8 +3494,9 @@ void RenderCore::rt_effect_lamps(const NebulaFrameList& list, const NebulaFrameP
             if (!(most > 0.0)) {
                 continue;
             }
+            const double core_most = std::max({bright_core[0], bright_core[1], bright_core[2]});
             for (unsigned c = 0; c < 3u; ++c) {
-                lamp.colour[c] = static_cast<float>(colour[c] / faces / most);
+                lamp.colour[c] = static_cast<float>(core_most > 0.0 ? bright_core[c] / core_most : colour[c] / faces / most);
             }
             lamp.radius = static_cast<float>(std::max(std::sqrt(spread / faces), size / faces));
             lamp.candela = static_cast<float>(effect->luminance * faces * most);
@@ -3864,6 +3876,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     std::vector<std::uint32_t>& items = rt_->frame_items;
     std::vector<core::RtInstanceIn>& instances = rt_->frame_instances;
     std::vector<std::uint32_t>& live = rt_->frame_program_live;
+    std::vector<std::uint32_t> record_live;
     std::vector<std::uint32_t>& environments = rt_->frame_environments;
     std::vector<std::uint32_t>& seas = rt_->frame_seas;
     seas.clear();
@@ -4365,7 +4378,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
                         std::uint32_t words[core::kRtItemWords]{};
                         words[0] = item.block;
-                        words[1] = kRtItemSurface | core::kRtItemRinged | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
+                        words[1] = kRtItemSurface | core::rt_piece_flags(true) | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                                    (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
                                    item_set_kind(item) | kRtItemDynamic;
                         words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
@@ -4378,7 +4391,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         words[11] = kRtSiteBubbleLook;
                         words[12] = 0x00FFFFFFu;  // untinted: an air bubble or a film, as the hero bubble
                         words[13] = walk_previous_[item.block] + add;
-                        words[15] = kRtSiteBubbleIndex;
+                        words[15] = core::rt_bubble_index((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u);
                         words[20] = kRtNoMap;
                         words[23] = 255u;
                         items.insert(items.end(), std::begin(words), std::end(words));
@@ -4635,9 +4648,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     continue;
                 }
                 // The big soap bubble's own surface has 24 sides around: cut once more and bent out, a circle.
-                if (site_bubble && normal_at != NEBULA_NONE32 && water_words.size() * 4u + std::size_t{corners} * 3u * kRtSiteCornerBytes <= kRtSiteWaterBytes) {
-                    corners = core::rt_round_piece(water_words, water_at / 4u, corners);
-                }
+                const bool round = site_bubble && normal_at != NEBULA_NONE32 &&
+                                   water_words.size() * 4u + std::size_t{corners} * 3u * kRtSiteCornerBytes <= kRtSiteWaterBytes;
+                const bool renumbered = core::rt_make_piece(water_words, water_at / 4u, corners, round);
                 const std::uint32_t water_mesh = water_at;
                 const std::uint32_t row = base + walk_block_rows_[item.block];
                 std::uint32_t words[core::kRtItemWords]{};
@@ -4647,7 +4660,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                            (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                            ((site.desc.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
                            (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
-                           item_set_kind(item) | kRtItemDynamic;
+                           item_set_kind(item) | kRtItemDynamic | core::rt_piece_flags(renumbered);
                 words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
                 words[3] = water_mesh + corners * 12u;
                 words[4] = water_mesh + corners * 36u;
@@ -4690,7 +4703,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 words[23] = 255u;  // all passes, the class's own body and shine; no painted reflection
                 if (site_bubble) {
                     words[11] = kRtSiteBubbleLook;
-                    words[15] = kRtSiteBubbleIndex;
+                    words[15] = core::rt_bubble_index((list.flags & NEBULA_FRAME_CAMERA_IN_WATER) != 0u);
                     words[8] = kRtNoMap;  // its film's colours are the film's (rt_film_swing), not its painted rainbow
                     words[20] = kRtNoMap;
                     const NebulaFrameConstants* const bubble =
@@ -4858,6 +4871,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                             live_glow = live_row;
                         }
                         per_metre = std::max(core::rt_live_glow(look, live_glow, glow_colour), 0.0f);
+                        if (material.material != NEBULA_MODEL_NONE && site_live.size() >= kRtLiveWords) {
+                            rt_glow_by_program(registries_.model(material.model), look, site_live.data(), glow_colour, per_metre);
+                        }
                     } else if (look.glow[3] == 0.0f) {
                         const NebulaFrameConstants* const site_rows =
                             item.constants < list.constants_count && list.constants != nullptr ? &list.constants[item.constants] : nullptr;
@@ -5142,6 +5158,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // galaxy's colour of a model), as the raster's rows take them (material_block.h block_value), are the
             // record's colour as it is now. Not the sky's dome: the lighting sky is measured from its own words.
             std::uint32_t live_block = 0u;  // in `live`, from 1
+            record_live.clear();  // the same, of a material whose program is there for its record alone (RtLook record_only)
             const bool programmed = slot != kRtMeshNone && look.program_at != 0u && !dome;
             if (programmed) {
                 std::uint32_t light_masks = 0u;  // its channels' lights (MATL light_masks: COLOR0 ALPHA0 COLOR1 ALPHA1)
@@ -5151,12 +5168,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         light_masks = masks_model.material_light_masks[material.material];
                     }
                 }
-                if (rt_program_live(list, item, light_masks, live)) {
+                if (look.record_only) {
+                    static_cast<void>(rt_program_live(list, item, light_masks, record_live));
+                } else if (rt_program_live(list, item, light_masks, live)) {
                     live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
             }
             if (slot != kRtMeshNone && !dome) {
-                const std::uint32_t* const given = live_block != 0u ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords : nullptr;
+                const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
+                                                   : !record_live.empty() ? record_live.data()
+                                                                          : nullptr;
                 // Its finished picture, unless a texture pack puts another in the place of one that went into it.
                 std::uint32_t made = pbr::kNoTexture;
                 if (material.made.picture != 0u) {
@@ -5173,8 +5194,16 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     }
                 }
                 if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
-                    words[18] = kRtRecordFlag | rt_->frame_records.add(*record);  // its place, set after the items
-                    words[11] = core::rt_look_of_record(words[11], *record);
+                    pbr::SurfaceRecord shown = *record;
+                    words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
+                    if (!second && core::rt_gem_stone(words[11], words[15], shown)) {
+                        // Painted under a clear coat (rt_surface.hlsl rt_surface_class): its own colour shining, and the
+                        // coat's sharp mirror over it (shine 1: word 23 bits 16-23).
+                        words[11] = (words[11] & ~255u) | core::kRtmtPainted;
+                        words[23] = (words[23] & ~(255u << 16u)) | 17u << 16u;
+                    }
+                    words[18] = kRtRecordFlag | rt_->frame_records.add(shown);  // its place, set after the items
+                    words[11] = core::rt_look_of_record(words[11], shown);
                 }
             }
             // A glowing part (its record's glow, rt_glow.tsv's row or the cook's rule: a lamp's bulb, a coin, a star, a
@@ -5230,6 +5259,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 }
                 float colour[3];
                 float strength = core::rt_live_glow(look, live_glow, colour);
+                if (live_block != 0u && !skinned && material.material != NEBULA_MODEL_NONE) {
+                    rt_glow_by_program(registries_.model(material.model), look, live.data() + std::size_t{live_block - 1u} * kRtLiveWords, colour, strength);
+                }
                 // A skinned body's live colour is its animation (Rainbow Mario's cycling hue, a Luma's), not a lamp the
                 // game turns up: its row's candela is its most, the live colour's hue and its dimming kept. By the live
                 // colour over the cooked one (a dark frame of the cycle) each of Rainbow Mario's parts lit at 8 x its
@@ -6128,7 +6160,7 @@ void RenderCore::rt_sun(const NebulaFrameList& list, const Affine34& view_now, c
     const core::RtStageLight light = core::rt_stage_light(record ? &*record : nullptr, stage, rt_->dome_mean > 0.0f ? rt_->dome_colour : nullptr);
     std::copy_n(light.sun, 3u, in.sun_light);
     std::copy_n(light.sky, 3u, in.sky_light);
-    in.sun_light[3] = light.taken;  // rt_frame.hlsli g_sun_light.w
+    in.sun_light[3] = rt_day_word(light);  // rt_frame.hlsli g_sun_light.w
     in.sky_light[3] = light.white;  // rt_frame.hlsli g_sky_light.w
     // The lighting sky past the drawn one (rt_sky.hlsli): its glow brighter above and toward the sky's brightest part, as
     // the dome shows it, else the stage's key. A room's light falls from above (its portals, celestial.tsv): a soft wide

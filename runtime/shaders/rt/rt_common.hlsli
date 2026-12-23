@@ -957,6 +957,11 @@ RtOptics rt_optics(uint at) {
 // record's colour alone, kRtLayerOwn the mesh's own (its maps and vertex colour) with no alpha the game blends it by,
 // from kRtLayerPaint to 1 the game's own colour (its program's, a code-drawn sea's) with that alpha from 0 to 1.
 static const float kRtLayerOwn = 0.25f, kRtLayerPaint = 0.5f;
+// A sheet of white the game blends over still water (a water record with a body: Freezeflame's ice slide): the share of
+// the pixel its froth covers, from the alpha the surface pass wrote for it (0 for every other colour of the layer).
+float rt_froth_cover(float layer_alpha) {
+    return layer_alpha > 0.5f * (kRtLayerOwn + kRtLayerPaint) ? saturate((layer_alpha - kRtLayerPaint) / (1.0f - kRtLayerPaint)) : 0.0f;
+}
 // A code-drawn sea's own paint (rt_glue.cpp rt_sea_block): item word 23's flag, word 17 its block (a byte in g_items).
 static const uint kRtOpticsSea = 1u << 31u;
 // Item word 23 (rt_glue.cpp kRtOpticsDrawnOpaque): a clear layer's draw the game draws opaque, its alpha covering nothing.

@@ -89,7 +89,7 @@ static const float kPaneThick = 4.0f;  // units: a glass or ice shell thinner is
 static const float kCrystalSparkle = 0.25f;
 static const float kMirrorReach = 4000000.0f;
 static const float kRtFilmThick = 4.0f;  // units: a film's shell, as rt_transmit.hlsl's kThinGlass
-static const uint kRtSiteBubbleIndex = 33u << 12u;  // item word 15 of a code-drawn bubble (rt_glue.cpp kRtSiteBubbleIndex)
+static const uint kRtSiteBubbleIndex = 33u << 12u;  // item word 15 of a bubble met from air (rt_particles.h rt_bubble_index)
 
 // The clear layer's optical modes, each one physical model, chosen by the record alone (class, index, thickness):
 //   water and a fall (kOpticWater, kOpticFall): the surface's Fresnel mirror (the meniscus at the waterline) over the
@@ -188,7 +188,7 @@ float3 clear_soft_lit(uint at, float3 n, float3 v, bool sun_traced, float3 sky) 
 // water's (an air bubble's rim turned back whole past 48.6 degrees); in air its own, a body of air's none (1: it bends
 // and mirrors nothing).
 float clear_ior_seen(float ior) {
-    return rt_eye_under() ? ior / kRtWaterIor : ior < kRtAirMost ? 1.0f : ior;
+    return rt_eye_under() ? rt_ior_in_water(ior) : ior < kRtAirMost ? 1.0f : ior;
 }
 
 // A soap film (a thin shell of water's index in air: a bubble): its two faces' reflections interfere by the film's
@@ -453,7 +453,11 @@ void clear_pixel(uint3 id, bool lone) {
     const float struck = water ? fall_plunge(rt_wave_world(s.at)) : 0.0f;
     const float2 waves_own = water ? g_material.Load(here).ga : float2(0.0f, 0.0f);
     const float crest_sss = waves_own.x, wave_foam = waves_own.y;
-    const float plunge = saturate(struck + wave_foam * (1.0f - struck));
+    // A sheet of white the game blends over still water lies on the pixel as froth too, in its own drawn colour.
+    const float4 froth_layer = water && rt_optics(at).body > 0.0f ? g_layer_base.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const float froth_sheet = rt_froth_cover(froth_layer.a);
+    const float plunge_waves = saturate(struck + wave_foam * (1.0f - struck));
+    const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves));
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
         r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
@@ -559,7 +563,7 @@ void clear_pixel(uint3 id, bool lone) {
     }
     // White water over a share of a pool's pixel: that share of it whole, beside the liquid, whose mirror takes from the
     // liquid's own light alone (below). Mixed into what shows under the mirror, the froth was dimmed by it too.
-    const float3 froth = kPlungeAlbedo * (sun * v + sky) * plunge;
+    const float3 froth = (kPlungeAlbedo * plunge_waves * (1.0f - froth_sheet) + min(rt_lin(froth_layer.rgb), 0.9f) * froth_sheet) * (sun * v + sky);
     // Water's traced mirror whole, by its Fresnel share (the owner, 12-08: "more reflective"; RT-AAA spec, Subsystem
     // 4.1: the sky, the clouds, the islands, the piers and Mario mirrored over shallow and deep water alike); a fall's
     // over all but its white water (fall_matte: aerated water scatters, it mirrors nothing crisp).

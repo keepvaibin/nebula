@@ -596,6 +596,10 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
     }
     return false;
 }
+// The flag of an item whose structure does not hold its drawn triangles under their numbers (`renumbered`: cut, or made
+// anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
+// numbers, the big soap bubble cut in four was drawn as coloured shards.
+[[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
 // Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
 // effect's bubbles, which no raster draws as spheres).
 [[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {

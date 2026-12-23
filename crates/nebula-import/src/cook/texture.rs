@@ -559,12 +559,22 @@ fn cook_with(image: &Image, wider: u8, minified: bool) -> Result<Vec<u8>> {
 /// sides are whole blocks. Its image id is its texels' hash, so that two of the same are one; it has no name, so no
 /// pack replaces it and no dump writes it (texture_store.cpp takes a made record for none of the game's).
 pub fn made_record(width: u32, height: u32, level0: Vec<[u8; 4]>) -> Result<Vec<u8>> {
+    made_by(width, height, level0, LevelMix::Colour)
+}
+
+/// `made_record` for a picture whose colour is light and whose alpha is a height (lava_picture.rs): each level's light is
+/// the mean of the light under it, whatever the height says, so that a lava gives the same light near and far.
+pub fn glow_record(width: u32, height: u32, level0: Vec<[u8; 4]>) -> Result<Vec<u8>> {
+    made_by(width, height, level0, LevelMix::Apart)
+}
+
+fn made_by(width: u32, height: u32, level0: Vec<[u8; 4]>, mix: LevelMix) -> Result<Vec<u8>> {
     if width % 4 != 0 || height % 4 != 0 || level0.len() != (width as usize) * (height as usize) {
         bail!("a made picture of {width}x{height} and {} texels", level0.len());
     }
     let id = xxh64(&[&width.to_le_bytes()[..], &height.to_le_bytes(), level0.as_flattened()].concat());
     let mut texels = vec![level0];
-    add_generated_levels(&mut texels, width, height, LevelMix::Colour);
+    add_generated_levels(&mut texels, width, height, mix);
     let mut blocks = Vec::new();
     for (l, level) in texels.iter().enumerate() {
         block_forms::bc7_blocks(level, (width >> l).max(1) as usize, (height >> l).max(1) as usize, &mut blocks);
@@ -723,6 +733,8 @@ pub fn cook_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
 enum LevelMix {
     /// Colour in linear light weighted by alpha (premultiplied), alpha as it is.
     Colour,
+    /// Colour in linear light, alpha as it is, neither weighted by the other: a light with a height beside it.
+    Apart,
     /// Every channel as it is and alike: an intensity image (I4, I8), whose one value is its colour and its alpha both.
     Value,
 }
@@ -792,6 +804,11 @@ fn to_mix(t: [u8; 4], mix: LevelMix, curve: &SrgbCurve) -> MixTexel {
             let c = [curve.to_linear[t[0] as usize], curve.to_linear[t[1] as usize], curve.to_linear[t[2] as usize]];
             [c[0] * a, c[1] * a, c[2] * a, a, c[0], c[1], c[2], 0.0]
         }
+        LevelMix::Apart => {
+            // In the channels the filter does not hold within the alpha.
+            let [r, g, b] = [t[0], t[1], t[2]].map(|v| curve.to_linear[usize::from(v)]);
+            [0.0, 0.0, 0.0, f32::from(t[3]) / 255.0, r, g, b, 0.0]
+        }
         LevelMix::Value => [t[0] as f32 / 255.0, t[1] as f32 / 255.0, t[2] as f32 / 255.0, t[3] as f32 / 255.0, 0.0, 0.0, 0.0, 0.0],
     }
 }
@@ -805,6 +822,10 @@ fn from_mix(p: &MixTexel, mix: LevelMix, curve: &SrgbCurve) -> [u8; 4] {
             let c = if a * 255.0 >= 0.5 { [p[0] / a, p[1] / a, p[2] / a] } else { [p[4], p[5], p[6]] };
             let srgb = |v: f32| curve.srgb(v).round().clamp(0.0, 255.0) as u8;
             [srgb(c[0]), srgb(c[1]), srgb(c[2]), byte(a)]
+        }
+        LevelMix::Apart => {
+            let srgb = |v: f32| curve.srgb(v).round().clamp(0.0, 255.0) as u8;
+            [srgb(p[4]), srgb(p[5]), srgb(p[6]), byte(p[3])]
         }
         LevelMix::Value => [byte(p[0]), byte(p[1]), byte(p[2]), byte(p[3])],
     }

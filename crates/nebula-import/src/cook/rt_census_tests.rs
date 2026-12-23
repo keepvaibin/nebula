@@ -259,6 +259,41 @@ fn fire_and_lava_are_never_metal() {
     }
 }
 
+/// The Dark Matter Plant's arrow walls are brick that no light leaves: as signs glowing at 45 they were flat sheets.
+#[test]
+fn the_arrow_walls_are_brick() {
+    let table = include_str!("../../data/materials.tsv");
+    for signature in ["f0c4ff47441f5106", "851debca4d768d66", "cc06ae809cec26d9", "bfbd5d97870b4ad2", "d27eb67603f6c573"] {
+        let row = table.lines().find(|l| l.starts_with(signature)).unwrap_or_else(|| panic!("{signature}: no row"));
+        assert_eq!(row.split('\t').collect::<Vec<_>>()[2..4], ["brick", ""], "{row}");
+    }
+}
+
+/// Marble planet's frame has no picture but a gold reflection: taken as its art it was a black metal. Its gold is by the
+/// paint on its corners.
+#[test]
+fn the_marble_planet_frame_is_gold_by_its_paint() {
+    let table = include_str!("../../data/materials.tsv");
+    let row = table.lines().find(|l| l.starts_with("1fd64989974e89af\t\t")).expect("the frame's row");
+    let cell: Vec<&str> = row.split('\t').collect();
+    assert_eq!(cell[2], "gold", "{row}");
+    assert!(cell[3].split(' ').any(|v| v == "f0=paint"), "{row}");
+}
+
+/// Freezeflame's cave slabs and walls show their tiles and cracks by the picture that pushes their painted reflection
+/// about: traced without it they were flat pale plates.
+#[test]
+fn freezeflames_slabs_keep_their_tiles() {
+    let table = include_str!("../../data/materials.tsv");
+    for material in ["Surface_093_C_v", "Amarb01L_v", "Rock_015_C_v"] {
+        let only = format!("icewaterupdownplanet/{material}");
+        let row = table.lines().find(|l| l.split('\t').nth(1) == Some(&only)).unwrap_or_else(|| panic!("{only}: no row"));
+        assert!(row.split('\t').nth(3).is_some_and(|set| set.split(' ').any(|v| v == "art=warp")), "{row}");
+        // The cave's posts are brown stone: untinted they stood pale green-grey.
+        assert_eq!(material == "Amarb01L_v", row.split('\t').nth(3).is_some_and(|set| set.contains("tint=0.55,0.32,0.2")), "{row}");
+    }
+}
+
 /// Dark Matter's turning gratings and the spiked mines are painted by their pictures as they are, and the sand
 /// planet's thorns are a dull steel.
 #[test]
@@ -267,6 +302,7 @@ fn the_gratings_keep_their_paint_and_the_thorns_are_dull() {
     let row = |model, material| review.merged(model, material).unwrap_or_else(|| panic!("{model} {material}: no row"));
     assert_eq!(row("darkhopperrotatestepa", "Color01_v").colour, Some([1.0; 3]), "pink, purple, grey and brown, not olive");
     assert_eq!(row("spacemine", "Body_Mat").colour, Some([1.0; 3]), "green, grey and cream, not dark olive");
+    assert_eq!(row("icemountainplanet", "Hyouga03_v").colour, None, "Freezeflame's tower: its own art, not a dark hand colour");
     assert!(row("flexiblesandplanet", "TogeMat_v").roughness.is_some_and(|r| r >= 0.4), "polished, they mirrored black space");
 }
 
@@ -529,7 +565,7 @@ fn every_ice_floor_is_one_clear_ice() {
     faults.extend(more);
     for &(model, material) in &stones {
         let row = review.merged(model, material);
-        let grey = row.as_ref().and_then(|r| r.colour).is_some_and(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
+        let grey = row.as_ref().and_then(|r| r.colour).is_none_or(|c| super::super::material_marks::hue_saturation(c).1 <= STONE_SATURATION_MOST);
         if !grey || !row.as_ref().is_some_and(|r| !r.keep_program && r.thickness.is_none() && r.body.is_none()) {
             faults.push(format!("stone {model} {material}: not a stone's own grey, or a program or a clear thing's cells"));
         }
@@ -1024,13 +1060,10 @@ fn no_raster_crutch_and_no_clear_stone() {
     assert_eq!(core.len(), 4, "the Astro core's shell materials: {core:?}");
     for &(model, material) in &core {
         let row = review.merged(model, material);
-        let shows_itself = row.as_ref().is_some_and(|r| {
-            r.class == Some(Class::Painted) && r.roughness.is_none() && r.metal.is_none() && r.shine.is_none() && r.colour.is_none()
-                && r.traced_hidden != Some(true) && !r.traced_raster && r.ior.is_none() && r.thickness.is_none()
-        });
-        if !shows_itself {
-            faults.push(format!("core shell {model} {material}: not painted with no shine, its own picture shown ({:?})",
-                                row.map(|r| (r.class, r.roughness, r.metal, r.shine, r.colour, r.ior, r.thickness))));
+        // Row 294: a solid shell that gives no light is lit; never the art kind, which shows the game's flat picture.
+        if !row.as_ref().is_some_and(|r| r.metal_kind != Some(255) && r.traced_hidden != Some(true) && !r.traced_raster) {
+            faults.push(format!("core shell {model} {material}: shown as drawn or left out ({:?})",
+                                row.map(|r| (r.class, r.metal_kind, r.traced_hidden, r.traced_raster))));
         }
     }
     faults.extend(held_to(review, &windows, &GLAZED, "glazed window").0);
@@ -1423,10 +1456,20 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
             faults.push(format!("{model} {:?}: not a collectible's glint", glows.get(model)));
         }
     }
+    for key in RAILS {
+        if !glows.get(key).is_some_and(|g| (RAIL.0..=RAIL.1).contains(g)) {
+            faults.push(format!("{key} {:?}: not an electric rail's faint light", glows.get(key)));
+        }
+    }
     for (key, least) in HERO_LIGHTS {
         if !glows.get(key).is_some_and(|g| *g >= least) {
             faults.push(format!("{key} {:?}: under its {least} cd", glows.get(key)));
         }
+    }
+    // The RingBeamer's ring is a hazard's line of light as a rail is, not a floodlight: at 800 cd it laid hot pink over all of
+    // Flipswitch's blue panels (row 23). Its candela are the whole ring's, about 50 m of it at its widest.
+    if glows.get("jumpbeamerbeam/beam").is_some_and(|g| *g > 120.0) {
+        faults.push(format!("jumpbeamerbeam/beam {:?}: over a rail's faint light", glows.get("jumpbeamerbeam/beam")));
     }
     // A form's light is its whole light, split over its materials (one lamp a glowing draw): each of its materials a
     // row of its own, the model row 0, the rows' sum the form's light.
@@ -1508,7 +1551,7 @@ fn honey_candy_lava_and_lamps_shimmer_as_they_should() {
 }
 
 /// 15. Every stage with a sun in its sky has its sun from the game (auto or object) or a fixed vector, never the key
-/// light or none (VISIBLE_SUN_STAGES), its fill and sun no more than SUN_STAGE_FILL_MOST and SUN_STAGE_SUN_MOST; a low
+/// light or none (VISIBLE_SUN_STAGES), its fill and sun never set by hand (row 396, f21bde37ff: both gains 1); a low
 /// sun stays low (LOW_SUN_STAGES); a desert's haze stays light (HAZE_MOST).
 #[test]
 fn a_visible_sun_casts_the_shadows() {
@@ -1521,8 +1564,8 @@ fn a_visible_sun_casts_the_shadows() {
             faults.push(format!("{stage}: sun {sun:?} under a sky that shows the game's sun"));
         }
         let (fill, gain): (f32, f32) = (parsed.cell(row, "ambient gain").parse().unwrap(), parsed.cell(row, "sun gain").parse().unwrap());
-        if fill > SUN_STAGE_FILL_MOST || gain > SUN_STAGE_SUN_MOST {
-            faults.push(format!("{stage}: ambient {fill} sun {gain}: the shade lifted toward grey"));
+        if fill != 1.0 || gain != 1.0 {
+            faults.push(format!("{stage}: ambient {fill} sun {gain}: a light set by hand"));
         }
     }
     for (stage, most) in LOW_SUN_STAGES {
@@ -1555,6 +1598,14 @@ fn unlit_insides_show_their_art() {
     let insides = in_family(&families, &UNLIT_INSIDES);
     assert_eq!(insides.len(), UNLIT_INSIDES.len(), "each inside a material of the game");
     let mut faults = Vec::new();
+    // Row 294 (e4045fe849): the drifting backdrop rocks are solid and give no light, so they are lit, never shown as drawn.
+    let rocks: Vec<_> = families.keys().filter(|(m, n)| m.starts_with("asteroid") && n == "Asteroid_v").collect();
+    assert!(rocks.len() >= 6, "the backdrop rocks: {rocks:?}");
+    for (model, material) in rocks {
+        if review.merged(model, material).is_some_and(|r| r.class == Some(Class::Painted) && r.metal_kind == Some(255)) {
+            faults.push(format!("backdrop rock {model} {material}: shown as drawn, no lamp on it and no shadow"));
+        }
+    }
     for &(model, material) in &insides {
         let row = review.merged(model, material);
         if !row.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.metal_kind == Some(255) && r.traced_hidden != Some(true) && r.colour.is_none()) {

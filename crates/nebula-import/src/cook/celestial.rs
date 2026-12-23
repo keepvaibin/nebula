@@ -780,4 +780,42 @@ mod tests {
         assert!(!floods(include_str!("../../data/rt_glow.tsv")), "phantomcandlestand is above 60 candela, or has no row");
         assert!(floods("phantomcandlestand\t0.55 0.75 1.0\t150\n"), "planted: the level that flooded the hall");
     }
+
+    /// Matter Splatter's light from above comes aslant from a small source: straight above and wide, a body's shadow lay
+    /// under its own feet and hardly darkened the stone.
+    fn hides_the_shadow(table: &str) -> bool {
+        table.lines().filter(|l| l.starts_with("DarkRoomGalaxy\tportal\t")).any(|l| {
+            let mut cells = l.split('\t').skip(2);
+            let up = cells.next().and_then(|v| v.split_whitespace().nth(1)).and_then(|v| v.parse::<f32>().ok());
+            let wide = cells.next().and_then(|v| v.trim().parse::<f32>().ok());
+            up.is_none_or(|y| y > 0.9) || wide.is_none_or(|r| r > 10.0)
+        })
+    }
+
+    /// A night stage's shaded side stays readable: its moon stands behind what the player first looks at, so the sides
+    /// toward him get the lighting sky alone, and at the open least (0.22 of white) the ship's white porthole read dim grey.
+    #[test]
+    fn a_night_stages_shaded_side_is_readable() {
+        let table = include_str!("../../data/celestial.tsv");
+        let mut seen = 0;
+        for line in table.lines() {
+            let cells: Vec<&str> = line.split('\t').collect();
+            if cells.len() < 11 || cells[1] != "stage" || !cells[10].starts_with("night") {
+                continue;
+            }
+            seen += 1;
+            let white: f32 = cells[7].split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(f32::MAX);
+            let lighting: f32 = cells[9].trim().parse().unwrap_or(0.0);
+            assert!(lighting >= 0.35 * white, "{}: the lighting sky's least is under a third of its white", cells[0]);
+        }
+        assert!(seen >= 3, "the night stages are read: {seen}");
+    }
+
+    #[test]
+    fn matter_splatters_light_casts_a_shadow_that_reads() {
+        let table = include_str!("../../data/celestial.tsv");
+        assert!(table.contains("DarkRoomGalaxy\tportal\t"), "the room has its light from above");
+        assert!(!hides_the_shadow(table), "the light from above stands too high or is too wide for a shadow to read");
+        assert!(hides_the_shadow("DarkRoomGalaxy\tportal\t0 0.97 0.2431\t20\t14 15 14\n"), "planted: the soft light straight above");
+    }
 }

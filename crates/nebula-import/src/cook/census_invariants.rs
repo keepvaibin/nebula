@@ -489,6 +489,8 @@ pub fn gate(verdicts: &[Verdict]) -> Result<()> {
 
 /// The least a metal reflects straight on (C-07).
 const METAL_LEAST: f64 = 0.4;
+/// The one metal under it: its black oxide coat is what reflects (substances.tsv "gunmetal").
+const DARK_METAL: (&str, f64) = ("gunmetal", 0.2);
 /// The reflectance a dielectric's index gives: the lowest is clear ice's, the highest a bright gem's (C-07).
 pub const DIELECTRIC_F0: [f32; 2] = [0.0175, 0.08];
 /// Paint with every channel under this is black: there is no colour in it to lift, and it needs a reason.
@@ -519,7 +521,7 @@ pub fn judge(corpus: &Corpus, tables: &Tables, sources: &[(&str, &str)]) -> Vec<
         ("C-08", "albedo lies between 0.02 and 0.90, and skin keeps its colour"),
         ("C-09", "a surface lights by what it shows"),
         ("C-10", "nothing drawn is a painted reflection alone"),
-        ("C-11", "smooth ground is wet, coated or polished"),
+        ("C-11", "smooth ground is wet, coated or polished; grass, snow and sand are matt"),
         ("C-12", "every emitter is of a substance and lights once"),
         ("C-13", "no rule reads a name"),
         ("C-14", "every stage has its sky's bodies"),
@@ -583,6 +585,10 @@ fn by_signature(corpus: &Corpus, tables: &Tables, c: &mut [Verdict]) {
     }
 }
 
+/// What must never shine (C-11), and the least roughness it has.
+const SOFT: [&str; 7] = ["grass", "snow", "sand", "earth", "petal", "felt", "fur"];
+const SOFT_LEAST: f32 = 0.7;
+
 /// C-03 to C-11, a surface at a time.
 fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact>, c: &mut [Verdict]) {
     let what = called(f);
@@ -642,7 +648,8 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
 
     c[6].checked += 1;
     if surface.metalness > 0.0 {
-        if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < METAL_LEAST {
+        let least = if row.substance == DARK_METAL.0 { DARK_METAL.1 } else { METAL_LEAST };
+        if !surface.f0_from_art && luma(surface.f0.map(f64::from)) < least {
             c[6].fail(&what, format!("{what}: {} is a metal with no reflectance of its own", row.substance));
         } else if surface.f0_from_art && luma(colour) < METAL_LEAST {
             // A metal that takes its colour from the paint reflects what the paint keeps, and no less is asked of it.
@@ -666,7 +673,7 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
     c[9].checked += 1;
     if f.review.contains(&Review::OnlyView) && row.set.albedo.is_none() && row.set.through.is_none() {
         // A metal is its reflectance, and shows the place it stands in by it.
-        if surface.metalness > 0.0 && !surface.f0_from_art {
+        if surface.metalness > 0.0 && (!surface.f0_from_art || row.set.f0_paint) {
             c[9].review.push(format!("{what}: {}, by the metal's own reflectance", row.substance));
         } else {
             c[9].fail(&what, format!("{what}: {} with nothing of its own to show", row.substance));
@@ -681,6 +688,14 @@ fn one_surface(f: &Fact, tables: &Tables, by_place: &HashMap<(&str, &str), &Fact
             } else {
                 c[10].fail(&what, format!("{what}: {} at roughness {:.2}, dry and bare", row.substance, surface.roughness));
             }
+        }
+    }
+    // Blades, grains, flakes and hairs have no skin a light could gleam on, and no reason excuses one: grass or snow that
+    // shines is a fault to be seen at once. What is wet has a substance of its own (mud-wet, rock-wet).
+    if SOFT.contains(&row.substance.as_str()) {
+        c[10].checked += 1;
+        if surface.roughness < SOFT_LEAST || surface.coat > 0.0 || surface.metalness > 0.0 {
+            c[10].fail(&what, format!("{what}: {} at roughness {:.2} and coat {:.2}, and it must be matt", row.substance, surface.roughness, surface.coat));
         }
     }
 }
@@ -1439,6 +1454,13 @@ pub(super) mod tests {
         assets[0].row.1 = "rough=0.1 coat=0.6";
         let (corpus, tables) = read(&assets);
         gate(&judge(&corpus, &tables, &[("made_of.rs", CLEAN)])).unwrap();
+        // Grass, snow, sand and their kin are matt, with no coat and no excuse.
+        assert!(SOFT.iter().all(|s| tables.substances.get(s).is_some()), "every name of SOFT is a substance");
+        for (substance, set, said) in [("snow", "rough=0.5", "snow at roughness 0.50"), ("sand", "coat=0.4", "coat 0.40, and it must be matt"), ("earth", "rough=0.6", "earth at roughness 0.60")] {
+            // The hill and its far twin alike (C-03).
+            assets.iter_mut().filter(|a| a.model.starts_with("hill")).for_each(|a| a.row = (substance, set, "C-11: a reason that does not excuse it"));
+            plant("C-11", said, &assets, &|_, _| {});
+        }
     }
 
     #[test]
