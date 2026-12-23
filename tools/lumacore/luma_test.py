@@ -2089,8 +2089,9 @@ def place_mods(test, settings, previous, frozen, ports=None):
             if m["loads"]:
                 raise HarnessError("the imported mod %s: an import adds it for the next start, so it takes loads false"
                                    % m["path"])
-            if not (m["path"].is_file() if m["path"].suffix == ".luma" else (m["path"] / "luma.json").is_file()):
-                raise HarnessError("the imported mod %s is not there (a .luma file or a folder with luma.json)" % m["path"])
+            # A Nebula.sav too: the same start's "Open with" takes a save (row SI1).
+            if not (m["path"].is_file() if m["path"].suffix in (".luma", ".sav") else (m["path"] / "luma.json").is_file()):
+                raise HarnessError("the imported file %s is not there (a .luma file, a .sav file or a folder with luma.json)" % m["path"])
             imports += ["--import", str(m["path"].resolve())]
             continue
         if m["path"].suffix == ".luma":
