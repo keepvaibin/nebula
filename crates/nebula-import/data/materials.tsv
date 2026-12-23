@@ -85,7 +85,7 @@ signature	only	substance	set	state	reason	seen on
 03e7765da88b01f9		painted-metal		verified		doughnutplanetlow/whitepla_lod_v
 03eba9c8d1f67f8f		wood		verified		cocoonstepa/TeresaMansionGatePlanet0412:lambert20_v +1
 03f43f09151b6ca2		painted-metal		verified		koopabattlemapplanetvs2/MetalSideMat_v
-03f8c98d75576300		rock	albedo=0.14,0.14,0.115 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavadomedplanet/Floor2Mat_v +4
+03f8c98d75576300		rock	albedo=0.043,0.045,0.025 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavadomedplanet/Floor2Mat_v +4
 040051cd3824aeab		wood		verified		darknessroomdoora/lambert4_v +21
 0423615f2df4d314		skin		verified		beemario/EyeLid_v
 04261f49d18a0072		glass-pane		verified		phantomshipa/shipwindow_v +2
@@ -279,7 +279,7 @@ signature	only	substance	set	state	reason	seen on
 127f3d3398912527		brick		verified		koopavs3rotatestepa/floor2_v +3
 12d6511b1ddc2dba		hair		verified		peach/PeachHairMat_v
 12fd39116036f1ca		skin-smooth		verified		penguinmaster/PenguinMstBody_Mat_v
-12fd39116036f1ca	penguinmaster/PenguinMstBody_Mat_v	skin-smooth	under=0,0.004,0.075	verified	the penguin coach: a grey picture whose blue was the game's coloured light; a slate of his own	penguinmaster/PenguinMstBody_Mat_v
+12fd39116036f1ca	penguinmaster/PenguinMstBody_Mat_v	skin-smooth	tint=0.098,0.098,0.32 under=0,0.004,0.075	verified	the penguin coach: dark navy as the game shows him; a grey picture whose blue was the game's coloured light	penguinmaster/PenguinMstBody_Mat_v
 13057b7b66fbff00		painted-metal		verified		jumpguarderhead/lambert85_v
 13211f4a3a097561		rock		verified		heavensdoormysteriousplanet/rock00_v +1
 134cbac4d9075a72		rubber		verified		minimechakoopaplanet/belt_v
@@ -501,7 +501,7 @@ signature	only	substance	set	state	reason	seen on
 240b7263068d21fa		sand		verified		underseatunnelplanet/MSand1_v +1
 2413bb1a8e4aa6a6		gem	through=0.15,0.65,0.6	verified	a crystal cage: the copy of the frame it bent is out	crystalcagem/IndTex
 24237434e44736ff		ember	emission=620	verified		firebullet/FireBullet_Mat
-24285ff46f1f4c40		painted-metal		verified		koopavs2partssquaremoveclipa/iron_v +4
+24285ff46f1f4c40		painted-metal	albedo=0.9,0.73,0.002 coat=0	verified	a flat unlit plate, the pure yellow the game shows; its record had averaged the reflection into an orange	koopavs2partssquaremoveclipa/iron_v +4
 242c7ad2d75be4ab		felt		verified		teresamansionplanetb/Carpet_v
 2437de67b8ee8e05		painted-metal		verified		floaterlandplanetlow/azukiwall_lod_v
 24433c1ccb771db8		grass		verified		reversekingdomplanet/kusa_v
@@ -522,7 +522,7 @@ signature	only	substance	set	state	reason	seen on
 25274f588059cc59		ice-frosted		verified		smallmazeplanetlow/GroundMat_v(2)
 25558dd2243d0f95		ember	emission=1500	verified		bosskameckfireball/lambert1 +1
 2560676ba00c9541		lacquer		verified		colorpencil/Pencil_v
-257b47987d61071c		painted-metal		verified		koopajrkillershipa/KoopaShipB_0508:k_tetu01_v +40
+257b47987d61071c		painted-metal	coat=0 rough=0.7	verified		koopajrkillershipa/KoopaShipB_0508:k_tetu01_v +40
 25846e5deb49334f		brick		verified		waterroadcaverotateground/floor1_v
 25a549a9949a3581		water		verified		bathtubplanet/lambert3_v
 25b51c10bbf99f15		glow-card	emission=5	verified		smallmazeplanet/TorchLightMat +13
@@ -1354,7 +1354,7 @@ signature	only	substance	set	state	reason	seen on
 5e8fa4f9b1e42ed2		skin-smooth		verified		dinopackun2/Mouth_Mat_v
 5ea9c9d2b5cc4972		paint-matte		verified		samplemappartsobject/_PowderBlue_1_1
 5eadaa13be550f6a		wood		verified		mysterygravityroombridgea/woodhasi_v
-5edc490637c9ea74		tile		verified		collapseplane/PlaneMat_v
+5edc490637c9ea74		tile	coat=0 rough=0.8	verified		collapseplane/PlaneMat_v
 5ef6d06640d2224b		water		verified		floaterlandplanetlow/water_upside_v
 5ef6d06640d2224b	floaterlandplanetlow/owan_outside_v	lacquer		verified	one plain colour on many models; on this one it is lacquer
 5ef6d06640d2224b	reversegravitytowerplanetlow/IceMat_v	glass-pane		verified	one plain colour on many models; on this one it is glass pane
@@ -1466,7 +1466,7 @@ signature	only	substance	set	state	reason	seen on
 65f7718aee5c9d5a		plastic		verified		mechakoopapartscaterpillar/lambert41_v
 6614614a02a5b28f		felt		verified	the bean planets are furry and matt, not varnished	broadbeancrowdplanet/BeanFace3_v
 66319715ae60ed29		wood		verified		miniicevolcanogalaxy/Wood_v
-6645deb589264280		painted-metal		verified		koopajrkillershipa/KoopaShipB_0508:k_komono01_v +5
+6645deb589264280		painted-metal	coat=0 rough=0.7	verified		koopajrkillershipa/KoopaShipB_0508:k_komono01_v +5
 664e14e2e9a64035		cotton		verified		otakinglv2/Mant_v
 6650aa4d3d083172		petal		verified		flower/FlowerMat
 665de6ff4baf8e38		hair		verified		penguinmaster/PenguinMstHair_Mat_v
@@ -1906,7 +1906,7 @@ signature	only	substance	set	state	reason	seen on
 84b22feef4b19929	smallmazeplanetlow/IceMat	glass		verified	Space Junk's glass dome over the maze planet (rt_census.rs GLASS_DOMES): as ice it was frosted, a milky veil over the planet inside
 84b6e391e9346707		leaf	through=0,0,0	verified	C-08: the cut-out's hidden side is black on the disc	planetdisk/PlanetCastle11_lambert14(2) +2
 84e421640371e42d		iron		verified		reversegravitytowerinside/RefIron_v +1
-84e421640371e42d	submarinevolcanoplanet/CutStoneB_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift; the volcano's cut stone; the map is also a tower's iron
+84e421640371e42d	submarinevolcanoplanet/CutStoneB_v	rock	tint=0.021,0.026,0.033	verified	C-05: one side is painted darker than the four stops a gain may lift; the volcano's cut stone; the map is also a tower's iron
 851debca4d768d66		brick	art=still	verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallG_v +1
 852051d0192f7786		painted-metal		verified		surfingracemaingate/lambert19_v
 855db5984bdef3f5		cake		verified		choconveyorplanetdlow/inside_Low_v
@@ -2002,7 +2002,7 @@ signature	only	substance	set	state	reason	seen on
 8a23ea67f57fe09f		gold		verified		treasureboxgold/TreasureBoxGold_Mat_v +4
 8a43ede9da18bf06		petal		verified		heavensdoormysteriousplanet/flowerP_v +5
 8a4666aa628f540d		brick		verified		sandupdowntowerbottom/lambert13_v
-8a477b88dfa775ed		chitin		verified		kanina/KaninaArmor_Mat_v +1
+8a477b88dfa775ed		chitin	under=0,0.35,0.004	verified		kanina/KaninaArmor_Mat_v +1
 8a488e09fdf97157		petal		verified		trapeze/FlowerMat_v
 8a56278194dbf6a8		skin		verified		koopajrmiddle/Body_Mat_v +2
 8a776f0f1783bbd2		skin-smooth		verified		packunpetit/PackunPetitMat_v
@@ -3275,7 +3275,7 @@ e1976109d516f39e	twolegwalker/lambert71	painted-metal		verified	one plain colour
 e1976109d516f39e	twolegwalker/lambert71(2)	painted-metal		verified	one plain colour on many models; on this one it is painted metal
 e19d9a5b4204112b		skin-smooth		verified		karikari/Karikari1_v
 e1adc08bdffab779		rock	albedo=0.24,0.21,0.16	verified	its art was drawn only where the painted reflection let it through	poltaleftarm/BodyMat_v +1
-e1ce5d9f749a7248		tile		verified		breakdownfixstepa/PlaneMat_v +1
+e1ce5d9f749a7248		tile	coat=0 rough=0.8	verified		breakdownfixstepa/PlaneMat_v +1
 e1d426145084b6e7		brick		verified		dorayakifortressplanet/TochkaWallMat_v
 e1d95b4dab81b403		rock		verified		poltaarmbreak/BodyMat_v +27
 e1de7c78cdfa085f		cream		verified		holebeltconveyerpartsf/B_Green_v
@@ -3322,7 +3322,7 @@ e4179de4a107c53c		brick		verified		lavafloatingstepd/ConcreteMat_v +2
 e43effff9b2ee1e0		glass-pane		verified		marbleplanet/FaceMat
 e45ce4e60b241723		earth		verified		minihoneybeeexgalaxy/wall1_v
 e4618b027f4c2368		sand		verified		submarinevolcanoplanet/SandA_v
-e4618b027f4c2368	submarinevolcanoplanet/SandA_v	sand		verified	C-05: one side is painted darker than the four stops a gain may lift
+e4618b027f4c2368	submarinevolcanoplanet/SandA_v	sand	tint=0.021,0.026,0.033	verified	C-05: one side is painted darker than the four stops a gain may lift
 e465de1ce102c189		chitin		verified		spideritemshell/lambert5_v +1
 e492d4224e67c5eb		painted-metal		verified		reversegravitytowerplanetlow/lambert2_v
 e4991a90e2b1c58f		painted-metal		verified	C-08: painted into near darkness on the disc; its colour is what the shade is taken out of	questionboxmovestepa/Red00_v
@@ -3538,7 +3538,7 @@ ee7dc43de4e8a9a7		rock		verified		ghostshipcaveplanet/meisai_v
 ee8b517faeeeeae4		painted-metal		verified	its art is painted in colours no bare metal has	kinopiogoodspickel/lambert23_v +1
 ee8dfbd75b36ff4a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossguardwall/Wire +1
 eea359f887c8518b		brick		verified		diskflowerplanetlow/RengaMat_v(3)
-eed2f4f480c02337		rock	albedo=0.14,0.14,0.115 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavarotateplanetmiddle/FloorMat_v
+eed2f4f480c02337		rock	albedo=0.043,0.045,0.025 art=warp:2	verified	Melty Molten's rock: its speckle was the sheen read by the look, so the map that bends it, on the mesh, is its light and dark	lavarotateplanetmiddle/FloorMat_v
 eedb556a0ef10a9e		sky		verified		cometnearorbitsky/Sun_Mat_v +1
 eee6f9abfb647c0f		rock		verified		icemountainplanet/PICT1354_v
 eee8873d14b721c8		painted-metal		verified		electricbazookabreak/WaterBazooka1_v +25
@@ -3646,7 +3646,7 @@ f6bcb9fccf0e42ea		ice		verified		karikariice/OmoteMat_v(2)
 f6c9bbe391d5a075		rock		verified		deathsandlandpartsa/Strata_v +6
 f6de927c93a53aca		brass		verified		peachcastlegardenplanet/aa_Gaito_v +1
 f70109331523560c		lacquer		verified	a window with nothing modelled behind it, drawn opaque: a clear coat, no glass	lavabegomanplanet/WindowMat +3
-f71e988212771962		painted-metal		verified		koopajrkillershipa/KoopaShipB_0508:lambert2_v +6
+f71e988212771962		painted-metal	coat=0 rough=0.7	verified		koopajrkillershipa/KoopaShipB_0508:lambert2_v +6
 f729495029c3e196		rock		verified		ghostshipcaveplanet/Wall01_v
 f73ea027dc7083de		glow-card	emission=45	verified		astrocore/GlowMat +3
 f759bc6daf7bf19d		gem	through=0.6,0.6,0.7	verified	a Star Bit cluster's clear shell	starpiececluster/StarPieceClusterMat_v(2)
