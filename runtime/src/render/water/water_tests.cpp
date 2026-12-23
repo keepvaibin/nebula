@@ -2076,11 +2076,11 @@ void test_shader_guard() {
     {
         const std::string clear_t = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
         check(t.find("fall_plunge(") == std::string::npos &&
-                  clear_t.find("constfloat3froth=kPlungeAlbedo*(sun*v+sky)*plunge;") != std::string::npos &&
+                  clear_t.find("constfloat3froth=(kPlungeAlbedo*plunge_waves*(1.0f-froth_sheet)+min(rt_lin(froth_layer.rgb),0.9f)*froth_sheet)*(sun*v+sky);") != std::string::npos &&
                   clear_t.find("constfloat3below=keep_rgb*under*film_dye+froth;") != std::string::npos &&
                   clear_t.find("under=lerp(under,kPlungeAlbedo") == std::string::npos &&
                   clear_t.find("constfloatstruck=water?fall_plunge(rt_wave_world(s.at)):0.0f;") != std::string::npos &&
-                  clear_t.find("constfloatplunge=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
+                  clear_t.find("constfloatplunge_waves=saturate(struck+wave_foam*(1.0f-struck));") != std::string::npos &&
                   clear_t.find("constfloatmatte_share=foam?fall_matte:plunge;") != std::string::npos,
               "shader guard: a fall's plunge is white water on the water it strikes, mirrorless");
     }
@@ -2155,6 +2155,17 @@ void test_shader_guard() {
                       std::string::npos &&
                   glow.find("water_entry(mu)") == std::string::npos,
               "water: a long way through a side wall or a far rim is lit by the water's top, never a black band");
+    }
+    // A sheet of white the game blends over still water (a water row with a body: Freezeflame's ice slide) lies on the
+    // water's pixel as froth by the alpha the game blends it by: drawn as a clear pane it took the pixel from the water
+    // and the slide read as dark deep water.
+    {
+        const std::string froth_clear = squash(strip_comments(shader_source("rt/rt_clear.hlsl")));
+        const std::string surface = squash(strip_comments(shader_source("rt/rt_surface.hlsl")));
+        check(surface.find("constfloatfroth=second&&class_==kClassWater?rt_optics(at).body:0.0f;") != std::string::npos &&
+                  froth_clear.find("constfloatplunge=saturate(plunge_waves+froth_sheet*(1.0f-plunge_waves));") != std::string::npos &&
+                  froth_clear.find("min(rt_lin(froth_layer.rgb),0.9f)*froth_sheet)*(sun*v+sky);") != std::string::npos,
+              "water: a white sheet blended over still water is froth on it, by its own alpha, never a pane in its place");
     }
     check(walk.find("dir=gem_sheet?look:refract(look,n,1.0f/seen_ior);") != std::string::npos && walk.find("water_body?dir:") == std::string::npos &&
               walk.find("max(g_sun_light.rgb,0.0f)*sun_v+rt_grid_light_whole(s.at,n_eye,0xFFFFFFFFu,true));") != std::string::npos,
