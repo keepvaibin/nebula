@@ -5384,7 +5384,7 @@ void test_clear_bodies() {
     const std::string glue = squash(strip_comments(read_text(std::string(GALAXY_WATER_SHADER_ROOT) + "/../src/render/core/rt_glue.cpp")));
     check(glue.find("if(site_bubble){rt_->frame_raster_over") == std::string::npos && glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);") != std::string::npos,
           "soap bubble: it is one of the clear layer's draws, traced, and no painted film of the game's lies over it");
-    check(glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);rt_->frame_water_drawn=rt_->frame_water_drawn||site_water;") != std::string::npos,
+    check(glue.find("rt_->frame_clear_draws.emplace_back(i,skin.key);rt_->frame_water_clear=true;rt_->frame_water_drawn=rt_->frame_water_drawn||site_water;") != std::string::npos,
           "water drawn by code alone (a sea with no mesh and no body placed) has its waves");
     check(clear.find("if(g_items.Load(at+60u)==kRtSiteBubbleIndex){film_dye=hue/max(max(hue.r,max(hue.g,hue.b)),0.002f);}") != std::string::npos,
           "soap bubble: its warning colour dyes what is seen through it, so a burst to come is seen in a dim stage too");

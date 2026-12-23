@@ -376,7 +376,7 @@ astrodomeentranceobservatory/starlightmat_v	1.0 0.90 0.60	600
 astrodomeentrancekitchen/starlightmat_v	1.0 0.90 0.60	600
 astrodecoratepartsa/crystalfacemat	1.0 1.0 0.40	0
 astrodecoratepartsgeara/crystalfacemat	1.0 1.0 0.40	0
-astromapboard/screen_v	own	60
+astromapboard/screen_v	own	0
 # Self-lit parts the art shows lit, and the Starshroom's cockpit meters.
 heavensdoorinsideplanetpartsa/crystalfacemat	1.0 1.0 0.40	0
 heavensdoormiddlerotatepartsb/crystalfacemat	1.0 1.0 0.63	0
