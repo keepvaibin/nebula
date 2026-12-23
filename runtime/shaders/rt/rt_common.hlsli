@@ -955,6 +955,17 @@ float rt_clear_ior(uint at) {
 bool rt_clear_fall(uint at) {
     return (g_items.Load(at + 60u) >> 12u & 255u) == 33u && (g_items.Load(at + 44u) >> 16u & 255u) == 8u;
 }
+// A star's body (a Power Star, a Grand Star, a Launch Star, Rainbow Mario; substances.tsv star, told by its record's depth of 6 5 3):
+// it shows the game's picture of it, which is the light it gives, under a clear coat that mirrors what stands about it. The coat
+// lies over that light and takes none of it: a star is as bright as the game has it, or brighter.
+static const uint kRtStarScatter = 0x93028180u;  // the record's word 9 (pbr_shared_exponent of 6 5 3)
+static const float kRtStarCoat = 0.06f;          // the coat's roughness
+static const float kRtStarShine = 3.0f;          // its mirror's strength, of a plain coat's (4 % seen straight on)
+bool rt_star(uint at) {
+    const uint named = g_items.Load(at + 72u);
+    return (named & kRtRecordFlag) != 0u && g_items.Load((named & ~kRtRecordFlag) * 64u + 36u) == kRtStarScatter;
+}
+
 // A clear thing's optics (item word 23, rt_record.h rt_look_of_record, from RTMT transmission, body and shine): the share
 // of its face that is clear (transmission); the share of that its painted body covers, lit as a plain surface (body: 0
 // the class's own, all clear: a jewel, a pane; the Ice Basa Basa 0.5, half clear); the gain on its sun's glint (shine,
