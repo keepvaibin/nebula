@@ -241,7 +241,10 @@ std::size_t RtEffectTable::read(std::string_view text) {
         const bool lit = number(luminance, v) && v > 0.0f;
         const std::uint8_t drops = shape == "fizz" ? std::uint8_t{kRtSprayDrops} : 0u;
         const bool film = shape == "film";
-        const bool white = shape == "drop" || shape == "spray";
+        // Water in air: its sprite is lit as white water (rt_white_water_rows). A water row that is no bubble is water in
+        // air too: left to the game's shade, a fountain's column was tinted blue twice. Only drops and spray ring the water.
+        const bool falls = shape == "drop" || shape == "spray";
+        const bool white = falls || (kind == "water" && (shape.empty() || shape == "flat"));
         const bool bubble = shape == "bubble" || shape == "fizz" || film;
         if (name.empty() || (!lit && !bubble && !white)) {
             rows_.erase(rt_effect_hash(name));  // a later row of none takes an earlier one's light away
@@ -253,6 +256,7 @@ std::size_t RtEffectTable::read(std::string_view text) {
         row.film = film;
         row.drops = drops;
         row.white = white;
+        row.falls = falls;
         row.owned = !owner.empty();
         row.flame = kind == "fire or lava";
     }

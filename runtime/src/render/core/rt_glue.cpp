@@ -3348,13 +3348,64 @@ void RenderCore::rt_white_reset() noexcept {
     }
 }
 
+// The frame's lamps on spray at `at` (the eye's space), added to its light from all about (`rows`: substance on). A
+// lamp's colour is what a face turned to it takes at its source (rt_emitters.cpp finish), so it goes in as it is.
+// Spheres, spots and lit windows; a glowing line's and a searchlight's beam are not counted.
+void RenderCore::rt_white_lamps(const float* at, float* rows) const {
+    for (const core::RtEmitter& e : rt_->frame_lamps.emitters()) {
+        const std::uint32_t kind = e.kind & 0xFFFFu;
+        if (kind == core::kRtEmitterStrand || kind == core::kRtEmitterBeam) {
+            continue;
+        }
+        float to[3], far2 = 0.0f;
+        for (unsigned c = 0; c < 3u; ++c) {
+            to[c] = at[c] - e.centre[c];
+            far2 += to[c] * to[c];
+        }
+        const float reach2 = e.reach * e.reach, near2 = e.radius * e.radius;
+        if (!(far2 < reach2) || !(near2 > 0.0f)) {
+            continue;
+        }
+        float cone = 1.0f;
+        const bool disc = e.kind == 1u && (e.shape & 7u) == core::kRtShapeDisc;
+        if (kind == core::kRtEmitterSpot || disc) {
+            float way[3] = {static_cast<float>(e.shape >> 4u & 0x3FFFu) * (2.0f / 16383.0f) - 1.0f,
+                            static_cast<float>(e.shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f};
+            way[2] = 1.0f - std::abs(way[0]) - std::abs(way[1]);
+            const float fold = std::max(-way[2], 0.0f);
+            way[0] += way[0] >= 0.0f ? -fold : fold;
+            way[1] += way[1] >= 0.0f ? -fold : fold;
+            const float size = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]) * std::sqrt(std::max(far2, 1.0e-4f));
+            const float c = (to[0] * way[0] + to[1] * way[1] + to[2] * way[2]) / std::max(size, 1.0e-6f);
+            if (disc) {
+                cone = (e.shape & core::kRtShapeDiscBoth) != 0u ? std::abs(c) : std::max(c, 0.0f);
+            } else {
+                const float inner = std::cos(static_cast<float>(e.kind >> 16u & 255u) * core::kRtSpotAngleStep * 0.01745329f);
+                const float outer = std::cos(static_cast<float>(e.kind >> 24u) * core::kRtSpotAngleStep * 0.01745329f);
+                const float t = std::clamp((c - outer) / std::max(inner - outer, 1.0e-3f), 0.0f, 1.0f);
+                cone = t * t * (3.0f - 2.0f * t);
+            }
+        }
+        const float x = far2 / reach2, inside = std::max(1.0f - x * x, 0.0f);
+        const float share = near2 / (far2 + near2) * inside * inside * cone * core::rt_white_lamp_share(at, e.centre) * core::kRtWhiteAlbedo;
+        for (unsigned c = 0; c < 3u; ++c) {
+            rows[12u + c] += std::isfinite(share * e.colour[c]) ? share * e.colour[c] : 0.0f;
+        }
+    }
+}
+
 void RenderCore::rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const {
-    if (rt_ == nullptr || count < kRtParticleSubstanceRow + 4u ||
-        std::find(rt_->frame_white.begin(), rt_->frame_white.end(), index) == rt_->frame_white.end()) {
+    if (rt_ == nullptr || count < kRtParticleSubstanceRow + 4u) {
+        return;
+    }
+    const auto found = std::find_if(rt_->frame_white.begin(), rt_->frame_white.end(), [index](const auto& w) { return w.first == index; });
+    if (found == rt_->frame_white.end()) {
         return;
     }
     lit.assign(rows, rows + count * 4u);
-    core::rt_white_water_rows(lit.data() + kRtParticleSubstanceRow * 4u, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+    float* const light = lit.data() + kRtParticleSubstanceRow * 4u;
+    core::rt_white_water_rows(light, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+    rt_white_lamps(found->second.data(), light);
     rows = lit.data();
 }
 
@@ -3408,7 +3459,23 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                     std::memcpy(lit, constants.rows[kRtParticleSubstanceRow], sizeof(lit));
                     if (white) {
                         core::rt_white_water_rows(lit, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
-                        rt_->frame_white.push_back(item.constants);  // the raster draws it by the same light
+                        // Its middle in the eye's space: the lamps about it light it, and the raster draws it by the same.
+                        std::array<float, 3> middle{};
+                        std::uint32_t n = 0u;
+                        for (std::uint32_t k = 0; k < item.ring_count; ++k) {
+                            NebulaParticleShape s;
+                            std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
+                            if (!std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
+                                continue;
+                            }
+                            ++n;
+                            for (unsigned c = 0; c < 3u; ++c) {
+                                const float at = eye[c * 4u] * s.now[0] + eye[c * 4u + 1u] * s.now[1] + eye[c * 4u + 2u] * s.now[2] + eye[c * 4u + 3u];
+                                middle[c] += (at - middle[c]) / static_cast<float>(n);
+                            }
+                        }
+                        rt_->frame_white.emplace_back(item.constants, middle);
+                        rt_white_lamps(middle.data(), lit);
                     }
                     light = core::rt_sprite_light(lit, eye.data());
                 }
@@ -3428,7 +3495,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 NebulaParticleShape s;
                 std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
                 s = core::rt_particle_at(s, walk_.time.t);
-                if (white && std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
+                if (white && effect->falls && std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
                     ++flying;
                     for (unsigned c = 0; c < 3u; ++c) {
                         middle[c] += (s.now[c] - middle[c]) / static_cast<float>(flying);
