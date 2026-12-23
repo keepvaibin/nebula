@@ -1190,6 +1190,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
                 const ThickPaint own = thick_paint(m.height, thick, p.colour, p.rough);
                 p.colour = own.colour;
                 p.rough = rt_rough_with(own.rough, thick.slope_lost);
+                p.metal = max(p.metal, own.gold);
             }
         } else {
             p = rt_paint(at, m, f, steps);
