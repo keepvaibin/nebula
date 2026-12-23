@@ -1985,6 +1985,15 @@ bool a_whole_surface_is_drawn_before_the_tracers_point() {
     ok &= expect(rt_fade_draw(false, true, false) == RtFadeDraw::Blended && rt_fade_draw(false, false, true) == RtFadeDraw::Blended,
                  "one that fades now stays blended at its own place, before the point or after it");
     ok &= expect(rt_fade_draw(true, false, false) == RtFadeDraw::Blended, "and one that is no part of the scene the tracer shows is the game's");
+    // A solid the game draws late for its kind alone (rt_solid_ahead): Matter Splatter's Spring Mushroom in its crystal box.
+    constexpr std::uint32_t kSolid = 1u << 10u | 1u << 14u | static_cast<std::uint32_t>(NEBULA_STATE_COLOR_WRITE);
+    constexpr std::uint32_t kItem = NEBULA_CATEGORY_INDIRECT_MAP_OBJ_STRONG_LIGHT;
+    ok &= expect(rt_solid_ahead(kSolid, kItem, false, true), "a solid drawn late for its kind is drawn before the point");
+    ok &= expect(!rt_solid_ahead(kSolid, kItem, true, true) && !rt_solid_ahead(kSolid, kItem, false, false), "one drawn before it, or past the scene, stays");
+    ok &= expect(!rt_solid_ahead(kSolid | 1u, kItem, false, true) && !rt_solid_ahead(kSolid & ~(1u << 14u), kItem, false, true),
+                 "nor is one that is blended or writes no depth");
+    ok &= expect(!rt_solid_ahead(kSolid, NEBULA_CATEGORY_CRYSTAL_BOX, false, true) && !rt_solid_ahead(kSolid, NEBULA_CATEGORY_BLOOM_MODEL, false, true),
+                 "nor a crystal's body or a glow");
     // A frame as the game lists it: its solids, the point, its see-through things, the scene's end and what is drawn over the picture.
     std::array<NebulaFramePass, 7> passes{};
     const auto lists = [&passes](std::initializer_list<std::uint32_t> kinds) {

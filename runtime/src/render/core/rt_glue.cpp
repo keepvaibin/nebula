@@ -2677,6 +2677,18 @@ void RenderCore::rt_review_hidden() {
             rt_->frame_fades[1] += drawn == core::RtFadeDraw::Early ? 1u : 0u;
             return drawn;
         };
+        const auto solid_ahead = [&](const NebulaFrameItem& item, std::uint32_t p) {
+            const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
+            const std::uint32_t camera = item.block < walk_.now->block_camera.size() ? walk_.now->block_camera[item.block] : NEBULA_NONE32;
+            if (!core::rt_solid_ahead(registries_.pipeline(item.pipeline).desc.state, category, p < tracer_at,
+                                      p > tracer_at && p < reach && camera == list.passes[tracer_at].scene_camera) ||
+                (item.flags & kRtItemNotPlaced) != 0u || item.mesh >= registries_.mesh_count()) {
+                return false;
+            }
+            const core::GpuMesh& material = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh));
+            return !material.look.hidden && !material.look.lens && !material.look.raster && !rt_class_clear(material.look.look & 255u) &&
+                   !draw_map_of(registries_, item, material).map_target;
+        };
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {
             const NebulaFramePass& draws = list.passes[p];
             if (draws.kind != NEBULA_PASS_DRAW) {
@@ -2694,6 +2706,8 @@ void RenderCore::rt_review_hidden() {
                         if (drawn == core::RtFadeDraw::Early) {
                             rt_->frame_early_items.push_back(i);
                         }
+                    } else if (draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u && solid_ahead(list.items[i], p)) {
+                        rt_->frame_early_items.push_back(i);
                     }
                     continue;
                 }
@@ -4293,7 +4307,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         if (later.kind == NEBULA_PASS_DRAW && later.layer == NEBULA_LAYER_SCENE && later.target == 0u) {
             for (std::uint32_t i = later.first_item; i < later.first_item + later.item_count; ++i) {
                 const std::uint32_t state = registries_.pipeline(list.items[i].pipeline).desc.state;
-                const bool opaque = (state & kRtBlendBits) == 0u && (state & kRtDepthWrite) != 0u;
+                const bool opaque = (state & kRtBlendBits) == 0u && (state & kRtDepthWrite) != 0u && !rt_early_item(i);
                 rt_->frame_left[4] += opaque ? 1u : 0u;
                 if (opaque && rt_count_items()) {
                     const NebulaFrameItem& item = list.items[i];
@@ -5326,7 +5340,13 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 words[15] |= core::kRtLookFur;
                 ++rt_->frame_furred;
             }
-            std::memcpy(&words[17], &look.thickness, sizeof(float));
+            // A gem is as thick as the game draws it. Its measure is its file's: an item's crystal box is 8 units wide there, and taken so
+            // it was a sheet with nothing bent in it.
+            float thickness = look.thickness;
+            if (core::rt_is_gem(look.look, look.index) && i < walk_.now->item_bound.size() && walk_.now->item_bound[i][3] > 0.0f && mesh_diagonal > 0.0f) {
+                thickness *= 2.0f * walk_.now->item_bound[i][3] / mesh_diagonal;
+            }
+            std::memcpy(&words[17], &thickness, sizeof(float));
             // Its colour map again (word 20): a clear-layer draw over the frame's copy or a mirror's view carries no
             // marker; the clear layer traces what lies behind it and never mixes the game's copy in.
             words[20] = words[8];

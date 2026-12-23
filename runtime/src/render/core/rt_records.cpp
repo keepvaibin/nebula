@@ -705,6 +705,20 @@ std::optional<std::array<float, 3>> gem_gain(const pbr::SurfaceNumbers& s, const
 
 }  // namespace
 
+bool rt_near_hull(const RtHull& walls, const RtHull& sheen) noexcept {
+    constexpr float kFit = 0.06f;  // a sheen lies up to a twentieth of the crystal's size off its walls
+    if (walls.corners < 12u || walls.corners != sheen.corners || !(walls.volume > 0.0) || !(sheen.volume < 0.0)) {
+        return false;
+    }
+    for (unsigned k = 0; k < 3u; ++k) {
+        const float slack = kFit * (walls.max[k] - walls.min[k]);
+        if (std::abs(walls.min[k] - sheen.min[k]) > slack || std::abs(walls.max[k] - sheen.max[k]) > slack) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept {
     return (look & 255u) == kRtmtGlass && (index >> 12u & 255u) >= kRtGemLeast;
 }
