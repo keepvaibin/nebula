@@ -223,6 +223,10 @@ static const uint kRtFarGlow = 1u << 21u;
 static const uint kRtNoGlowLight = 1u << 24u;
 // The frame's scene holds water (rt_walk.h kRtHasWater): a gathered ray looks for it on its way (rt_shade.hlsli rt_water_way).
 static const uint kRtHasWater = 1u << 26u;
+// The frame's items hold paint of a surface (rt_walk.h kRtHasPaint), and the bytes of an item's words that say so (rt_paint.h: 30 its
+// cover, 31 its blend, how its alpha's picture repeats and which that is; 0: no paint).
+static const uint kRtHasPaint = 1u << 27u;
+static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
 static const uint kOccluderReached = kOccluderBins - 4u, kOccluderTurned = kOccluderBins - 3u;
@@ -1166,7 +1170,7 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         } else if (class_ == kClassWaterFoam) {
             // A fall's veil: its water and the half its droplets scatter away.
             passes = 0.5f * rt_water_absorb(kFoamVeil);
-        } else if (class_ == kClassTranslucent) {
+        } else if (class_ == kClassTranslucent && g_items.Load(at + kItemPaint) == 0u) {  // a stain is on its surface: it shades nothing
             passes = (1.0f - 0.5f * smoothstep(0.4f, 0.6f, alpha_there(item, query.CandidatePrimitiveIndex(),
                                                                        query.CandidateTriangleBarycentrics()))).xxx;
         } else {

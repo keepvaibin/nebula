@@ -1925,8 +1925,8 @@ signature	only	substance	set	state	reason	seen on
 86e298b77786e9dd		not-drawn		verified		astrodomeentrancebedroom/StarLightMat_v +4
 86efe631010709f7		ice		verified		basabasaicehang/IceBasaBasaHangBodyMat_v
 87094c767f0506c7		steel		verified		astrodecoratepartsa/MetalEnvMapMat +8
-87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
-87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
+87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	gem	albedo=0.51,0.18,0.11	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
+87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	gem	albedo=0.5,0.73,0.31	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
 87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
@@ -2181,7 +2181,7 @@ signature	only	substance	set	state	reason	seen on
 977f1fadffa70f37		painted-metal		verified		kiraira/Kiraira_Mat
 978e2a06668fe444		rock		verified		phantomdecoratepartsa/TeresaMansionGatePlanet0621e:Rock_v +3
 97b85e82ceaed3c2		painted-metal		verified		ballbeamer/Body1_v +1
-97bf205c298451cf		painted-metal		verified		questionboxmovestepb/Red00_v +11
+97bf205c298451cf		painted-metal	coat=0 rough=0.7 under=0.08,0,0	verified	the question box planet's red posts are bright red: a clear coat mirrored the white sky over them and they read dark maroon	questionboxmovestepb/Red00_v +11
 97c88f84893f147d		wood		verified		mshaperelayplanetlow/Poihana01_v +3
 97de32e89cb28765		painted-metal		verified		reversegravitytowerplanetlow/lambert6_v
 97e03e44f762be9e		chocolate		verified		holebeltconveyerplanet/Choco_02_v
@@ -3061,7 +3061,7 @@ d4a26a1b2467a5d7		brick		verified		darkhopperplaneta/StoneWall01_v +8
 d4a427dce31381e5		rock		verified		moonplanetlow/moon_low_v
 d4a6a61e70e493fb		sand		verified		sunakazekun/TwisterSan_lambert6_v_x
 d4b568f3ae87454b		steel		verified		heavensdoorinsiderotatepartsa/MetalEnvMapMat_v +3
-d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	gem		verified	one plain colour on many models; on this one it is gem
+d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	gem	albedo=0.81,0.03,0.04	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
 d4b568f3ae87454b	bluechip/lambert60	lacquer	albedo=0.03,0.12,0.6	verified	a blue chip: its colour was in its painted reflection; one plain colour on many models; on this one it is lacquer
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3631,7 +3631,7 @@ f729495029c3e196		rock		verified		ghostshipcaveplanet/Wall01_v
 f73ea027dc7083de		glow-card	emission=45	verified		astrocore/GlowMat +3
 f759bc6daf7bf19d		gem	through=0.6,0.6,0.7	verified	a Star Bit cluster's clear shell	starpiececluster/StarPieceClusterMat_v(2)
 f76a821efb529ad1		wood		verified		minihoneybeekingdomgalaxy/woodA_v +4
-f794ed599b344472		gem		verified		astrodecoratepartsa/CrystalBackFace
+f794ed599b344472		gem	albedo=0.81,0.03,0.04	verified	the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together	astrodecoratepartsa/CrystalBackFace
 f799dffac31f839f		earth		verified		poihanamazeplanetlow/Poihana02_v +1
 f7a133ec27521450		not-drawn		verified		bosskameck/StickJewelHiLightMat_v +52
 f7c6414ca26f8de7		brick		verified		sandstreamhightowerplanet/lambert8_v

@@ -25,6 +25,7 @@
 // the pixels (the checkerboard: a thread a pair of pixels side by side), bit 4 another denoiser reads ReflectHitInfo of every hit;
 // g_pass.w the shading frame's first byte in t4.
 #define NEBULA_RT_SHARC 1
+#define RT_LOOK_PAINT 1  // its sharp mirrors show the paint on a surface
 #include "rt_shade.hlsli"
 #include "rt_sharc.hlsli"
 #include "rt_mirror.hlsli"
