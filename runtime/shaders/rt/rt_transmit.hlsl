@@ -246,14 +246,14 @@ void transmit_bubble(float3 from, float3 dir, float reach, bool in_water, inout 
     const float3 mirrored = reflect(dir, n);
     float3 glint = float3(0.0f, 0.0f, 0.0f);
     if (rt_sun_traced()) {
-        glint = max(g_sun_light.rgb, 0.0f) * (pow(saturate(dot(mirrored, rt_sun_about(n))), 300.0f) * (in_water ? 2.0f : 4.0f));
+        glint = max(g_sun_light.rgb, 0.0f) * (pow(saturate(dot(mirrored, rt_sun_about(n))), in_water ? 60.0f : 300.0f) * 4.0f);
     }
     // In water what a rim mirrors is the water itself, lighter toward the sky: the whole sky there ringed every bubble in white.
     float3 seen = rt_sky_light(mirrored);
     if (in_water) {
         const float upness = dot(g_up.xyz, g_up.xyz) > 0.25f ? dot(mirrored, normalize(g_up.xyz)) : 0.0f;
         const float3 deep = rt_water_body() * (g_sky_light.rgb + max(g_sun_light.rgb, 0.0f) * 0.25f);
-        seen = lerp(deep, 0.6f * seen, smoothstep(-0.2f, 0.9f, upness));
+        seen = lerp(deep + 0.35f * seen, seen, smoothstep(-0.2f, 0.9f, upness));
     }
     added = f * seen + glint + (1.0f - f) * added;
     tint *= 1.0f - f;
