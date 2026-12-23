@@ -782,11 +782,11 @@ struct RtPartsRequest {
     return level >= 4u ? kRtSharcStride : level >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
-// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): at Low and Medium; from High on every pixel asks. The denoiser's first pass
-// fills the rest.
+// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below Ultra, where its rays
+// cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part) noexcept {
     const unsigned level = rt_part_level(parts, part);
-    return level >= 1u && level <= 2u;
+    return level >= 1u && level <= (part == 2u ? 3u : 2u);
 }
 
 // The clear layer's checkerboard (rt_checker.hlsli) a frame: with WATER, GLASS AND CRYSTALS (part 4, the clear layer's)
