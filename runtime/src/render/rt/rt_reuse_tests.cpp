@@ -548,24 +548,60 @@ static void a_place_is_one() {
 
 // The denoiser's memory of one light over a wall of pixels (rt_denoise_temporal.hlsl): `now` each pixel's light this frame, as its first pass
 // leaves it; what is about a pixel its 3 x 3. The faults (g_blind): `Fault::Box` the slow average held inside this frame's 3 x 3 alone,
-// `Fault::Long` one average of thirty frames and no fast one to say that the light has changed.
+// `Fault::Long` one average of thirty frames and no fast one to say that the light has changed; `Fault::Own` a light's own change is noise.
 constexpr int kWide = 64;
-enum class Fault { None, Box, Long };
+enum class Fault { None, Box, Long, Own };
 struct Memory {
     std::vector<RtMemory> was = std::vector<RtMemory>(kWide * kWide, RtMemory{{}, {}, 0.0f, 0.0f, 0.0f}), next = was;
+    // What the pixels far about say of the light (rt_denoise_temporal.hlsl wide_change): sixteen over a disc of 24, turned a pixel and a frame.
+    uint turns = 0u;  // 0: they are not asked
+    void follow(const std::vector<float3>& now) {
+        std::vector<RtMemory> after = was;
+        for (int i = 0; i < kWide * kWide; ++i) {
+            const float turn = 6.2831853f * rt_random(turns);
+            float3 sum, fast, slow, off_now, off_kept;
+            for (int k = 0; k < 16; ++k) {
+                const float angle = static_cast<float>(k) * 2.39996323f + turn, away = 24.0f * std::sqrt((static_cast<float>(k) + 0.5f) / 16.0f);
+                const int x = i % kWide + static_cast<int>(std::floor(away * std::cos(angle) + 0.5f)), y = i / kWide + static_cast<int>(std::floor(away * std::sin(angle) + 0.5f));
+                const size_t at = static_cast<size_t>((y + kWide) % kWide * kWide + (x + kWide) % kWide);
+                const float3 a = now[at] - was[at].fast, b = was[at].fast - was[at].slow;
+                sum = sum + now[at];
+                fast = fast + was[at].fast;
+                slow = slow + was[at].slow;
+                off_now = off_now + a * a;
+                off_kept = off_kept + b * b;
+            }
+            float3 about;
+            for (int k = 0; k < 9; ++k) {
+                about = about + now[static_cast<size_t>((i / kWide + k / 3 - 1 + kWide) % kWide * kWide + (i % kWide + k % 3 - 1 + kWide) % kWide)] * (1.0f / 9.0f);
+            }
+            RtMemory& m = after[static_cast<size_t>(i)];
+            if (m.frames >= 0.5f) {
+                m = rt_widely_followed(m, rt_wide_change(sum, fast, off_now, 16.0f, rt_unperceived(m.spread, rt_ycocg_luma(m.slow)), kRtWideSureNow),
+                                       rt_wide_change(fast, slow, off_kept, 16.0f, 0.0f, kRtWideSureKept), about);
+            }
+        }
+        was.swap(after);
+    }
     // The mean of what is shown over the wall.
     float3 frame(const std::vector<float3>& now, float most, Fault fault, float rate = 1.0f) {
         float3 all;
+        if (turns != 0u) {
+            follow(now);
+        }
         for (int y = 0; y < kWide; ++y) {
             for (int x = 0; x < kWide; ++x) {
-                float3 light, first, square;
+                float3 light, first, square, across, down;
                 for (int k = 0; k < 9; ++k) {
                     const float3 c = now[static_cast<size_t>((y + k / 3 - 1 + kWide) % kWide * kWide + (x + k % 3 - 1 + kWide) % kWide)], v = rt_perceive(c);
                     light = light + c * (1.0f / 9.0f);
                     first = first + v * (1.0f / 9.0f);
                     square = square + v * v * (1.0f / 9.0f);
+                    across = across + v * (static_cast<float>(k % 3 - 1) / 6.0f);
+                    down = down + v * (static_cast<float>(k / 3 - 1) / 6.0f);
                 }
-                const float3 spread = sqrt(max(square - first * first, float3(0.0f, 0.0f, 0.0f)));
+                const float3 variance = max(square - first * first, float3(0.0f, 0.0f, 0.0f)), spread = sqrt(variance);
+                const float3 grain = {rt_grain(variance.x, across.x, down.x), rt_grain(variance.y, across.y, down.y), rt_grain(variance.z, across.z, down.z)};
                 const size_t i = static_cast<size_t>(y * kWide + x);
                 float changed = 0.0f;
                 RtMemory m = was[i];
@@ -573,11 +609,15 @@ struct Memory {
                     const float3 v = rt_perceive(m.slow);
                     m.slow = rt_unperceive({clamp(v.x, first.x - spread.x, first.x + spread.x), v.y, v.z});
                 }
-                if (fault != Fault::None) {
+                if (fault == Fault::Box || fault == Fault::Long) {
                     m.frames = min(m.frames + 1.0f, most);
                     m.slow = lerp(m.slow, now[i], 1.0f / m.frames);
                 } else {
-                    m = rt_remember(m, now[i], light, first, spread, most, rate, changed);
+                    m = rt_remember(m, now[i], light, first, grain, most, rate, changed);
+                    if (fault == Fault::Own && was[i].frames >= 0.5f) {
+                        const float by = std::abs(rt_perceive(light).x - rt_perceive(was[i].fast).x);
+                        m.spread = std::sqrt(lerp(was[i].spread * was[i].spread, by * by, 1.0f / min(was[i].frames + 1.0f, kRtSpreadFrames)));
+                    }
                 }
                 next[i] = m;
                 all = all + m.slow * (1.0f / (kWide * kWide));
@@ -669,6 +709,74 @@ static void a_memory_lasts_as_long_at_any_rate() {
     g_ok = g_ok && good;
     std::printf("at 30, 60, 120, 240 a second: half of a slight rise after %.2f %.2f %.2f %.2f s, %.0f %.0f %.0f %.0f %% of a swell missing, worst %.0f %% apart: %s\n", takes[0], takes[1], takes[2],
                 takes[3], behind[0] * 100.0, behind[1] * 100.0, behind[2] * 100.0, behind[3] * 100.0, worst * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// A light that changes and has no noise is shown as it comes (rt_noise_most, rt_frames_asked): a flame that flickers by an eighth of its light from frame
+// to frame on a wall that slopes from light to dark, then a lamp that swells and sinks by half of its light, 2 % a frame. How far what is shown strays from the
+// light, as a share of it; and the same wall still, one ray in two dark, which keeps its long average. The fault: the change is taken for noise, makes
+// its own room, and the light of ten frames before is shown.
+static void a_quiet_light_is_shown_as_it_comes() {
+    const auto strays = [](const auto& light, float dark) {
+        Memory memory;
+        uint seed = 23u;
+        double square = 0.0;
+        int counted = 0;
+        for (int f = 0; f < 160; ++f) {
+            const float now = light(f);
+            std::vector<float3> wall = rays(seed, 1.0f - dark, grey(now / (1.0f - dark)), grey(0.0f));
+            for (int i = 0; i < kWide * kWide; ++i) {
+                const float slope = 1.0f + 0.5f * std::sin(static_cast<float>(i % kWide) * 6.2831853f / kWide);
+                wall[static_cast<size_t>(i)] = wall[static_cast<size_t>(i)] * slope;
+            }
+            memory.frame(wall, kRtSlowFrames, g_blind ? Fault::Own : Fault::None);
+            for (int i = 0; i < kWide * kWide && f >= 40; i += 7, ++counted) {
+                const float slope = 1.0f + 0.5f * std::sin(static_cast<float>(i % kWide) * 6.2831853f / kWide);
+                const double off = static_cast<double>(memory.was[static_cast<size_t>(i)].slow.x / (now * slope)) - 1.0;
+                square += off * off;
+            }
+        }
+        return std::sqrt(square / counted);
+    };
+    std::vector<float> flame(160);
+    uint seed = 3u;
+    for (size_t f = 1; f < flame.size(); ++f) {
+        flame[f] = 0.8f * flame[f - 1] + 0.12f * (rt_random(seed) + rt_random(seed) + rt_random(seed) + rt_random(seed) - 2.0f) * 1.7320508f;
+    }
+    const double flickers = strays([&](int f) { return 0.4f * std::exp(flame[static_cast<size_t>(f)]); }, 0.0f);
+    const double swells = strays([](int f) { return 0.4f * (1.0f + 0.5f * std::sin(static_cast<float>(f) * 0.04f)); }, 0.0f);
+    const double still = strays([](int) { return 0.4f; }, 0.5f);
+    const bool good = g_blind ? flickers > 0.1 && swells > 0.05 : flickers < 0.03 && swells < 0.03 && still < 0.08;
+    g_ok = g_ok && good;
+    std::printf("a flame without noise strays %.1f %% from its light, a lamp that swells %.1f %%, a still wall of coin tosses %.1f %%: %s\n", flickers * 100.0, swells * 100.0, still * 100.0,
+                good ? (g_blind ? "refused" : "ok") : "FAIL");
+}
+
+// A light that swells threefold in a second and falls again (rt_wide_change): with a twentieth of grain it is shown as it comes; where one ray in two brings
+// it, the wide discs find what nine pixels cannot tell from their own noise. How far what is shown strays from it; and what one ray in five leaves as grain
+// on a wall whose light stands, without the far pixels and with them. The fault: they are not asked.
+static void a_swelling_light_is_followed_by_the_wall_about_it() {
+    enum { Fine, Few, Still, Alone };
+    double off[4] = {};
+    for (int c = 0; c < 4; ++c) {
+        Memory memory;
+        memory.turns = c == Alone || g_blind ? 0u : 9u;
+        uint seed = 41u;
+        int counted = 0;
+        for (int f = 0; f < 180; ++f) {
+            const float now = c == Fine || c == Few ? 0.4f * std::exp(1.0986f * 0.5f * (1.0f - std::cos(static_cast<float>(f) * 6.2831853f / 120.0f))) : 0.4f;
+            std::vector<float3> wall = c == Few ? rays(seed, 0.5f, grey(now * 1.7f), grey(now * 0.3f)) : rays(seed, c == Fine ? 0.5f : 0.2f, grey(now * (c == Fine ? 1.05f : 3.8f)), grey(now * (c == Fine ? 0.95f : 0.3f)));
+            memory.frame(wall, kRtSlowFrames, Fault::None);
+            for (size_t i = 0; f >= 60 && i < memory.was.size(); i += 5, ++counted) {
+                const double by = static_cast<double>(memory.was[i].slow.x / now) - 1.0;
+                off[c] += by * by;
+            }
+        }
+        off[c] = std::sqrt(off[c] / counted);
+    }
+    const bool good = g_blind ? off[Fine] > 0.11 && off[Few] > 0.21 : off[Fine] < 0.08 && off[Few] < 0.15 && off[Still] < 1.05 * off[Alone];
+    g_ok = g_ok && good;
+    std::printf("a light that swells threefold in a second is shown %.1f %% off with a little grain, %.1f %% where one ray in two brings it; one in five still: %.1f %% of grain, %.1f %% with the far"
+                " pixels asked: %s\n", off[Fine] * 100.0, off[Few] * 100.0, off[Alone] * 100.0, off[Still] * 100.0, good ? (g_blind ? "refused" : "ok") : "FAIL");
 }
 
 // A patch just uncovered: its first frames are shown filled from the older light about it (rt_denoise_history_fix.hlsl), and its memory goes on from
@@ -1393,7 +1501,7 @@ struct Shade {
 };
 static Shade shade(float chance, float after, float hasty = 1.0f) {  // hasty: each ray missed counted so many times over, a fault
     constexpr int kFace = 96, kFrames = 160, kChange = 100;
-    constexpr float kMost = kRtSunFrames;
+    const float kMost = kRtSunFrames;
     std::vector<float> raw(kFace * kFace), was(kFace * kFace, chance), now(kFace * kFace), age(kFace * kFace, 1.0f), run(kFace * kFace, 0.0f);
     Shade out;
     uint seed = 191u;
@@ -1959,6 +2067,8 @@ int main() {
         a_lamp_that_brings_nothing_takes_no_try();
         a_seldom_lamp_is_not_lost();
         a_memory_lasts_as_long_at_any_rate();
+        a_quiet_light_is_shown_as_it_comes();
+        a_swelling_light_is_followed_by_the_wall_about_it();
         an_uncovered_patch_stays_smooth();
         a_lone_ray_is_shared();
         another_things_image();
