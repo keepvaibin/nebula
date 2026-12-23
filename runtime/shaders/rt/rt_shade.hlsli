@@ -19,6 +19,7 @@
 #include "rt_grid_draw.hlsli"
 #include "../pbr/surface_record.hlsli"
 #include "rt_material.hlsli"
+#include "rt_thick_lava.hlsli"
 
 // The shading frame (core/rt_walk.h RtShadeFrame, field for field), at the head of t4.
 struct RtShadeFrame {
@@ -593,6 +594,80 @@ RtPaint rt_paint(uint at, RtMaterial m, RtFace face, float4 steps) {
     return rt_paint_at(at, m, face, uv, steps, own_steps, kRtHitTaps);
 }
 
+// ---- Thick liquids (rt_thick.hlsli): swamp, goo, mud, lava.
+// The record's colour map as their relief's field: its light by its own wraps.
+struct RtThickField {
+    uint map;
+    float2 size(uint level) {
+        uint width, height, count;
+        g_textures[NonUniformResourceIndex(pbr_texture_index(map))].GetDimensions(level, width, height, count);
+        return float2(max(width, 1u), max(height, 1u));
+    }
+    uint levels() {
+        uint width, height, count;
+        g_textures[NonUniformResourceIndex(pbr_texture_index(map))].GetDimensions(0u, width, height, count);
+        return max(count, 1u);
+    }
+    int wrapped(int at, int count, uint wrap) {
+        const int turn = wrap == 2u ? 2 * count : count;
+        const int in_ = ((at % turn) + turn) % turn;
+        return wrap == 0u ? clamp(at, 0, count - 1) : in_ < count ? in_ : 2 * count - 1 - in_;
+    }
+    float texel(int x, int y, uint level) {
+        const int2 across = int2(size(level));
+        const uint2 wraps = pbr_texture_wraps(map);
+        const int3 at = int3(wrapped(x, across.x, wraps.x), wrapped(y, across.y, wraps.y), int(level));
+        return dot(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].Load(at).rgb, kLuminance);
+    }
+    float light(float2 uv, float lod) {
+        const float2 held = clamp(uv, 0.002f, 0.998f);
+        const float2 mirrored = 1.0f - abs(frac(uv * 0.5f) * 2.0f - 1.0f);
+        const uint2 wraps = pbr_texture_wraps(map);
+        const float2 at = select(wraps == 0u, held, select(wraps == 2u, mirrored, uv));
+        return dot(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].SampleLevel(g_wrap, at, lod).rgb, kLuminance);
+    }
+};
+bool rt_is_thick(RtMaterial m) {
+    return thick_kind(m.height) != kThickNone && pbr_texture_index(m.maps.x) != kPbrNoTexture;
+}
+// How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
+// (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
+// The normal comes back in the eye's space.
+ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 steps, float3 place, float3 view, float width, bool whole) {
+    // The coordinate's gradient over the face, dual to its two ways along it, then as the draw moves the coordinate.
+    const float g00 = dot(face.along_u, face.along_u), g01 = dot(face.along_u, face.along_v), g11 = dot(face.along_v, face.along_v);
+    const float gram = g00 * g11 - g01 * g01;
+    const float over = gram > 1e-24f * max(g00 * g11, 1e-30f) ? 1.0f / max(gram, 1e-38f) : 0.0f;
+    const float3 up_u = rt_world_dir((face.along_u * g11 - face.along_v * g01) * over);
+    const float3 up_v = rt_world_dir((face.along_v * g00 - face.along_u * g01) * over);
+    float4 xy = float4(up_u.x, up_v.x, up_u.y, up_v.y), z = float4(up_u.z, up_v.z, 0.0f, 0.0f);
+    rt_moved(at, face.uv, xy);
+    rt_moved(at, face.uv, z);
+    ThickPlace p;
+    p.word = m.height;
+    p.uv = uv;
+    p.steps = steps;
+    p.over_u = float3(xy.x, xy.z, z.x);
+    p.over_v = float3(xy.y, xy.w, z.y);
+    p.place = rt_wave_world(place);
+    p.facet = rt_world_dir(face.ng);
+    p.smooth_ = rt_world_dir(face.ns);
+    p.view = rt_world_dir(view);
+    p.sun = rt_world_dir(rt_sun_about(face.ns));
+    p.width = width;
+    p.seconds = g_stage.z;
+    RtThickField field;
+    field.map = m.maps.x;
+    ThickLook l = thick_seen(field, p, whole);
+    l.normal = rt_eye_dir(l.normal);
+    return l;
+}
+// A surface's roughness with the slopes its footprint no longer shows (as the water's: rt_ring_face).
+float rt_rough_with(float rough, float slope_lost) {
+    const float own = rough * rough;
+    return sqrt(sqrt(saturate(own * own + slope_lost)));
+}
+
 // ---- What a hit knows.
 struct RtHit {
     float3 at, ng, ns;     // place, geometric normal, shading normal (facing the ray)
@@ -710,7 +785,20 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
     } else if (w0.z < kMeshNone) {
         const RtFace f = rt_hit_face(at, w0, w1, w2, triangle_, where_, m.grey, h);
         h.bend = any(m.s.scatter > 0.0f) ? h.bend : kRtFlat;
-        const RtPaint p = rt_paint(at, m, f, rt_footprint(f, direction, rt_cone_width(origin, far_, cone)));
+        float4 steps = rt_footprint(f, direction, rt_cone_width(origin, far_, cone));
+        RtPaint p;
+        [branch] if (rt_is_thick(m)) {
+            const float4 own_steps = steps;
+            const float2 uv = rt_moved(at, f.uv, steps);
+            const ThickLook thick = rt_thick_seen(at, m, f, uv, steps, h.at, h.view, rt_cone_width(origin, far_, cone), false);
+            RtFace raised = f;
+            raised.ns = thick.normal;
+            p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
+            p.rough = rt_rough_with(p.rough, thick.slope_lost);
+            thick_lava(m.height, thick, g_stage.z, p.colour, p.emission, p.rough);
+        } else {
+            p = rt_paint(at, m, f, steps);
+        }
         h.vertex = m.art.vertex_on_map > 0.0f ? rt_lin(f.vertex) * f.clean : h.vertex;
         h.ns = dot(p.ns, h.view) > 0.0f ? p.ns : f.ns;
         h.base = rt_enc(p.colour);
