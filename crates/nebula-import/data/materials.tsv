@@ -1349,7 +1349,7 @@ signature	only	substance	set	state	reason	seen on
 5f0423f8e2997440	cannonfortresscollapseplanet/metalamip_v	painted-metal		verified	the wire grating is brown in its art: paint	cannonfortresscollapseplanet/metalamip_v
 5f0423f8e2997440	cannonfortressmovewall/metalamip_v	painted-metal		verified	the wire grating is brown in its art: paint	cannonfortressmovewall/metalamip_v
 5f0423f8e2997440	jumpbeamerroomplanet/metalami_v	painted-metal		verified	the wire grating is brown in its art: paint	jumpbeamerroomplanet/metalami_v
-5f07cbc34980fb3e		rock		verified		floaterotakingplanet/start3_v
+5f07cbc34980fb3e		rock	albedo=0.07,0.045,0.02 art=warp:4	verified	the stepping stones: their dark mottled crust is drawn by a light-dependent alpha the art cannot read, so the map that bends it, on the mesh, is its light and dark	floaterotakingplanet/start3_v
 5f07cbc34980fb3e	koopavs3rotatestepd/lava00_v	lava	emission=950	verified	the stages of a rock of another model; on this one it is the lava about the step (fluid.tsv)	koopavs3rotatestepd/lava00_v
 5f14fa85c72771c8		wood		verified		deathpromenade2dplanet/lambert14_v
 5f15ccfef14a0798		eye		verified		honeyqueen/Eye_v +2
