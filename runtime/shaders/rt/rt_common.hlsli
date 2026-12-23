@@ -932,6 +932,18 @@ bool rt_eye_under() {
 float3 rt_under_scattered(float way, float3 v) {
     return rt_water_cover(way) * (rt_water_body() * kUnderBackscatter) * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
 }
+// How far a swimmer sees: near things stay clear, and past some fifteen metres they go over into the water's own light (a unit is a centimetre), as
+// in the clearest sea. By the stage's clear way alone (Beach Bowl's 28,000 units) the sky, its clouds and rocks a hundred metres off stood sharp
+// behind a swimmer, as behind glass. Of the way's power kUnderSightBend, so what is a few metres off loses nothing.
+static const float kUnderSight = 2200.0f, kUnderSightBend = 1.6f;
+float rt_under_sight(float way) {
+    return exp(-pow(max(way, 0.0f) / kUnderSight, kUnderSightBend));
+}
+// The light far water sends a swimmer: the water's own colour a little toward blue, never navy, under the stage's light (`v` the sun's share).
+static const float3 kUnderFar = float3(1.0f, 0.95f, 1.2f);
+float3 rt_under_far(float3 v) {
+    return rt_water_body() * kUnderFar * (g_sky_light.rgb + g_sun_light.rgb * v * rt_sun_into_water());
+}
 float rt_under_sigma() {
     return 1.0f / (rt_water_clear() * kUnderScatterWay);
 }

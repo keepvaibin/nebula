@@ -397,7 +397,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             // metres of Bonefin's sea stays orange-red, its light dimmed, where the water's own hue whole (its red taken
             // first) with the sea's colour added turned it mustard (the owner, 12-09).
             const float3 water_through = rt_enc(rt_water_view(length(glow_at)));
-            const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue);
+            const float3 through = lerp(dot(water_through, float3(0.2126f, 0.7152f, 0.0722f)).xxx, water_through, kUnderGlowHue) * rt_under_sight(length(glow_at));
             const float3 medium = rt_tone(rt_eye_medium(float3(0.0f, 0.0f, 0.0f), air, air_traced, length(glow_at)));
             apply_put(id.xy, float4(freed * through, 1.0f), float4(medium + laid * through, 0.0f));
         } else {
