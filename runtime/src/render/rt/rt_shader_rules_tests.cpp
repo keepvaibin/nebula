@@ -365,6 +365,20 @@ bool a_bent_ray_starts_on_its_own_way() {
                   "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
 }
 
+// A lava's mirror is outshone by its melt (rt_item_look) in every pass that shades an item: one that takes the closure's share
+// itself lays the pale sky over the lava as a milky veil.
+bool no_pass_veils_lava() {
+    const auto whole = [](const std::string& text) { return text.find("pbr_look(") == std::string::npos; };
+    bool ok = true;
+    for (const char* name : {"rt_apply.hlsl", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_reflect_out.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
+                             "rt_reference_paths.hlsli", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_transmit.hlsl", "rt_clear.hlsl"}) {
+        ok &= expect(whole(shader(name)), (std::string(name) + " takes an item's look from rt_item_look or mirror_look").c_str());
+    }
+    ok &= expect(holds(shader("rt_material.hlsli"), "return lava_outshines(o);") && holds(shader("rt_mirror.hlsli"), "rt_item_look(g_at.x + (item - 1u) * kItemBytes, made, nv, thickness, bend)"),
+                 "both find a lava by its record");
+    return ok & expect(!whole("    const PbrLook shares = pbr_look(made, nv, 0.0f, kRtFlat);"), "a pass that takes the closure's whole mirror is refused");
+}
+
 // A sea of lava is seen as bright as it is, but what it gives to other things is bounded and orange: its own radiance, 2.75
 // of the stage's white at Freezeflame, flooded the cave's stone salmon pink. Every taker of a hit's light sees the same
 // number (the gathered rays, the radiance cache, the far look and the path tracer), or the picture would pump.
@@ -388,7 +402,7 @@ bool a_sea_of_lava_gives_bounded_light() {
     ok &= expect(std::fabs(lum - 1.0f) < 0.03f && hue[1] > 0.18f * hue[0] && hue[1] < 0.4f * hue[0] && hue[2] < hue[1],
                  "what it gives is orange, not red, and of luminance 1");
     ok &= expect(holds(shade, "const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);") &&
-                     holds(shade, "return sea ? rt_sea_given(h.emission) : h.emission;"),
+                     holds(shade, "return sea ? rt_sea_given(h.emission, h.far) : h.emission;"),
                  "a ray that lights something takes a hot area light's bounded share");
     ok &= expect(holds(shader("rt_sharc.hlsl"), "return rt_hit_emission(h, true);") && holds(shader("rt_indirect.hlsl"), "fresh.light = rt_hit_emission(h, true);"),
                  "the radiance cache and the far look take the same number");
@@ -1576,6 +1590,27 @@ bool a_thin_fall_in_a_dim_room_is_seen() {
                   "rt_transmit.hlsl: a thin fall's white has a floor in a dim room");
 }
 
+// The water seen from under it is hidden behind what is drawn in front of it (Bonefin's far side past its core).
+bool water_from_under_is_hidden_behind_the_drawn() {
+    const std::string text = shader("rt_transmit.hlsl");
+    return expect(holds(text, "-u.at.z > -before_it.z + max(kClearSlack * -before_it.z, 1.0f) * 1.001f"),
+                  "rt_transmit.hlsl: the surface from below is hidden behind what is drawn");
+}
+
+// Thin water keeps a slight cyan: a pond, a shore's shallows and a fall are seen to be water.
+bool thin_water_keeps_a_slight_cyan() {
+    const std::string text = shader("rt_transmit.hlsl");
+    bool ok = expect(holds(text, "static const float kThinWaterWay = 800.0f;") &&
+                         holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
+                         holds(text, "seen *= thin_water_tint(m, sheet);"),
+                     "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
+    // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than
+    // a quarter; green keeps over 9/10.
+    const double red = std::exp(-800.0 * 0.340 / 0.0565 / 28000.0), green = std::exp(-800.0 / 28000.0);
+    ok &= expect(red > 0.75 && red < 0.9 && green > 0.9, "a slight cyan, no more");
+    return ok;
+}
+
 // The composite (rt_apply.hlsl) comes after every filter: what it draws by chance is seen as it fell. Its one random pick is
 // a black hole's lens; a thin sheet's far side is the radiance cache's, read between its cells.
 bool the_composite_draws_no_light_by_chance() {
@@ -2140,6 +2175,28 @@ bool a_paths_first_surface_is_the_pixels() {
     return expect(std::abs(far_ - size) < 1e-9 && std::abs(v - want[0]) < 1e-9 && std::abs(w - want[1]) < 1e-9 && std::abs(w - want[0]) > 0.1, "the pixel's place on its triangle");
 }
 
+// A being's own glow stands at its body's middle (RtLamp::own_body) and lights none of its parts: a pixel the eye sees, a hit of any
+// ray, the world cache and the reference all name the body's slot in the one form emitter_light knows it by. By none at a hit, a
+// Luma's arm in a mirror, and what light it sent on, was lit from inside: 700 candela at half a metre, seven times white.
+bool a_beings_glow_lights_none_of_it() {
+    const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli"), paths = shader("rt_reference_paths.hlsli");
+    bool ok = expect(holds(body(common, "float3 emitter_light(uint emitter"),
+                           "slot == (self & ~kSelfOnlyOwnBody) && ((self & kSelfOnlyOwnBody) == 0u || own_body)"),
+                     "rt_common.hlsli: a slot marked kSelfOnlyOwnBody takes its lamps but the one inside its body");
+    ok &= expect(holds(body(shade, "uint rt_hit_self(RtHit h)"), "h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody"), "rt_shade.hlsli: a hit names its slot so");
+    ok &= expect(holds(body(paths, "uint ref_self("), "!= 0u ? slot : slot | kSelfOnlyOwnBody") && holds(shader("rt_lights.hlsl"), "s.slot | kSelfOnlyOwnBody"),
+                 "the reference's pixel and the lamps' pixel name it so");
+    // Every hit by that one function: nowhere else is a slot chosen by whether the hit glows.
+    std::size_t chosen = 0u;
+    for (const auto& file : std::filesystem::directory_iterator(g_root + "/runtime/shaders/rt")) {
+        const std::string text = shader(file.path().filename().string().c_str());
+        for (std::size_t at = text.find("glow_body ? "); at != std::string::npos; at = text.find("glow_body ? ", at + 1u)) {
+            ++chosen;
+        }
+    }
+    return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -2154,6 +2211,7 @@ int main(int argc, char** argv) {
     ok &= the_air_lies_before_a_glow();
     ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_sea_of_lava_gives_bounded_light();
+    ok &= no_pass_veils_lava();
     ok &= a_gem_takes_the_light_about_it();
     ok &= a_bent_ray_starts_on_its_own_way();
     ok &= a_painted_light_shows_itself();
@@ -2178,6 +2236,7 @@ int main(int argc, char** argv) {
     ok &= two_steps_soften_as_the_square();
     ok &= the_hot_passes_ask_for_less();
     ok &= a_paths_first_surface_is_the_pixels();
+    ok &= a_beings_glow_lights_none_of_it();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();
@@ -2206,6 +2265,8 @@ int main(int argc, char** argv) {
     ok &= a_pools_froth_is_beside_its_mirror();
     ok &= the_seas_light_counts_a_shallows_way();
     ok &= a_thin_fall_in_a_dim_room_is_seen();
+    ok &= water_from_under_is_hidden_behind_the_drawn();
+    ok &= thin_water_keeps_a_slight_cyan();
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();

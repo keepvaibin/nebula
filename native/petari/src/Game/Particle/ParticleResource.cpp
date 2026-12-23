@@ -677,6 +677,7 @@ namespace {
         const SiteTexture* mParticleTextures[ParticleMaterial::Slot_Num] = {};
         // The depth of the scene the emitters are drawn over, or none.
         const GameTexture* mSceneDepth = nullptr;
+        bool mBubbles = false;  // the emitter's particles are bubbles
         NebulaColor8 mPrm = {0, 0, 0, 0};
         NebulaColor8 mEnv = {0, 0, 0, 0};
         // The indirect matrix the emitter's extra texture shape gives (its rows scaled by 2^exponent), or none.
@@ -798,6 +799,10 @@ namespace ParticleMaterial {
         rLocal.mParticle.setTexture(slot, *pTexture);
     }
 
+    bool bubbles() {
+        return drawerState().mBubbles;
+    }
+
     u32 prmWord() {
         MaterialState& rLocal = drawerState();
         return (static_cast< u32 >(rLocal.mPrm.r) << 24) | (static_cast< u32 >(rLocal.mPrm.g) << 16) | (static_cast< u32 >(rLocal.mPrm.b) << 8) | rLocal.mPrm.a;
@@ -849,6 +854,7 @@ namespace ParticleMaterial {
 
     void light(const EmitterCore* pEmitter) {
         MaterialState& rLocal = drawerState();
+        rLocal.mBubbles = pEmitter->mLight.mBubbles;
         SiteMaterial& rMaterial = rLocal.mParticle;
         const PassState& rState = rMaterial.mState;
         u32 soft = 0;

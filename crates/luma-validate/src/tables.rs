@@ -190,7 +190,7 @@ const OLD_EFFECTS: [Column; 6] = [
     ),
     gone("luminance", Form::Numbers(1, 0.0, 100_000.0)),
     gone("behaviour", Form::Words(&["steady", "flicker", "pulse", "flash", "streak", "own"])),
-    gone("shape", Form::Words(&["bubble", "flat"])),
+    gone("shape", Form::Words(&["bubble", "film", "flat"])),
     gone("owner", Form::Text),
 ];
 

@@ -285,7 +285,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 eye_normal = (g_pass.w & 2u) != 0u ? rt_unoct(g_normals.Load(here).rg) : rt_unpack_normal(guide.a);
         const uint bits = uint(material.b * 255.0f + 0.5f);
         const PbrSurface made = mirror_surface(g_item_map.Load(here).x, material, base);
-        const PbrLook shares = pbr_look(made, dot(eye_normal, -look), 0.0f, kRtFlat);
+        const PbrLook shares = mirror_look(g_item_map.Load(here).x, made, dot(eye_normal, -look), 0.0f, kRtFlat);
         const bool lit = mirror_lit(bits);
         hit = (g_pass.w & 1u) != 0u ? max(g_reflect_raw.Load(here).a, 0.0f) : 0.0f;
         diffuse = lit ? saturate(shares.diffuse + shares.sheen + shares.behind) : float3(1.0f, 1.0f, 1.0f);

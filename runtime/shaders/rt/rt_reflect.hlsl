@@ -192,7 +192,7 @@ void reflect_at(uint2 px, int2 size) {
     const float3 look = normalize(s.at);
     const float3 n = dot(s.smooth_, look) < 0.0f ? s.smooth_ : s.normal;
     const PbrSurface made = mirror_surface(item, material, g_base.Load(here).rgb);
-    const PbrLook shares = pbr_look(made, -dot(n, look), 0.0f, kRtFlat);
+    const PbrLook shares = mirror_look(item, made, -dot(n, look), 0.0f, kRtFlat);
     const float mirrors = pbr_luminance(pbr_mirrors(shares));
     if (mirrors < kDullLeast && made.roughness > kDullRough && !(shares.coat > 0.0f)) {
         g_raw[px] = float4(0.0f, 0.0f, 0.0f, 0.0f);

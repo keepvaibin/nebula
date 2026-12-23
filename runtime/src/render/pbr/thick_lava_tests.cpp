@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "galaxy/render/pbr/shader_words.h"
+#include "galaxy/render/pbr/surface_closure.h"
 
 namespace galaxy::pbr {
 #include "../../../shaders/rt/rt_thick_lava.hlsli"
@@ -205,6 +206,35 @@ void the_swell_is_thick() {
     expect(jump_at_the_hour(lava, kThickHour * 0.987f) > 0.012f * calm_of(lava).fastest, "a clock that comes round between waves is refused");
 }
 
+void no_veil_lies_on_the_melt() {
+    // A smooth melt under a sky as bright as the stage's white, from straight down to 2 degrees over its face: what it mirrors
+    // is less than the light of the game's red (0.35 of white in red, 0.09 in luminance), so the red stays the picture's.
+    const auto veil = [](bool outshone) {
+        float most = 0.0f;
+        for (int i = 1; i < 90; ++i) {
+            PbrSurface s{};
+            s.albedo = kLavaMeltColour, s.roughness = kLavaMeltRough, s.ior = s.coat_ior = 1.5f, s.edge_tint = float3(1.0f, 1.0f, 1.0f);
+            const PbrLook whole = pbr_look(s, std::sin(float(i) * 0.0174533f), 0.0f, 1.0e6f);
+            most = std::fmax(most, light_of(pbr_mirrors(outshone ? lava_outshines(whole) : whole)));
+        }
+        return most;
+    };
+    expect(veil(true) < 0.09f, "the melt outshines the sky in it: " + std::to_string(veil(true)));
+    expect(!(veil(false) < 0.09f), "a mirror kept whole is refused: " + std::to_string(veil(false)));
+}
+
+void the_shore_is_warm() {
+    bool falls = true;
+    for (float d = 0.0f; d < 3000.0f; d += 5.0f) {
+        falls = falls && lava_shore(d) > lava_shore(d + 5.0f) - 1e-6f && lava_shore(d) >= 1.0f;
+    }
+    // The rule, and the same with no distance in it: a cave's far stone flooded as its shore is.
+    const auto sound = [](float rim, float metres, float cave) { return rim > 5.0f && metres > 1.4f && metres < 2.0f && cave < 1.03f; };
+    expect(falls && sound(lava_shore(0.0f), lava_shore(200.0f), lava_shore(1200.0f)), "a shore is hot at its rim, warm for metres, and plain far off");
+    expect(!sound(lava_shore(0.0f), lava_shore(0.0f), lava_shore(0.0f)), "a rise at every distance is refused");
+    expect(!sound(1.0f, 1.0f, 1.0f), "no rise is refused");
+}
+
 void the_melt_gives_the_light() {
     const float3 row(3.0f, 1.2f, 0.3f), texel(0.5f, 0.1f, 0.02f);
     ThickLook l;
@@ -213,8 +243,9 @@ void the_melt_gives_the_light() {
     const LavaLook melt = lava_look(l, row, row * texel);
     l.height = 0.95f;
     const LavaLook plate = lava_look(l, row, row * texel);
-    const float want = light_of(texel) * kLavaLightMost * light_of(row);
-    expect(near(light_of(melt.emission) / want, 1.0f, 1e-4f), "the light is the row's times the picture's");
+    const float want = light_of(texel) * kLavaShown;
+    expect(near(light_of(melt.emission) / want, 1.0f, 1e-4f) && near(light_of(lava_look(l, row * 1.6f, row * 1.6f * texel).emission) / want, 1.0f, 1e-4f),
+           "the light is the picture's, in a dark stage as in a bright one");
     expect(near(melt.emission / melt.emission.x, texel / texel.x, 1e-4f), "in the picture's colour, the row's laid over it no second time");
     expect(!near(row * texel / (row.x * texel.x), texel / texel.x, 1e-2f), "a light with the row's colour in it twice is refused");
     expect(light_of(plate.colour) > light_of(melt.colour) && plate.rough > melt.rough + 0.2f, "crust is dull rock, melt smooth");
@@ -243,6 +274,8 @@ void other_surfaces_keep_theirs() {
 void lava() {
     the_relief_is_the_pictures();
     the_swell_is_thick();
+    no_veil_lies_on_the_melt();
+    the_shore_is_warm();
     the_melt_gives_the_light();
     other_surfaces_keep_theirs();
 }

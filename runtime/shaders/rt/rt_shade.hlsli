@@ -975,6 +975,11 @@ void rt_count_dome_directions(uint2 id) {
 float3 rt_emitter_light(uint index, float3 at, float3 n, uint self, out float4 place, out uint slot) {
     return emitter_light(g_glow.x + index * 48u, at, n, self, place, slot);
 }
+// The slot whose lamps a hit takes none of (emitter_light's `self`), as the eye's pixel has it (rt_lights.hlsl): its own where
+// it glows; a being's other parts take its lamps but the one inside its body.
+uint rt_hit_self(RtHit h) {
+    return h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody;
+}
 
 // Where a light's shadow ray goes: to a point of its disc facing the surface (8.5 R-3), stopping short of its body.
 float3 rt_toward_light(float4 place, float3 from, float2 u, out float reach) {
@@ -1002,8 +1007,8 @@ float3 rt_air_share(float s, float3 v) {
 // of luminance 1). Its own radiance (2.75 of white at Freezeflame) flooded the cave's stone and Mario salmon pink.
 static const float kRtSeaGives = 0.25f;
 static const float3 kRtSeaHue = float3(2.63f, 0.60f, 0.16f);
-float3 rt_sea_given(float3 emission) {
-    return kRtSeaHue * min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives);
+float3 rt_sea_given(float3 emission, float far_) {
+    return kRtSeaHue * (min(dot(emission, float3(0.2126f, 0.7152f, 0.0722f)), kRtSeaGives) * lava_shore(far_));
 }
 float3 rt_hit_emission(RtHit h, bool lighting) {
     if (!lighting) {
@@ -1013,7 +1018,7 @@ float3 rt_hit_emission(RtHit h, bool lighting) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);
-    return sea ? rt_sea_given(h.emission) : h.emission;
+    return sea ? rt_sea_given(h.emission, h.far) : h.emission;
 }
 // Its whole form: the record again by its four loads, with what its maps gave at the point.
 PbrSurface rt_hit_surface(RtHit h, bool lighting) {
@@ -1539,7 +1544,7 @@ static float s_rt_lobe_wide = 0.0f;
 float3 rt_hit_lit(RtHit h, uint options, float3 toward, float3 sun, float3 d, float3 o) {
     const bool lighting = (options & kRtShadeLighting) != 0u, given = (options & kRtShadeMirrorGiven) != 0u;
     const PbrSurface s = rt_hit_surface(h, lighting && (options & kRtShadeLampsShown) == 0u);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     float3 v, l;
     rt_in_frame(h.ns, h.view, toward, v, l);
     const PbrSurface lit = pbr_lit_by(s, rt_sun_spread() + s_rt_lobe_wide);
@@ -1577,7 +1582,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
         }
-        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
+        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
         sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
@@ -1609,7 +1614,7 @@ float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, flo
     return sent;
 }
 float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float3 v, inout uint seed) {
-    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
+    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed),
                                  seed);
 }
 
