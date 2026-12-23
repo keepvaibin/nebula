@@ -627,8 +627,13 @@ struct RtThickField {
         return dot(g_textures[NonUniformResourceIndex(pbr_texture_index(map))].SampleLevel(g_wrap, at, lod).rgb, kLuminance);
     }
 };
+// Which map that is: the colour's, or the one in the emission's place where the lines lie on another layer of the model
+// (materials.tsv thick=KIND:HOLLOW:RIDGE:PICTURE).
+uint rt_thick_map(RtMaterial m) {
+    return pbr_texture_index(m.maps.x) != kPbrNoTexture ? m.maps.x : m.maps.w;
+}
 bool rt_is_thick(RtMaterial m) {
-    return thick_kind(m.height) != kThickNone && pbr_texture_index(m.maps.x) != kPbrNoTexture;
+    return thick_kind(m.height) != kThickNone && pbr_texture_index(rt_thick_map(m)) != kPbrNoTexture;
 }
 // How such a surface looks at `place` (the eye's space) from `view`: `uv` and `steps` the place and the footprint on its maps
 // (rt_moved), `width` a pixel's or the cone's width there. `whole`: a pixel's (thick_look), else a hit's (thick_hit).
@@ -657,7 +662,7 @@ ThickLook rt_thick_seen(uint at, RtMaterial m, RtFace face, float2 uv, float4 st
     p.width = width;
     p.seconds = g_stage.z;
     RtThickField field;
-    field.map = m.maps.x;
+    field.map = rt_thick_map(m);
     ThickLook l = thick_seen(field, p, whole);
     l.normal = rt_eye_dir(l.normal);
     return l;
@@ -794,6 +799,7 @@ void rt_hit_read(uint item, uint triangle_, float2 where_, float far_, float3 or
             RtFace raised = f;
             raised.ns = thick.normal;
             p = rt_paint_at(at, m, raised, thick.uv, steps, own_steps, kRtHitTaps);
+            thick_paint(m.height, thick, p.colour, p.rough);
             p.rough = rt_rough_with(p.rough, thick.slope_lost);
             thick_lava(m.height, thick, g_stage.z, p.colour, p.emission, p.rough);
         } else {

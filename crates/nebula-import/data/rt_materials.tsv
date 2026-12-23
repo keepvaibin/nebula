@@ -403,11 +403,11 @@ poltarightarm	BodyMat_v	translucent									a ghost: drawn as the game, dims the
 jellyfish	JellyFish1_v	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
 jellyfish	JellyFish3_v	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
 jellyfish	JellyFish4_v	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmattera	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmatterb	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmatterc	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmatterd	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
-koopavs2partsdarkmattere	DMMatA*	translucent									a ghost: drawn as the game, dims the sun, no hard shadow
+koopavs2partsdarkmattera	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmatterb	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmatterc	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmatterd	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
+koopavs2partsdarkmattere	DMMatA*										Bowser's dark matter: its two flat, unlit layers of lines are left out while tracing; the body under them is the goo, with their lines as its relief (materials.tsv thick=dark-matter)	hidden
 bosskameck2barrier	Kekkai_v_x	glass	0.02	0	1.5	0	0				Kamek's barrier: clear glass; unlit and warped, which the rule leaves translucent
 astrodomeentranceobservatory	glass_v_x	glass	0.02	0	1.5	0	0				the Observatory entrance's pane, as the Kitchen's and the Well's (lit, glass by the rule): this one is unlit and warped, which the rule leaves translucent
 # Honey and quicksand.

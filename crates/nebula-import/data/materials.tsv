@@ -6,7 +6,7 @@
 # only         empty: every surface of the signature; else the one model, or the one model/material, the row is for
 # substance    a row of substances.tsv
 # set          what it changes of the substance: rough= coat= under=r,g,b (a colour under a grey picture) tint=r,g,b albedo=r,g,b through=r,g,b emission= f0=art wet=mask
-#              thick=KIND:HOLLOW:RIDGE (slime mud dark-matter lava lava-crust; how light its picture is in its hollows and on its ridges: rt_thick.hlsli) proxy=...
+#              thick=KIND:HOLLOW:RIDGE[:PICTURE] (slime mud dark-matter lava lava-crust; how light its picture is in its hollows and on its ridges; PICTURE: another layer's that is its relief: rt_thick.hlsli) proxy=...
 # state        proposed, or verified: the surface was looked at on its contact sheet
 # reason       why, where it is not plain from the art; "C-nn:" in front excuses the row from that rule alone
 # seen on      a model/material that has it, and how many more
@@ -2408,7 +2408,7 @@ a8451587797cda5a	honeyqueenplanet/RockA_v	rock		verified	this planet's rock unde
 a86c0f4967e3a4e9		painted-metal		verified		teresamansionlighta/LightCover_v +1
 a86dfaa407355ba5		rock		verified		lavameteoplanet/ground_m_v +2
 a8709094a2529edd		skin		verified		rosettalow/RosettaSkinMat_v
-a890dd6beb81b0ca		dark-matter	albedo=0.03,0.02,0.04	verified	dark matter is black; its purple was a painted glint	koopavs2partsdarkmattera/DMMatB +6
+a890dd6beb81b0ca		dark-matter	albedo=0.03,0.02,0.04 thick=dark-matter:1:0.47:B_Numa	verified	dark matter is black; its purple was a painted glint	koopavs2partsdarkmattera/DMMatB +6
 a8bf23d218a3c1d0		eye		verified		rushairfish/EnvEye_mat
 a8cd1872e681a3a7		painted-metal		verified		minicannonfleetgalaxy/wall01_v
 a8dc102a7ed1fd87		grass	through=0,0,0	verified		stareggroadeggplanetalow/siba_low1_v
