@@ -3342,7 +3342,7 @@ e3258b83304f528e		petal		verified		springflower/HanaSotogawa_v
 e3326845a05ca9ba		sky		verified		koopavs1sky/UniMat_v
 e33ca5f9be6124ce		cake		verified		piefortress/EdgeMat_v(3)
 e33cddfe66ed145e		painted-metal		verified	its art and its drawn colour are near black: blackened or painted iron, not bare steel	arrowswitch/Metal_v +48
-e33cddfe66ed145e	cylinderinsideplaneta/Metal_v	painted-metal	tint=1.5,1.7,2.2	verified	row 321: the game lights this floor by a painted reflection over it; without it the round room's floor had half its light	
+e33cddfe66ed145e	cylinderinsideplaneta/Metal_v	painted-metal	tint=1.8,1.9,2.3	verified	row 321: the game lights this floor by a painted reflection over it; without it the round room's floor had half its light	
 e33ce50aeb2990af		eye		verified		unizoland/Unizo_Eye_Mat
 e33e71dbc8fefeb2		plastic		verified		crossringtransparentplanetlow/Low_v
 e36cda74ef6c325c		ember	emission=270	verified		astrodomecomet/CometMat_v(2)
