@@ -9,7 +9,7 @@ arrowsignboard	SignBoardMat_v	wood
 arrowswitch	Metal_v	metal
 arrowswitch	head_v	other surface
 arrowswitch	head_v(2)	other surface
-assemblyblockpartsa	AssemblyBlockPlanet0607b:whitenut_v	stone or ground
+assemblyblockpartsa	AssemblyBlockPlanet0607b:whitenut_v	metal
 assemblyblockpartsa	coreA_v	other surface
 assemblyblockpartsa	coreE_v	other surface
 assemblyblockpartsa	crystal_v	crystal, glass or shell
@@ -172,7 +172,7 @@ astrodomebedroom	Carpet03Mat_v	other surface
 astrodomebedroom	Carpet04Mat_v	other surface
 astrodomebedroom	DomeMat_v	crystal, glass or shell
 astrodomebedroom	EmblemMat_v	other surface
-astrodomebedroom	FlowerpotMat_v	foliage
+astrodomebedroom	FlowerpotMat_v	stone or ground
 astrodomebedroom	GreenMat_v	other surface
 astrodomebedroom	Wall01Mat_v	stone or ground
 astrodomebedroom	WallMat_v	stone or ground
@@ -284,9 +284,9 @@ astrodomekitchen	wood05_v	wood
 astrodomekitchen	wood06_v	wood
 astrodomekitchen	wood07_v	wood
 astrodomemachine	BoltMat_v	metal
-astrodomemachine	FloorMat1_v	stone or ground
-astrodomemachine	FloorMat2_v	stone or ground
-astrodomemachine	FloorMat3_v	stone or ground
+astrodomemachine	FloorMat1_v	metal
+astrodomemachine	FloorMat2_v	metal
+astrodomemachine	FloorMat3_v	metal
 astrodomemachine	Hole_v	other surface
 astrodomemachine	NetMat_v	other surface
 astrodomemachine	PipeMat_v	metal
@@ -349,8 +349,8 @@ astroparking	metalami_v	metal
 astroroomlibrary	Book_v	other surface
 astroroomlibrary	Chair01_v	character
 astroroomlibrary	Chair02_v	character
-astroroomlibrary	FloorDairi_v	stone or ground
-astroroomlibrary	FloorMat_v	stone or ground
+astroroomlibrary	FloorDairi_v	wood
+astroroomlibrary	FloorMat_v	wood
 astroroomlibrary	Gras01Mat_v	other surface
 astroroomlibrary	Gras02Mat_v	other surface
 astroroomlibrary	GreenHachiMat_v	other surface
@@ -368,8 +368,8 @@ astroroomlibrary	Rer02_v	other surface
 astroroomlibrary	RugMatMat_v	other surface
 astroroomlibrary	Saku_v	other surface
 astroroomlibrary	Sand_v	sand
-astroroomlibrary	Wall_v	stone or ground
-astroroomlibrary	WoodSand_v	sand
+astroroomlibrary	Wall_v	wood
+astroroomlibrary	WoodSand_v	wood
 astrorotatestepa	Ice_v	glass
 astrorotatestepa	gold_v	metal
 astrorotatestepa	gold_v(2)	metal
@@ -383,7 +383,7 @@ astrostarplatebedroom	StoneFlatMat_v_x	lamp or glow
 astrostarplatebedroom	golddoorwalu_v	metal
 astrostarplatebedroom	silver_v	metal
 astrostarplatebedroom	silver_v(2)	metal
-astrostarplatebedroom	silver_v(3)	metal
+astrostarplatebedroom	silver_v(3)	other surface
 astrostarplatekitchen	StoneDesignMat_v	stone or ground
 astrostarplatekitchen	StoneFlatMat_v_x	lamp or glow
 astrostarplatekitchen	golddoorwalu_v	metal
@@ -680,8 +680,8 @@ blackmistcreature	Env_Belt	cloud, smoke or tornado
 blackmistcreature	Fur_body	character
 bluechip	lambert60	crystal, glass or shell
 bluestarcupsuleplanet	BackMat_v	other surface
-bluestarcupsuleplanet	BlueStarMat	metal
-bluestarcupsuleplanet	BlueStarMat(2)	metal
+bluestarcupsuleplanet	BlueStarMat	other surface
+bluestarcupsuleplanet	BlueStarMat(2)	other surface
 bluestarcupsuleplanet	FaceMat_v	crystal, glass or shell
 bluestarcupsuleplanet	HaloMat_v_x	lamp or glow
 bluestarcupsuleplanet	RingMat_v	metal
@@ -699,7 +699,7 @@ bombteresa	BodyMat_v	character
 bombteresatongue	BodyM_v	character
 bombtimeattack2planet	GroundBase02_v	metal
 bombtimeattack2planet	GroundBase03_v	metal
-bombtimeattack2planet	GroundBase04_v	stone or ground
+bombtimeattack2planet	GroundBase04_v	metal
 bombtimeattack2planet	GroundBase_v	stone or ground
 bombtimeattack2planet	Net_v	other surface
 bombtimeattack2planet	plate01_v	other surface
@@ -709,7 +709,7 @@ bombtimeattack2planet	plate04_v	other surface
 bombtimeattack2planet	plate05_v	other surface
 bombtimeattacklv2planet	GroundBase02_v	metal
 bombtimeattacklv2planet	GroundBase03_v	metal
-bombtimeattacklv2planet	GroundBase04_v	stone or ground
+bombtimeattacklv2planet	GroundBase04_v	metal
 bombtimeattacklv2planet	GroundBase_v	metal
 bombtimeattacklv2planet	Net_v	other surface
 bombtimeattacklv2planet	plate01_v	other surface
@@ -729,8 +729,8 @@ bombtimeattackplanet	plate04_v	other surface
 bombtimeattackplanet	plate05_v	other surface
 boneluigi	BoneMarioBody_v	character
 bonemario	BoneMarioBody_v	character
-bossbazookatower	Block01_v	stone or ground
-bossbazookatower	Block_00_v	stone or ground
+bossbazookatower	Block01_v	metal
+bossbazookatower	Block_00_v	metal
 bossbazookatower	Wood_v	wood
 bossbegoman	BossBegomanHead_m1_v	character
 bossbegoman	BossBegomanHead_m1_v(2)	character
@@ -818,7 +818,7 @@ bossplanetr50	yougan	fire or lava
 bossstinkbug	Body_Mat_v	character
 bossstinkbug	EyeBall_v	character
 bossstinkbug	EyeBall_v(2)	character
-bossstinkbug	Eyelid_v	metal
+bossstinkbug	Eyelid_v	other surface
 bossstinkbug	Eyelid_v(2)	metal
 bossstinkbug	Fang_Mat_v	character
 bossstinkbug	Fang_Mat_v(2)	character
@@ -913,7 +913,7 @@ broadbeanplanetc	Block_v	stone or ground
 broadbeanplanetc	lambert2_v	other surface
 broadbeanplanetclow	BeanFacelow_v	character
 broadbeanplanetclow	Blocklow_v	stone or ground
-broadbeanplanetclow	sand_low_v	sand
+broadbeanplanetclow	sand_low_v	other surface
 broadbeanplanetd	BeanFace_v	character
 broadbeanplanetdlow	BeanFace_v	character
 broadbeanplanetlow	lambert4_v	other surface
@@ -922,7 +922,7 @@ brokenholeplanet	rock05_v	stone or ground
 brokenholeplanet	rock06_v	stone or ground
 brokenholeplanet	rock08_v	stone or ground
 brokenholeplanet	rock09_v	stone or ground
-bumpappearplanet	amiwaku_v	stone or ground
+bumpappearplanet	amiwaku_v	metal
 bumpappearplanet	lambert2_v	other surface
 bumpappearplanet	lambert3_v	other surface
 bumpappearplanet	lambert4_v	other surface
@@ -932,7 +932,7 @@ bumpappearplanet	mizu_soko_v_x	water
 bumpappearplanet	tetsu01_v	metal
 bumpappearplanet	tetsu_v	metal
 bumpappearplanet	water1_v	water
-butler	Body1_v	metal
+butler	Body1_v	other surface
 butler	Eye1_v	character
 butterfly	ButterflyMat_v	other surface
 candlestandicevolcano	lambert21_v	other surface
@@ -948,7 +948,7 @@ cannonfortressbreakstepa	dokandai_v	other surface
 cannonfortressbreakstepa	kimidoritekkotu_v	other surface
 cannonfortressbreakstepa	orenjibox_v	other surface
 cannonfortressbreakstepa	whiteneji_v	other surface
-cannonfortressbreakstepa	yellowfloorfuti_v	stone or ground
+cannonfortressbreakstepa	yellowfloorfuti_v	metal
 cannonfortresscollapseplanet	bluepipe_v	metal
 cannonfortresscollapseplanet	kimidoritekkotu_v	other surface
 cannonfortresscollapseplanet	metal_v	metal
@@ -958,7 +958,7 @@ cannonfortresscollapseplanet	whiteneji_v	other surface
 cannonfortresscollapseplanet	yellowfloorfuti_v	stone or ground
 cannonfortressmovewall	kimidoritekkotu_v	other surface
 cannonfortressmovewall	metalamip_v	metal
-cannonfortressmovewall	movewallfloor_v	stone or ground
+cannonfortressmovewall	movewallfloor_v	metal
 cannonfortressmovewall	orenjibox_v	other surface
 cannonfortressmovewall	whiteneji_v	other surface
 cannonfortressplanet	Engine_v	other surface
@@ -966,7 +966,7 @@ cannonfortressplanet	FrameEnd_v	other surface
 cannonfortressplanet	FrameMat_v	other surface
 cannonfortressplanet	InsideFrame1_v	other surface
 cannonfortressplanet	InsideFrame_v	other surface
-cannonfortressplanet	RocketExteriorMat_v	stone or ground
+cannonfortressplanet	RocketExteriorMat_v	metal
 cannonfortressplanet	SFrame01B_v	other surface
 cannonfortressplanet	SFrame01_v	other surface
 cannonfortressplanet	SFrame02_v	other surface
@@ -979,13 +979,13 @@ cannonfortressplanet	pipe_v	metal
 cannonfortressplanet	saku01B_v	other surface
 cannonfortressplanet	saku01_v	other surface
 cannonfortressplanet	wall01_v	stone or ground
-cannonfortressplanet	wall03_v	stone or ground
+cannonfortressplanet	wall03_v	metal
 cannonfortressplanet	wall04_v	stone or ground
-cannonfortressplanet	wall05_v	stone or ground
+cannonfortressplanet	wall05_v	metal
 cannonfortressrotatebreakstepa	mizuirocylinder_v	other surface
-cannonfortressrotatebreakstepa	rotateAfloor_v	stone or ground
+cannonfortressrotatebreakstepa	rotateAfloor_v	metal
 cannonfortressrotatebreakstepb	akacylinder_v	other surface
-cannonfortressrotatebreakstepb	rotetestepdai_v	stone or ground
+cannonfortressrotatebreakstepb	rotetestepdai_v	metal
 cannonfortressrotatebreakstepc	aocylinder_v	other surface
 cannonfortressrotatebreakstepc	rotetestepdai_v	stone or ground
 cannonstormgcaptureplanet	Frame01_D_v	other surface
@@ -1001,14 +1001,14 @@ cannonstormgcaptureplanet	taiho1_v	other surface
 cannonstormspaceshipplanet	Frame_01_v	other surface
 cannonstormspaceshipplanet	Frame_02_v	other surface
 cannonstormspaceshipplanet	GunParts_01_v	other surface
-cannonstormspaceshipplanet	StepY_v	stone or ground
-cannonstormspaceshipplanet	Step_01_v	stone or ground
+cannonstormspaceshipplanet	StepY_v	metal
+cannonstormspaceshipplanet	Step_01_v	metal
 cannonstormspaceshipplanet	Step_02_v	stone or ground
-cannonstormspaceshipplanet	Wall_01_v	stone or ground
+cannonstormspaceshipplanet	Wall_01_v	metal
 cannonstormspaceshipplanet	Wall_02_v	stone or ground
 cannonstormspaceshipplanet	Wall_03_v	stone or ground
 cannonstormspaceshipplanet	Wall_04_v	stone or ground
-cannonstormspaceshipplanet	Wall_bottom_v	stone or ground
+cannonstormspaceshipplanet	Wall_bottom_v	metal
 cannonstormspaceshipplanet	Wall_up_v	stone or ground
 cannonstormspaceshipplanet	bolt_v	metal
 cannonstormspaceshipplanet	box_v	other surface
@@ -1199,12 +1199,12 @@ cocosambobody	SanboMat_v	other surface
 cocosambohead	SamboMatEye_v	character
 cocosambohead	SamboMatFace_v	character
 cocosambohead	SanboNeedleMat_v	other surface
-cocotree	CocoTree_Coconut_Mat_v	foliage
+cocotree	CocoTree_Coconut_Mat_v	other surface
 cocotree	CocoTree_leaf_HideA_mat	foliage
 cocotree	CocoTree_leaf_HideB_mat	foliage
 cocotree	CocoTree_trunk_mat	foliage
 cocotwina	CocoLeaf_v	foliage
-cocotwina	CoconutTree_v	foliage
+cocotwina	CoconutTree_v	wood
 cocotwina	lambert15_v	other surface
 cocotwina	lambert16_v	other surface
 cocotwina	lambert20_v	other surface
@@ -1214,7 +1214,7 @@ cocotwina	lambert29_v	other surface
 cocotwina	lambert30_v	lamp or glow
 cocotwina	lambert31_v	other surface
 cocotwinalow	cocoleaf_low_v	foliage
-cocotwinalow	cocotree_low_v	foliage
+cocotwinalow	cocotree_low_v	wood
 cocotwinalow	gras_low_v	other surface
 cocotwinalow	ground_low_v	stone or ground
 cocotwinalow	isidatami_low_v	other surface
@@ -1472,7 +1472,7 @@ cubebubbleexstartstep	PowerStarKeeperA_0406:whitenut_v	other surface
 cursorb	_mat6	other surface
 cursorb	_mat7	other surface
 cutbush	CutTreeMat_v	foliage
-cutkinoko	CutKinokoMat_v	foliage
+cutkinoko	CutKinokoMat_v	other surface
 cutradish	Body_v	character
 cutradish	Face01_v	character
 cutradish	Leaf_v	foliage
@@ -1496,7 +1496,7 @@ dandelionhillplanet	kirikabu_v	other surface
 dandelionhillplanet	lambert10_v	other surface
 dandelionhillplanet	shibafu_v	foliage
 dandelionhillplanet	stone1_v	stone or ground
-dandelionhillplanet	tree_v	foliage
+dandelionhillplanet	tree_v	wood
 dandelionhillplanetlow	dandihill_lod_v	other surface
 dangersignboard	lambert2_v	other surface
 dangersignboard	lambert3_v	other surface
@@ -1555,7 +1555,7 @@ darknessroomdoora	tetu_m_v(2)	other surface
 darknessroomdoora	tetu_m_v(3)	other surface
 darknessroomplanet	DarknessRoomDoorA_0403:ki_mm_v	wood
 darknessroomplanet	DarknessRoomDoorA_0403:lambert4_v	other surface
-darknessroomplanet	gareki_v	wood
+darknessroomplanet	gareki_v	stone or ground
 darknessroomplanet	komono_v	other surface
 darknessroomplanet	lambert3_v	other surface
 darknessroomplanet	lambert4_v	other surface
@@ -1635,7 +1635,7 @@ desertmovinglandsmall	Brock_v	stone or ground
 desertmovinglandsmall	DeathSand_v	sand
 desertmovinglandsmall	NormalSand_v	sand
 desertsky	FineSkyMat_v	sky
-deviltail	lambert11_v	metal
+deviltail	lambert11_v	other surface
 deviltail	lambert12_v	other surface
 dharmasambo	SamboMat	other surface
 dharmasamboparts	FlowerMat_v	foliage
@@ -1732,7 +1732,7 @@ diskflowerplanet	StoneWall2Mat_v(3)	stone or ground
 diskflowerplanet	StoneWall2Mat_v(4)	stone or ground
 diskflowerplanet	StoneWall3Mat_v	stone or ground
 diskflowerplanet	StoneWall3Mat_v(2)	stone or ground
-diskflowerplanet	TreeTrunkMat_v	foliage
+diskflowerplanet	TreeTrunkMat_v	wood
 diskflowerplanet	TreeTrunkMat_v(2)	foliage
 diskflowerplanet	WoodMat_v	wood
 diskflowerplanet	WoodPanelMat1_v	wood
@@ -1755,7 +1755,7 @@ diskflowerplanetlow	StoneWall2Mat_v(4)	stone or ground
 diskflowerplanetlow	StoneWall2Mat_v(5)	stone or ground
 diskflowerplanetlow	StoneWall3Mat_v	stone or ground
 diskflowerplanetlow	StoneWall3Mat_v(2)	stone or ground
-diskflowerplanetlow	TreeTrunkMat_v	foliage
+diskflowerplanetlow	TreeTrunkMat_v	wood
 diskflowerplanetlow	TreeTrunkMat_v(2)	foliage
 diskflowerplanetlow	WoodMat_v	wood
 diskflowerplanetlow	WoodPanelMat1_v	wood
@@ -1776,7 +1776,7 @@ diskgardenplanet	WoodMat_v	wood
 diskgardenplanet	WoodPanelMat1_v	wood
 diskgardenplanet	Wood_v	wood
 diskgardenplanet	edenkusa_v	foliage
-diskgardenplanet	phantom_tree1_v	foliage
+diskgardenplanet	phantom_tree1_v	wood
 diskgardenplanetlow	Low_a_v	other surface
 diskgardenplanetlow	Low_b_v	other surface
 diskgardenplanetlow	Low_c_Double_v	other surface
@@ -1832,7 +1832,7 @@ donketuking	mat_donketu	other surface
 donketuking	mat_donketu2	other surface
 dorayakifortressplanet	BarrierMat_v	crystal, glass or shell
 dorayakifortressplanet	BiriKage_v_x	lamp or glow
-dorayakifortressplanet	BlockEdgeMat_v	stone or ground
+dorayakifortressplanet	BlockEdgeMat_v	foliage
 dorayakifortressplanet	EdgeMat_v	other surface
 dorayakifortressplanet	GrassMaskMat_v	foliage
 dorayakifortressplanet	NoizeMat_v	other surface
@@ -1930,13 +1930,13 @@ electricbullet	FireBullet_Mat	fire or lava
 electricrail	SparkMat	lamp or glow
 electricrailmoving	SparkMat	lamp or glow
 electricrailpoint	BiribiriMat_v	other surface
-elementblock	ElementBlock1Mat	stone or ground
+elementblock	ElementBlock1Mat	other surface
 elementblock	ElementBlock2Mat	metal
-elementblockfire	ElementBlockIndMat	stone or ground
+elementblockfire	ElementBlockIndMat	other surface
 elementblockfire	ElementBlockMat	stone or ground
-elementblockmetal	ElementBlockIndMat	stone or ground
+elementblockmetal	ElementBlockIndMat	other surface
 elementblockmetal	ElementBlockMat	stone or ground
-elementblocksmash	ElementBlockIndMat	stone or ground
+elementblocksmash	ElementBlockIndMat	other surface
 elementblocksmash	ElementBlockMat	stone or ground
 elementblocktornado	ElementBlockIndMat	cloud, smoke or tornado
 elementblocktornado	ElementBlockMat	cloud, smoke or tornado
@@ -2040,9 +2040,9 @@ flippanelreverse	Reverse_v(5)	other surface
 flippanelreverse	Reverse_v(6)	other surface
 flippanelreversebloom	Metal_v	bloom twin
 floaterlandpartsa	conclito_v	other surface
-floaterlandpartsa	meisaiwall_v	stone or ground
+floaterlandpartsa	meisaiwall_v	metal
 floaterlandpartsb	conclito_v	other surface
-floaterlandpartsb	meisaiwall_v	stone or ground
+floaterlandpartsb	meisaiwall_v	metal
 floaterlandpartsframe	___e___A__1_	other surface
 floaterlandpartsframe	___e___A__2_	other surface
 floaterlandpartsframe	___e___A__5_	other surface
@@ -2051,7 +2051,7 @@ floaterlandplanet	KillerGunnerMat_v	other surface
 floaterlandplanet	TochkaMat_v	other surface
 floaterlandplanet	TurfEdgeMat_v	foliage
 floaterlandplanet	akasabiwall_v	stone or ground
-floaterlandplanet	azukiwall_v	stone or ground
+floaterlandplanet	azukiwall_v	metal
 floaterlandplanet	cain_v	other surface
 floaterlandplanet	grass_v	foliage
 floaterlandplanet	meisaiwall_v	stone or ground
@@ -2063,7 +2063,7 @@ floaterlandplanet	uradai_v	other surface
 floaterlandplanet	whiteneji_v	other surface
 floaterlandplanetlow	TochkaMat_lod_v	other surface
 floaterlandplanetlow	akasabiwall_lod_v	stone or ground
-floaterlandplanetlow	azukiwall_lod_v	stone or ground
+floaterlandplanetlow	azukiwall_lod_v	metal
 floaterlandplanetlow	conclito_lod_v	other surface
 floaterlandplanetlow	grass_lod_v	foliage
 floaterlandplanetlow	mato_lod_v	other surface
@@ -2079,7 +2079,7 @@ floaterlandplanetwater	GxCupMat	water
 floaterotakingfloatera	SteelMat_v	metal
 floaterotakingfloatera	WebMat_v	other surface
 floaterotakingplanet	Lava00_v	fire or lava
-floaterotakingplanet	start3_v	metal
+floaterotakingplanet	start3_v	stone or ground
 flower	FlowerMat	foliage
 flowerblue	FlowerMat	foliage
 flowerplanet	Soil02_v	stone or ground
@@ -2111,8 +2111,8 @@ fluff	branchMat	other surface
 fluffleaf	LeefMat	other surface
 foo	StarPiece1_v	metal
 foofighteraura	Core_v_x	lamp or glow
-foostar	lambert2_v	metal
-foostar	lambert2_v(2)	metal
+foostar	lambert2_v	other surface
+foostar	lambert2_v(2)	other surface
 forcejumpplaneta	lambert2_v	other surface
 forestappearstepa	mokume_v	other surface
 forestappearstepa	wood02_v	wood
@@ -2195,7 +2195,7 @@ forestwoodcover	wood02_v	wood
 fountainbig	Dummy	other surface
 fruitpeelplanet	Block_v	stone or ground
 fruitpeelplanet	TochkaWallMat_v	stone or ground
-fruitpeelplanet	aoringo_v	metal
+fruitpeelplanet	aoringo_v	other surface
 fruitpeelplanet	kaditu_v	other surface
 fruitpeelplanetlow	Block_low_v	stone or ground
 fruitpeelplanetlow	TochkaWallMat_low_v	stone or ground
@@ -2208,8 +2208,8 @@ fullmoonplanet	moon_v	other surface
 fullmoonplanetbloom	BloomMat	bloom twin
 fullmoonplanetlow	moon_low_v	other surface
 galaxysky	UniverseMat_v	sky
-gcapturetarget	GCapture	metal
-gcapturetarget	GCapture(2)	metal
+gcapturetarget	GCapture	other surface
+gcapturetarget	GCapture(2)	other surface
 geniehand	lambert2	other surface
 geniehand	lambert2_v	other surface
 gesso	GessoBody_Mat_v	character
@@ -2454,7 +2454,7 @@ heavensdoorinsiderotatepartsc	MetalEnvMapMat_v	metal
 heavensdoorinsiderotatepartsc	SparkMat_v	lamp or glow
 heavensdoormiddleplanet	chain3_v	metal
 heavensdoormiddleplanet	graymetal_v	metal
-heavensdoormiddleplanet	kinmekki_v	wood
+heavensdoormiddleplanet	kinmekki_v	metal
 heavensdoormiddleplanet	neji_v	other surface
 heavensdoormiddleplanet	pipe2_v	metal
 heavensdoormiddleplanet	pipe_v	metal
@@ -2512,7 +2512,7 @@ helldossun2dplanet	___e___A__1_	other surface
 helldossun2dplanet	___e___A__2_	other surface
 helldossun2dplanet	___e___A__3_	other surface
 helldossun2dplanet	___e___A__4_	other surface
-hiddenblock	HidenBlockMat	stone or ground
+hiddenblock	HidenBlockMat	metal
 hipdroprock	HipDropRock_v	stone or ground
 hipdroprock	HipDropRock_v(2)	stone or ground
 hipdroprockbreak	HipDropRock_v	stone or ground
@@ -2572,8 +2572,8 @@ holedeathsandmovestepa	Nut_v	other surface
 holedeathsandmovestepa	Shadow_v_x	drawn shadow
 holediskdeathsandplanet	BrockDark_v	stone or ground
 holediskdeathsandplanet	Brock_v	stone or ground
-holediskdeathsandplanet	M_tsunagi_B_v	sand
-holediskdeathsandplanet	M_tsunagi_v	sand
+holediskdeathsandplanet	M_tsunagi_B_v	metal
+holediskdeathsandplanet	M_tsunagi_v	metal
 holediskdeathsandplanet	SandDeath_v	sand
 holediskdeathsandplanet	SandNormal_v	sand
 holediskdeathsandplanet	SandTile2Mat_v	sand
@@ -2585,15 +2585,15 @@ holeplanet	iron01_v	metal
 holeplanet	iron02_v	metal
 holeplanet	iron03_v	metal
 holeplanet	iron04_v	metal
-holeplanetlow	lambert137_v	metal
-holeplanetlow	lambert153_v	metal
-holeplanetlow	lambert154_v	metal
-holeplanetlow	lambert155_v	metal
-holeplanetlow	lambert156_v	metal
-holeplanetlow	lambert158_v	metal
-holeplanetlow	lambert159_v	metal
-holeplanetlow	lambert160_v	metal
-holeplanetlow	lambert161_v	metal
+holeplanetlow	lambert137_v	foliage
+holeplanetlow	lambert153_v	foliage
+holeplanetlow	lambert154_v	stone or ground
+holeplanetlow	lambert155_v	foliage
+holeplanetlow	lambert156_v	stone or ground
+holeplanetlow	lambert158_v	stone or ground
+holeplanetlow	lambert159_v	stone or ground
+holeplanetlow	lambert160_v	foliage
+holeplanetlow	lambert161_v	stone or ground
 homeair	AirMat_v	other surface
 homeplanet	lambert15_v	other surface
 homeplanet	lambert15_v(2)	lamp or glow
@@ -2741,10 +2741,10 @@ hugebattleshipplanet	partsY_v	other surface
 hugebattleshipplanet	parts_v	other surface
 hugebattleshipplanet	pipe3_v	metal
 hugebattleshipplanet	taiho1_v	other surface
-hugebattleshipplanet	wall_v	stone or ground
+hugebattleshipplanet	wall_v	metal
 hugebattleshipplanet	whiteplastic_v	other surface
 hugebattleshipplanetentrance	bolt_v	metal
-hugebattleshipplanetentrance	floor_v	stone or ground
+hugebattleshipplanetentrance	floor_v	metal
 hugebattleshipplanetentrance	joint_v	other surface
 hugebattleshipplanetentrance	pole_v	other surface
 iceball	OmoteMat_v	painted sheen over a body
@@ -2757,24 +2757,24 @@ icecannonplanet	BackFaceMat	ice
 icecannonplanet	CrackMat_v	ice
 icecannonplanet	FaceMat	ice
 icecannonplanet	IceFlame_v	ice
-icecannonplanet	Iwa_v	ice
-icecreamplanet	Cream_01_v	ice
-icecreamplanet	Wafers_v	ice
+icecannonplanet	Iwa_v	stone or ground
+icecreamplanet	Cream_01_v	other surface
+icecreamplanet	Wafers_v	other surface
 icecube	lambert2	ice
 icecube	lambert2(2)	ice
 icelavaislandicemovablestepa	Hyouga_v	ice
 icelavaislandicemovablestepa	Ice01_v	ice
 icelavaislandicemovablestepa	Ice02_v	ice
-icelavaislandicemovablestepa	Ice03_v	ice
+icelavaislandicemovablestepa	Ice03_v	other surface
 icelavaislandlavamovablestepa	Ground_v	ice
 icelavaislandlavamovablestepa	Lava_v	ice
-icelavaislandsnowstepa	snow_v	ice
-icelavaislandsnowstepa	stone_v	ice
+icelavaislandsnowstepa	snow_v	snow
+icelavaislandsnowstepa	stone_v	stone or ground
 iceluigi	Body1_v	ice
 iceluigi	Cap_v	ice
 iceluigi	EyeLid_v	ice
-iceluigi	EyeballL_v	ice
-iceluigi	EyeballR_v	ice
+iceluigi	EyeballL_v	other surface
+iceluigi	EyeballR_v	other surface
 iceluigi	Face_v	ice
 iceluigi	Hair_v	ice
 iceluigi	Hand_v	ice
@@ -2784,8 +2784,8 @@ icemanice	IceManIceMat_v	crystal, glass or shell
 icemario	Body1_v	ice
 icemario	Cap_v	ice
 icemario	EyeLid_v	ice
-icemario	EyeballL_v	ice
-icemario	EyeballR_v	ice
+icemario	EyeballL_v	other surface
+icemario	EyeballR_v	other surface
 icemario	Face_v	ice
 icemario	Hair_v	ice
 icemario	Hand_v	ice
@@ -2809,8 +2809,8 @@ icemariohandr	hand_Hand_v(8)	ice
 icemariomat	Body1_v	ice
 icemariomat	Cap_v	ice
 icemariomat	EyeLid_v	ice
-icemariomat	EyeballL_v	ice
-icemariomat	EyeballR_v	ice
+icemariomat	EyeballL_v	other surface
+icemariomat	EyeballR_v	other surface
 icemariomat	Face_v	ice
 icemariomat	Hair_v	ice
 icemariomat	Hand_v	ice
@@ -2832,32 +2832,32 @@ icemeramerakingbreak	BodyMat_v(6)	ice
 icemeramerakingbreak	BodyMat_v(7)	ice
 icemeramerakingbreak	BodyMat_v(8)	ice
 icemeramerakingbreak	BodyMat_v(9)	ice
-icemeramerakingshock	Beam_v	ice
-icemountainfloatera	Wood01_v	ice
+icemeramerakingshock	Beam_v	other surface
+icemountainfloatera	Wood01_v	wood
 icemountainplanet	AIceBack01_v	ice
-icemountainplanet	BDSC00192_v	ice
+icemountainplanet	BDSC00192_v	stone or ground
 icemountainplanet	BIceCrack01_v	ice
-icemountainplanet	Black01_v	ice
-icemountainplanet	Black01_v_x	ice
+icemountainplanet	Black01_v	stone or ground
+icemountainplanet	Black01_v_x	stone or ground
 icemountainplanet	Blue01_v_x	ice
 icemountainplanet	CIceFace01_v	painted sheen over a body
-icemountainplanet	FireBarCore_Mat_v	ice
-icemountainplanet	Hyouga03_v	ice
+icemountainplanet	FireBarCore_Mat_v	metal
+icemountainplanet	Hyouga03_v	stone or ground
 icemountainplanet	Ice01_v	ice
-icemountainplanet	PICT1354_v	ice
-icemountainplanet	RockSnow01_v	ice
-icemountainplanet	Rock_006_C_v	ice
-icemountainplanet	Rock_015_C_v	ice
-icemountainplanet	Snow01_v	ice
-icemountainplanet	Wall_01_v	ice
-icemountainplanet	White_v_x	ice
+icemountainplanet	PICT1354_v	stone or ground
+icemountainplanet	RockSnow01_v	snow
+icemountainplanet	Rock_006_C_v	stone or ground
+icemountainplanet	Rock_015_C_v	stone or ground
+icemountainplanet	Snow01_v	snow
+icemountainplanet	Wall_01_v	stone or ground
+icemountainplanet	White_v_x	snow
 icemountainplanet	marb01L_v	ice
 icemountainplanet	marb02L_v	ice
-icemountainplanet	rust10S_v	ice
+icemountainplanet	rust10S_v	other surface
 icemountainplanet	wds_002_c_v	ice
 icemountainseesawnoslipa	Amarb01L_v	ice
 icemountainseesawnoslipa	Snow01_v	ice
-icemountainseesawnoslipa	Wood01_v	ice
+icemountainseesawnoslipa	Wood01_v	wood
 icemountainseesawslipa	Amarb01L_v	ice
 icemountainseesawslipa	BIceBack01_v	ice
 icemountainseesawslipa	CIceCrack01_v	ice
@@ -2878,14 +2878,14 @@ icemountainseesawslipd	BIceBack01_v	ice
 icemountainseesawslipd	CIceCrack01_v	ice
 icemountainseesawslipd	DIceFace01_v	painted sheen over a body
 icemountainseesawslipd	Snow01_v	ice
-iceringbumpypartsa	MatStone_v	ice
+iceringbumpypartsa	MatStone_v	stone or ground
 iceringfireplanet	Ice_01_v	ice
 iceringfireplanet	Ice_02_v	ice
 iceringfireplanet	Ice_03_v	painted sheen over a body
 iceringfireplanet	Lava_01_v	ice
 iceringfireplanet	MeltIce_v	ice
 iceringfireplanet	MeltStone_v	ice
-iceringfireplanet	Stone_v	ice
+iceringfireplanet	Stone_v	stone or ground
 iceringiceplanet	BackFaceMat	ice
 iceringiceplanet	CrackMat_v	ice
 iceringiceplanet	FaceMat	ice
@@ -2895,17 +2895,17 @@ icesliproad	FaceMat	ice
 icesliproad	IceFlame_v	ice
 icestep	IceStep01_Mat	ice
 icestepnoslip	IceStepNoSlip_Mat	ice
-iceupdownshutterdoora	Orange02_v	ice
-iceupdownshutterdoora	Orange_v	ice
+iceupdownshutterdoora	Orange02_v	metal
+iceupdownshutterdoora	Orange_v	metal
 iceupdownshutterdoora	Red_v	ice
-icevolcanoappearstepa	appearstepA01_v	ice
-icevolcanoappearstepa	appearstepA02_v	ice
+icevolcanoappearstepa	appearstepA01_v	stone or ground
+icevolcanoappearstepa	appearstepA02_v	stone or ground
 icevolcanoappearstepb	appearstepB01_v	ice
 icevolcanoappearstepb	appearstepB02_v	ice
 icevolcanobalancestepa	Rock03_v	ice
 icevolcanobalancestepa	StoneWall01_v	ice
 icevolcanobalancestepa	movestepA02_v	ice
-icevolcanobalancestepb	Rock03_v	ice
+icevolcanobalancestepb	Rock03_v	stone or ground
 icevolcanobalancestepb	StoneWall01_v	ice
 icevolcanobalancestepb	movestepA02_v	ice
 icevolcanoclimbingwall	Concrete_048_C_v	ice
@@ -2921,20 +2921,20 @@ icevolcanofloaterb	movestepA02_v	ice
 icevolcanomovestepa	movestepA01_v	ice
 icevolcanomovestepa	movestepA02_v	ice
 icewaterupdownparts	Mizu01	water
-icewaterupdownplanet	Amarb01L_v	ice
+icewaterupdownplanet	Amarb01L_v	stone or ground
 icewaterupdownplanet	Grass_v	ice
 icewaterupdownplanet	Hyouga03_v	ice
-icewaterupdownplanet	Rock_015_C_v	ice
-icewaterupdownplanet	Snow01_v	ice
-icewaterupdownplanet	Soil1_v	ice
+icewaterupdownplanet	Rock_015_C_v	stone or ground
+icewaterupdownplanet	Snow01_v	snow
+icewaterupdownplanet	Soil1_v	stone or ground
 icewaterupdownplanet	StoneWall_01_v	ice
-icewaterupdownplanet	Surface_027_C_v	ice
-icewaterupdownplanet	Surface_043_C_v	ice
-icewaterupdownplanet	Surface_077_B_v	ice
-icewaterupdownplanet	Surface_083_C_v	ice
-icewaterupdownplanet	Surface_093_C_v	ice
+icewaterupdownplanet	Surface_027_C_v	stone or ground
+icewaterupdownplanet	Surface_043_C_v	stone or ground
+icewaterupdownplanet	Surface_077_B_v	stone or ground
+icewaterupdownplanet	Surface_083_C_v	stone or ground
+icewaterupdownplanet	Surface_093_C_v	stone or ground
 icewaterupdownplanet	Wall_01_v	ice
-icewaterupdownplanet	fabr071c01_v	ice
+icewaterupdownplanet	fabr071c01_v	wood
 icewaterupdownplanet	wds_002_c_v	ice
 iciclerock	lambert12_v	other surface
 iciclerock	lambert12_v(2)	other surface
@@ -2991,7 +2991,7 @@ invinciblemariohandr	hand_Hand_v(5)	character
 invinciblemariohandr	hand_Hand_v(6)	character
 invinciblemariohandr	hand_Hand_v(7)	character
 invinciblemariohandr	hand_Hand_v(8)	character
-invinciblemariomat	lambert1_v	metal
+invinciblemariomat	lambert1_v	other surface
 ironball	body01	character
 ironball	eye	character
 ironball	mouth	character
@@ -3038,14 +3038,14 @@ jumpbeamerhead	blinn2_v	other surface
 jumpbeamerroomplanet	bluemetal_v	metal
 jumpbeamerroomplanet	bluepla_v	other surface
 jumpbeamerroomplanet	brounrock_v	stone or ground
-jumpbeamerroomplanet	floorvase_v	stone or ground
+jumpbeamerroomplanet	floorvase_v	metal
 jumpbeamerroomplanet	metalami_v	metal
 jumpbeamerroomplanet	redmetal_v	metal
 jumpbeamerroomplanet	silvermetal_v	metal
 jumpbeamerroomplanet	whitepla_v	other surface
 jumpbeamerroomplanet	yellowline_v	metal
 jumpbeamerroomplanet	yellowmetal_v	metal
-jumpbeamerroomplanet	yellowroad_v	stone or ground
+jumpbeamerroomplanet	yellowroad_v	metal
 jumpbeamerroomplanet	yellowstep_v	stone or ground
 jumpbranch	StickEndMat_v	other surface
 jumpguarder	JumpGuarderBody_m_v	character
@@ -3133,9 +3133,9 @@ killergunnerdouble	KillerGunnerMat_v	other surface
 killergunnersingle	KillerGunnerMat_v	other surface
 killergunnersingle	KillerGunnerMat_v(2)	other surface
 killergunnertriple	TochkaWallMat_v	stone or ground
-kinoko	KinokoMat_v	foliage
-kinokolifeup	KinokoLifeUp_Mat_v	foliage
-kinokooneup	KinokoMat_v	foliage
+kinoko	KinokoMat_v	other surface
+kinokolifeup	KinokoLifeUp_Mat_v	other surface
+kinokooneup	KinokoMat_v	other surface
 kinokooneuppicture	lambert26_v	other surface
 kinokooneuppicture	lambert28_v	other surface
 kinokotwinsplaneta	HedgeLeef_v	other surface
@@ -3661,7 +3661,7 @@ koopavs3cylinderinsideplanetbloom	BloomMat_v	bloom twin
 koopavs3cylinderinsideplanetlow	block01_lod_v	character
 koopavs3cylinderinsideplanetlow	magma_lod_v	fire or lava
 koopavs3cylinderinsideplanetlow	stoneslat_lod_v	character
-koopavs3dryiceplanet	SunMat_v	ice
+koopavs3dryiceplanet	SunMat_v	other surface
 koopavs3dryiceplanet	snow_v	ice
 koopavs3dryiceplanet	stone_v	ice
 koopavs3dryiceplanetbloom	SunMat	bloom twin
@@ -3701,10 +3701,10 @@ kotebug	lambert27_v(2)	other surface
 kotebug	lambert27_v(3)	other surface
 kotebug	lambert27_v(4)	other surface
 koura	body_v	character
-koura	koura_1_v	metal
+koura	koura_1_v	other surface
 kouraa	Koura1	other surface
 kouraa	Koura2	other surface
-kourashine	koura_1_v	metal
+kourashine	koura_1_v	other surface
 kuribo	KuriboAll_v	character
 kuribochief	KuriboEnv_Mat_v	character
 kuribochief	KuriboEye_Mat_v	character
@@ -3724,12 +3724,12 @@ lavabegomancubeplanetlow	Antenna	other surface
 lavabegomancubeplanetlow	Gutter	other surface
 lavabegomancubeplanetlow	MetalMat	metal
 lavabegomanplanet	ElectricRailDropLight_v_x	lamp or glow
-lavabegomanplanet	FloorMat	stone or ground
+lavabegomanplanet	FloorMat	metal
 lavabegomanplanet	GlowLightLine	lamp or glow
 lavabegomanplanet	MetalMat	metal
 lavabegomanplanet	SteelMat	metal
 lavabegomanplanet	WindowMat	crystal, glass or shell
-lavabegomanplanetlow	FloorMat	stone or ground
+lavabegomanplanetlow	FloorMat	metal
 lavabegomanplanetlow	MetalMat	metal
 lavabegomanplanetlow	SteelMat	metal
 lavabegomanplanetlow	WindowMat	crystal, glass or shell
@@ -3913,7 +3913,7 @@ lavarotateplanetmiddle	LavaMat_v	fire or lava
 lavarotateplanetmiddle	StepMat_v	stone or ground
 lavarotateplanetstartstep	floor_m_v	metal
 lavarotateplanetstartstep	wall_m_v	stone or ground
-lavarotateplanetstartsteplow	floor_m_v	metal
+lavarotateplanetstartsteplow	floor_m_v	stone or ground
 lavarotateplanetstartsteplow	wall_m_v	stone or ground
 lavarotatestepsplanet	Back1B_v	other surface
 lavarotatestepsplanet	Back1_v	other surface
@@ -3927,7 +3927,7 @@ lavarotatestepsplanet	Pipe_v	metal
 lavarotatestepsplanet	WallStep_v	stone or ground
 lavarotatestepsrotatepartsa	StepA01_v	stone or ground
 lavarotatestepsrotatepartsa	StepA02_v	stone or ground
-lavarotatestepsrotatepartsa	Step_sukima_v	stone or ground
+lavarotatestepsrotatepartsa	Step_sukima_v	metal
 lavarotatestepsrotatepartsb	StepB_v	stone or ground
 lavarotatestepsrotatepartsb	Step_sukima_v	stone or ground
 lavarotatestepsrotatepartsb	Tank1_v	other surface
@@ -3951,7 +3951,7 @@ lavashelltower	floor_m_v	stone or ground
 lavashelltower	wood_m_v	wood
 lavashelltowerstep	RockRed_m_v	stone or ground
 lavashelltowerstep	floor_m_v	stone or ground
-lavaspacesticka	SpaseStickBody_v	metal
+lavaspacesticka	SpaseStickBody_v	stone or ground
 lavaspacestickb	SpaseStickBody_v	metal
 lavasteam	lambert5_v	other surface
 lavastepa	MeltMat	other surface
@@ -4198,7 +4198,7 @@ mechakoopapartsbreast	Flame_v	fire or lava
 mechakoopapartsbreast	HonyComb_v	other surface
 mechakoopapartsbreast	Metal_v	metal
 mechakoopapartscaterpillar	Belt_v	other surface
-mechakoopapartscaterpillar	BlueMetal_v	metal
+mechakoopapartscaterpillar	BlueMetal_v	other surface
 mechakoopapartscaterpillar	Metal_v	metal
 mechakoopapartscaterpillar	Metal_v(2)	metal
 mechakoopapartscaterpillar	Metal_v(3)	metal
@@ -4207,8 +4207,8 @@ mechakoopapartscaterpillar	Metal_v(5)	metal
 mechakoopapartscaterpillar	Metal_v(6)	metal
 mechakoopapartscaterpillar	lambert37_v	other surface
 mechakoopapartscaterpillar	lambert39_v	other surface
-mechakoopapartscaterpillar	lambert40_v	metal
-mechakoopapartscaterpillar	lambert41_v	metal
+mechakoopapartscaterpillar	lambert40_v	other surface
+mechakoopapartscaterpillar	lambert41_v	other surface
 mechakoopapartscaterpillar	lambert42_v	other surface
 mechakoopapartscollar	Metal_v	metal
 mechakoopapartscollar	lambert42_v	other surface
@@ -4263,7 +4263,7 @@ milkywaysky	StarAndGalaxy_v	sky
 miniaturegalaxyselect	NovaMat_v_x	lamp or glow
 miniaturegalaxyshadow	ShadowMat	drawn shadow
 miniaturegalaxystarnumber	StarMat_v	other surface
-miniaturegalaxystarnumber	StarNumber01	metal
+miniaturegalaxystarnumber	StarNumber01	other surface
 miniaturegalaxystarnumber	StarNumber1	metal
 miniaturegalaxystarnumber	StarNumber10	metal
 miniaturegalaxyunknown	EdgeMat	other surface
@@ -4283,15 +4283,15 @@ minibattleshipgalaxy	partsY_v	other surface
 minibreakdownplanetgalaxy	NutMat_v	other surface
 minibreakdownplanetgalaxy	PlaneMat_v	other surface
 minicannonfleetgalaxy	FrameMat_v	other surface
-minicannonfleetgalaxy	RocketExteriorMat_v	stone or ground
+minicannonfleetgalaxy	RocketExteriorMat_v	metal
 minicannonfleetgalaxy	SFrame01_v	other surface
 minicannonfleetgalaxy	SFrame04_v	other surface
 minicannonfleetgalaxy	bodyparts_v	character
 minicannonfleetgalaxy	lambert21_v	other surface
 minicannonfleetgalaxy	pipe_v	metal
 minicannonfleetgalaxy	saku01_v	other surface
-minicannonfleetgalaxy	wall01_v	stone or ground
-minicannonfleetgalaxy	wall03_v	stone or ground
+minicannonfleetgalaxy	wall01_v	metal
+minicannonfleetgalaxy	wall03_v	metal
 minicosmosgardengalaxy	Apple2Mat_v	other surface
 minicosmosgardengalaxy	AppleMat_v	other surface
 minicosmosgardengalaxy	BlueAppleMat_v	other surface
@@ -4305,7 +4305,7 @@ minicosmosgardengalaxy	TurfMat_v	foliage
 minicosmosgardengalaxy	WhiteWoodMat_v	wood
 minicosmosgardengalaxy	kusa00_v	foliage
 minicubebubbleexlv1galaxy	ground00_v	stone or ground
-minicubebubbleexlv1galaxy	ground01_v	stone or ground
+minicubebubbleexlv1galaxy	ground01_v	foliage
 minicubebubbleexlv1galaxy	numa_v	other surface
 minicubebubbleexlv1galaxy	rock01_v	stone or ground
 minicubebubbleexlv1galaxy	rock_v	stone or ground
@@ -4325,7 +4325,7 @@ minieggstargalaxy	DinoPBPd_v	other surface
 minieggstargalaxy	DinoPBPe_v	other surface
 minieggstargalaxy	EggGreenMat_v	other surface
 minieggstargalaxy	EggWhiteMat_v	other surface
-minieggstargalaxy	LawnWallMat_v	foliage
+minieggstargalaxy	LawnWallMat_v	stone or ground
 minieggstargalaxy	Low_a_v	other surface
 minieggstargalaxy	Low_b_v	other surface
 minieggstargalaxy	Low_c_v	other surface
@@ -4394,9 +4394,9 @@ minihoneybeeexgalaxy	honey_v_x	other surface
 minihoneybeeexgalaxy	wall1_v	stone or ground
 minihoneybeeexgalaxy	wall2_v	stone or ground
 minihoneybeeexgalaxy	wood03_v	wood
-minihoneybeekingdomgalaxy	BeeWallClimbPlanetA_0406e_honey_v_x	stone or ground
+minihoneybeekingdomgalaxy	BeeWallClimbPlanetA_0406e_honey_v_x	other surface
 minihoneybeekingdomgalaxy	EggGreenMat_v	other surface
-minihoneybeekingdomgalaxy	Poihana01_v	foliage
+minihoneybeekingdomgalaxy	Poihana01_v	wood
 minihoneybeekingdomgalaxy	Poihana01_v(2)	foliage
 minihoneybeekingdomgalaxy	Poihana01_v(3)	foliage
 minihoneybeekingdomgalaxy	Poihana01_v(4)	foliage
@@ -4423,24 +4423,24 @@ minihoneybeekingdomgalaxy	wood09_v(3)	wood
 minihoneybeekingdomgalaxy	woodA_v	wood
 minihoneybeekingdomgalaxy	woodA_v(2)	wood
 minihoneybeekingdomgalaxy	woodA_v(3)	wood
-miniicevolcanogalaxy	Green_v	ice
-miniicevolcanogalaxy	Ground_v	ice
+miniicevolcanogalaxy	Green_v	foliage
+miniicevolcanogalaxy	Ground_v	stone or ground
 miniicevolcanogalaxy	Ground_v(2)	ice
 miniicevolcanogalaxy	Ground_v(3)	ice
 miniicevolcanogalaxy	Ground_v(4)	ice
 miniicevolcanogalaxy	Ice1_v	ice
-miniicevolcanogalaxy	RockSnow01_v	ice
+miniicevolcanogalaxy	RockSnow01_v	snow
 miniicevolcanogalaxy	RockSnow01_v(2)	ice
-miniicevolcanogalaxy	Rock_015_C_v	ice
-miniicevolcanogalaxy	Rock_015_C_v(2)	ice
+miniicevolcanogalaxy	Rock_015_C_v	stone or ground
+miniicevolcanogalaxy	Rock_015_C_v(2)	stone or ground
 miniicevolcanogalaxy	Rock_015_C_v(3)	ice
 miniicevolcanogalaxy	Rock_015_C_v(4)	ice
-miniicevolcanogalaxy	Snow01_v	ice
+miniicevolcanogalaxy	Snow01_v	snow
 miniicevolcanogalaxy	Snow01_v(2)	ice
 miniicevolcanogalaxy	Snow01_v(3)	ice
 miniicevolcanogalaxy	Snow01_v(4)	ice
-miniicevolcanogalaxy	Soil_v	ice
-miniicevolcanogalaxy	Wood_v	ice
+miniicevolcanogalaxy	Soil_v	stone or ground
+miniicevolcanogalaxy	Wood_v	wood
 miniicevolcanogalaxy	Yellow_v	ice
 miniicevolcanogalaxy	lambert33_v	ice
 miniicevolcanogalaxy	lambert33_v(2)	ice
@@ -4662,7 +4662,7 @@ ministardustgalaxy	RedMat_v	metal
 ministardustgalaxy	Redcrystal_v	crystal, glass or shell
 ministardustgalaxy	Rock_v	metal
 ministardustgalaxy	Stepa_v	stone or ground
-ministardustgalaxy	Stepb_v	stone or ground
+ministardustgalaxy	Stepb_v	metal
 ministardustgalaxy	WhiteMat_v	other surface
 ministardustgalaxy	YellowMat1_v	other surface
 ministardustgalaxy	YellowMat_v	other surface
@@ -4758,7 +4758,7 @@ mshaperelayplanet	StoneWall_v	stone or ground
 mshaperelayplanet	Tuchi_v	stone or ground
 mshaperelayplanet	Wood_v	wood
 mshaperelayplanet	yellow01_v	other surface
-mshaperelayplanetlow	Poihana01_v	foliage
+mshaperelayplanetlow	Poihana01_v	wood
 mshaperelayplanetlow	StoneWall_v	stone or ground
 mshaperelayplanetlow	Tuchi_v	stone or ground
 mshaperelayplanetlow	Wood_v	wood
@@ -4826,7 +4826,7 @@ nutshipfleetbridge	metalamip_v	metal
 nutshipfleetbridge	tekkotu_v	other surface
 nutshipfleetbridge	tekkotu_v(2)	other surface
 nutshipfleetplanet	ana_v	other surface
-nutshipfleetplanet	greenfloor_v	stone or ground
+nutshipfleetplanet	greenfloor_v	metal
 nutshipfleetplanet	inugoyaneji_v	other surface
 nutshipfleetplanet	inugoyawall_v	stone or ground
 nutshipfleetplanet	kusizasi_v	other surface
@@ -4903,8 +4903,8 @@ oceanringplanet	Shiba_v	foliage
 oceanringplanet	SoilA_v	stone or ground
 oceanringplanet	StoneWall_v	stone or ground
 oceanringplanet	Suna_v	sand
-oceanringplanet	TreeA_v	foliage
-oceanringplanet	TreeB_v	foliage
+oceanringplanet	TreeA_v	wood
+oceanringplanet	TreeB_v	wood
 oceanringplanet	Tube2_v	other surface
 oceanringplanet	TubuOut_v	other surface
 oceanringplanet	Tuchi_v	stone or ground
@@ -4946,9 +4946,9 @@ onimasu	OnimasuBody_v	character
 onimasu	OnimasuEye_v	character
 onimasuplanet	Stone_00_v	stone or ground
 onimasuplanet	Stone_01_v	stone or ground
-onimasuplanet	WoodGrass_00_v	foliage
+onimasuplanet	WoodGrass_00_v	wood
 onimasuplanetlow	StoneLow_v	stone or ground
-onimasuplanetobstaclepartsa	WoodGrass_00_v	foliage
+onimasuplanetobstaclepartsa	WoodGrass_00_v	wood
 onimasuplanetpartsgoal	Stone_00_v	stone or ground
 onimasuplanetpartsgoal	Stone_01_v	stone or ground
 onimasuplanetpartsgoal	WoodGrass_00_v	foliage
@@ -4989,7 +4989,7 @@ otakingbathplanetlow	OtaKingLow_a_v	lamp or glow
 otakingbathplanetlow	OtaKingLow_b_v	lamp or glow
 otakingbathplanetlow	OtaKingLow_c_v	lamp or glow
 otakingfoot	lambert130_v	character
-otakingfootlv2	lambert130_v	metal
+otakingfootlv2	lambert130_v	other surface
 otakinglongfoot	lambert130_v	character
 otakinglv2	Body1_v	character
 otakinglv2	Daiya1_v	character
@@ -4999,9 +4999,9 @@ otakinglv2	Mant_v	character
 otakinglv2	lambert141_v	character
 otakingmagma	Wave_v	fire or lava
 otakingmagmabloom	Wave_v	bloom twin
-otarock	OtaRock6:lambert115_v	stone or ground
-otarock	OtaRock6:lambert116_v	stone or ground
-otarock	OtaRock6:lambert121_v	stone or ground
+otarock	OtaRock6:lambert115_v	other surface
+otarock	OtaRock6:lambert116_v	other surface
+otarock	OtaRock6:lambert121_v	other surface
 packunflower	PackunFlower_Mat_v	foliage
 packunleaf	PackunLeaf_Mat_v	foliage
 packunpetit	PackunPetitMat2_v	other surface
@@ -5287,7 +5287,7 @@ plantseed	SeedMat_v	other surface
 plantseed	SeedMat_v(2)	other surface
 plantseed	SeedMat_v(3)	other surface
 planttop	TopMat_v	other surface
-poihana	Poihana_Mat_v	foliage
+poihana	Poihana_Mat_v	other surface
 poihanamazeplanet	Blue_v	other surface
 poihanamazeplanet	BrownMeshGround_v	stone or ground
 poihanamazeplanet	HedgeLeef_v	other surface
@@ -5301,7 +5301,7 @@ poihanamazeplanetlow	Blue_v	other surface
 poihanamazeplanetlow	BrownMeshGround_v	stone or ground
 poihanamazeplanetlow	HedgeLeef_v	other surface
 poihanamazeplanetlow	Poihana01_v	foliage
-poihanamazeplanetlow	Poihana02_v	foliage
+poihanamazeplanetlow	Poihana02_v	stone or ground
 poihanamazeplanetlow	StoneWall_v	stone or ground
 poihanamazeplanetlow	Tuchi_v	stone or ground
 poihanamazeplanetlow	Turf_v	foliage
@@ -5449,12 +5449,12 @@ powerstarkeeperc	whitenut_v	pick-up glow
 powerupbee	PowerUpBeeCap_Mat_v	character
 powerupbee	PowerUpBeeEye_Mat_v	character
 powerupfire	lambert39_v	other surface
-powerupfoo	GCapture	metal
+powerupfoo	GCapture	other surface
 powerupfoo	PowerUpFoo_FlowerMat_v	foliage
 poweruphopper	PowerUpHopperCap_Mat_v	metal
 poweruphopper	PowerUpHopperEye_Mat_v	character
-powerupice	FlowerMat_v	ice
-powerupinvincible	Muteki_v	wood
+powerupice	FlowerMat_v	foliage
+powerupinvincible	Muteki_v	other surface
 poweruplife	Glass	crystal, glass or shell
 poweruplife	Metal	metal
 poweruplife	Meter	other surface
@@ -5719,7 +5719,7 @@ reversegravityroomplanet	floor_v(6)	stone or ground
 reversegravityroomplanet	floor_v(7)	stone or ground
 reversegravityroomplanet	floor_v(8)	stone or ground
 reversegravityroomplanet	floor_v(9)	stone or ground
-reversegravityroomplanet	greenlinefloor_v	stone or ground
+reversegravityroomplanet	greenlinefloor_v	metal
 reversegravityroomplanet	metal1_v	metal
 reversegravityroomplanet	red_lamp_v	lamp or glow
 reversegravityroomplanet	red_lamp_v(10)	lamp or glow
@@ -5770,7 +5770,7 @@ reversegravityroompressgroundd	ami_v	other surface
 reversegravityroompressgroundd	floor_v	stone or ground
 reversegravityroompressgroundd	metal_v	metal
 reversegravityroompressgrounde	ami_v	other surface
-reversegravityroompressgrounde	floor_v	stone or ground
+reversegravityroompressgrounde	floor_v	metal
 reversegravityroompressgrounde	metal_v	metal
 reversegravitytowerinside	CollOp_MapColor00000_1_v	other surface
 reversegravitytowerinside	CollOp_MapColor00001_v	other surface
@@ -5809,7 +5809,7 @@ reversekingdomplanet	gras02_v_x	other surface
 reversekingdomplanet	gras1_v	other surface
 reversekingdomplanet	ground00_v	stone or ground
 reversekingdomplanet	ground01_v	stone or ground
-reversekingdomplanet	kinoko_v	foliage
+reversekingdomplanet	kinoko_v	other surface
 reversekingdomplanet	kinomi_v	other surface
 reversekingdomplanet	kusa1_v	foliage
 reversekingdomplanet	kusa_v	foliage
@@ -6184,8 +6184,8 @@ skullplanet	lambert7_v	other surface
 smallfly	lambert6	other surface
 smallfly	lambert7	other surface
 smallfly	lambert7(2)	other surface
-smallmazeplanet	GroundMat_v	stone or ground
-smallmazeplanet	GroundMat_v(2)	stone or ground
+smallmazeplanet	GroundMat_v	ice
+smallmazeplanet	GroundMat_v(2)	ice
 smallmazeplanet	IceMat	ice
 smallmazeplanet	LBranchMat_v	other surface
 smallmazeplanet	TileMat1_v	stone or ground
@@ -6208,8 +6208,8 @@ smallmazeplanet	TorchLightMat(9)	lamp or glow
 smallmazeplanet	WallMat_v	stone or ground
 smallmazeplanet	WoodMat_v	wood
 smallmazeplanet	WoodMat_v(2)	wood
-smallmazeplanetlow	GroundMat_v	stone or ground
-smallmazeplanetlow	GroundMat_v(2)	stone or ground
+smallmazeplanetlow	GroundMat_v	ice
+smallmazeplanetlow	GroundMat_v(2)	ice
 smallmazeplanetlow	IceMat	ice
 smallmazeplanetlow	LBranchMat_v	other surface
 smallmazeplanetlow	TileMat1_v	stone or ground
@@ -6233,16 +6233,16 @@ snakeheadsmall	Eye_v(2)	character
 snakeheadsmall	tooth_v	character
 snakeheadsmallshadow	lambert15	drawn shadow
 snowblocka	Snow01_v	snow
-snowcapsuleplanet	ishdatami_v	snow
-snowcapsuleplanet	ishi_v	snow
+snowcapsuleplanet	ishdatami_v	stone or ground
+snowcapsuleplanet	ishi_v	stone or ground
 snowcapsuleplanet	ishi_v(2)	snow
 snowcapsuleplanet	ishi_v(3)	snow
-snowcapsuleplanet	lambert2_v	snow
-snowcapsuleplanet	lambert6_v	snow
-snowcapsuleplanet	shiba_v	snow
+snowcapsuleplanet	lambert2_v	stone or ground
+snowcapsuleplanet	lambert6_v	stone or ground
+snowcapsuleplanet	shiba_v	foliage
 snowcapsuleplanet	tsuchi_v	snow
 snowman	SnowManBodyMat_v	snow
-snowman	SnowManBucketMat_v	snow
+snowman	SnowManBucketMat_v	metal
 snowman	SnowManHeadMat_v	snow
 spacecannonlauncher	TeresaMansionGatePlanet0412:lambert22_v	other surface
 spacecannonlauncher	TeresaMansionGatePlanet0412:lambert9_v	metal
@@ -6262,13 +6262,13 @@ spaceseparatorb	Point_v	other surface
 spaceseparatorb	SpaseStickBody_v	character
 spaceshipstep	bolt_v	metal
 spaceshipstep	bolt_v(2)	metal
-spaceshipstep	step_orange_v	stone or ground
+spaceshipstep	step_orange_v	metal
 spaceshipstep	step_orange_v(2)	stone or ground
 spaceshipstep	step_pipe_v	metal
 spaceshipstep	step_pipe_v(2)	metal
-spaceshipstep	step_tekkotu_v	stone or ground
+spaceshipstep	step_tekkotu_v	metal
 spaceshipstep	step_tekkotu_v(2)	stone or ground
-spaceshipstep	step_under_v	stone or ground
+spaceshipstep	step_under_v	metal
 spaceshipstep	step_under_v(2)	stone or ground
 spacesticka	Point_v	other surface
 spacesticka	SpaseStickBody_v	character
@@ -6491,9 +6491,9 @@ stinkbugsmall	EyeBall_v	character
 stinkbugsmall	EyeBall_v(2)	character
 stinkbugsmall	Shell_v	other surface
 straytico	Eye	character
-straytico	FooMat	metal
+straytico	FooMat	other surface
 stringspider	BodyMat_v	character
-stringspiderarmor	ArmorMat_v	metal
+stringspiderarmor	ArmorMat_v	other surface
 stringspiderstring	lambert2_v	other surface
 strongblock	FireBarCore_Mat_v	fire or lava
 submarinevolcanobigcolumn	BigCalamOp_Mat_v	other surface
@@ -6624,7 +6624,7 @@ takobo	TakoboBody_v	character
 takobo	TakoboLight_v	lamp or glow
 takohei	TakoHei_Body_MAT_v	character
 takohei	TakoHei_Eye_MAT_v	character
-takoheiink	MoguStone_Mat_v	metal
+takoheiink	MoguStone_Mat_v	other surface
 takoheirelayplanet	Gold_v	metal
 takoheirelayplanet	TakoHei00_v	other surface
 takoheirelayplanetlow	TakoHeiLow_v	other surface
@@ -6641,8 +6641,8 @@ tamakoro	RingMat_v	character
 teardropplanet	CockpitMeter_v	other surface
 teardropplanet	MAP0028_v	other surface
 teardropplanet	MapColor00023_v	other surface
-teardropplanet	UFO_Seats_v	metal
-teardropplanet	kinoko_naka_v	foliage
+teardropplanet	UFO_Seats_v	other surface
+teardropplanet	kinoko_naka_v	metal
 teardropplanet	lambert13_v	metal
 teardropplanet	lambert15_v	other surface
 teardropplanet	lambert18_v	other surface
@@ -6881,7 +6881,7 @@ tetukuri	Face	metal
 tetukuri	FaceColor	metal
 tetukuri	Foot	metal
 tetukuri	Mayu	metal
-tetukuri	Tooth	metal
+tetukuri	Tooth	other surface
 tetukuri	eye	character
 thornplanteye	lambert11_v	other surface
 thornplanteye	lambert12_v	other surface
@@ -7326,10 +7326,10 @@ tshapeplanet	MetalC_v	metal
 tshapeplanet	MetalE_v	metal
 tshapeplanet	crystal_v	crystal, glass or shell
 tshapeplanet	lambert5_v	other surface
-tshapeplanet	lambert8_v	metal
+tshapeplanet	lambert8_v	other surface
 tshapeplanet	lambert9_v	other surface
-tshapeplanetlow	MaterialCode:Ice_v	ice
-tshapeplanetlow	MaterialCode:Wood_v	metal
+tshapeplanetlow	MaterialCode:Ice_v	metal
+tshapeplanetlow	MaterialCode:Wood_v	wood
 tshapeplanetlow	lambert4_v	metal
 tshapeplanetlow	lambert5_v	other surface
 tshapeplanetlow	lambert6_v	metal
@@ -7415,8 +7415,8 @@ ufobattlestagee	MetalMat	metal
 ufobattlestagee	colormetal	metal
 ufobattlestagee	ufoline	metal
 ufobluestarcupsule	BackMat	other surface
-ufobluestarcupsule	BlueStarMat	metal
-ufobluestarcupsule	BlueStarMat(2)	metal
+ufobluestarcupsule	BlueStarMat	other surface
+ufobluestarcupsule	BlueStarMat(2)	other surface
 ufobluestarcupsule	FaceMat	crystal, glass or shell
 ufobluestarcupsule	InnerMat_v	metal
 ufobluestarcupsule	UFOMetalMat_v	metal
@@ -7625,7 +7625,7 @@ waterbazookabreak	WaterBazooka2_v(6)	water
 waterbazookabreak	WaterBazooka2_v(7)	water
 waterbazookabreak	WaterBazooka2_v(8)	water
 waterbazookabreak	WaterBazooka2_v(9)	water
-waterbazookacapsule	Crack_v	metal
+waterbazookacapsule	Crack_v	other surface
 waterbazookacapsule	WBCapsuleFrame_Mat_v	crystal, glass or shell
 waterbazookacapsule	WBCapsuleFrame_Mat_v(2)	crystal, glass or shell
 waterbazookacapsule	WBCapsuleFrame_Mat_v(3)	crystal, glass or shell
@@ -7776,7 +7776,7 @@ wormeatenplanetd	lambert3_v(2)	other surface
 wormeatenplanetd	lambert3_v(3)	other surface
 wormeatenplanetlow	WormEatenLow_v	other surface
 yellowchip	lambert60	crystal, glass or shell
-yoshiheadplanet	Rock_v	metal
+yoshiheadplanet	Rock_v	stone or ground
 yoshiheadplanet	Tree01_v	foliage
 yoshiheadplanet	sand02_v	sand
 yoshiheadplanet	wood05_v	wood
