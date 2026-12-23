@@ -24,7 +24,9 @@ namespace {
             return false;
         }
         const LightDirector* const pDirector = MR::getSceneObj< LightDirector >(SceneObj_LightDirector);
-        return pDirector->mAreaHolder != nullptr && pDirector->mDataHolder != nullptr && pDirector->mZoneDataHolder != nullptr;
+        // Not only the holders: a scene whose director has not read its zones' lights yet (the galaxy choice's) has no zone table.
+        return pDirector->mAreaHolder != nullptr && pDirector->mDataHolder != nullptr && pDirector->mZoneDataHolder != nullptr &&
+               pDirector->mZoneDataHolder->mZoneInfo != nullptr;
     }
 
     void find(EmitterCore* pEmitter, u32 step) {
