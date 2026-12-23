@@ -1079,7 +1079,7 @@ signature	only	substance	set	state	reason	seen on
 4d7d12f29f7b6044		grass	through=0,0,0	verified		twinpeanutsplanetalow/wara_low_v
 4d898f4c25b39767		ice		verified		mirrormodeltwinfalllake/kori_v +2
 4d898f4c25b39767	driftwood/wood011_v	wood		verified	one plain colour on many models; on this one it is wood
-4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick		verified	one plain colour on many models; on this one it is brick
+4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick	tint=0.25,0.27,0.3	verified	Freezeflame's round stumps: the game shows dark grey stone, their corner colours alone cooked them near white; one plain colour on many models; on this one it is brick
 4d926dc0275f7dc0		energy	emission=3000	verified		searchbeamer/lambert5_v
 4da101df44fd9ea3		chitin		verified		spideritemshell/lambert4_v +1
 4da1f2827d1c4337		rock		verified		relayplanetd/lambert4_v
