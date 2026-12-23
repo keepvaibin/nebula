@@ -151,6 +151,23 @@ void the_relief_is_the_pictures() {
     const float plate = shown(place_of(kLavaWord, 150.0f, 0.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f)).height;
     const float crack = shown(place_of(kLavaWord, 0.0f, 0.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f)).height;
     expect(plate > crack + 0.4f, "a plate stands over a crack: " + std::to_string(plate) + " over " + std::to_string(crack));
+    // Laid twice (the game's own way), it is one surface: the slope is the height's, and it meets itself a repeat on.
+    const uint twice = kLavaWord | kThickTwice;
+    expect(thick_is_lava(twice) && thick_level_of(twice, 0.3f) == thick_level_of(kLavaWord, 0.3f), "the bit of the second layer is no part of the word's lights");
+    int astray = 0, unmet = 0, turned = 0;
+    for (int n = 0; n < 500; ++n) {
+        const float2 uv = {0.0137f * float(n), 0.0291f * float(n)};
+        const float d = 1.0f / 4096.0f;
+        const auto high = [&](float x, float y) { return thick_relief_whole(field, twice, {uv.x + x, uv.y + y}, 2.0f).height; };
+        const ThickRelief r = thick_relief_whole(field, twice, uv, 2.0f);
+        const float2 slope = {(high(d, 0.0f) - high(-d, 0.0f)) / (2.0f * d), (high(0.0f, d) - high(0.0f, -d)) / (2.0f * d)};
+        const auto off = [&](float2 a) { return std::fabs(a.x - slope.x) + std::fabs(a.y - slope.y) > 0.25f; };
+        astray += off(r.slope) ? 1 : 0;
+        turned += off({r.slope.y, r.slope.x}) ? 1 : 0;
+        unmet += std::fabs(high(1.0f, 0.0f) - r.height) + std::fabs(high(0.0f, 1.0f) - r.height) + std::fabs(high(-2.0f, 3.0f) - r.height) > 0.01f ? 1 : 0;
+    }
+    expect(astray <= 5 && unmet == 0, "two layers' slope is their height's and they meet: " + std::to_string(astray) + ", " + std::to_string(unmet));
+    expect(turned > 250, "a slope with its two ways changed is refused: " + std::to_string(turned));
     // From far off the relief is roughness, not slope: its share of the light's spread is kept.
     const ThickLook near_ = shown(place_of(kLavaWord, 150.0f, 40.0f, {0.0f, 1.0f, 0.0f}, 0.05f, 0.0f));
     const ThickLook far_ = shown(place_of(kLavaWord, 150.0f, 40.0f, {0.0f, 1.0f, 0.0f}, 60.0f, 0.0f));

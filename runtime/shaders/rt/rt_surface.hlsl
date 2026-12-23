@@ -365,7 +365,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
         RtPaint paint = rt_paint_at(at, m, f, uv, steps, own_steps, kSurfaceTaps);
         [branch] if (thick) {
             if (rt_is_lava(m)) {
-                rt_paint_lava(m, liquid, paint);
+                rt_paint_lava(m, liquid, steps, kSurfaceTaps, paint);
                 relief_shade *= kLavaSun;
             } else {
                 const ThickPaint own = thick_paint(m.height, liquid, paint.colour, paint.rough);
