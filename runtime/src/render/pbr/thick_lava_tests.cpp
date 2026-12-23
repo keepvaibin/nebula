@@ -142,7 +142,7 @@ float light_of(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
 void the_relief_is_the_pictures() {
     const Height height;
     const Field field{&height};
-    const auto shown = [&](ThickPlace p) { return thick_hit(field, p); };
+    const auto shown = [&](ThickPlace p) { return thick_seen(field, p, false); };
     // The swell's own slope at any time is under this, and is no part of the picture's.
     const auto swell = thick_kind_of(kThickLava);
     const float waves = float(kThickWaves) * swell.swell * kThickTurn / swell.length_ + 0.02f;
@@ -264,7 +264,7 @@ void other_surfaces_keep_theirs() {
     const Height height;
     const Field field{&height};
     const ThickPlace p = place_of(0xFFFFu, 40.0f, 70.0f, {0.4f, 0.6f, 0.1f}, 1.0f, 100.0f);
-    const ThickLook l = thick_look(field, p);
+    const ThickLook l = thick_seen(field, p, true);
     expect(l.uv.x == p.uv.x && l.uv.y == p.uv.y && l.normal.x == p.smooth_.x && l.normal.y == p.smooth_.y && l.normal.z == p.smooth_.z &&
                l.shade == 1.0f && l.slope_lost == 0.0f,
            "a surface of no thick liquid is not changed by a bit");

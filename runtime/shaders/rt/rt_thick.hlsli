@@ -420,6 +420,8 @@ inline float3 thick_faced(float3 n, float3 view, float3 still) {
     return normalize(view + along * sqrt((1.0f - held * held) / size) + still * held);
 }
 
+// `whole`: a pixel's look. Else a ray's hit (a mirror, a bounce): the same surface by the cone's footprint, with no search
+// along the look and no shadow of its own.
 template <typename Field>
 inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
     ThickLook l = thick_flat(p);
@@ -500,18 +502,6 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         }
     }
     return l;
-}
-
-// At a pixel of the screen.
-template <typename Field>
-inline ThickLook thick_look(Field field, ThickPlace p) {
-    return thick_seen(field, p, true);
-}
-// At a ray's hit (a mirror, a bounce): the same surface by the cone's footprint, with no search along the look and no shadow
-// of its own.
-template <typename Field>
-inline ThickLook thick_hit(Field field, ThickPlace p) {
-    return thick_seen(field, p, false);
 }
 
 #endif

@@ -331,17 +331,13 @@ fn patterned(texels: &[[u8; 4]], w: usize, h: usize) -> [f64; 2] {
 }
 
 /// Every picture of the game's models (NEBULA_MODELS): how many hold dither, what they cost, and that none moved past its
-/// step. With NEBULA_UNDITHER, a folder, the raw texels before and after of each.
+/// step.
 #[test]
 #[ignore = "NEBULA_MODELS names the models' folder"]
 fn the_games_pictures() {
     let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
-    let out = std::env::var_os("NEBULA_UNDITHER").map(std::path::PathBuf::from);
     let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
     files.sort();
-    if let Some(out) = &out {
-        std::fs::create_dir_all(out).unwrap();
-    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     // A picture's name and model; its size, format, how many texels moved, the most, and its record's bytes.
     type Told = std::collections::BTreeMap<u64, (String, u32, u32, u8, f64, u8, usize)>;
@@ -373,10 +369,6 @@ fn the_games_pictures() {
                     let moves: Vec<u8> = was.iter().zip(&one.picture.texels).map(|(a, b)| apart(a, b)).collect();
                     let share = moves.iter().filter(|&&m| m >= MOVED).count() as f64 / moves.len() as f64;
                     let name = format!("{} {}", t.name, file.file_stem().unwrap().to_str().unwrap());
-                    if let Some(out) = &out {
-                        let path = out.join(format!("{}-{:016x}-{w}x{h}.rgba", t.name.replace(['/', '?', '*', ':', '<', '>', '|', '"', '\\'], "_"), one.hash));
-                        std::fs::write(path, [was.as_flattened(), one.picture.texels.as_flattened()].concat()).unwrap();
-                    }
                     told.lock().unwrap().0.entry(one.hash).or_insert((name, w, h, record[texture::FORMAT_AT], share, moves.into_iter().max().unwrap(), one.record.len()));
                 }
             });

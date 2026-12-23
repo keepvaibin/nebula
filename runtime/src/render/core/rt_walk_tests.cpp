@@ -1868,13 +1868,16 @@ bool the_clear_layer_is_checkered_below_high() {
                      rt_clear_checker_phase(high, 2u * kRtClearWholePixels, false, true, 8u) == 1u,
                  "High's line is twice 1440p's pixels");
     ok &= expect(rt_clear_checker_phase(high | 1u << (kRtPartUltraShift + 4u), kK, false, true, 8u) == 0u,
-                 "Ultra at 4K traces every pixel");
+                 "the clear layer at ultra traces every pixel at 4K");
+    ok &= expect(rt_clear_checker_phase(kRtPartsUltra, kK, false, true, 8u) == 1u && rt_clear_checker_phase(kRtPartsUltra, kQ, false, true, 8u) == 0u,
+                 "the Ultra preset checkers the clear layer as High does");
     ok &= expect(rt_clear_checker_phase(high, kK, true, true, 8u) == 0u && rt_clear_checker_phase(high, kK, false, false, 8u) == 0u,
                  "at 4K the path-traced reference and a frame with no filter before trace every pixel");
     return ok;
 }
 
-// The cache's update paths a frame (rt_sharc_stride) by the presets: Ultra one pixel in 16, High and Medium one in 36,
+// The cache's update paths a frame (rt_sharc_stride) by the presets: Ultra, High and Medium one pixel in 36 (the bounce at its
+// own ultra one in 16),
 // Low one in 64; High's 4K 1440p's 230,400 paths as before. And the near rays' checkerboard below High.
 bool the_cache_traces_1440ps_paths_at_4k() {
     bool ok = true;
@@ -1882,20 +1885,22 @@ bool the_cache_traces_1440ps_paths_at_4k() {
         const std::uint64_t stride = rt_sharc_stride(parts);
         return ((width + stride - 1u) / stride) * ((height + stride - 1u) / stride);
     };
-    ok &= expect(rt_sharc_stride(kRtPartsUltra) == 4u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 6u &&
+    ok &= expect(rt_sharc_stride(kRtPartsUltra) == 6u && rt_sharc_stride(kRtPartsHigh) == 6u && rt_sharc_stride(kRtPartsMedium) == 6u &&
                      rt_sharc_stride(kRtPartsLow) == 8u,
-                 "Ultra 1 in 16, High and Medium 1 in 36, Low 1 in 64");
+                 "Ultra, High and Medium 1 in 36, Low 1 in 64");
     ok &= expect(rt_sharc_stride(rt_parts_without(kRtPartsHigh, 2u)) == 8u, "no traced bounce: the cache at Low's rate");
     unsigned levels[kRtPartCount] = {3u, 3u, 4u, 3u, 3u, 3u};
     ok &= expect(rt_sharc_stride(rt_parts_of_levels(levels)) == 4u, "the bounce's own Ultra sets Ultra's rate");
     ok &= expect(paths(3840u, 2160u, kRtPartsHigh) == 230400u, "High's 4K traces 1440p's 230,400 cache paths a frame, as before");
-    ok &= expect(paths(3840u, 2160u, kRtPartsUltra) == 960u * 540u && paths(3840u, 2160u, kRtPartsLow) == 480u * 270u,
-                 "Ultra's 4K a path in 16 pixels, Low's in 64");
-    // The bounce light's rays: half the pixels a frame below Ultra, the reflections' below High, each by its own level.
+    ok &= expect(paths(3840u, 2160u, rt_parts_of_levels(levels)) == 960u * 540u && paths(3840u, 2160u, kRtPartsLow) == 480u * 270u,
+                 "the bounce at ultra: at 4K a path in 16 pixels, Low's in 64");
+    // The bounce light's rays: half the pixels a frame below its ultra level, the reflections' below High, each by its own level.
     for (const unsigned part : {2u, 3u}) {
         ok &= expect(rt_half_rays(kRtPartsLow, part) && rt_half_rays(kRtPartsMedium, part) && rt_half_rays(kRtPartsHigh, part) == (part == 2u) &&
-                         !rt_half_rays(kRtPartsUltra, part) && !rt_half_rays(rt_parts_without(kRtPartsLow, part), part),
-                     "half the pixels: the bounce light at Low to High, the reflections at Low and Medium, neither at Ultra or off");
+                         rt_half_rays(kRtPartsUltra, part) == (part == 2u) && !rt_half_rays(rt_parts_of_levels(levels), 2u) &&
+                         !rt_half_rays(rt_parts_without(kRtPartsLow, part), part),
+                     "half the pixels: the bounce light at Low to High and at the Ultra preset, the reflections at Low and Medium, neither at its "
+                     "own ultra or off");
     }
     return ok;
 }
@@ -4180,6 +4185,9 @@ bool the_quality_presets_set_each_part() {
         all_high &= level(high, part) == 3u && level(ultra, part) == 3u;
     }
     ok &= expect(all_medium && all_high, "Medium every part at medium; High and Ultra every part at high");
+    ok &= expect(rt_part_level(ultra, 0u) == 4u && rt_part_level(ultra, 1u) == 3u && rt_part_level(ultra, 2u) == 3u && rt_part_level(ultra, 3u) == 4u &&
+                     rt_part_level(ultra, 4u) == 3u && rt_part_level(ultra, 5u) == 4u,
+                 "Ultra: the sun, the reflections and the air at ultra; the lights, the bounce and the clear layer at high");
     ok &= expect((ultra & kRtPartsTwoRays) != 0u && (high & kRtPartsTwoRays) == 0u, "Ultra alone traces two reflection rays");
     ok &= expect(rt_parts_of_quality(4u) == 0u && rt_parts_of_quality(9u) == 0u && RtFrameInput{}.parts == high,
                  "past Ultra is no preset: no part traced (never Ultra in silence); a frame's own is High");
@@ -4198,7 +4206,8 @@ bool the_quality_presets_set_each_part() {
             ok &= expect(others, "a part taken off is off, the rest as they were");
         }
     }
-    ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsAllUltra && (high & kRtPartsAllUltra) == 0u, "Ultra sets every part's Ultra bit");
+    ok &= expect((ultra & kRtPartsAllUltra) == kRtPartsOfUltra && (high & kRtPartsAllUltra) == 0u,
+                 "Ultra sets the Ultra bits of the sun, the reflections and the air");
     {
         const unsigned custom[6] = {0u, 4u, 1u, 9u, 2u, 3u};
         const std::uint32_t parts = rt_parts_of_levels(custom);
@@ -5056,6 +5065,30 @@ bool a_mesh_without_normals_is_round_where_its_faces_are() {
     return ok;
 }
 
+// An object keeps its number while others before it in the list come, go and change places, and has it again when it comes
+// back; blocks alike of one object keep theirs in order; a new stage's objects take none that was given before.
+bool an_object_keeps_its_number_wherever_it_stands() {
+    galaxy::render::core::RtBlockNumbers numbers;
+    std::uint32_t serial = 0u;
+    const auto are = [&](std::vector<std::uint32_t> slots, std::uint32_t stage, const std::vector<std::uint32_t>& all) {
+        std::vector<NebulaFrameBlock> blocks(slots.size());
+        for (std::size_t b = 0; b < slots.size(); ++b) {
+            blocks[b].slot = slots[b];
+            blocks[b].camera = NEBULA_NONE32;
+        }
+        NebulaFrameList list{};
+        list.blocks = blocks.data();
+        list.block_count = static_cast<std::uint32_t>(blocks.size());
+        numbers.take(list, ++serial, stage);
+        return numbers.of == all;
+    };
+    bool ok = are({7u, 8u, 9u, 9u}, 1u, {0u, 1u, 2u, 3u});
+    ok &= are({5u, 9u, 8u, 9u}, 1u, {4u, 2u, 1u, 3u});  // one comes and one goes before them, two change places
+    ok &= are({8u, 9u, 9u, 7u, 5u}, 1u, {1u, 2u, 3u, 0u, 4u});  // and comes back
+    ok &= are({8u, 9u}, 2u, {5u, 6u});
+    return expect(ok, "an object keeps its number wherever it stands in the list");
+}
+
 // The game's level bias under 0 stays in every look for a sky's hand-drawn levels alone (material_block.h game_lod_bias): a
 // draw of any other category, water's among them, has none, whichever maps it reads and whatever else reads them.
 bool only_a_sky_keeps_the_games_bias() {
@@ -5096,6 +5129,7 @@ int main(int argc, char** argv) {
         return write_preset_map(argv[2]) ? 0 : 1;
     }
     bool ok = true;
+    ok &= an_object_keeps_its_number_wherever_it_stands();
     ok &= every_timed_pass_has_a_bucket();
     ok &= only_a_sky_keeps_the_games_bias();
     ok &= the_raster_names_list_items();

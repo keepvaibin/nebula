@@ -323,6 +323,34 @@ RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before,
     return motion;
 }
 
+void RtBlockNumbers::take(const NebulaFrameList& list, std::uint32_t serial, std::uint32_t stage) {
+    if (serial == serial_) {
+        return;  // the same list drawn again
+    }
+    serial_ = serial;
+    if (stage != stage_) {
+        stage_ = stage;
+        objects_.clear();
+    }
+    of.resize(list.block_count);
+    for (std::uint32_t b = 0; b < list.block_count; ++b) {
+        const NebulaFrameBlock& block = list.blocks[b];
+        const std::uint32_t role = block.camera < list.camera_count ? list.cameras[block.camera].role : NEBULA_CAMERA_ROLE_COUNT;
+        Object& object = objects_[rt_lamp_id(block.slot, block.joint_count, block.model, block.calc_mode | role << 8u)];
+        if (object.seen != serial) {
+            object.seen = serial;
+            object.taken = 0u;
+        }
+        if (object.taken == object.numbers.size()) {
+            object.numbers.push_back(next_++ % kCount);
+        }
+        of[b] = object.numbers[object.taken++];
+    }
+    if (serial % kKeptLists == 0u) {
+        std::erase_if(objects_, [&](const auto& object) { return object.second.seen + kKeptLists < serial; });
+    }
+}
+
 bool rt_view_held_since(const float (&began)[3][4], const RtFrameInput& in) noexcept {
     const float pixel = std::fabs(in.ray[0]);
     if (!(pixel > 0.0f) || !std::isfinite(pixel)) {
@@ -2438,7 +2466,8 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
                   (in.view & 7u) << kRtViewShift | (in.wide ? kRtWideScene : 0u) | (in.count_items ? kRtCountItems : 0u) |
                   (in.far_glow ? kRtFarGlow : 0u) | (sun && in.sun_both_ways ? kRtSunBothWays : 0u) | (in.no_glow ? kRtNoGlowLight : 0u) |
                   (in.long_gap ? kRtLongGap : 0u) | (rings_placed_ || rt_items_hold_water(in.items) ? kRtHasWater : 0u) |
-                  (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u) | (rt_items_hold_bubbles(in.items) ? kRtHasBubbles : 0u);
+                  (rt_items_hold_paint(in.items) ? kRtHasPaint : 0u) | (rt_items_hold_bubbles(in.items) ? kRtHasBubbles : 0u) |
+                  (in.pass_counts ? kRtPassCounts : 0u);
     fc.more[3] = in.parts;
     fc.clip[0] = in.clip[0];
     fc.clip[1] = in.clip[1];

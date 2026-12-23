@@ -835,8 +835,8 @@ bool transmit_tells_its_pixels_apart_first() {
 }
 
 // A look's leg walks the blended instances once (rt_shade.hlsli rt_look_shells_met): its shells and, where the leg
-// asks for it, its nearest water face by rt_water_nearest's own test, the shells' walk cut short only when no water is
-// wanted. Walked once for the shells and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's
+// asks for it, its nearest water face by rt_water_nearest's own test, the nearest shells kept (the walk goes to
+// its end). Walked once for the shells and again for the water, Freezeflame's clear pass took 48 ms a frame on Apple's
 // M6 at 2560x1440, 42 in one walk.
 bool a_look_walks_the_blended_once() {
     const std::string text = shader("rt_shade.hlsli");
@@ -844,8 +844,8 @@ bool a_look_walks_the_blended_once() {
     const std::string met = body(text, "RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water_wanted, float water_from)");
     ok &= expect(holds(met, "if (water_wanted && at_t >= water_from && at_t < s.w_t && rt_water_candidate(item, origin, dir, at_t)) {"),
                  "the nearest water face by rt_water_nearest's test, from its start");
-    ok &= expect(holds(met, "if (++s.n == kLookShellsMost && !water_wanted) {\n            query.Abort();"),
-                 "the walk stops at the shells' most only where no water is wanted");
+    ok &= expect(holds(met, "if (!(at_t < s.t[slot])) {") && !holds(met, "query.Abort();"),
+                 "the shells kept are the nearest, whatever order the walk offers them in");
     ok &= expect(holds(body(text, "bool rt_water_nearest(float3 origin"), "if (!rt_water_candidate(candidate, origin, dir, at_t)) {"),
                  "rt_water_nearest takes the same faces");
     const std::string look = body(text, "RtLook rt_look(float3 from");
@@ -2149,6 +2149,30 @@ bool every_history_forgets_by_one_rule() {
     return ok & expect(holds(frame, "static const uint kLongGap = 1u << 25u;") && holds(walk.str(), "kRtLongGap = 1u << 25u;"), "the long gap's bit on both sides");
 }
 
+// Whether a value is a number is asked of its bits (rt_safe.hlsli rt_is_finite): dxc's fast math may take isfinite, isnan and isinf for
+// answered and leave them out, and what a pass keeps for the next frame then keeps a NaN for good, a spot that never goes.
+bool a_number_is_told_by_its_bits() {
+    bool ok = true;
+    std::size_t read = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(g_root + "/runtime/shaders")) {
+        const std::string kind = entry.path().extension().string();
+        if (!entry.is_regular_file() || (kind != ".hlsl" && kind != ".hlsli")) {
+            continue;
+        }
+        ++read;
+        std::ifstream in(entry.path(), std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            const std::string code = line.substr(0, line.find("//"));
+            for (const std::string ask : {"isfinite(", "isnan(", "isinf("}) {
+                const std::size_t at = code.find(ask);
+                ok &= expect(at == std::string::npos || (at > 0 && (code[at - 1] == '_' || std::isalnum(static_cast<unsigned char>(code[at - 1])))),
+                             (entry.path().filename().string() + ": " + ask + ") may be compiled away, rt_is_finite reads the bits").c_str());
+            }
+        }
+    }
+    return ok & expect(read > 60, "the shaders are read");
+}
+
 // What the clear layer averages is light (rt_clear.hlsl, rt_clear_time.hlsl): the tone is laid on the average, once.
 bool the_clear_layer_averages_light() {
     const std::string clear = shader("rt_clear.hlsl"), time = shader("rt_clear_time.hlsl"), filter = body(time, "void main(uint3 id"), put = body(time, "void put(");
@@ -2907,6 +2931,7 @@ int main(int argc, char** argv) {
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
+    ok &= a_number_is_told_by_its_bits();
     ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
     ok &= a_dull_mirror_takes_the_skys_light();

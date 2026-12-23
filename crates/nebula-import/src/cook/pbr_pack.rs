@@ -624,15 +624,6 @@ fn picture_lost(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, family: Fa
     map.is_none() && !flat && shows_pictures(family) && maps.iter().any(|f| pictures(laid, m, f.map, f.coord))
 }
 
-/// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
-/// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
-/// and `Fit::off` says how much that is. With `pictured` a map that is a picture (`pictures`) is always kept, as faintly as the
-/// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
-/// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
-fn colour_of(art: &Art, material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool) -> Colour {
-    colour_over(art, &[], material, level, over, based, lit, pictured, None)
-}
-
 /// `colour_over` for a material with dark paint on its corners (PAINT_DARK). A record that reads no corner colour holds
 /// the paint's mean as its own colour and loses the gains that take it out: the surface stands near black. So it is
 /// found again among the forms that read the corners' colour, and that one is taken where it is nearly as near its art.
@@ -663,7 +654,12 @@ struct FinishedMap<'a> {
 /// The place of a finished picture among a material's (map, coordinate) pairs.
 const MADE_PAIR: (u8, u8) = (u8::MAX, u8::MAX);
 
-/// `colour_of`; with `made` the one map is that picture.
+/// A material's art as a record holds it (ArtColour): one map of the mesh, the vertex colour or not, a gain and a base.
+/// The art's stages can mix more than one map; the record takes the map, and the form, that leave the least of it out,
+/// and `Fit::off` says how much that is. With `pictured` a map that is a picture (`pictures`) is always kept, as faintly as the
+/// game shows it (ArtColour::detail). `level` and `over`: CleanMaterial's. `based`: the record has room for a base.
+/// `lit`: a surface, which keeps its hue past white (Art::surface), and no light.
+/// With `made` the one map is that picture.
 #[allow(clippy::too_many_arguments)]
 fn colour_over(art: &Art, others: &[model_ir::MaterialIr], material: usize, level: f64, over: f64, based: bool, lit: bool, pictured: bool, made: Option<&FinishedMap>) -> Colour {
     colour_over_forms(art, others, material, level, over, based, lit, pictured, made, false)
@@ -1026,7 +1022,7 @@ fn slot_of(laid: &Laid, m: &model_ir::MaterialIr, (map, coord): (u8, u8)) -> u32
 
 /// The maps a record with corner tints may read (corner_tint.rs): a map its art fetches by a coordinate of the mesh, or
 /// none. What covers is read in the record's map, so a cut or blended surface keeps it; one that keeps a picture keeps a
-/// picture (colour_of).
+/// picture (colour_over).
 fn tint_choices(laid: &Laid, m: &model_ir::MaterialIr, split: &Split, one: &Made, pictured: bool) -> Vec<Option<(u8, u8)>> {
     let mut fetched = BTreeSet::new();
     split.art[..3].iter().for_each(|&id| split.full.maps(id, &mut fetched));
@@ -2118,45 +2114,6 @@ pub(super) mod tests {
         Ok(made_of(model, laid, tables, &Written::default())?.0.into_iter().map(named).collect())
     }
 
-    /// The materials of a folder of the game's models (NEBULA_MODELS) whose record takes another form because of the colour the nearest
-    /// one adds (FIT_STAIN): both, with what they are off by.
-    #[test]
-    #[ignore = "NEBULA_MODELS names the models' folder"]
-    fn which_records_a_stain_decides() {
-        let folder = std::env::var_os("NEBULA_MODELS").expect("NEBULA_MODELS");
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl" || e == "bmd")).collect();
-        files.sort();
-        // NEBULA_ONLY: words, a comma between; every record of the models whose names hold one is told, changed or not.
-        let only: Vec<String> = std::env::var("NEBULA_ONLY").map(|w| w.split(',').map(str::to_owned).collect()).unwrap_or_default();
-        files.retain(|p| only.is_empty() || only.iter().any(|w| p.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase().contains(w.as_str())));
-        let tables = super::super::census_invariants::shipped().unwrap();
-        let (next, told) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
-        std::thread::scope(|scope| {
-            for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
-                scope.spawn(|| while let Some(file) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let model = file.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
-                    let Some(ir) = hit_record::twins_read(&std::fs::read(file).unwrap()) else { continue };
-                    let laid = Laid::new(&ir).unwrap();
-                    FORMS.with(|f| f.borrow_mut().clear());
-                    if let Err(why) = made_of(&model, &laid, &tables, &Written::default()) {
-                        told.lock().unwrap().push(format!("{model}\tNOT MADE: stain {why:#}"));
-                    }
-                    // The faint forms of a material are a choice of their own (its map kept at a strength).
-                    FORMS.with(|f| for forms in f.borrow().split(|t| t.0.is_empty()).flat_map(|t| t.chunk_by(|a, b| a.0 == b.0)).filter(|t| !t.is_empty()) {
-                        let least = |cost: &dyn Fn(&Tried) -> f64| forms.iter().fold(&forms[0], |a, t| if cost(t) < cost(a) { t } else { a });
-                        let (old, new) = (least(&|t| t.2), least(&|t| t.2 + FIT_STAIN * t.3));
-                        if old != new || !only.is_empty() {
-                            told.lock().unwrap().push(format!("{model}/{}\toff {:.3} stain {:.3} {:?} {:.2?} {:.2?} -> off {:.3} stain {:.3} {:?} {:.2?} {:.2?}", old.0, old.2, old.3.min(99.0), old.1, old.4.gain, old.4.base, new.2, new.3, new.1, new.4.gain, new.4.base));
-                        }
-                    });
-                });
-            }
-        });
-        let mut told = told.into_inner().unwrap();
-        told.sort();
-        println!("{} records\n{}", told.len(), told.join("\n"));
-    }
-
     /// Freezeflame's lake (55 77 92, four times), its islands (40 38 122, twice) and its slide (202 253 254 less a half): each
     /// ice its own colour, never one blue for all.
     #[test]
@@ -2497,7 +2454,7 @@ pub(super) mod tests {
             let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
             let m = &ir.materials[0];
             let split = art_split::split(m).unwrap();
-            let made = |pictured: bool| colour_of(&Art { laid: &laid, m, split: &split }, 0, 0.0, 1.0, true, true, pictured);
+            let made = |pictured: bool| colour_over(&Art { laid: &laid, m, split: &split }, &[], 0, 0.0, 1.0, true, true, pictured, None);
             let (by_fit, by_rule) = (made(false), made(true));
             assert_eq!(by_fit.slot & NO_TEXTURE, NO_TEXTURE, "the fit alone leaves it out: {:?}", by_fit.fit);
             assert_eq!(by_rule.slot & NO_TEXTURE != NO_TEXTURE, kept, "{:?}", by_rule.fit);

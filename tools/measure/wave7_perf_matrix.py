@@ -132,8 +132,8 @@ def setting_of(config: Config, name: str, default: str = "") -> str:
     return next((v.split("=", 1)[1] for v in _ALWAYS + config.settings if v.split("=", 1)[0] == name), default)
 
 
-# render_config.h kRtPresetLevels (version 1), each part's level by its name in the tracer's parts line.
-PRESET_LEVELS = {"low": ("medium", "low", "low", "low", "low", "off"), "medium": ("medium",) * 6, "high": ("high",) * 6, "ultra": ("ultra",) * 6}
+# render_config.h kRtPresetLevels (version 2), each part's level by its name in the tracer's parts line.
+PRESET_LEVELS = {"low": ("medium", "low", "low", "low", "low", "off"), "medium": ("medium",) * 6, "high": ("high",) * 6, "ultra": ("ultra", "high", "high", "ultra", "high", "ultra")}
 
 
 def preset_asked(config: Config) -> str:
@@ -203,7 +203,7 @@ def window_flags(states: dict, config: Config) -> list:
         parts = (preset,)
         if not found or any(f.lower() not in parts for f in found):
             flags.append(f"preset: the log says {'; '.join(found) or 'nothing'} in the window, asked for {preset}")
-        # A named preset runs its own row of the table (render_config.h kRtPresetLevels): every part at its level.
+        # A named preset runs its own row of the table (render_config.h kRtPresetLevels): each part at its level.
         want = PRESET_LEVELS.get(preset)
         for said in states["parts"]:
             if want and said["levels"] != list(want):

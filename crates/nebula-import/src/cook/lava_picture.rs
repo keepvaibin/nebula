@@ -12,7 +12,7 @@
 //! rgb: the light over the light its row sets, in LIGHT_MOST-ths. Alpha: the height, 255 the plates, low the melt in the cracks.
 
 use super::art_split::Split;
-use super::debake::V3;
+use super::debake::{luma, srgb_to_linear, V3};
 use super::debake_map::{Art, Laid, Picture};
 
 /// A place's light is its colour times this power of its brightness, less one: how much further apart its lines and its
@@ -46,16 +46,8 @@ pub struct LavaPicture {
     pub texels: Vec<[u8; 4]>,
 }
 
-fn linear(v: f64) -> f64 {
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-}
-
 fn encoded(v: f64) -> f64 {
     if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
-}
-
-fn luma(c: [f64; 3]) -> f64 {
-    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
 /// A texel's place along one way, wrapped (0 clamp, 1 repeat, 2 mirror).
@@ -159,7 +151,7 @@ fn drawn_mean(art: &Art, material: usize) -> V3 {
     let mut sum = [0.0; 3];
     for (shape, at) in &points {
         let shown = art.show(*shape, at, false);
-        (0..3).for_each(|c| sum[c] += linear(shown[c].clamp(0.0, 1.0)) / points.len() as f64);
+        (0..3).for_each(|c| sum[c] += srgb_to_linear(shown[c].clamp(0.0, 1.0)) / points.len() as f64);
     }
     sum
 }
@@ -174,7 +166,7 @@ pub fn of(laid: &Laid, material: usize, split: &Split, base: Option<u8>) -> Lava
     for y in 0..size[1] {
         for x in 0..size[0] {
             let at = smooth(own, [(x as f64 + 0.5) / size[0] as f64, (y as f64 + 0.5) / size[1] as f64], wrap);
-            light.push([linear(at[0]), linear(at[1]), linear(at[2])]);
+            light.push([srgb_to_linear(at[0]), srgb_to_linear(at[1]), srgb_to_linear(at[2])]);
         }
     }
     of_colours(size, &light, drawn).map_or_else(|| plain(drawn), |texels| LavaPicture { size: size.map(|v| v as u32), texels })
@@ -193,13 +185,13 @@ mod tests {
             3..=5 => [0.45, 0.02, 0.0],
             _ => [0.7, 0.08, 0.0],
         };
-        ([64, 64], (0..64 * 64).map(|n| colour(n).map(linear)).collect())
+        ([64, 64], (0..64 * 64).map(|n| colour(n).map(srgb_to_linear)).collect())
     }
 
     const DRAWN: V3 = [0.5, 0.09, 0.01];
     /// Of what the game draws, 1 all of it.
     fn mean_light(texels: &[[u8; 4]]) -> f64 {
-        texels.iter().map(|t| luma([t[0], t[1], t[2]].map(|v| linear(f64::from(v) / 255.0)))).sum::<f64>() / texels.len() as f64 * LIGHT_MOST / WHITE / luma(DRAWN)
+        texels.iter().map(|t| luma([t[0], t[1], t[2]].map(|v| srgb_to_linear(f64::from(v) / 255.0)))).sum::<f64>() / texels.len() as f64 * LIGHT_MOST / WHITE / luma(DRAWN)
     }
 
     /// The light is the art's in the mean, its lines further over its middle, and every smaller level gives the same: a pool far off is
@@ -208,7 +200,7 @@ mod tests {
     fn a_pool_gives_one_light_near_and_far() {
         let (size, colours) = painted();
         let texels = of_colours(size, &colours, DRAWN).unwrap();
-        let light = |x: usize| luma([0, 1, 2].map(|c| linear(f64::from(texels[x][c]) / 255.0)));
+        let light = |x: usize| luma([0, 1, 2].map(|c| srgb_to_linear(f64::from(texels[x][c]) / 255.0)));
         let ratio = light(0) / light(2);
         let game = luma(colours[0]) / luma(colours[2]);
         assert!(ratio > 1.8 * game && ratio < 6.0 * game, "the lines give {ratio:.1} times the middle's light, the game's {game:.1}");
@@ -239,7 +231,7 @@ mod tests {
     #[test]
     fn the_mean_colour_is_the_games() {
         let (size, colours) = painted();
-        let mean = |t: &[[u8; 4]]| -> V3 { std::array::from_fn(|c| t.iter().map(|t| linear(f64::from(t[c]) / 255.0)).sum::<f64>() / t.len() as f64 * LIGHT_MOST / WHITE) };
+        let mean = |t: &[[u8; 4]]| -> V3 { std::array::from_fn(|c| t.iter().map(|t| srgb_to_linear(f64::from(t[c]) / 255.0)).sum::<f64>() / t.len() as f64 * LIGHT_MOST / WHITE) };
         let right = |t: &[[u8; 4]], drawn: V3| (0..3).all(|c| (mean(t)[c] - drawn[c]).abs() < 0.2 * drawn[c].max(0.05));
         for drawn in [DRAWN, [0.5, 0.25, 0.02], [0.3, 0.1, 0.1]] {
             let texels = of_colours(size, &colours, drawn).unwrap();
@@ -262,49 +254,5 @@ mod tests {
         let shader = include_str!("../../../../runtime/shaders/rt/rt_thick_lava.hlsli");
         assert!(shader.contains(&format!("kLavaShown = {SHOWN:.1}f;")));
         assert!(!shader.contains(&format!("kLavaShown = {:.1}f;", SHOWN * 2.0)));
-    }
-
-    /// Every lava's picture from the game's own models, beside the drawn art, for the eye: MODEL-MATERIAL.ppm (its light, white at
-    /// one and a half times the screen's, and its height), and a line each: the mean the game draws and the picture's, their
-    /// ratio, and the picture's tenth, middle and brightest hundredth.
-    #[test]
-    #[ignore = "NEBULA_MODELS names the models' folder and NEBULA_LAVA the folder it writes"]
-    fn every_lava_is_drawn() {
-        let (Some(folder), Some(out)) = (std::env::var_os("NEBULA_MODELS"), std::env::var_os("NEBULA_LAVA")) else { panic!("NEBULA_MODELS and NEBULA_LAVA") };
-        let tables = super::super::census_invariants::shipped().unwrap();
-        let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bdl")).collect();
-        files.sort();
-        for path in files {
-            let model = path.file_stem().unwrap().to_str().unwrap().to_ascii_lowercase();
-            let Ok(ir) = super::super::hit_record::twins_read(&std::fs::read(&path).unwrap()).ok_or(()) else { continue };
-            let Ok(laid) = Laid::new(&ir) else { continue };
-            for (i, m) in ir.materials.iter().enumerate() {
-                let Ok(split) = super::super::art_split::split(m) else { continue };
-                let (signature, _) = laid.signature(m, &split);
-                let Some(row) = tables.materials.row(signature, &model, &m.name) else { continue };
-                if row.substance != "lava" || model.ends_with("bloom") {
-                    continue;
-                }
-                let base = super::super::rt_measure::base_coordinate(m);
-                let map = m.stages.iter().find(|s| s.map != 0xFF && s.coord + 1 == base).map_or(0, |s| s.map);
-                let p = of(&laid, i, &split, Some(map));
-                let drawn = drawn_mean(&Art { laid: &laid, m, split: &split }, i);
-                let at = |c: usize| {
-                    let mut all: Vec<f64> = p.texels.iter().map(|t| linear(f64::from(t[c]) / 255.0) * LIGHT_MOST / WHITE).collect();
-                    all.sort_by(f64::total_cmp);
-                    [all.iter().sum::<f64>() / all.len() as f64, all[all.len() / 10], all[all.len() / 2], all[all.len() * 99 / 100]]
-                };
-                let (red, green, blue) = (at(0), at(1), at(2));
-                let of = |n: usize| [red[n], green[n], blue[n]];
-                println!("LAVA\t{model}/{}\t{:.3?}\t{:.3?}\t{:.2}\t{:.3?}\t{:.3?}\t{:.3?}\t{}", m.name, drawn, of(0), luma(of(0)) / luma(drawn).max(1e-6), of(1), of(2), of(3), p.size[0]);
-                let mut ppm = format!("P6 {} {} 255\n", p.size[0] * 2, p.size[1]).into_bytes();
-                for row in p.texels.chunks(p.size[0] as usize) {
-                    let shown = |v: u8| (encoded((linear(f64::from(v) / 255.0) * LIGHT_MOST / WHITE / 1.5).min(1.0)) * 255.0) as u8;
-                    row.iter().for_each(|t| ppm.extend([shown(t[0]), shown(t[1]), shown(t[2])]));
-                    row.iter().for_each(|t| ppm.extend([t[3]; 3]));
-                }
-                std::fs::write(std::path::Path::new(&out).join(format!("{model}-{}.ppm", m.name.replace([':', '(', ')'], "_"))), ppm).unwrap();
-            }
-        }
     }
 }

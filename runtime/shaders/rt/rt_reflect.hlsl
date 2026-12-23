@@ -203,12 +203,14 @@ void reflect_at(uint2 px, int2 size) {
     const bool lamps_shine = (g_pass.z & 4u) != 0u && rt_part(kPartLights) >= 2u;  // their highlights are there (rt_lights.hlsl)
     float roughness;
     float3 lobe_weight;
-    mirror_choose(made, shares, shares.coat > 0.0f ? rt_sample(px, g_more.y, kSampleCoat).x : 0.0f, roughness, lobe_weight);
+    // The blue noise's slice: on the checkerboard by the frames the pixel is traced on (rt_indirect.hlsl).
+    const uint slice_frame = (g_pass.z & 8u) != 0u ? g_more.y >> 1u : g_more.y;
+    mirror_choose(made, shares, shares.coat > 0.0f ? rt_sample(px, slice_frame, kSampleCoat).x : 0.0f, roughness, lobe_weight);
     // A direction of the lobe, as often as the surface sends light along it (rt_ggx_way): with one ray a pixel the
     // estimate is the lobe's mean.
     float3 dir = reflect(look, n);
     if (roughness >= 0.03f) {
-        dir = rt_ggx_way(n, -look, s.normal, roughness * roughness, kLobeDraws, rt_sample(px, g_more.y, kSampleReflect), seed);
+        dir = rt_ggx_way(n, -look, s.normal, roughness * roughness, kLobeDraws, rt_sample(px, slice_frame, kSampleReflect), seed);
     }
     if (dot(dir, s.normal) <= kReflectLift) {
         // The mirror's own under the geometric surface (a smooth normal far off it): laid along the face, lifted
