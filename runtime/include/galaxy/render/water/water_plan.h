@@ -157,8 +157,8 @@ inline constexpr float kFallStrandWay = 18.0f;  // rt_waves.hlsli kFallStrand
 inline constexpr Vec3 kSeaAbsorb{0.340f / 0.0565f, 1.0f, 0.038f / 0.0565f};
 inline constexpr Vec3 kLagoonAbsorb{0.340f / 0.0565f, 1.0f, 0.024f / 0.0565f};
 inline constexpr Vec3 kClearDeep{0.012f, 0.40f, 0.40f};
-inline constexpr float kSandAlbedo = 0.4f, kLagoonDepth = 5.0f;  // metres
-inline constexpr Vec3 kLagoonDeep{0.01335f, 0.2273f, 0.2273f};
+inline constexpr float kSandAlbedo = 0.6f, kLagoonDepth = 5.0f;  // metres
+inline constexpr Vec3 kLagoonDeep{0.02002f, 0.3410f, 0.3410f};
 inline constexpr std::array<WaterOptics, 5> kWaterOptics{{
     {kSeaAbsorb, 1.0f, kClearDeep, 8.0f, 0.070f, 0.020f},
     {kLagoonAbsorb, 1.0f, kLagoonDeep, 8.0f, 0.090f, 0.020f},
