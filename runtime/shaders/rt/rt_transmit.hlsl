@@ -687,6 +687,68 @@ float3 sun_on_surface(int2 px) {
 // draw's culling reads it): the neighbouring front faces of a bevelled ridge, met at once by a ray just inside, are
 // passed. Taken for its exit, such a face gave a way inside of about 0 and the stone none of its own light: black comb
 // stripes along every bevel (Space Junk's octagonal tube and its pull-star crystal, RTAAA-025).
+// The sheets in a slab of ice (rt_ice.hlsli: cracks) that the walk's own ray passes on its way to the far wall, kept as it finds that
+// wall: no ray of their own.
+struct IceSheets {
+    bool sought;
+    uint n;
+    uint item[kIceSheetsMost], triangle_[kIceSheetsMost];
+    float far_[kIceSheetsMost];
+};
+static IceSheets g_sheets = (IceSheets)0;
+bool ice_sheet(uint item) {
+    const uint at = g_at.x + item * kItemBytes;
+    return (g_items.Load(at + 44u) & 255u) == kClassGlass && ice_by_index(rt_clear_ior(at));
+}
+void ice_sheet_keep(uint item, uint triangle_, float far_) {
+    uint k = g_sheets.n;
+    if (k == kIceSheetsMost) {  // the farthest gives way
+        k = 0u;
+        [unroll] for (uint o = 1u; o < kIceSheetsMost; ++o) {
+            k = g_sheets.far_[o] > g_sheets.far_[k] ? o : k;
+        }
+        if (g_sheets.far_[k] <= far_) {
+            return;
+        }
+    } else {
+        ++g_sheets.n;
+    }
+    g_sheets.item[k] = item;
+    g_sheets.triangle_[k] = triangle_;
+    g_sheets.far_[k] = far_;
+}
+// What they send back of the sky and what they let through, for a look along `dir` in ice under a skin of normal `skin`, as far as
+// `reach`: nearest first.
+float3 ice_sheets(float3 dir, float3 skin, float reach, float3 lit, out float passes) {
+    float3 light = float3(0.0f, 0.0f, 0.0f);
+    passes = 1.0f;
+    float from_t = 0.0f;
+    [loop] for (uint turn = 0u; turn < g_sheets.n; ++turn) {
+        uint k = kIceSheetsMost;
+        [unroll] for (uint o = 0u; o < kIceSheetsMost; ++o) {
+            if (o < g_sheets.n && g_sheets.far_[o] > from_t && g_sheets.far_[o] < reach && (k == kIceSheetsMost || g_sheets.far_[o] < g_sheets.far_[min(k, kIceSheetsMost - 1u)])) {
+                k = o;
+            }
+        }
+        if (k == kIceSheetsMost) {
+            break;
+        }
+        from_t = g_sheets.far_[k];
+        const uint at = g_at.x + g_sheets.item[k] * kItemBytes;
+        float3 place[3];
+        if (!triangle_corners_eye(RT_WIDE(g_items, at), RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_sheets.triangle_[k], place)) {
+            continue;
+        }
+        const float3 face = rt_safe_normalize(cross(place[1] - place[0], place[2] - place[0]), skin);
+        const float share = ice_sheet_share(saturate(abs(dot(face, dir))));
+        const float3 back = reflect(dir, face), leaves = refract(back, -skin, kIceIndex);
+        const float3 toward = dot(back, skin) > 0.0f && dot(leaves, leaves) > 0.0f ? leaves : back;
+        const float white = ice_sheet_lit(dot(face, rt_sun_about(skin)));
+        light += passes * (share * rt_sky_picture(toward) + white * lit * kIceSheetHue) * ice_dye(kIceSheetDye * from_t);
+        passes *= (1.0f - share) * (1.0f - white);
+    }
+    return light;
+}
 bool own_face(uint self, float3 from, float3 dir, float least, float reach, out uint triangle_, out float2 where_, out float far_,
               bool exit_only) {
     triangle_ = 0u;
@@ -703,8 +765,13 @@ bool own_face(uint self, float3 from, float3 dir, float least, float reach, out 
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     while (query.Proceed()) {
-        if (rt_hit_item(query.CandidateInstanceID()) == self && !(exit_only && query.CandidateTriangleFrontFace())) {
-            query.CommitNonOpaqueTriangleHit();
+        const uint met = rt_hit_item(query.CandidateInstanceID());
+        if (met == self) {
+            if (!(exit_only && query.CandidateTriangleFrontFace())) {
+                query.CommitNonOpaqueTriangleHit();
+            }
+        } else if (g_sheets.sought && ice_sheet(met)) {
+            ice_sheet_keep(met, query.CandidatePrimitiveIndex(), query.CandidateTriangleRayT());
         }
     }
     if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
@@ -757,6 +824,13 @@ static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 // stage lays on a white thing, half as much again through a facet that looks down and half as little through one that looks up: the light
 // comes in from above and leaves the stone below, so its upper facets are clear and its lower ones hold its hue.
 static const float kGemShine = 1.2f;
+// What a cut stone holds stands in the light that comes into the stone, white as the light on its own body: at least this much of what the
+// stage lays on a white thing. By the room's light alone a white mushroom in a crystal of the dark room was grey.
+static const float kGemHeld = 2.5f;
+// A clear stone's hue is its own over any ground: kGemOwnHue of what comes through takes the stone's hue at the brightness it has (by the
+// filter alone gold behind a blue stone came through yellow-green, a white sky behind a green one blue-grey), and where it is dark behind,
+// the light in the stone stands in its facets, kGemLeast of it (over a dark planet they were black).
+static const float kGemOwnHue = 0.7f, kGemLeast = 0.6f;
 static const float kGemClearMost = 0.3f;  // the most body of a clear stone (rt_records.h kRtGemClear); a dyed one has more
 // Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
 // every facet of one side was as bright as the next, and a crystal in a dark place stood as one even block (Star Festival's).
@@ -1419,6 +1493,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 continue;
             }
         }
+        const float3 went_in = dir;
         float3 seen = float3(0.0f, 0.0f, 0.0f);
         bool deep = false;       // water: no bed, the way endless
         bool deep_test = false;  // water: the last look meeting nothing is deep water
@@ -1467,6 +1542,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 const float least = !sheet && segment == 0u && phase == kStepFirst ? kOwnLeastSkins * s.skin : 0.0f;
                 // A code-drawn water (a sea, a pool, a river: traced by its rings) seen from the air is one open sheet: nothing of its own
                 // stands under it.
+                g_sheets.sought = kMeetsGlass && ice && segment == 0u;
                 if (!open_sheet && !sheet) {
                     own_met = own_face(self, own_from, dir, least, own_reach, own_triangle, own_where, own_far,
                                        kMeetsGlass && way_kind == kWayBody);
@@ -1503,6 +1579,8 @@ void transmit_pixel(uint3 id, bool lone) {
             const bool solid = first && (way_kind == kWayWater || own_met);
             const float3 look_from = first && way_kind == kWayWater ? above
                                      : kMeetsGlass && way_kind == kWayBody && !solid ? from + out_normal * s.skin
+                                     // A pane's from a skin before it, where nothing solid is: a bar two units behind it was passed.
+                                     : kMeetsGlass && way_kind == kWayWalls && first && segment == 0u && !fall && !foam ? s.at - look * s.skin
                                                                       : from;
             const float look_reach = dyed && solid ? 0.0f
                                      : !solid || !own_met ? kSeenReach
@@ -1530,7 +1608,11 @@ void transmit_pixel(uint3 id, bool lone) {
                 g_bubble_from = way_kind == kWayWater && q_solid && all(q_from == above) ? s.skin / max(-dot(q_dir, n), 1e-4f) : 0.0f;
                 g_bubble_water = way_kind == kWayWater;
                 g_bubble_seek = g_bubble_water || !rt_item_is_bubble(at);
+                // Through a pane or a stone the eye sees what the game draws there: a box whose near faces are culled shows its inside
+                // (the last fight's blocks: a green lid the game never draws lay over the lit bars).
+                g_ray_cull = kMeetsGlass && !water && !water_body ? RAY_FLAG_CULL_BACK_FACING_TRIANGLES : RAY_FLAG_NONE;
                 const TransmitLook got = transmit_look(q_from, q_dir, q_reach, cone, q_solid, q_waters);
+                g_ray_cull = RAY_FLAG_NONE;
                 g_bubble_from = 0.0f;
                 g_bubble_water = false;
                 g_bubble_seek = false;
@@ -1791,6 +1873,9 @@ void transmit_pixel(uint3 id, bool lone) {
                     bed_sun_way(last.l.h, up, toward, lit_depth, sun_from, sun_reach);
                 } else {
                     o = transmit_light(last.l.h, true, lit);
+                    if (kMeetsGlass && before < 1.0f) {
+                        o = max(o, kGemHeld * rt_lum(max(g_sun_light.rgb, 0.0f) + max(g_sky_light.rgb, 0.0f)));
+                    }
                     options |= rt_gem_solid(g_at.x + last.l.h.item * kItemBytes) ? kRtShadeMirrorGiven : 0u;  // its mirror: rt_studio below
                     toward = rt_sun_about(last.l.h.ns);
                     sun_ray = rt_sun_traced() && rt_hit_facing(last.l.h) > 0.0f;
@@ -1859,6 +1944,10 @@ void transmit_pixel(uint3 id, bool lone) {
                 if (rt_gem_solid(g_at.x + last.l.h.item * kItemBytes)) {
                     const float facet = saturate(dot(last.l.h.ns, last.l.h.view));
                     seen += last.l.tint * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns) * (0.08f + 0.92f * pow(1.0f - facet, 5.0f));
+                } else if (kMeetsGlass && !water && !water_body && last.l.h.metal > 0.5f) {
+                    // A polished metal in glass mirrors the light every polished stone is shown in: by the even light about it alone
+                    // the gold star in its ball was flat orange paint.
+                    seen += last.l.tint * rt_lin(last.l.h.base) * rt_studio(reflect(-last.l.h.view, last.l.h.ns), last.l.h.ns) * (1.0f - smoothstep(0.2f, 0.5f, last.l.h.roughness));
                 }
                 if (bed) {
                     seen *= net;
@@ -1967,7 +2056,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // A slab's is clear to its far wall, tinted by the way alone: its milky light lies in its facets (rt_clear.hlsl).
             const bool ice_own = ice && gem_body < kIcePainted;
             // A cut stone's way counts once over, long or short: one tint for every crystal, whatever its size.
-            const float way = crystal ? body_thick * (trapped ? kGemTurned : before) : inside;
+            const float way = crystal ? body_thick * (trapped && gem_body < kGemClearMost ? kGemTurned : before) : inside;
             const float3 placed_cast = colour * saturate(placement);
             const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
             // A stone of no hue is clear and sends back nothing: the grey shell of a fading Star Bit hid the blue one inside it.
@@ -1977,7 +2066,8 @@ void transmit_pixel(uint3 id, bool lone) {
             const float rim = crystal && gem_body < kGemClearMost ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
             const float scatter_w = ice_own || hueless ? 0.0f : rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
-            const float3 cast = crystal ? gem_hue(placed_cast) : colour;
+            // A dyed stone (a Star Bit) has its own colour as it is: made pure, its blue was violet.
+            const float3 cast = crystal && gem_body < kGemClearMost ? gem_hue(placed_cast) : crystal ? placed_cast : colour;
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
                                  body_thick * kGlassTint;
             // The stone's own light: its albedo (the art's colour at the pixel, or its record's: rt_clear_body_art) times
@@ -1997,10 +2087,19 @@ void transmit_pixel(uint3 id, bool lone) {
 #endif
             // The share scattered is taken from the way straight through (the single-scatter albedo's split): by adding
             // it over what passed whole, a clear cut crystal took a milky veil over the thing it holds.
+            float3 sheets = float3(0.0f, 0.0f, 0.0f);
+            float past_sheets = 1.0f;
             if (ice_own) {
+                sheets = ice_sheets(went_in, n_eye, inside, ice_light(sun_v, max(g_sun_light.rgb, 0.0f), rt_sky_mean(), dot(n_eye, rt_sun_about(n_eye))), past_sheets);
                 share = ice_lit_kept(way);  // how much of the light in its facets stands before what is seen (rt_clear.hlsl)
             }
-            const float3 passed = lerp(behind * (ice_own ? ice_dye(way) : exp(-sigma * way)), own, scatter_w);
+
+            float3 passed = sheets + past_sheets * lerp(behind * (ice_own ? ice_dye(way) : exp(-sigma * way)), own, scatter_w);
+            if (crystal && !hueless && gem_body < kGemClearMost) {
+                const float held = 1.0f - exp(-way / body_thick), least = kGemLeast * held * rt_lum(own);
+                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), kGemOwnHue * held);
+                passed += kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
+            }
             if (colours == 3u) {
                 t[c] = passed[c];
             } else {

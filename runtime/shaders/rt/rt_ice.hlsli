@@ -186,6 +186,28 @@ inline float ice_crack(float picture) {
     const float light = saturate((picture - 0.2f) * 5.0f);
     return kIceCrack * light * light * (3.0f - 2.0f * light);
 }
+// ---- The sheets in it (Ice02_v: the long splinters the game draws in a slab): cracks, each a gap of air between two faces of ice. At a
+// steep look a crack is clear; past the angle at which ice turns light back whole (49.8 degrees) it is a mirror. `c` the look's cosine
+// to it, in the ice.
+static const uint kIceSheetsMost = 4u;      // of them on a look, the nearest
+static const float kIceSheetFrost = 0.08f;  // what a crack's frosted faces send back at any angle
+static const float kIceSheetLit = 0.8f;    // and of the light on them, one that faces the sun: every splinter as bright as it is turned
+static const float kIceSheetDye = 0.3f;     // of the way to it, as the ice dyes what lies in it: light stands in it, not behind it
+static const float3 kIceSheetHue = float3(0.42f, 0.95f, 1.0f);  // and of that light: the pale cyan of the game's splinters
+inline float ice_sheet_share(float c) {
+    const float out2 = 1.0f - kIceIndex * kIceIndex * (1.0f - c * c);  // the cosine in the air, squared
+    if (out2 <= 0.0f) {
+        return 1.0f;
+    }
+    const float o = sqrt(out2);
+    const float s = (kIceIndex * c - o) / (kIceIndex * c + o), p = (c - kIceIndex * o) / (c + kIceIndex * o);
+    const float f = 0.5f * (s * s + p * p);
+    return max(2.0f * f / (1.0f + f), kIceSheetFrost);  // both its faces, again and again between them
+}
+inline float ice_sheet_lit(float toward) {  // `toward` the cosine of its face to the sun, from either side
+    const float c = saturate(abs(toward));
+    return kIceSheetLit * (0.05f + 0.95f * c * c * c * c);
+}
 // The skin over streaks: `rise` how fast the level grows over the face, a unit.
 inline float3 ice_streaked(float3 normal, float3 rise) {
     const float3 lean = rise * kIceStreakRise;
