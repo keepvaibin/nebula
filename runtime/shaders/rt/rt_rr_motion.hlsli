@@ -79,8 +79,9 @@ float rr_mirror_share(float roughness) {
 
 // A rough face sends one ray of its lobe a frame, and beside a ray that met a wall at 80 stands one that met nothing: by each
 // ray's own length the picture's motion jumped from pixel to pixel. So what the rays near a pixel met is taken together, the
-// more the wider the lobe: not at all under kRrLobeLeast, whole from kRrLobeWhole.
-static const float kRrLobeLeast = 0.25f, kRrLobeWhole = 0.35f;
+// more the wider the lobe: not at all under kRrLobeLeast, whole from kRrLobeWhole. Polished brass (0.25) is far past both: with its own
+// ray's length and motion at each pixel, the denoiser fetched every pixel's past from another place, and the metal kept single bright dots.
+static const float kRrLobeLeast = 0.06f, kRrLobeWhole = 0.15f;
 float rr_lobe_held(float roughness) {
     return smoothstep(kRrLobeLeast, kRrLobeWhole, roughness);
 }
