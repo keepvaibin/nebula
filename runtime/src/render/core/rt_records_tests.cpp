@@ -1580,6 +1580,15 @@ void the_near_hull() {
     other = sheen;
     other.volume = 0.0;
     expect(!rt_near_hull(walls, other), "a flat sheet has no near side");
+    // Gateway's bell, its sheen and its inner wall (heavensdoorinsidecage).
+    const RtHull bell{{-274.0f, 0.0f, -274.0f}, {275.0f, 700.0f, 275.0f}, 3360u, 4.6e7};
+    RtHull inner{{-256.0f, 6.0f, -256.0f}, {256.0f, 646.0f, 256.0f}, 816u, 3.4e7};
+    expect(rt_inner_wall(bell, inner), "a hull a little inside the glass is a bell's inner wall");
+    expect(!rt_inner_wall(walls, sheen), "a sheen is none");
+    inner.volume = -3.4e7;
+    expect(!rt_inner_wall(bell, inner), "nor is one wound the other way round");
+    const RtHull core{{-223.0f, 0.0f, -250.0f}, {223.0f, 445.0f, 249.0f}, 528u, 2.4e7}, flower{{-747.0f, -200.0f, -750.0f}, {748.0f, 1243.0f, 750.0f}, 798u, 4.9e8};
+    expect(!rt_inner_wall(flower, core), "nor the small crystal in the middle of a large one");
 }
 
 int main(int count, char** arguments) {

@@ -182,7 +182,7 @@ std::uint32_t rt_look_of_record(std::uint32_t look, const pbr::SurfaceRecord& re
 struct RtGemLaw {
     float tint, body;
 };
-inline constexpr RtGemLaw kRtGemClear{0.65f, 0.09f}, kRtGemDyed{0.95f, 0.55f};
+inline constexpr RtGemLaw kRtGemClear{0.65f, 0.05f}, kRtGemDyed{0.95f, 0.55f};
 inline constexpr std::uint32_t kRtGemLeast = 55u, kRtGemIndex = 78u;
 
 // Whether a draw of item words 11 (`look`) and 15 (`index`) is a gem.
@@ -198,6 +198,10 @@ struct RtHull {
 // the tracer leaves out. The eye met the far walls first: no near facet mirrored or bent anything, and what the crystal holds stood
 // before it.
 [[nodiscard]] bool rt_near_hull(const RtHull& walls, const RtHull& sheen) noexcept;
+// `inner` is the inner wall of the crystal whose far walls are `walls`: a hull the tracer leaves out, wound as they are, a little inside
+// them. The crystal is then hollow, a bell of glass with air in it (Gateway's, about the Grand Star), and is no solid stone to be entered
+// by its near walls: what stands in its air would be met by no look.
+[[nodiscard]] bool rt_inner_wall(const RtHull& walls, const RtHull& inner) noexcept;
 
 // A gem's item words 12 (its colour: the row's, or the hue the game gives this draw, in what its record lets through or in
 // its gain: a Star Bit's is set at run time), 15 (its index and tint) and 23 (its body). One drawn solid is met by every ray as a polished stone of its

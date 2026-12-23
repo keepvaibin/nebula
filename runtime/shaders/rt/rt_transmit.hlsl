@@ -79,8 +79,9 @@ static const float kPaneGlint = 0.02f;     // a pane's inner face's least roughn
 // cage) is seen along the eye's way bent kGemInteriorBend of the refraction's turn (a cut stone's facets each turn it
 // its own way: bent whole the thing inside broke into shreds across the facets).
 // A cut stone takes its item's tint of its hue (rt_records.h rt_gem; its cast's brightest channel whole) from what passes, once over its
-// way: whatever its size and however often the light turns inside.
-static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.15f;
+// way whatever its size, and twice (kGemTurned) where the light turned back inside, or those facets were grey. A thing it holds is seen through kGemBefore of that, the part before it:
+// dyed and veiled by the whole stone, a coin was green and Star Bits pale.
+static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.05f, kGemBefore = 0.3f, kGemTurned = 2.0f;
 // A globe (glass at water's index with a solid's thickness: the cook's mark for Snow Cap's, Melty Molten's and Space
 // Junk's balls) is a hollow ball with a little world inside: a thin shell, which shows it upright and in its place. Bent
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
@@ -756,6 +757,7 @@ static const float kGemWrap = 0.28f, kGemForward = 0.55f;
 // stage lays on a white thing, half as much again through a facet that looks down and half as little through one that looks up: the light
 // comes in from above and leaves the stone below, so its upper facets are clear and its lower ones hold its hue.
 static const float kGemShine = 1.2f;
+static const float kGemClearMost = 0.3f;  // the most body of a clear stone (rt_records.h kRtGemClear); a dyed one has more
 // Each facet by where its look leaves the stone (`out_`): toward the light above it is bright, toward the ground dark. By the face alone
 // every facet of one side was as bright as the next, and a crystal in a dark place stood as one even block (Star Festival's).
 float gem_shine(float3 n, float3 out_) {
@@ -1329,6 +1331,7 @@ void transmit_pixel(uint3 id, bool lone) {
         float inside = 0.0f;    // a body: the way inside
         float chord = 0.0f;     // a body: its first chord inside (a crystal's colour over it where the record gives no thickness)
         bool trapped = false;   // a body: its last turn inside was total internal reflection (no way out was left)
+        float before = 1.0f;    // a crystal: the share of its way that lies before the thing it holds, kGemBefore where the look met one
         // A crystal: its placement's hue, the vertex colour of the first face met inside (the Star Bit boxes' emerald in
         // Gusty Garden, teal in Melty Molten), at its brightest channel whole: a grey vertex colour (a cage's) is white.
         float3 placement = float3(1.0f, 1.0f, 1.0f);
@@ -1639,6 +1642,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     why_colour = shore ? float3(0.0f, 1.0f, 1.0f) : float3(0.0f, exp(-way / rt_water_clear()), 0.0f);
                 } else if (kMeetsGlass && way_kind == kWayBody && solid) {
                     inside += k.far_;
+                    before = gem_inside ? kGemBefore : 1.0f;
                 } else if (kMeetsGlass && way_kind == kWayBody && first && !gem_sheet) {
                     // No face to leave by (an open mesh walked as a solid): one wall's way at its thickness and the
                     // slant, never none (a way of 0 gave the stone none of its own light).
@@ -1963,12 +1967,15 @@ void transmit_pixel(uint3 id, bool lone) {
             // A slab's is clear to its far wall, tinted by the way alone: its milky light lies in its facets (rt_clear.hlsl).
             const bool ice_own = ice && gem_body < kIcePainted;
             // A cut stone's way counts once over, long or short: one tint for every crystal, whatever its size.
-            const float way = crystal ? body_thick : inside;
+            const float way = crystal ? body_thick * (trapped ? kGemTurned : before) : inside;
             const float3 placed_cast = colour * saturate(placement);
             const float cast_high = max(placed_cast.r, max(placed_cast.g, placed_cast.b)), cast_low = min(placed_cast.r, min(placed_cast.g, placed_cast.b));
             // A stone of no hue is clear and sends back nothing: the grey shell of a fading Star Bit hid the blue one inside it.
             const bool hueless = crystal && cast_high - cast_low < 0.05f * cast_high;
-            const float scatter_w = ice_own || hueless ? 0.0f : (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
+            // A clear stone's own light stands at its rims, where the look runs longest in it: even over a whole face it was a veil
+            // (Gateway's bell, whose star and tubes stand beside the glass).
+            const float rim = crystal && gem_body < kGemClearMost ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
+            const float scatter_w = ice_own || hueless ? 0.0f : rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
             const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f;
             const float3 cast = crystal ? gem_hue(placed_cast) : colour;
             const float3 sigma = -log(crystal ? lerp(float3(1.0f, 1.0f, 1.0f), cast, keep) : cast) /
