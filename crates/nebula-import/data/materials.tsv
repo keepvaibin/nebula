@@ -85,7 +85,7 @@ signature	only	substance	set	state	reason	seen on
 03e7765da88b01f9		painted-metal		verified		doughnutplanetlow/whitepla_lod_v
 03eba9c8d1f67f8f		wood		verified		cocoonstepa/TeresaMansionGatePlanet0412:lambert20_v +1
 03f43f09151b6ca2		painted-metal		verified		koopabattlemapplanetvs2/MetalSideMat_v
-03f8c98d75576300		rock	albedo=0.022,0.033,0.005 rough=0.28 wet=mask coat=0.22 coat_rough=0.12 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavadomedplanet/Floor2Mat_v +4
+03f8c98d75576300		rock	albedo=0.032,0.037,0.02 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavadomedplanet/Floor2Mat_v +4
 040051cd3824aeab		wood		verified		darknessroomdoora/lambert4_v +21
 0423615f2df4d314		skin		verified		beemario/EyeLid_v
 04261f49d18a0072		glass-pane		verified		phantomshipa/shipwindow_v +2
@@ -1130,7 +1130,7 @@ signature	only	substance	set	state	reason	seen on
 4fc8efb298269026		painted-metal		verified		cannonfortressrotatebreakstepb/akacylinder_v
 4fca7e9d234226ba		wood		verified		sandupdowntowerbreakablewallbreak/WhiteWoodMat_v +38
 4fd121123fd13dcc		painted-metal		verified		spaceshipstep/step_orange_v +1
-4fd7cea11b130d45		lava-crust	albedo=0.029,0.02,0.003 emission=75 rough=0.32 wet=mask coat=0.22 coat_rough=0.12 art=warp:3 relief=warp:8	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavastepa/MeltMat +2
+4fd7cea11b130d45		lava-crust	albedo=0.033,0.024,0.006 emission=75 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:3 relief=warp:8	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavastepa/MeltMat +2
 50107a5b7b0e5213		fruit-flesh		verified		kabokuri/KabokuriHeadInner_v
 501be6e0d61b675b		skin		verified		beemario/Face_v +3
 501ea563b80ddfee		painted-metal		verified		breakabletrash/pipe1_v +6
@@ -2464,7 +2464,7 @@ a834f199b678dc13		brick		verified		astroparking/concrete_v
 a8451587797cda5a		earth	tint=0.189,0.189,0.189 under=0.413,0.248,0.171	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone	flowerroadplanet/ground01_v +1
 a8451587797cda5a	honeyqueenplanet/RockA_v	rock	tint=0.189,0.189,0.189 under=0.428,0.211,0.16	verified	a pond bed painted as seen through water: under ours the gravel read as blocks; half its contrast, pale stone
 a86c0f4967e3a4e9		painted-metal		verified		teresamansionlighta/LightCover_v +1
-a86dfaa407355ba5		rock	albedo=0.029,0.026,0.004 rough=0.28 wet=mask coat=0.22 coat_rough=0.12 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavameteoplanet/ground_m_v +2
+a86dfaa407355ba5		rock	albedo=0.038,0.033,0.016 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavameteoplanet/ground_m_v +2
 a8709094a2529edd		skin		verified		rosettalow/RosettaSkinMat_v
 a890dd6beb81b0ca		dark-matter	albedo=0.03,0.02,0.04 thick=dark-matter:1:0.47:B_Numa	verified	dark matter is black; its purple was a painted glint	koopavs2partsdarkmattera/DMMatB +6
 a8bf23d218a3c1d0		eye		verified		rushairfish/EnvEye_mat
@@ -3578,7 +3578,7 @@ ee7dc43de4e8a9a7		rock		verified		ghostshipcaveplanet/meisai_v
 ee8b517faeeeeae4		painted-metal		verified	its art is painted in colours no bare metal has	kinopiogoodspickel/lambert23_v +1
 ee8dfbd75b36ff4a		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossguardwall/Wire +1
 eea359f887c8518b		brick		verified		diskflowerplanetlow/RengaMat_v(3)
-eed2f4f480c02337		rock	albedo=0.022,0.033,0.005 rough=0.28 wet=mask coat=0.22 coat_rough=0.12 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief and, where it is highest, its worn bright patches, on a smooth skin that mirrors the lava	lavarotateplanetmiddle/FloorMat_v
+eed2f4f480c02337		rock	albedo=0.032,0.037,0.02 rough=0.7 wet=mask coat=0.22 coat_rough=0.15 art=warp:1.5 relief=warp:10	verified	Melty Molten's rock is polished in the game: a sheen read by the look and bent by a map laid on the mesh. That map is its relief: where it is highest the stone stands up, worn bright and polished, over a rough dark ground	lavarotateplanetmiddle/FloorMat_v
 eedb556a0ef10a9e		sky		verified		cometnearorbitsky/Sun_Mat_v +1
 eee6f9abfb647c0f		rock		verified		icemountainplanet/PICT1354_v
 eee8873d14b721c8		painted-metal		verified		electricbazookabreak/WaterBazooka1_v +25
