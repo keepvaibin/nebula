@@ -3867,8 +3867,10 @@ bool the_effect_rows_are_read() {
     const RtEffect* air = table.find(game_hash("AirBubbleGeneratorShoot00"));
     const RtEffect* fire_bubble = table.find(game_hash("FireBubble00"));
     const RtEffect* sprite = table.find(game_hash("2PGlowActiveLoop00"));
-    ok &= expect(shaped == 3u && air != nullptr && air->bubble && air->luminance == 0.0f && table.find(game_hash("Splash00")) == nullptr,
-                 "a bubble of no light is a row; water of no light and no shape is none");
+    const RtEffect* splash = table.find(game_hash("Splash00"));
+    ok &= expect(shaped == 4u && air != nullptr && air->bubble && !air->white && air->luminance == 0.0f, "a bubble of no light is a row");
+    ok &= expect(splash != nullptr && splash->white && !splash->falls && !splash->bubble,
+                 "water with no shape is water in air: lit as white water, ringing nothing");
     ok &= expect(fire_bubble != nullptr && fire_bubble->bubble && fire_bubble->luminance == 500.0f && sprite != nullptr && !sprite->bubble,
                  "a lit bubble keeps its light; another shape is the sprite's");
     return ok;
