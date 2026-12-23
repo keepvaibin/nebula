@@ -85,7 +85,7 @@ KoopaBattleVs1Galaxy	stage				koopavs1sky		35 110
 KoopaBattleVs1Galaxy	sky-sun	-0.1199 0.9864 -0.1122	1	250 225 205					43 degrees over the ground the player starts on, on the bearing of the sky's own light (-27 degrees there): from under that ground it lit neither floor nor player	where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
 KoopaBattleVs1Galaxy	planet-shine	0.0051 -1 0.0036	89	31.6 2.61 4.33	koopavs1sky/GreenPlanetMat_v
 CosmosGardenGalaxy	stage				greenplanetorbitsky		70 150			gardens over a pale green planet
-CosmosGardenGalaxy	sky-sun	sky	1	314 300 275						where its sky's own light is brightest, its painted bodies aside: the cook finds it in the cube it draws
+CosmosGardenGalaxy	sky-sun	-0.3 0.75 0.59	1	314 300 275						ahead of the start and over it, as the game lights the hill's front; its light the sky's own brightest
 CosmosGardenGalaxy	planet-shine	0.005 -1 0.0035	89	126 154 138	greenplanetorbitsky/GreenPlanetMat_v
 IceVolcanoGalaxy	stage				aurorasky		50 130			ice under an aurora, over an ice planet
 IceVolcanoGalaxy	sky-sun	sky-mean	1	290 300 314						where its sky's light comes from in the mean, over its horizon: its sky paints no glow of a sun, and every key the game names for it follows the camera

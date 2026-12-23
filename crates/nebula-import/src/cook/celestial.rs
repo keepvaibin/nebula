@@ -720,7 +720,7 @@ mod tests {
         ("KoopaBattleVs3Galaxy", [0.000, 1.000, 0.000], Some([-0.884, 0.343, 0.316])),
         ("KoopaBattleVs2Galaxy", [0.000, 1.000, 0.000], Some([-0.624, 0.348, 0.700])),
         ("KoopaBattleVs1Galaxy", [-0.746, 0.626, 0.225], None),
-        ("CosmosGardenGalaxy", [0.000, 1.000, 0.000], Some([0.402, 0.331, -0.854])),
+        ("CosmosGardenGalaxy", [0.000, 1.000, 0.000], None),
         ("IceVolcanoGalaxy", [-0.087, 0.992, 0.087], Some([0.000, 1.000, 0.000])),
         ("SnowCapsuleGalaxy", [0.000, 0.918, 0.398], Some([0.000, 1.000, 0.000])),
         ("HoneyBeeKingdomGalaxy", [0.000, 1.000, 0.000], None),
