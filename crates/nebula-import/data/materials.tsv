@@ -1000,7 +1000,7 @@ signature	only	substance	set	state	reason	seen on
 488d9d265b06f3df		snow		verified		icemountainplanet/Snow01_v +5
 48a80ad7d1175a2e		sand		verified		pukupukugambolplanet/sand_v +1
 48b19437ec9e1160		skin-smooth		verified		fishf/body_v
-48b19be99fe49e73		lava-crust	emission=75	verified		lavahomeplanet/LavaRock_v
+48b19be99fe49e73		earth		verified	Melty Molten's field about the pools: the game lays soil on it (picture Soil02, floor Normal, sound Soil), and it gives no light	lavahomeplanet/LavaRock_v
 48c7dd764a2857c5		water		verified		cocotwina/lambert30_v +2
 48d3484ba476c069		gold		verified		deviltail/lambert12_v
 48d8cdd18cf895dc		ice		verified		icelavaislandicemovablestepa/Ice01_v +8
@@ -3180,7 +3180,7 @@ de330bc0b402da58		sand		verified		oceanringplanetlowinwater/SandDryB_v
 de3f61c19e839c8d		rock		verified		lavahomeplanet/RockRed_v
 deae5d5da626cbe5		painted-metal		verified		bossbegoman/BossBegomanHead_m_v
 dec82ed85c1b341e		wood		verified		ghostshipbrokenhead/WoodLight_v
-df01cc6658ff89b8		lava-crust	emission=75	verified		lavahomeplanet/MeltMountain_v
+df01cc6658ff89b8		rock		verified	the same rock picture as the walls beside it (Rock_06_02), with no melt in it: it gives no light	lavahomeplanet/MeltMountain_v
 df098b3c79ede68b		brick		verified	its art is masonry, not glazed tile	sandupdowntrirock/SandUpDownTowerTop0522b:lambert14_v +1
 df36d30f5baa2f7b		tile		verified		choconveyorplanetc/dishline_v +1
 df3ab5ced983bd6f		fur		verified		jumpspider/FurBodyMat_v
@@ -3531,7 +3531,7 @@ f0485c9a77794635		wood		verified		koopashipe/BoardA_v +7
 f05e583411a01472		tile		verified		teresaroomplanet/tile_v
 f074fa9412f40c65		plastic		verified		teardropplanet/CockpitMeter_v +3
 f077297e8b5f964a		fruit-skin		verified		wormeatenplanetlow/WormEatenLow_v
-f077e636edcae0c7		lava-crust	emission=75	verified		lavahomeplanetlow/MeltMountain_v
+f077e636edcae0c7		rock		verified	the far twin of the rock above (Rock_06_02Low)	lavahomeplanetlow/MeltMountain_v
 f0a8a43dfe4b0c65		brick		verified		minihellprominencegalaxy/floor_m_v
 f0b2f3332bc01d6d		wood		verified		phantomshipa/main_body_wood_mat_v +2
 f0c4ff47441f5106		panel	emission=45	verified		koopavs1partsreversegroad/wall02_v +2
