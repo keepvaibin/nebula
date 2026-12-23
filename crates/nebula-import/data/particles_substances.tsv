@@ -1818,9 +1818,9 @@ PhantomBonfireExtinguish00	smoke
 PhantomBonfireExtinguish01	smoke
 PhantomBonfireExtinguish02	smoke
 PhantomBonfireExtinguish03	dust
-PhantomCandlestand00	fire	own	250
-PhantomCandlestand01	fire	own	250
-PhantomCandlestand02	fire	own	500
+PhantomCandlestand00	fire	own	100
+PhantomCandlestand01	fire	own	100
+PhantomCandlestand02	fire	own	150
 PhantomCandlestandRed00	fire	own	250
 PhantomCandlestandRed01	fire	own	500
 PhantomCandlestandRed02	fire	own	500

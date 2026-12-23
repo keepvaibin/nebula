@@ -228,10 +228,11 @@ float lava_crust(float3 world, float footprint) {
 }
 
 // ---- A fire rod's body (an eye beamer's beam, the beams of a turning drum): a strand the game draws by an added
-// picture of flame alone (kRtStrandFlame: one straight piece). That picture's gaps showed the floor through the fire, and over a blue tile the fire was pink. So the
-// rod has a body under the flame: hot matter as thick as its line, round ended toward its tips, as dense as the way the eye's ray has through it, up to
-// what stands in it (a rod half in a floor is a rod half in a floor). Its hot middle is the flame's colour added twice, as the game's flames add up over
-// each other (an orange flame's heart is yellow); its rim the flame's own. The game's flame runs over it.
+// picture of flame alone (kRtStrandFlame: one straight piece). That picture's gaps showed the floor through the fire,
+// and over a blue tile the fire was pink. So the rod has a body under the flame: hot matter as thick as its line,
+// pointed at its tips, as dense as the way the eye's ray has through it, and hidden where it lies behind a surface. Its
+// hot middle is the flame's colour added twice, as the game's flames add up over each other (an orange flame's heart is
+// yellow); its rim the flame's own. The game's flame runs over it.
 static const float kRodDense = 3.0f;                     // how dense over a way as long as the rod is thick across
 static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
@@ -250,14 +251,15 @@ void rod_bodies(float3 dir, float far_) {
             const float3 point_ = rod.middle + rod.way * u;
             const float nearest = max(dot(point_, dir), 0.0f);
             const float3 off = dir * nearest - point_;
-            // Its tips run out to a point over two radii.
-            const float taper = sqrt(saturate((rod.half_ + r - abs(t * turn - on)) / (2.0f * r)));
+            // Its tips run out to a point over two radii, and end where the line does: past it they came through the disc behind.
+            const float taper = sqrt(saturate((rod.half_ - abs(t * turn - on)) / (2.0f * r)));
             const float across2 = dot(off, off) / max(r * r * taper * taper, 1.0f);
             if (!(across2 < 1.0f)) {
                 continue;
             }
-            const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f), leaves = min(nearest + half_, far_);
-            const float inside = leaves - enters;
+            const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f);
+            // What stands behind a surface is hidden. What stands over one is as bright as the whole rod: it runs solid over the hub it ends in.
+            const float inside = (nearest + half_ - enters) * smoothstep(0.0f, max(0.25f * half_, 1e-3f), far_ - enters);
             if (!(inside > 0.0f)) {
                 continue;
             }
