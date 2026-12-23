@@ -2714,6 +2714,23 @@ lake	Body	painted				0.24 0.51 0.68
         }
     }
 
+    /// Space Junk's domes over the maze planet are clear glass (rt_census.rs GLASS_DOMES). Taken as ice they cooked at
+    /// ice's index, drew with ice's frost body and lay over the planet inside as a milky veil.
+    #[test]
+    fn a_glass_dome_is_glass_to_the_substance_table_too() {
+        let tables = super::super::materials_table::shipped().unwrap();
+        for (model, material) in super::super::rt_census::GLASS_DOMES {
+            let row = tables.materials.row(0x84b22feef4b19929, model, material).unwrap_or_else(|| panic!("{model}/{material}: no row"));
+            let of = OfTable::new(row, tables.substances.get(&row.substance).unwrap());
+            let mut r = read(&painted());
+            finish_with_table(Some(&of), model, material, 0.0, &Default::default(), &mut r);
+            assert!(
+                r.class == Class::Glass && (r.ior - 1.5).abs() < 0.01 && r.roughness <= 0.02,
+                "{model}/{material}: a glass dome cooked {:?}, index {}, roughness {}", r.class, r.ior, r.roughness
+            );
+        }
+    }
+
     #[test]
     fn a_substance_does_not_undo_a_light_or_a_see_through_draw() {
         assert_eq!(table_class(Class::Emissive, true, 0, Family::Metal, Class::Metal), Class::Emissive);
