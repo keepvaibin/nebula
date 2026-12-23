@@ -240,9 +240,9 @@ signature	only	substance	set	state	reason	seen on
 105c4147bf122e51		paint-matte		verified	its art is rust: oxide over the metal, matt, no mirror	tripodbossbodya/FixPipeA_v +1
 105c4147bf122e51	tripodbossbodya/FixPipeA_v	painted-metal		verified	Megaleg's maroon pipes: paint	tripodbossbodya/FixPipeA_v
 105fe1d3343baafc		painted-metal		verified	its art is painted in colours no bare metal has	lavafloatingstepa/SteelMat_v +2
-105fe1d3343baafc	lavafloatingstepa/SteelMat_v	painted-metal	albedo=0.036,0.024,0.053	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepa/SteelMat_v +2
-105fe1d3343baafc	lavafloatingstepb/SteelMat_v	painted-metal	albedo=0.012,0.048,0.005	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepa/SteelMat_v +2
-105fe1d3343baafc	lavafloatingstepc/SteelMat_v	painted-metal	albedo=0.014,0.019,0.031	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepa/SteelMat_v	painted-metal	albedo=0.137,0.102,0.234	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepb/SteelMat_v	painted-metal	albedo=0.016,0.239,0.015	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepa/SteelMat_v +2
+105fe1d3343baafc	lavafloatingstepc/SteelMat_v	painted-metal	albedo=0.006,0.087,0.150	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepa/SteelMat_v +2
 1073824603ced67c		cotton		verified		biglarvacobweb/lambert8
 1079460512bc0564		earth		verified		koopabattlemapstair/SideFaceMat_v +3
 109475d25effdd91		paper		verified		astroroomlibrary/Photo01_v
@@ -838,9 +838,9 @@ signature	only	substance	set	state	reason	seen on
 3c68c1b3357e42b3		chitin		verified		submarinevolcanoplanetlow/BigCalamOp_defaultMat1_v +1
 3c70646fbe3f287f		grass	through=0,0,0	verified		holeplanetlow/lambert153_v
 3c819058ecf35205		painted-metal		verified	its art is purple over iron: paint	lavafloatingstepd/SteelMat_v +2
-3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.065,0.117,0.309	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepd/SteelMat_v +2
-3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.117,0.141,0.002	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepd/SteelMat_v +2
-3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.254,0.026,0.144	verified	a frame flat in its own paint in the game: the lava picture added over it was kept as its colour, grey-pink	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavafloatingstepd/SteelMat_v	painted-metal	albedo=0.000,0.178,0.527	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavahomefloaterb/SteelMat_v	painted-metal	albedo=0.000,0.262,0.000	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
+3c819058ecf35205	lavahomeseesaw/SteelMat_v	painted-metal	albedo=0.028,0.002,0.198	verified	a frame flat in its own paint in the game, the colour of its faces with no painted shade: the lava added over it is heat, not the frame's colour	lavafloatingstepd/SteelMat_v +2
 3ca2e43f53291311		sand	tint=0.9,0.65,0.35	verified	the star-shaped planet of sand: matt orange grains as the game draws them, not beige	stareggroadplanet/blinn1_v
 3ca38ad91670fa39		glass-pane		verified		grandstar/GrandStarEmpty
 3cbab325ed27657c		steel		verified		lavabegomancubeplanetlow/Gutter +1
