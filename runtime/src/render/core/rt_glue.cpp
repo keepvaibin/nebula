@@ -5224,9 +5224,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     live_block = static_cast<std::uint32_t>(live.size() / kRtLiveWords);
                 }
             }
-            // The dome's lava has its record too (Melty Molten's suns, a sea of lava at the player's feet): lit lava, never the
-            // game's picture (rt_surface.hlsl). The rays that look for the sky keep to the game's.
-            if (slot != kRtMeshNone && (!dome || !blended)) {
+            // A face of the sky keeps the game's picture, lava or not: Melty Molten's two suns are its whole sky, and by their record
+            // one flat red brown stood there.
+            if (slot != kRtMeshNone && !dome) {
                 const std::uint32_t* const given = live_block != 0u          ? live.data() + std::size_t{live_block - 1u} * kRtLiveWords
                                                    : !record_live.empty() ? record_live.data()
                                                                           : nullptr;
@@ -5245,8 +5245,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         made = renderer_.texture_slot(handle) & pbr::kNoTexture;
                     }
                 }
-                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made);
-                    record && (!dome || core::rt_record_is_lava(*record))) {
+                if (const std::optional<pbr::SurfaceRecord> record = rt_record_of(registries_, item, material, cut, given, made)) {
                     pbr::SurfaceRecord shown = *record;
                     words[12] = core::rt_gem_colour(words[11], words[12], words[15], shown);
                     if (!second && core::rt_gem_stone(words[11], words[15], shown)) {

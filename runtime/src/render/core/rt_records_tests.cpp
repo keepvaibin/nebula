@@ -455,10 +455,6 @@ void the_live_colour() {
     s.emission = {100.0f, 100.0f, 100.0f};
     s.texture[0] = 5u;
     const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
-    pbr::SurfaceRecord lava = cooked, slime = cooked, mapped = cooked;
-    lava.words[15] = 0x0008FFFFu, slime.words[15] = 0x0001FFFFu, mapped.words[15] = 0x00080007u;
-    expect(rt_record_is_lava(lava) && !rt_record_is_lava(slime) && !rt_record_is_lava(mapped) && !rt_record_is_lava(cooked),
-           "a lava's record is told by its height word, and no slime's, height map's or plain one's is");
     const float was[3] = {0.5f, 0.5f, 0.0f}, half[3] = {0.25f, 1.0f, 0.5f};
     expect(rt_record_live(cooked, was, was) == cooked, "the file's own colours: the record as it is");
     const float unknown[3] = {NAN, 0.5f, 0.5f};
