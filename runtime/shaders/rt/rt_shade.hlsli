@@ -288,6 +288,9 @@ bool rt_water_nearest(float3 origin, float3 dir, float from_t, float reach, out 
             triangle_ = query.CandidatePrimitiveIndex();
             where_ = query.CandidateTriangleBarycentrics();
             found = true;
+            // The ray ends here: the walk offers nothing farther (as rt_water_vis.hlsli). Without it every blended face of
+            // the stage along the ray was visited, to its reach (audit S3).
+            query.CommitNonOpaqueTriangleHit();
         }
     }
     triangle_ = found ? rt_hit_triangle(instance, triangle_) : 0u;
@@ -1707,8 +1710,9 @@ float3 rt_strand_glint(uint first, uint count, float3 at, float3 n, float3 v, Sh
     rt_in_frame(n, v, n, eye, foot);
     const float3 up = float3(0.0f, 0.0f, 1.0f);
     const float r = sqrt(r2);
-    [loop] for (uint k = 0u; k < count; ++k) {
-        const RtSeen seen = rt_segment_seen(first + k, at);
+    RtStrandWalk walk = rt_strand_walk(first, count, n * (2.0f * dot(n, v)) - v, 2.0f * m.rough * m.rough, kRtStrandFine);
+    [loop] while (walk.piece < count) {
+        const RtSeen seen = rt_strand_next(walk, at, r2, reach2);
         const RtSegmentLight lit = rt_segment_light(dot(seen.foot, seen.foot), dot(n, seen.foot), dot(n, seen.way), seen.s, seen.half_, r2, reach2);
         if (!(lit.share > 0.0f)) {
             continue;
@@ -2141,7 +2145,7 @@ static const uint kLookShellsMost = 4u;
 // barrier's glow) adds its art as the raster blends it, its colour by its cover, at most its art (never its strength
 // as a light: RTQA-024); glass its Fresnel share of the sky and its face's through-colour; a translucent thing (a
 // cloud, a ghost) its lit art by its cover, half its cover kept from what lies past it, as let_through_from weighs it.
-// Unordered (the candidates come in any order): each lays its light by the walk's tint as it stood, at most
+// Unordered (the candidates come in any order): each lays its light by the walk's tint as it stood, the nearest
 // kLookShellsMost of them.
 // rt_look_shells_met gathers the candidates (in the order the walk meets them) and rt_look reads each with its one
 // rt_hit_read, a shell a turn of its loop, laid by rt_look_shell_lay. A read inside the walk's candidate loop was a
@@ -2243,7 +2247,7 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
             s.w_where = query.CandidateTriangleBarycentrics();
             s.w_t = at_t;
         }
-        if (item == g_look_shells_own || s.n == kLookShellsMost) {
+        if (item == g_look_shells_own) {
             continue;
         }
         const uint at = g_at.x + item * kItemBytes;
@@ -2252,13 +2256,23 @@ RtShellsMet rt_look_shells_met(float3 origin, float3 dir, float to_t, bool water
         if ((!adds && class_ != kClassGlass && class_ != kClassTranslucent && !rt_shell_paints(at)) || rt_gem_solid(at)) {
             continue;
         }
-        s.item[s.n] = item;
-        s.triangle_[s.n] = query.CandidatePrimitiveIndex();
-        s.where_[s.n] = query.CandidateTriangleBarycentrics();
-        s.t[s.n] = at_t;
-        if (++s.n == kLookShellsMost && !water_wanted) {
-            query.Abort();
+        // The nearest of them: the walk offers them in no fixed order (audit D4).
+        uint slot = s.n;
+        if (slot == kLookShellsMost) {
+            slot = 0u;
+            [unroll] for (uint k = 1u; k < kLookShellsMost; ++k) {
+                slot = s.t[k] > s.t[slot] ? k : slot;
+            }
+            if (!(at_t < s.t[slot])) {
+                continue;
+            }
+        } else {
+            ++s.n;
         }
+        s.item[slot] = item;
+        s.triangle_[slot] = query.CandidatePrimitiveIndex();
+        s.where_[slot] = query.CandidateTriangleBarycentrics();
+        s.t[slot] = at_t;
     }
     if (s.water) {
         s.w_triangle = rt_hit_triangle(w_instance, s.w_triangle);  // a ring of water names itself, as rt_water_nearest's does

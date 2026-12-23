@@ -549,6 +549,68 @@ float3 sea_rise(SeaWater w, float3 at, float3 n, float3 look, float width, float
     return sea_rise(w, at, n, look, width, stretch, variance, unread);
 }
 
+// sea_rise at one place by three widths with no way to it, each with its own share of the ripples (`kept`): the three faces the
+// look from under water is turned by (rt_transmit.hlsl water_under_faces). The sea's words, the body, the ripples and, on a
+// level body, the bed and the waves' heights are read once; each rise is what sea_rise returns for its width.
+void sea_rise_three(SeaWater w, float3 at, float3 n, float3 width, float3 kept, out float3 rises[3], out float3 variance) {
+    const float3 none = float3(0.0f, 0.0f, 0.0f);
+    rises[0] = none;
+    rises[1] = none;
+    rises[2] = none;
+    variance = none;
+    const uint words = sea_words();
+    if (words == 0u) {
+        [unroll] for (uint k = 0u; k < 3u; ++k) {
+            rises[k] = sea_falls(at, n, width[k]);
+        }
+        return;
+    }
+    const SeaHead f = sea_head(words);
+    float4 ripple = float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float depth = kDeepDepth, shore = kDeepDepth;
+    float3 heights = none;
+    bool level = false;
+    const bool bodied = w.body != 0u;
+    const SeaBody b = g_items.Load<SeaBody>(w.body);  // read only where `bodied`
+    const float3 d = at - b.origin;
+    const float2 here = float2(dot(d, b.side), dot(d, b.front));
+    if (bodied) {
+        if (b.rippled > 0.0f) {
+            ripple = ripples_shade_at(g_sea_ripples, g_items.Load<RippleView>(words + kSeaRipple),
+                                      g_items.Load<RippleView>(words + kSeaRipple + 32u), here);
+        }
+        level = sea_on_plane(b.kind, n, b.up);
+        if (level) {
+            depth = sea_bed(b, here, shore);
+            heights = sea_heights(here, b.waves, depth, f.k_mean);
+        } else {
+            w.waves = b.waves;
+            w.depth = kDeepDepth;
+        }
+    }
+    [loop] for (uint k = 0u; k < 3u; ++k) {  // in a loop: one reading of the waves in the shader, not three
+        const float across = max(width[k] * kSeaFootprint, 1e-3f);
+        const float4 r = ripple * kept[k];
+        float unseen;
+        SeaMeta meta;
+        float3 rise;
+        [branch] if (level) {
+            const SeaLevel l = sea_level_at(f, b, at, here, depth, heights, r.w, across);
+            const float2 along = sea_level_rise(f, b, l, heights, r, float2(0.0f, 0.0f), across, 1.0f, shore, unseen, meta);
+            rise = b.side * along.x + b.front * along.y;
+        } else {
+            rise = sea_rise_round(f, w, at, n, none, across, 1.0f, r.w, unseen, meta);
+            if (bodied) {
+                rise += b.side * r.x + b.front * r.y;
+                meta.ripple_curv = r.z;
+                sea_banked(w, b.kind, at, rise, unseen, meta);
+            }
+        }
+        variance[k] = unseen;
+        rises[k] = rise + sea_falls(at, n, width[k]);
+    }
+}
+
 // sea_rise twice at one place on a body the rings take: by the pixel's own footprint (returned, with `look`, `stretch` and `variance`),
 // and by one `wide` across with no way to it (`whole`), the body's shape without the waves too short to turn it. The two share all that
 // the width does not change: the sea's words, the ripples, and on a level body the bed and the waves' heights. `meta` by the pixel's own.

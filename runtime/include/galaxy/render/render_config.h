@@ -67,11 +67,12 @@ inline constexpr unsigned kRtPartLevels = 5u;
 inline constexpr const char* kRtLevelNames[] = {"off", "low", "medium", "high", "ultra"};
 using RtLevels = std::array<std::uint8_t, kRtParts>;
 // The one table of what each named preset sets, read by the menu, the files, the renderer's fields and the tests (version
-// 1, December 2026): Low the sun at medium, the other parts at low and no light in the air; Medium, High and Ultra every
-// part at that level. The tracer's preset words are the same (core/rt_walk.h rt_parts_of_quality).
-inline constexpr unsigned kRtPresetTableVersion = 1u;
+// 2, December 2026): Low the sun at medium, the other parts at low and no light in the air; Medium and High every part at
+// that level; Ultra the sun, the reflections and the air at ultra, the lights, the sky and bounce light and the clear layer
+// at high. The tracer's preset words are the same (core/rt_walk.h rt_parts_of_quality).
+inline constexpr unsigned kRtPresetTableVersion = 2u;
 inline constexpr std::array<RtLevels, kRtNamedPresets> kRtPresetLevels{{
-    {2u, 1u, 1u, 1u, 1u, 0u}, {2u, 2u, 2u, 2u, 2u, 2u}, {3u, 3u, 3u, 3u, 3u, 3u}, {4u, 4u, 4u, 4u, 4u, 4u}}};
+    {2u, 1u, 1u, 1u, 1u, 0u}, {2u, 2u, 2u, 2u, 2u, 2u}, {3u, 3u, 3u, 3u, 3u, 3u}, {4u, 3u, 3u, 4u, 3u, 4u}}};
 // The levels a named preset sets; High's for any other value (Custom's are its own: rt_levels_chosen).
 [[nodiscard]] constexpr const RtLevels& rt_preset_levels(RtPreset preset) noexcept {
     const unsigned id = static_cast<unsigned>(preset);

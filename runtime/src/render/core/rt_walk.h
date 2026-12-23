@@ -292,17 +292,18 @@ inline constexpr RtNode kRtNodes[] = {
     {RtShader::SunSoft, "sun-soft-1", {RtRes::SunRaw2, RtRes::Guide2}, {RtRes::SunSoftRows2}, RtCache::None, RtGrid::Pixels, 1u, 0u, false, false, false, true},
     {RtShader::SunSoft, "sun-soft-2", {RtRes::SunSoftRows2, RtRes::Guide2}, {RtRes::SunSoft2}, RtCache::None, RtGrid::Pixels, 2u, 1u, false, false, false, true},
     // T's last hit through glass takes the light on the opaque layer where the screen shows it (t15 the guide, t16 DiffuseOut where it was
-    // made this frame: rt_optional_read; I as traced in the raw node), as a mirror's hit does.
+    // made this frame: rt_optional_read; I as traced in the raw node), as a mirror's hit does. t17 the opaque layer's item
+    // map: whether what stands behind the water moves.
     {RtShader::Transmit, "transmit",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::DiffuseOut, RtRes::ItemMap},
      {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true},
     {RtShader::Transmit, "transmit-raw",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::IndirectRaw},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Shape2, RtRes::SunSoft2, RtRes::Base2, RtRes::Guide, RtRes::IndirectRaw, RtRes::ItemMap},
      {RtRes::Transmit}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, false, true},
     // The path-traced reference's T (RtPlan::paths with the clear layer): the same paths through the layer, where they
     // land the path tracer's light, this frame's added to the frame before's mean (t12, u1) as the opaque layer's are.
     {RtShader::TransmitReference, "transmit-paths",
-     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2},
+     {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::PathTBefore, RtRes::SunRaw2, RtRes::Base2, RtRes::Shape2, RtRes::None, RtRes::ItemMap},
      {RtRes::Transmit, RtRes::PathT}, RtCache::Read, RtGrid::Pixels, 0u, 0u, false, false, false, true, false, true},
     {RtShader::Clear, "clear",
      {RtRes::Guide2, RtRes::Normals2, RtRes::Motion2, RtRes::Transmit, RtRes::None, RtRes::Material2, RtRes::Base2, RtRes::SunSoft2,
@@ -731,6 +732,8 @@ inline constexpr std::uint32_t kRtHasWater = 1u << 26u;
 inline constexpr std::uint32_t kRtHasPaint = 1u << 27u;
 // The frame's items hold a bubble only a ray finds (rt_items_hold_bubbles): a ray bent into water looks for one on its way.
 inline constexpr std::uint32_t kRtHasBubbles = 1u << 28u;
+// RtFrameInput::pass_counts (rt_common.hlsli kRtPassCounts).
+inline constexpr std::uint32_t kRtPassCounts = 1u << 29u;
 // kRtNoGlowLight (--diagnostics rt-no-glow, the owner's matched captures 12-17): a ray that lights something takes no
 // glowing surface's light (rt_shade.hlsli rt_hit_emission), and no glowing part or effect is a lamp; the eye and a mirror
 // see every glow as before, and the white is the stage's, so the pictures differ by the light the glows give alone.
@@ -743,15 +746,18 @@ inline constexpr float kRtIndirectReach = 20000.0f;
 //   Medium  every part at medium: the bounce at half resolution, reflections a quarter of the pixels a frame up to
 //           roughness 0.55 (rt_reflect.hlsl kTracedRoughMediumPreset);
 //   High    every part at high: reflections every pixel up to roughness 0.7, the lamps shadowed at their hits;
-//   Ultra   every part at high with its Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra): a second
-//           reflection ray where the average over time is short of frames (kRtPartsTwoRays: rt_reflect.hlsl
-//           second_ray_wanted), two rays to the sun's disc, 16 lamp candidates (8 where the pixel's own are held), four segments
-//           inside a crystal, two sun rays in the air.
+//   Ultra   High, and the Ultra bit (kRtPartUltraShift + part: rt_frame.hlsli rt_part_ultra) of the sun (two rays to its
+//           disc), the reflections (a second ray where the average over time is short of frames: kRtPartsTwoRays,
+//           rt_reflect.hlsl second_ray_wanted) and the air (two sun rays). The lamps, the sky and bounce light and the clear
+//           layer run High's forms: at native 4K their Ultra forms cost 8 to 13 ms for nothing the eye finds (the audit's S1,
+//           12-23). Custom still offers each of those three at ultra.
 inline constexpr std::uint32_t kRtPartsLow = 0x156u, kRtPartsMedium = 0xAAAu, kRtPartsHigh = 0xFFFu;
 inline constexpr std::uint32_t kRtPartsTwoRays = 1u << 12u;
 inline constexpr std::uint32_t kRtPartUltraShift = 16u;
 inline constexpr std::uint32_t kRtPartsAllUltra = 0x3Fu << kRtPartUltraShift;
-inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsAllUltra;
+// The parts the Ultra preset takes at their ultra level: the sun (0), the reflections (3), the air (5), as render_config.h's table.
+inline constexpr std::uint32_t kRtPartsOfUltra = 0x29u << kRtPartUltraShift;
+inline constexpr std::uint32_t kRtPartsUltra = kRtPartsHigh | kRtPartsTwoRays | kRtPartsOfUltra;
 inline constexpr unsigned kRtPartCount = 6u;
 // The four presets are the only qualities (v2: no fifth, path-traced one). A quality past Ultra is no preset: it traces
 // no part (none is chosen for it in silence, Ultra or another), and the walk's request says it was refused.
@@ -802,14 +808,14 @@ struct RtPartsRequest {
     parts &= ~((3u << (part * 2u)) | (1u << (kRtPartUltraShift + part)));
     return part == 3u ? parts & ~kRtPartsTwoRays : parts;
 }
-// The radiance cache's update stride (kRtSharcStride above) by the sky and bounce light's level (part 2): Ultra 4, High
-// and Medium 6, Low (and off: the cache then serves the reflections and the clear layer alone) 8.
+// The radiance cache's update stride (kRtSharcStride above) by the sky and bounce light's level (part 2): ultra 4, High
+// (the Ultra preset's too) and Medium 6, Low (and off: the cache then serves the reflections and the clear layer alone) 8.
 [[nodiscard]] constexpr unsigned rt_sharc_stride(std::uint32_t parts) noexcept {
     const unsigned level = rt_part_level(parts, 2u);
     return level >= 4u ? kRtSharcStride : level >= 2u ? kRtSharcWideStride : kRtSharcLowStride;
 }
 // Whether the sky and bounce light's rays, or the reflections', are cast at every other pixel of a checkerboard a frame, by the part's own
-// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below Ultra, where its rays
+// level (rt_indirect.hlsl, rt_reflect.hlsl; g_pass.z bit 3): the reflections at Low and Medium, the bounce light below its ultra level, where its rays
 // cost more than all of the denoiser and its light changes little from a pixel to the next. The denoiser's first pass fills the rest.
 [[nodiscard]] constexpr bool rt_half_rays(std::uint32_t parts, unsigned part) noexcept {
     const unsigned level = rt_part_level(parts, part);
@@ -821,7 +827,7 @@ struct RtPartsRequest {
 // pixels, on a grid half the picture's width, alternating frame by frame, and its filter over time (clear-time) fills
 // the rest. At High so is a picture whose half is still a whole 2560 x 1440 or more (4K: its half 4.1 million pixels a
 // frame, 1440p's whole 3.7): the same rays a frame as 1440p's at every pixel, the cost of the layer's light at 4K
-// halved (Beach Bowl: 6.7 ms). 0: every pixel (High at 1440p and up to twice it, Ultra, the path-traced reference, or a
+// halved (Beach Bowl: 6.7 ms). 0: every pixel (High at 1440p and up to twice it, the part at ultra, the path-traced reference, or a
 // frame whose before did not run that filter, so a first frame, or one after the filter failed, is whole); else 1 or 2,
 // the phase, by the frame's parity.
 inline constexpr std::uint64_t kRtClearWholePixels = 2560u * 1440u;
@@ -1288,6 +1294,10 @@ struct RtFrameInput {
     // The census of items (--diagnostics rt-items): rt_apply.hlsl counts each item's pixels and their place in the
     // counters' bins.
     bool count_items = false;
+    // The passes' log-only counters (--diagnostics rt-frame-counts, and with rt-items): the named and the sky's pixels, the
+    // clear layer's, the darkened, the record's colour and the landing cue's (rt_primary_vis, rt_surface, rt_apply). Without
+    // it no pass counts them: at native 4K they cost 0.4 to 0.7 ms a picture (audit S2).
+    bool pass_counts = false;
     // The tracer's signals measured (--diagnostics rt-signals), and one shown alone (rt-signal-*: its number, rt_signals.hlsl
     // kSignal*; 0 none) at a stage. Neither: no pass of theirs is planned.
     bool signals = false;

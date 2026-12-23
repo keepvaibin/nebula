@@ -69,7 +69,7 @@ GiReservoir gi_load(int2 at, float3x4 now_from_before) {
     r.m = min(float(bits.w >> 24u), gi_most());
     r.light = weights.rgb;
     r.w = weights.a;
-    if (!all(isfinite(r.at)) || !all(isfinite(r.light)) || !isfinite(r.w)) {
+    if (!rt_is_finite(r.at) || !rt_is_finite(r.light) || !rt_is_finite(r.w)) {
         r.m = 0.0f;
     }
     return r;
@@ -150,8 +150,10 @@ void indirect_at(int2 pixel, int2 size) {
     const float3 x = gi_stands(pixel, guide.r);
     uint seed = rt_seed(id, g_more.y, 29u);
     const uint mode = g_pass.y;
-    // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash.
-    const float3 dir = rt_cosine(n, rt_sample(id, g_more.y, kSampleIndirect));
+    // The ray's direction from the frame's blue noise (rt_sample.hlsli); the reservoirs' picks from the hash. On the checkerboard
+    // (g_pass.z bit 3) a pixel is traced on frames of one parity: by the frame's own number it read every second slice alone.
+    const uint slice_frame = (g_pass.z & 8u) != 0u ? g_more.y >> 1u : g_more.y;
+    const float3 dir = rt_cosine(n, rt_sample(id, slice_frame, kSampleIndirect));
     const float3 origin = rt_ray_origin(s, dir);
 
     if (mode == kModeSky) {

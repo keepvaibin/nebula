@@ -49,6 +49,10 @@ namespace galaxy::render {
 
 namespace {
 
+// Classes (rt_frame.hlsli kClassGlass, kClassTranslucent, kClassWater, kClassWaterFoam). Glass, water and falls are the clear classes: what the clear
+// layer traces (rt_transmit.hlsl, rt_clear.hlsl) in place of their draws.
+constexpr std::uint32_t kRtClassGlass = 3u, kRtClassTranslucent = 8u, kRtClassWater = 9u, kRtClassWaterFoam = 10u;
+
 // A mesh's form as the draw shows it (draw_walker.cpp): with curved surfaces on, the curved form (its refined
 // vertices and indices) unless the item asks the plain one (NEBULA_ITEM_PLAIN_MESH). The tracer builds what is drawn:
 // the plain form's flat facets lie inside the curved surface the depth shows, and a pixel there would name nothing.
@@ -60,6 +64,10 @@ rt::TriangleInput rt_form(const core::GpuMesh& mesh, bool curved) noexcept {
     input.indices = curved ? mesh.refined_indices : mesh.indices;
     input.index_count = curved ? mesh.refined_index_count : mesh.index_count;
     input.index_bytes = mesh.index_bytes;
+    // A ray that weighs every blended face it crosses (let_through_from, the shells of a look) must meet each once: a
+    // structure may otherwise offer a triangle twice, and its colour was taken twice (audit D5).
+    const std::uint32_t class_ = mesh.look.look & 255u;
+    input.once = class_ == kRtClassGlass || class_ == kRtClassTranslucent || class_ == kRtClassWater || class_ == kRtClassWaterFoam;
     return input;
 }
 
@@ -194,9 +202,6 @@ constexpr std::uint32_t kRtDepthTest = 1u << 10u, kRtColourWrite = 1u << 17u;
 // cone, a beam) takes nothing from a ray that passes it. Never a clear class (glass, water): what those let through is
 // their class's.
 constexpr std::uint32_t kRtItemAdds = 1u << 27u;
-// Clear classes (nebula_model.h NEBULA_HIT_GLASS, NEBULA_HIT_WATER, NEBULA_HIT_WATER_FOAM; rt_frame.hlsli kClassGlass,
-// kClassWater, kClassWaterFoam): what the clear layer traces (rt_transmit.hlsl, rt_clear.hlsl) in place of their draws.
-constexpr std::uint32_t kRtClassGlass = 3u, kRtClassWater = 9u, kRtClassWaterFoam = 10u;
 // rt::faces_of_cull reads the material's cull mode by these numbers.
 static_assert(NEBULA_CULL_NONE == 0u && NEBULA_CULL_BACK == 1u && NEBULA_CULL_FRONT == 2u, "rt_scene.h faces_of_cull");
 constexpr bool rt_class_clear(std::uint32_t look_class) noexcept {
@@ -1843,6 +1848,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         in.signal = (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseSignal) >> ::galaxy::kRtDiagnoseSignalShift;
         in.signal_stage = (::galaxy::launch_args().rt_diagnostics & ::galaxy::kRtDiagnoseSignalStage) >> ::galaxy::kRtDiagnoseSignalStageShift;
         in.count_items = rt_count_items() && !in.signals;
+        in.pass_counts = in.count_items || ::galaxy::rt_diagnosing(::galaxy::kRtDiagnoseFrameCounts);
         in.no_glow = no_glow;
         in.far_glow = rt_->frame_far_glow;
         rt_->backend().count_occluders(in.count_items || in.signals);
@@ -2219,17 +2225,20 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
         if (frame_index_ >= rt_->next_summary) {
             // Once every few seconds: what the tracer placed, recorded and changed in the picture.
             rt_->next_summary = frame_index_ + kRtSummaryFrames;
-            // The share of the drawn pixels of the scene (the sky's dome left out: counter 36) the tracer's scene holds
-            // (counter 30): the audit's G1, which wants 98 in 100. The rest is drawn and named by no item (37).
-            const std::uint64_t drawn = counts ? std::uint64_t{counted[30]} + counted[31] - std::min(counted[36], counted[31]) : 0u;
-            std::fprintf(stderr,
-                         "[rt] frame %llu: coverage %.1f%% (%u of %llu drawn scene pixels named; the sky's %u; left out %u), "
-                         "de-baked %u; maps read by the footprint's steps %u, of the clear layer's %u of %u\n",
-                         static_cast<unsigned long long>(frame_index_),
-                         drawn != 0u ? 100.0 * static_cast<double>(counted[30]) / static_cast<double>(drawn) : 0.0,
-                         counts ? counted[30] : 0u, static_cast<unsigned long long>(drawn), counts ? counted[36] : 0u,
-                         counts ? counted[37] : 0u, counts ? counted[35] : 0u, counts ? counted[46] : 0u,
-                         counts ? counted[47] : 0u, counts ? counted[51] : 0u);
+            // Only where the passes count (--diagnostics rt-frame-counts, rt-items): without them it said 0 named pixels.
+            if (in.pass_counts) {
+                // The share of the drawn pixels of the scene (the sky's dome left out: counter 36) the tracer's scene holds
+                // (counter 30): the audit's G1, which wants 98 in 100. The rest is drawn and named by no item (37).
+                const std::uint64_t drawn = counts ? std::uint64_t{counted[30]} + counted[31] - std::min(counted[36], counted[31]) : 0u;
+                std::fprintf(stderr,
+                             "[rt] frame %llu: coverage %.1f%% (%u of %llu drawn scene pixels named; the sky's %u; left out %u), "
+                             "de-baked %u; maps read by the footprint's steps %u, of the clear layer's %u of %u\n",
+                             static_cast<unsigned long long>(frame_index_),
+                             drawn != 0u ? 100.0 * static_cast<double>(counted[30]) / static_cast<double>(drawn) : 0.0,
+                             counts ? counted[30] : 0u, static_cast<unsigned long long>(drawn), counts ? counted[36] : 0u,
+                             counts ? counted[37] : 0u, counts ? counted[35] : 0u, counts ? counted[46] : 0u,
+                             counts ? counted[47] : 0u, counts ? counted[51] : 0u);
+            }
             std::fprintf(stderr, "[rt] frame %llu: light: sun %.3f %.3f %.3f, sky %.3f %.3f %.3f (dome mean %.3f, its colour %.4f %.4f %.4f, %u dome draws), white %.1f cd/m2\n",
                          static_cast<unsigned long long>(frame_index_), static_cast<double>(in.sun_light[0]),
                          static_cast<double>(in.sun_light[1]), static_cast<double>(in.sun_light[2]),
@@ -2280,18 +2289,20 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          rt_->frame_left[2], rt_->frame_left[3], rt_->frame_left[4], rt_->frame_raster_opaque, rt_->last_overlays_listed, rt_->last_overlays[0],
                          rt_->last_overlays[1], rt_->last_overlays[2], rt_->last_held, rt_->last_overlay_passes[0], rt_->last_overlay_passes[1],
                          rt_->last_overlay_passes[2], rt_->last_overlay_passes[3], rt_->last_overlay_passes[4]);
+            // A count the passes did not make is shown as "-", never as 0.
+            const auto counted_or_not = [&](unsigned at) { return in.pass_counts && counts ? std::to_string(counted[at]) : std::string("-"); };
             std::fprintf(stderr,
                          "[rt] frame %llu: %u instances (%u skinned posed, %u wait for structures), scene %s, %u passes (%u refused), "
-                         "factor %s%s; pixels named %u, not named %u, darkened by the sun %u, shaded on the record's colour alone %u; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water, %u glass over the frame's copy), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %u; not finite %u; uncovered %u\n",
+                         "factor %s%s; pixels named %s, not named %s, darkened by the sun %s, shaded on the record's colour alone %s; the player: %u of %u draws placed; %u cutouts, %u of the second layer (%u code-drawn water, %u glass over the frame's copy), %u code-drawn solid, %u items with material records (%u name a painted reflection, %u with its map, %u its block); %u lamps traced%s; %u drop shadows traced%s, under the landing cue %s; not finite %u; uncovered %u\n",
                          static_cast<unsigned long long>(frame_index_), report.instances, report.skinned, report.waiting,
                          report.scene ? "built" : "none",
                          report.recorded, report.refused, report.factor ? "applied" : "none",
-                         in.reference ? " (the reference: 1024 samples, no filter)" : "", counts ? counted[30] : 0u,
-                         counts ? counted[37] : 0u, counts ? counted[32] : 0u, counts ? counted[34] : 0u,
+                         in.reference ? " (the reference: 1024 samples, no filter)" : "", counted_or_not(30u).c_str(),
+                         counted_or_not(37u).c_str(), counted_or_not(32u).c_str(), counted_or_not(34u).c_str(),
                          rt_->frame_player_placed, rt_->frame_player_draws, rt_->frame_cutouts, rt_->frame_blended, rt_->frame_site_water, rt_->frame_framed_glass, rt_->frame_site_solid, rt_->frame_looks,
                          rt_->frame_painted[0], rt_->frame_painted[1], rt_->frame_painted[2],
                          static_cast<unsigned>(rt_->frame_lamps.emitters().size()), report.added_texture != nullptr ? ", added" : "",
-                         rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counts ? counted[33] : 0u,
+                         rt_->frame_drops_taken, in.landing_cue ? " (the player's as the landing cue)" : "", counted_or_not(33u).c_str(),
                          counts ? counted[52] : 0u, counts ? counted[62] : 0u);
             // E2E P1-4: what the cook's cutout states answered (counter 63) and what still read the alpha map (21).
             std::fprintf(stderr, "[rt] frame %llu: cutouts: %u of %u items carry the cook's states; hits answered by the states %u, by the map %u\n",

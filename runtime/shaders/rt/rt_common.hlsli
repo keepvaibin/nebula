@@ -229,6 +229,8 @@ static const uint kRtHasWater = 1u << 26u;
 static const uint kRtHasPaint = 1u << 27u;
 // The frame's items hold a bubble only a ray finds (rt_walk.h kRtHasBubbles): a ray bent into water looks for one on its way.
 static const uint kRtHasBubbles = 1u << 28u;
+// The log-only counters are read this frame (rt_walk.h kRtPassCounts; --diagnostics rt-frame-counts, rt-items).
+static const uint kRtPassCounts = 1u << 29u;
 static const uint kItemPaintCover = 120u, kItemPaint = 124u;
 static const uint kRtItemCensusRows = 2u * kOccluderBins / 3u;
 static const uint kOccluderLayerTwo = kOccluderBins - 6u, kOccluderNoSurface = kOccluderBins - 5u;
@@ -1195,14 +1197,17 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_NON_OPAQUE, kMaskBlended, ray);
     float3 tint = float3(1.0f, 1.0f, 1.0f);
-    uint weighed = 0u;
-    bool watered = false;
+    // The four nearest layers the ray passes: rgb what one lets through, a its distance. The walk offers faces in an order
+    // no specification fixes, so the first four offered could be other layers after a structure was built again (audit D3).
+    float4 layer[4];
+    uint held = 0u, water_slot = 4u;  // water_slot: where the one layer of water stands (4: none)
+    float water_first = 3.0e38f;      // the nearest water face
     first = -1.0f;
     // The way the ray runs inside water: its water layers' count (hits within kWaterLayer of a layer met
     // are that layer) and the nearest and farthest.
     uint waters = 0u;
     float water_near = 3.0e38f, water_far = 0.0f;
-    // The water face it counts (the first met): its caustic read after the walk, once, not inside the walk's candidate
+    // The water face it counts (the nearest): its caustic read after the walk, once, not inside the walk's candidate
     // loop (RTQA-051: the waves' curvature and the face's corners inlined in every ray query's traversal of it).
     uint caustic_item = 0xFFFFFFFFu, caustic_triangle = 0u, caustic_instance = 0u;
     float2 caustic_where = float2(0.0f, 0.0f);
@@ -1218,28 +1223,34 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         }
         const uint class_ = g_items.Load(at + 44u) & 255u;
         float3 passes = float3(1.0f, 1.0f, 1.0f);
-        bool counts = true;
+        float t = query.CandidateTriangleRayT();
         if (class_ == kClassGlass) {
             // The body's transmittance (its class's through-colour), half a body a face, and 1 - F a face
             // by its index.
             passes = rt_clear_face(at);
         } else if (class_ == kClassWater) {
-            const float t_water = query.CandidateTriangleRayT();
-            if (waters == 0u || (abs(t_water - water_near) > kWaterLayer && abs(t_water - water_far) > kWaterLayer)) {
+            if (waters == 0u || (abs(t - water_near) > kWaterLayer && abs(t - water_far) > kWaterLayer)) {
                 ++waters;
-                water_near = min(water_near, t_water);
-                water_far = max(water_far, t_water);
+                water_near = min(water_near, t);
+                water_far = max(water_far, t);
             }
-            counts = !watered;
-            passes = (counts ? 0.98f : 1.0f).xxx;  // 1 - F head on; its caustic after the walk
-            if (counts) {
+            first = first < 0.0f ? t : min(first, t);
+            if (t < water_first) {
+                water_first = t;
                 caustic_item = item;
                 caustic_triangle = query.CandidatePrimitiveIndex();
                 caustic_instance = query.CandidateInstanceIndex();
                 caustic_where = query.CandidateTriangleBarycentrics();
-                caustic_t = on_water ? 0.0f : query.CandidateTriangleRayT();
+                caustic_t = on_water ? 0.0f : t;
+                if (water_slot < 4u) {
+                    layer[water_slot].a = t;
+                }
             }
-            watered = true;
+            if (water_slot < 4u) {
+                continue;  // the water is counted once
+            }
+            t = water_first;
+            passes = 0.98f.xxx;  // 1 - F head on; its caustic after the walk
         } else if (class_ == kClassWaterFoam) {
             // A fall's veil: its water and the half its droplets scatter away.
             passes = 0.5f * rt_water_absorb(kFoamVeil);
@@ -1249,14 +1260,30 @@ float3 let_through_from(float3 origin, float3 direction, float reach, bool on_wa
         } else {
             continue;
         }
-        tint *= passes;
-        const float t = query.CandidateTriangleRayT();
         first = first < 0.0f ? t : min(first, t);
-        if (counts && ++weighed == 4u) {
-            query.Abort();
+        uint slot = held;
+        if (held == 4u) {
+            slot = 0u;
+            [unroll] for (uint k = 1u; k < 4u; ++k) {
+                slot = layer[k].a > layer[slot].a ? k : slot;
+            }
+            if (!(t < layer[slot].a)) {
+                continue;
+            }
+        } else {
+            ++held;
+        }
+        water_slot = slot == water_slot ? 4u : water_slot;
+        water_slot = class_ == kClassWater ? slot : water_slot;
+        layer[slot] = float4(passes, t);
+    }
+    [unroll] for (uint k = 0u; k < 4u; ++k) {
+        if (k < held) {
+            tint *= layer[k].rgb;
         }
     }
-    // The caustics with the clear layer: the counted water face's.
+    // The caustics with the clear layer: the counted water face's, none where four layers lie nearer than any water.
+    caustic_item = water_slot < 4u ? caustic_item : 0xFFFFFFFFu;
     if (!g_sun_even && caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u) {
         tint *= caustic_there(caustic_item, rt_hit_triangle(caustic_instance, caustic_triangle), caustic_where,
                               origin + direction * caustic_t, caustic_t, 0.0f);
@@ -1390,7 +1417,7 @@ float3 emitter_light(uint emitter, float3 at, float3 facing, uint self, out floa
     [branch] if ((kind_word & 0xFFFFu) == kRtEmitterStrand) {
         const uint shape = g_drops.Load(emitter + 40u);
         const float reach = max(colour.w - float(shape >> 16u) * kRtStrandBoundStep, 0.0f);
-        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, rt_strand_count(kind_word), at, facing, place.w * place.w, reach * reach);
+        const RtStrandLight strand = rt_strand_light(shape & 0xFFFFu, rt_strand_count(kind_word), at, facing, place.w * place.w, reach * reach, kRtStrandRayFine);
         place = float4(at + strand.to, rt_strand_thick(strand.to, facing, place.w));
         const bool on_it = self != 0xFFFFFFFFu && slot == (self & ~kSelfOnlyOwnBody) && (self & kSelfOnlyOwnBody) == 0u;
         return on_it ? float3(0.0f, 0.0f, 0.0f) : colour.rgb * strand.share;
