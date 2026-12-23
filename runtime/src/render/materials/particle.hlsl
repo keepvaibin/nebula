@@ -86,7 +86,7 @@ float particle_soft(float4 pos, float length) {
 // (the picture's small copy, read by hand: the game's sampler holds this picture to its first level), a part PARTICLE_DROPS of them
 // still drawn over it.
 #define PARTICLE_DROPS 0.2
-#define PARTICLE_VEIL 0.3  // the share of its cover the steam about a clear jet keeps, the water seen through it
+#define PARTICLE_VEIL 0.6  // the share of its cover the steam about a clear jet keeps, the water seen through it
 float4 particle_mist(float4 dots, float2 uv, float2 corner_uv) {
     uint w, h;
     TEX(0).GetDimensions(w, h);
