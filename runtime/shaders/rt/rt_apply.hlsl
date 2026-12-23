@@ -240,7 +240,21 @@ static const float kRodDense = 3.0f;                     // how dense over a way
 static const float kRodRim = 0.9f, kRodCore = 1.6f;      // its light: at its rim, at its middle, over the stage's white
 static float3 g_rod_light = float3(0.0f, 0.0f, 0.0f);    // in the display's encoding, times its share
 static float g_rod_through = 1.0f;                       // what it lets through of what lies behind it
-void rod_bodies(float3 dir, float far_, float3 normal) {  // `normal`: of the surface seen there, `far_` away
+// Whether a rod's skin is seen, `at` a point of its middle line: nothing drawn there stands before it.
+bool rod_seen(float3 at, float r) {
+    if (!(at.z < -1.0f)) {
+        return false;
+    }
+    const int2 there = int2((float2(at.x, at.y) / -at.z - g_ray.yw) / g_ray.xz);
+    uint width, height;
+    g_factor.GetDimensions(width, height);
+    if (any(there < 0) || there.x >= int(width) || there.y >= int(height)) {
+        return false;
+    }
+    const float3 place = place_at(there);
+    return !any(place) || length(place) > length(at) - r;
+}
+void rod_bodies(float3 dir, float far_) {
     [loop] for (uint n = 0u; n < g_grid.w; ++n) {
         const uint record = g_glow.x + n * 48u;
         const uint3 words = RT_WIDE3(g_drops, record + 32u);
@@ -262,10 +276,14 @@ void rod_bodies(float3 dir, float far_, float3 normal) {  // `normal`: of the su
             }
             const float half_ = r * taper * sqrt((1.0f - across2) / square), enters = max(nearest - half_, 0.0f);
             // What stands behind a surface is hidden, and what stands over one is as bright as the whole rod: it runs solid over the hub
-            // its end sinks into. A rod from the surface's other side counts by its middle line, or it bulged through a disc as a leaf.
-            const bool other_side = dot(rod.middle - dir * far_, normal) < 0.0f;
-            const float over = other_side ? smoothstep(-0.5f * r * taper, -0.25f * r * taper, far_ - nearest)
-                                          : smoothstep(0.0f, max(0.25f * half_, 1e-3f), far_ - enters);
+            // its end sinks into. A rod on a disc's other side is seen nowhere along its line; there its middle line counts, or it
+            // bulged through the disc as a leaf.
+            float over = smoothstep(0.0f, max(0.25f * half_, 1e-3f), far_ - enters);
+            [branch] if (over > 0.0f && far_ < nearest) {
+                const float back = u > 0.0f ? -1.0f : 1.0f;
+                over = rod_seen(rod.middle + rod.way * (u + 4.0f * back * r), r) || rod_seen(rod.middle + rod.way * (u + 8.0f * back * r), r)
+                           ? over : over * smoothstep(-0.5f * r * taper, -0.25f * r * taper, far_ - nearest);
+            }
             const float inside = (nearest + half_ - enters) * over;
             if (!(inside > 0.0f)) {
                 continue;
@@ -440,8 +458,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     [branch] if (view == 0u && g_grid.w != 0u) {
         const float3 behind = guide.a != 0.0f || g_item_map.Load(pixel).x == 0u ? place_at(pixel.xy) : float3(0.0f, 0.0f, 0.0f);
         const float far_ = length(behind);
-        rod_bodies(far_ > 0.0f ? behind / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f)), far_ > 0.0f ? far_ : kRtFarAway,
-                   far_ > 0.0f ? rt_unoct(g_normals.Load(pixel).rg) : float3(0.0f, 0.0f, 0.0f));
+        rod_bodies(far_ > 0.0f ? behind / far_ : normalize(rt_eye_ray(g_ray, float2(pixel.xy) + 0.5f)), far_ > 0.0f ? far_ : kRtFarAway);
     }
     if (guide.a == 0.0f) {
         // The sky (the raster's) as the game draws it: its picture holds its own air.
