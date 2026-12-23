@@ -430,6 +430,21 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     if (!rt_program_evaluate(words, count, env, seen, live, is)) {
         return cooked_record;
     }
+    // A colour the game gives to the painted highlight over a paint and to nothing else (a dome's star number, red while it is
+    // new) is laid over that paint at a highlight's own level, about a quarter: the record holds the paint alone.
+    float seen_live = seen;
+    if (seen == 0.0f && cooked.metalness <= 0.0f && cooked.transport == pbr::Transport::Opaque) {
+        const auto alike = [&](float env_value, float texel) {
+            float file[4], now[4];
+            return !rt_program_evaluate(words, count, env, env_value, nullptr, file, texel) ||
+                   !rt_program_evaluate(words, count, env, env_value, live, now, texel) ||
+                   (std::fabs(now[0] - file[0]) < kAlike && std::fabs(now[1] - file[1]) < kAlike && std::fabs(now[2] - file[2]) < kAlike);
+        };
+        if (std::max({was[0], was[1], was[2]}) >= kDark && alike(0.0f, 0.0f) && alike(0.0f, 0.5f) && alike(0.0f, 1.0f) && !alike(0.25f, 0.5f)) {
+            seen_live = 0.25f;
+            rt_program_evaluate(words, count, env, seen_live, live, is);
+        }
+    }
     const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
     // A surface of one plain colour was cooked without what its maps add (Rainbow Mario: his red register, under two grey
     // maps). At their mid grey the program shows another colour, and a hue the game turns it to was lost in the shares: his
@@ -460,17 +475,15 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
             return rt_record_live(cooked_record, bare, bare_live);
         }
     }
-    const bool based = cooked.base.x != 0.0f || cooked.base.y != 0.0f || cooked.base.z != 0.0f;
-    // The vertex colour on the gain alone or the base alone: the program, run with one grey for it, cannot say which part
-    // of its colour that was. On both (the Toads' caps) it is one share of the whole, which the lift below holds.
-    if (!textured || cooked.metalness > 0.0f || !based || cooked.vertex_on_map != cooked.vertex_on_base) {
+    // A record that shows next to nothing of its map is one colour as well.
+    if (!textured || cooked.metalness > 0.0f || cooked.detail < 0.25f) {
         // A hue the record holds nothing of (the spin lever's red on a teal record) is one no share can give it: a channel times
         // nothing stays nothing, and the lever turned dark olive where the game turns it orange. There the record's colour is the
         // program's own at these values, from its map black to white, at the lift the cook gave the file's.
         float was_full[4], is_full[4], is_none[4];
         if (cooked.metalness <= 0.0f && rt_program_evaluate(words, count, env, seen, nullptr, was_full, 1.0f) &&
-            rt_program_evaluate(words, count, env, seen, live, is_full, 1.0f) &&
-            rt_program_evaluate(words, count, env, seen, live, is_none, 0.0f)) {
+            rt_program_evaluate(words, count, env, seen_live, live, is_full, 1.0f) &&
+            rt_program_evaluate(words, count, env, seen_live, live, is_none, 0.0f)) {
             const float gains[3] = {cooked.gain.x, cooked.gain.y, cooked.gain.z}, bases[3] = {cooked.base.x, cooked.base.y, cooked.base.z};
             const auto shown = [](float v) { return std::clamp(v, 0.0f, 1.0f); };
             bool lacks = false;
@@ -498,9 +511,14 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         }
         return rt_record_live(cooked_record, was, is);
     }
+    // The vertex colour on both parts or on neither is one share of the whole, which the lift below holds. On one of them the
+    // program's grey for it (rt_program_evaluate) is that part's alone.
+    constexpr float kVertexGrey = 0.5f;
+    const bool apart = cooked.vertex_on_map != cooked.vertex_on_base;
+    const float on_gain = apart && cooked.vertex_on_map ? kVertexGrey : 1.0f, on_base = apart && cooked.vertex_on_base ? kVertexGrey : 1.0f;
     float was_white[4], is_white[4];
     if (!rt_program_evaluate(words, count, env, seen, nullptr, was_white, 1.0f) ||
-        !rt_program_evaluate(words, count, env, seen, live, is_white, 1.0f)) {
+        !rt_program_evaluate(words, count, env, seen_live, live, is_white, 1.0f)) {
         return cooked_record;
     }
     float from[3], to[3];  // each channel's file and live colour, at whichever of the two the file shows more of it
@@ -512,7 +530,7 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     // The program's colour with its map the grey of step `n`, as the screen holds it, in the art's encoding.
     const auto colour_at = [&](std::uint32_t n, const std::uint32_t* block, float out[3]) {
         float c[4] = {};
-        rt_program_evaluate(words, count, env, seen, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
+        rt_program_evaluate(words, count, env, block != nullptr ? seen_live : seen, block, c, static_cast<float>(n) / static_cast<float>(kSteps));
         for (int k = 0; k < 3; ++k) {
             out[k] = std::clamp(c[k], 0.0f, 1.0f);
         }
@@ -543,25 +561,25 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     if (unseen) {
         return cooked_record;
     }
-    // The cook's lift: the record's white texel over the program's, by the least of the channels the program has at its
-    // brightest there (a fitted line runs a little past the others).
-    const float white[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
-    const float top = std::max({file[kSteps][0], file[kSteps][1], file[kSteps][2]});
-    if (top < kDark) {
+    // The cook's lift: what the record shows of the file's texels over what the program does, over them all.
+    const float cook_gain[3] = {cooked.gain.x * on_gain, cooked.gain.y * on_gain, cooked.gain.z * on_gain};
+    const float cook_base[3] = {cooked.base.x * on_base, cooked.base.y * on_base, cooked.base.z * on_base};
+    const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
+    if (std::max({file[kSteps][0], file[kSteps][1], file[kSteps][2]}) < kDark) {
         return rt_record_live(cooked_record, from, to);
     }
-    float lift = kMostTimes;
-    for (int c = 0; c < 3; ++c) {
-        if (file[kSteps][c] >= top - kAlike) {
-            lift = std::min(lift, white[c] / top);
+    float held = 0.0f, whole = 0.0f;
+    for (std::uint32_t n = lo; n <= hi; ++n) {
+        for (int c = 0; c < 3; ++c) {
+            held += std::max(cook_gain[c] * shown(n) + cook_base[c], 0.0f) * file[n][c];
+            whole += file[n][c] * file[n][c];
         }
     }
-    lift = std::clamp(lift, 0.25f, 4.0f);
+    const float lift = std::clamp(whole > 0.0f ? held / whole : 1.0f, 0.25f, 4.0f);
     // What rt_record_live does to a light that follows the colour stays; the gain and the base are the fit's.
     pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, from, to));
     // Least squares, a channel at a time, over what the record shows of each texel (pbr_art_texel), the trapezoid's way:
     // each end counts half, standing for half a step. Counted whole, the top one flattens the line and dims a cap.
-    const auto shown = [&](std::uint32_t n) { return 1.0f + (static_cast<float>(n) / static_cast<float>(kSteps) - 1.0f) * cooked.detail; };
     const auto weight = [&](std::uint32_t n) { return n == lo || n == hi ? 0.5f : 1.0f; };
     const float points = static_cast<float>(hi - lo);  // their weights' sum
     float mean = 0.0f;
@@ -586,7 +604,6 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
     // own the record is the cook's, a fade is one share of the whole of it), evenly less as they part from that, none once a texel
     // is kBlend from it. With a fade told from a blend by a bar instead (two parts in 255 between the shares at a mid grey and at
     // white), a colour the game walked past it by one part in 255 changed what is shown by up to 62 more than its own.
-    const float cook_gain[3] = {cooked.gain.x, cooked.gain.y, cooked.gain.z}, cook_base[3] = {cooked.base.x, cooked.base.y, cooked.base.z};
     float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
     float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
     for (int c = 0; c < 3; ++c) {
@@ -599,8 +616,8 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         const float carried = share * std::max(1.0f - off / kBlend, 0.0f);
         const float gained = line.slope + carried * (cook_gain[c] - then.slope);
         const float based_on = line.level - line.slope * mean + carried * (cook_base[c] - (then.level - then.slope * mean));
-        *gain[c] = std::clamp(gained, -kMostTimes, kMostTimes);
-        *base[c] = std::clamp(based_on, -kMostTimes, kMostTimes);
+        *gain[c] = std::clamp(gained / on_gain, -kMostTimes, kMostTimes);
+        *base[c] = std::clamp(based_on / on_base, -kMostTimes, kMostTimes);
     }
     return pbr::pack_surface(s);
 }
