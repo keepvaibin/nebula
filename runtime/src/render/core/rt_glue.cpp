@@ -49,6 +49,10 @@ namespace galaxy::render {
 
 namespace {
 
+// Classes (rt_frame.hlsli kClassGlass, kClassTranslucent, kClassWater, kClassWaterFoam). Glass, water and falls are the clear classes: what the clear
+// layer traces (rt_transmit.hlsl, rt_clear.hlsl) in place of their draws.
+constexpr std::uint32_t kRtClassGlass = 3u, kRtClassTranslucent = 8u, kRtClassWater = 9u, kRtClassWaterFoam = 10u;
+
 // A mesh's form as the draw shows it (draw_walker.cpp): with curved surfaces on, the curved form (its refined
 // vertices and indices) unless the item asks the plain one (NEBULA_ITEM_PLAIN_MESH). The tracer builds what is drawn:
 // the plain form's flat facets lie inside the curved surface the depth shows, and a pixel there would name nothing.
@@ -60,6 +64,10 @@ rt::TriangleInput rt_form(const core::GpuMesh& mesh, bool curved) noexcept {
     input.indices = curved ? mesh.refined_indices : mesh.indices;
     input.index_count = curved ? mesh.refined_index_count : mesh.index_count;
     input.index_bytes = mesh.index_bytes;
+    // A ray that weighs every blended face it crosses (let_through_from, the shells of a look) must meet each once: a
+    // structure may otherwise offer a triangle twice, and its colour was taken twice (audit D5).
+    const std::uint32_t class_ = mesh.look.look & 255u;
+    input.once = class_ == kRtClassGlass || class_ == kRtClassTranslucent || class_ == kRtClassWater || class_ == kRtClassWaterFoam;
     return input;
 }
 
@@ -194,9 +202,6 @@ constexpr std::uint32_t kRtDepthTest = 1u << 10u, kRtColourWrite = 1u << 17u;
 // cone, a beam) takes nothing from a ray that passes it. Never a clear class (glass, water): what those let through is
 // their class's.
 constexpr std::uint32_t kRtItemAdds = 1u << 27u;
-// Clear classes (nebula_model.h NEBULA_HIT_GLASS, NEBULA_HIT_WATER, NEBULA_HIT_WATER_FOAM; rt_frame.hlsli kClassGlass,
-// kClassWater, kClassWaterFoam): what the clear layer traces (rt_transmit.hlsl, rt_clear.hlsl) in place of their draws.
-constexpr std::uint32_t kRtClassGlass = 3u, kRtClassWater = 9u, kRtClassWaterFoam = 10u;
 // rt::faces_of_cull reads the material's cull mode by these numbers.
 static_assert(NEBULA_CULL_NONE == 0u && NEBULA_CULL_BACK == 1u && NEBULA_CULL_FRONT == 2u, "rt_scene.h faces_of_cull");
 constexpr bool rt_class_clear(std::uint32_t look_class) noexcept {
