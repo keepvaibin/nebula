@@ -428,6 +428,32 @@ void a_backlit_sheet_keeps_its_colour(const std::map<std::string, SurfaceRecord>
                 "straight light by its art within %.7f\n", worst_law, hue_off, most, pane_off);
 }
 
+// Paint under lacquer: what it mirrors itself is as faint at a flat look as straight on, since no way in the coat is flatter
+// than 42 degrees from straight in, and the coat's own mirror stays as it was. Risen to 1 as in air (coat 0, the fault), a
+// painted deck lay white under every low sun, and its bare colour showed only from above.
+void lacquered_paint_has_no_glare_of_its_own() {
+    PbrSurface s{};
+    s.albedo = {0.1f, 0.15f, 0.4f};
+    s.roughness = 0.5f;
+    s.ior = 1.5f;
+    s.coat_ior = 1.5f;
+    s.coat_roughness = 0.15f;
+    s.edge_tint = {1.0f, 1.0f, 1.0f};
+    s.transport = kPbrOpaque;
+    const float nv = 0.12f, side = std::sqrt(1.0f - nv * nv);
+    const float3 v{side, 0.0f, nv}, l{-side, 0.0f, nv};
+    const auto glare = [&](float coat) {
+        s.coat = coat;
+        return most_of(pbr_light_mirror(s, pbr_look(s, nv, 0.0f, 1e6f), v, l));
+    };
+    const float bare = glare(0.0f), half = glare(0.5f), whole = glare(1.0f);
+    std::printf("paint's own mirror of a low sun: %.4f bare, %.4f under half a coat, %.4f under a whole one\n", bare, half, whole);
+    expect(whole < 0.03f * bare && half < bare && half > whole, "paint under a whole coat has no glare of its own at a flat look");
+    s.coat = 1.0f;
+    const PbrLook flat_ = pbr_look(s, nv, 0.0f, 1e6f), above = pbr_look(s, 1.0f, 0.0f, 1e6f);
+    expect(flat_.coat > 5.0f * above.coat, "the coat's own mirror still rises there");
+}
+
 // A swamp and a jar of honey drawn opaque are of their art's colour though no model says how thick they are; blended ones keep
 // their way through. By the record's own word alone (the fault) the light went straight through a body of no thickness.
 void an_opaque_medium_shows_its_colour(const std::string& folder) {
@@ -967,6 +993,7 @@ int main(int argc, char** argv) {
     light_wanders_in_flesh_and_none_is_made();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
+    lacquered_paint_has_no_glare_of_its_own();
     brown_hair_stays_brown(golden);
     a_backlit_sheet_keeps_its_colour(golden);
     an_opaque_medium_shows_its_colour(folder);
