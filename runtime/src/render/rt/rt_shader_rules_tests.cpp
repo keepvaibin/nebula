@@ -345,6 +345,25 @@ bool the_mirrors_meet_the_lit_sky() {
                   "a mirror ray's sky is the lighting sky");
 }
 
+// A black hole turns a ray where the ray crosses the hole's plane. Started from the place the far light comes from instead, up
+// to the horizon's radius beside its own way, the ray missed what stands just behind that plane: Bowser's slide was
+// half see-through (row 341). A surface at the plane keeps its own pixel.
+bool a_bent_ray_starts_on_its_own_way() {
+    const std::string apply = shader("rt_apply.hlsl");
+    const auto on_its_way = [](const std::string& text) {
+        return holds(text, "const float3 crossing = t * dir;") && holds(text, "rt_mirror_seen(crossing, bent, ") &&
+               holds(text, "share = far_ > 0.0f ? ease * smoothstep(0.0f, kLensReach * r, far_ - t) : ease;");
+    };
+    // The planted faults: the ray started beside its way again, and a surface at the plane moved whole.
+    const auto changed = [](std::string text, const std::string& what, const char* to) {
+        const std::size_t at = text.find(what);
+        return at == std::string::npos ? text : text.replace(at, what.size(), to);
+    };
+    return expect(on_its_way(apply) && !on_its_way(changed(apply, "rt_mirror_seen(crossing, bent, ", "rt_mirror_seen(source, bent, ")) &&
+                      !on_its_way(changed(apply, "ease * smoothstep(0.0f, kLensReach * r, far_ - t) : ease", "ease : ease")),
+                  "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
+}
+
 // A crystal in a cave takes the cave's light: what lights a gem from about is the light held about its face, not the
 // open sky it cannot see, which lit every facet alike and made the stone flat.
 bool a_gem_takes_the_light_about_it() {
@@ -982,8 +1001,8 @@ bool a_reflections_history_goes_with_its_image() {
     std::string planted = time;
     const std::size_t at = planted.find("g_specular_fast_before, seen, image,");
     bool ok = expect(by_image(time) && at != std::string::npos && !by_image(planted.replace(at, 36u, "g_specular_fast_before, stood, image")), "rt_denoise_temporal.hlsl: the specular where its image stood");
-    ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bulge(") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
-                 "rt_denoise_preblur.hlsl: the image's place by its distance and the surface's bulge, its frames by what the lobe hides");
+    ok &= expect(holds(pre, "rt_image_distance(") && holds(pre, "denoise_bends(") && holds(pre, "whole += rt_image_steps(on_before, faced, along, under, mul(turned, turn_across), mul(turned, turn_down), seen_before) -") && holds(pre, "rt_curved_rough(smooth_as, denoise_turns(") && holds(pre, "rr_mirror_share(smooth_as)") && holds(pre, "rt_lobe_hides(") && holds(pre, "rt_frames_drifting("),
+                 "rt_denoise_preblur.hlsl: the image's place by its distance and by how the surface bends each way, its frames by what the lobe hides");
     return ok & expect(holds(mirror, "rt_mirrored(") && holds(mirror, "kItemDynamic") && holds(mirror, "rr_mirror_share("), "rt_reflect.hlsl: a moving body's image by its own move");
 }
 
@@ -1415,10 +1434,11 @@ bool a_lobes_way_is_drawn_once_for_all() {
 
 // Ultra's two sun rays (rt_sun.hlsl): their V's mean and the nearer of the two distances, a blended thing's as a solid's, the
 // same whichever of the two was drawn first; a miss (kNoOccluder, past every distance) never hides the other's.
+// What a solid lets by is `share`: none, or a flower bed's petals' (through_sheets), which rests on the caster and keeps its distance.
 bool two_sun_rays_are_one_whichever_is_first() {
     const std::string text = shader("rt_sun.hlsl");
     bool ok = expect(holds(text, "float4 v = float4(1.0f, 1.0f, 1.0f, kNoOccluder);\n    const float3 toward") &&
-                         holds(text, "v = float4(0.0f, 0.0f, 0.0f, min(occluder + clear, kFarthestOccluder));") &&
+                         holds(text, "v = float4(share, share, share, min(occluder + clear, kFarthestOccluder));") &&
                          holds(text, "v = float4(tint, min(first + clear, kFarthestOccluder));") &&
                          holds(text, "v = float4(0.5f * (v.rgb + other.rgb), min(v.w, other.w));"),
                      "rt_sun.hlsl: the two rays' distances are joined by the nearer, each from what its own ray met");
@@ -2071,6 +2091,7 @@ int main(int argc, char** argv) {
     ok &= the_air_lies_before_a_glow();
     ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_gem_takes_the_light_about_it();
+    ok &= a_bent_ray_starts_on_its_own_way();
     ok &= a_painted_light_shows_itself();
     ok &= a_ring_is_never_read_as_the_drawn_mesh();
     ok &= no_ray_starts_past_its_end();

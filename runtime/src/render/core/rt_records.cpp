@@ -264,11 +264,10 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         out.glow[c] = add * hue[c] * gain;
         out.sky[c] = drawn[c] * out.drawn + out.glow[c];
     }
-    // By day the sun carries most of the light on level ground (a clear day's sky gives a fifth of it). A painted sky lit as
-    // brightly as it is drawn gave nearly as much as the sun: shadows washed out, and a yellow sun with a cyan sky made
-    // cream sand mint. Where a sun (never a moon or a lava sun) stands over a sky that is drawn lit (never the black of
-    // space, whose shade keeps its least to stay readable), what a body takes of the lighting sky is a kRtSunToSky-th of
-    // what that sun lays on level ground, its shade never green or warm. Mirrors and the eye keep the picture as drawn.
+    // By day what lies in the shade has the light of the sky it is seen under, as brightly as that is drawn, and never more
+    // than the sun lays on level ground (kRtSunToSky), so shadows read. A yellow sun with a cyan sky made cream sand mint:
+    // where a sun (never a moon or a lava sun) stands over a sky that is drawn lit (never the black of space, whose shade
+    // keeps its least to stay readable), the shade is never green or warm. Mirrors and the eye keep the picture as drawn.
     if (record != nullptr && lit && !record->room &&
         (record->key.kind == pbr::CelestialKind::Sun || record->key.kind == pbr::CelestialKind::AuthoredSkySun)) {
         const auto ramp = [](float from, float to, float x) {
@@ -278,7 +277,8 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
         const float face = kLuma[0] * out.sun[0] + kLuma[1] * out.sun[1] + kLuma[2] * out.sun[2];
         const float takes = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * out.sky[2];
         // Never under the open stage's own floor: a shaded hedge yard stays readable by day as by night.
-        const float most = std::max({kRtFullSun * face / kRtSunToSky, record->lighting / white, kRtOpenShare});
+        const float least_day = std::max(record->lighting / white, kRtOpenShare);
+        const float most = std::max(kRtFullSun * face / kRtSunToSky, least_day);
         const float day = ramp(0.65f, 0.85f, face) * ramp(0.04f, 0.065f, gives);  // above the clouds is 0.066, space 0.04
         // A day's sun is warm or neutral: a snow stage's bluish one comes to neutral, its blue left to the shade.
         if (out.sun[2] > out.sun[0]) {
@@ -286,8 +286,9 @@ RtStageLight rt_stage_light(const RtStageRecord* record, const RtStage& row, con
                 c += (face - c) * day;
             }
         }
-        if (day > 0.0f && takes > most) {
-            out.taken = (1.0f - most / takes) * day;
+        if (day > 0.0f && takes > least_day) {
+            out.day = true;
+            out.taken = std::max(1.0f - most / takes, 0.0f) * day;
             const float blue = out.sky[2] + (std::max({out.sky[0], out.sky[1], out.sky[2]}) - out.sky[2]) * day;
             const float raised = kLuma[0] * out.sky[0] + kLuma[1] * out.sky[1] + kLuma[2] * blue;
             out.sky[2] = blue;
