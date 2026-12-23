@@ -4365,7 +4365,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         const std::uint32_t row = base + walk_block_rows_[item.block] + add;
                         std::uint32_t words[core::kRtItemWords]{};
                         words[0] = item.block;
-                        words[1] = kRtItemSurface | core::kRtItemRinged | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
+                        words[1] = kRtItemSurface | core::rt_piece_flags(true) | (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                                    (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
                                    item_set_kind(item) | kRtItemDynamic;
                         words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
@@ -4635,9 +4635,9 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     continue;
                 }
                 // The big soap bubble's own surface has 24 sides around: cut once more and bent out, a circle.
-                if (site_bubble && normal_at != NEBULA_NONE32 && water_words.size() * 4u + std::size_t{corners} * 3u * kRtSiteCornerBytes <= kRtSiteWaterBytes) {
-                    corners = core::rt_round_piece(water_words, water_at / 4u, corners);
-                }
+                const bool round = site_bubble && normal_at != NEBULA_NONE32 &&
+                                   water_words.size() * 4u + std::size_t{corners} * 3u * kRtSiteCornerBytes <= kRtSiteWaterBytes;
+                const bool renumbered = core::rt_make_piece(water_words, water_at / 4u, corners, round);
                 const std::uint32_t water_mesh = water_at;
                 const std::uint32_t row = base + walk_block_rows_[item.block];
                 std::uint32_t words[core::kRtItemWords]{};
@@ -4647,7 +4647,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                            (draws.phase != kRtPhaseNoShadow ? kRtItemGround : 0u) |
                            ((site.desc.state >> 15u & 3u) == NEBULA_CULL_NONE ? kRtItemThin : 0u) |
                            (item.light_set != NEBULA_NONE32 && item.light_set < kRtLightSetsMost ? (item.light_set + 1u) << 8u : 0u) |
-                           item_set_kind(item) | kRtItemDynamic;
+                           item_set_kind(item) | kRtItemDynamic | core::rt_piece_flags(renumbered);
                 words[2] = kRtMeshNone;  // the water arena's slot, once it is bound after the loop
                 words[3] = water_mesh + corners * 12u;
                 words[4] = water_mesh + corners * 36u;

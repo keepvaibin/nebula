@@ -3518,6 +3518,40 @@ bool the_bubble_sphere_is_closed_and_outward() {
     return ok;
 }
 
+// A pixel of the clear layer names its triangle by number: the drawn piece's (the raster's vis word), read in the traced
+// piece's structure. A piece made anew (cut, rounded) holds other triangles under those numbers, so the eye's ray must
+// find it (rt_items_ray_found) and no raster word name it: named, the rounded big bubble was drawn as coloured shards.
+bool a_renumbered_piece_is_never_named_by_the_raster() {
+    bool ok = true;
+    const std::vector<std::array<float, 3>> drawn = rt_sphere_corners(kRtBubbleCuts);
+    const auto n = static_cast<std::uint32_t>(drawn.size());
+    for (const bool round : {false, true}) {
+        std::vector<std::uint32_t> words(std::size_t{n} * 10u, 0u);  // places, attributes (the normal first), the list
+        for (std::uint32_t c = 0; c < n; ++c) {
+            std::memcpy(&words[std::size_t{c} * 3u], drawn[c].data(), 12u);
+            std::memcpy(&words[std::size_t{n} * 3u + std::size_t{c} * 6u], drawn[c].data(), 12u);
+            words[std::size_t{n} * 9u + c] = c;
+        }
+        std::uint32_t corners = n;
+        const bool renumbered = rt_make_piece(words, 0u, corners, round);
+        std::uint32_t differ = 0u;  // the drawn triangles whose number names another in the structure
+        for (std::uint32_t k = 0; k < n / 3u; ++k) {
+            bool same = true;
+            for (std::uint32_t j = 0; j < 3u; ++j) {
+                const std::uint32_t index = words[std::size_t{corners} * 9u + k * 3u + j];
+                same &= std::memcmp(&words[std::size_t{index} * 3u], drawn[std::size_t{k} * 3u + j].data(), 12u) == 0;
+            }
+            differ += same ? 0u : 1u;
+        }
+        std::vector<std::uint32_t> item(kRtItemWords, 0u);
+        item[1] = rt_piece_flags(renumbered);
+        ok &= expect(differ == 0u || rt_items_ray_found(item), "a piece whose numbers name other triangles is left to the eye's ray");
+        ok &= expect(round ? differ == n / 3u && corners == 4u * n : differ == 0u && corners == n && !rt_items_ray_found(item),
+                     "cut: every number names another triangle; whole: the drawn one, and the raster may name it");
+    }
+    return ok;
+}
+
 // A record as the cook writes it (rt_measure.rs record), read back as the item's words (rt_record.h): the fields the
 // tracer had left unread (emission, glow, glow_source, tint keep) come through, and the game's change to a glow's row
 // scales its light.
@@ -4610,6 +4644,7 @@ int main(int argc, char** argv) {
     ok &= the_schedule_keeps_every_need_and_batches_levels();
     ok &= a_record_reads_back_whole();
     ok &= the_bubble_sphere_is_closed_and_outward();
+    ok &= a_renumbered_piece_is_never_named_by_the_raster();
     ok &= a_normal_less_clear_mesh_is_smooth_across_strips();
     ok &= a_glowing_room_takes_a_spine();
     ok &= the_quality_presets_set_each_part();

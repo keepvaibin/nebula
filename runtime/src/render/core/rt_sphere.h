@@ -119,4 +119,15 @@ inline std::uint32_t rt_round_piece(std::vector<std::uint32_t>& words, std::size
     return made;
 }
 
+// A piece as made: cut and rounded where `round` asks (rt_round_piece). The raster draws the piece's own triangles and a
+// vis word names one by its number, which the tracer reads in its structure; a cut piece holds other triangles under
+// those numbers. Returns whether it does, for the item's flags (rt_walk.h rt_piece_flags).
+inline bool rt_make_piece(std::vector<std::uint32_t>& words, std::size_t at, std::uint32_t& corners, bool round) {
+    if (!round) {
+        return false;
+    }
+    corners = rt_round_piece(words, at, corners);
+    return true;
+}
+
 }  // namespace galaxy::render::core
