@@ -116,6 +116,18 @@ inline ThickLook thick_flat(ThickPlace p) {
     return l;
 }
 
+// What the look does to the surface's own paint, after its maps are read at `l.uv`: colour linear. Dark matter alone: the game
+// draws its lines on flat layers over a black body; here they are the body's ridges, and it is as wet as slime.
+static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
+static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
+inline void thick_paint(uint word, ThickLook l, inout float3 colour, inout float rough) {
+    if (thick_kind(word) == kThickDarkMatter) {
+        const float up = l.height * l.height;
+        colour = kThickDarkBody + (kThickDarkRidge - kThickDarkBody) * up;
+        rough = 0.16f;
+    }
+}
+
 // ---- The swell: seven waves that stand, each along a way of its own through the world, so that a floor, a wall and a ball
 // all take it and no seam shows between them. The ways are picked so that on any plane their slopes point every way alike.
 static const uint kThickWaves = 7u;
