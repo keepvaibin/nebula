@@ -2175,6 +2175,28 @@ bool a_paths_first_surface_is_the_pixels() {
     return expect(std::abs(far_ - size) < 1e-9 && std::abs(v - want[0]) < 1e-9 && std::abs(w - want[1]) < 1e-9 && std::abs(w - want[0]) > 0.1, "the pixel's place on its triangle");
 }
 
+// A being's own glow stands at its body's middle (RtLamp::own_body) and lights none of its parts: a pixel the eye sees, a hit of any
+// ray, the world cache and the reference all name the body's slot in the one form emitter_light knows it by. By none at a hit, a
+// Luma's arm in a mirror, and what light it sent on, was lit from inside: 700 candela at half a metre, seven times white.
+bool a_beings_glow_lights_none_of_it() {
+    const std::string common = shader("rt_common.hlsli"), shade = shader("rt_shade.hlsli"), paths = shader("rt_reference_paths.hlsli");
+    bool ok = expect(holds(body(common, "float3 emitter_light(uint emitter"),
+                           "slot == (self & ~kSelfOnlyOwnBody) && ((self & kSelfOnlyOwnBody) == 0u || own_body)"),
+                     "rt_common.hlsli: a slot marked kSelfOnlyOwnBody takes its lamps but the one inside its body");
+    ok &= expect(holds(body(shade, "uint rt_hit_self(RtHit h)"), "h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody"), "rt_shade.hlsli: a hit names its slot so");
+    ok &= expect(holds(body(paths, "uint ref_self("), "!= 0u ? slot : slot | kSelfOnlyOwnBody") && holds(shader("rt_lights.hlsl"), "s.slot | kSelfOnlyOwnBody"),
+                 "the reference's pixel and the lamps' pixel name it so");
+    // Every hit by that one function: nowhere else is a slot chosen by whether the hit glows.
+    std::size_t chosen = 0u;
+    for (const auto& file : std::filesystem::directory_iterator(g_root + "/runtime/shaders/rt")) {
+        const std::string text = shader(file.path().filename().string().c_str());
+        for (std::size_t at = text.find("glow_body ? "); at != std::string::npos; at = text.find("glow_body ? ", at + 1u)) {
+            ++chosen;
+        }
+    }
+    return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -2214,6 +2236,7 @@ int main(int argc, char** argv) {
     ok &= two_steps_soften_as_the_square();
     ok &= the_hot_passes_ask_for_less();
     ok &= a_paths_first_surface_is_the_pixels();
+    ok &= a_beings_glow_lights_none_of_it();
     ok &= the_denoiser_is_one_of_five();
     ok &= a_history_is_as_long_at_any_rate();
     ok &= no_neighbour_stands_in_for_the_pixel();

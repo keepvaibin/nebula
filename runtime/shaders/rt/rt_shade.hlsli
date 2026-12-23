@@ -975,6 +975,11 @@ void rt_count_dome_directions(uint2 id) {
 float3 rt_emitter_light(uint index, float3 at, float3 n, uint self, out float4 place, out uint slot) {
     return emitter_light(g_glow.x + index * 48u, at, n, self, place, slot);
 }
+// The slot whose lamps a hit takes none of (emitter_light's `self`), as the eye's pixel has it (rt_lights.hlsl): its own where
+// it glows; a being's other parts take its lamps but the one inside its body.
+uint rt_hit_self(RtHit h) {
+    return h.glow_body ? h.slot : h.slot | kSelfOnlyOwnBody;
+}
 
 // Where a light's shadow ray goes: to a point of its disc facing the surface (8.5 R-3), stopping short of its body.
 float3 rt_toward_light(float4 place, float3 from, float2 u, out float reach) {
@@ -1577,7 +1582,7 @@ float3 rt_hit_radiance_with(RtHit h, uint options, float3 o, bool d_known, float
         if ((rt_hit_facing(h) > 0.0f || edge) && (options & kRtShadeSunRay) != 0u) {
             v = rt_hit_sun_by(h, false, float2(0.0f, 0.0f), (options & kRtShadeSunSolid) != 0u);
         }
-        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed);
+        const float3 d = d_known ? d_seen : rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed);
         sent = rt_hit_lit(h, options, rt_sun_about(h.ns), rt_sun_light() * v, d, o);
     }
     return sent;
@@ -1609,7 +1614,7 @@ float3 rt_hit_radiance_sun_d(RtHit h, uint options, float3 o, float3 toward, flo
     return sent;
 }
 float3 rt_hit_radiance_sun(RtHit h, uint options, float3 o, float3 toward, float3 v, inout uint seed) {
-    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, h.glow_body ? h.slot : 0xFFFFFFFFu, seed),
+    return rt_hit_radiance_sun_d(h, options, o, toward, v, rt_grid_light_as(options, h.at, h.ns, rt_hit_self(h), seed),
                                  seed);
 }
 

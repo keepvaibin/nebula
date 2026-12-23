@@ -1630,7 +1630,8 @@ impl Gathered {
     /// model the tables do not know.
     pub fn model(&mut self, file: &str, hash: u64, ir: &ModelIr, tables: &Tables, written: &Written) -> Option<(Vec<Vec<f64>>, Vec<u32>)> {
         let model = stem(file);
-        let ir = &*written.turned_on(&model, ir);
+        let own = ir; // the model that is written: a part that comes on is read in a copy, which ends here
+        let ir = &*written.turned_on(&model, own);
         let made = Laid::new(ir)
             .and_then(|laid| made_of(&model, &laid, tables, written).map(|(made, stops)| { let wraps = wraps_of(&laid, &made); (made, stops, wraps) }))
             .with_context(|| file.to_string());
@@ -1646,7 +1647,7 @@ impl Gathered {
                     face_glow(&model, &ir.materials[m.material as usize].name, &mut m.surface);
                 }
                 if tints.iter().any(|t| !t.is_empty()) {
-                    let _ = ir.tints.set(tints);
+                    let _ = own.tints.set(tints);
                 }
                 self.models.push((model, key, made));
                 Some((stops, wraps))
@@ -2255,6 +2256,60 @@ mod tests {
         // (A painted metal's albedo stops at 0.90, 0.955 as drawn.)
         assert!(unlit[0] > 0.93 && (unlit[1] / unlit[0] - 1.0).abs() < 0.02 && unlit[2] < 0.02, "clipped to yellow: {unlit:?}");
         assert!(lit[0] > 0.93 && (lit[1] / lit[0] - 160.0 / 220.0).abs() < 0.03, "the orange's hue under light: {lit:?}");
+    }
+
+    /// A part of the Observatory that comes on (programs.rs turned_on), its corner colour a mask of its two paints: the corner
+    /// tints its record is read with reach the model that is written, not the copy the lit colours were read in. Lost, the
+    /// record's gain stood alone and the whole part was one flat colour.
+    #[test]
+    fn a_part_that_comes_on_keeps_its_corner_tints() {
+        use super::super::census_invariants::shipped;
+        use super::super::clip::{self, ClipIr, Target, Track};
+        use super::super::model_ir::{ArraysIr, Corner, GroupIr, MaterialIr, ShapeIr, StageIr, ATTR_COLOR0, ATTR_NORMAL};
+        // The first constant times the corner's red, and a quarter of white in its place by its green: no gain on the corner's
+        // own colour says that.
+        let stage = |raster_swap, color_constant, color_in| StageIr { map: 0xFF, coord: 0xFF, channel: 4, color_in, alpha_in: [7, 7, 7, 7], color_clamp: 1, alpha_clamp: 1, raster_swap, color_constant, ..Default::default() };
+        let mut m = MaterialIr { name: "Sand_v".into(), pixel_stage_count: 2, swaps: [[0, 1, 2, 3], [0, 0, 0, 3], [1, 1, 1, 3], [0, 1, 2, 3]], alpha_comp0: 7, alpha_comp1: 7, ..Default::default() };
+        m.stages = vec![stage(1, 0x0C, [15, 14, 10, 15]), stage(2, 6, [0, 14, 10, 15])];
+        m.constants = [[0, 0, 0, 255], [255; 4], [255; 4], [255; 4]];
+        let mut arrays = ArraysIr::default();
+        let mut group = GroupIr { attributes: ATTR_NORMAL | ATTR_COLOR0, ..Default::default() };
+        // Four squares, each of one corner colour.
+        for (n, paint) in [0x0000_00FF_u32, 0xFF00_00FF, 0x00FF_00FF, 0xFFFF_00FF].into_iter().enumerate() {
+            arrays.colors[0].push(paint);
+            for (x, y) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                let at = arrays.positions.len() as u32;
+                arrays.positions.push([(x + 2.0 * n as f32) * 100.0, 0.0, y * 100.0]);
+                arrays.normals.push([0.0, 1.0, 0.0]);
+                group.corners.push(Corner { position: at, normal: at, tangent: 0, binormal: 0, color: [n as u32, 0], coord: Vec::new(), matrix: 0, texture_matrix: Vec::new() });
+            }
+            group.indices.extend([0, 2, 1, 1, 2, 3].map(|v| v + 4 * n as u32));
+        }
+        let ir = ModelIr { arrays, draw_matrices: vec![(0, 0)], materials: vec![m], shapes: vec![ShapeIr { groups: vec![group], material: 0, ..Default::default() }], ..Default::default() };
+        // The clip that turns the part on: that constant from black to its sand.
+        let lit = [255.0f32, 191.0, 64.0, 255.0];
+        let clip = ClipIr {
+            kind: clip::KIND_REGISTERS,
+            frames: 119,
+            second_count: 1,
+            tracks: (0..4u32).map(|k| Track { count: 2, stride: 3, integer_keys: false, at: k * 6 }).collect(),
+            targets: vec![Target { name: b"Sand_v".to_vec(), material: 0, slot: 0, center: [0.0; 3] }],
+            values: (0..4).flat_map(|k| [0.0, if k == 3 { 255.0 } else { 0.0 }, 0.0, 119.0, lit[k], 0.0]).collect(),
+            ..ClipIr::default()
+        };
+        let mut written = Written::default();
+        written.add("/ObjectData/Part.arc/Revival.brk", &clip);
+        let on = written.turned_on("part", &ir);
+        assert!(matches!(on, std::borrow::Cow::Owned(_)), "read in a copy that has it on");
+        let signature = Laid::new(&on).unwrap().signature(&on.materials[0], &art_split::split(&on.materials[0]).unwrap()).0;
+        let mut tables = shipped().unwrap();
+        let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{signature:016x}\t\tbrick\t\tverified\ta mask\tpart\n");
+        tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+        let mut gathered = Gathered::default();
+        gathered.model("/ObjectData/Part.arc/Part.bdl", 1, &ir, &tables, &written).unwrap_or_else(|| panic!("{:?}", gathered.unknown));
+        assert_eq!(gathered.tinted().len(), 1, "its record is read with corner tints");
+        let tints = ir.tints.get().expect("the written model has them");
+        assert!(tints[0].len() == 16 && (1..4).all(|n| tints[0][4 * n] != tints[0][0]), "a colour a square: {tints:?}");
     }
 
     /// Marble planet's frame draws a gold reflection alone: by `f0=paint` it is the metal's gold on a white corner and

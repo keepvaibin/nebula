@@ -988,8 +988,10 @@ bool RtWalk::ensure_images(unsigned width, unsigned height, const RtPlan& plan, 
     for (std::uint32_t n = 0; n < plan.count; ++n) {
         const RtNode& node = kRtNodes[plan.nodes[n]];
         for (const RtRes res : node.reads) {
-            if (res != RtRes::None) {
-                need[static_cast<std::size_t>(rt_res_base(res))] = true;
+            // (The frame before's picture is made for the pass that writes it: the raw signals' plan has no filter, and held
+            // the sun's and the denoiser's pairs, 32 bytes a pixel, that nothing wrote and no shader read.)
+            if (res != RtRes::None && !is_before(res)) {
+                need[static_cast<std::size_t>(res)] = true;
             }
         }
         for (const RtRes res : node.writes) {
@@ -1745,6 +1747,9 @@ bool RtWalk::bind_node(const RtNode& node, rt::PassBinds& binds, bool roughness_
         }
         const std::uint32_t image_name = image(node.reads[i]);
         if (image_name == rt::kNoImage) {
+            if (is_before(node.reads[i])) {
+                continue;  // no pass of this plan writes it (ensure_images): an empty slot, which its flag says not to read
+            }
             return false;
         }
         binds.reads[i] = image_name;
