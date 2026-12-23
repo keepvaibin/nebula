@@ -383,8 +383,9 @@ pbr::SurfaceRecord rt_record_live(const pbr::SurfaceRecord& cooked_record, const
     return pbr::pack_surface(s);
 }
 
-pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count, std::uint32_t env,
-                                     const std::uint32_t* live) noexcept {
+namespace {
+pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count, std::uint32_t env,
+                                    const std::uint32_t* live) noexcept {
     constexpr std::uint32_t kSteps = 16u;  // the map's texels looked at, black to white
     constexpr float kAlike = 0.5f / 255.0f;
     constexpr float kDark = 8.0f / 255.0f;
@@ -593,6 +594,30 @@ pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, co
         *gain[c] = std::clamp(gained, -kMostTimes, kMostTimes);
         *base[c] = std::clamp(based_on, -kMostTimes, kMostTimes);
     }
+    return pbr::pack_surface(s);
+}
+}  // namespace
+
+pbr::SurfaceRecord rt_record_program(const pbr::SurfaceRecord& cooked_record, const std::uint32_t* words, std::size_t count, std::uint32_t env,
+                                     const std::uint32_t* live) noexcept {
+    // Under a quarter of what the file's program shows at its brightest the shine goes with the rest, and is gone at black.
+    constexpr float kFades = 0.25f;
+    const pbr::SurfaceRecord record = record_in_colour(cooked_record, words, count, env, live);
+    float was[4], is[4];  // with every map white, the painted reflection's too
+    if (words == nullptr || live == nullptr || count < kRtProgramHeadWords ||
+        !rt_program_evaluate(words, count, env, 1.0f, nullptr, was, 1.0f) || !rt_program_evaluate(words, count, env, 1.0f, live, is, 1.0f)) {
+        return record;
+    }
+    const auto brightest = [](const float (&c)[4]) { return std::clamp(std::max({c[0], c[1], c[2]}), 0.0f, 1.0f); };
+    const float full = kFades * brightest(was), shine = full > 0.0f ? std::min(brightest(is) / full, 1.0f) : 1.0f;
+    if (!(shine < 1.0f)) {
+        return record;
+    }
+    pbr::SurfaceNumbers s = pbr::unpack_surface(record);
+    s.ior = 1.0f + (s.ior - 1.0f) * shine;  // at 1 it mirrors nothing (surface_closure.hlsli)
+    s.metalness *= shine;
+    s.coat *= shine;
+    s.sheen = s.sheen * shine;
     return pbr::pack_surface(s);
 }
 

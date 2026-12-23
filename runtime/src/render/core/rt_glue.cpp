@@ -711,6 +711,7 @@ struct DrawMap {
     std::uint32_t map = kRtNoMap;
     float from = 0.5f;
     bool cutout = false;
+    bool holed = false;  // its program leaves pixels out by their alpha (core::FormMap::holed)
     std::uint32_t environment = kRtNoMap;
     std::uint32_t environment_wrap = 0u;  // its map's addressing as the draw samples it: s | t << 2 (TexWrap: 0 clamp, 1 repeat, 2 mirror)
     bool map_target = false;  // its colour map is a target's picture (the frame's copy a crystal's IndTex warps)
@@ -898,6 +899,7 @@ DrawMap draw_map_of(core::Registries& registries, const NebulaFrameItem& item, c
             out.environment_wrap = (static_cast<std::uint32_t>(t.wrap_s) & 3u) | (static_cast<std::uint32_t>(t.wrap_t) & 3u) << 2u;
         }
         out.map = slot(form.map);
+        out.holed = form.holed;
         std::copy(std::begin(form.entries), std::end(form.entries), std::begin(out.entries));
         out.entries_known = true;
         const std::size_t map_at = std::size_t{form.map} * 2u;
@@ -2242,7 +2244,7 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                          static_cast<double>(rt_->frame_lens_told[0]), static_cast<double>(rt_->frame_lens_told[1]),
                          static_cast<double>(rt_->frame_lens_told[2]), static_cast<double>(rt_->frame_lens_told[3]), counts ? counted[39] : 0u);
             std::fprintf(stderr,
-                         "[rt] frame %llu: blended for a fade alone: %u draws whole, traced as solids; %u after the tracer's point, %u of the clear "
+                         "[rt] frame %llu: blended for a fade alone: %u draws whole, traced as solids, %u of them drawn early (after the tracer's point in the game's order); %u of the clear "
                          "layer or left to the game, %u fading, %u drawn another way\n",
                          static_cast<unsigned long long>(frame_index_), rt_->frame_fades[0], rt_->frame_fades[1], rt_->frame_fades[2],
                          rt_->frame_fades[3], rt_->frame_fades[4]);
@@ -2360,6 +2362,8 @@ bool RenderCore::rt_takes_lamps() {
     rt_->frame_hidden_review.clear();
     rt_->frame_hidden_site.clear();
     rt_->frame_solid_site.clear();
+    rt_->frame_early_items.clear();
+    rt_early_drawn_ = false;
     std::fill(std::begin(rt_->frame_fades), std::end(rt_->frame_fades), 0u);
     rt_->frame_clear_picture = nullptr;
     rt_->frame_cue_on = false;
@@ -2620,28 +2624,34 @@ void RenderCore::rt_review_hidden() {
         // raster draw here, and met as one by every ray (rt_scene_items reads this list). Not the sky, nor what is the clear layer's,
         // the review's to hide or the game's to lay over the picture.
         std::vector<std::uint32_t> fade_live;
-        const auto fading_solid = [&](const NebulaFrameItem& item, bool before_point) {
+        const std::uint32_t reach = core::rt_scene_reach({list.passes, list.pass_count}, tracer_at);
+        const auto fading_solid = [&](const NebulaFrameItem& item, std::uint32_t p) {
             const std::uint32_t category = (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT;
             if ((item.flags & kRtItemNotPlaced) != 0u || item.mesh >= registries_.mesh_count() || category == NEBULA_CATEGORY_SKY ||
                 category == NEBULA_CATEGORY_ASTRO_DOME_SKY || category == NEBULA_CATEGORY_AIR) {
-                return false;
+                return core::RtFadeDraw::Blended;
             }
             const core::GpuMesh& material = rt_material_mesh(registries_, *rt_, item, item.mesh, registries_.mesh(item.mesh));
             if (material.fades == 0u) {
-                return false;
+                return core::RtFadeDraw::Blended;
             }
-            if (!core::rt_fade_drawn(registries_.pipeline(item.pipeline).desc.state, material.fades, before_point)) {
-                ++rt_->frame_fades[before_point ? 4 : 1];
-                return false;
+            if (!core::rt_fade_drawn(registries_.pipeline(item.pipeline).desc.state, material.fades)) {
+                ++rt_->frame_fades[4];
+                return core::RtFadeDraw::Blended;
             }
             if (material.look.hidden || material.look.raster || rt_class_clear(material.look.look & 255u)) {
                 ++rt_->frame_fades[2];
-                return false;
+                return core::RtFadeDraw::Blended;
             }
             fade_live.clear();
             const bool whole = core::rt_fade_whole(material.fades, rt_program_live(list, item, 0u, fade_live) ? fade_live.data() : nullptr);
-            ++rt_->frame_fades[whole ? 0 : 3];
-            return whole;
+            // After the point by the scene's own camera alone: what another one draws there is no part of the traced picture.
+            const std::uint32_t camera = item.block < walk_.now->block_camera.size() ? walk_.now->block_camera[item.block] : NEBULA_NONE32;
+            const bool reached = p > tracer_at && p < reach && camera == list.passes[tracer_at].scene_camera;
+            const core::RtFadeDraw drawn = core::rt_fade_draw(whole, p < tracer_at, reached);
+            ++rt_->frame_fades[drawn == core::RtFadeDraw::Blended ? 3 : 0];
+            rt_->frame_fades[1] += drawn == core::RtFadeDraw::Early ? 1u : 0u;
+            return drawn;
         };
         for (std::uint32_t p = 0; p < list.pass_count; ++p) {
             const NebulaFramePass& draws = list.passes[p];
@@ -2652,8 +2662,14 @@ void RenderCore::rt_review_hidden() {
                 const std::uint64_t vertex = registries_.pipeline(list.items[i].pipeline).desc.vertex;
                 if (!program_written(vertex)) {
                     if (draws.layer == NEBULA_LAYER_SCENE && draws.target == 0u &&
-                        (registries_.pipeline(list.items[i].pipeline).desc.state & kRtBlendBits) != 0u && fading_solid(list.items[i], p < tracer_at)) {
-                        rt_->frame_solid_site.push_back(i);
+                        (registries_.pipeline(list.items[i].pipeline).desc.state & kRtBlendBits) != 0u) {
+                        const core::RtFadeDraw drawn = fading_solid(list.items[i], p);
+                        if (drawn != core::RtFadeDraw::Blended) {
+                            rt_->frame_solid_site.push_back(i);
+                        }
+                        if (drawn == core::RtFadeDraw::Early) {
+                            rt_->frame_early_items.push_back(i);
+                        }
                     }
                     continue;
                 }
@@ -2720,6 +2736,9 @@ void RenderCore::rt_review_hidden() {
         std::vector<std::uint32_t>& solid = rt_->frame_solid_site;
         std::sort(solid.begin(), solid.end());
         solid.erase(std::unique(solid.begin(), solid.end()), solid.end());
+        std::vector<std::uint32_t>& early = rt_->frame_early_items;
+        std::sort(early.begin(), early.end());
+        early.erase(std::unique(early.begin(), early.end()), early.end());
     }
     std::vector<std::uint32_t>& hidden = rt_->frame_hidden_review;
     for (std::uint32_t p = 0; p < list.pass_count; ++p) {
@@ -2935,7 +2954,7 @@ std::uint64_t RenderCore::rt_replay_state() const noexcept {
     };
     add(1u | (rt_->frame_clear_picture != nullptr ? 2u : 0u) | (rt_->frame_clear_laid ? 4u : 0u));
     for (const std::vector<std::uint32_t>* each :
-         {&rt_->frame_hidden_volumes, &rt_->frame_hidden_lights, &rt_->frame_hidden_site, &rt_->frame_solid_site, &rt_->frame_hidden_clear,
+         {&rt_->frame_hidden_volumes, &rt_->frame_hidden_lights, &rt_->frame_hidden_site, &rt_->frame_solid_site, &rt_->frame_early_items, &rt_->frame_hidden_clear,
           &rt_->frame_hidden_review, &rt_->frame_raster_over, &rt_->frame_held_overlays, &rt_->frame_zero_items, &rt_->frame_fill_items}) {
         add(each->size());
         for (const std::uint32_t word : *each) {
@@ -3166,6 +3185,16 @@ bool RenderCore::rt_solid_site(std::uint32_t draw) const noexcept {
            std::binary_search(rt_->frame_solid_site.begin(), rt_->frame_solid_site.end(), draw);
 }
 
+// A whole solid the game draws after the tracer's point: drawn just before it (rt_draw_early).
+bool RenderCore::rt_early_item(std::uint32_t draw) const noexcept {
+    return rt_ != nullptr && !rt_->frame_early_items.empty() &&
+           std::binary_search(rt_->frame_early_items.begin(), rt_->frame_early_items.end(), draw);
+}
+
+const std::vector<std::uint32_t>* RenderCore::rt_early_items() const noexcept {
+    return rt_ == nullptr || rt_->frame_early_items.empty() ? nullptr : &rt_->frame_early_items;
+}
+
 // A blended surface the tracer shades, as a solid (core::rt_solid_state). Registered once and made as any pipeline is
 // (null until made: the game's own draw stands there).
 gpu::Pipeline* RenderCore::rt_solid_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant, std::uint8_t aux) {
@@ -3348,13 +3377,64 @@ void RenderCore::rt_white_reset() noexcept {
     }
 }
 
+// The frame's lamps on spray at `at` (the eye's space), added to its light from all about (`rows`: substance on). A
+// lamp's colour is what a face turned to it takes at its source (rt_emitters.cpp finish), so it goes in as it is.
+// Spheres, spots and lit windows; a glowing line's and a searchlight's beam are not counted.
+void RenderCore::rt_white_lamps(const float* at, float* rows) const {
+    for (const core::RtEmitter& e : rt_->frame_lamps.emitters()) {
+        const std::uint32_t kind = e.kind & 0xFFFFu;
+        if (kind == core::kRtEmitterStrand || kind == core::kRtEmitterBeam) {
+            continue;
+        }
+        float to[3], far2 = 0.0f;
+        for (unsigned c = 0; c < 3u; ++c) {
+            to[c] = at[c] - e.centre[c];
+            far2 += to[c] * to[c];
+        }
+        const float reach2 = e.reach * e.reach, near2 = e.radius * e.radius;
+        if (!(far2 < reach2) || !(near2 > 0.0f)) {
+            continue;
+        }
+        float cone = 1.0f;
+        const bool disc = e.kind == 1u && (e.shape & 7u) == core::kRtShapeDisc;
+        if (kind == core::kRtEmitterSpot || disc) {
+            float way[3] = {static_cast<float>(e.shape >> 4u & 0x3FFFu) * (2.0f / 16383.0f) - 1.0f,
+                            static_cast<float>(e.shape >> 18u) * (2.0f / 16383.0f) - 1.0f, 0.0f};
+            way[2] = 1.0f - std::abs(way[0]) - std::abs(way[1]);
+            const float fold = std::max(-way[2], 0.0f);
+            way[0] += way[0] >= 0.0f ? -fold : fold;
+            way[1] += way[1] >= 0.0f ? -fold : fold;
+            const float size = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]) * std::sqrt(std::max(far2, 1.0e-4f));
+            const float c = (to[0] * way[0] + to[1] * way[1] + to[2] * way[2]) / std::max(size, 1.0e-6f);
+            if (disc) {
+                cone = (e.shape & core::kRtShapeDiscBoth) != 0u ? std::abs(c) : std::max(c, 0.0f);
+            } else {
+                const float inner = std::cos(static_cast<float>(e.kind >> 16u & 255u) * core::kRtSpotAngleStep * 0.01745329f);
+                const float outer = std::cos(static_cast<float>(e.kind >> 24u) * core::kRtSpotAngleStep * 0.01745329f);
+                const float t = std::clamp((c - outer) / std::max(inner - outer, 1.0e-3f), 0.0f, 1.0f);
+                cone = t * t * (3.0f - 2.0f * t);
+            }
+        }
+        const float x = far2 / reach2, inside = std::max(1.0f - x * x, 0.0f);
+        const float share = near2 / (far2 + near2) * inside * inside * cone * core::rt_white_lamp_share(at, e.centre) * core::kRtWhiteAlbedo;
+        for (unsigned c = 0; c < 3u; ++c) {
+            rows[12u + c] += std::isfinite(share * e.colour[c]) ? share * e.colour[c] : 0.0f;
+        }
+    }
+}
+
 void RenderCore::rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const {
-    if (rt_ == nullptr || count < kRtParticleSubstanceRow + 4u ||
-        std::find(rt_->frame_white.begin(), rt_->frame_white.end(), index) == rt_->frame_white.end()) {
+    if (rt_ == nullptr || count < kRtParticleSubstanceRow + 4u) {
+        return;
+    }
+    const auto found = std::find_if(rt_->frame_white.begin(), rt_->frame_white.end(), [index](const auto& w) { return w.first == index; });
+    if (found == rt_->frame_white.end()) {
         return;
     }
     lit.assign(rows, rows + count * 4u);
-    core::rt_white_water_rows(lit.data() + kRtParticleSubstanceRow * 4u, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+    float* const light = lit.data() + kRtParticleSubstanceRow * 4u;
+    core::rt_white_water_rows(light, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
+    rt_white_lamps(found->second.data(), light);
     rows = lit.data();
 }
 
@@ -3408,7 +3488,23 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                     std::memcpy(lit, constants.rows[kRtParticleSubstanceRow], sizeof(lit));
                     if (white) {
                         core::rt_white_water_rows(lit, rt_->sun_traced_world, rt_->light_sun, rt_->light_sky);
-                        rt_->frame_white.push_back(item.constants);  // the raster draws it by the same light
+                        // Its middle in the eye's space: the lamps about it light it, and the raster draws it by the same.
+                        std::array<float, 3> middle{};
+                        std::uint32_t n = 0u;
+                        for (std::uint32_t k = 0; k < item.ring_count; ++k) {
+                            NebulaParticleShape s;
+                            std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
+                            if (!std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
+                                continue;
+                            }
+                            ++n;
+                            for (unsigned c = 0; c < 3u; ++c) {
+                                const float at = eye[c * 4u] * s.now[0] + eye[c * 4u + 1u] * s.now[1] + eye[c * 4u + 2u] * s.now[2] + eye[c * 4u + 3u];
+                                middle[c] += (at - middle[c]) / static_cast<float>(n);
+                            }
+                        }
+                        rt_->frame_white.emplace_back(item.constants, middle);
+                        rt_white_lamps(middle.data(), lit);
                     }
                     light = core::rt_sprite_light(lit, eye.data());
                 }
@@ -3428,7 +3524,7 @@ void RenderCore::rt_mirror_sprites(const NebulaFrameList& list, const NebulaFram
                 NebulaParticleShape s;
                 std::memcpy(&s, list.instance_rows[item.ring_at + k * core::kParticleShapeRows], sizeof(s));
                 s = core::rt_particle_at(s, walk_.time.t);
-                if (white && std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
+                if (white && effect->falls && std::isfinite(s.now[0] + s.now[1] + s.now[2])) {
                     ++flying;
                     for (unsigned c = 0; c < 3u; ++c) {
                         middle[c] += (s.now[c] - middle[c]) / static_cast<float>(flying);
@@ -4305,8 +4401,8 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_fur_shapes.erase(std::unique(rt_->frame_fur_shapes.begin(), rt_->frame_fur_shapes.end()), rt_->frame_fur_shapes.end());
     for (std::uint32_t p = begin; p < list.pass_count; ++p) {
         const NebulaFramePass& draws = list.passes[p];
-        const bool later = p > tracer_at;
-        if (later && draws.kind == NEBULA_PASS_SCENE_BEGIN) {
+        const bool after = p > tracer_at;
+        if (after && draws.kind == NEBULA_PASS_SCENE_BEGIN) {
             break;
         }
         if (draws.kind != NEBULA_PASS_DRAW || draws.layer != NEBULA_LAYER_SCENE || draws.target != 0u) {
@@ -4319,6 +4415,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
         }
         for (std::uint32_t i = draws.first_item; i < draws.first_item + draws.item_count; ++i) {
             const NebulaFrameItem& item = list.items[i];
+            const bool later = after && !rt_early_item(i);  // (drawn before the point: in the depth it reads)
             // A band of the programs the tracer takes stands on its record's corners (core::rt_band_corner).
             const bool band = (item.flags & kRtItemNotPlaced) == NEBULA_ITEM_BAND && item.mesh < registries_.mesh_count() &&
                               core::rt_site_band(rt_site_shader(registries_.pipeline(item.pipeline).desc.vertex));
@@ -5185,7 +5282,10 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // Its colour map, and for an alpha-tested draw (a leaf, a fence, a flower card) its cutout: a ray asks the
             // map at each hit (rt_common.hlsli cutout_there, rt_shade.hlsli rt_hit_read).
             const DrawMap cut = slot != kRtMeshNone ? draw_map_of(registries_, item, material) : DrawMap{};
-            words[1] |= cut.cutout ? kRtItemAlphaTested : 0u;
+            const bool froth = (look.optics >> 8u & 255u) > 1u;  // water laid over other water by its alpha (RtLook::optics' body)
+            const bool whole_water = second && core::rt_water_whole(look_class, froth);
+            words[1] |= second ? core::rt_holed_flags(look_class, froth, cut.holed, cut.cutout ? kRtItemAlphaTested : 0u)
+                               : cut.cutout ? kRtItemAlphaTested : 0u;
             const bool clipped = rt_->frame_clip_active && !second &&
                                  (item.flags & NEBULA_ITEM_CATEGORY_MASK) >> NEBULA_ITEM_CATEGORY_SHIFT == NEBULA_CATEGORY_CLIPPED_MAP_PARTS;
             words[1] |= clipped ? kRtItemClipped : 0u;
@@ -5200,7 +5300,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
             // the mesh's own.
             {
                 const gpu::Address states = curved ? mesh.refined_cutout_states : mesh.cutout_states;
-                words[28] = cut.cutout && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
+                words[28] = cut.cutout && !whole_water && slot != kRtMeshNone && states >= arena && states != 0u && &material == &mesh &&
                                     rt_states_stand(item.mesh, texture_store_, rt_->micromap_pack_key)
                                 ? offset(states) + 1u
                                 : 0u;

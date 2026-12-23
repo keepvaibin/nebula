@@ -29,6 +29,7 @@ unit/windows	galaxy_buffer_guard_tests
 unit/windows	galaxy_busy_window_tests
 unit/windows	galaxy_capture_handover_tests
 unit/windows	galaxy_capture_removals_tests
+unit/windows	galaxy_clean_pictures_tests
 unit/windows	galaxy_co_star_tests
 unit/windows	galaxy_colour_assist_tests
 unit/windows	galaxy_compose_rows_tests

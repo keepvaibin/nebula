@@ -121,6 +121,31 @@ inline void rt_white_water_rows(float* rows, const float* way, const float* sun,
     }
 }
 
+// What a lamp adds to a cloud of white water at `at` (the eye at 0): its light on a face turned to it (`colour` at the
+// source's radius by `falloff`), as the cloud takes the sun's: a quarter scattered once toward the eye by Henyey and
+// Greenstein (g 0.7, at most 4: a lamp behind the spray lights it through), the rest many times, wrapped round the puff.
+inline float rt_white_lamp_share(const float* at, const float* lamp) noexcept {
+    float to[3], seen[3], a = 0.0f, b = 0.0f;
+    for (unsigned c = 0; c < 3u; ++c) {
+        to[c] = lamp[c] - at[c];
+        a += to[c] * to[c];
+        b += at[c] * at[c];
+    }
+    if (!(a > 1.0e-6f && b > 1.0e-6f)) {
+        return 1.0f;
+    }
+    float toward = 0.0f;  // cosine of the way to the lamp and the way to the eye
+    for (unsigned c = 0; c < 3u; ++c) {
+        seen[c] = -at[c] / std::sqrt(b);
+        toward += seen[c] * to[c] / std::sqrt(a);
+    }
+    constexpr float g = kRtWhiteAsymmetry;
+    const float around = std::max(1.0f + g * g + 2.0f * g * toward, 1.0e-4f);
+    const float once = std::min((1.0f - g * g) / (around * std::sqrt(around)), 4.0f);
+    const float wrapped = 0.35f + 0.65f * std::clamp((toward + 0.5f) / 1.5f, 0.0f, 1.0f);
+    return 0.25f * once + 0.75f * wrapped;
+}
+
 // The light a draw gives its particles, in four words: the light from all about and the key light with as much of it as
 // reaches the emitter (each ten bits a channel of its root over kRtSpriteLightMost), the way to the key light (each part
 // in ten bits), and the gain over white (sixteenths, 16 bits), Henyey and Greenstein's g (8 bits, 0 to 1) and the
