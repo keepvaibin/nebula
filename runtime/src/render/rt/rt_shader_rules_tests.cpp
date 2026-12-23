@@ -426,6 +426,9 @@ bool no_pass_veils_lava() {
     }
     ok &= expect(holds(shader("rt_material.hlsli"), "return lava_outshines(o);") && holds(shader("rt_mirror.hlsli"), "rt_item_look(g_at.x + (item - 1u) * kItemBytes, made, nv, thickness, bend)"),
                  "both find a lava by its record");
+    // Its light is its record's times its picture, whatever its glow row makes of it: a lamp's glow leaves the item's own word empty.
+    ok &= expect(holds(shader("rt_material.hlsli"), "if ((w0.y & kRtItemHot) != 0u && !((r.d.w & kPbrNoHeight) == kPbrNoHeight && thick_is_lava(r.d.w))) {"),
+                 "a lava that is a lamp as well keeps its own light");
     return ok & expect(!whole("    const PbrLook shares = pbr_look(made, nv, 0.0f, kRtFlat);"), "a pass that takes the closure's whole mirror is refused");
 }
 
