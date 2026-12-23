@@ -421,11 +421,11 @@ void clear_pixel(uint3 id, bool lone) {
         // First the sky the player sees there; the studio light only where that is darker, and none on a soap film.
         r = max(r, rt_sky_picture_by(g_wrap, dir));
         if (mode != kOpticFilm && !crystal) {
-            r = max(r, rt_studio(dir, n) * glass_empty_sky(dir));
+            r = max(r, rt_studio(dir, n, kStudioSmooth) * glass_empty_sky(dir));
         }
     }
     if (crystal && !under_look) {
-        r = max(r, (rt_studio(dir, n) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
+        r = max(r, (rt_studio(dir, n, kStudioSmooth) + glass_rim(c, turn, sun + sky)) * sqrt(rt_clear_art(at)));  // in the stone's pale hue
     } else if (mode == kOpticGlass && !under_look) {
         r = max(r, glass_rim(c, turn, sun + sky));
     }

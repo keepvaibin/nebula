@@ -2544,16 +2544,22 @@ float3 rt_mirror_seen(float3 from, float3 dir, float cone, uint options, inout u
 #endif
 
 // The light a polished stone or glass is shown in: the sun's key as a bright soft box (kStudioKey of its light), a fill brighter from
-// above (kStudioFill) and one crisp strip just over the horizon (kStudioStrip), all laid by the face's Fresnel share, so they grow toward
+// above (kStudioFill) and one crisp strip just over the horizon, all laid by the face's Fresnel share, so they grow toward
 // the rim. On a floor the fill and the strip would show as one white plate over the whole pane: it takes the soft box alone.
-static const float kStudioKey = 8.0f, kStudioKeySharp = 24.0f, kStudioFill = 0.7f, kStudioStrip = 2.0f;
-float3 rt_studio(float3 dir, float3 n) {
+// A small cut stone stands in wide lights (kStudioCut): each of its few flat facets sends back one spot of them, and by the narrow ones
+// most had no white facet at all.
+static const float kStudioKey = 8.0f, kStudioFill = 0.7f;
+struct RtStudio {
+    float key_sharp, strip, strip_sharp;
+};
+static const RtStudio kStudioSmooth = {24.0f, 2.0f, 16.0f}, kStudioCut = {5.0f, 6.0f, 3.5f};
+float3 rt_studio(float3 dir, float3 n, RtStudio s) {
     const float3 sun_way = rt_sun_about(n);
     const float3 up = dot(g_up.xyz, g_up.xyz) > 0.25f ? normalize(g_up.xyz) : sun_way;
     const float high = dot(dir, up);
     const float floor_ = smoothstep(0.995f, 0.999f, dot(n, up));
-    return max(g_sun_light.rgb, 0.0f) * (kStudioKey * pow(saturate(dot(dir, sun_way)), kStudioKeySharp) +
-                                         (1.0f - floor_) * (kStudioFill * smoothstep(-0.4f, 0.9f, high) + kStudioStrip * saturate(1.0f - abs(high - 0.2f) * 16.0f)));
+    return max(g_sun_light.rgb, 0.0f) * (kStudioKey * pow(saturate(dot(dir, sun_way)), s.key_sharp) +
+                                         (1.0f - floor_) * (kStudioFill * smoothstep(-0.4f, 0.9f, high) + s.strip * saturate(1.0f - abs(high - 0.2f) * s.strip_sharp)));
 }
 
 // A clear body's index against the medium the light reaches it through: water's (kRtWaterIor) where the eye is under
