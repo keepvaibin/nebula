@@ -285,7 +285,7 @@ float3 own_light(int2 pixel, uint item, uint triangle_) {
                                                      : (glow >> 25u & 1u) != 0u || (w0.y & kRtItemArea) != 0u;
     [branch] if (gives && w0.z < kMeshNone) {
         const float3 ray = rt_eye_ray(g_ray, float2(pixel) + 0.5f);
-        const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), triangle_);
+        const RtCorners c = rt_corners(w0, RT_WIDE(g_items, at + 16u), g_items.Load(at + 40u), g_items.Load(at + 76u), g_items.Load(at + 88u), triangle_);
         const float2 none = float2(0.0f, 0.0f);
         const PbrExactHit hit = pbr_exact_hit(c.place[0], c.place[1], c.place[2], none, none, none, ray, float3(0.0f, 0.0f, 0.0f), float3(0.0f, 0.0f, 0.0f));
         RtHit h;

@@ -27,6 +27,7 @@ use super::debake_map::{clean_model, vertex_stops, Art, Laid, Picture};
 use super::hit_record::{self, Class, Reading};
 use super::materials_table::{self, encoded, shared_exponent, texture_slot, ArtColour, Family, SurfaceRecord, Transport, ART_MOST, NO_TEXTURE};
 use super::model_ir::{self, ModelIr};
+use super::place_light;
 use super::programs::Written;
 use super::rt_measure;
 use super::sky_hdr::{Drawn, Sky, SIDE_MOST, SKY_SUN_SIDE, STAR_CELLS};
@@ -529,6 +530,8 @@ const PAINT_WORTH: f64 = 0.05;
 struct Colour {
     /// The albedo's slot, its index the material's own map.
     slot: u32,
+    /// Surface::read_by of it.
+    by: u8,
     art: ArtColour,
     fit: Fit,
 }
@@ -701,6 +704,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         let source = art.m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
         texture_slot(u32::from(map), source.saturating_sub(4).min(7), art.laid.picture(art.m, map).map_or([1, 1], |p| p.1))
     };
+    let by_of = |(_, coord): (u8, u8)| if made.is_some() { 0 } else { read_by(art.m, coord) };
     let off_of = |texels: &[V3], own: ArtColour| -> f64 {
         let each = target.iter().enumerate().map(|(n, t)| {
             let c = if lit { own.at(texels[n], vertex[n]) } else { own.light_at(texels[n], vertex[n]) };
@@ -756,7 +760,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
             #[cfg(test)]
             tests::FORMS.with(|f| f.borrow_mut().push((art.m.name.clone(), map, plain, if held { stain } else { f64::MAX }, own)));
             if held && !matches!(&best, Some(b) if b.0 <= cost) {
-                best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), art: own, fit: Fit { off, map: map.is_some(), vertex } }));
+                best = Some((cost, Colour { slot: map.map_or(NO_TEXTURE, slot_of), by: map.map_or(0, by_of), art: own, fit: Fit { off, map: map.is_some(), vertex } }));
             }
         });
     }
@@ -770,7 +774,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
     // and a record holds one or the other at full strength. So it is found again with the strength beside it, which
     // holds both; of those as near as makes no matter the strongest.
     if points.is_empty() {
-        return Colour { slot: slot_of(drawn[0]), art: ArtColour::MAP, fit: Fit { off: 0.0, map: true, vertex: false } };
+        return Colour { slot: slot_of(drawn[0]), by: by_of(drawn[0]), art: ArtColour::MAP, fit: Fit { off: 0.0, map: true, vertex: false } };
     }
     // By what the record holds of it: a map that hardly changes under the points can be told from the base only by numbers
     // past the record's (8 at the most).
@@ -794,7 +798,7 @@ fn colour_over_forms(art: &Art, material: usize, level: f64, over: f64, based: b
         .filter(|k| k.0 <= least_off + FIT_ALIKE)
         .max_by(|a, b| a.3.detail.total_cmp(&b.3.detail).then(b.0.total_cmp(&a.0)))
         .expect("a form at least");
-    Colour { slot: slot_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
+    Colour { slot: slot_of(map), by: by_of(map), art: own, fit: Fit { off, map: true, vertex: own.vertex_on_map || own.vertex_on_base } }
 }
 
 /// The finished colour pictures (finished.rs), here so that no line of another lane's module list is needed.
@@ -980,6 +984,11 @@ fn read_finished(art: &Art, cooked: Option<&Cooked>, material: usize, s: &materi
     Some(sum)
 }
 
+/// What a record says of the coordinate `coord` its colour's map is read through (Surface::read_by).
+fn read_by(m: &model_ir::MaterialIr, coord: u8) -> u8 {
+    if coord < 8 && coord + 1 != rt_measure::base_coordinate(m) { coord + 1 } else { 0 }
+}
+
 /// A record's word for a map a material's art fetches by one of its mesh's coordinates.
 fn slot_of(laid: &Laid, m: &model_ir::MaterialIr, (map, coord): (u8, u8)) -> u32 {
     let source = m.coords.get(usize::from(coord)).map_or(4, |c| c.source);
@@ -1031,6 +1040,22 @@ struct Made {
     fit: Fit,
     /// Dark paint on its corners (paint_is_dark).
     painted: bool,
+}
+
+impl Made {
+    /// Whether its light is a ramp laid by the place (place_light.rs), and not its art's.
+    fn lit_by_place(&self) -> bool {
+        let [colour, .., light] = self.surface.texture;
+        light != colour && light & NO_TEXTURE != NO_TEXTURE && light >> 20 & 7 == u32::from(place_light::PLACE) && light >> 23 & 3 != 3
+    }
+    /// Its colour's map from here on, and its light's with it, which the art lays out: but for a light laid by the place.
+    fn colour_map(&mut self, slot: u32, by: u8, map: Option<[u64; 2]>) {
+        let own = self.lit_by_place();
+        (self.surface.texture[0], self.surface.read_by, self.maps[0]) = (slot, by, map);
+        if !own {
+            (self.surface.texture[3], self.maps[3]) = (slot, map);
+        }
+    }
 }
 
 /// What white paper gives under the game's light, cd/m2 (substances.tsv): a review row's emission of 1.
@@ -1230,6 +1255,8 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
         }
         s.texture[0] = warped.map_or(if flat { NO_TEXTURE } else { colour.slot }, |w| w.0);
         s.texture[3] = s.texture[0];
+        // A liquid's and a lava's picture is laid by what it is (lava_picture.rs), and the cook's own by the coordinate it was made on.
+        s.read_by = if warped.is_none() && !flat && s.thick.is_none() { colour.by } else { 0 };
         s.pulse = pulses(m, split, written);
         s.two_sided = m.cull == 0;
         s.cover = match split.cover {
@@ -1253,6 +1280,15 @@ fn made_of(model: &str, laid: &Laid, tables: &Tables, written: &Written) -> Resu
                 bail!("{model}/{}: thick= names {name:?}, and the model has no such picture or the surface gives light", m.name);
             };
             (s.texture[3], maps[3]) = (texture_slot(0, 0, [1, 1]), Some([long(picture, 32), long(picture, 40)]));
+        }
+        // The heat about a rock's foot (place_light.rs): its light in place of an even glow over the whole of it. A thick liquid's light is
+        // its own picture's.
+        if let Some((map, weight)) = Some(&s).filter(|s| s.thick.is_none()).and_then(|_| place_light::of(&Art { laid, m, split })) {
+            let own = s.emission.iter().copied().fold(0.0, f32::max);
+            let whole = if own > 0.0 { own } else { place_light::PLACE_CD };
+            s.emission = weight.map(|w| whole * srgb_to_linear(w) as f32);
+            s.texture[3] = texture_slot(u32::from(map), place_light::PLACE, laid.picture(m, map).map_or([1, 1], |p| p.1));
+            maps[3] = hashes(s.texture[3]);
         }
         if picture_lost(laid, m, split, substance.family, maps[0], flat) {
             bail!("{model}/{}: {}, its picture lost", m.name, row.substance);
@@ -1436,10 +1472,7 @@ impl Gathered {
             pictured_here.insert(one.material);
             plain.push(one.clone());
             one.surface.art = colour.art;
-            one.surface.texture[0] = colour.slot;
-            one.surface.texture[3] = colour.slot;
-            one.maps[0] = Some([hash, finished::MADE_MARK | u64::from(plan.sources)]);
-            one.maps[3] = one.maps[0];
+            one.colour_map(colour.slot, colour.by, Some([hash, finished::MADE_MARK | u64::from(plan.sources)]));
             one.fit = colour.fit;
             if swap.is_some() {
                 done.insert(one.material);
@@ -1455,7 +1488,7 @@ impl Gathered {
             let i = one.material as usize;
             let (Some(split), Some(substance), Some((_, level, over))) = (&splits[i], substance, kept.get(i)) else { continue };
             // Only a lit surface with no light of its own: the corners' words are the surface's colour's.
-            if one.fit.off <= TINT_OFF || pictured_here.contains(&one.material) || albedo_range(substance).is_none() || one.surface.emission != [0.0; 3] {
+            if one.fit.off <= TINT_OFF || pictured_here.contains(&one.material) || albedo_range(substance).is_none() || (one.surface.emission != [0.0; 3] && !one.lit_by_place()) {
                 continue;
             }
             let m = &ir.materials[i];
@@ -1468,7 +1501,7 @@ impl Gathered {
             }
             let choices = tint_choices(laid, m, split, one, pictured);
             let Some(tint) = corner_tint::second(&art, i, *level, *over, &choices, based, one.fit.off) else { continue };
-            let slot = choices[tint.choice].map_or(NO_TEXTURE, |pair| slot_of(laid, m, pair));
+            let (slot, by) = choices[tint.choice].map_or((NO_TEXTURE, 0), |pair| (slot_of(laid, m, pair), read_by(m, pair.1)));
             let hashes = |slot: u32| -> Option<[u64; 2]> {
                 let n = *m.textures.get((slot & NO_TEXTURE) as usize)? as usize;
                 let record = ir.records.get(ir.textures.get(n)?.record).filter(|r| r.len() >= super::texture::HEADER)?;
@@ -1476,10 +1509,7 @@ impl Gathered {
             };
             self.tinted.push((model.to_string(), one.material, one.fit.off, tint.off, slot != NO_TEXTURE));
             one.surface.art = tint.art;
-            one.surface.texture[0] = slot;
-            one.surface.texture[3] = slot;
-            one.maps[0] = if slot == NO_TEXTURE { None } else { hashes(slot) };
-            one.maps[3] = one.maps[0];
+            one.colour_map(slot, by, if slot == NO_TEXTURE { None } else { hashes(slot) });
             one.fit = Fit { off: tint.off, map: slot != NO_TEXTURE, vertex: tint.art.vertex_on_map || tint.art.vertex_on_base };
             for (shape, of) in tint.shapes {
                 tints[shape] = of;
@@ -1892,7 +1922,7 @@ fn skies(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::debake;
     use super::super::sky_hdr::{Random, Star};
     use super::*;
@@ -1902,6 +1932,17 @@ mod tests {
     thread_local! {
         /// Every form colour_over_forms tried on this thread, an empty name before each material's.
         pub static FORMS: std::cell::RefCell<Vec<Tried>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A model's records, their maps the model's own: each one's material, its surface and the coordinate the file's record of the
+    /// material names (rt_measure.rs, byte 118).
+    pub fn surfaces_of(model: &str, laid: &Laid, tables: &Tables) -> Result<Vec<(usize, materials_table::Surface, u8)>> {
+        let named = |one: Made| {
+            let m = &laid.ir.materials[one.material as usize];
+            let bent = tables.materials.row(one.signature, model, &m.name).is_some_and(|r| r.set.art_warp);
+            (one.material as usize, one.surface, if bent { rt_measure::warp_picture_coordinate(m) } else { rt_measure::base_coordinate(m) })
+        };
+        Ok(made_of(model, laid, tables, &Written::default())?.0.into_iter().map(named).collect())
     }
 
     /// The materials of a folder of the game's models (NEBULA_MODELS) whose record takes another form because of the colour the nearest
@@ -2163,6 +2204,41 @@ mod tests {
                 assert_eq!((lost(family, None, false), lost(family, None, true), lost(family, Some([1, 2]), false)), (kept, false, false));
             }
             assert!(!lost(Family::Water, None, false));
+        }
+    }
+
+    /// A record keeps the map that fits its art best, and says which coordinate reads it where the stages' first colour is read through
+    /// another: the tracer moves the picture by that one's rows (a saucer's brushed rim, a tenth of its map long, was at the whole of it).
+    #[test]
+    fn a_records_picture_says_the_coordinate_that_reads_it() {
+        use super::super::census_invariants::shipped;
+        use super::super::census_invariants::tests::{asset, ball};
+        use super::super::debake_map::Picture;
+        use super::super::model_ir::{CoordIr, StageIr};
+        let what = asset("saucer", [[200, 180, 120], [40, 40, 40]], |_| 1.0, "painted-metal", "");
+        // Which of the two coordinates reads the checks; the other reads an even map.
+        for checks in [0u8, 1] {
+            let (mut ir, pictures, mesh, posed): (_, Vec<Option<Picture>>, _, _) = ball(&what);
+            let m = &mut ir.materials[0];
+            m.coords.push(CoordIr { matrix: 0, ..m.coords[0] });
+            (m.matrices[0].info, m.matrices[0].scale) = (0, [4.0, 1.0]);
+            m.stages.push(StageIr { map: 1, coord: 1, color_in: [15, 8, 0, 15], ..m.stages[0] });
+            (m.pixel_stage_count, m.textures) = (2, vec![0, 1]);
+            ir.textures.push(ir.textures[0].clone());
+            ir.textures.iter_mut().for_each(|t| t.record = 0);
+            ir.records = vec![vec![1; super::super::texture::HEADER]];
+            let mut pictures = vec![pictures.into_iter().next().unwrap(), Some(Picture::new(16, 16, vec![[230, 230, 230, 255]; 256]))];
+            pictures.rotate_left(usize::from(checks));
+            let laid = Laid { ir: &ir, pictures, meshes: vec![mesh], posed: vec![posed] };
+            let m = &ir.materials[0];
+            assert_eq!(rt_measure::base_coordinate(m), 1);
+            let mut tables = shipped().unwrap();
+            let signature = laid.signature(m, &art_split::split(m).unwrap()).0;
+            let text = format!("signature\tonly\tsubstance\tset\tstate\treason\tseen on\n{signature:016x}\t\tpainted-metal\t\tverified\tone colour\tsaucer\n");
+            tables.materials = materials_table::Materials::parse(&text, &tables.substances).unwrap();
+            let s = &made_of("saucer", &laid, &tables, &Written::default()).unwrap().0[0].surface;
+            assert_eq!((s.texture[0] & NO_TEXTURE, s.read_by), (u32::from(checks), [0, 2][usize::from(checks)]), "map {checks}");
+            assert_eq!(SurfaceRecord::pack(s).unpack().read_by, s.read_by);
         }
     }
 

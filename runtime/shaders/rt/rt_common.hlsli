@@ -30,7 +30,7 @@ RaytracingAccelerationStructure g_scene : register(t0);
 // vertex; else a uint a vertex names the matrix, six rows each from the item's first row); what a ray that meets it
 // shows: its material's class, flags, roughness and metal, a byte each; its colour under full light, a byte a channel,
 // and the share of its look a painted reflection carries; the first row its matrix had the frame before; two spare;
-// word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 read by no shader; word 23 its optics (rt_optics) and word 24 its painted reflection's colour
+// word 16 its object-space relief (rt_shade.hlsli rt_object_relief, 0: none); word 22 the mesh's later coordinate its record's pictures lie by (rt_shade.hlsli rt_corners, 0: the first); word 23 its optics (rt_optics) and word 24 its painted reflection's colour
 // (rt_env_tint), rt_record.h; word 25 its colour program's maps (rt_program_colour, rt_glue.cpp rt_program_maps); word
 // 26 its fog (rt_fogged); word 27 its colour map's level bias; word 28 its cutout states (cutout_state); 29-31 spare: g_items, above.
 #if !defined(NEBULA_RT_DFG_BUFFER)

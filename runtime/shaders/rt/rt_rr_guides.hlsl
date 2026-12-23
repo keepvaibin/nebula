@@ -126,7 +126,7 @@ float2 rr_mirror_motion(int2 pixel, float4 motion, float3 at, float3 look, float
         const uint item = g_at.x + (named.x - 1u) * kItemBytes;
         const uint4 w0 = g_items.Load4(item);
         if ((w0.y & kItemSurface) != 0u && w0.z < kMeshNone) {
-            const RtCorners c = rt_corners(w0, g_items.Load4(item + 16u), g_items.Load(item + 40u), g_items.Load(item + 76u), named.y);
+            const RtCorners c = rt_corners(w0, g_items.Load4(item + 16u), g_items.Load(item + 40u), g_items.Load(item + 76u), g_items.Load(item + 88u), named.y);
             const uint first_row = g_items.Load(item + 52u);
             float3 then_[3];
             [loop] for (uint k = 0u; k < 3u; ++k) {  // as rt_surface.hlsl surface_before

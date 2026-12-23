@@ -1271,6 +1271,40 @@ bool every_surfaces_corner_gains_are_applied() {
                   "rt_shade.hlsli rt_paint_at: the corners' gains are applied to every surface");
 }
 
+// A record's pictures are read by the mesh's coordinate that the record names (item word 22), in every pass alike, and light the game lays
+// by the place in the world is read by the draw's own rows and nowhere by the mesh's coordinate (rt_map_places.h, place_light.rs).
+bool a_record_is_read_by_its_own_coordinate() {
+    bool ok = true;
+    const std::string shade = shader("rt_shade.hlsli"), corners = body(shade, "RtCorners rt_corners(");
+    ok &= expect(holds(corners, "const uint uv_at = later != 0u ? base + (later & 0x0FFFFFFFu) * 4u + n * ((later >> 28u) * 4u) : head_at + 16u;") &&
+                     holds(shade, "v.uv = asfloat(b.Load2(uv_at));"),
+                 "rt_shade.hlsli rt_corners: a corner's coordinate is the one the item's word 22 names");
+    // Every reader of a triangle's corners gives the word, but the one that takes no coordinate from them.
+    for (const char* file : {"rt_shade.hlsli", "rt_surface.hlsl", "rt_apply.hlsl", "rt_reflect.hlsl", "rt_rr_guides.hlsl"}) {
+        const std::string text = shader(file);
+        for (std::size_t at = text.find("rt_corners(w0"); at != std::string::npos; at = text.find("rt_corners(w0", at + 1u)) {
+            const std::string call = text.substr(at, text.find(';', at) - at);
+            ok &= expect(holds(call, "+ 88u)") || holds(call, "g_items.Load(at + 40u), 0u, 0u, triangle_)"), (std::string(file) + ": " + call).c_str());
+        }
+    }
+    const std::string paint = body(shade, "RtPaint rt_paint_at("), light = body(shade, "float3 rt_place_light("), hit = body(shade, "void rt_hit_read(");
+    ok &= expect(holds(paint, "rt_map(placed ? kPbrNoTexture : m.maps.w, uv,") && holds(paint, "p.emission = placed ? float3(0.0f, 0.0f, 0.0f) : p.emission;"),
+                 "rt_shade.hlsli rt_paint_at: a light by the place is not laid by the mesh's coordinate, nor whole");
+    ok &= expect(holds(light, "rt_wave_world(place)") && holds(light, "& kCoordPlace) != 0u"), "rt_shade.hlsli rt_place_light: by the world's place, where the draw gave rows");
+    ok &= expect(holds(hit, "[branch] if (rt_lit_by_place(m)) {\n            h.emission += rt_place_light(at, m, h.at,"), "rt_shade.hlsli rt_hit_read: every ray that meets it sees it");
+    // Both ends of the block and of the code: the words the renderer writes are the bytes the shader reads.
+    std::ifstream in(g_root + "/runtime/src/render/core/rt_glue.cpp", std::ios::binary);
+    std::ostringstream glue;
+    glue << in.rdbuf();
+    ok &= expect(holds(glue.str(), "kRtEnvironmentWords = 56u;") && holds(glue.str(), "kRtCoordPlace = 64u;") && holds(glue.str(), "std::memcpy(&block[48], place, sizeof(place));") &&
+                     holds(light, "block + 192u") && holds(light, "block + 208u") && constant(shade, "kMapByPlace") == 7.0 && holds(shade, "kCoordPlace = 64u;"),
+                 "rt_glue.cpp and rt_shade.hlsli: one place for the rows of a light by the place");
+    ok &= expect(holds(glue.str(), "core::rt_colour_read_by(worn, look.base_coord, second, cut.cutout)") &&
+                     holds(glue.str(), "rt_coordinates(list, item, colour_map, colour_by,") && holds(glue.str(), "coordinate_rows(sources, constants.vertex_rows, rows, base - 1u, 2u,"),
+                 "rt_glue.cpp: a colour map is moved by the coordinate its record says");
+    return ok;
+}
+
 // A bed under water is shaded by a normal that leans toward the surface (bed_leaned): put in the hit only once the radiance cache and
 // the lamps' rays have gone by the bed's own. As it was, bed_light turned the hit's normal itself, before both.
 bool a_beds_rays_leave_by_its_own_normal() {
@@ -2440,6 +2474,7 @@ int main(int argc, char** argv) {
     ok &= a_silvered_pane_passes_what_it_does_not_mirror();
     ok &= a_beds_fill_is_by_its_linear_colour();
     ok &= every_surfaces_corner_gains_are_applied();
+    ok &= a_record_is_read_by_its_own_coordinate();
     ok &= a_beds_rays_leave_by_its_own_normal();
     ok &= the_waters_ray_ends_past_what_is_shown();
     ok &= only_ground_water_hides_whole_is_left_unlit();
