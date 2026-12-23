@@ -3205,6 +3205,31 @@ bool the_particles_are_placed_under_their_own_bit() {
     return ok;
 }
 
+// Bubbles are in every mirror one way or the other: a draw taken as spheres is met by the rays themselves, and one left as the game's
+// sprites (past the frame's nearest kRtBubblesMost, or no room for its corners) keeps its sprites in the mirrors' list. Those were
+// left out of it with the spheres' own, so past 128 bubbles some stood in the picture and in no mirror.
+bool bubbles_left_as_sprites_are_mirrored() {
+    using Sprite = RtWalk::MirrorSprite;
+    std::vector<Sprite> sprites(2u);  // dust's
+    sprites[1].words[0] = 1u;
+    std::vector<std::pair<std::uint32_t, Sprite>> bubbles;
+    for (const std::uint32_t draw : {7u, 7u, 9u, 12u, 12u, 12u}) {
+        Sprite sprite{};
+        sprite.words[0] = draw * 10u + static_cast<std::uint32_t>(bubbles.size());
+        bubbles.emplace_back(draw, sprite);
+    }
+    RtWalk::keep_left_sprites(sprites, bubbles, {{3u, 1u}, {9u, 2u}});  // draw 9 became spheres; 3 is a pane of glass
+    bool ok = expect(sprites.size() == 7u, "the two draws left as sprites are mirrored, the spheres' is not");
+    std::uint32_t whole = 0u;
+    for (const std::uint32_t name : {70u, 71u, 123u, 124u, 125u}) {
+        whole += std::any_of(sprites.begin(), sprites.end(), [name](const Sprite& s) { return s.words[0] == name; }) ? 1u : 0u;
+    }
+    ok &= expect(whole == 5u && sprites[1].words[0] == 1u, "each of their sprites once, after the ones that were there");
+    RtWalk::keep_left_sprites(sprites, {}, {{9u, 2u}});
+    ok &= expect(sprites.size() == 7u, "no bubbles: nothing joins");
+    return ok;
+}
+
 // 2.4 / 11.7: a skinned draw with the cook's pose streams and its joints goes through the pose pass: posed into its slot of
 // the posed buffer and its structure built; the next frame with the same joints held (no pose pass, no refit, still
 // placed); joints that move posed into the other slot and refitted. Without streams it keeps the skin pass.
@@ -4705,6 +4730,7 @@ int main(int argc, char** argv) {
     ok &= raw_signals_skip_the_denoiser();
     ok &= the_guides_are_made_when_asked();
     ok &= raw_signals_hold_no_filters_history();
+    ok &= bubbles_left_as_sprites_are_mirrored();
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
