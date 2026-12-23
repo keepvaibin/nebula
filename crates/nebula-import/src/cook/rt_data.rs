@@ -695,6 +695,16 @@ mod tests {
         }
     }
 
+    /// The electric fence is the light: its posts are golden balls. At 3000 cd/m2 every ray that met one brought back a solid
+    /// yellow ball, so the metal deck mirrored each post as a saturated blob with specks about it, brighter than the fence.
+    #[test]
+    fn a_fence_post_glows_no_brighter_than_it_shows() {
+        let table = include_str!("../../data/materials.tsv");
+        let line = table.lines().find(|l| l.ends_with("electricrailpoint/BiribiriMat_v")).unwrap_or("");
+        let shines = line.split("emission=").nth(1).and_then(|v| v.split(['\t', ' ']).next()).and_then(|v| v.parse::<f32>().ok());
+        assert!(shines.is_some_and(|v| v <= 150.0), "{line}");
+    }
+
     #[test]
     fn each_stage_names_its_water() {
         assert_eq!(shipped_water("heavenlybeachgalaxy"), "lagoon");
