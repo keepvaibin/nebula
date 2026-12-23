@@ -856,8 +856,9 @@ static const float kGemHeld = 1.0f;
 // A clear stone's hue is its own over any ground: kGemOwnHue of what comes through takes the stone's hue at the brightness it has (by the
 // filter alone gold behind a blue stone came through yellow-green, a white sky behind a green one blue-grey), and where it is dark behind,
 // the light in the stone stands in its facets, kGemLeast of it (over a dark planet they were black).
-// A clear crystal (rt_gem_tinted under 1) takes less there, not more (kGemOwnClear): over lava a cyan one was a solid blue block.
-static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.2f, kGemLeast = 0.4f;
+// A clear crystal takes only kGemOwnClear of it, over every ground the same: with more, what stands behind one was a blue haze, and over
+// lava it was a solid blue block. Its tint comes of the way through it.
+static const float kGemOwnHue = 0.45f, kGemOwnMost = 0.9f, kGemOwnClear = 0.15f, kGemLeast = 0.4f;
 static const float kSilverPasses = 0.3f;  // what a silver stone lets through of the light behind it
 static const float kGemDeep = 0.35f;
 // A deep stone's small faces, by the light each turns back inside: from its dark ones to its bright ones.
@@ -2130,10 +2131,10 @@ void transmit_pixel(uint3 id, bool lone) {
             // (Gateway's bell, whose star and tubes stand beside the glass).
             const bool clear_cut = crystal && gem_body < kGemClearMost;
             const float rim = clear_cut && !deep_stone ? 0.5f + 1.5f * (1.0f - abs(dot(n_eye, look))) : 1.0f;
-            const float2 tinted = clear_cut ? rt_gem_tinted(at) : float2(1.0f, float(g_items.Load(at + 60u) & 255u) / 255.0f);
-            const float tint_share = clear_cut && !silver && !deep_stone ? tinted.x * gem_tint_share(cast_high, cast_low) : 1.0f;
+            const float shown = clear_cut ? rt_gem_shown(at) : 1.0f;
+            const float tint_share = clear_cut && !silver && !deep_stone ? shown * gem_tint_share(cast_high, cast_low) : 1.0f;
             const float scatter_w = ice_own || hueless ? 0.0f : tint_share * rim * (1.0f - exp(-way / max(body_thick, 1.0f))) * gem_body;
-            const float keep = tinted.y;
+            const float keep = float(g_items.Load(at + 60u) & 255u) / 255.0f / max(shown, 1e-3f);  // (what is shown is in the cast)
             // A deep stone (core::kRtGemDeep, the ruby): of its own hue too only kGemDeep passes.
             // A dyed stone (a Star Bit) has its own colour as it is: made pure, its blue was violet.
             float3 cast = silver ? kSilverPasses.xxx : deep_stone ? gem_hue(placed_cast) * kGemDeep : clear_cut ? lerp(float3(1.0f, 1.0f, 1.0f), gem_hue(placed_cast), tint_share) : crystal ? placed_cast : colour;
@@ -2172,7 +2173,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 // More of it where what is behind is of the hue the stone takes out (gold behind a blue one).
                 const float3 taken = 1.0f - cast;
                 const float against = smoothstep(1.0f, 1.4f, dot(passed, taken) / max(dot(taken, float3(1.0f, 1.0f, 1.0f)) * rt_lum(passed), 1e-4f));
-                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), lerp(kGemOwnHue, tinted.x < 1.0f ? kGemOwnClear : kGemOwnMost, against) * held * tint_share);
+                passed = lerp(passed, cast * (rt_lum(passed) / max(rt_lum(cast), 0.2f)), (shown < 1.0f ? kGemOwnClear : lerp(kGemOwnHue, kGemOwnMost, against)) * held * tint_share);
                 passed += tint_share * kGemLeast * held * own * exp(-rt_lum(passed) / max(least, 1e-4f));
             }
             if (colours == 3u) {

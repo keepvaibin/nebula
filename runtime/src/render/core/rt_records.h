@@ -183,6 +183,9 @@ struct RtGemLaw {
     float tint, body;
 };
 inline constexpr RtGemLaw kRtGemClear{0.65f, 0.05f}, kRtGemDyed{0.95f, 0.55f};
+// How much of the clear law's tint a stone shows by the tint keep of its row: kRtGemShown at kRtGemKeep and under, whole from
+// kRtGemKeep / kRtGemShown up (Space Junk's; a crystal box's between).
+inline constexpr float kRtGemShown = 0.7f, kRtGemKeep = 0.10f;
 // The body's byte of a stone that is a hollow shell (rt_inner_wall): no body. Its thin wall holds no light of its own and mirrors no studio, or
 // both stood as a haze before what is in it (Gateway's bell).
 inline constexpr std::uint32_t kRtGemHollow = 1u << 8u;
