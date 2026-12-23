@@ -85,6 +85,10 @@ pub const CLEAR_BODY: f32 = 0.10;
 /// cage traced faint grey against a wall; the game draws it bright green glass in the Dark Room, what it holds seen
 /// through it. Its body stays in CLEAR_BODY_RANGE.
 pub const TINTED_CAGE: Recipe = Recipe { tint_keep: Some(0.6), body: Some(0.12), ..CRYSTAL };
+/// The cages among them, what they hold plainly seen: a light cyan. At 0.6 of their hue Freezeflame's stood on the lake dark
+/// as bottles (12-22), where the game draws them clear.
+pub const SEEN_CAGE: Recipe = Recipe { tint_keep: Some(0.22), ..TINTED_CAGE };
+pub const SEEN_CAGES: [(&str, &str); 1] = [("crystalcage*", "IndTex*")];
 /// So is the crystal box an item stands in: bright green in the game, a faint grey-blue diamond at CLEAR_CRYSTAL.
 /// The Star Bits are clear coloured gems too: cut crystal that keeps its own colour.
 pub const TINTED_CAGES: [(&str, &str); 6] = [("crystalcage*", "IndTex*"), ("crystalbox*", "IndTex*"), ("demopeachcastlegate", "StarPiece1_v*"), ("*star*", "StarPiece1_v*"), ("starpiececluster", "StarPieceClusterMat_v"), ("starpiececluster", "StarPieceClusterMat_v(2)")];
@@ -203,7 +207,7 @@ pub const ICE_BODIES: [(&str, &str); 27] = [
     ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
-    ("icelavaislandicemovablestepa", "Ice02_v"),
+    ("icelavaislandicemovablestepa", "Ice01_v"),
     ("icewaterupdownplanet", "Hyouga03_v"),
     ("icestep", "IceStep01_Mat"),
     ("icestepnoslip", "IceStepNoSlip_Mat"),
@@ -215,7 +219,7 @@ pub const ICE_BODIES: [(&str, &str); 27] = [
 ];
 /// The clear face of a slab whose far wall is one of ICE_BODIES (the game winds that wall to face in, and adds this face over
 /// it as painted light): ice looked through, with the cracks, the frozen flames and the far wall in it where they stand. `body`:
-/// the share its bubbles take of a straight look over its thickness.
+/// under a being's (rt_ice.hlsli kIcePainted), so it is the slab's and has no paint of its own.
 pub const ICE_SKIN: Recipe = Recipe { class: "glass", roughness: Some(0.03), ior: Some(1.31), tint_keep: None, body: Some(0.3) };
 pub const ICE_SKINS: [(&str, &str); 10] = [
     ("iceringiceplanet", "FaceMat"),
@@ -229,8 +233,26 @@ pub const ICE_SKINS: [(&str, &str); 10] = [
     ("iceball", "OmoteMat_v"),
     ("icecube", "lambert2(2)"),
 ];
-/// The flat lid the game lays over an island's crystal and paints its facets on: left out while tracing, or it hid the crystal.
-pub const ICE_LIDS: [(&str, &str); 1] = [("icelavaislandicemovablestepa", "Ice01_v")];
+/// The skins and the far walls whose light the game bends by its picture of crystal facets: materials.tsv gives each that picture
+/// (thick=ice:HOLLOW:RIDGE:IceCrystal), for the lean of its facets and the milky light in them. Bare, Freezeflame's lake was one
+/// flat navy under a sheet of window glass (to 12-22).
+pub const ICE_FACETS: &str = "IceCrystal";
+pub const ICE_FACETED: [(&str, &str); 14] = [
+    ("iceringiceplanet", "FaceMat"),
+    ("iceringiceplanet", "BackFaceMat"),
+    ("icesliproad", "FaceMat"),
+    ("icesliproad", "BackFaceMat"),
+    ("icecannonplanet", "FaceMat"),
+    ("icecannonplanet", "BackFaceMat"),
+    ("iceringfireplanet", "Ice_03_v"),
+    ("iceringfireplanet", "Ice_01_v"),
+    ("icemountainplanet", "CIceFace01_v"),
+    ("icemountainplanet", "AIceBack01_v"),
+    ("icemountainseesawslip?", "DIceFace01_v"),
+    ("icemountainseesawslip?", "BIceBack01_v"),
+    ("icelavaislandicemovablestepa", "Ice03_v"),
+    ("icelavaislandicemovablestepa", "Ice01_v"),
+];
 /// Blocks the game blends whole: ice looked through with no far wall of its own, as thick as its solid; its painted sheen layer
 /// is left out while tracing (ICE_BLOCK_SHEENS).
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };
@@ -265,15 +287,16 @@ pub const STONE_NOT_CLEAR: [(&str, &str); 1] = [("icemountainplanet", "Hyouga03_
 /// The words of a stone or rock material's name (lower case) that no clear family may hold (ICE, CRYSTAL, SPHERE,
 /// GLAZED, the bubbles): a clear thing named so is a stone that took a clear recipe.
 pub const STONE_WORDS: [&str; 5] = ["rock", "stone", "brick", "iwa_", "renga"];
-/// The cracks the game draws in its ice, straight white sheets between the skin and the far wall: left out while tracing, for ice has
-/// its own (rt_ice.hlsli ice_within).
-pub const ICE_CRACKS: [(&str, &str); 6] = [
+/// The sheets of cracks the game draws in its ice, between the skin and the far wall: light added where they stand, seen through
+/// the skin, never a glass body of their own.
+pub const ICE_CRACKS: [(&str, &str); 7] = [
     ("iceringiceplanet", "CrackMat_v"),
     ("icesliproad", "CrackMat_v"),
     ("icecannonplanet", "CrackMat_v"),
     ("icemountainplanet", "BIceCrack01_v"),
     ("icemountainseesawslip?", "CIceCrack01_v"),
     ("iceringfireplanet", "Ice_02_v"),
+    ("icelavaislandicemovablestepa", "Ice02_v"),
 ];
 
 /// Clear hollow glass shell (the owner's m15 order 12-11, zero patchwork): every hollow glass of the game, a thin

@@ -268,6 +268,38 @@ void the_white_furnace(const std::string& folder, const std::map<std::string, Su
     std::printf("C-15: %d of the importer's sums, at most %.6f off\n", rows, off);
 }
 
+// What the game holds black (the Observatory's locked parts) is black at every look: its record has the index 1 and no paint
+// (rt_records.cpp rt_record_program). Every real index mirrors as it did, its edge risen to 1.
+void held_black_mirrors_nothing(const std::map<std::string, SurfaceRecord>& golden) {
+    const auto felt = golden.find("felt");
+    if (felt == golden.end()) {
+        return;
+    }
+    PbrSurface s = closure_surface(unpack_surface(felt->second));
+    s.albedo = {0.0f, 0.0f, 0.0f};
+    s.sheen = {0.0f, 0.0f, 0.0f};
+    s.coat = 0.0f;
+    s.metalness = 0.0f;
+    float most = 0.0f, planted = 1.0f, edge = 1.0f;
+    for (const float rough : {0.1f, 0.4f, 0.8f}) {
+        for (const float nv : {0.02f, 0.1f, 0.3f, 0.6f, 1.0f}) {
+            s.roughness = rough;
+            s.ior = 1.0f;
+            const PbrLook held = pbr_look(s, nv, 0.0f, 1e6f);
+            most = max(most, held.mirror.x + held.diffuse.x + held.sheen.x + held.coat);
+            s.ior = 1.5f;
+            const PbrLook paint = pbr_look(s, nv, 0.0f, 1e6f);
+            planted = min(planted, paint.mirror.x);
+            s.ior = 1.3f;
+            edge = min(edge, pbr_look(s, nv, 0.0f, 1e6f).mirror_f90.x);
+        }
+    }
+    std::printf("held black: %.5f of the light at most; as a black paint at least %.4f\n", most, planted);
+    expect(most <= 1.0e-4f, "what the game holds black mirrors nothing at any look");
+    expect(planted > 0.02f, "planted: with a paint's index it still mirrors");
+    expect(edge == 1.0f, "a real index keeps its edge");
+}
+
 // Red felt under a violet sky (Mario's cap on the File Select, the Observatory): red as shown, at every look. Felt is
 // the record's; `sky` the nebula's light.
 void red_felt_stays_red(const std::map<std::string, SurfaceRecord>& golden) {
@@ -993,6 +1025,7 @@ int main(int argc, char** argv) {
     light_wanders_in_flesh_and_none_is_made();
     the_raster_wraps_as_the_closure(folder);
     red_felt_stays_red(golden);
+    held_black_mirrors_nothing(golden);
     lacquered_paint_has_no_glare_of_its_own();
     brown_hair_stays_brown(golden);
     a_backlit_sheet_keeps_its_colour(golden);

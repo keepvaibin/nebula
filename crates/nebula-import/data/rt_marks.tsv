@@ -13,7 +13,7 @@
 #     glows               an added layer that is light, not a painted sheen
 #     fall, leaves, cloud   light comes through it
 #     metal, paint        a being's part that is metal; a metal under coloured paint
-#     fades               the Observatory: a paint the game fades while its light is away is kept as it is (no colour program)
+#     fades               the Observatory: a paint the game fades to black while its light is away. No hit runs its program; its record follows it
 #     light:K             the kind of light a glowing one is: lava, electric, fire, crystal, lamp, star
 #     of:K                the kind of metal a metal one is: gold, silver, copper, iron, chrome, brass, platinum
 material	_mat_eye_l	eye

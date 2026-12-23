@@ -12,6 +12,7 @@
 #include "galaxy/render/gpu_types.h"
 #include "galaxy/render/renderer_common.h"
 #include "render/core/rt_spine.h"
+#include "render/core/clean_pictures.h"
 #include "render/core/compose.h"
 #include "render/core/gpu_encoder.h"
 #include "render/core/texture_lists.h"
@@ -222,6 +223,8 @@ struct GpuModel {
     std::uint32_t generation = 0u;
     // The model's geometry in `arena`: where, and how many bytes (zero: none placed), given back when the model retires.
     std::size_t arena_offset = 0u, arena_size = 0u;
+    // Its surfaces' pictures without their dither, by the image each stands for (clean_pictures.h).
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> clean;
 };
 
 // One registered list of textures: what it names, and what the draws read it through (this walk's texture list of
@@ -425,6 +428,11 @@ public:
     // The store the finished pictures of surfaces are loaded into (rt_pictures.h); before the first model.
     void set_textures(TextureStore& textures) noexcept { pictures_.set_textures(&textures); }
     [[nodiscard]] const RtPictures& pictures() const noexcept { return pictures_; }
+    // The game registered `texture` for `image`, or freed it: which picture of the file it shows (clean_pictures.h). Any thread.
+    void note_picture(std::uint32_t texture, const NebulaTextureImage& image);
+    void forget_picture(std::uint32_t texture);
+    // Render thread.
+    [[nodiscard]] CleanPictures& clean_pictures() noexcept { return clean_pictures_; }
     void shutdown() noexcept;
     // A lost card: its memory goes, then everything live is queued again under its id, read from the game's files.
     void lose_device() noexcept;
@@ -644,12 +652,15 @@ private:
         std::uint32_t material = 0u;
         RtRecordUse surface{};
         RtMadeUse made{};
+        std::uint64_t clean_of = 0u;  // the image the picture is the clean copy of; 0: it is a finished one
     };
     [[nodiscard]] std::vector<MadeSurface> acquire_pictures(const void* file);
     static void give_pictures(const std::vector<MadeSurface>& made, std::vector<GpuMesh>& meshes);
+    static void give_clean(const std::vector<MadeSurface>& made, GpuModel& model);
 
     DeviceGate* gate_ = nullptr;
     RtPictures pictures_;
+    CleanPictures clean_pictures_;
     std::unordered_map<std::uint32_t, std::vector<MadeSurface>> model_pictures_;  // by model id; under lock_
     std::mutex lock_;
     std::vector<Arena> arenas_;

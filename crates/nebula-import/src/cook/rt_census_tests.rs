@@ -336,7 +336,7 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     // The water balls and the ice blocks are held exactly by those recipes too (m17).
     let water_globes: BTreeSet<_> = in_family(&families, &WATER_GLOBES).union(&in_family(&families, &WATER_BALLS)).copied().collect();
     let ice: BTreeSet<_> = ice.union(&in_family(&families, &ICE_BLOCKS)).copied().collect();
-    // The crystal cages and the Beacon's green ring keep their own colour, held exactly by TINTED_CAGE and BEACON_RINGS.
+    // The crystal cages and the Beacon's green ring keep their own colour, held exactly by TINTED_CAGE, SEEN_CAGE and BEACON_RINGS.
     let tinted: BTreeSet<_> = in_family(&families, &TINTED_CAGES).union(&in_family(&families, &BEACON_RINGS)).copied().collect();
     for (model, material) in families.keys() {
         if tinted.contains(&(model.as_str(), material.as_str())) {
@@ -488,9 +488,13 @@ fn every_crystal_is_one_gemstone() {
     let pale: BTreeSet<(&str, &str)> = clear.difference(&tinted).copied().collect();
     let (more, pale_count) = held_to(review, &pale, &CLEAR_CRYSTAL, "clear crystal");
     faults.extend(more);
-    let (more, tinted_count) = held_to(review, &tinted, &TINTED_CAGE, "tinted cage");
+    let cages = in_family(&families, &SEEN_CAGES);
+    assert!(cages.len() >= 9 && cages.is_subset(&tinted), "the cages: {}", cages.len());
+    let (more, cage_count) = held_to(review, &cages, &SEEN_CAGE, "crystal cage");
     faults.extend(more);
-    let clear_count = pale_count + tinted_count;
+    let (more, tinted_count) = held_to(review, &tinted.difference(&cages).copied().collect(), &TINTED_CAGE, "tinted box");
+    faults.extend(more);
+    let clear_count = pale_count + tinted_count + cage_count;
     // Jade 38 since gold6: the Astro core's four crystal shell materials show themselves, painted (CORE_SHELL_COATS).
     assert!(count + clear_count >= 110 && count >= 38 && clear_count >= 60, "the crystals: jade {count}, clear {clear_count}");
     assert!(clear.is_subset(&bodies), "every clear crystal a crystal");
@@ -532,7 +536,7 @@ fn every_crystal_is_one_gemstone() {
 }
 
 /// 10. Ice is one body (ICE_BODIES by materials.tsv, ICE_SKINS and ICE_BLOCKS looked through): no row makes a solid one clear or
-/// hides it, each slab's face is clear, and the cracks the game draws in it are left out.
+/// hides it, each slab's face is clear, its facets are the game's picture of them, and the cracks the game draws in it are drawn.
 #[test]
 fn every_ice_is_one_body() {
     let (families, _) = census();
@@ -571,9 +575,23 @@ fn every_ice_is_one_body() {
     let block_sheens = in_family(&families, &ICE_BLOCK_SHEENS);
     assert_eq!(block_sheens.len(), ICE_BLOCK_SHEENS.len(), "each ice block's sheen a material of the game");
     faults.extend(hidden(review, &block_sheens, "ice block's sheen"));
-    let lids = in_family(&families, &ICE_LIDS);
-    assert_eq!(lids.len(), ICE_LIDS.len(), "each lid a material of the game");
-    faults.extend(hidden(review, &lids, "ice lid"));
+    // The row that rules a pair is its own, or its signature's, which names the pair as its example.
+    let faceted = in_family(&families, &ICE_FACETED);
+    assert_eq!(faceted.len(), 20, "each faceted ice a material of the game");
+    let facets: Vec<_> = tables.materials.iter().filter(|r| r.set.thick_picture.as_deref() == Some(ICE_FACETS)).collect();
+    for &(model, material) in &faceted {
+        let own = format!("{model}/{material}");
+        let ruled = tables.materials.iter().find(|r| r.only == own);
+        let given = ruled.map_or_else(|| facets.iter().any(|r| r.only.is_empty()), |r| r.set.thick_picture.as_deref() == Some(ICE_FACETS));
+        if !given {
+            faults.push(format!("ice {own}: not the game's facets"));
+        }
+    }
+    for row in facets {
+        if !row.set.thick.is_some_and(|t| t.is_ice() && t.hollow < t.ridge) {
+            faults.push(format!("ice facets, line {}: not ice, or its levels turned about", row.line));
+        }
+    }
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");
@@ -586,8 +604,13 @@ fn every_ice_is_one_body() {
         }
     }
     let cracks = in_family(&families, &ICE_CRACKS);
-    assert_eq!(cracks.len(), 9, "each sheet of drawn cracks a material of the game");
-    faults.extend(hidden(review, &cracks, "ice's drawn cracks"));
+    assert_eq!(cracks.len(), 10, "each sheet of drawn cracks a material of the game");
+    for &(model, material) in &cracks {
+        let row = review.merged(model, material);
+        if !row.as_ref().is_some_and(|r| r.class == Some(Class::Painted) && r.thickness == Some(0.0) && r.traced_hidden != Some(true)) {
+            faults.push(format!("ice's cracks {model} {material}: not the game's added sheet"));
+        }
+    }
     for (model, names) in census().1.iter().filter(|(m, _)| m.starts_with("iceringiceplanet")) {
         for name in names {
             if review.merged(model, name).is_some_and(|r| r.traced_raster) {
@@ -1968,7 +1991,7 @@ fn the_cooks_census_keeps_every_family_as_it_must_be() {
                 faults.push(format!("{pair}: a gem outside the gem family"));
             }
             // Column 28 the body, 7 the tint kept: a crystal that holds something clear cut, every other jade.
-            let want = if in_family(&families, &TINTED_CAGES).contains(&key) { TINTED_CAGE } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
+            let want = if in_family(&families, &SEEN_CAGES).contains(&key) { SEEN_CAGE } else if in_family(&families, &TINTED_CAGES).contains(&key) { TINTED_CAGE } else if clear_crystals.contains(&key) { CLEAR_CRYSTAL } else { CRYSTAL };
             if (number(28) - want.body.unwrap()).abs() > 0.006 || (number(7) - want.tint_keep.unwrap()).abs() > 0.006 {
                 faults.push(format!("{pair}: a gem cooked body {} tint {}, not its kind's {:?} {:?}", c[28], c[7], want.body, want.tint_keep));
             }

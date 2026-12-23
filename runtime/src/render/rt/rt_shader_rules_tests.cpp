@@ -818,13 +818,44 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     std::ostringstream text;
     text << in.rdbuf();
     const std::string glue = text.str();
-    const std::size_t judged = glue.find("fading_solid(list.items[i], p < tracer_at)) {\n                        rt_->frame_solid_site.push_back(i);");
+    const std::size_t judged = glue.find("fading_solid(list.items[i], p);\n                        if (drawn != core::RtFadeDraw::Blended) {\n"
+                                         "                            rt_->frame_solid_site.push_back(i);");
     const std::size_t scene = glue.find("void RenderCore::rt_scene_items("), end = glue.find("\n}\n", scene);
     const std::size_t taken = glue.find("!program_written(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
     ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
+    return ok;
+}
+
+// A whole one the game draws after the tracer's point is drawn before it (rt_paint.h RtFadeDraw::Early), and there alone. In the game's own
+// order the first dome's star floor and most of the kitchen were laid over the traced picture as the game paints them.
+bool a_whole_surface_after_the_point_is_drawn_before_it_once() {
+    const auto read = [](const char* file) {
+        std::ifstream in(g_root + file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const std::string glue = read("/runtime/src/render/core/rt_glue.cpp"), walk = read("/runtime/src/render/core/draw_walker.cpp");
+    const auto in_body = [](const std::string& all, const char* of, const std::string& what) {
+        const std::size_t from = all.find(of), end = all.find("\n}\n", from), at = all.find(what, from);
+        return from != std::string::npos && at != std::string::npos && at < end ? at : std::string::npos;
+    };
+    constexpr auto none = std::string::npos;
+    bool ok = expect(in_body(glue, "void RenderCore::rt_review_hidden(", "if (drawn == core::RtFadeDraw::Early) {\n                            rt_->frame_early_items.push_back(i);") != none,
+                     "a whole surface the game draws after the point is listed to be drawn before it");
+    const char* const point = "void RenderCore::walk_opaque_end(";
+    const std::size_t early = in_body(walk, point, "\n    rt_draw_early();"), traced = in_body(walk, point, "\n    rt_scene_end(pass);");
+    ok &= expect(early != none && traced != none && early < traced, "it is drawn before the tracer reads the depth and the names");
+    ok &= expect(in_body(walk, "void RenderCore::walk_draw_items(", "scene_picture && (rt_early_walk_ ? !rt_early_item(i) : rt_early_drawn_ && rt_early_item(i))") != none,
+                 "and not a second time at its own place, over the traced picture");
+    ok &= expect(in_body(glue, "void RenderCore::rt_scene_items(", "const bool later = after && !rt_early_item(i);") != none,
+                 "the tracer's scene takes it as what is drawn before the point");
+    ok &= expect(in_body(glue, "std::uint64_t RenderCore::rt_replay_state(", "&rt_->frame_early_items") != none &&
+                     walk.find("key.flags |= rt_early_drawn_ ? 512u : 0u;") != none,
+                 "and a recorded pass is walked again when the list changes");
     return ok;
 }
 
@@ -2641,6 +2672,7 @@ int main(int argc, char** argv) {
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
     ok &= a_surface_that_fades_is_one_solid_for_both();
+    ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
     ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();
