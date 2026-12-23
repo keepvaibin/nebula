@@ -850,8 +850,8 @@ impl Overrides {
                 "art" if value == "warp" => out.art_warp = true,
                 "art" if value.starts_with("warp:") => match value[5..].parse::<f32>() {
                     // Under 1 the map's light and dark are weaker than it has them: a grain the game shows as sparse flecks.
-                    Ok(v) if (0.2..=8.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
-                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 8, either way")),
+                    Ok(v) if (0.2..=32.0).contains(&v.abs()) => (out.art_warp, out.warp_contrast) = (true, Some(v)),
+                    _ => return Err(format!("{word:?}: not a contrast between 0.2 and 32, either way")),
                 },
                 "art" if value == "grain" => out.art_grain = true,
                 "art" if value.starts_with("grain:") => match value[6..].parse::<f32>() {
