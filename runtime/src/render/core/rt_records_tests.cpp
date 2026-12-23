@@ -27,6 +27,7 @@
 
 namespace shader_text {
 using std::max;
+using std::min;
 inline float saturate(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 #include "../../../shaders/rt/rt_sky_glow.hlsli"
 }  // namespace shader_text
@@ -312,6 +313,12 @@ void the_sky_glow() {
     expect(rt_sky_glow_shape(1.0f, 0.0f) > 2.0f * rt_sky_glow_shape(-1.0f, 0.0f), "brighter above than below");
     expect(rt_sky_glow_shape(0.0f, 1.0f) > rt_sky_glow_shape(0.0f, 0.0f) && rt_sky_glow_shape(0.0f, -1.0f) == rt_sky_glow_shape(0.0f, 0.0f),
            "brighter toward its brightest part");
+    // The glow follows the drawn sky (Battlerock's saucers mirrored an even grey): the mean of a sky half dark, half bright stays 1.
+    using shader_text::rt_sky_glow_drawn;
+    const float dark = rt_sky_glow_drawn(0.01f, 0.04f, 0.3f), bright = rt_sky_glow_drawn(0.07f, 0.04f, 0.3f);
+    expect(std::abs(0.5f * (dark + bright) - 1.0f) < 1e-4f && bright > 5.0f * dark, "metal under a night sky mirrors its light and dark");
+    expect(rt_sky_glow_drawn(9.0f, 0.04f, 0.3f) == 4.0f, "a star is no lamp in a mirror");
+    expect(rt_sky_glow_drawn(0.0f, 0.0f, 0.3f) > 0.99f, "a black sky's glow is even");
 }
 
 // White stays white: under every sun colour (every hue, pale to strong, and none) and every sky colour (every hue, pale
