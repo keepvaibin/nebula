@@ -879,6 +879,27 @@ void the_look_of_a_record() {
     }
 }
 
+// A Star Bit is a clear gem whose colour the game sets at run time: its row gives only a plain grey way through, and each
+// draw's record holds the colour as its art's gain. The item's colour word takes it, so the eye and a ray through a
+// crystal pass the Star Bit's own colour; grey, every Star Bit was a colourless pebble.
+void a_gem_wears_its_records_colour() {
+    pbr::SurfaceNumbers s;
+    s.gain = {0.188f, 0.503f, 0.0f};
+    const pbr::SurfaceRecord green = pbr::pack_surface(s);
+    const std::uint32_t glass = kRtmtGlass | 13u << 16u, index = 78u << 12u | 153u, plain = 0x147F7F7Fu;
+    const std::uint32_t worn = rt_gem_colour(glass, plain, index, green);
+    expect((worn & 255u) >= 93u && (worn & 255u) <= 97u && (worn >> 8u & 255u) == 255u && (worn >> 16u & 255u) == 0u && worn >> 24u == 0x14u,
+           "a plain gem wears its record's hue, its brightest channel whole, its thickness kept");
+    expect(rt_gem_colour(glass, 0x1433C8FFu, index, green) == 0x1433C8FFu, "a row with a colour of its own keeps it");
+    expect(rt_gem_colour(glass, 0x14FFFFFFu, index, green) == 0x14FFFFFFu, "a white row is left to the pixel's paint");
+    expect(rt_gem_colour(glass, plain, 31u << 12u, green) == plain && rt_gem_colour(kRtmtWater | 13u << 16u, plain, index, green) == plain,
+           "ice, a pane and water are no gem");
+    const std::uint32_t maps[5] = {7u, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoTexture, pbr::kNoHeight};
+    expect(rt_gem_colour(glass, plain, index, pbr::with_maps(green, maps)) == plain, "a gem with a map takes its colour from the pixel");
+    s.gain = {0.503f, 0.503f, 0.503f};
+    expect(rt_gem_colour(glass, plain, index, pbr::pack_surface(s)) == plain, "a record of no hue leaves the gem clear");
+}
+
 void the_list() {
     pbr::SurfaceNumbers s;
     const pbr::SurfaceRecord one = pbr::pack_surface(s);
@@ -1149,6 +1170,7 @@ int main(int count, char** arguments) {
     a_ramp_between_two_colours();
     a_plain_colour_under_grey_maps();
     the_look_of_a_record();
+    a_gem_wears_its_records_colour();
     the_observatory_pipes();
     the_list();
     if (g_failed == 0) {
