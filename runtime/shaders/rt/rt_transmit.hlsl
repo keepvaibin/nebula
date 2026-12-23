@@ -86,7 +86,7 @@ static const float kCrystalSpread = 0.025f, kGemInteriorBend = 0.45f, kGemInteri
 // as a solid ball of water, what it holds hung upside down and small under half a dark dome.
 static const float kGlobeIor = 1.0f;
 static const float kGemCastOut = 2.5f, kGemCastLeast = 0.35f;
-static const float kIcePainted = 0.45f, kIcePaintLeast = 0.35f;  // ice of this much body is a creature's, its paint never under this
+static const float kIcePaintLeast = 0.35f;  // a creature of ice: its paint never under this
 // Water's refracted way against the drawn bed's (the depth's, along the eye's ray): a refracted ray bends toward the
 // normal, so on any bed it meets it within a few times the eye's way under the surface; further, or not at all, it slipped
 // past the bed (the water mesh's edge over a shore, a crack between the ground's meshes) and is aimed at the drawn bed.
@@ -1094,6 +1094,7 @@ void transmit_pixel(uint3 id, bool lone) {
     const bool air_bubble = kMeetsGlass && klass == kClassGlass && ior < kRtAirMost && rt_eye_under();
     // Ice: its own absorption by the units of its way, its bubbles' light over it (rt_ice.hlsli).
     const bool ice = kMeetsGlass && klass == kClassGlass && ice_by_index(ior);
+    g_thick_whole = ice;  // the ice that stands in it shows its own cracks
     // A gem (crystal, or glass with a body in its row; not water's index, not ice's, not air) and an open one: a sheet,
     // its row's thickness under kThinGlass (rt_census.rs OPEN_GEM: a single-walled mesh, Space Junk's octagonal tube,
     // no closed solid to walk). Each wall it crosses is one traverse of the stone (wall_way), so its colour and its own

@@ -437,7 +437,7 @@ signature	only	substance	set	state	reason	seen on
 1ed1db3f5f82cccf		painted-metal		verified		cannonstormgcaptureplanet/Frame01_v
 1eeb010507d579fe		earth		verified		minihoneybeekingdomgalaxy/Soil02_v +2
 1ef63b8d7ac71265		eye		verified		bombbird/EyeMat_v
-1ef922530cf26951		ice		verified		icelavaislandicemovablestepa/Ice02_v
+1ef922530cf26951		ice	thick=ice	verified	the broken crystal the island is: a closed body of facets under its clear skin	icelavaislandicemovablestepa/Ice02_v
 1f01818e2d17d2e0		rock		verified		gravestonea/Rock02_v
 1f0e83bb033499d2		cotton		verified		kinopio/Clothes_v +1
 1f2428f17e6f6206		wood		verified		trampolinesquare/lambert5_v
@@ -1054,6 +1054,7 @@ signature	only	substance	set	state	reason	seen on
 4bad7f45bfebb454		iron		verified		forestnarrowstepa/nedle_v
 4bb12c896e455c82		membrane		verified		bossstinkbugwing/lambert3_v_x +1
 4bb5e2601da1965c		ice-frosted	thick=ice-white	verified	drawn opaque: frosted ice, no clear solid	icelavaislandicemovablestepa/Hyouga_v +13
+4bb5e2601da1965c	icelavaislandicemovablestepa/Hyouga_v	ice	thick=ice	verified	the same crystal broken off under the island	icelavaislandicemovablestepa/Hyouga_v
 4bb5e2601da1965c	darkhopperplanetd/Ground01_v	brick		verified	one plain colour on many models; on this one it is brick
 4bb5e2601da1965c	icemountainplanet/Hyouga03_v	rock		verified	Freezeflame's stone tower, drawn opaque: polished stone as its review row has it, no clear ice
 4bb5e2601da1965c	icemountainplanet/marb01L_v	ice-frosted	thick=ice-white	verified	a glossy pale ice-blue surface with no veins or cut lines, in the icy half of Freezeflame: frosted ice
@@ -1079,7 +1080,7 @@ signature	only	substance	set	state	reason	seen on
 4d5bc39671e27aa6		energy	proxy=ring emission=390	verified		koopashockwavebloom/Beam
 4d7d12f29f7b6044		grass	through=0,0,0	verified		twinpeanutsplanetalow/wara_low_v
 4d898f4c25b39767		ice	thick=ice	verified		mirrormodeltwinfalllake/kori_v +2
-4d898f4c25b39767	driftwood/wood011_v	wood		verified	one plain colour on many models; on this one it is wood
+4d898f4c25b39767	driftwood/wood011_v	ice	thick=ice	verified	the spikes of ice in the lake of Beach Bowl's ice cave, pale blue as drawn: wood by their name alone
 4d898f4c25b39767	iceringbumpypartsa/MatStone_v	brick		verified	one plain colour on many models; on this one it is brick
 4d926dc0275f7dc0		energy	emission=3000	verified		searchbeamer/lambert5_v
 4da101df44fd9ea3		chitin		verified		spideritemshell/lambert4_v +1

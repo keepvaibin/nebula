@@ -440,7 +440,9 @@ void clear_pixel(uint3 id, bool lone) {
     const float4 froth_layer = water && rt_optics(at).body > 0.0f ? g_layer_base.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const float froth_sheet = rt_froth_cover(froth_layer.a);
     const float plunge_waves = saturate(struck + wave_foam * (1.0f - struck));
-    const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves));
+    // Ice's rime (rt_surface.hlsl: its skin's, rt_ice.hlsli): small crystals in air over the clear face, white and lit as white water is.
+    const float rime = mode == kOpticIce ? kIceRimeHides * g_material.Load(here).g : 0.0f;
+    const float plunge = saturate(plunge_waves + froth_sheet * (1.0f - plunge_waves) + rime);
     if (foam) {
         fall_w = fall_water_at(rt_wave_world(s.at), rt_world_dir(shape_eye));
         r = lerp(r, rt_sky_mean(), kFallMirrorBroken * fall_w.air);  // a broken face holds no sharp picture
@@ -529,7 +531,8 @@ void clear_pixel(uint3 id, bool lone) {
     }
     // White water over a share of a pool's pixel: that share of it whole, beside the liquid, whose mirror takes from the
     // liquid's own light alone (below). Mixed into what shows under the mirror, the froth was dimmed by it too.
-    const float3 froth = (kPlungeAlbedo * plunge_waves * (1.0f - froth_sheet) + min(rt_lin(froth_layer.rgb), 0.9f) * froth_sheet) * (sun * v + sky);
+    const float3 froth = (kPlungeAlbedo * plunge_waves * (1.0f - froth_sheet) + min(rt_lin(froth_layer.rgb), 0.9f) * froth_sheet) * (sun * v + sky) +
+                         kIceRime * rime * (sun * v * saturate(dot(n, rt_sun_about(n))) + sky);
     // Water's traced mirror whole, by its Fresnel share (the owner, 12-08: "more reflective"; RT-AAA spec, Subsystem
     // 4.1: the sky, the clouds, the islands, the piers and Mario mirrored over shallow and deep water alike); a fall's
     // over all but its white water (fall_matte: aerated water scatters, it mirrors nothing crisp).

@@ -44,6 +44,7 @@ inline float3 ice_out(float3 body) {
 // Ice that is seen through (a lake's skin, a block, a frozen creature: rt_transmit.hlsl): how much its bubbles turn back a metre,
 // for the light they send toward the eye.
 static const float kIceSeenBack = 8.0f;
+static const float kIcePainted = 0.45f;  // ice of this much body is a creature's: its paint shows in it, its skin has no rime
 inline bool ice_by_index(float index) {
     return index >= 1.295f && index <= 1.325f;
 }
@@ -100,8 +101,8 @@ inline float ice_kept(float width, float cell) {
 // ---- The planes the ice is cracked along: the walls between the cells of a scattered lattice, flat, at every angle, each with its
 // own hand's breadth of open air or none at all. The bent look is followed from wall to wall, so a crack stands in the ice where
 // it is: it slides under the surface as the eye moves, and where it comes up to the face it is a white line on it.
-static const float kIceCell = 300.0f;      // units: how far apart the walls stand, about
-static const float kIceCracked = 0.42f;    // the share of the walls that are cracks at all
+static const float kIceCell = 260.0f;      // units: how far apart the walls stand, about
+static const float kIceCracked = 0.62f;    // the share of the walls that are cracks at all
 static const uint kIceWalls = 3u;          // walls followed along a look
 struct IceSite {
     float3 at;
@@ -136,20 +137,26 @@ struct IceKind {
     float sight;     // how much of the straight look a metre of it takes: its upper ice is clearer than its heart
     float frost;     // the share of its skin that is frosted where nothing says so
     float cracks;    // how much its cracks show
+    float relief;    // how rough its skin froze
+    float deep;      // units of clear ice over its bubbles: the light goes through them twice, and comes back the bluer
 };
 inline IceKind ice_kind_of(uint kind) {
     IceKind k;
-    k.back = 8.0f;
-    k.clouds = 1.5f;
-    k.sight = 1.1f;
-    k.frost = 0.30f;
+    k.back = 4.0f;
+    k.deep = 210.0f;
+    k.relief = 0.45f;
+    k.clouds = 1.35f;
+    k.sight = 0.45f;
+    k.frost = 0.16f;
     k.cracks = 1.0f;
     if (kind == kIceWhite) {
-        k.back = 30.0f;
-        k.clouds = 1.0f;
-        k.sight = 4.0f;
-        k.frost = 0.45f;
-        k.cracks = 0.6f;
+        k.back = 12.0f;
+        k.deep = 60.0f;
+        k.relief = 1.0f;
+        k.clouds = 1.4f;
+        k.sight = 1.5f;
+        k.frost = 0.30f;
+        k.cracks = 0.8f;
     }
     return k;
 }
@@ -220,23 +227,30 @@ inline IceWall ice_wall(IceCell own, float3 from, float3 way, float gone) {
     return w;
 }
 
-// The light the cracks along the bent look turn back (rgb, the albedo they add) and what they leave of the ice behind them (w).
-inline float4 ice_cracks(float3 from, float3 way, float width, float sight) {
+struct IcePlanes {
+    float3 lit;      // the light the cracks along the bent look turn back: the albedo they add
+    float left;      // what they leave of the ice behind them
+    float grain;     // how clear the crystals along it are, 0.5 the mean: each cell froze by itself
+};
+inline IcePlanes ice_cracks(float3 from, float3 way, float width, float sight) {
     const float3 p0 = from / kIceCell;
     const float foot = width / kIceCell;
     float3 lit = float3(0.0f, 0.0f, 0.0f);
-    float left = 1.0f, gone = 0.0f;
+    float left = 1.0f, gone = 0.0f, grain = 0.0f, weight = 1.0f;
     IceCell own = ice_cell(p0);
     for (uint n = 0u; n < kIceWalls; ++n) {
         const IceWall wall = ice_wall(own, p0, way, gone);
         if (wall.at > 1e8f) {
             break;
         }
+        const float in_here = weight * (1.0f - exp(-1.6f * (wall.at - gone)));
+        grain += in_here * ice_unit(own.site.id >> 4u);
+        weight -= in_here;
         const uint pair = ice_mix(own.site.id ^ wall.to.site.id);  // the same from either side
         if (ice_unit(pair) < kIceCracked) {
             // Open in part: a crack is a sheet of thin air here and closed there, and it catches the light where it is open.
             const float3 at = (p0 + way * wall.at) * kIceCell;
-            const float open_ = ice_ease(0.42f, 0.78f, ice_noise(at / 85.0f).value) * (0.35f + 0.65f * ice_unit(pair >> 8u));
+            const float open_ = ice_ease(0.30f, 0.75f, ice_noise(at / 85.0f).value) * (0.30f + 0.70f * ice_unit(pair >> 8u));
             const float facing = abs(dot(wall.across, way)) / sqrt(max(dot(wall.across, wall.across), 1e-8f));
             // Seen along its plane a sheet is whiter; the face of the next wall cuts it off evenly over the footprint.
             const float cover = saturate(open_ * min(0.30f / max(facing, 0.05f), 1.0f)) * saturate((wall.next - wall.at) / max(foot, 1e-5f) * 0.5f + 0.5f);
@@ -250,28 +264,58 @@ inline float4 ice_cracks(float3 from, float3 way, float width, float sight) {
     }
     // Where the footprint is no longer small against a cell, the cracks are their mean.
     const float kept = exp(-20.0f * foot * foot);
-    return float4(lit.x * kept, lit.y * kept, lit.z * kept, 1.0f - (1.0f - left) * kept);
+    grain += weight * ice_unit(own.site.id >> 4u);
+    IcePlanes p;
+    p.lit = lit * kept;
+    p.left = 1.0f - (1.0f - left) * kept;
+    p.grain = 0.5f + (grain - 0.5f) * kept;
+    return p;
 }
 
 static const float3 kIceRime = float3(0.80f, 0.85f, 0.90f);  // rime: small crystals in air, white with their own shade's blue
-static const float kIceRimeRough = 0.55f, kIceSkinRough = 0.09f;
+static const float kIceRimeRough = 0.55f, kIceSkinRough = 0.07f;
+static const float kIceRimeHides = 0.75f;  // of what lies under it, where it is whole
 
-// How ice looks at a place. `whole`: a pixel's look; else a ray's hit (a mirror, a bounce): the same body with no cracks followed.
-inline IceLook ice_look(uint kind, IcePlace p, bool whole) {
-    const IceKind k = ice_kind_of(kind);
-    IceLook l;
-    // The skin: ice that froze and thawed is never flat. Long soft waves and a finer grain, by the footprint.
+// The skin alone: one for ice that is looked into here and for ice that is looked through (rt_surface.hlsl's clear layer).
+// Water freezes level: the normal of a lake's skin whose mesh is a little off level (Freezeflame's, whose uneven triangles tore
+// what it mirrored) is up, in its own space; one that slopes is as it is.
+inline float3 ice_level(float3 n) {
+    const float flat_ = ice_ease(0.93f, 0.98f, abs(n.y));
+    return normalize(float3(n.x * (1.0f - flat_), n.y, n.z * (1.0f - flat_)));
+}
+// Its relief: smoother than a wall's by this.
+static const float kIceSeenRelief = 0.5f;
+struct IceSkin {
+    float3 normal;   // in the ice's own space
+    float rough;
+    float lost;      // the slope variance the footprint no longer shows
+    float frost;     // the share of it that is rime
+};
+inline IceSkin ice_skin(IceKind k, IcePlace p) {
+    IceSkin l;
+    // Ice that froze and thawed is never flat. Long soft waves and a finer grain, by the footprint.
     const float long_ = 160.0f, fine = 34.0f;
     const IceNoise a = ice_noise(p.place / long_), b = ice_noise(p.place / fine + float3(17.3f, 5.1f, 9.7f));
     const float keep_a = ice_kept(p.width, long_), keep_b = ice_kept(p.width, fine);
     // Frost lies where the picture is light, or in patches of its own.
     const float patches = ice_ease(0.35f, 0.75f, 0.5f + 0.65f * (a.value - 0.5f) * keep_a + 0.35f * (b.value - 0.5f) * keep_b);
-    const float frost = saturate(p.light >= 0.0f ? lerp(k.frost, p.light, p.kept) : k.frost * 2.0f * patches);
-    const float3 rise = a.slope * (0.10f * keep_a) + b.slope * ((0.05f + 0.10f * frost) * keep_b);
+    l.frost = saturate(p.light >= 0.0f ? lerp(k.frost, p.light, p.kept) : k.frost * 2.0f * patches);
+    const float3 rise = (a.slope * (0.10f * keep_a) + b.slope * ((0.05f + 0.10f * l.frost) * keep_b)) * k.relief;
     const float3 along = rise - p.normal * dot(rise, p.normal);
     l.normal = normalize(p.normal - along);
-    l.lost = 0.0012f * (1.0f - keep_a * keep_a) + (0.0004f + 0.0030f * frost) * (1.0f - keep_b * keep_b);
-    l.rough = lerp(kIceSkinRough, kIceRimeRough, frost * (1.0f - 0.25f * keep_b * (1.0f - b.value)));
+    l.lost = (0.0012f * (1.0f - keep_a * keep_a) + (0.0004f + 0.0030f * l.frost) * (1.0f - keep_b * keep_b)) * k.relief * k.relief;
+    l.rough = lerp(kIceSkinRough, kIceRimeRough, l.frost * (1.0f - 0.25f * keep_b * (1.0f - b.value)));
+    return l;
+}
+
+// How ice looks at a place. `whole`: a pixel's look; else a ray's hit (a mirror, a bounce): the same body with no cracks followed.
+inline IceLook ice_look(uint kind, IcePlace p, bool whole) {
+    const IceKind k = ice_kind_of(kind);
+    const IceSkin skin = ice_skin(k, p);
+    IceLook l;
+    l.normal = skin.normal;
+    l.rough = skin.rough;
+    l.lost = skin.lost;
 
     // The body: the bent look through clouds of bubbles at three depths, the near ones counting the most.
     const float facing = max(dot(p.view, p.normal), 0.02f), over = 1.0f / kIceIndex;
@@ -287,14 +331,20 @@ inline IceLook ice_look(uint kind, IcePlace p, bool whole) {
             cloud += share[i] * (ice_noise(at / cell).value - 0.5f) * ice_kept(p.width, cell);
         }
     }
-    const float back = k.back * exp(k.clouds * 2.0f * cloud);
-    float3 body = ice_body(back);
-    if (whole && k.cracks > 0.0f) {
-        const float4 cracks = ice_cracks(p.place, way, p.width / facing, k.sight);
-        body = lerp(body, body * cracks.w + float3(cracks.x, cracks.y, cracks.z), k.cracks);
+    // Clouds of bubbles stand high in the ice where they are thick; between them the look goes deep.
+    IcePlanes planes;
+    planes.lit = float3(0.0f, 0.0f, 0.0f);
+    planes.left = 1.0f;
+    planes.grain = 0.5f;
+    if (whole) {
+        planes = ice_cracks(p.place, way, p.width / facing, k.sight);
     }
+    const float thick_ = k.clouds * 2.0f * cloud;
+    const float deep = k.deep * exp(-1.2f * thick_ + 1.3f * (planes.grain - 0.5f));
+    float3 body = ice_out(ice_body(k.back * exp(thick_))) * ice_through(deep * (1.0f + 1.0f / max(down, 0.3f)));
+    body = lerp(body, body * planes.left + planes.lit, k.cracks);
     // Rime hides the ice under it by its share.
-    l.colour = lerp(ice_out(body), kIceRime, 0.75f * frost);
+    l.colour = lerp(body, kIceRime, kIceRimeHides * skin.frost);
     return l;
 }
 

@@ -184,7 +184,7 @@ pub const CRYSTAL_SHEENS: [(&str, &str); 2] = [("crystalcage*", "HiLightMat*"), 
 /// ICE_BODIES: what it draws solid. materials.tsv names it (`thick=ice` or `ice-white`), so its class, its index, its skin and
 /// its colour come from there and no row here says another; it is drawn, never hidden. Taken for clear glass (12-10 to
 /// 12-22) these showed the empty space behind them: Freezeflame's slide a navy slab, its islands' ice a grey.
-pub const ICE_BODIES: [(&str, &str); 26] = [
+pub const ICE_BODIES: [(&str, &str); 27] = [
     ("iceringiceplanet", "BackFaceMat"),
     ("icesliproad", "BackFaceMat"),
     ("icecannonplanet", "BackFaceMat"),
@@ -203,7 +203,7 @@ pub const ICE_BODIES: [(&str, &str); 26] = [
     ("icemountainseesawnoslipa", "Amarb01L_v"),
     ("iceringfireplanet", "MeltIce_v"),
     ("icelavaislandicemovablestepa", "Hyouga_v"),
-    ("icelavaislandicemovablestepa", "Ice01_v"),
+    ("icelavaislandicemovablestepa", "Ice02_v"),
     ("icewaterupdownplanet", "Hyouga03_v"),
     ("icestep", "IceStep01_Mat"),
     ("icestepnoslip", "IceStepNoSlip_Mat"),
@@ -211,6 +211,7 @@ pub const ICE_BODIES: [(&str, &str); 26] = [
     ("twinfalllakeplanetlow", "kori_v"),
     ("mirrormodeltwinfalllake", "kori_v"),
     ("miniicevolcanogalaxy", "Ice1_v"),
+    ("driftwood", "wood011_v"),
 ];
 /// The clear face of a slab whose far wall is one of ICE_BODIES (the game winds that wall to face in, and adds this face over
 /// it as painted light): ice looked through, with the cracks, the frozen flames and the far wall in it where they stand. `body`:
@@ -228,6 +229,8 @@ pub const ICE_SKINS: [(&str, &str); 10] = [
     ("iceball", "OmoteMat_v"),
     ("icecube", "lambert2(2)"),
 ];
+/// The flat lid the game lays over an island's crystal and paints its facets on: left out while tracing, or it hid the crystal.
+pub const ICE_LIDS: [(&str, &str); 1] = [("icelavaislandicemovablestepa", "Ice01_v")];
 /// Blocks the game blends whole: ice looked through with no far wall of its own, as thick as its solid; its painted sheen layer
 /// is left out while tracing (ICE_BLOCK_SHEENS).
 pub const ICE: Recipe = Recipe { class: "glass", roughness: Some(0.025), ior: Some(1.31), tint_keep: Some(0.25), body: Some(0.22) };

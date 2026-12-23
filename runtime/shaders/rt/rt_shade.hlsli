@@ -867,6 +867,27 @@ void rt_paint_ice(RtMaterial m, RtFace face, float2 uv, float4 steps, float3 vie
     p.metal = 0.0f;
     p.alpha = 1.0f;
 }
+// Whether a clear layer's item is ice (its index), and its skin: the normal and the roughness as laid on it, the share of rime
+// returned.
+bool rt_is_ice_skin(uint at) {
+    return ice_by_index(rt_clear_ior(at));
+}
+float rt_paint_ice_skin(RtFace face, float3 view, float width, bool clean, inout RtPaint p) {
+    IcePlace i;
+    i.place = face.own;
+    i.normal = rt_own_way(face, face.ns);
+    i.view = rt_own_way(face, view);
+    i.width = width;
+    i.normal = ice_level(i.normal);
+    i.light = clean ? 0.0f : -1.0f;
+    i.kept = 1.0f;
+    IceKind k = ice_kind_of(kIceClear);
+    k.relief *= kIceSeenRelief;
+    const IceSkin s = ice_skin(k, i);
+    p.ns = thick_faced(rt_way_of_own(face, s.normal), view, face.ns);
+    p.rough = rt_rough_with(s.rough, s.lost);
+    return s.frost;
+}
 // Lava's paint for what its picture holds: light and height, no colour (rt_thick_lava.hlsli).
 void rt_paint_lava(RtMaterial m, ThickLook l, float4 steps, uint taps, inout RtPaint p) {
     if (rt_lava_twice(m)) {

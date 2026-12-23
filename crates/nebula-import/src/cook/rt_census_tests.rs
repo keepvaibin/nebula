@@ -572,6 +572,9 @@ fn every_ice_is_one_body() {
     let block_sheens = in_family(&families, &ICE_BLOCK_SHEENS);
     assert_eq!(block_sheens.len(), ICE_BLOCK_SHEENS.len(), "each ice block's sheen a material of the game");
     faults.extend(hidden(review, &block_sheens, "ice block's sheen"));
+    let lids = in_family(&families, &ICE_LIDS);
+    assert_eq!(lids.len(), ICE_LIDS.len(), "each lid a material of the game");
+    faults.extend(hidden(review, &lids, "ice lid"));
     let stones = in_family(&families, &STONE_NOT_CLEAR);
     assert_eq!(stones.len(), STONE_NOT_CLEAR.len(), "each stone a material of the game");
     let (more, _) = held_to(review, &stones, &STONE, "stone");

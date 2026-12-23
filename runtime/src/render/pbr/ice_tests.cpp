@@ -171,17 +171,18 @@ void it_is_bright_and_never_more_than_white() {
     std::mt19937 dice(5);
     std::uniform_real_distribution<float> any(-9000.0f, 9000.0f), light(0.0f, 1.0f);
     for (const uint kind : {kIceClear, kIceWhite}) {
-        float darkest = 1.0f, most = 0.0f, least_way = 1.0f;
+        float darkest = 1.0f, bluest = 1.0f, most = 0.0f, least_way = 1.0f;
         for (int i = 0; i < 3000; ++i) {
             IcePlace p = place_at(float3(any(dice), any(dice), any(dice)), 0.5f + 30.0f * light(dice), dice);
             p.light = i % 2 == 0 ? light(dice) : -1.0f;
             const IceLook l = ice_look(kind, p, i % 3 != 0);
             darkest = std::fmin(darkest, dot(l.colour, float3(0.2126f, 0.7152f, 0.0722f)));
+            bluest = std::fmin(bluest, l.colour.z);  // the least blue of all
             most = std::fmax(most, std::fmax(l.colour.x, std::fmax(l.colour.y, l.colour.z)));
             least_way = std::fmin(least_way, dot(l.normal, p.normal));
             expect(l.colour.z >= l.colour.x && l.rough > 0.05f && l.rough < 0.9f && l.lost >= 0.0f, "ice is blue where it has a hue");
         }
-        expect(darkest > 0.35f, "ice is never dark");
+        expect(darkest > 0.12f && bluest > 0.45f, "ice is never dark: the deepest of it is still a clear blue");
         expect(most < 0.97f, "nor sends back more than came");
         expect(least_way > 0.9f, "and its skin is nearly even");
     }
