@@ -226,6 +226,14 @@ bool ray_reconstruction_takes_linear_light() {
                  "no ray or one of no length: the surface's own motion, never 0 (R3)");
     ok &= expect(holds(guides, "rr_surface_motion(g_motion2.Load(here), at2, centre)") && !holds(guides, "g_specular_motion[id.xy] = float2(0.0f, 0.0f);"),
                  "the clear layer's guides take its own motion, the sky's the camera's");
+    // The sky, its dome's own draws and every surface that shows itself are finished pictures: the guides pass marks them, and the
+    // way to light, where all that is drawn over them is in the picture, puts that picture in as their albedo.
+    ok &= expect(holds(guides, "sky = named != 0u && (g_items.Load(g_at.x + (named - 1u) * kItemBytes + 4u) & kItemSky) != 0u;") &&
+                     holds(guides, "g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);") &&
+                     holds(guides, "g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));"),
+                 "a finished picture is marked, a lit surface and a clear layer are not");
+    ok &= expect(holds(boundary, "if (g_albedo[id.xy].a == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
+                 "a marked pixel's albedo is its own light, brought under 1");
     return ok;
 }
 
@@ -2525,6 +2533,23 @@ bool a_beings_glow_lights_none_of_it() {
     return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
 }
 
+// The sky's mean is a number of the stage: counted about its one axis, in the world, so the same directions of the sky are asked every frame. Planted:
+// about the player's up, as it was; about the axis taken for one of the eye's space, by which the directions turn with the camera.
+bool the_skys_mean_is_the_stages() {
+    const std::string text = shader("rt_shade.hlsli");
+    const std::string as_it_is = "rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u))";
+    const auto planted = [&](const char* fault) {
+        const std::size_t at = text.find(as_it_is);
+        return at == std::string::npos ? text : text.substr(0u, at) + fault + text.substr(at + as_it_is.size());
+    };
+    const auto still = [&](const std::string& of) {
+        const std::string count = body(of, "void rt_count_dome_directions(uint2 id) {");
+        return holds(count, as_it_is.c_str()) && !holds(count, "g_up");
+    };
+    return expect(still(text) && !still(planted("rt_cosine(normalize(g_up.xyz), u)")) && !still(planted("rt_cosine(normalize(g_sky_axis.xyz), u)")),
+                  "rt_shade.hlsli: the sky's mean is counted about the stage's one axis, in the world");
+}
+
 // The lines the waves draw of the sun on what stands under water run, and gather several times its light: the sun's pass leaves them out of its
 // visibility, which the filters average with where they had been and the composite holds between 0 and 1, and the composite lays them on after,
 // whole. Planted: left in the visibility; laid on under the limit; not laid on at all.
@@ -2582,23 +2607,6 @@ bool a_miss_in_water_is_deep_water() {
            expect(!through.empty() && !whole(through), "planted: a look thrown back inside that sees the sky is refused") &
            expect(no_border(walk), "a dark bed's end is not seen against the deep") &
            expect(!alone.empty() && !no_border(alone) && !far_down.empty() && !no_border(far_down), "planted: a black bed alone, or water dark for forty metres, is refused");
-}
-
-// The sky's mean is a number of the stage: counted about its one axis, in the world, so the same directions of the sky are asked every frame. Planted:
-// about the player's up, as it was; about the axis taken for one of the eye's space, by which the directions turn with the camera.
-bool the_skys_mean_is_the_stages() {
-    const std::string text = shader("rt_shade.hlsli");
-    const std::string as_it_is = "rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u))";
-    const auto planted = [&](const char* fault) {
-        const std::size_t at = text.find(as_it_is);
-        return at == std::string::npos ? text : text.substr(0u, at) + fault + text.substr(at + as_it_is.size());
-    };
-    const auto still = [&](const std::string& of) {
-        const std::string count = body(of, "void rt_count_dome_directions(uint2 id) {");
-        return holds(count, as_it_is.c_str()) && !holds(count, "g_up");
-    };
-    return expect(still(text) && !still(planted("rt_cosine(normalize(g_up.xyz), u)")) && !still(planted("rt_cosine(normalize(g_sky_axis.xyz), u)")),
-                  "rt_shade.hlsli: the sky's mean is counted about the stage's one axis, in the world");
 }
 
 int main(int argc, char** argv) {
