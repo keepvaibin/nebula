@@ -383,6 +383,7 @@ SurfacePixel surface_pixel(int2 pixel, uint item, uint triangle_, float depth, b
                 const ThickPaint own = thick_paint(m.height, liquid, paint.colour, paint.rough);
                 paint.colour = own.colour;
                 paint.rough = rt_rough_with(own.rough, liquid.slope_lost);
+                paint.metal = max(paint.metal, own.gold);
             }
         }
         // Ice (rt_ice.hlsli): drawn solid, its picture under its skin; looked through, its skin alone, and the light in its facets.
