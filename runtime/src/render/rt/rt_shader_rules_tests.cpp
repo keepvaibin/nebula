@@ -931,7 +931,15 @@ bool a_faint_mirror_over_paint_takes_its_colour() {
     ok &= expect(laid(out), "rt_reflect_out.hlsl: the coat's sharp highlight stays the sun's");
     const std::size_t at = out.find("mirrors * seen + broad, i) + sharp,");
     if (at != std::string::npos) out.replace(at, 35u, "mirrors * seen + broad + sharp, i),");
-    return ok & expect(!laid(out), "planted: the highlight in the paint's colour is seen");
+    ok &= expect(!laid(out), "planted: the highlight in the paint's colour is seen");
+    // A planet that lights a stage lays no highlight on paint: a Chain Chomp's black was grey all over. Planted: it does.
+    const auto kept = [](const std::string& text) {
+        return holds(text, "const float shines = rt_body_wide(g_sun.w) ? made.metalness : 1.0f;") && holds(text, "g_sun_light.rgb * v * shines,");
+    };
+    ok &= expect(kept(out), "rt_reflect_out.hlsl: a wide body's highlight is metal's alone");
+    const std::size_t taken = out.find(" * v * shines,");
+    if (taken != std::string::npos) out.replace(taken, 14u, " * v,");
+    return ok & expect(!kept(out), "planted: a planet's highlight on paint is seen");
 }
 
 // A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes

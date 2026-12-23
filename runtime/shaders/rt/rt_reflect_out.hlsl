@@ -101,7 +101,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const PbrSurface lit = pbr_lit_on(made, g_sun.w, turn.by);
     const PbrLook wide = pbr_look_lit(lit, shares);
     // The paint's own broad highlight is a veil too, and goes with what it mirrors; its coat's sharp one stays the sun's.
-    const float3 sun = kPbrPi * g_sun_light.rgb * v, broad = pbr_light_mirror(lit, wide, to_eye, to_sun) * sun;
+    // A planet that lights a stage is in the mirror's own picture, as bright as the eye sees it. Its light on top of that, a highlight as
+    // wide as it is, lay as a grey veil over all paint and made black grey; metal, whose colour is its mirror, keeps it.
+    const float shines = rt_body_wide(g_sun.w) ? made.metalness : 1.0f;
+    const float3 sun = kPbrPi * g_sun_light.rgb * v * shines, broad = pbr_light_mirror(lit, wide, to_eye, to_sun) * sun;
     const float3 sharp = pbr_light_coat(lit, wide, to_eye, to_sun) * sun;
     g_mirror[id.xy] = rt_finite(float4(mirror_in_paint(made, shares, mirrors * seen + broad, i) + sharp, saturate(1.0f - pbr_luminance(mirrors))));
 }
