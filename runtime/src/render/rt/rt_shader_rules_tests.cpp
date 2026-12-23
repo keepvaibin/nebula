@@ -365,6 +365,20 @@ bool a_bent_ray_starts_on_its_own_way() {
                   "rt_apply.hlsl: a ray a black hole bends turns at the hole's plane, and what stands there is not moved");
 }
 
+// A lava's mirror is outshone by its melt (rt_item_look) in every pass that shades an item: one that takes the closure's share
+// itself lays the pale sky over the lava as a milky veil.
+bool no_pass_veils_lava() {
+    const auto whole = [](const std::string& text) { return text.find("pbr_look(") == std::string::npos; };
+    bool ok = true;
+    for (const char* name : {"rt_apply.hlsl", "rt_lights.hlsl", "rt_reflect.hlsl", "rt_reflect_out.hlsl", "rt_rr_guides.hlsl", "rt_reference.hlsl",
+                             "rt_reference_paths.hlsli", "rt_shade.hlsli", "rt_sharc.hlsl", "rt_transmit.hlsl", "rt_clear.hlsl"}) {
+        ok &= expect(whole(shader(name)), std::string(name) + " takes an item's look from rt_item_look or mirror_look");
+    }
+    ok &= expect(holds(shader("rt_material.hlsli"), "return lava_outshines(o);") && holds(shader("rt_mirror.hlsli"), "rt_item_look(g_at.x + (item - 1u) * kItemBytes, made, nv, thickness, bend)"),
+                 "both find a lava by its record");
+    return ok & expect(!whole("    const PbrLook shares = pbr_look(made, nv, 0.0f, kRtFlat);"), "a pass that takes the closure's whole mirror is refused");
+}
+
 // A sea of lava is seen as bright as it is, but what it gives to other things is bounded and orange: its own radiance, 2.75
 // of the stage's white at Freezeflame, flooded the cave's stone salmon pink. Every taker of a hit's light sees the same
 // number (the gathered rays, the radiance cache, the far look and the path tracer), or the picture would pump.
@@ -388,7 +402,7 @@ bool a_sea_of_lava_gives_bounded_light() {
     ok &= expect(std::fabs(lum - 1.0f) < 0.03f && hue[1] > 0.18f * hue[0] && hue[1] < 0.4f * hue[0] && hue[2] < hue[1],
                  "what it gives is orange, not red, and of luminance 1");
     ok &= expect(holds(shade, "const bool sea = (h.item_flags & (kRtItemArea | kRtItemHot)) == (kRtItemArea | kRtItemHot);") &&
-                     holds(shade, "return sea ? rt_sea_given(h.emission) : h.emission;"),
+                     holds(shade, "return sea ? rt_sea_given(h.emission, h.far) : h.emission;"),
                  "a ray that lights something takes a hot area light's bounded share");
     ok &= expect(holds(shader("rt_sharc.hlsl"), "return rt_hit_emission(h, true);") && holds(shader("rt_indirect.hlsl"), "fresh.light = rt_hit_emission(h, true);"),
                  "the radiance cache and the far look take the same number");
@@ -2175,6 +2189,7 @@ int main(int argc, char** argv) {
     ok &= the_air_lies_before_a_glow();
     ok &= the_mirrors_meet_the_lit_sky();
     ok &= a_sea_of_lava_gives_bounded_light();
+    ok &= no_pass_veils_lava();
     ok &= a_gem_takes_the_light_about_it();
     ok &= a_bent_ray_starts_on_its_own_way();
     ok &= a_painted_light_shows_itself();

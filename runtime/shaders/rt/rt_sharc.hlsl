@@ -85,7 +85,7 @@ float3 sharc_vertex(RtHit h, inout uint seed, out float3 albedo) {
         return rt_hit_emission(h, true);
     }
     const PbrSurface s = rt_hit_surface(h, true);
-    const PbrLook look = pbr_look(s, dot(h.ns, h.view), h.thickness, h.bend);
+    const PbrLook look = rt_item_look(g_at.x + h.item * kItemBytes, s, dot(h.ns, h.view), h.thickness, h.bend);
     const float3 sun_way = rt_sun_about(h.ns);
     const float turned = dot(h.ns, sun_way);
     const float3 v = rt_hit_facing(h) > 0.0f ? rt_hit_sun(h, false, float2(0.0f, 0.0f)) : none;

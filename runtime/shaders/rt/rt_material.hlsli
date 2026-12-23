@@ -12,6 +12,7 @@
 #include "rt_falloff.hlsli"
 #include "shade_core.hlsli"
 #include "../pbr/surface_record.hlsli"
+#include "rt_thick_lava.hlsli"
 
 static const uint kRtHitVertexColour = 8u, kRtHitEnvironment = 16u;
 // Item word 1 (rt_glue.cpp): an area light (a glowing part no emitter stands for: wider than one, or with no bound).
@@ -189,6 +190,24 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
     s.coat = m.wet ? 0.0f : s.coat;
     s.emission = emission;
     return s;
+}
+
+// Whether the item whose words begin at `at` is lava, by its record's height word (rt_thick.hlsli); and what its faces show of the
+// light on them: as the closure has it, a lava's mirror outshone by the melt. Every pass that shades an item takes it from here.
+bool rt_item_lava(uint at) {
+    const uint named = g_items.Load(at + 72u);
+    if ((named & kRtRecordFlag) == 0u) {
+        return false;
+    }
+    const uint height = g_items.Load((named & ~kRtRecordFlag) * 64u + 60u);
+    return (height & kPbrNoHeight) == kPbrNoHeight && thick_is_lava(height);
+}
+PbrLook rt_item_look(uint at, PbrSurface s, float nv, float thickness, float bend) {
+    const PbrLook o = pbr_look(s, nv, thickness, bend);
+    if (!rt_item_lava(at)) {
+        return o;
+    }
+    return lava_outshines(o);
 }
 
 #endif  // NEBULA_RT_MATERIAL_HLSLI
