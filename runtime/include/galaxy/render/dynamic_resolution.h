@@ -55,8 +55,8 @@ public:
     // arbiter (g_resolution_sixteenths, g_resolution_floor). Returns the step's rectangle: `extent` itself while off.
     // The detail Nebula adds past the console's picture (DetailGovernor, G10.15) answers to the same budget whatever the
     // setting: it is spent first, and the resolution only once it is all spent; going up, the resolution comes back whole
-    // first. Its level, eased over kDetailFadeMs, is published for the walk (g_detail_eased). While the tracer runs it goes
-    // no deeper than kDetailDeepestTraced, and the resolution takes over from there.
+    // first. Its level, eased over kDetailFadeMs, is published for the walk (g_detail_eased). While the tracer runs it stays
+    // at kDetailDeepestTraced, every far object drawn whole, and the resolution answers alone.
     // `picture_ms`: the time since the picture before, 0 for the clock's.
     FrameMap update(bool on, const FrameMap& extent, unsigned floor, double gpu_ms, double budget_ms,
                     double picture_ms = 0.0) noexcept {
@@ -184,8 +184,7 @@ private:
     [[nodiscard]] bool detail_off() const noexcept { return !detail_auto_ && !detail_walk_ && !detail_held_; }
 
     void follow_detail(double gpu_ms, double budget_ms, double picture_ms, bool may_rise) noexcept {
-        // While the tracer runs the raster keeps its curved surfaces refined (detail_deepest_level): the structures hold
-        // them whole, and the two must be one surface.
+        // While the tracer runs all of the scenery is drawn (detail_deepest_level): a level thins it by a stipple.
         detail_.set_deepest(detail_deepest_level(rt::rt_active()));
         if (detail_held_ || (!detail_auto_ && !detail_walk_)) {
             detail_.set_level(0u);

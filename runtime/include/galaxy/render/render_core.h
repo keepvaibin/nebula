@@ -399,6 +399,8 @@ private:
     bool rt_sky_walk_ = false;   // walk_draw_items draws the sky's items alone
     std::uint32_t rt_sky_pass_ = 0u;  // while rt_sky_walk_: the list's pass whose copy is drawn
     bool rt_overlay_walk_ = false;    // walk_draw_items draws the held overlays alone (rt_draw_held_overlays)
+    bool rt_early_walk_ = false;      // walk_draw_items draws the whole solids of after the tracer's point alone (rt_draw_early)
+    bool rt_early_drawn_ = false;     // they were drawn before it in this walk: their own passes leave them out
     bool rt_zero_walk_ = false;       // walk_draw_items draws the player's visible draws alone, the stencil set to 0
     bool rt_zero_lacking_ = false;    // one of those draws' pipelines is not made yet: the held fill waits
     // The game's fill parked a bit in the stencil (core::kStateFillPark) that its held colour has not cleared yet: no
@@ -452,6 +454,10 @@ private:
     bool rt_fog(const NebulaFrameList& list, const NebulaFrameItem& item, std::vector<std::uint32_t>& out);
     void rt_effect_lamps(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
     void rt_mirror_sprites(const NebulaFrameList& list, const NebulaFramePass& pass, std::uint32_t begin);
+    // Spray and drops (rt_effects.tsv) are lit as white water by the traced sun and sky: a particle draw's constants
+    // `index` of this walk, `rows` swapped for `lit`'s where they are such a draw's.
+    void rt_white_reset() noexcept;
+    void rt_white_rows(std::uint32_t index, const float*& rows, std::size_t count, std::vector<float>& lit) const;
     void rt_sun(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_set_fills(const NebulaFrameList& list, const Affine34& view_now, core::RtFrameInput& in);
     void rt_room(const NebulaFrameList& list, core::RtFrameInput& in);
@@ -480,6 +486,10 @@ private:
     // A blended code-drawn surface the tracer shades (RtWalk::frame_solid_site), and its draw's form: no blend, the
     // visibility word written. Null: not made yet.
     [[nodiscard]] bool rt_solid_site(std::uint32_t draw) const noexcept;
+    // One of those the game draws after the tracer's point (RtWalk::frame_early_items): drawn just before it instead.
+    [[nodiscard]] bool rt_early_item(std::uint32_t draw) const noexcept;
+    [[nodiscard]] const std::vector<std::uint32_t>* rt_early_items() const noexcept;
+    void rt_draw_early();
     [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t id, const core::PipelineEntry& entry, unsigned variant,
                                                    std::uint8_t aux);
     std::unordered_map<std::uint32_t, std::uint32_t> rt_solid_ids_;
@@ -550,8 +560,12 @@ private:
     [[nodiscard]] bool rt_hides(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_light(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_hides_clear(std::uint32_t) const noexcept { return false; }
+    void rt_white_reset() noexcept {}
+    void rt_white_rows(std::uint32_t, const float*&, std::size_t, std::vector<float>&) const {}
     [[nodiscard]] bool rt_hides_site(std::uint32_t) const noexcept { return false; }
     [[nodiscard]] bool rt_solid_site(std::uint32_t) const noexcept { return false; }
+    [[nodiscard]] bool rt_early_item(std::uint32_t) const noexcept { return false; }
+    void rt_draw_early() noexcept {}
     [[nodiscard]] gpu::Pipeline* rt_solid_pipeline(std::uint32_t, const core::PipelineEntry&, unsigned, std::uint8_t) noexcept {
         return nullptr;
     }
@@ -754,6 +768,10 @@ private:
     // slots beside it (DrawRoot::maps). Direct3D 12, Vulkan with descriptor indexing and Metal with arrays
     // (renderer_.bindless()).
     void walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_t& first, std::uint32_t& targets);
+    // The texture a draw samples for the game's `texture`: in the Ray Traced look its copy without the dither, where one is
+    // loaded and no texture pack shows its own (core/clean_pictures.h).
+    [[nodiscard]] std::uint32_t drawn_picture(std::uint32_t texture);
+    [[nodiscard]] std::uint64_t pictures_revision() noexcept;
     std::vector<TextureHandle> walk_handles_;
     std::vector<std::uint32_t> walk_pairs_;
     // Each target's number and the slots of its pictures as they stand (core::TargetSlots), written once a state.

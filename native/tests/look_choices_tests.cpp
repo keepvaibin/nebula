@@ -27,18 +27,15 @@ int main() {
     expect(!LookChoices::blackHoleReadsFrame(LookChoices::cTraced), "the traced look bends its rays about the core and asks for no copy");
 
     // First person's fade (MarioActor::calc1stPersonView): a blended body is no surface of the traced picture, which showed a
-    // black cut-out of him; there he is a solid on a share of the pixels, and its steps are never all or none between.
+    // black cut-out of him; there he is a solid, and all of him or none, for a share of his pixels is a pattern on the screen.
     expect(!LookChoices::fadesPlayerSolid(LookChoices::cOriginal) && !LookChoices::fadesPlayerSolid(LookChoices::cEnhanced) &&
                LookChoices::fadesPlayerSolid(LookChoices::cTraced),
            "the traced look alone fades the player as a solid");
-    expect(LookChoices::fadeSteps(0) == 0 && LookChoices::fadeSteps(1) == 1 && LookChoices::fadeSteps(128) == 8 && LookChoices::fadeSteps(254) == 15 &&
-               LookChoices::fadeSteps(255) == NEBULA_ITEM_FADE_STEPS,
-           "his opacity in the fade's steps: whole at 255 alone, some of him over 0");
-    bool rises = true;
-    for (u32 a = 1; a < 256; a++) {
-        rises = rises && LookChoices::fadeSteps(static_cast< u8 >(a)) >= LookChoices::fadeSteps(static_cast< u8 >(a - 1));
+    bool whole_or_none = true;
+    for (u32 a = 0; a < 256; a++) {
+        whole_or_none = whole_or_none && LookChoices::fadeSteps(static_cast< u8 >(a)) == (a == 0 ? 0 : NEBULA_ITEM_FADE_STEPS);
     }
-    expect(rises, "the steps rise with his opacity");
+    expect(whole_or_none, "no opacity draws him on a share of his pixels: whole until the game takes him out");
     expect(LookChoices::fadeFlags(NEBULA_ITEM_FADE_STEPS) == 0u && LookChoices::fadeFlags(5) == (NEBULA_ITEM_FADE | 5u << NEBULA_ITEM_FAR_NEAR_SHIFT) &&
                (LookChoices::fadeFlags(15) & (NEBULA_ITEM_FAR | NEBULA_ITEM_CATEGORY_MASK)) == 0u,
            "a whole draw carries no fade; a faded one its steps, and neither far nor another category");

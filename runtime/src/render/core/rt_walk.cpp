@@ -295,6 +295,24 @@ float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t)
     return static_cast<float>(std::fmod(at / kGameStepRate, 3600.0));
 }
 
+void rt_sky_axis_step(RtSkyAxis& axis, std::uint32_t stage, std::uint32_t world_steps, const float (&up)[3]) noexcept {
+    if (stage != axis.stage) {
+        axis = RtSkyAxis{};
+        axis.stage = stage;
+        axis.steps = world_steps;
+    }
+    axis.gone = world_steps < axis.steps ? world_steps : axis.gone + (world_steps - axis.steps);  // fewer: the world began anew
+    axis.steps = world_steps;
+    const float size = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (axis.held || !(size > 0.5f) || !std::isfinite(size)) {
+        return;
+    }
+    for (unsigned c = 0; c < 3u; ++c) {
+        axis.way[c] = up[c] / size;
+    }
+    axis.held = axis.gone >= kRtSkyAxisSteps;
+}
+
 RtEyeMotion rt_eye_motion(const Affine34& view_now, const Affine34& view_before, bool before_known) noexcept {
     RtEyeMotion motion;
     Affine34 world_from_before{}, world_from_eye{};
@@ -385,7 +403,8 @@ bool RtWalk::light_pass(const RtLightInput& in, bool back, const rt::PassBinds& 
     }
     RtPassConstants pc{};
     pc.pass[0] = back ? 1u : 0u;
-    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u);
+    pc.pass[1] = (in.scene.wide ? 1u : 0u) | (!back && images.reads[1] != rt::kNoImage ? 2u : 0u) | (in.rec709 ? 4u : 0u) |
+                 (!back && images.writes[1] != rt::kNoImage ? 8u : 0u);
     pc.pass[2] = width;
     pc.pass[3] = height;
     std::memcpy(pass.cpu, &pc, sizeof(pc));
@@ -413,7 +432,11 @@ bool RtWalk::light_to_denoiser(const RtLightInput& in, rt::DenoiseGuides& guides
     binds.reads[0] = traced_[0];
     binds.reads[1] = traced_[1];
     binds.writes[0] = light_images_[0].image;
+    binds.writes[1] = traced_[2];  // the guides' diffuse albedo: the open sky's is what stands in the picture there
     const bool done = traced && light_pass(in, false, binds, scene.width, scene.height);
+    if (traced && traced_[2] != rt::kNoImage) {
+        guides.diffuse_albedo = backend_.image_to_sample(traced_[2]);  // back in the use the guides are handed over in
+    }
     if (done) {
         guides.light = backend_.image_to_sample(light_images_[0].image);
         guides.light_out = backend_.image_to_write(light_images_[1].image);
@@ -864,7 +887,7 @@ void RtWalk::stop() noexcept {
     alias_plan_ = {};
     images_width_ = images_height_ = 0u;
     light_images_[0] = light_images_[1] = {};
-    traced_[0] = traced_[1] = rt::kNoImage;
+    traced_[0] = traced_[1] = traced_[2] = rt::kNoImage;
     std::fill(std::begin(sharc_hash_), std::end(sharc_hash_), rt::kNoBuffer);
     std::fill(std::begin(sharc_data_), std::end(sharc_data_), rt::kNoBuffer);
     sharc_rest_ = 0u;
@@ -2444,6 +2467,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     std::memcpy(fc.sky_body, in.sky_body, sizeof(fc.sky_body));
     std::memcpy(fc.sky_body_way, in.sky_body_way, sizeof(fc.sky_body_way));
     std::memcpy(fc.room, in.room, sizeof(fc.room));
+    std::memcpy(fc.sky_axis, in.sky_axis, sizeof(fc.sky_axis));
     fc.sky_faces[0] = in.sky.texture != nullptr ? 1.0f : 0.0f;  // rt_shade.hlsli rt_sky_drawn
     fc.sky_faces[2] = std::bit_cast<float>(water_table_.empty() ? 0u : static_cast<std::uint32_t>(water_table_at));
     std::memcpy(fc.world_from_eye, in.world_from_eye, sizeof(fc.world_from_eye));
@@ -2959,6 +2983,7 @@ RtFrameReport RtWalk::frame(const RtFrameInput& in) {
     traced_frame_ = in.frame_index;
     traced_[0] = report.added_texture != nullptr ? image(RtRes::Added) : rt::kNoImage;
     traced_[1] = report.clear_texture != nullptr ? image(clear_timed ? RtRes::ClearShown : RtRes::Clear) : rt::kNoImage;
+    traced_[2] = report.guides ? image(RtRes::RrDiffuse) : rt::kNoImage;
     finish();
     history_ = report.recorded != 0u && written[static_cast<std::size_t>(RtRes::Guide)] != 0u;
     guides_before_ = plan.guides;

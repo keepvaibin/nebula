@@ -619,6 +619,14 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
 // anew as spheres): no raster word may name it, so the eye's ray finds it (rt_primary_vis.hlsl). Named by the raster's
 // numbers, the big soap bubble cut in four was drawn as coloured shards.
 [[nodiscard]] inline constexpr std::uint32_t rt_piece_flags(bool renumbered) noexcept { return renumbered ? kRtItemRinged : 0u; }
+// The flags of a body of water by its draw's: water has no holes. The game leaves pixels of its water out by their alpha to draw ripples as
+// lines (the Star Festival's moat between 40 and 160 of 255: patches of the night sky under the world stood in it), so no ray asks that test, and
+// where the program makes one (`holed`) no raster word names the water: the eye's ray finds its whole face. A fall's torn edge and a
+// froth's (kRtItemClassWaterFoam, or `froth`: water with a body of its own, laid over other water by its alpha) keep theirs.
+[[nodiscard]] inline constexpr bool rt_water_whole(std::uint32_t look_class, bool froth) noexcept { return look_class == kRtItemClassWater && !froth; }
+[[nodiscard]] inline constexpr std::uint32_t rt_holed_flags(std::uint32_t look_class, bool froth, bool holed, std::uint32_t tested) noexcept {
+    return !rt_water_whole(look_class, froth) ? tested : holed ? kRtItemRinged : 0u;
+}
 // Whether any item is one no raster word names, so the eye's ray finds it (kRtItemRinged set before the walk: an
 // effect's bubbles, which no raster draws as spheres).
 [[nodiscard]] inline bool rt_items_ray_found(std::span<const std::uint32_t> items) noexcept {
@@ -681,6 +689,7 @@ struct RtFrameConstants {
     float sky_body[4], sky_body_way[4];           // g_sky_body, g_sky_body_way: the stage's second body in it
     float room[4];  // g_room: the light a closed room's own air carries
     float water_falls[8][4];  // g_water_falls: where water falls in (rt_sea.hlsli sea_falls)
+    float sky_axis[4];  // g_sky_axis: the way the sky's mean is counted about, in the world
 };
 
 // The shading frame at the head of t4 for the passes that shade hits (rt_shade.hlsli RtShadeFrame, field for field),
@@ -696,7 +705,7 @@ struct RtShadeFrame {
     std::uint32_t spare[3][4];
 };
 static_assert(sizeof(RtShadeFrame) == 256u);
-static_assert(sizeof(RtFrameConstants) == 51u * 16u);
+static_assert(sizeof(RtFrameConstants) == 52u * 16u);
 // What the walk uploads a frame for the constants: the struct rounded up to a constant view's 256 bytes.
 inline constexpr std::uint32_t kRtFrameConstantBytes = (sizeof(RtFrameConstants) + 255u) & ~255u;
 
@@ -1221,6 +1230,7 @@ struct RtFrameInput {
     float room[4]{};  // a closed room's own light (rt_room.hlsli rt_room_light), light units
     float water_falls[8][4]{};  // where water falls in, the nearest first: the centre (the world) and the reach (0: none)
     float water_falls_phase = 0.0f;  // their rings' phase, radians
+    float sky_axis[4]{};  // RtSkyAxis::way
     float up[4]{};
     float world_from_eye[3][4]{}, eye_from_before[3][4]{};
     // The frame before's eye space from this frame's (rt_eye_motion's before_from_eye): the frame's g_before, which the
@@ -1329,6 +1339,18 @@ inline constexpr float kRtIntervalLongest = 0.50f;
 // world_steps): it goes on evenly at any frame rate, stands while the world is held, and starts again with a stage.
 // Wrapped at an hour, a whole count of the falls' periods, where a float still holds a step.
 [[nodiscard]] float rt_stage_seconds(std::uint32_t steps_before, std::uint32_t steps, float t) noexcept;
+
+// The way the sky's mean is counted about (g_sky_axis; rt_shade.hlsli rt_count_dome_directions), in the world: one for a stage, the
+// ground's up where the stage began, taken once its world has moved kRtSkyAxisSteps steps (its first lists may still name the last
+// stage's; steps, not frames, so it is the same at every frame rate). Until then it is the up as named. What a sky gives is the sky's:
+// about the player's up as it stood, all light of the sky changed as he ran round a planet, by a fifth on Ghostly.
+struct RtSkyAxis {
+    float way[3]{};  // unit; 0: none named yet
+    std::uint32_t stage = 0xFFFFFFFFu, steps = 0u, gone = 0u;
+    bool held = false;
+};
+inline constexpr std::uint32_t kRtSkyAxisSteps = 30u;
+void rt_sky_axis_step(RtSkyAxis& axis, std::uint32_t stage, std::uint32_t world_steps, const float (&up)[3]) noexcept;
 
 // The camera's move between two frames' views (each the eye from the world): this frame's eye space from the frame
 // before's (eye_from_before, a point the frame before saw carried into this frame) and its inverse, the frame before's
@@ -1642,6 +1664,12 @@ public:
     // by the raster with no blend (RenderCore::rt_solid_pipeline), so their depth and their visibility word are there for
     // the tracer to read.
     std::vector<std::uint32_t> frame_solid_site;
+    // Those of them the game draws after the tracer's point (rt_paint.h RtFadeDraw::Early): drawn just before it, and there alone
+    // (RenderCore::rt_draw_early).
+    std::vector<std::uint32_t> frame_early_items;
+    // The draws of materials blended for a fade alone (GpuMesh::fades), for the log: taken as solids; those of them after the tracer's point;
+    // another's by their class or row; fading now; not such a draw by their state.
+    std::uint32_t frame_fades[5]{};
     // The clear layer's colour (RtFrameReport::clear_texture) until the renderer draws it over the scene, at the first
     // hidden clear draw's turn in the walk (RenderCore::rt_clear_over): the blended draws the game made before its water
     // stay under it, those after it over it. Null once drawn, or with none this walk.
@@ -1706,6 +1734,8 @@ public:
     // Those of the draws that may be spheres instead, each with its draw; `keep_left_sprites`: the ones whose draw was not taken as spheres
     // (`traced`: frame_clear_draws) join the mirrors' after all: left as sprites they were in the picture and in no mirror.
     std::vector<std::pair<std::uint32_t, MirrorSprite>> frame_bubble_sprites;
+    std::vector<std::uint32_t> frame_white;  // the constants of the frame's spray and drop draws (rt_white_rows)
+    float light_sun[3]{}, light_sky[3]{};    // the last frame's traced sun and lighting sky
     static void keep_left_sprites(std::vector<MirrorSprite>& sprites, const std::vector<std::pair<std::uint32_t, MirrorSprite>>& bubbles,
                                   const std::vector<std::pair<std::uint32_t, std::uint64_t>>& traced);
     // The block the mirrors read (rt_mirror_sprites.hlsli): kSpriteHeadWords of head, then each sprite's words. The head: how many, the
@@ -1775,6 +1805,7 @@ public:
     // The dome's running mean as the bounce rays counted it (rt_shade.hlsli rt_count_dome), and the radiance cache's
     // anchor (a point near the camera on a coarse grid, moved only when the camera goes far).
     float dome_mean = 0.0f, dome_colour[3]{};
+    core::RtSkyAxis sky_axis{};                    // the way it is counted about
     std::uint32_t dome_stage = 0xFFFFFFFFu;        // the stage the dome's mean is of
     // The map parts (draw slot << 32 | mesh) whose rows this stage has seen: a hash of each one's rows as last seen, and
     // those whose rows have changed since the stage began (a turning planet, a lift, a door): dynamic for the radiance
@@ -1965,8 +1996,9 @@ private:
         unsigned width = 0u, height = 0u;
     };
     LightImage light_images_[2]{};
-    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to.
-    std::uint32_t traced_[2] = {rt::kNoImage, rt::kNoImage};
+    // What the tracer put in the frame's picture (Added) and the clear layer's over it, which the way to light holds effects to; and
+    // the guides' diffuse albedo, whose open sky that way fills.
+    std::uint32_t traced_[3] = {rt::kNoImage, rt::kNoImage, rt::kNoImage};
     std::uint64_t traced_frame_ = ~std::uint64_t{0};
     [[nodiscard]] bool light_image(LightImage& image, unsigned width, unsigned height, const char* name, std::uint64_t frame_index);
     void free_light_images(std::uint64_t frame_index) noexcept;

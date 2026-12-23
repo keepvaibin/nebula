@@ -832,6 +832,7 @@ bool RenderCore::prepare_walk(ListData& now, ListData* before, const WalkTime& t
     walk_views_.assign(list.view_count, WalkView{});
     walk_constants_.assign(list.constants_count, core::StaticSlot{});
     walk_constants_known_.assign(list.constants_count, 0u);
+    rt_white_reset();
     walk_constants_static_.assign(list.constants_count, 0u);
     walk_material_at_.assign(list.constants_count, NEBULA_NONE32);
     walk_lerped_.clear();
@@ -995,6 +996,8 @@ const core::StaticSlot& RenderCore::walk_material(std::uint32_t index) {
 
     walk_material_settle(index);
     const float* rows = walk_material_rows(index);
+    std::vector<float> lit;
+    rt_white_rows(index, rows, std::size_t{constants.vertex_rows} + constants.pixel_rows, lit);
     std::memcpy(vertex.cpu, rows, vertex_bytes);
     std::memcpy(pixel.cpu, rows + std::size_t{constants.vertex_rows} * 4u, pixel_bytes);
     return slot;
@@ -1192,6 +1195,28 @@ std::uint32_t RenderCore::merge_ring_run(std::uint32_t first, std::uint32_t end,
     return count;
 }
 
+std::uint32_t RenderCore::drawn_picture(std::uint32_t texture) {
+    struct Host {
+        RenderCore& core;
+        [[nodiscard]] static bool traced() noexcept { return rt::rt_wanted(); }
+        [[nodiscard]] bool replaced(std::uint64_t name) const noexcept {
+            const std::uint64_t packs = core.texture_store_.texture_pack_replace_key();
+            return packs == TextureStore::kPackPending || (packs != 0u && core.texture_store_.texture_pack_replaces(name));
+        }
+        // Registered before the model that brought it was handed over, so the store knows its id (Registries::apply).
+        [[nodiscard]] std::uint32_t loaded(std::uint64_t picture) const {
+            const std::uint32_t copy = core.registries_.pictures().texture(picture);
+            return copy != 0u && core.texture_store_.handle(copy).resource != nullptr ? copy : 0u;
+        }
+    };
+    return core::drawn_picture(registries_.clean_pictures(), Host{*this}, texture);
+}
+
+std::uint64_t RenderCore::pictures_revision() noexcept {
+    registries_.clean_pictures().packs(texture_store_.texture_pack_replace_key());
+    return core::pictures_revision(texture_store_.revision(), registries_.clean_pictures().changes(), rt::rt_wanted());
+}
+
 void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_t& first, std::uint32_t& targets) {
     core::TextureTable& table = registries_.table(id);
     table.last_frame = walk_.now->serial;
@@ -1216,9 +1241,9 @@ void RenderCore::walk_tables(std::uint32_t id, gpu::Address& lists, std::uint32_
         [[nodiscard]] std::uint32_t generation() const noexcept {
             return sampler_generation_in(core.renderer_.sampler_generation(), native_look);
         }
-        [[nodiscard]] std::uint64_t revision() const noexcept { return core.texture_store_.revision(); }
+        [[nodiscard]] std::uint64_t revision() const noexcept { return core.pictures_revision(); }
         [[nodiscard]] static bool is_target(std::uint32_t texture) noexcept { return TextureStore::is_target(texture); }
-        [[nodiscard]] TextureHandle handle(std::uint32_t texture) { return core.texture_store_.handle(texture); }
+        [[nodiscard]] TextureHandle handle(std::uint32_t texture) { return core.texture_store_.handle(core.drawn_picture(texture)); }
         [[nodiscard]] std::uint32_t texture_slot(const TextureHandle& handle) const noexcept {
             return core.renderer_.texture_slot(handle);
         }
@@ -1290,37 +1315,15 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
         return table.count == 0u ? none : table.list[std::min(i, table.count - 1u)];
     };
     const bool native_look = enhanced_lighting_ || rt::rt_wanted();
-    const core::BoundNow now{texture_store_.revision(), sampler_generation_in(renderer_.sampler_generation(), native_look),
+    const core::BoundNow now{pictures_revision(), sampler_generation_in(renderer_.sampler_generation(), native_look),
                              walk_.serial, pictures_moved_ + generated_notes_, texture_store_.views_changed()};
     const core::BoundNeed need = core::bound_need(table, table.textures.ptr != 0u, table.samplers.ptr != 0u, now);
     // The tracer reads each map of the list by its slot in the array of every texture and its sampler's frame bias
-    // (rt_glue.cpp: table.list_pairs, as walk_list writes them where the draws read that array). Here the draws bind
-    // tables of their own, so the pairs are written for the tracer: the whole list, not the bound table's first maps,
-    // a target marked kTargetMap as walk_list marks it (the tracer takes no target as a map).
-    if (rt::rt_wanted() && (need.any() || table.list_pairs.size() != std::size_t{listed} * 2u)) {
-        table.list_pairs.assign(std::size_t{listed} * 2u, 0u);
-        for (std::uint32_t i = 0; i < listed; ++i) {
-            const NebulaFrameTexture& t = entry_of(i);
-            if (t.texture != 0u && TextureStore::is_target(t.texture)) {
-                table.list_pairs[2u * i] = core::kTargetMap;
-                continue;
-            }
-            const TextureHandle handle = t.texture != 0u ? texture_store_.handle(t.texture) : TextureHandle{};
-            table.list_pairs[2u * i] = renderer_.texture_slot(handle);
-            TextureSampler mode;
-            mode.wrap_s = static_cast<TexWrap>(t.wrap_s);
-            mode.wrap_t = static_cast<TexWrap>(t.wrap_t);
-            mode.min_linear = t.min_linear != 0u;
-            mode.mag_linear = t.mag_linear != 0u;
-            mode.mip = t.mip_filter;
-            mode.anisotropy = t.anisotropy;
-            mode.lod_bias = game_lod_bias(t.lod_bias, native_look);
-            mode.min_lod = t.min_lod;
-            mode.max_lod = t.max_lod;
-            take_made_levels(mode, handle.generated_mips, native_look);
-            table.list_pairs[2u * i + 1u] = static_cast<std::uint32_t>(sampler_frame_bias(mode, handle.lod_arbitrary, handle.authored_levels))
-                                            << gpu::kTableBiasShift;
-        }
+    // (rt_glue.cpp: table.list_pairs), so the list is walked too, as where the draws read that array.
+    if (rt::rt_wanted()) {
+        gpu::Address lists = 0u;
+        std::uint32_t list_first = 0u, list_targets = 0u;
+        walk_tables(id, lists, list_first, list_targets);
     }
     if (need.any()) {
         walk_handles_.assign(count, TextureHandle{});
@@ -1336,7 +1339,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
                 const std::uint64_t key = walk_.between && generated_written(texture) ? (kGeneratedPicture | texture) : texture;
                 (void)renderer_.target_picture(key, handles[i]);
             } else {
-                handles[i] = texture_store_.handle(texture);
+                handles[i] = texture_store_.handle(drawn_picture(texture));
             }
         }
         if (need.textures || has_target) {
@@ -1379,7 +1382,7 @@ void RenderCore::walk_bound_tables(std::uint32_t id, gpu::Table& textures, gpu::
         // a walk is enough (the store counts frames), and this runs for every draw that binds the table.
         table.bound.touched_walk = walk_.serial;
         for (std::uint32_t i = 0; i < count; ++i) {
-            texture_store_.touch(entry_of(i).texture);
+            texture_store_.touch(drawn_picture(entry_of(i).texture));
         }
     }
     textures = table.textures;
@@ -1700,6 +1703,7 @@ core::ReplayKey RenderCore::replay_key() {
 #endif
     key.detail = detail_eased_;
     key.flags |= rt_sky_walk_ ? 256u : 0u;
+    key.flags |= rt_early_drawn_ ? 512u : 0u;
     key.rt = rt_replay_state() << 1u | (traced_picture_ ? 1u : 0u);
     return key;
 }
@@ -2134,6 +2138,11 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                 ++i;
                 continue;
             }
+            // A whole solid the game draws after the tracer's point stands in the depth already (rt_draw_early): there, and there alone.
+            if (scene_picture && (rt_early_walk_ ? !rt_early_item(i) : rt_early_drawn_ && rt_early_item(i))) {
+                ++i;
+                continue;
+            }
             const NebulaFrameItem& item = list.items[i];
             if (!core::item_in_picture(item, traced_picture_)) {
                 ++i;
@@ -2407,7 +2416,8 @@ void RenderCore::walk_draw_items(const NebulaFramePass& pass, Draws& encoder) {
                         rt_hides_site(i + instances) ||
                         (scene_picture && (rt_hides_clear(i + instances) || rt_lays_clear(i + instances) ||
                                             rt_holds_overlay(i + instances) != rt_overlay_walk_ ||
-                                            (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)))) ||
+                                            (rt_zero_walk_ && !rt_zeroes_stencil(i + instances)) || rt_solid_site(i + instances) != rt_solid_site(i) ||
+                                            rt_early_item(i + instances) != rt_early_item(i))) ||
                         (far_item && far_fade(next, pass, state, mesh, view) != far_chosen) ||
                         (rt_water_vis_walk_ && !rt_water_vis_item(i + instances))) {
                         break;  // a traced drop shadow's volume (left out when its turn comes), or another fade's step
@@ -2865,6 +2875,7 @@ void RenderCore::walk_opaque_end(const NebulaFramePass& pass) {
             renderer_.set_scene_camera(projection.near_z, projection.far_z, projection.fov_y);
         }
     }
+    rt_draw_early();     // the whole solids the game draws after this point: in the depth and the names the tracer reads
     rt_scene_end(pass);  // ray tracing's frame, where the scene's depth is final (core/rt_glue.cpp); nothing when it is off
     if (!ambient_occlusion_ || !scene_phase_ || pass.scene_view == NEBULA_NONE32) {
         return;
@@ -3099,6 +3110,34 @@ void RenderCore::rt_draw_held_overlays() {
     if (!rt_zero_lacking_) {
         rt_stencil_parked_ = false;  // the held fill cleared its bit
     }
+    walk_ranges_ = std::move(ranges);
+}
+
+// The whole solids the game draws after the tracer's point (core::rt_fade_draw Early), drawn before it, in the list's order and in their
+// solid form: in the depth, the motion and the names the tracer reads. Their own passes leave them out from here on (walk_draw_items).
+// Only where the scene writes those names: any other picture draws them at their place, as the game does.
+void RenderCore::rt_draw_early() {
+    const std::vector<std::uint32_t>* const early = rt_early_drawn_ || walk_.now == nullptr ? nullptr : rt_early_items();
+    if (early == nullptr || !motion_scene_ || !renderer_.vis_scene()) {
+        return;
+    }
+    const NebulaFrameList& list = *walk_.now->list;
+    std::vector<core::ItemRange> ranges = std::move(walk_ranges_);
+    rt_early_walk_ = true;
+    for (std::uint32_t p = 0; p < list.pass_count; ++p) {
+        const NebulaFramePass& pass = list.passes[p];
+        if (pass.kind != NEBULA_PASS_DRAW || pass.layer != NEBULA_LAYER_SCENE || pass.target != 0u) {
+            continue;
+        }
+        const auto first = std::lower_bound(early->begin(), early->end(), pass.first_item);
+        if (first == early->end() || *first >= pass.first_item + pass.item_count) {
+            continue;
+        }
+        DirectDraws draws(renderer_.encoder(), renderer_);
+        walk_draw_items(pass, draws);
+    }
+    rt_early_walk_ = false;
+    rt_early_drawn_ = true;
     walk_ranges_ = std::move(ranges);
 }
 

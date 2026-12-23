@@ -251,8 +251,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float4 guide = g_guide.Load(here);
     const float4 guide2 = (g_pass.w & 8u) != 0u ? g_guide2.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
     const bool layer = guide2.a != 0.0f && (guide.a == 0.0f || guide2.r < guide.r);
-    if (guide.a == 0.0f && !layer) {
-        g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    // A surface that shows itself (rt_surface.hlsl rt_shows_itself) is a finished picture: nothing of it is traced, so nothing of it
+    // is noise. The sky is one too: its dome's draws (kItemSky) are named surfaces, with the dome's depth and motion.
+    const float4 material = guide.a != 0.0f ? g_material.Load(here) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    const uint bits = uint(material.b * 255.0f + 0.5f);
+    const bool lit = guide.a != 0.0f && mirror_lit(bits);
+    bool sky = guide.a == 0.0f;
+    [branch] if (!sky && !lit) {
+        const uint named = g_item_map.Load(here).x;
+        sky = named != 0u && (g_items.Load(g_at.x + (named - 1u) * kItemBytes + 4u) & kItemSky) != 0u;
+    }
+    if (sky && !layer) {
+        g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);  // a 0: its own picture is put here (rt_light_boundary.hlsl)
         g_specular[id.xy] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         g_normal_roughness[id.xy] = float4(0.0f, 0.0f, 0.0f, 1.0f);
         g_hit[id.xy] = kNoOccluder;  // the sky: FP16_MAX (DLSS-RR Integration Guide 3.4.9)
@@ -263,8 +273,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         g_diffuse_hit[id.xy] = kNoOccluder;
         // The sky turns with the camera: no motion of 0 for what is not known.
         const float2 open = float2(id.xy) + 0.5f;
-        g_specular_motion[id.xy] = rt_finite(rr_camera_motion(normalize(rt_eye_ray(g_ray, open)) * kRrFarImage, open) -
-                                               rr_jitter_step(g_ray, g_ray_before));
+        const float3 way = rt_eye_ray(g_ray, open);
+        const float2 turned = guide.a != 0.0f ? rr_surface_motion(g_motion.Load(here), way * guide.r, open)
+                                              : rr_camera_motion(normalize(way) * kRrFarImage, open);
+        g_specular_motion[id.xy] = rt_finite(turned - rr_jitter_step(g_ray, g_ray_before));
 #endif
         return;
     }
@@ -279,14 +291,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     float2 specular_motion = float2(0.0f, 0.0f);
     float diffuse_hit = kNoOccluder;
     if (guide.a != 0.0f) {
-        const float4 material = g_material.Load(here);
         const float3 base = g_base.Load(here).rgb;
         // The shading normal whole (the water's ripple too), else the guide's packed one.
         const float3 eye_normal = (g_pass.w & 2u) != 0u ? rt_unoct(g_normals.Load(here).rg) : rt_unpack_normal(guide.a);
-        const uint bits = uint(material.b * 255.0f + 0.5f);
         const PbrSurface made = mirror_surface(g_item_map.Load(here).x, material, base);
         const PbrLook shares = mirror_look(g_item_map.Load(here).x, made, dot(eye_normal, -look), 0.0f, kRtFlat);
-        const bool lit = mirror_lit(bits);
         hit = (g_pass.w & 1u) != 0u ? max(g_reflect_raw.Load(here).a, 0.0f) : 0.0f;
         diffuse = lit ? saturate(shares.diffuse + shares.sheen + shares.behind) : float3(1.0f, 1.0f, 1.0f);
         specular = lit ? saturate(pbr_mirrors(shares)) : float3(0.0f, 0.0f, 0.0f);
@@ -352,7 +361,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (R6).
     // In the light's own primaries (rt_light_boundary.hlsl g_pass.y bit 2): one word for both (rt_denoiser.h GuideForm).
     const bool rec709 = (g_pass.w & 16u) != 0u;
-    g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), 1.0f));
+    g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));
     g_specular[id.xy] = rt_finite(float4(rec709 ? specular : pbr_rec709_to_rec2020(specular), 1.0f));
 #if RT_GUIDES_METALFX
     g_normal_roughness[id.xy] = rt_finite(float4(guide_normal, 0.0f));

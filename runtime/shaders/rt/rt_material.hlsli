@@ -7,6 +7,7 @@
 #ifndef NEBULA_RT_MATERIAL_HLSLI
 #define NEBULA_RT_MATERIAL_HLSLI
 
+#include "rt_ice.hlsli"
 #include "rt_frame.hlsli"
 #include "rt_offset.hlsli"
 #include "rt_falloff.hlsli"
@@ -203,6 +204,16 @@ PbrSurface rt_surface_at(RtMaterial m, float3 colour, float rough, float metal, 
     s.anisotropy = 0.0f;
     s.coat = m.wet ? 0.0f : s.coat;
     s.emission = emission;
+    // Ice the game draws as solid is one body whatever its row's stuff is called: its paint holds the light it gives back
+    // (rt_ice.hlsli), under one clear skin. By two stuffs a slide and the ice at its top met at a line of another blue.
+    if (ice_kind(m.height) != 0u) {
+        s.transport = kPbrOpaque;
+        s.ior = kIceIndex;
+        s.scatter = kIceWanders;
+        s.coat = 0.0f;
+        s.sheen = float3(0.0f, 0.0f, 0.0f);
+        s.film_nm = 0.0f;
+    }
     return s;
 }
 

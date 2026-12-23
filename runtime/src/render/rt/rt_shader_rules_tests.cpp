@@ -226,6 +226,14 @@ bool ray_reconstruction_takes_linear_light() {
                  "no ray or one of no length: the surface's own motion, never 0 (R3)");
     ok &= expect(holds(guides, "rr_surface_motion(g_motion2.Load(here), at2, centre)") && !holds(guides, "g_specular_motion[id.xy] = float2(0.0f, 0.0f);"),
                  "the clear layer's guides take its own motion, the sky's the camera's");
+    // The sky, its dome's own draws and every surface that shows itself are finished pictures: the guides pass marks them, and the
+    // way to light, where all that is drawn over them is in the picture, puts that picture in as their albedo.
+    ok &= expect(holds(guides, "sky = named != 0u && (g_items.Load(g_at.x + (named - 1u) * kItemBytes + 4u) & kItemSky) != 0u;") &&
+                     holds(guides, "g_diffuse[id.xy] = float4(1.0f, 1.0f, 1.0f, 0.0f);") &&
+                     holds(guides, "g_diffuse[id.xy] = rt_finite(float4(rec709 ? diffuse : pbr_rec709_to_rec2020(diffuse), lit || layer ? 1.0f : 0.0f));"),
+                 "a finished picture is marked, a lit surface and a clear layer are not");
+    ok &= expect(holds(boundary, "if (g_albedo[id.xy].a == 0.0f) {\n                g_albedo[id.xy] = float4(given.rgb / (1.0f + max(given.r, max(given.g, given.b))), 1.0f);"),
+                 "a marked pixel's albedo is its own light, brought under 1");
     return ok;
 }
 
@@ -810,13 +818,82 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     std::ostringstream text;
     text << in.rdbuf();
     const std::string glue = text.str();
-    const std::size_t judged = glue.find("fading_solid(list.items[i], p < tracer_at)) {\n                        rt_->frame_solid_site.push_back(i);");
+    const std::size_t judged = glue.find("fading_solid(list.items[i], p);\n                        if (drawn != core::RtFadeDraw::Blended) {\n"
+                                         "                            rt_->frame_solid_site.push_back(i);");
     const std::size_t scene = glue.find("void RenderCore::rt_scene_items("), end = glue.find("\n}\n", scene);
-    const std::size_t taken = glue.find("(drawn_by.desc.vertex & NEBULA_PROGRAM_SITE) == 0u && rt_solid_site(i)", scene);
+    const std::size_t taken = glue.find("!program_written(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
     ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
+    return ok;
+}
+
+// A whole one the game draws after the tracer's point is drawn before it (rt_paint.h RtFadeDraw::Early), and there alone. In the game's own
+// order the first dome's star floor and most of the kitchen were laid over the traced picture as the game paints them.
+bool a_whole_surface_after_the_point_is_drawn_before_it_once() {
+    const auto read = [](const char* file) {
+        std::ifstream in(g_root + file, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    };
+    const std::string glue = read("/runtime/src/render/core/rt_glue.cpp"), walk = read("/runtime/src/render/core/draw_walker.cpp");
+    const auto in_body = [](const std::string& all, const char* of, const std::string& what) {
+        const std::size_t from = all.find(of), end = all.find("\n}\n", from), at = all.find(what, from);
+        return from != std::string::npos && at != std::string::npos && at < end ? at : std::string::npos;
+    };
+    constexpr auto none = std::string::npos;
+    bool ok = expect(in_body(glue, "void RenderCore::rt_review_hidden(", "if (drawn == core::RtFadeDraw::Early) {\n                            rt_->frame_early_items.push_back(i);") != none,
+                     "a whole surface the game draws after the point is listed to be drawn before it");
+    const char* const point = "void RenderCore::walk_opaque_end(";
+    const std::size_t early = in_body(walk, point, "\n    rt_draw_early();"), traced = in_body(walk, point, "\n    rt_scene_end(pass);");
+    ok &= expect(early != none && traced != none && early < traced, "it is drawn before the tracer reads the depth and the names");
+    ok &= expect(in_body(walk, "void RenderCore::walk_draw_items(", "scene_picture && (rt_early_walk_ ? !rt_early_item(i) : rt_early_drawn_ && rt_early_item(i))") != none,
+                 "and not a second time at its own place, over the traced picture");
+    ok &= expect(in_body(glue, "void RenderCore::rt_scene_items(", "const bool later = after && !rt_early_item(i);") != none,
+                 "the tracer's scene takes it as what is drawn before the point");
+    ok &= expect(in_body(glue, "std::uint64_t RenderCore::rt_replay_state(", "&rt_->frame_early_items") != none &&
+                     walk.find("key.flags |= rt_early_drawn_ ? 512u : 0u;") != none,
+                 "and a recorded pass is walked again when the list changes");
+    return ok;
+}
+
+// A written shader is told from a model's program in one place (program_table.h program_written), by its number: two in five of all hashes
+// have the bit as well. Every file of the renderer is read; the bit may be set in a new name, or taken off where the number is wanted.
+bool the_written_shaders_bit_is_asked_for_in_one_place() {
+    std::size_t files = 0u, helpers = 0u;
+    bool ok = true;
+    for (const char* folder : {"/runtime/include/galaxy", "/runtime/src", "/native/host"}) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(g_root + folder)) {
+            const std::string name = entry.path().filename().string(), kind = entry.path().extension().string();
+            if (!entry.is_regular_file() || (kind != ".h" && kind != ".cpp" && kind != ".mm" && kind != ".hpp") || name == "rt_shader_rules_tests.cpp") {
+                continue;
+            }
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::ostringstream text;
+            text << in.rdbuf();
+            const std::string all = text.str();
+            ++files;
+            for (std::size_t at = all.find("& NEBULA_PROGRAM_SITE"); at != std::string::npos; at = all.find("& NEBULA_PROGRAM_SITE", at + 1u)) {
+                if (name == "program_table.h") {
+                    ++helpers;
+                } else {
+                    std::cerr << name << " asks for the bit alone\n";
+                    ok = false;
+                }
+            }
+        }
+    }
+    ok = expect(ok, "a written shader is told from a model's program by program_written, never by the bit two in five hashes have");
+    ok &= expect(files > 100u && helpers == 1u, "and the renderer's files were read, the one place that asks among them");
+    std::ifstream in(g_root + "/runtime/src/render/core/pipelines_d3d12.cpp", std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    const std::string drawn = text.str();
+    const std::size_t key = drawn.find("std::uint64_t cache_hash("), old = drawn.find("if (desc.vertex >> 63u != 0u && !program_written(desc.vertex)) {", key);
+    ok &= expect(key != std::string::npos && old != std::string::npos && old < drawn.find("\n}\n", key),
+                 "a pipeline whose layout grew shorter by that has a name of its own in the driver's library, which never replaces one");
     return ok;
 }
 
@@ -963,6 +1040,19 @@ bool an_upscalers_textures_are_read_at_the_shown_size() {
     return ok;
 }
 
+// Metal compiles its programs in a fast mode unless told not to, and in it a black hole's bent rays lost colours by whole
+// cells of 8 by 4 pixels: its program is compiled as its text states.
+bool the_black_holes_program_keeps_its_arithmetic() {
+    std::ifstream in(g_root + "/runtime/src/render/mtl/rt_mtl_backend.mm", std::ios::binary);
+    std::ostringstream read;
+    read << in.rdbuf();
+    const std::string text = read.str();
+    return expect(text.find("const bool stated = index == static_cast<unsigned>(RtShader::ApplyLens);") != std::string::npos &&
+                      text.find("kRtShaders[index].threads, label, why, stated);") != std::string::npos &&
+                      text.find("options.mathMode = MTLMathModeSafe;") != std::string::npos,
+                  "Metal compiles the black hole's program as its text states, not in its fast mode");
+}
+
 // Every draw a ray meets has its maps, whatever the raster did with it: the two places that read a draw's table walk it
 // first (rt_draw_maps.h; the walk itself on the registries' tables: gpu_sampler_tests.cpp), and no class of draw is left out.
 bool every_traced_draw_has_its_maps() {
@@ -973,18 +1063,29 @@ bool every_traced_draw_has_its_maps() {
     const std::string sprites = body(glue, "void RenderCore::rt_mirror_sprites(");
     const std::size_t items_at = glue.find(" RenderCore::rt_scene_items(");
     bool ok = expect(!sprites.empty() && items_at != std::string::npos, "rt_mirror_sprites and rt_scene_items are read");
-    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);");
+    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, walk_table);");
     ok &= expect(sprite_walk != std::string::npos && sprite_walk < sprites.find("core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap)") &&
                      sprites.find("list_pairs") == std::string::npos,
                  "a mirrored particle's table is walked before its maps are read");
     if (items_at != std::string::npos) {
-        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer,", items_at);
+        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, [this]", items_at);
         const std::size_t map = glue.find("draw_map_of(registries_, item, drawn_material)", items_at);
         const std::size_t site = glue.find("site_maps.list_pairs", items_at);
         const std::size_t record = glue.find("rt_record_of(registries_, item, material", items_at);
         ok &= expect(walk != std::string::npos && map != std::string::npos && site != std::string::npos && record != std::string::npos && walk < map &&
                          walk < site && walk < record,
                      "a traced draw's table is walked before its map, a code-drawn part's or its surface record is read");
+        // On every device: the walk stands as a statement of its own, under no condition (Metal's solids kept no maps out of sight).
+        const std::size_t statement = walk == std::string::npos ? walk : glue.rfind('\n', walk);
+        std::string before = statement == std::string::npos ? std::string{} : glue.substr(0, statement);
+        while (!before.empty()) {
+            const std::size_t line = before.rfind('\n') + 1u;
+            if (before.find("//", line) != before.find_first_not_of(' ', line)) {
+                break;
+            }
+            before.resize(line == 0u ? 0u : line - 1u);
+        }
+        ok &= expect(!before.empty() && before.back() == ';', "a traced draw's table is walked whatever the device and the draw's class");
     }
     return ok;
 }
@@ -1356,7 +1457,7 @@ bool a_record_is_read_by_its_own_coordinate() {
 // A bed under water is shaded by a normal that leans toward the surface (bed_leaned): put in the hit only once the radiance cache and
 // the lamps' rays have gone by the bed's own. As it was, bed_light turned the hit's normal itself, before both.
 bool a_beds_rays_leave_by_its_own_normal() {
-    const std::string text = shader("rt_transmit.hlsl"), lean_ = "last.l.h.ns = bed_leaned(last.l.h.ns, n);";
+    const std::string text = shader("rt_transmit.hlsl"), lean_ = "last.l.h.ns = bed_leaned(last.l.h.ns, up);";
     const auto in_order = [&](const std::string& t) {
         const std::size_t cache = t.find("rt_sharc_find_drawn(last.l.h.at, last.l.h.ns"), lamp = t.find("rt_grid_one(last.l.h.at, last.l.h.ns,", cache), took = t.find("rt_grid_whole_took(lamps, light, through);", lamp),
                           sun = t.find("rt_hit_sun_way(last.l.h, sun_from, sun_self);", cache), lean = t.find(lean_), shade = t.find("rt_hit_radiance_sun_d(last.l.h,");
@@ -2384,7 +2485,7 @@ bool the_hot_passes_ask_for_less() {
                  "the raw signals another denoiser reads: of the pixel's own surface");
     ok &= expect(holds(body(sharc, "void sharc_update("), "met = sharc_first(") && !holds(body(sharc, "void sharc_update("), "rt_closest(") && holds(body(sharc, "bool sharc_first("), "where_ = weight.yz;"),
                  "rt_sharc.hlsl: a path's first surface is the pixel's, no ray");
-    ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "own_met = sheet;") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
+    ok &= expect(holds(transmit, "!rt_eye_under() && rt_item_ring(at) != 0u;") && holds(transmit, "if (!open_sheet && !sheet) {\n                    own_met = own_face(") && holds(clear, "g_look_shells = !under_look && (!water || paths.fresnel >= kShellsLeast);") &&
                      constant(clear, "kShellsLeast") == 0.08,
                  "the water's passes: an open sheet's own faces and a faint mirror's shells are not asked");
     // The textures a hit is read with are as they were (a hit's maps at their footprint).
@@ -2463,12 +2564,90 @@ bool a_beings_glow_lights_none_of_it() {
     return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
 }
 
+// The sky's mean is a number of the stage: counted about its one axis, in the world, so the same directions of the sky are asked every frame. Planted:
+// about the player's up, as it was; about the axis taken for one of the eye's space, by which the directions turn with the camera.
+bool the_skys_mean_is_the_stages() {
+    const std::string text = shader("rt_shade.hlsli");
+    const std::string as_it_is = "rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u))";
+    const auto planted = [&](const char* fault) {
+        const std::size_t at = text.find(as_it_is);
+        return at == std::string::npos ? text : text.substr(0u, at) + fault + text.substr(at + as_it_is.size());
+    };
+    const auto still = [&](const std::string& of) {
+        const std::string count = body(of, "void rt_count_dome_directions(uint2 id) {");
+        return holds(count, as_it_is.c_str()) && !holds(count, "g_up");
+    };
+    return expect(still(text) && !still(planted("rt_cosine(normalize(g_up.xyz), u)")) && !still(planted("rt_cosine(normalize(g_sky_axis.xyz), u)")),
+                  "rt_shade.hlsli: the sky's mean is counted about the stage's one axis, in the world");
+}
+
+// The lines the waves draw of the sun on what stands under water run, and gather several times its light: the sun's pass leaves them out of its
+// visibility, which the filters average with where they had been and the composite holds between 0 and 1, and the composite lays them on after,
+// whole. Planted: left in the visibility; laid on under the limit; not laid on at all.
+bool the_waves_light_is_laid_on_after_the_filters() {
+    const std::string sun = shader("rt_sun.hlsl"), apply = shader("rt_apply.hlsl"), common = shader("rt_common.hlsli");
+    const auto whole = [](const std::string& from_sun, const std::string& laid, const std::string& walk) {
+        const std::size_t even = from_sun.find("g_sun_even = true;"), asked = from_sun.find("tint = let_through_from(");
+        const std::size_t held = laid.find("saturate(g_sun_v.Load(pixel).rgb)"), lines = laid.find("[branch] if (rt_eye_under() && any(square > 0.0f)) {\n        square *= sun_lines(");
+        return even != std::string::npos && asked != std::string::npos && even < asked && held != std::string::npos && lines != std::string::npos && held < lines &&
+               holds(body(walk, "float3 let_through_from("), "if (!g_sun_even && caustic_item != 0xFFFFFFFFu && rt_part(kPartTransmit) >= 2u)") &&
+               holds(body(laid, "float3 sun_lines("), "rt_water_nearest(at + normal, toward, kWaterLayer, kRtFarAway,") && holds(body(laid, "float3 sun_lines("), "caustic_there(item, triangle_, where_,");
+    };
+    const auto planted = [](std::string text, const std::string& from, const std::string& to) {
+        const std::size_t at = text.find(from);
+        return at == std::string::npos ? std::string() : text.replace(at, from.size(), to);
+    };
+    const std::string kept_in = planted(sun, "g_sun_even = true;", ""), limited = planted(apply, "square *= sun_lines(", "square *= saturate(sun_lines("), none = planted(apply, "square *= sun_lines(eye_place, smooth_);", "");
+    return expect(whole(sun, apply, common), "the waves' lines are laid over the filtered sun") &
+           expect(!kept_in.empty() && !whole(kept_in, apply, common), "planted: lines averaged with where they had been are refused") &
+           expect(!limited.empty() && !whole(sun, limited, common), "planted: lines cut at the sun's own light are refused") &
+           expect(!none.empty() && !whole(sun, none, common), "planted: a bed with no lines is refused");
+}
+
+// A look in water that meets nothing is in water without end: the sky is only what it leaves for by another face of the water. By the picture the
+// game had drawn there instead, or by a look turned back inside, the night sky under the world stood in the Star Festival's moat in patches.
+bool a_miss_in_water_is_deep_water() {
+    const std::string walk = shader("rt_transmit.hlsl");
+    const auto whole = [](const std::string& text) {
+        const std::size_t sheet = text.find("            if (sheet) {\n"), after = text.find("// The step's look: the first step's for a solid thing", sheet);
+        const std::string missed = sheet != std::string::npos && after != std::string::npos ? text.substr(sheet, after - sheet) : std::string();
+        const std::size_t rail = missed.find("if (ring_on_rail(rt_item_ring(at))) {"), deep = missed.find("                deep = true;\n");
+        return rail != std::string::npos && deep != std::string::npos && rail < deep && holds(missed.substr(deep), "break;") && !holds(missed, "own_met") &&
+               holds(text, "turned_back = !leaves;") && holds(text, "const float bottomless = deep || (turned_back && open_end) ? 1.0f :") &&
+               holds(text, "} else if (!shade && !deep) {") && holds(text, "t = bottomless >= 1.0f ? endless : lerp(through, endless, bottomless);") && !holds(text, "if (!traced) {");
+    };
+    const auto planted = [&](const std::string& from, const std::string& to) {
+        std::string text = walk;
+        const std::size_t at = text.find(from);
+        return at == std::string::npos ? std::string() : text.replace(at, from.size(), to);
+    };
+    // A bed that ends stands against no-bed with no border: at the depth where the game's shores end, black rock shows the deep's own light, a lit
+    // bed itself. Planted: the bed alone.
+    const auto deep_over = [](const std::string& text, double through, double endless, double down) {
+        const double from = constant(text, "kDeepFrom"), whole_ = constant(text, "kDeepWhole"), a = std::clamp((down - from) / (whole_ - from), 0.0, 1.0);
+        return through + (endless - through) * a * a * (3.0 - 2.0 * a) * std::clamp(1.0 - through / endless, 0.0, 1.0);
+    };
+    const auto no_border = [&](const std::string& text) {
+        return holds(text, "through = deep_over(through, endless, bed_down);") && deep_over(text, 0.004, 0.2, 1000.0) > 0.19 && deep_over(text, 0.004, 0.2, 60.0) < 0.005 &&
+               deep_over(text, 0.35, 0.2, 3400.0) == 0.35;
+    };
+    const std::string alone = planted("through = deep_over(through, endless, bed_down);", ""), far_down = planted("kDeepWhole = 900.0f", "kDeepWhole = 4000.0f");
+    const std::string left = planted("                deep = true;\n", "                deep = own_met;\n"), through = planted("deep || (turned_back && open_end) ? 1.0f :", "deep ? 1.0f :");
+    return expect(whole(walk), "a look in water that meets nothing is deep water, never the sky") &
+           expect(!left.empty() && !whole(left), "planted: a miss left to the game's picture is refused") &
+           expect(!through.empty() && !whole(through), "planted: a look thrown back inside that sees the sky is refused") &
+           expect(no_border(walk), "a dark bed's end is not seen against the deep") &
+           expect(!alone.empty() && !no_border(alone) && !far_down.empty() && !no_border(far_down), "planted: a black bed alone, or water dark for forty metres, is refused");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
     }
     bool ok = the_world_cache_is_jittered();
     ok &= metal_reflects_metal();
+    ok &= the_waves_light_is_laid_on_after_the_filters();
+    ok &= a_miss_in_water_is_deep_water();
     ok &= ray_reconstruction_takes_linear_light();
     ok &= the_facing_limit_is_one_number();
     ok &= the_mirror_copy_is_not_traced();
@@ -2493,10 +2672,13 @@ int main(int argc, char** argv) {
     ok &= a_look_walks_the_blended_once();
     ok &= the_cooks_cutout_states_answer_first();
     ok &= a_surface_that_fades_is_one_solid_for_both();
+    ok &= a_whole_surface_after_the_point_is_drawn_before_it_once();
+    ok &= the_written_shaders_bit_is_asked_for_in_one_place();
     ok &= a_surface_wears_its_paint();
     ok &= maps_are_read_at_their_footprint();
     ok &= an_upscalers_textures_are_read_at_the_shown_size();
     ok &= every_traced_draw_has_its_maps();
+    ok &= the_black_holes_program_keeps_its_arithmetic();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_passes_groups_are_its_grids();
     ok &= a_groups_memory_is_small();
@@ -2546,6 +2728,7 @@ int main(int argc, char** argv) {
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
+    ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
