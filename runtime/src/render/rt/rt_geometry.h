@@ -47,7 +47,7 @@ inline constexpr std::uint64_t kSkinKeyBit = std::uint64_t{1} << 63u;
 // What the structures hold and what a frame did.
 struct GeometryStats {
     std::uint32_t structures = 0u;         // built, static and moving
-    std::uint32_t waiting = 0u;            // asked for, not built yet
+    std::uint32_t waiting = 0u;            // asked for, not built yet (but for those refused: refused_waiting)
     std::uint64_t triangles = 0u;          // under the built ones
     std::uint64_t structure_bytes = 0u;    // in ranges
     std::uint64_t page_bytes = 0u;         // the pages those lie in, and the scratch
@@ -63,6 +63,9 @@ struct GeometryStats {
     std::uint64_t timed_triangles = 0u;       // the builds of the frame slot's last frame, timed: their triangles
     std::uint64_t timed_ticks = 0u;           // and their GPU time (0: none timed)
     std::uint32_t released = 0u;              // static structures released past the ceiling, since the start
+    std::uint32_t wanted_again = 0u;          // of them, queued again for a draw
+    std::uint32_t refused = 0u;               // builds the device refused, since the start
+    std::uint32_t refused_waiting = 0u;       // static meshes asked for whose build was refused, to be tried again
     std::uint64_t ceiling = 0u;               // the ceiling this frame (bytes)
     std::uint32_t micromaps = 0u;             // opacity micromaps under built structures (5.3 G-2)
     std::uint64_t micromap_bytes = 0u;        // in ranges
@@ -80,7 +83,8 @@ public:
     // for it, kept until forget.
     void want(std::uint64_t key, const TriangleInput& input);
     // A waiting mesh the scene draws this frame, `distance_sq` from the eye (squared): the next frame builds such meshes
-    // before the rest, the nearest first (what comes into view casts first).
+    // before the rest, the nearest first (what comes into view casts first). One whose structure was released past the
+    // ceiling is queued again by this.
     void drawn_at(std::uint64_t key, float distance_sq);
     // A mesh whose vertices move: built by a refit() after it is named (its first build within what the frame's budget
     // left, the oldest named first, one a frame at least: 0 from name() until then), refitted from then on, rebuilt
@@ -139,8 +143,16 @@ public:
     // falls due past it is refitted and rebuilt in a coming frame. A first build is not counted (it has no structure).
     static constexpr std::uint32_t kMostRebuildsPerFrame = 3u;
     static constexpr std::uint64_t kFramesToForget = 4u;
+    // A build the device refuses is tried again in the next frame, then after 2, 4, 8 and more (at most
+    // kMostFramesToRetry), and at most kMostRefusals are met in a frame: the meshes behind it are built meanwhile, and a
+    // device whose memory is full is not asked for every waiting mesh each frame.
+    static constexpr std::uint32_t kMostFramesToRetry = 512u;
+    static constexpr std::uint32_t kMostRefusals = 4u;
+    static constexpr std::uint32_t kMostRefusalsTold = 16u;  // the log's lines about them, a start
     // 5.3 G-4: past the ceiling the least recently named static structures go; one named in the last kFramesToForget
-    // frames stays, so a stage that needs more keeps it while the device gives pages. The ceiling is 1/kBudgetShare of
+    // frames stays, so a stage that needs more keeps it while the device gives pages. One that went is built again when a
+    // draw asks for it (drawn_at). The static ones alone are counted: a moving one is never kept unnamed, so nothing of it
+    // could go, and a stage's water (500 MB of rings on Apple's GPUs) sent every mesh not in view away. The ceiling is 1/kBudgetShare of
     // the device's memory budget (Backend::memory_budget, each frame), at most kStructureCeiling (the whole game
     // compacts to about 320 MB), which is also the ceiling while the budget is not known. kBudgetShare: the smallest
     // power of two at which an 8 GB card's budget still holds the whole game.
@@ -163,6 +175,10 @@ private:
         bool refit_only = false;               // Moving: never rebuilt after its first build (move_refitted)
         bool remade = false;                   // Moving: built anew every frame (move_remade)
         bool queued = false;
+        bool aside = false;                    // of the queued: refused, out of the queue until its retry_frame
+        bool released = false;                 // Static: its structure went past the ceiling; a draw queues it again
+        std::uint32_t refusals = 0u;           // its builds refused since the last that was not
+        std::uint64_t retry_frame = 0u;        // and the frame it is tried again in
         mutable std::uint64_t used_frame = 0u;  // Static: the last frame it was built or named in (the ceiling's order)
         MicromapInput omm{};                    // Static: a micromap's input, waiting or under its structure
         std::uint32_t omm_tag = 0u;             // what that input was made from
@@ -184,13 +200,23 @@ private:
     [[nodiscard]] Range take_scratch(std::uint64_t bytes);
     void retire(Entry& entry);
     void release_retired();
+    void queue_build(std::uint64_t key, Entry& entry);
+    void leave_queue(Entry& entry) noexcept;  // it waits no more (built, or no longer a mesh standing still)
     bool build(Entry& entry, bool refit);
-    void order_queue();
     bool build_with_micromap(Entry& entry);
+    // The last build gave nothing: when it is tried again, and why it was refused, told once a mesh.
+    void refuse(std::uint64_t key, Entry& entry);
+    // For build(): what it lacked, false.
+    bool lacks(const char* what, std::uint64_t bytes) noexcept;
+    void order_queue();
 
     Backend& backend_;
     std::unordered_map<std::uint64_t, Entry> entries_;
     std::deque<std::uint64_t> queue_;        // Static meshes waiting, oldest first
+    std::vector<std::uint64_t> aside_;       // and those the device refused, until their retry_frame
+    const char* lacked_ = "";                // what the last refused build lacked, and how many bytes of it it asked
+    std::uint64_t lacked_bytes_ = 0u;
+    std::uint32_t refusals_told_ = 0u;
     std::vector<std::pair<float, std::uint64_t>> drawn_waiting_;  // drawn_at(): this frame's, by distance squared
     std::vector<std::uint64_t> moving_;      // keys of Moving entries
     std::vector<Retired> retired_;
