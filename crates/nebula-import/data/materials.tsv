@@ -384,7 +384,7 @@ signature	only	substance	set	state	reason	seen on
 19d014eb07ce2a32		grass	through=0,0,0	verified		diskflowerplanet/GrassBorderMat_v +1
 19d3edb028b182c1		rock		verified		gravestonealow/Akaiwa_v
 19ed95786d99eb28		snow		verified		icewaterupdownplanet/Snow01_v +1
-19ed95786d99eb28	icewaterupdownplanet/Snow01_v	snow	under=0.0908,0.0597,0.005	verified	the snow in Freezeflame's cave is white in the game: a blue register alone cooked it violet	icewaterupdownplanet/Snow01_v
+19ed95786d99eb28	icewaterupdownplanet/Snow01_v	snow	under=0.2608,0.1797,0.005	verified	the snow in Freezeflame's cave is white in the game: its picture carries a blue shade that the game's stronger light washes out	icewaterupdownplanet/Snow01_v
 19ee6a6c642eb8da		brick		verified		teresamansionplanetc/naka_00_v
 19ef8e7c90668ccc		wood		verified		astrodomeentranceobservatory/insidewood_v
 19ef8e7c90668ccc	astrodomeentranceobservatory/insidewood_v	wood		verified	C-05: one side is painted darker than the four stops a gain may lift
@@ -430,8 +430,6 @@ signature	only	substance	set	state	reason	seen on
 1e8c1cd0b0f4ed4a		earth		verified		dodoryuleadhill/DodoryuHill_Mat +17
 1e96fa441e55682e		painted-metal		verified		beamgoroundplanet/whitemetal_v +1
 1ea1566379657716		gold		verified		astrobasea/gold_v +6
-1ea1566379657716	astrorotatestepa/gold_v(2)	paint-matte	albedo=0.8,0.68,0.25 rough=0.25 coat=0.2	verified	the Observatory pad's rim is gilded paint, not bare gold (decided 12-23): it lies in the shade of the terrace and as metal it mirrored that dark underside, brown where the game's is pale gold	
-1ea1566379657716	astrorotatestepb/gold_v(2)	paint-matte	albedo=0.8,0.68,0.25 rough=0.25 coat=0.2	verified	the Observatory pad's rim is gilded paint, not bare gold (decided 12-23): it lies in the shade of the terrace and as metal it mirrored that dark underside, brown where the game's is pale gold	
 1ea3d87e2033048c		wood		verified		heavenlybeachplanet/YashiBody_v
 1eb68b55f2bb6cbf		wood		verified		minikoopajrshiplv1galaxy/KoopaShipB_0509:k_ki01_v +2
 1eb817fd1ea69355		painted-metal		verified		koopabattlemapplanetvs2/MetalRingMat_v
@@ -1022,6 +1020,7 @@ signature	only	substance	set	state	reason	seen on
 4835d262863487ac		cotton		verified		mariohandl/hand_Hand_v +15
 48876f79a62ef1d5		not-drawn		verified		tripodbosscorebloom/EyeLight_v_x
 488d9d265b06f3df		snow		verified		icemountainplanet/Snow01_v +5
+488d9d265b06f3df	icemountainplanet/Snow01_v	snow	under=0.30,0.22,0.10	verified	the snow of Freezeflame's tower ledges is white in the game: its picture alone is 0.60 0.69 0.80 and read violet under the aurora	icemountainplanet/Snow01_v
 48a80ad7d1175a2e		sand		verified		pukupukugambolplanet/sand_v +1
 48b19437ec9e1160		skin-smooth		verified		fishf/body_v
 48b19be99fe49e73		earth		verified	Melty Molten's field about the pools: the game lays soil on it (picture Soil02, floor Normal, sound Soil), and it gives no light	lavahomeplanet/LavaRock_v
@@ -1078,7 +1077,7 @@ signature	only	substance	set	state	reason	seen on
 4bb5e2601da1965c	icewaterupdownplanet/Amarb01L_v	rock	tint=0.55,0.32,0.2 art=warp	verified	the cave's three brown stone posts, cracked: brown where their painted highlight is dark, facing the viewer, as the game shows them; without it pale green-grey
 4bb5e2601da1965c	icewaterupdownplanet/Hyouga03_v	rock	tint=0.42,0.35,0.44 art=warp	verified	the cave's two dark violet-grey stone posts beside the brown ones, the stone of the gate house: as frosted ice they were bright lilac	icewaterupdownplanet/Hyouga03_v
 4bb5e2601da1965c	icewaterupdownplanet/Rock_015_C_v	rock	tint=0.6,0.46,0.36 art=warp	verified	stone whose sheen the art paints (its review row), drawn opaque: no clear ice; the cave in Freezeflame is grey stone in the game, its corner colours alone cooked it blue
-4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 tint=0.8,0.87,1 art=warp	verified	the game shows blue-grey mottled stone with joints; a polished pale wall, drawn opaque: marble under a satin coat, no clear ice; turned about its mean (warp:-2) it went past white and lost its joints
+4bb5e2601da1965c	icewaterupdownplanet/Surface_093_C_v	marble	coat=0.5 tint=0.58,0.68,0.86 art=warp	verified	the game shows blue-grey mottled stone with joints; a polished wall, drawn opaque: marble under a satin coat, no clear ice; paler (0.8,0.87,1) it stood out white from the snow about it	
 4bb5e2601da1965c	yoshiheadplanet/Rock_v	rock	art=warp	verified	C-05: one side is painted darker than the four stops a gain may lift
 4bf8a96ee3213f80		skin-smooth		verified		fishc/body_v
 4c5b40cd7075c0ca		gold		verified		astrodomeentrancebedroom/golddoorwalu_v +3
@@ -2013,9 +2012,9 @@ signature	only	substance	set	state	reason	seen on
 89a860892b9483cf		grass	through=0,0,0	verified		miniheavenlybeachgalaxy/MiniHeavenlyBeachGalaxy0717_2import_Shiba_v
 89ab5c8493eb63b6		eye		verified		unizobreak/Unizo_Eye_Mat +1
 89b38604706d85d1		panel	emission=300	verified	a light of its own behind its glass: the game draws it unlit	assemblyblockpartstimera/coreA_v +1
-89b38604706d85d1	assemblyblockpartstimera/coreA_v	panel	emission=300 albedo=0.05,0.75,0.75	verified	the lit inside of the box round the bars: light cyan as they are, its green stood through every face	assemblyblockpartstimera/coreA_v
+89b38604706d85d1	assemblyblockpartstimera/coreA_v	panel	emission=300 albedo=0.03,0.45,0.45	verified	the lit inside of the box round the bars: cyan and deeper than they are, its green stood through every face	assemblyblockpartstimera/coreA_v
 89b38604706d85d1	lavarotateplanetstartsteplow/floor_m_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift
-89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.1,0.7,0.95	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
+89b38604706d85d1	assemblyblockpartstimera/coreE_v	panel	emission=300 albedo=0.3,0.85,1	verified	the light inside the block is pale cyan in the game, not dark blue	assemblyblockpartstimera/coreE_v
 89b3c67a6fe2dd57		cotton		verified		koopashipe/rope_parts_mat_v +1
 89b63547e0128697		chitin		verified		unizoshoalbreak/Unizo_Body_Mat +5
 89b6b4f32b8f94f8		skin		verified		peachmiddle/PeachSkinMat_v
@@ -2034,7 +2033,7 @@ signature	only	substance	set	state	reason	seen on
 8a488e09fdf97157		petal		verified		trapeze/FlowerMat_v
 8a56278194dbf6a8		skin		verified		koopajrmiddle/Body_Mat_v +2
 8a776f0f1783bbd2		skin-smooth		verified		packunpetit/PackunPetitMat_v
-8a79eee65eb5fecd		steel		verified		poweruphopper/PowerUpHopperCap_Mat_v
+8a79eee65eb5fecd		silver	rough=0.25	verified	the Spring Mushroom shines white in the game wherever it lies: as polished steel it was a dark mirror in a dark room (row 647)	poweruphopper/PowerUpHopperCap_Mat_v
 8a83b2460a962b95		wood		verified		miniphantomgalaxy/soto_00_v
 8ab44a901fabb68a		gold		verified		heavensdoormiddleplanet/kinmekki_v +1
 8ab87e8ffbbc5d1f		brass		verified		peachcastletownafterattack/aa_Gaito_v
