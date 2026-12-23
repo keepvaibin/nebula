@@ -712,8 +712,8 @@ pub fn keep_program(read_base: [f32; 3], r: &mut Reading) {
 /// 103 u8 through (share of the sun x 255)
 /// 104 f32 body   108 f32 shine   112 f32 tint_keep
 /// 116 u8 env_coord (the coordinate env_map is read through, from 1; 0 none)   117 u8 env_space (ENV_*)
-/// 118 u8 base_coord (the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
-///        another)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
+/// 118 u8 base_coord (bits 0-3: the coordinate the colour map is read through where it is the mesh's first, from 1; 0 where it is
+///        another; bits 4-7: the coordinate that lays a light by the place, from 1, place_light.rs placed)   119 u8 warp (warp: the coordinate the colour map's warp map is read through, from 1,
 ///        bits 0-3, 0 no warp; its matrix, 1 to 3, bits 4-5; bit 6 RTMT_ENV_ADDED)
 /// ```
 fn record(r: &Reading, flags: [u8; 2], stages: usize, swaps: &[[u8; 4]; 4], glow: [f32; 4], glow_source: u8, stages_at: u32, coords: [u8; 4]) -> [u8; RTMT_BYTES] {
@@ -1026,7 +1026,8 @@ pub fn rtmt(ir: &ModelIr, stem: &str, meshes: &[MeshStreams], at: u32) -> Option
         }
         let env = env_coordinate(m, r.env_map);
         let added = if env_added(m, r.env_map) { RTMT_ENV_ADDED } else { 0 };
-        let mut coords = [env[0], env[1], base_coordinate(m), warped.map_or(0, |(c, _)| c) | added];
+        let by_place = super::place_light::placed(m).map_or(0, |(_, coord)| coord + 1);
+        let mut coords = [env[0], env[1], base_coordinate(m) | by_place << 4, warped.map_or(0, |(c, _)| c) | added];
         // A spot lamp's cone (RTMT_SPOT_STEP), in the painted reflection's bytes a lamp with none never reads.
         if glow[3] != 0.0 && r.env_map == 0xFF {
             if let Some((inner, outer)) = hit_record::glow_spot(stem, &m.name) {

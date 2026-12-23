@@ -17,6 +17,7 @@
 #include "render/core/texture_lists.h"
 #include "render/core/frame_plan.h"
 #include "render/core/rt_cone.h"
+#include "render/core/rt_map_places.h"
 #include "render/core/rt_panes.h"
 #include "render/core/rt_pictures.h"
 #include "render/core/rt_record.h"
@@ -160,6 +161,7 @@ struct GpuMesh {
     float refined_bow = 0.0f;  // NebulaModelMesh.refined_bow: 0 unknown, the refined triangles wherever curved surfaces are on
     std::uint32_t site_stride = 0u;     // nonzero: one stream at `positions`
     std::uint32_t further_stride = 0u;
+    RtLaterCoordinates later{};  // where the further stream has each coordinate past the first
     std::uint32_t single_matrix = NEBULA_MODEL_NONE;
     std::uint8_t index_bytes = 4u;
     std::uint8_t billboard = 0u;  // NebulaModelMesh.billboard: 1 a billboard, 2 a Y billboard (it turns to the eye)

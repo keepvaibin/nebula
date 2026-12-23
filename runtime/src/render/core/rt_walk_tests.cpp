@@ -16,6 +16,7 @@
 #include "render/core/frame_core.h"
 #include "render/core/made_normals.h"
 #include "render/core/picture_eye.h"
+#include "render/core/rt_map_places.h"
 #include "render/core/rt_paint.h"
 #include "render/core/rt_program_tint.h"
 #include "render/core/rt_record.h"
@@ -2302,6 +2303,97 @@ bool a_painted_reflection_takes_the_draws_registers() {
     return ok;
 }
 
+// A record's pictures are read by the coordinate it says (rt_map_places.h, rt_shade.hlsli rt_corners): the mesh's first, in the vertex the
+// tracer reads, or a later one in the mesh's further stream. The pie fortresses' grass lies by their second and stood by their first.
+bool a_records_pictures_lie_where_it_says() {
+    bool ok = true;
+    const auto slot = [](std::uint32_t picture, std::uint32_t set, std::uint32_t wrap) { return picture | set << 20u | wrap << 23u | wrap << 25u; };
+    galaxy::pbr::SurfaceRecord record{};
+    record.words[11] = slot(3u, 1u, 1u) | 5u << 27u;  // its art's own bits past the slot's
+    record.words[14] = slot(3u, 1u, 1u);
+    ok &= expect(rt_record_coordinate(record) == 1u && !rt_record_lit_by_place(record), "the art's coordinate; its light is the art's");
+    for (const std::uint32_t wraps : {3u << 23u | 1u << 25u, 1u << 23u | 3u << 25u, 3u << 23u | 3u << 25u}) {
+        record.words[11] = 3u | 5u << 20u | wraps;
+        ok &= expect(rt_record_coordinate(record) == 0u, "a made picture's tiles, either way, stand in those bits: it lies by the first");
+    }
+    record.words[11] = galaxy::pbr::kNoTexture | 2u << 20u;
+    ok &= expect(rt_record_coordinate(record) == 0u, "no picture, no coordinate");
+    record.words[11] = slot(3u, kRtMapByPlace, 1u), record.words[14] = record.words[11];
+    ok &= expect(rt_record_coordinate(record) == 0u && !rt_record_lit_by_place(record), "only a light of its own lies by the place");
+    record.words[11] = slot(3u, 0u, 1u), record.words[14] = slot(4u, kRtMapByPlace, 0u);
+    ok &= expect(rt_record_coordinate(record) == 0u && rt_record_lit_by_place(record), "a ramp of light by the place beside a picture by the mesh");
+    record.words[11] = galaxy::pbr::kNoTexture, record.words[14] = slot(4u, kRtMapByPlace, 1u);
+    ok &= expect(rt_record_lit_by_place(record), "and beside no picture");
+    record.words[14] = slot(4u, kRtMapByPlace, 3u);
+    ok &= expect(!rt_record_lit_by_place(record), "a made picture of eight tiles is none");
+    // The material's coordinate its colour's picture is read through, beside the mask's slot, whatever maps the draw binds.
+    record.words[12] = galaxy::pbr::kNoTexture;
+    ok &= expect(rt_record_read_by(record) == 0u, "its stages' first colour's coordinate");
+    record.words[12] = galaxy::pbr::kNoTexture | 3u << 27u;
+    const std::uint32_t bound[5] = {70u, 71u, 72u, 73u, galaxy::pbr::kNoHeight};
+    ok &= expect(rt_record_read_by(record) == 3u && rt_record_read_by(galaxy::pbr::with_maps(record, bound)) == 3u &&
+                     rt_record_read_by(galaxy::pbr::pack_surface(galaxy::pbr::unpack_surface(record))) == 3u,
+                 "its third, kept as the draw's maps and its colour now are set");
+    ok &= expect(rt_colour_read_by(record, 1u, false, false) == 3u && rt_colour_read_by(record, 1u, true, false) == 1u &&
+                     rt_colour_read_by(record, 1u, false, true) == 1u,
+                 "a solid thing's by its own; a cover's and a cutout's by their program's");
+    record.words[12] = galaxy::pbr::kNoTexture;
+    ok &= expect(rt_colour_read_by(record, 2u, false, false) == 2u, "one that says none: its stages' first colour's");
+
+    // A mesh of three coordinates: the second and the third in its further stream, colour 1 after them.
+    struct {
+        NebulaModelMesh mesh{};
+        NebulaModelMeshCoord coords[4]{{1u, 0u, 16u}, {3u, 0u, 0u}, {3u, 0u, 8u}, {NEBULA_MESH_NO_COORD, 0u, 0u}};
+    } model;
+    model.mesh.coord_count = 4u, model.mesh.coords_at = sizeof(NebulaModelMesh);
+    const RtLaterCoordinates later = rt_later_coordinates(model.mesh);
+    ok &= expect(later.at[0] == RtLaterCoordinates::kNone && later.at[1] == 0u && later.at[2] == 8u && later.at[3] == RtLaterCoordinates::kNone &&
+                     later.at[7] == RtLaterCoordinates::kNone,
+                 "where the further stream has each");
+    // The arena's bytes, and what the shader reads of them by the word: coordinate n of vertex v is n * 100 + v, its other half -v.
+    constexpr std::uint32_t kStride = 20u, kFurther = 64u, kVertices = 5u;
+    std::vector<std::uint8_t> arena(kFurther + kStride * kVertices, 0u);
+    for (std::uint32_t v = 0; v < kVertices; ++v) {
+        for (std::uint32_t n = 1u; n <= 2u; ++n) {
+            const float uv[2] = {static_cast<float>(n * 100u + v), -static_cast<float>(v)};
+            std::memcpy(&arena[kFurther + v * kStride + (n - 1u) * 8u], uv, sizeof(uv));
+        }
+    }
+    const auto read = [&](std::uint32_t word, std::uint32_t v) {  // rt_shade.hlsli rt_corners `uv_at`
+        std::array<float, 2> uv{};
+        std::memcpy(uv.data(), &arena[(word & 0x0FFFFFFFu) * 4u + v * ((word >> 28u) * 4u)], sizeof(uv));
+        return uv;
+    };
+    constexpr gpu::Address kArena = 0x7000'0000u;
+    const auto word_of = [&](std::uint32_t n) { return rt_later_word(later, n, kArena + kFurther, kStride, kArena); };
+    for (std::uint32_t n = 1u; n <= 2u; ++n) {
+        const std::uint32_t word = word_of(n);
+        ok &= expect(word != 0u, "a later coordinate the mesh has is named");
+        for (std::uint32_t v = 0; v < kVertices; ++v) {
+            ok &= expect(read(word, v) == std::array<float, 2>{static_cast<float>(n * 100u + v), -static_cast<float>(v)}, "each vertex's own");
+        }
+    }
+    ok &= expect(word_of(0u) == 0u && word_of(3u) == 0u && word_of(8u) == 0u, "the first, one the mesh has not, one past all: the first's");
+    ok &= expect(rt_later_word(later, 1u, 0u, kStride, kArena) == 0u && rt_later_word(later, 1u, kArena + kFurther, 0u, kArena) == 0u, "no stream");
+    ok &= expect(rt_later_word(later, 1u, kArena + kFurther + 2u, kStride, kArena) == 0u && rt_later_word(later, 1u, kArena + kFurther, 64u, kArena) == 0u &&
+                     rt_later_word(later, 1u, kArena + (gpu::Address{1} << 30u), kStride, kArena) == 0u,
+                 "where the word's bits do not reach: the first");
+
+    // The rows of a ramp by the place: over the third, which has to be the same everywhere.
+    const float rows[3][4] = {{0.0f, 2.0f, 0.0f, 8.0f}, {0.0f, -0.5f, 0.0f, 3.0f}, {0.0f, 0.0f, 0.0f, 2.0f}};
+    float out[2][4]{};
+    ok &= expect(rt_place_rows(rows, out) && out[0][1] == 1.0f && out[0][3] == 4.0f && out[1][1] == -0.25f && out[1][3] == 1.5f, "over their third");
+    for (unsigned k = 0; k < 3u; ++k) {
+        float thrown[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+        thrown[2][k] = 0.5f;
+        ok &= expect(!rt_place_rows(thrown, out), "thrown from a point, along any way of the world: no light");
+    }
+    const float none[3][4] = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
+    const float lost[3][4] = {{1.0f, 0.0f, 0.0f, std::numeric_limits<float>::quiet_NaN()}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
+    ok &= expect(!rt_place_rows(none, out) && !rt_place_rows(lost, out), "no third, no number: no light");
+    return ok;
+}
+
 bool the_record_round_trips() {
     bool ok = true;
     std::uint8_t r[kRtmtBytes]{};
@@ -2322,7 +2414,7 @@ bool the_record_round_trips() {
     r[kRtmtWaveScaleAt] = 77u;                           // a water row's alone: not glass's
     r[kRtmtThroughAt] = 255u;
     put(kRtmtTintKeepAt, 0.5f);
-    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u, r[kRtmtBaseCoordAt] = 4u;
+    r[kRtmtEnvCoordAt] = 2u, r[kRtmtEnvCoordAt + 1u] = 1u, r[kRtmtBaseCoordAt] = 4u | 6u << 4u;
     RtLook look;
     rt_look_of_record(r, look);
     const float emission[3] = {1.0f, 0.0f, 4.0f};
@@ -2332,8 +2424,8 @@ bool the_record_round_trips() {
     ok &= expect(look.index == (50u << 12u | rt_tint_keep_byte(0.5f)), "the index of refraction and the tint keep (no waves on glass)");
     ok &= expect(look.thickness == 12.5f && look.known && look.drawn_shadow && look.lens && !look.twin && !look.hidden,
                  "thickness and the flags");
-    ok &= expect(look.environment == 3u && look.env_coord == 2u && look.env_space == 1u && look.base_coord == 4u,
-                 "the painted reflection's map and coordinate, the colour map's coordinate");
+    ok &= expect(look.environment == 3u && look.env_coord == 2u && look.env_space == 1u && look.base_coord == 4u && look.place_coord == 6u,
+                 "the painted reflection's map and coordinate, the colour map's coordinate, a light's by the place");
     ok &= expect(look.spot_outer == 0.0f && look.spot_inner == 0.0f, "no spot bits: not a spot");
     // Captain Toad's headlamp as cooked (Agent 8 23d68362fa): byte 116 128, byte 117 104: 39 degrees, 8/15 of it inside.
     r[kRtmtEnvCoordAt] = 2u | 8u << 4u, r[kRtmtEnvCoordAt + 1u] = 1u | 13u << 3u;
@@ -4791,6 +4883,7 @@ int main(int argc, char** argv) {
     ok &= the_signals_go_raw_only_with_the_guides();
     ok &= the_signals_are_measured_only_when_asked();
     ok &= a_landmark_lamp_reaches_past_the_small_caps();
+    ok &= a_records_pictures_lie_where_it_says();
     ok &= the_record_round_trips();
     ok &= a_painted_reflection_takes_the_draws_registers();
     ok &= the_material_names_undo();
