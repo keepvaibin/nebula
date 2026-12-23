@@ -638,6 +638,23 @@ float3 fall_water_light(WaterMedium m, float3 seen, float sheet, float3 light, f
     const float3 water_ = (1.0f - mirror) * fall_sheet(seen, sheet, light);
     return lerp(water_, fall_aerated(m, kFallWhiteGreen) * froth, white);
 }
+// What stands behind a sheet at `at`, `far_` off. Where a river runs over its lip with no bed under it, a look goes under the river into the hollow and,
+// lower, meets the rock: an edge right across the sheet (Beach Bowl). There the river's white water (kFallRiver of `froth`) stands in place of what
+// is `seen`, less the farther the sheet has fallen (`air`) and the nearer the thing met (kFallRiverWay). One place is asked for a whole
+// strand, under the lip and behind it, whether the river lies over it.
+static const float kFallRiver = 0.4f, kFallRiverWay = 300.0f, kFallRiverUnder = 200.0f;
+float3 fall_river(float3 at, float3 look, FallPlace f, float far_, float3 seen, float3 froth, float air) {
+    const float3 up = rt_eye_dir(-f.down), out_ = rt_eye_dir(f.out_);
+    const float3 from = at + up * (f.at.z - kFallRiverUnder) + out_ * ((dot(out_, look) < 0.0f ? -kFallRiverWay : kFallRiverWay) - f.at.y);
+    uint item, triangle_;
+    float2 where_;
+    float rise;
+    [branch] if (f.drop > 0.0f && rt_closest(from, up, 2.0f * kFallRiverUnder, kMaskSeen | kMaskBlended, item, triangle_, where_, rise) &&
+                 abs(rt_clear_ior(g_at.x + item * kItemBytes) - kRtWaterIor) < 0.015f) {
+        seen = lerp(kFallRiver * froth, seen, air * air * air * exp(-far_ / kFallRiverWay));
+    }
+    return seen;
+}
 
 // `fill`: the least light around the thing met (0: none). A bed under water stands in the water's own scattered light, which
 // reaches it from every side (the light under the sea is diffuse: what the water scatters back toward the eye it scatters
@@ -951,12 +968,15 @@ float water_nearest(float3 from, float3 dir, float least, float reach, bool movi
 // Water shows Mario, and whatever else moves, where he is (the owner, 12-23): the look at a pixel the game draws him in goes straight on to
 // him, and a bent look that meets him goes on past him to what stands there. By Snell's law a swimmer was thrown to the rim of Good Egg's
 // ball of water, and off the sunken floor he stands on at Beach Bowl, so the player steered a Mario who was not there.
-// Whether what the game drew at this pixel behind the water moves: its item's row says so (audit S4: a ray through every
-// face at each pixel of water asked no more than that).
-bool water_shows_mover(float3 place, float3 drawn, int2 px) {
+// The drawn item's row rules a still one out without a ray; what moves must stand there for a ray too: Beach Bowl's sea has a sheet of its own
+// that moves under the water, no look ever meets it, and the sea's floor behind it was gone in hard-edged patches.
+bool water_shows_mover(float3 place, float3 look, float3 drawn, int2 px) {
     const uint item = g_drawn_items.Load(int3(px, 0)).x;
-    return item != 0u && dot(drawn, drawn) > 0.0f && length(drawn) > length(place) &&
-           (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 4u) & kItemMoves) != 0u;
+    if (item != 0u && (g_items.Load(g_at.x + (item - 1u) * kItemBytes + 4u) & kItemMoves) == 0u) {
+        return false;
+    }
+    const float deep_in = length(drawn) - length(place), slack = max(0.005f * length(drawn), 2.0f);
+    return dot(drawn, drawn) > 0.0f && deep_in > 0.0f && water_nearest(place, look, max(deep_in - slack, 0.0f), deep_in + slack, true) >= 0.0f;
 }
 
 // The still surface's normal at a pixel of water, toward the eye: with none of the waves over it.
@@ -1264,6 +1284,7 @@ void transmit_pixel(uint3 id, bool lone) {
     // Beach Bowl's shore showed a clipped seam where the water's colour stopped (RT-AAA spec, Subsystem 4.1).
     float share = 1.0f;
     float fall_foot = 1.0f;  // a fall: its share over the frame where its foot meets what is drawn (below)
+    FallPlace fp = (FallPlace)0;
     {
         const float3 drawn = place_at(int2(id.xy));
         const float drawn_z = -drawn.z;
@@ -1288,7 +1309,6 @@ void transmit_pixel(uint3 id, bool lone) {
         // Only where what is drawn there lies across the fall's way down (the pool, the ground it falls on: its face by
         // the drawn depth's neighbours): a bank or a wall behind the sheet, however near, is no foot. By the depth's gap
         // alone Honeyhive's sheet was cut along a diagonal where its lower half stands before the grassy bank (fk-i7).
-        FallPlace fp = (FallPlace)0;
         const bool flecks = foam && (g_items.Load(at + 4u) & kItemAlphaTested) != 0u;  // a splash's (fall_flecks): it has no foot
         [branch] if (foam && !flecks) {  // the stage's falls gone through one by one: for a fall's own pixels, not for every sea's
             fp = fall_place(rt_wave_world(s.at));
@@ -1476,7 +1496,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // Snell's law at the surface's own face, its waves and its round shape alike: a ball of water is a strong lens,
             // a bed stands nearer than it is, and the way under it is the bent one (straight on, a low look took its
             // colour over up to 3.9 times the way). The face is without the waves that would tear the bed apart (water_bend_face).
-            straight = !rt_eye_under() && water_shows_mover(s.at, place_at(int2(id.xy)), int2(id.xy));
+            straight = !rt_eye_under() && water_shows_mover(s.at, look, place_at(int2(id.xy)), int2(id.xy));
             dir = straight ? look : refract(look, water_bend_face(int2(id.xy), at, s, look, n, c_ior), 1.0f / c_ior);
             above = s.at + n * s.skin;
             below = s.at - n * s.skin;
@@ -2082,6 +2102,7 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 light = fall_light(s.at, n, sun_lit, rt_grid_light_whole(s.at, n, 0xFFFFFFFFu, true), froth);
             // Its surface's Fresnel share, as rt_clear.hlsl's for the same face (n_eye, the item's index): the mirror's.
             const float mirror = meniscus_fresnel(saturate(-dot(n_eye, look)), ior, 1.0e4f);
+            seen = fall_river(s.at, look, fp, last.far_, seen, froth, fall_w.air);
             t = lerp(seen, fall_water_light(medium, seen, sheet, light, froth, fall_w.white, mirror), fall_w.water);
             foam_passed = 1.0f - fall_foot;
             fall_sum += t;
