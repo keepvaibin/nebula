@@ -2344,10 +2344,13 @@ void RenderCore::rt_water_vis() {
     }
     // A solid drawn after the tracer's point stands in no depth the tracer reads. It is drawn here with them and named as nothing: the
     // glass behind it is not seen. Without it the clear layer lay over such a wall, and a caged globe showed through it (row 690).
-    for (const std::uint32_t solid : rt_->frame_later_solids) {
-        rt_water_vis_items_.push_back(solid);
-        if (solid < rt_->frame_vis_items.size()) {
-            rt_->frame_vis_items[solid] = 0u;
+    // Only in a frame whose clear layer holds no water, falls or drops: a picture with water in it is as it was, to the pixel.
+    if (!rt_->frame_water_clear) {
+        for (const std::uint32_t solid : rt_->frame_later_solids) {
+            rt_water_vis_items_.push_back(solid);
+            if (solid < rt_->frame_vis_items.size()) {
+                rt_->frame_vis_items[solid] = 0u;
+            }
         }
     }
     std::sort(rt_water_vis_items_.begin(), rt_water_vis_items_.end());
@@ -4150,6 +4153,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
     rt_->frame_clear_draws.clear();
     rt_->frame_later_solids.clear();
     rt_->frame_water_drawn = false;
+    rt_->frame_water_clear = false;
     rt_->frame_falls.clear();
     rt_->frame_hidden_traced.clear();
     rt_->frame_fur_shapes.clear();
@@ -4628,6 +4632,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                         rt_->frame_water_parts.push_back({id, static_cast<std::uint32_t>(rt_->frame_skins.size()), water_at});
                         rt_->frame_skins.push_back(skin);
                         rt_->frame_clear_draws.emplace_back(i, skin.key);  // its sprites left out once its structure is built
+                        rt_->frame_water_clear = true;
                         ++rt_->frame_blended;
                         ++rt_->frame_site_water;
                         ++rt_->frame_bubble_draws;
@@ -5057,6 +5062,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // draws listed here alone (rt_water_vis), so one left out of them is traced nowhere the eye looks.
                     // No painted film is laid over a traced bubble.
                     rt_->frame_clear_draws.emplace_back(i, skin.key);
+                    rt_->frame_water_clear = true;
                     rt_->frame_water_drawn = rt_->frame_water_drawn || site_water;  // the sea by code is water as a mesh of it is: its waves run
                     ++rt_->frame_blended;
                     ++rt_->frame_site_water;
@@ -5226,6 +5232,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                 solid_gem || core::rt_clear_layer_draw(second, blended, later_clear, water_body, framed_glass, rt_class_clear(look_class));
             if (clear_draw) {
                 rt_->frame_water_drawn = rt_->frame_water_drawn || look_class == kRtClassWater;
+                rt_->frame_water_clear = rt_->frame_water_clear || water_body || rt_class_water(look_class);
                 const bool plain = rt_curved_ && rt_has_curved(mesh) && (item.flags & NEBULA_ITEM_PLAIN_MESH) != 0u;
                 rt_->frame_clear_draws.emplace_back(i, plain ? (kRtPlainForm | item.mesh) : std::uint64_t{item.mesh});
             }

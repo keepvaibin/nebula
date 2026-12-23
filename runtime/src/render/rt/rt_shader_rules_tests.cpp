@@ -930,12 +930,17 @@ bool a_solid_drawn_late_hides_the_glass_behind_it() {
         const std::string drawn = body(code, "void RenderCore::rt_water_vis(");
         return holds(code, "if (later && !blended && !second) {") && holds(code, "rt_->frame_later_solids.push_back(i);") &&
                holds(code, "rt_->frame_later_solids.clear();") && holds(drawn, "rt_water_vis_items_.push_back(solid);") &&
-               holds(drawn, "rt_->frame_vis_items[solid] = 0u;");
+               holds(drawn, "rt_->frame_vis_items[solid] = 0u;") && holds(drawn, "if (!rt_->frame_water_clear) {") &&
+               holds(code, "rt_->frame_water_clear = rt_->frame_water_clear || water_body || rt_class_water(look_class);");
     };
     const bool ok = expect(kept(glue), "rt_glue.cpp: a solid drawn late is in the first interface and names nothing");
+    std::string wet = glue;
+    const std::size_t gate = wet.find("if (!rt_->frame_water_clear) {");
+    if (gate != std::string::npos) wet.replace(gate, 31u, "{");
     const std::size_t at = glue.find("rt_water_vis_items_.push_back(solid);");
     if (at != std::string::npos) glue.erase(at, 37u);
-    return ok & expect(!kept(glue), "planted: left out of the first interface it is seen");
+    return ok & expect(!kept(glue), "planted: left out of the first interface it is seen") &
+           expect(!kept(wet), "planted: drawn there in a frame with water, the water's picture changes");
 }
 
 // Under a clear coat a mirror's picture fainter than the paint's own light takes the paint's colour: a green wall in the shade wore the

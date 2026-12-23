@@ -1623,6 +1623,7 @@ public:
     // The solids the game draws after the tracer's point (its indirect bucket: a tunnel's wall, a reactor's inside), by their places in
     // the frame's list. The depth the tracer reads does not hold them, so the first interface does: they hide the glass behind them.
     std::vector<std::uint32_t> frame_later_solids;
+    bool frame_water_clear = false;  // one of them is water of any kind: a sea, falls, drops (rt_water_vis)
     bool frame_water_drawn = false;  // one of them is water: the stage's waves run for it (rt_water_scene.h water_drawn)
     std::vector<std::array<float, 5>> frame_falls;  // falling water drawn as drops: centre, reach, way from the eye
     float falls_phase = 0.0f;
