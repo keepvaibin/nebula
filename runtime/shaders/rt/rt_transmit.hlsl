@@ -392,6 +392,9 @@ float bed_caustic(float3 surface_at, float3 up, float depth, SeaWater water, flo
     const float focus = min(1.0f / max(abs(det), 1.0f / kCausticPeak), kCausticPeak);
     return lerp(1.0f, focus, fade);
 }
+// The waves' net on a bed the sun does not reach (a cave's floor, a night's pool), by kShadeNet: what light there is comes down
+// through the surface too. Without it Freezeflame's cave water showed no wave at all, over a floor that lay still. None is added where the sun is.
+static const float kShadeNet = 1.0f;
 // The bed's sun ray (`toward` its way refracted into the water, not 0): from the bed to the surface above it.
 void bed_sun_way(RtHit h, float3 up, float3 toward, float depth, out float3 from, out float to_surface) {
     to_surface = max(depth, 0.0f) / max(dot(toward, up), 0.05f);
@@ -475,6 +478,17 @@ float3 water_through(WaterMedium m, float way) {
 static const float kThinWaterWay = 1600.0f;
 float3 thin_water_tint(WaterMedium m, float way) {
     return rt_water_hue(exp(-m.sigma_a * max(kThinWaterWay - max(way, 0.0f), 0.0f)));
+}
+// What stands under water, seen from the air, leans toward the water's own hue as the way to it grows, as bright as it was: up to kBedLeanMost
+// of it, by kBedLeanWay units. The absorption alone takes red, and yellow sand holds little blue: with its red gone Beach Bowl's shallows
+// were beige to steel and Sea Slide's olive, where clear water over pale sand is a light turquoise. A swimmer just under the surface and
+// the last hand's breadth at a shore keep their colour (by the square of the way).
+static const float kBedLeanMost = 0.5f;
+static const float kBedLeanWay = 300.0f;
+float3 water_leaned(float3 seen, float way) {
+    const float3 weight = float3(0.2126f, 0.7152f, 0.0722f), body = rt_water_body();
+    const float ways = max(way, 0.0f) / kBedLeanWay;
+    return lerp(seen, dot(seen, weight) * body / max(dot(body, weight), 1e-4f), kBedLeanMost * rt_water_hue_share() * (1.0f - exp(-ways * ways)));
 }
 // A fall's white water's colour: light scattered among a strand's bubbles crosses some kFallWhitePaths strands of its
 // water before it leaves (a strand's water, kFallStrand, a few times over: bubbles scatter, the water between them takes
@@ -1249,6 +1263,7 @@ void transmit_pixel(uint3 id, bool lone) {
         float to_surface = 0.0f;
         float way = 0.0f;  // water: the way under it
         float bed_down = 0.0f;  // water: how far under its still surface the bed met lies
+        float pool = 0.0f, pale = 0.0f;  // water: the share of a pool whose surface and whose colour its paint gave (painted_pool)
         float shelf_way = 0.0f;  // water past a shelf's edge: the way down from it (shelf_near)
         float3 face = float3(1.0f, 1.0f, 1.0f), factor = face;  // walls: half the body a face, what the walls take
         float3 inner_glint = float3(0.0f, 0.0f, 0.0f);          // walls: the sun off the far wall's inside, seen through
@@ -1688,6 +1703,10 @@ void transmit_pixel(uint3 id, bool lone) {
                 const float3 up = bed ? water_still(int2(id.xy), at, s.at, look) : n;
                 const float bed_depth = way * saturate(-dot(dir, up));
                 bed_down = bed ? bed_depth : 0.0f;
+                // What its waves do to the light on that floor they do over a pool's depth, not over the unit the model has.
+                pool = bed && !rt_eye_under() ? painted_pool(rt_item_ring(at), abs(dot(last.l.h.ng, up)), bed_depth) : 0.0f;
+                pale = bed && !rt_eye_under() ? painted_depth(rt_item_ring(at), abs(dot(last.l.h.ng, up)), bed_depth) : 0.0f;
+                const float lit_depth = lerp(bed_depth, max(bed_depth, kPoolFloor), pool);
                 uint options = kRtShadeLightRay | kRtShadeLightWhole;
                 if (bed) {
                     const float3 fill = under_fill(way, sun_v) + bed_light(last.l.h, up, way, sun_v);
@@ -1698,7 +1717,7 @@ void transmit_pixel(uint3 id, bool lone) {
                     if (rt_sun_traced() && !sun_ray) {
                         v = float3(0.0f, 0.0f, 0.0f);
                     }
-                    bed_sun_way(last.l.h, up, toward, bed_depth, sun_from, sun_reach);
+                    bed_sun_way(last.l.h, up, toward, lit_depth, sun_from, sun_reach);
                 } else {
                     o = transmit_light(last.l.h, true, lit);
                     toward = rt_sun_about(last.l.h.ns);
@@ -1744,9 +1763,18 @@ void transmit_pixel(uint3 id, bool lone) {
                     if (!sun_turn) {
                         rt_grid_whole_took(lamps, light, through);
                     } else if (sun_ray) {
-                        v = bed ? bed_sun(last.l.h.at, up, toward, bed_depth, through, sun_v,
-                                          sea_water(rt_item_ring(at), g_items.Load(at + 60u), bed_depth))
+                        v = bed ? bed_sun(last.l.h.at, up, toward, lit_depth, through, sun_v,
+                                          sea_water(rt_item_ring(at), g_items.Load(at + 60u), lit_depth))
                                 : rt_hit_sun_blended(sun_from, toward, through);
+                    }
+                }
+                float net = 1.0f;
+                if (bed && !rt_eye_under()) {
+                    const float shade = 1.0f - saturate(rt_lum(v));
+                    [branch] if (shade > 0.01f) {
+                        const float drawn = -last.l.h.at.z * sea_drawn_angle() / max(abs(dot(normalize(last.l.h.at), up)), 0.25f);
+                        net = lerp(1.0f, bed_caustic(last.l.h.at + up * lit_depth, up, lit_depth,
+                                                     sea_water(rt_item_ring(at), g_items.Load(at + 60u), lit_depth), drawn), kShadeNet * shade);
                     }
                 }
                 if (bed) {
@@ -1754,6 +1782,7 @@ void transmit_pixel(uint3 id, bool lone) {
                 }
                 seen = last.l.added + last.l.tint * rt_hit_radiance_sun_d(last.l.h, options, o, toward, v, rt_grid_whole_end(lamps), seed);
                 if (bed) {
+                    seen *= net;
                     // The swash's band under the waterline: sand the game's art paints dry, wet (water_meniscus.hlsli);
                     // deeper beds' art is painted as the game shows them under water.
                     seen *= wet_bed_factor(swash_wetness(bed_depth, kSwashReach));
@@ -1785,7 +1814,9 @@ void transmit_pixel(uint3 id, bool lone) {
             const float3 sunlit = sun_v * wave_sunlit(at, s.at, n);
             const float3 endless = water_glow(medium, dir, n, 1.0e30f, sunlit);
             const float3 thin = rt_eye_under() ? float3(1.0f, 1.0f, 1.0f) : thin_water_tint(medium, way);
-            float3 through = seen * water_through(medium, way) * thin + water_glow(medium, dir, n, way, sunlit);
+            const float full = lerp(way, max(way, kThinWaterWay), pale);
+            const float3 leaned = rt_eye_under() ? seen : water_leaned(seen, lerp(way, max(way, kBedLeanWay), pale));
+            float3 through = leaned * water_through(medium, way) * thin + water_glow(medium, dir, n, full, sunlit);
             if (bed && !rt_eye_under()) {
                 through = deep_over(through, endless, bed_down);
             }
@@ -1796,7 +1827,7 @@ void transmit_pixel(uint3 id, bool lone) {
             // Thin over ground, its surface goes (rt_clear.hlsl lays the white water over it whole): the same way that
             // colours it. Never to nothing here, so the white water of a shore's last units still has a pixel to lie on.
             if (bed && !rt_eye_under()) {
-                share = max(share * water_edge_share(way), 1.0f / 255.0f);
+                share = max(share * lerp(water_edge_share(way), 1.0f, pool), 1.0f / 255.0f);
             }
         } else if (foam) {
             // A fall's sheet (audit 03 §6.3): what lies behind as its flowing face bends it (the walk's one look, `seen`,

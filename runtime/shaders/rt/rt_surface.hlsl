@@ -89,7 +89,9 @@ static const float kLagoonDepth = 400.0f, kOpenDepth = 1600.0f;
 static const float kWaterStretch = 64.0f;
 
 // How far the nearest solid thing stands along a ray, or -1 (its own query: the solid ground alone, every triangle whole).
-float water_bed(float3 from, float3 dir, float reach) {
+// `level`: how level it lies to a face across the ray, where it stands within kPoolFilmNone (painted_pool); 0 further off.
+float water_bed(float3 from, float3 dir, float reach, out float level) {
+    level = 0.0f;
     RayDesc ray;
     ray.Origin = from;
     ray.Direction = dir;
@@ -98,7 +100,16 @@ float water_bed(float3 from, float3 dir, float reach) {
     RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
     query.TraceRayInline(g_scene, RAY_FLAG_FORCE_OPAQUE, kMaskSolid, ray);
     query.Proceed();
-    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0f;
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
+        return -1.0f;
+    }
+    [branch] if (query.CommittedRayT() < kPoolFilmNone + kShoreLift) {
+        RtHit h;
+        rt_hit_read_shape(rt_hit_item(query.CommittedInstanceID()), query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics(),
+                          query.CommittedRayT(), from, dir, h);
+        level = abs(dot(h.ng, dir));
+    }
+    return query.CommittedRayT();
 }
 
 // What the waves give rt_clear.hlsl besides their normal, in the two channels of the clear layer's material that water leaves
@@ -210,8 +221,10 @@ float3 water_normal(float3 place, float3 smooth_, uint word15, bool falls, out f
         kept = smoothstep(0.2f, 0.5f, along);
     } else {
         // Its bed under it; sand standing over the point (a sheet that runs on under the shore's edge) is the shore.
-        const float bed = water_bed(place + smooth_ * kShoreLift, -smooth_, kOpenDepth + kShoreLift) - kShoreLift;
-        const float over = water_bed(rt_start(place, smooth_, smooth_), smooth_, max(0.005f * length(place), 1.0f) + kShoreLift);
+        float level, unused;
+        const float met = water_bed(place + smooth_ * kShoreLift, -smooth_, kOpenDepth + kShoreLift, level) - kShoreLift;
+        const float over = water_bed(rt_start(place, smooth_, smooth_), smooth_, max(0.005f * length(place), 1.0f) + kShoreLift, unused);
+        const float bed = lerp(met, max(met, kPoolFloor), painted_pool(0u, level, met));
         const bool none = bed < -kShoreLift - 0.5f;
         const float open_sea = none ? 1.0f : smoothstep(kLagoonDepth, kOpenDepth, bed);
         const float3 look_world = rt_world_dir(eye_way);

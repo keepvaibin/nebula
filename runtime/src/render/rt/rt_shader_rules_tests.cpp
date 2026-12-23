@@ -1917,7 +1917,7 @@ bool water_from_under_is_hidden_behind_the_drawn() {
 bool thin_water_keeps_a_slight_cyan() {
     const std::string text = shader("rt_transmit.hlsl");
     bool ok = expect(holds(text, "static const float kThinWaterWay = 1600.0f;") &&
-                         holds(text, "seen * water_through(medium, way) * thin + water_glow") &&
+                         holds(text, "leaned * water_through(medium, way) * thin + water_glow") &&
                          holds(text, "seen *= thin_water_tint(m, sheet);"),
                      "rt_transmit.hlsl: thin water, a fall with it, is tinted as kThinWaterWay of it");
     // The lagoon's red (6 ways of green's) over Beach Bowl's clear way (4000 x 7): a sixth or so of red goes, no more than

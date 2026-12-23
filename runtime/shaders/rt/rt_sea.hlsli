@@ -57,6 +57,7 @@ static const uint kSeaAnchors = 368u;   // then open_cap
 
 static const uint kSeaBedsAcross = 4096u;
 static const uint kSeaBowl = 0u, kSeaRing = 1u;   // water_types.h FluidBodyKind
+bool sea_still_kind(uint kind) { return kind == 4u || kind == 6u || kind == 7u; }  // an area's box or cylinder, a pool: it lies level, no swell
 // Whether a body's mesh there is laid on its own plane (water_displace_clipmap.hlsl displace_rings: a bowl, an area's box or
 // cylinder, a pool). A ring's or a ball's stands on the world's three planes (displace_surface), level or not: read by its own
 // plane wherever the rail ran level, Sea Slide's water was lit by other waves than it was raised by, with a seam where it tipped.
@@ -113,6 +114,29 @@ SeaWater sea_water(uint triangle_, uint word15, float depth) {
         w.body = at != 0u ? table + at : 0u;
     }
     return w;
+}
+// A pool the game lays flat on its floor, a unit or a few over it, and gives its depth by paint alone (Freezeflame's cold pool, the Star
+// Festival's paved moat): by its units it is a shore's last edge, with no waves, no mirror and no colour: a wet floor. Its surface stays whole,
+// its waves and the light under them as over kPoolFloor units (painted_pool), and it is coloured as thin water is tinted (painted_depth).
+// Told from a shore by how level the floor lies (`level`: the floor's own face against the still water's), and never a sea or a ball of
+// water with a swell (`triangle_`: rt_item_ring). 0 to 1.
+static const float kPoolFloor = 150.0f;
+static const float kPoolLevelFrom = 0.978f;    // the floor within 12 degrees of the still water
+static const float kPoolLevelWhole = 0.9976f;  // whole by 4
+static const float kPoolFilm = 8.0f;           // units of water over it: whole to this
+static const float kPoolFilmNone = 60.0f;      // none past this, where a shore's waves stand whole (kShoreCalm)
+static const float kPoolPale = 100.0f;         // its colour: whole to this
+static const float kPoolPaleNone = 400.0f;     // the water's own way colours it past this
+float pool_level(uint triangle_, float level) {
+    const SeaWater w = sea_water(triangle_, 0u, 0.0f);
+    const bool still = triangle_ == 0u || (w.body != 0u && sea_still_kind(g_items.Load<SeaBody>(w.body).kind));
+    return still ? smoothstep(kPoolLevelFrom, kPoolLevelWhole, level) : 0.0f;
+}
+float painted_pool(uint triangle_, float level, float depth) {
+    return pool_level(triangle_, level) * (1.0f - smoothstep(kPoolFilm, kPoolFilmNone, depth));
+}
+float painted_depth(uint triangle_, float level, float depth) {
+    return pool_level(triangle_, level) * (1.0f - smoothstep(kPoolPale, kPoolPaleNone, depth));
 }
 
 float sea_bed_texel(SeaBody b, int2 at, uint2 size) {
