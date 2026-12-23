@@ -452,6 +452,38 @@ pbr::SurfaceRecord record_in_colour(const pbr::SurfaceRecord& cooked_record, con
         }
     }
     const bool textured = (cooked.texture[0] & pbr::kNoTexture) != pbr::kNoTexture;
+    // A plain paint whose stages take halves off its corners' colour (a Starshroom's hull) is cut to black at their mid grey: its
+    // red said nothing of the green the game gives it, which came out half as bright and with no red. It is measured at their
+    // white, where the record holds it, and a quarter under.
+    if (!textured && cooked.metalness <= 0.0f && cooked.vertex_on_map && !cooked.vertex_on_base) {
+        constexpr float kUnder = 0.25f;
+        float file[4], now[4], now_under[4];
+        if (rt_program_evaluate(words, count, env, seen, nullptr, file, 0.5f, 1.0f) && rt_program_evaluate(words, count, env, seen_live, live, now, 0.5f, 1.0f) &&
+            rt_program_evaluate(words, count, env, seen_live, live, now_under, 0.5f, 1.0f - kUnder)) {
+            const float held[3] = {cooked.gain.x + cooked.base.x, cooked.gain.y + cooked.base.y, cooked.gain.z + cooked.base.z};
+            const auto shown = [](float v) { return std::clamp(v, 0.0f, 1.0f); };
+            bool cut = false, other = false;
+            for (int c = 0; c < 3; ++c) {
+                cut = cut || (was[c] < kDark && file[c] >= kDark && held[c] >= kDark);
+                other = other || std::fabs(now[c] - file[c]) >= kAlike;
+            }
+            if (cut && other) {
+                pbr::SurfaceNumbers s = pbr::unpack_surface(rt_record_live(cooked_record, was, is));  // a light that follows the colour
+                float* const gain[3] = {&s.gain.x, &s.gain.y, &s.gain.z};
+                float* const base[3] = {&s.base.x, &s.base.y, &s.base.z};
+                // What the cook made of the file's brightest and darkest channel is made of the game's: one line through the two.
+                const auto [low, high] = std::minmax_element(file, file + 3);
+                const float from = shown(*low), over = shown(*high) - from, held_from = held[low - file], held_over = held[high - file] - held_from;
+                const float lift = over >= kDark ? std::clamp(held_over / over, 0.25f, 4.0f) : 1.0f;
+                for (int c = 0; c < 3; ++c) {
+                    const float slope = lift * (shown(now[c]) - shown(now_under[c])) / kUnder;
+                    *gain[c] = std::clamp(slope, -kMostTimes, kMostTimes);
+                    *base[c] = std::clamp(std::max(held_from + lift * (shown(now[c]) - from), 0.0f) - slope, -kMostTimes, kMostTimes);
+                }
+                return pbr::pack_surface(s);
+            }
+        }
+    }
     // A surface of one plain colour was cooked without what its maps add (Rainbow Mario: his red register, under two grey
     // maps). At their mid grey the program shows another colour, and a hue the game turns it to was lost in the shares: his
     // green body stayed the file's red at half. Where the record is the program with its maps black, it is measured there:
@@ -708,14 +740,14 @@ std::uint32_t coloured(std::uint32_t colour, const std::array<float, 3>& hue) {
     return colour;
 }
 
-// A gem all of whose colour is its record's gain: that gain, where it has a hue.
-std::optional<std::array<float, 3>> gem_gain(const pbr::SurfaceNumbers& s, const pbr::SurfaceRecord& record) {
+// A gem all of whose colour is its record's gain: that gain, where it has a hue, or where `grey` a grey one as well.
+std::optional<std::array<float, 3>> gem_gain(const pbr::SurfaceNumbers& s, const pbr::SurfaceRecord& record, bool grey) {
     if ((record.words[11] & pbr::kNoTexture) != pbr::kNoTexture || s.vertex_on_map || s.vertex_on_base) {
         return std::nullopt;  // its colour is in its map or its vertices: the pixel's own paint gives it
     }
     const std::array<float, 3> gain = {std::max(s.gain.x, 0.0f), std::max(s.gain.y, 0.0f), std::max(s.gain.z, 0.0f)};
     const float high = std::max({gain[0], gain[1], gain[2]}), low = std::min({gain[0], gain[1], gain[2]});
-    if (high < 0.05f || high - low < 0.05f * high) {
+    if (high < 0.05f || (!grey && high - low < 0.05f * high)) {
         return std::nullopt;  // no hue of its own: a clear or white gem
     }
     return gain;
@@ -757,7 +789,8 @@ bool rt_is_gem(std::uint32_t look, std::uint32_t index) noexcept {
 void rt_gem(bool drawn_solid, std::uint32_t& colour, std::uint32_t& index, std::uint32_t& optics, pbr::SurfaceRecord& record) noexcept {
     pbr::SurfaceNumbers s = pbr::unpack_surface(record);
     const std::optional<std::array<float, 3>> through = drawn_solid ? std::nullopt : gem_through(s);
-    const std::optional<std::array<float, 3>> hue = through ? through : gem_gain(s, record);
+    // One drawn solid is its gain, grey too: a silver Star Bit (128 128 128) kept the orange its file holds.
+    const std::optional<std::array<float, 3>> hue = through ? through : gem_gain(s, record, drawn_solid);
     const std::uint32_t r = colour & 255u, g = colour >> 8u & 255u, b = colour >> 16u & 255u;
     const std::uint32_t most = std::max({r, g, b}), least = std::min({r, g, b});
     // Else a row with a colour of its own keeps it, and of a black or white one the clear layer takes the pixel's paint.
