@@ -1665,7 +1665,8 @@ void RenderCore::rt_scene_end(const NebulaFramePass& pass) {
                                        ? -(in.sun[0] * in.cue[1][0] + in.sun[1] * in.cue[1][1] + in.sun[2] * in.cue[1][2])
                                        : -1.0f;
                 in.cue[2][2] = core::rt_player_shadow(rise);
-                in.landing_cue = in.cue[2][2] > 0.0f ||
+                in.cue[2][3] = rt_->sun_traced ? core::kRtPlayerShadow : 0.0f;  // in a shade not his own
+                in.landing_cue = in.cue[2][2] > 0.0f || rt_->sun_traced ||
                                  (cue_mode != RenderConfig::kRtLandingShadowOff &&
                                   !(cue_mode == RenderConfig::kRtLandingShadowAirborne && rt_->frame_on_ground));
             }
