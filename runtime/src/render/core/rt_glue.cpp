@@ -4911,6 +4911,7 @@ void RenderCore::rt_scene_items(const NebulaFramePass& pass, core::RtFrameInput&
                     // draws listed here alone (rt_water_vis), so one left out of them is traced nowhere the eye looks.
                     // No painted film is laid over a traced bubble.
                     rt_->frame_clear_draws.emplace_back(i, skin.key);
+                    rt_->frame_water_drawn = rt_->frame_water_drawn || site_water;  // the sea by code is water as a mesh of it is: its waves run
                     ++rt_->frame_blended;
                     ++rt_->frame_site_water;
                 } else {

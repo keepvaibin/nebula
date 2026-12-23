@@ -119,6 +119,7 @@ struct ThickLook {
     float shade;       // what its own ridges leave of the sun, 1 all
     float open_;       // what they leave of the light from all about, 1 all: less at a ridge's foot
     float slope_lost;  // the slope variance the footprint no longer shows: into the roughness (Toksvig)
+    float sheen;       // the soft light its wet skin shows from over the eye's shoulder, 0 to 1 (kThickDarkMatter; else 0)
 };
 
 inline ThickLook thick_flat(ThickPlace p) {
@@ -129,14 +130,25 @@ inline ThickLook thick_flat(ThickPlace p) {
     l.shade = 1.0f;
     l.open_ = 1.0f;
     l.slope_lost = 0.0f;
+    l.sheen = 0.0f;
     return l;
 }
 
 // What the look does to the surface's own paint, after its maps are read at `l.uv`: colour linear. No ray meets this relief, so
 // the little shade at the foot of its ridges is laid on the colour. Dark matter's lines the game draws on flat layers over a
 // black body; here they are the body's ridges, and it is as wet as slime.
+// Its stage gives it an even, dark sky and no sun, so a clear film over black showed nothing of its shape: lines painted on a
+// box (as a dark mirror too, 12-22). Its skin therefore shows a broad soft light of its own, from above and behind the eye: each
+// ridge is lit on its upper side and dark under it, and the swell moves that light. It is paint, not a glow: a shadow dims it.
 static const float3 kThickDarkBody = float3(0.010f, 0.006f, 0.020f);
 static const float3 kThickDarkRidge = float3(0.230f, 0.030f, 0.300f);
+static const float3 kThickDarkSheen = float3(0.220f, 0.170f, 0.310f);
+inline float thick_sheen(float3 n, float3 view) {
+    const float3 key = view + float3(0.0f, 1.2f, 0.0f);
+    const float3 back = n * (2.0f * dot(n, view)) - view;
+    const float at = saturate(dot(back, key) / sqrt(max(dot(key, key), 1e-6f))), two = at * at;
+    return two * two * two;
+}
 struct ThickPaint {
     float3 colour;
     float rough;
@@ -146,7 +158,7 @@ inline ThickPaint thick_paint(uint word, ThickLook l, float3 colour, float rough
     p.colour = colour;
     p.rough = rough;
     if (thick_kind(word) == kThickDarkMatter) {
-        p.colour = lerp(kThickDarkBody, kThickDarkRidge, l.height * l.height);
+        p.colour = lerp(kThickDarkBody, kThickDarkRidge, l.height * l.height) + kThickDarkSheen * l.sheen;
         p.rough = 0.16f;
     }
     p.colour = p.colour * l.open_;
@@ -368,6 +380,7 @@ inline ThickLook thick_seen(Field field, ThickPlace p, bool whole) {
         l.height = r.height;
         const float3 rise = (p.over_u * r.slope.x + p.over_v * r.slope.y) * kind.relief + swell.rise;
         l.normal = thick_faced(normalize(p.smooth_ - (rise - p.smooth_ * dot(rise, p.smooth_))), p.view, p.smooth_);
+        if (named == kThickDarkMatter) l.sheen = thick_sheen(l.normal, p.view);
         const float about = thick_height_at(field, p.word, l.uv, lod + kThickWide);
         l.open_ = 1.0f - kThickFoot * fit * saturate(about - r.height);
         // Slopes a repeat to slopes a unit, each way of the map by its own.

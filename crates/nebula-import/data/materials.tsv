@@ -741,7 +741,7 @@ signature	only	substance	set	state	reason	seen on
 35ed146cfc849b4b		paint-matte		verified		starmanfort/Rub37M2_v +4
 35f6ff2ec298f769		skin-smooth		verified		cocosambohead/SamboMatFace_v
 360c900505adbda5		steel		verified		lavabegomanplanetlow/MetalMat
-360c900505adbda5	lavabegomanplanetlow/MetalMat	steel	f0=art rough=0.08 tint=0.36,0.37,0.4	verified	Cannon Fleet's electric saucer: dark grey industrial metal with sharp mirrors; as plain steel it read light silver, near white on the rim	lavabegomanplanetlow/MetalMat
+360c900505adbda5	lavabegomanplanetlow/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)	lavabegomanplanetlow/MetalMat
 361c415561fe1370		grass	through=0,0,0	verified		foresthomeplanet/seal00_v_x
 36273bf36b9ac47c		wood		verified		phantomdecoratepartsb/lambert17_v +3
 3630e6ab8e6c9a6d		panel	emission=45	verified		miniaturegalaxystarnumber/StarNumber01 +2
@@ -1327,10 +1327,10 @@ signature	only	substance	set	state	reason	seen on
 5e2bcd89fdac1b94	ufobattlestagee/MetalMat	steel-brushed		verified	the saucer: bare brushed steel, mirroring
 5e2bcd89fdac1b94	ufonormalb/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
 5e2bcd89fdac1b94	ufonormald/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
-5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.08 tint=0.14,0.145,0.16	verified	Battlerock's discs: dark grey industrial metal with clear mirrors
+5e2bcd89fdac1b94	ufostronga/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)
 5e2bcd89fdac1b94	biribiribegomanspikeplanet/MetalMat_v	steel	f0=art rough=0.25 tint=0.07,0.072,0.08	verified	Battlerock's domed table: a dark brushed floor in the art; as plain steel it mirrored the sky near white	biribiribegomanspikepistona/MetalMat_v +15
-5e2bcd89fdac1b94	lavabegomanplanetmiddle/MetalMat	steel	f0=art rough=0.08 tint=0.36,0.37,0.4	verified	Cannon Fleet's electric saucer: dark grey industrial metal with sharp mirrors; as plain steel it read light silver, near white on the rim	lavabegomanplanetmiddle/MetalMat
-5e2bcd89fdac1b94	lavabegomanplanet/MetalMat	steel	f0=art rough=0.08 tint=0.36,0.37,0.4	verified	Cannon Fleet's electric saucer: dark grey industrial metal with sharp mirrors; as plain steel it read light silver, near white on the rim	lavabegomanplanet/MetalMat
+5e2bcd89fdac1b94	lavabegomanplanetmiddle/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)	lavabegomanplanetmiddle/MetalMat
+5e2bcd89fdac1b94	lavabegomanplanet/MetalMat	steel	f0=art rough=0.05 tint=0.07,0.072,0.08	verified	one dark grey industrial metal for Battlerock's and Cannon Fleet's saucers, with sharp mirrors: at F0 0.15 and above the hull still read as pale pewter (102,97,92)	lavabegomanplanet/MetalMat
 5e323eb5af0e3810		gold	f0=art rough=0.35	verified	the Gateway planets' shell is striped ochre with orange rings, painted by its vertex colours; gold's own reflectance drew it one smooth metal	heavensdoormiddleplanet/sintyu_v +1
 5e3646654e67c88b		leaf		verified		minicosmosgardengalaxy/LeefMat_v
 5e55ebd1394bad0b		paper		verified		astroroomlibrary/Photo03_v
@@ -1892,7 +1892,7 @@ signature	only	substance	set	state	reason	seen on
 84b6e391e9346707		leaf	through=0,0,0	verified	C-08: the cut-out's hidden side is black on the disc	planetdisk/PlanetCastle11_lambert14(2) +2
 84e421640371e42d		iron		verified		reversegravitytowerinside/RefIron_v +1
 84e421640371e42d	submarinevolcanoplanet/CutStoneB_v	rock		verified	C-05: one side is painted darker than the four stops a gain may lift; the volcano's cut stone; the map is also a tower's iron
-851debca4d768d66		brick		verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallG_v +1
+851debca4d768d66		brick	art=still	verified	a painted brick wall with arrows, lit as its neighbours: as a glowing sign its bricks washed out to one flat sheet	koopavs2partsreversegroada/wallG_v +1
 852051d0192f7786		painted-metal		verified		surfingracemaingate/lambert19_v
 855db5984bdef3f5		cake		verified		choconveyorplanetdlow/inside_Low_v
 855f4cd17f61c473		skin		verified		fileselectdatakinopio/BodyMat_v
@@ -1925,8 +1925,8 @@ signature	only	substance	set	state	reason	seen on
 86e298b77786e9dd		not-drawn		verified		astrodomeentrancebedroom/StarLightMat_v +4
 86efe631010709f7		ice		verified		basabasaicehang/IceBasaBasaHangBodyMat_v
 87094c767f0506c7		steel		verified		astrodecoratepartsa/MetalEnvMapMat +8
-87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	gem	albedo=0.51,0.18,0.11	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
-87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	gem	albedo=0.5,0.73,0.31	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
+87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace	lacquer	albedo=0.51,0.18,0.11	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
+87094c767f0506c7	astrodecoratepartsgeara/CrystalBackFace(2)	lacquer	albedo=0.5,0.73,0.31	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 87094c767f0506c7	capsulecage/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace	gem		verified	one plain colour on many models; on this one it is gem
 87094c767f0506c7	heavensdoorinsideplanetpartsa/CrystalBackFace(2)	gem		verified	one plain colour on many models; on this one it is gem
@@ -3061,7 +3061,7 @@ d4a26a1b2467a5d7		brick		verified		darkhopperplaneta/StoneWall01_v +8
 d4a427dce31381e5		rock		verified		moonplanetlow/moon_low_v
 d4a6a61e70e493fb		sand		verified		sunakazekun/TwisterSan_lambert6_v_x
 d4b568f3ae87454b		steel		verified		heavensdoorinsiderotatepartsa/MetalEnvMapMat_v +3
-d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	gem	albedo=0.81,0.03,0.04	verified	one plain colour on many models; on this one it is gem; the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together
+d4b568f3ae87454b	astrodecoratepartsgeara/CrystalBackFace(3)	lacquer	albedo=0.81,0.03,0.04	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black
 d4b568f3ae87454b	bluechip/lambert60	lacquer	albedo=0.03,0.12,0.6	verified	a blue chip: its colour was in its painted reflection; one plain colour on many models; on this one it is lacquer
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
 d4b568f3ae87454b	bluestarcupsuleplanet/BlueStarMat(2)	star	albedo=0.1,0.3,0.85 emission=180	verified	a blue star: its colour was in its painted reflection; one plain colour on many models; on this one it is star
@@ -3631,7 +3631,7 @@ f729495029c3e196		rock		verified		ghostshipcaveplanet/Wall01_v
 f73ea027dc7083de		glow-card	emission=45	verified		astrocore/GlowMat +3
 f759bc6daf7bf19d		gem	through=0.6,0.6,0.7	verified	a Star Bit cluster's clear shell	starpiececluster/StarPieceClusterMat_v(2)
 f76a821efb529ad1		wood		verified		minihoneybeekingdomgalaxy/woodA_v +4
-f794ed599b344472		gem	albedo=0.81,0.03,0.04	verified	the Astro core's ring is painted and lit (rt_materials.tsv): its flat colour is the drawn one, constant and shine together	astrodecoratepartsa/CrystalBackFace
+f794ed599b344472		lacquer	albedo=0.81,0.03,0.04	verified	the Astro core's ring is solid painted crystal (rt_materials.tsv): lacquer of the colour drawn; as a gem it passed the light and traced black	astrodecoratepartsa/CrystalBackFace
 f799dffac31f839f		earth		verified		poihanamazeplanetlow/Poihana02_v +1
 f7a133ec27521450		not-drawn		verified		bosskameck/StickJewelHiLightMat_v +52
 f7c6414ca26f8de7		brick		verified		sandstreamhightowerplanet/lambert8_v
@@ -3745,5 +3745,5 @@ ff830f15d7ee4749		chitin		verified		stringspider/BodyMat_v
 ff837169a0b2d9b2		felt		verified	the bean planets are furry and matt, not varnished	broadbeanplaneta/lambert2_v
 ffd0b5e46e1f3ee7		painted-metal		verified		cannonfortressbreakstepa/dokandai_v
 ffda7a95df80beb0		painted-metal		verified	its art is a painted pipe	minitrileglv1galaxy/PipeTex_v
-ffe6c99f82f6a524		painted-metal		verified	the library corner's pale cream boxes and instrument: the game draws them cream, not brass	astrolibrary/gold_v
+ffe6c99f82f6a524		painted-metal	albedo=0.74,0.7,0.55	verified	the library corner's pale cream boxes and instrument: the game draws them cream; their picture is brass yellow (215,200,116) and the game lays a white highlight over it, so as painted metal of the picture alone they read olive	astrolibrary/gold_v
 fffb6d053c102b5a		cotton		verified		astrobasekitchen/cloth04_v

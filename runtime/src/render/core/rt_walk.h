@@ -602,10 +602,12 @@ inline constexpr std::uint32_t kRtItemClassWater = 9u;
     }
     return false;
 }
-// Whether an item of the table is a bubble no raster word names (kRtItemRinged, class glass): an effect's sphere, or a cut bubble.
+// Whether an item of the table is a bubble (class glass): one no raster word names (kRtItemRinged: an effect's sphere, a cut bubble), or
+// a body of air in water (item word 15 bits 12-19, the index's hundredths over 1: up to kRtAirMost, rt_common.hlsli).
 [[nodiscard]] inline bool rt_items_hold_bubbles(std::span<const std::uint32_t> items) noexcept {
     for (std::size_t at = 0; at + kRtItemWords <= items.size(); at += kRtItemWords) {
-        if ((items[at + 1u] & kRtItemRinged) != 0u && (items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass) {
+        const std::uint32_t over_one = items[at + 15u] >> 12u & 255u;
+        if ((items[at + kRtItemClassWord] & 255u) == kRtItemClassGlass && ((items[at + 1u] & kRtItemRinged) != 0u || (over_one >= 1u && over_one <= 5u))) {
             return true;
         }
     }
