@@ -758,38 +758,112 @@ void the_two_colour_blend() {
     expect(steps < 8.0f, "no step from one value of the game's to the next, " + std::to_string(steps));
     expect(planted_steps > 8.0f, "planted: two ways and a bar between them are refused");
 
-    // A record of no blend goes by its share of the colours, as rt_record_live has it: no base, no map, or a metal.
+    // A record of no blend goes by its share of the colours, as rt_record_live has it: no map, or a metal.
     const auto blue = live_of(toads[0].c0[0], toads[0].c0[1], toads[0].c0[2]);
     float was[4], is[4];
     expect(rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, nullptr, was) &&
                rt_program_evaluate(program.data(), program.size(), 7u, 0.0f, blue.data(), is),
            "the blue one's C0 evaluates");
-    pbr::SurfaceNumbers plain = s, bare = s, metal = s;
-    plain.base = {0.0f, 0.0f, 0.0f};
+    pbr::SurfaceNumbers bare = s, metal = s;
     bare.texture[0] = pbr::kNoTexture;
     metal.metalness = 1.0f;
     metal.f0_from_art = true;
-    for (const pbr::SurfaceNumbers& other : {plain, bare, metal}) {
+    for (const pbr::SurfaceNumbers& other : {bare, metal}) {
         const pbr::SurfaceRecord record = pbr::pack_surface(other);
         expect(rt_record_program(record, program.data(), program.size(), 7u, blue.data()) == rt_record_live(record, was, is),
                "no blend: its share of the colours");
     }
-    // The vertex colour on the gain alone or the base alone: not fitted. On neither, as on both, it is.
-    pbr::SurfaceNumbers on_map = s, on_base = s, on_neither = s;
-    on_map.vertex_on_base = false;
-    on_base.vertex_on_map = false;
+    pbr::SurfaceNumbers on_neither = s;
     on_neither.vertex_on_map = false;
     on_neither.vertex_on_base = false;
-    for (const pbr::SurfaceNumbers& other : {on_map, on_base}) {
-        const pbr::SurfaceRecord record = pbr::pack_surface(other);
-        expect(rt_record_program(record, program.data(), program.size(), 7u, blue.data()) == rt_record_live(record, was, is),
-               "a vertex colour on one of the two: its share of the colours");
-    }
     const pbr::SurfaceRecord neither = pbr::pack_surface(on_neither);
     expect(!(rt_record_program(neither, program.data(), program.size(), 7u, blue.data()) == rt_record_live(neither, was, is)),
            "no vertex colour: fitted");
     expect(rt_record_program(cooked, program.data(), kRtProgramHeadWords - 1u, 7u, blue.data()) == cooked,
            "planted: words that are no program change nothing");
+}
+
+// A colour the game adds to a picture (an angry Dino Piranha's flowers, a bomb about to burst: the map plus register 0) comes to
+// the record's base, whether or not the file's colour had one and with the vertex colour on the map alone; and one it gives to
+// the painted highlight alone (a dome's star number) is laid over the paint.
+void a_colour_added_to_a_picture() {
+    const auto halves = [](int low, int high) {
+        return static_cast<std::uint32_t>(static_cast<std::uint16_t>(low)) | static_cast<std::uint32_t>(static_cast<std::uint16_t>(high)) << 16u;
+    };
+    const auto program_of = [](std::uint32_t stages, std::uint32_t channels) {
+        std::vector<std::uint32_t> program(kRtProgramHeadWords + stages * kRtProgramStageWords, 0u);
+        program[0] = stages | channels << 16u;
+        for (int t = 1; t <= 4; ++t) {
+            program[t] = 0x03020100u;
+        }
+        program[19] = 2u;  // channel 0: the corners' colour, unlit
+        for (std::uint32_t n = 0; n < stages; ++n) {
+            std::uint32_t* const stage = program.data() + kRtProgramHeadWords + n * kRtProgramStageWords;
+            stage[0] = n | 4u << 8u;
+            stage[2] = 1u << 16u;
+            stage[3] = 0x07070707u;
+            stage[4] = 1u << 16u;
+        }
+        return program;
+    };
+    std::array<std::uint32_t, 15> red{};
+    red[0] = 1u;
+    red[1] = halves(51, 0);
+    red[2] = halves(-51, 255);
+    pbr::SurfaceNumbers s;
+    s.gain = {1.0f, 1.0f, 1.0f};
+    s.texture[0] = 5u;
+    for (const bool vertex : {false, true}) {
+        auto added = program_of(1u, vertex ? 1u : 0u);
+        added[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | (vertex ? 10u : 12u) << 16u | 2u << 24u;  // the map (times the corners' colour) + C0
+        s.vertex_on_map = vertex;
+        const pbr::SurfaceRecord cooked = pbr::pack_surface(s);
+        const pbr::SurfaceNumbers turned = pbr::unpack_surface(rt_record_program(cooked, added.data(), added.size(), 255u, red.data()));
+        expect(std::fabs(turned.base.x - 0.2f) < 0.04f && std::fabs(turned.gain.x - 1.0f) < 0.15f && std::fabs(turned.base.y) < 0.01f &&
+                   std::fabs(turned.gain.y - 1.0f) < 0.01f && turned.base.z < -0.05f && !turned.vertex_on_base,
+               "the red is added to the picture: gain " + std::to_string(turned.gain.x) + ", base " + std::to_string(turned.base.x));
+        float was[4], is[4];
+        rt_program_evaluate(added.data(), added.size(), 255u, 0.0f, nullptr, was);
+        rt_program_evaluate(added.data(), added.size(), 255u, 0.0f, red.data(), is);
+        expect(pbr::unpack_surface(rt_record_live(cooked, was, is)).gain.x > 1.3f, "planted: a share of the colours burns out instead");
+    }
+    s.vertex_on_map = false;
+    auto shown = program_of(1u, 0u);
+    shown[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | 12u << 16u | 2u << 24u;  // the map + C0
+    const std::array<std::uint32_t, 2> kept = {red[1], red[2]};
+    // Dimmed until its white alone is off black: black, with no line through that one texel.
+    red[1] = red[2] = halves(-250, -250);
+    const pbr::SurfaceNumbers dark = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), shown.data(), shown.size(), 255u, red.data()));
+    expect(dark.gain.x == 0.0f && dark.base.x == 0.0f && dark.gain.z == 0.0f && dark.base.z == 0.0f,
+           "a picture the game turns black is black: gain " + std::to_string(dark.gain.x) + ", base " + std::to_string(dark.base.x));
+    // White from a fifth of the map on (an eye), and still so: the record stays, no flat line in its place.
+    shown[5] = shown[6] = halves(200, 200);
+    red[1] = red[2] = halves(230, 230);
+    const pbr::SurfaceNumbers eye = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), shown.data(), shown.size(), 255u, red.data()));
+    expect(std::fabs(eye.gain.x - 1.0f) < 0.01f && std::fabs(eye.base.x) < 0.01f, "a white eye keeps its picture: gain " + std::to_string(eye.gain.x) + ", base " + std::to_string(eye.base.x));
+    red[1] = kept[0];
+    red[2] = kept[1];
+    auto number = program_of(2u, 0u);
+    number[kRtProgramHeadWords + 1u] = 15u | 8u << 8u | 12u << 16u | 15u << 24u;                       // the map
+    number[kRtProgramHeadWords + kRtProgramStageWords + 1u] = 15u | 2u << 8u | 8u << 16u | 0u << 24u;  // + C0 x the painted reflection
+    red[1] = halves(255, 0);
+    red[2] = halves(0, 255);
+    const pbr::SurfaceNumbers fresh = pbr::unpack_surface(rt_record_program(pbr::pack_surface(s), number.data(), number.size(), 1u, red.data()));
+    expect(fresh.base.x > 0.15f && std::fabs(fresh.base.y) < 0.01f && std::fabs(fresh.gain.y - 1.0f) < 0.01f,
+           "a new star's number is red by its highlight: " + std::to_string(fresh.base.x));
+    expect(rt_record_program(pbr::pack_surface(s), number.data(), number.size(), 255u, red.data()) != pbr::pack_surface(s), "the same with the map its own");
+    // A Sling Star: nothing but its reflection times the game's colour.
+    auto star = program_of(1u, 0u);
+    star[kRtProgramHeadWords + 1u] = 15u | 2u << 8u | 8u << 16u | 15u << 24u;
+    star[5] = halves(255, 255);
+    star[6] = halves(255, 255);
+    red[1] = halves(181, 82);
+    red[2] = halves(255, 255);
+    pbr::SurfaceNumbers gold;
+    gold.gain = {0.9f, 0.8f, 0.3f};
+    const pbr::SurfaceNumbers violet = pbr::unpack_surface(rt_record_program(pbr::pack_surface(gold), star.data(), star.size(), 0u, red.data()));
+    expect(std::fabs(violet.gain.x - 0.9f * 181.0f / 255.0f) < 0.02f && std::fabs(violet.gain.y - 0.8f * 82.0f / 255.0f) < 0.02f && std::fabs(violet.gain.z - 0.3f) < 0.02f,
+           "a Sling Star turns with its reflection: " + std::to_string(violet.gain.x) + " " + std::to_string(violet.gain.y));
 }
 
 // Bowser's Star Reactor's tube: its corners' colour and register 0 toward register 1 by a painted reflection, then their colour again by a second,
@@ -1433,6 +1507,7 @@ int main(int count, char** arguments) {
     no_unasked_light_change(arguments[1]);
     the_live_colour();
     the_two_colour_blend();
+    a_colour_added_to_a_picture();
     a_half_taken_off_for_the_reflections();
     a_ramp_between_two_colours();
     a_hue_the_record_lacks();
