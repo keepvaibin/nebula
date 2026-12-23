@@ -884,6 +884,7 @@ signature	only	substance	set	state	reason	seen on
 3f4c25ed5fd0bd35		painted-metal	albedo=0.05,0.05,0.06	verified	its dark grey was in its painted reflection	chargespot/Base2_v
 3f6fe41aac28a69b		brick		verified		lavamazecubeplanet/ConcreteMat_v
 3fc276d3aaf892d7		gold		verified		astrobasea/golddoorwalu_v +2
+3fc276d3aaf892d7	astrobasea/golddoorwalu_v	painted-metal		verified	the landing pad's cream rim is painted: as bare gold its top mirrored the night sky and read black	
 3fd931efb45dc0e2		rock		verified		lavahomeplanet/InRock01_v
 3fdc118161d29e3a		paint-matte		verified		springwaterturtle/___e___A__4_
 3feb259b5f577483		steel		verified		choconveyorplanetblow/iron_v +2
