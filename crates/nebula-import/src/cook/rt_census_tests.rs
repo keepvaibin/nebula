@@ -336,8 +336,8 @@ fn crystal_cage_shells_are_hidden_and_clear_bodies_keep_little_tint() {
     // The water balls and the ice blocks are held exactly by those recipes too (m17).
     let water_globes: BTreeSet<_> = in_family(&families, &WATER_GLOBES).union(&in_family(&families, &WATER_BALLS)).copied().collect();
     let ice: BTreeSet<_> = ice.union(&in_family(&families, &ICE_BLOCKS)).copied().collect();
-    // The crystal cages keep their own colour, held exactly by TINTED_CAGE.
-    let tinted = in_family(&families, &TINTED_CAGES);
+    // The crystal cages and the Beacon's green ring keep their own colour, held exactly by TINTED_CAGE and BEACON_RINGS.
+    let tinted: BTreeSet<_> = in_family(&families, &TINTED_CAGES).union(&in_family(&families, &BEACON_RINGS)).copied().collect();
     for (model, material) in families.keys() {
         if tinted.contains(&(model.as_str(), material.as_str())) {
             continue;
@@ -1094,7 +1094,7 @@ fn no_raster_crutch_and_no_clear_stone() {
         let row = review.merged(model, material);
         let ok = row.as_ref().is_some_and(|r| {
             r.class == Some(Class::Glass) && r.metal == Some(BEACON_RING_METAL) && r.roughness == Some(0.02) && r.ior == Some(1.5)
-                && r.tint_keep == Some(BEACON_RING_TINT_KEEP) && r.body.is_none_or(|b| b == 0.0) && !r.traced_raster && r.traced_hidden != Some(true)
+                && r.tint_keep == Some(BEACON_RING_TINT_KEEP) && r.body == Some(BEACON_RING_BODY) && !r.traced_raster && r.traced_hidden != Some(true)
         });
         if !ok {
             faults.push(format!("the Beacon's ring {model} {material}: not a silvered pane ({:?})", row.map(|r| (r.class, r.metal, r.roughness, r.tint_keep, r.body))));

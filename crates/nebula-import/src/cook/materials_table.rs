@@ -792,6 +792,9 @@ pub struct Overrides {
     pub thick: Option<Thick>,
     /// The model's picture that is the relief: in the record's place for the emission's map, whose light is 0.
     pub thick_picture: Option<String>,
+    /// `open=PICTURE`: a mask the game moves over the surface to take it away (the library's door). At the game's rest it
+    /// hides nothing, and the art is read as if the mask were white.
+    pub open: Option<String>,
     /// A tube, a ring or a spot stands for the surface when its light is sampled.
     pub proxy: Option<Proxy>,
 }
@@ -841,6 +844,7 @@ impl Overrides {
                     _ => return Err(format!("{word:?}: not a contrast between 1 and 8")),
                 },
                 "art" if value == "still" => out.art_still = true,
+                "open" if !value.is_empty() => out.open = Some(value.to_string()),
                 "wet" if value == "mask" => out.wet = true,
                 "thick" => {
                     let (thick, picture) = Thick::parse(value).ok_or_else(|| {

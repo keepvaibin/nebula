@@ -812,11 +812,13 @@ bool a_surface_that_fades_is_one_solid_for_both() {
     const std::string glue = text.str();
     const std::size_t judged = glue.find("fading_solid(list.items[i], p < tracer_at)) {\n                        rt_->frame_solid_site.push_back(i);");
     const std::size_t scene = glue.find("void RenderCore::rt_scene_items("), end = glue.find("\n}\n", scene);
-    const std::size_t taken = glue.find("(drawn_by.desc.vertex & NEBULA_PROGRAM_SITE) == 0u && rt_solid_site(i)", scene);
+    const std::size_t taken = glue.find("!core::rt_written_shader(drawn_by.desc.vertex) && rt_solid_site(i)", scene);
     const std::size_t blend = glue.find("const bool blended = (drawn_state & kRtBlendBits) != 0u", scene);
     bool ok = expect(judged != std::string::npos && judged < scene, "the raster's list of solids names a surface that only fades");
     ok &= expect(taken != std::string::npos && taken < blend && blend < end && glue.compare(glue.find("? ", taken), 47, "? core::rt_solid_state(drawn_by.desc.state)\n   ") == 0,
                  "and the tracer's scene takes it from there, before it asks what is blended");
+    ok &= expect(glue.find("& NEBULA_PROGRAM_SITE)") == std::string::npos,
+                 "a written shader is told from a model's program by its number (rt_written_shader), never by the bit half of all hashes have");
     return ok;
 }
 
@@ -963,6 +965,19 @@ bool an_upscalers_textures_are_read_at_the_shown_size() {
     return ok;
 }
 
+// Metal compiles its programs in a fast mode unless told not to, and in it a black hole's bent rays lost colours by whole
+// cells of 8 by 4 pixels: its program is compiled as its text states.
+bool the_black_holes_program_keeps_its_arithmetic() {
+    std::ifstream in(g_root + "/runtime/src/render/mtl/rt_mtl_backend.mm", std::ios::binary);
+    std::ostringstream read;
+    read << in.rdbuf();
+    const std::string text = read.str();
+    return expect(text.find("const bool stated = index == static_cast<unsigned>(RtShader::ApplyLens);") != std::string::npos &&
+                      text.find("kRtShaders[index].threads, label, why, stated);") != std::string::npos &&
+                      text.find("options.mathMode = MTLMathModeSafe;") != std::string::npos,
+                  "Metal compiles the black hole's program as its text states, not in its fast mode");
+}
+
 // Every draw a ray meets has its maps, whatever the raster did with it: the two places that read a draw's table walk it
 // first (rt_draw_maps.h; the walk itself on the registries' tables: gpu_sampler_tests.cpp), and no class of draw is left out.
 bool every_traced_draw_has_its_maps() {
@@ -973,18 +988,29 @@ bool every_traced_draw_has_its_maps() {
     const std::string sprites = body(glue, "void RenderCore::rt_mirror_sprites(");
     const std::size_t items_at = glue.find(" RenderCore::rt_scene_items(");
     bool ok = expect(!sprites.empty() && items_at != std::string::npos, "rt_mirror_sprites and rt_scene_items are read");
-    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), false, walk_table);");
+    const std::size_t sprite_walk = sprites.find("core::rt_walked_table(registries_, item.textures, walk_table);");
     ok &= expect(sprite_walk != std::string::npos && sprite_walk < sprites.find("core::rt_table_map(maps, slot, kRtMapIndex, kRtNoMap)") &&
                      sprites.find("list_pairs") == std::string::npos,
                  "a mirrored particle's table is walked before its maps are read");
     if (items_at != std::string::npos) {
-        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, renderer_.bindless(), clear_layer,", items_at);
+        const std::size_t walk = glue.find("core::rt_walked_table(registries_, item.textures, [this]", items_at);
         const std::size_t map = glue.find("draw_map_of(registries_, item, drawn_material)", items_at);
         const std::size_t site = glue.find("site_maps.list_pairs", items_at);
         const std::size_t record = glue.find("rt_record_of(registries_, item, material", items_at);
         ok &= expect(walk != std::string::npos && map != std::string::npos && site != std::string::npos && record != std::string::npos && walk < map &&
                          walk < site && walk < record,
                      "a traced draw's table is walked before its map, a code-drawn part's or its surface record is read");
+        // On every device: the walk stands as a statement of its own, under no condition (Metal's solids kept no maps out of sight).
+        const std::size_t statement = walk == std::string::npos ? walk : glue.rfind('\n', walk);
+        std::string before = statement == std::string::npos ? std::string{} : glue.substr(0, statement);
+        while (!before.empty()) {
+            const std::size_t line = before.rfind('\n') + 1u;
+            if (before.find("//", line) != before.find_first_not_of(' ', line)) {
+                break;
+            }
+            before.resize(line == 0u ? 0u : line - 1u);
+        }
+        ok &= expect(!before.empty() && before.back() == ';', "a traced draw's table is walked whatever the device and the draw's class");
     }
     return ok;
 }
@@ -2463,6 +2489,23 @@ bool a_beings_glow_lights_none_of_it() {
     return ok & expect(chosen == 1u, "a hit's own lamps are named by rt_hit_self alone");
 }
 
+// The sky's mean is a number of the stage: counted about its one axis, in the world, so the same directions of the sky are asked every frame. Planted:
+// about the player's up, as it was; about the axis taken for one of the eye's space, by which the directions turn with the camera.
+bool the_skys_mean_is_the_stages() {
+    const std::string text = shader("rt_shade.hlsli");
+    const std::string as_it_is = "rt_eye_dir(rt_cosine(normalize(g_sky_axis.xyz), u))";
+    const auto planted = [&](const char* fault) {
+        const std::size_t at = text.find(as_it_is);
+        return at == std::string::npos ? text : text.substr(0u, at) + fault + text.substr(at + as_it_is.size());
+    };
+    const auto still = [&](const std::string& of) {
+        const std::string count = body(of, "void rt_count_dome_directions(uint2 id) {");
+        return holds(count, as_it_is.c_str()) && !holds(count, "g_up");
+    };
+    return expect(still(text) && !still(planted("rt_cosine(normalize(g_up.xyz), u)")) && !still(planted("rt_cosine(normalize(g_sky_axis.xyz), u)")),
+                  "rt_shade.hlsli: the sky's mean is counted about the stage's one axis, in the world");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         g_root = argv[1];
@@ -2497,6 +2540,7 @@ int main(int argc, char** argv) {
     ok &= maps_are_read_at_their_footprint();
     ok &= an_upscalers_textures_are_read_at_the_shown_size();
     ok &= every_traced_draw_has_its_maps();
+    ok &= the_black_holes_program_keeps_its_arithmetic();
     ok &= every_surface_takes_the_sun_it_faces();
     ok &= a_passes_groups_are_its_grids();
     ok &= a_groups_memory_is_small();
@@ -2546,6 +2590,7 @@ int main(int argc, char** argv) {
     ok &= the_composite_draws_no_light_by_chance();
     ok &= a_shadow_goes_with_its_caster();
     ok &= every_history_forgets_by_one_rule();
+    ok &= the_skys_mean_is_the_stages();
     ok &= the_clear_layer_averages_light();
     if (ok) {
         std::cout << "rt shader rules tests passed\n";
